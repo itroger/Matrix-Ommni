@@ -40,10 +40,10 @@ function CommandPaletteDialog() {
   const options = createMemo<DialogSelectOption<() => void>[]>(() => [
     {
       id: "cmd-toggle-mode",
-      title: `Switch to ${app.mode() === "chat" ? "Code Mode (OpenCode V2)" : "Chat Mode (Mastra)"}`,
+      title: `Switch to ${app.mode() === "chat" ? "Code" : "Chat"}`,
       category: "Suggested",
       rightBadge: "tab",
-      keywords: "mode chat code mastra opencode",
+      keywords: "mode chat code",
       value: () => {
         app.setActiveModal("none");
         void app.toggleMode();
@@ -171,7 +171,7 @@ function SessionsDialog() {
       id: s.id,
       title: s.title || s.id.slice(0, 8),
       subtitle: `[${s.mode}]`,
-      category: s.mode === "code" ? "Code Mode (OpenCode V2)" : "Chat Mode (Mastra)",
+      category: s.mode === "code" ? "Code" : "Chat",
       rightBadge: s.modelTier,
       current: app.activeSessionId() === s.id,
       keywords: `${s.id} ${s.mode} ${s.workspacePath ?? ""}`,

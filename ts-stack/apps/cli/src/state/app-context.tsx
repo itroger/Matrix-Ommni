@@ -307,15 +307,14 @@ export function AppProvider(props: {
 
       case "mode.switched": {
         setMode(event.payload.to);
-        const engineLabel =
-          event.payload.to === "code" ? "CODE · OpenCode V2" : "CHAT · Mastra";
+        const modeLabel = event.payload.to === "code" ? "Code" : "Chat";
         setTranscript((prev) => [
           ...prev,
           {
             id: `sys-mode-${event.eventId}`,
             role: "system",
             mode: event.payload.to,
-            content: `Mode switched to ${engineLabel} (${event.payload.bridgedMemoryCount} memories synced)`,
+            content: `Mode switched to ${modeLabel} (${event.payload.bridgedMemoryCount} memories synced)`,
             tools: [],
             diffs: [],
             streaming: false,
@@ -593,7 +592,7 @@ export function AppProvider(props: {
     if (!current) {
       setMode(nextMode);
       showNotice(
-        `Mode set to ${nextMode === "code" ? "Code (OpenCode V2)" : "Chat (Mastra)"}`,
+        `Mode set to ${nextMode === "code" ? "Code" : "Chat"}`,
         "info",
       );
       return;

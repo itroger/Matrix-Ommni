@@ -106,9 +106,7 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
     return `${sec.toFixed(1)}s`;
   });
 
-  const engineLabel = createMemo(() =>
-    props.entry.engine === "opencode" ? "OpenCode V2" : "Mastra",
-  );
+  const engineLabel = createMemo(() => (props.entry.mode === "code" ? "Code" : "Chat"));
 
   return (
     <box width="100%" flexDirection="column" paddingX={1} gap={1}>

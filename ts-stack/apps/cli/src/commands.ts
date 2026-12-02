@@ -30,7 +30,7 @@ export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
     usage: "/mode [chat|code]",
     category: "Mode & Model",
     keybindHint: "tab",
-    description: "无缝切换 Chat Mode (Mastra) ↔ Code Mode (OpenCode V2)",
+    description: "无缝切换 Chat ↔ Code 模式",
   },
   {
     name: "tier",

@@ -32,9 +32,7 @@ export function SessionHeader() {
     return t().textMuted;
   });
 
-  const modeLabel = createMemo(() =>
-    app.mode() === "code" ? "CODE · OpenCode V2" : "CHAT · Mastra",
-  );
+  const modeLabel = createMemo(() => (app.mode() === "code" ? "Code" : "Chat"));
 
   return (
     <box

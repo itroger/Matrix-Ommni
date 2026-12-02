@@ -145,7 +145,7 @@ Usage:
 Options:
   -u, --url <url>           agent-server URL (default: http://127.0.0.1:3000, env: OMNI_SERVER_URL)
       --token <token>       Bearer auth token (env: OMNI_AUTH_TOKEN)
-  -m, --mode <chat|code>    Initial mode: chat (Mastra) or code (OpenCode V2)
+  -m, --mode <chat|code>    Initial mode: chat or code
       --code / --chat       Shorthand for --mode code / --mode chat
       --tier <tier>         Model tier: auto | local | cloud-fast | cloud-reasoning
   -C, --dir <path>          Workspace directory for Code Mode (default: cwd)
@@ -156,7 +156,7 @@ Options:
   -v, --version             Show version number
 
 Keybindings (Fullscreen OpenTUI):
-  Tab                       Switch mode seamlessly (Chat [Mastra] <-> Code [OpenCode V2])
+  Tab                       Switch mode seamlessly (Chat <-> Code)
   Ctrl+P                    Open global Command Palette
   Ctrl+K                    Switch Model Tier (auto / local MLX / DeepSeek / Claude)
   Ctrl+S                    Switch / browse sessions

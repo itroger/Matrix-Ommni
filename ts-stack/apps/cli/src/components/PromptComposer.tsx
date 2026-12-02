@@ -182,9 +182,7 @@ export function PromptComposer(props: PromptComposerProps) {
 
   const isNarrow = createMemo(() => dims().width < 52);
 
-  const agentLabel = createMemo(() =>
-    app.mode() === "code" ? "Code · OpenCode V2" : "Chat · Mastra",
-  );
+  const agentLabel = createMemo(() => (app.mode() === "code" ? "Code" : "Chat"));
 
   const modelSummary = createMemo(() => {
     const tier = app.modelTier();
@@ -201,8 +199,8 @@ export function PromptComposer(props: PromptComposerProps) {
       return "Send a follow-up, or press esc to interrupt...";
     }
     return app.mode() === "code"
-      ? "Ask OpenCode V2 to inspect, edit, or run commands..."
-      : "Ask Mastra anything, or query Apple Notes / Calendar...";
+      ? "Ask to inspect, edit, or run commands..."
+      : "Ask anything, or query Apple Notes / Calendar...";
   });
 
   return (
