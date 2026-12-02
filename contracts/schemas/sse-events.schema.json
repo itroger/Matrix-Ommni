@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matrix-agent.local/contracts/sse-events.schema.json",
+  "title": "OmniAgentSSEEvents",
+  "description": "Unified SSE event envelope broadcast from Hono agent-server to CLI, Web, macOS, and iOS clients.",
+  "type": "object",
+  "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+  "properties": {
+    "eventId": { "type": "string" },
+    "sessionId": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "type": {
+      "type": "string",
+      "enum": [
+        "session.updated",
+        "mode.switched",
+        "message.started",
+        "message.delta",
+        "message.completed",
+        "tool.call",
+        "tool.result",
+        "code.diff",
+        "code.diagnostics",
+        "approval.requested",
+        "approval.resolved",
+        "memory.synced",
+        "heartbeat",
+        "error"
+      ]
+    },
+    "payload": { "type": "object" }
+  }
+}

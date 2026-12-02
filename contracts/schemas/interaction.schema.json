@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matrix-agent.local/contracts/interaction.schema.json",
+  "title": "OmniAgentInteraction",
+  "description": "Cross-platform interaction modes, sessions, and message contracts shared by TS (CLI/Web/Server) and Swift 6 (macOS/iOS).",
+  "$defs": {
+    "InteractionMode": {
+      "type": "string",
+      "enum": ["chat", "code"],
+      "description": "chat = Mastra assistant engine; code = OpenCode V2 coding engine"
+    },
+    "ClientPlatform": {
+      "type": "string",
+      "enum": ["cli", "web", "macos", "ios"]
+    },
+    "ModelTier": {
+      "type": "string",
+      "enum": ["auto", "local", "cloud-fast", "cloud-reasoning"]
+    },
+    "MessageRole": {
+      "type": "string",
+      "enum": ["system", "user", "assistant", "tool"]
+    },
+    "Session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "mode", "title", "modelTier", "createdAt", "updatedAt"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "mode": { "$ref": "#/$defs/InteractionMode" },
+        "title": { "type": "string" },
+        "workspacePath": { "type": ["string", "null"] },
+        "mastraThreadId": { "type": ["string", "null"] },
+        "opencodeSessionId": { "type": ["string", "null"] },
+        "modelTier": { "$ref": "#/$defs/ModelTier" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sessionId", "role", "mode", "content", "createdAt"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "sessionId": { "type": "string", "format": "uuid" },
+        "role": { "$ref": "#/$defs/MessageRole" },
+        "mode": { "$ref": "#/$defs/InteractionMode" },
+        "content": { "type": "string" },
+        "platform": { "$ref": "#/$defs/ClientPlatform" },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

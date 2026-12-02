@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.matrix-agent.server</string>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/itroger/Documents/GitHub/Matrix-AI/ts-stack</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/itroger/.bun/bin/bun</string>
+        <string>run</string>
+        <string>--filter</string>
+        <string>@matrix-agent/agent-server</string>
+        <string>start</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/itroger/Library/Logs/matrix-agent/agent-server.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/itroger/Library/Logs/matrix-agent/agent-server.stderr.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/Users/itroger/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>OMNI_PORT</key>
+        <string>3000</string>
+    </dict>
+</dict>
+</plist>

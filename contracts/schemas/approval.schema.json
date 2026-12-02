@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matrix-agent.local/contracts/approval.schema.json",
+  "title": "OmniAgentApproval",
+  "description": "High-risk tool execution suspension & cross-device approval contract.",
+  "$defs": {
+    "ApprovalRiskLevel": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "critical"]
+    },
+    "ApprovalStatus": {
+      "type": "string",
+      "enum": ["pending", "approved", "denied", "expired"]
+    },
+    "ApprovalDecision": {
+      "type": "string",
+      "enum": ["approve_once", "approve_session", "deny"]
+    },
+    "ApprovalRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sessionId", "engine", "toolName", "riskLevel", "summary", "payload", "status", "createdAt"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "sessionId": { "type": "string", "format": "uuid" },
+        "engine": { "type": "string", "enum": ["mastra", "opencode"] },
+        "toolName": { "type": "string" },
+        "riskLevel": { "$ref": "#/$defs/ApprovalRiskLevel" },
+        "summary": { "type": "string" },
+        "payload": { "type": "object" },
+        "status": { "$ref": "#/$defs/ApprovalStatus" },
+        "decidedByPlatform": { "type": ["string", "null"], "enum": ["cli", "web", "macos", "ios", null] },
+        "reason": { "type": ["string", "null"] },
+        "expiresAt": { "type": ["string", "null"], "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "decidedAt": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}

@@ -1,0 +1,130 @@
+export interface BuiltinSlashCommand {
+  name: string;
+  aliases: string[];
+  usage: string;
+  category: "Session" | "Mode & Model" | "View & Theme" | "System";
+  keybindHint?: string;
+  description: string;
+}
+
+export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
+  {
+    name: "new",
+    aliases: ["clear"],
+    usage: "/new [title]",
+    category: "Session",
+    keybindHint: "ctrl+x n",
+    description: "新建会话（可附带标题）",
+  },
+  {
+    name: "sessions",
+    aliases: ["s", "history", "resume"],
+    usage: "/sessions",
+    category: "Session",
+    keybindHint: "ctrl+s",
+    description: "搜索并切换历史会话",
+  },
+  {
+    name: "mode",
+    aliases: ["chat", "code"],
+    usage: "/mode [chat|code]",
+    category: "Mode & Model",
+    keybindHint: "tab",
+    description: "无缝切换 Chat Mode (Mastra) ↔ Code Mode (OpenCode V2)",
+  },
+  {
+    name: "tier",
+    aliases: ["model", "m", "models"],
+    usage: "/tier [auto|local|cloud-fast|cloud-reasoning]",
+    category: "Mode & Model",
+    keybindHint: "ctrl+k",
+    description: "切换模型路由档位（本地 MLX / DeepSeek / Claude）",
+  },
+  {
+    name: "sidebar",
+    aliases: ["b"],
+    usage: "/sidebar",
+    category: "View & Theme",
+    keybindHint: "ctrl+b",
+    description: "显示或隐藏右侧上下文与变更侧边栏",
+  },
+  {
+    name: "details",
+    aliases: ["tools"],
+    usage: "/details",
+    category: "View & Theme",
+    keybindHint: "ctrl+o",
+    description: "展开或收起工具输出与 Diff 详情",
+  },
+  {
+    name: "theme",
+    aliases: ["t", "themes"],
+    usage: "/theme [name]",
+    category: "View & Theme",
+    keybindHint: "ctrl+x t",
+    description: "切换终端主题（Matrix / OpenCode / TokyoNight / Catppuccin）",
+  },
+  {
+    name: "home",
+    aliases: [],
+    usage: "/home",
+    category: "View & Theme",
+    keybindHint: "ctrl+x h",
+    description: "返回启动欢迎首页视图",
+  },
+  {
+    name: "status",
+    aliases: ["info", "mcp", "mcps"],
+    usage: "/status",
+    category: "System",
+    keybindHint: "ctrl+x i",
+    description: "查看 agent-server、PostgreSQL、MLX 队列与 MCP 工具状态",
+  },
+  {
+    name: "help",
+    aliases: ["h", "?"],
+    usage: "/help",
+    category: "System",
+    keybindHint: "ctrl+p",
+    description: "查看快捷键速查表与斜杠命令说明",
+  },
+  {
+    name: "quit",
+    aliases: ["exit", "q"],
+    usage: "/quit",
+    category: "System",
+    keybindHint: "ctrl+c",
+    description: "安全退出 Matrix Agent CLI",
+  },
+];
+
+export interface SlashSuggestionItem {
+  command: string;
+  description: string;
+  keybindHint?: string;
+}
+
+export function matchSlashSuggestions(input: string): SlashSuggestionItem[] {
+  const trimmed = input.trimStart();
+  if (!trimmed.startsWith("/")) return [];
+  const afterSlash = trimmed.slice(1);
+  if (afterSlash.includes(" ") || afterSlash.includes("\n")) return [];
+  const token = afterSlash.toLowerCase();
+
+  const all = BUILTIN_SLASH_COMMANDS.map((cmd) => ({
+    command: `/${cmd.name}`,
+    aliases: cmd.aliases,
+    keybindHint: cmd.keybindHint,
+    description: cmd.description,
+  }));
+
+  if (!token) return all.slice(0, 8);
+
+  return all
+    .filter(
+      (item) =>
+        item.command.slice(1).toLowerCase().startsWith(token) ||
+        item.aliases.some((alias) => alias.toLowerCase().startsWith(token)),
+    )
+    .slice(0, 8);
+}

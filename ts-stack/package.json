@@ -1,0 +1,23 @@
+{
+  "name": "matrix-agent-ts-stack",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "up": "../infra/scripts/start-all.sh",
+    "down": "../infra/scripts/stop-all.sh",
+    "dev:server": "bun run --filter @matrix-agent/agent-server dev",
+    "start:server": "bun run --filter @matrix-agent/agent-server start",
+    "dev:cli": "bun run --cwd apps/cli dev",
+    "start:cli": "bun run --cwd apps/cli start",
+    "build:cli": "bun run --cwd apps/cli build",
+    "dev:web": "bun run --filter @matrix-agent/web dev",
+    "typecheck": "bun run --filter '*' typecheck"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}

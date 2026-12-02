@@ -1,0 +1,316 @@
+import { type Context, Hono } from "hono";
+import { cors } from "hono/cors";
+import { streamSSE } from "hono/streaming";
+import {
+  ApprovalDecisionRequestSchema,
+  CreateSessionRequestSchema,
+  SendMessageRequestSchema,
+  SwitchModeRequestSchema,
+} from "@matrix-agent/shared-types";
+import {
+  loadCoreConfig,
+  MCPRegistry,
+  ModelRouter,
+  PgVectorStore,
+  type CoreConfig,
+} from "@matrix-agent/core-infra";
+import { ApprovalGate } from "./approval/gate.ts";
+import { MemoryBridge } from "./bridge/memory-bridge.ts";
+import { SSEEventBus } from "./bus/sse-bus.ts";
+import { MastraChatEngine } from "./engines/mastra-engine.ts";
+import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
+
+export interface AgentServerRuntime {
+  app: Hono;
+  config: CoreConfig;
+  store: PgVectorStore;
+  mcpRegistry: MCPRegistry;
+  bus: SSEEventBus;
+}
+
+export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime {
+  const app = new Hono();
+  const store = new PgVectorStore(config.DATABASE_URL);
+  const modelRouter = new ModelRouter(config);
+  const mcpRegistry = new MCPRegistry({ enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS });
+  const bus = new SSEEventBus();
+  const approvalGate = new ApprovalGate(store, bus);
+  const memoryBridge = new MemoryBridge(store, bus);
+
+  const mastraEngine = new MastraChatEngine({
+    modelRouter,
+    store,
+    mcpRegistry,
+    approvalGate,
+    memoryBridge,
+    bus,
+  });
+
+  const opencodeEngine = new OpenCodeV2Engine({
+    config,
+    modelRouter,
+    store,
+    approvalGate,
+    memoryBridge,
+    bus,
+  });
+
+  const activeTurnAborts = new Map<string, AbortController>();
+
+  app.use("*", cors());
+
+  // Optional Bearer token guard for Tailscale / multi-device access
+  app.use("/api/*", async (c, next) => {
+    if (!config.OMNI_AUTH_TOKEN || config.OMNI_AUTH_TOKEN === "change-me-in-tailscale-or-local") {
+      return next();
+    }
+    const authHeader = c.req.header("Authorization");
+    if (authHeader !== `Bearer ${config.OMNI_AUTH_TOKEN}`) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    return next();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Health & Telemetry
+  // ---------------------------------------------------------------------------
+  app.get("/health", async (c) => {
+    const [dbHealth, mlxHealth] = await Promise.all([
+      store.healthCheck(),
+      modelRouter.checkLocalMLXHealth(),
+    ]);
+
+    return c.json({
+      status: dbHealth.ok ? "ok" : "degraded",
+      timestamp: new Date().toISOString(),
+      services: {
+        postgres: dbHealth,
+        mlxLocal: mlxHealth,
+        mlxModels: modelRouter.listLocalModels(),
+        mlxQueue: modelRouter.mlxQueue.snapshot(),
+        sseConnections: bus.activeConnectionCount(),
+        mcpToolsCount: mcpRegistry.listTools().length,
+      },
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Sessions & Mode Switching (Chat <-> Code)
+  // ---------------------------------------------------------------------------
+  app.post("/api/v1/sessions", async (c) => {
+    const parsed = CreateSessionRequestSchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    const session = await store.createSession({
+      mode: parsed.data.mode,
+      title: parsed.data.title ?? (parsed.data.mode === "code" ? "Coding Session" : "Chat Session"),
+      workspacePath: parsed.data.workspacePath ?? config.OPENCODE_DEFAULT_WORKSPACE,
+      modelTier: parsed.data.modelTier,
+    });
+
+    bus.emit(session.id, "session.updated", { session });
+    return c.json({ session }, 201);
+  });
+
+  app.get("/api/v1/sessions", async (c) => {
+    const sessions = await store.listSessions(50);
+    return c.json({ sessions });
+  });
+
+  app.get("/api/v1/sessions/:id", async (c) => {
+    const session = await store.getSession(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+    const messages = await store.listMessages(session.id, 100);
+    return c.json({ session, messages });
+  });
+
+  app.patch("/api/v1/sessions/:id/mode", async (c) => {
+    const sessionId = c.req.param("id");
+    const existing = await store.getSession(sessionId);
+    if (!existing) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = SwitchModeRequestSchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    let bridgedMemoryCount = 0;
+    if (parsed.data.syncMemory && existing.mode !== parsed.data.mode) {
+      const syncResult = await memoryBridge.syncOnModeSwitch(sessionId, existing.mode, parsed.data.mode);
+      bridgedMemoryCount = syncResult.entriesSynced;
+    }
+
+    const updated = await store.updateSessionMode(sessionId, parsed.data.mode, parsed.data.workspacePath);
+    if (!updated) return c.json({ error: "Failed to update session" }, 500);
+
+    bus.emit(sessionId, "mode.switched", {
+      from: existing.mode,
+      to: updated.mode,
+      bridgedMemoryCount,
+    });
+    bus.emit(sessionId, "session.updated", { session: updated });
+
+    return c.json({ session: updated, bridgedMemoryCount });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Unified Message Dispatch (Mastra vs OpenCode V2)
+  // ---------------------------------------------------------------------------
+  app.post("/api/v1/sessions/:id/messages", async (c) => {
+    const sessionId = c.req.param("id");
+    const session = await store.getSession(sessionId);
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = SendMessageRequestSchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    await store.appendMessage({
+      sessionId: session.id,
+      role: "user",
+      mode: session.mode,
+      platform: parsed.data.platform,
+      content: parsed.data.content,
+      metadata: parsed.data.context ? { context: parsed.data.context } : {},
+    });
+
+    const assistantMessageId = crypto.randomUUID();
+    activeTurnAborts.get(session.id)?.abort();
+    const abortController = new AbortController();
+    activeTurnAborts.set(session.id, abortController);
+
+    // Run engine asynchronously so responses stream over the global SSE bus to all subscribed devices
+    const runner =
+      session.mode === "code"
+        ? opencodeEngine.handleMessage(session, parsed.data, assistantMessageId, abortController.signal)
+        : mastraEngine.handleMessage(session, parsed.data, assistantMessageId, abortController.signal);
+
+    runner
+      .catch((err) => {
+        if (abortController.signal.aborted) return;
+        bus.emit(session.id, "error", {
+          code: "ENGINE_EXECUTION_ERROR",
+          message: err instanceof Error ? err.message : String(err),
+          recoverable: true,
+        });
+      })
+      .finally(() => {
+        if (activeTurnAborts.get(session.id) === abortController) {
+          activeTurnAborts.delete(session.id);
+        }
+      });
+
+    return c.json({ accepted: true, messageId: assistantMessageId, mode: session.mode }, 202);
+  });
+
+  app.post("/api/v1/sessions/:id/abort", (c) => {
+    const sessionId = c.req.param("id");
+    const ctrl = activeTurnAborts.get(sessionId);
+    if (ctrl) {
+      ctrl.abort();
+      activeTurnAborts.delete(sessionId);
+    }
+    return c.json({ aborted: Boolean(ctrl) });
+  });
+
+  // ---------------------------------------------------------------------------
+  // High-Risk Permission Approval Endpoints
+  // ---------------------------------------------------------------------------
+  app.get("/api/v1/approvals/pending", async (c) => {
+    const approvals = await store.listPendingApprovals();
+    return c.json({ approvals });
+  });
+
+  app.post("/api/v1/approvals/:id/decision", async (c) => {
+    const approvalId = c.req.param("id");
+    const parsed = ApprovalDecisionRequestSchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "Invalid decision", details: parsed.error.flatten() }, 400);
+    }
+
+    const updated = await approvalGate.submitDecision(
+      approvalId,
+      parsed.data.decision,
+      parsed.data.platform,
+      parsed.data.reason,
+    );
+
+    if (!updated) return c.json({ error: "Approval request not found" }, 404);
+    return c.json({ approval: updated });
+  });
+
+  // ---------------------------------------------------------------------------
+  // MCP Tools Discovery
+  // ---------------------------------------------------------------------------
+  app.get("/api/v1/mcp/tools", (c) => {
+    const tools = mcpRegistry.listTools().map((t) => ({
+      name: t.name,
+      serverId: t.serverId,
+      description: t.description,
+      riskLevel: t.riskLevel,
+      inputSchema: t.inputSchema,
+    }));
+    return c.json({ tools });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Global & Per-Session SSE Event Streams
+  // ---------------------------------------------------------------------------
+  const handleSSE = (c: Context, sessionId: string | null) => {
+    const lastEventId = c.req.header("Last-Event-ID") ?? null;
+
+    return streamSSE(c, async (stream) => {
+      const unsubscribe = bus.subscribe(
+        sessionId,
+        (event) => {
+          void stream.writeSSE({
+            id: event.eventId,
+            event: event.type,
+            data: JSON.stringify(event),
+          });
+        },
+        lastEventId,
+      );
+
+      const sendHeartbeat = () => {
+        const eventId = bus.nextEventId();
+        return stream.writeSSE({
+          id: eventId,
+          event: "heartbeat",
+          data: JSON.stringify({
+            eventId,
+            sessionId: sessionId ?? "global",
+            timestamp: new Date().toISOString(),
+            type: "heartbeat",
+            payload: { activeConnections: bus.activeConnectionCount() },
+          }),
+        });
+      };
+
+      // Flush initial SSE frame immediately so HTTP clients resolve headers without waiting for the first interval
+      await sendHeartbeat();
+
+      const heartbeatTimer = setInterval(() => {
+        void sendHeartbeat();
+      }, 20_000);
+
+      stream.onAbort(() => {
+        clearInterval(heartbeatTimer);
+        unsubscribe();
+      });
+
+      // Keep stream open until client disconnects
+      await new Promise<void>((resolve) => {
+        stream.onAbort(() => resolve());
+      });
+    });
+  };
+
+  app.get("/api/v1/events", (c) => handleSSE(c, null));
+  app.get("/api/v1/sessions/:id/events", (c) => handleSSE(c, c.req.param("id")));
+
+  return { app, config, store, mcpRegistry, bus };
+}

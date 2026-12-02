@@ -1,0 +1,238 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
+
+export interface MCPToolDefinition {
+  name: string;
+  serverId: string;
+  description: string;
+  riskLevel: ApprovalRiskLevel;
+  inputSchema: Record<string, unknown>;
+  execute: (args: Record<string, unknown>) => Promise<unknown>;
+}
+
+export interface ExternalMCPServerConfig {
+  id: string;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+  defaultRiskLevel?: ApprovalRiskLevel;
+}
+
+async function runAppleScript(script: string): Promise<string> {
+  const proc = Bun.spawn(["osascript", "-e", script], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`AppleScript failed (${exitCode}): ${stderr.trim()}`);
+  }
+  return stdout.trim();
+}
+
+/**
+ * Central MCP Registry for Matrix Agent.
+ * Hosts built-in macOS AppleScript tools (Calendar, Notes, Reminders) and Git helpers,
+ * and mounts external stdio MCP servers via `@modelcontextprotocol/sdk`.
+ */
+export class MCPRegistry {
+  private readonly tools = new Map<string, MCPToolDefinition>();
+  private readonly externalClients = new Map<string, Client>();
+
+  constructor(options?: { enableAppleScripts?: boolean }) {
+    if (options?.enableAppleScripts ?? true) {
+      this.registerBuiltInMacOSTools();
+    }
+    this.registerBuiltInGitTools();
+  }
+
+  registerTool(tool: MCPToolDefinition): void {
+    this.tools.set(tool.name, tool);
+  }
+
+  listTools(): MCPToolDefinition[] {
+    return Array.from(this.tools.values());
+  }
+
+  getTool(name: string): MCPToolDefinition | undefined {
+    return this.tools.get(name);
+  }
+
+  async invokeTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const tool = this.tools.get(name);
+    if (!tool) {
+      throw new Error(`MCP tool not found: ${name}`);
+    }
+    return tool.execute(args);
+  }
+
+  /**
+   * Connects an external stdio MCP server and registers all of its exposed tools.
+   */
+  async mountStdioServer(config: ExternalMCPServerConfig): Promise<string[]> {
+    const transport = new StdioClientTransport({
+      command: config.command,
+      args: config.args,
+      env: config.env,
+    });
+    const client = new Client(
+      { name: "matrix-agent-mcp-host", version: "0.1.0" },
+      { capabilities: {} },
+    );
+    await client.connect(transport);
+    this.externalClients.set(config.id, client);
+
+    const { tools } = await client.listTools();
+    const registeredNames: string[] = [];
+
+    for (const remoteTool of tools) {
+      const namespaced = `${config.id}.${remoteTool.name}`;
+      this.registerTool({
+        name: namespaced,
+        serverId: config.id,
+        description: remoteTool.description ?? "",
+        riskLevel: config.defaultRiskLevel ?? "medium",
+        inputSchema: (remoteTool.inputSchema as Record<string, unknown>) ?? {},
+        execute: async (args) => {
+          return client.callTool({
+            name: remoteTool.name,
+            arguments: args,
+          });
+        },
+      });
+      registeredNames.push(namespaced);
+    }
+
+    return registeredNames;
+  }
+
+  async closeAll(): Promise<void> {
+    await Promise.all(
+      Array.from(this.externalClients.values()).map((client) => client.close().catch(() => {})),
+    );
+    this.externalClients.clear();
+  }
+
+  private registerBuiltInMacOSTools(): void {
+    this.registerTool({
+      name: "apple.notes.list",
+      serverId: "builtin-apple",
+      description: "List recent Apple Notes titles on macOS via AppleScript.",
+      riskLevel: "low",
+      inputSchema: {
+        type: "object",
+        properties: {
+          limit: { type: "number", default: 10 },
+        },
+      },
+      execute: async (args) => {
+        const limit = Math.min(Math.max(Number(args.limit ?? 10), 1), 50);
+        const script = `
+          tell application "Notes"
+            set noteTitles to {}
+            set allNotes to notes
+            set maxCount to ${limit}
+            if (count of allNotes) < maxCount then set maxCount to (count of allNotes)
+            repeat with i from 1 to maxCount
+              set end of noteTitles to name of item i of allNotes
+            end repeat
+            return noteTitles
+          end tell
+        `;
+        const output = await runAppleScript(script);
+        return { titles: output ? output.split(", ") : [] };
+      },
+    });
+
+    this.registerTool({
+      name: "apple.calendar.today",
+      serverId: "builtin-apple",
+      description: "Read today's macOS Calendar events via AppleScript.",
+      riskLevel: "low",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        const script = `
+          set todayStart to current date
+          set time of todayStart to 0
+          set todayEnd to todayStart + (1 * days)
+          tell application "Calendar"
+            set results to {}
+            repeat with cal in calendars
+              set evts to (every event of cal whose start date >= todayStart and start date < todayEnd)
+              repeat with e in evts
+                set end of results to (summary of e & " @ " & (start date of e as string))
+              end repeat
+            end repeat
+            return results
+          end tell
+        `;
+        const output = await runAppleScript(script);
+        return { events: output ? output.split(", ") : [] };
+      },
+    });
+
+    this.registerTool({
+      name: "apple.notes.create",
+      serverId: "builtin-apple",
+      description: "Create a new note in macOS Notes app via AppleScript.",
+      riskLevel: "medium",
+      inputSchema: {
+        type: "object",
+        required: ["title", "body"],
+        properties: {
+          title: { type: "string" },
+          body: { type: "string" },
+        },
+      },
+      execute: async (args) => {
+        const title = String(args.title ?? "Untitled").replace(/"/g, '\\"');
+        const body = String(args.body ?? "").replace(/"/g, '\\"');
+        const script = `
+          tell application "Notes"
+            make new note at folder "Notes" with properties {name:"${title}", body:"${body}"}
+          end tell
+        `;
+        await runAppleScript(script);
+        return { created: true, title };
+      },
+    });
+  }
+
+  private registerBuiltInGitTools(): void {
+    this.registerTool({
+      name: "git.status",
+      serverId: "builtin-git",
+      description: "Inspect git status of a local workspace path.",
+      riskLevel: "low",
+      inputSchema: {
+        type: "object",
+        required: ["workspacePath"],
+        properties: {
+          workspacePath: { type: "string" },
+        },
+      },
+      execute: async (args) => {
+        const cwd = String(args.workspacePath ?? process.cwd());
+        const proc = Bun.spawn(["git", "status", "--short", "--branch"], {
+          cwd,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        if (exitCode !== 0) {
+          throw new Error(`git status failed: ${stderr.trim()}`);
+        }
+        return { status: stdout.trim() };
+      },
+    });
+  }
+}

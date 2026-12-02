@@ -1,0 +1,274 @@
+import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
+import { Tone } from "../../components/Tone.tsx";
+import { type TranscriptEntry, useApp } from "../../state/app-context.tsx";
+import { resolveModeColor } from "../../theme.ts";
+import { ToolBlock } from "./ToolBlock.tsx";
+
+function formatClock(iso?: string, ms?: number): string {
+  const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function shortModelName(modelId?: string): string {
+  if (!modelId) return "";
+  const parts = modelId.split("/");
+  return parts[parts.length - 1] ?? modelId;
+}
+
+/**
+ * OpenCode V2 `UserMessage` card:
+ * Heavy left border in active mode color over elevated element fill.
+ */
+function UserTurn(props: { entry: TranscriptEntry }) {
+  const app = useApp();
+  const t = () => app.theme();
+  const borderColor = () => resolveModeColor(t(), props.entry.mode);
+
+  return (
+    <box
+      width="100%"
+      flexDirection="column"
+      border={["left"]}
+      borderStyle="heavy"
+      borderColor={borderColor()}
+      backgroundColor={t().bgElement}
+      paddingX={2}
+      paddingY={1}
+      gap={0}
+    >
+      <text fg={t().textBright} wrapMode="word">
+        {props.entry.content}
+      </text>
+    </box>
+  );
+}
+
+/**
+ * OpenCode V2 collapsible `ReasoningPart`:
+ * Expanded while streaming ("Thinking..."), collapses to "▸ Thought for X.Xs" on completion.
+ */
+function ReasoningPart(props: { text: string; streaming: boolean; elapsedSec: string }) {
+  const app = useApp();
+  const t = () => app.theme();
+  const [open, setOpen] = createSignal(false);
+
+  const expanded = createMemo(() => app.showToolDetails() || open() || props.streaming);
+  const label = createMemo(() =>
+    props.streaming
+      ? "Thinking..."
+      : props.elapsedSec
+        ? `Thought for ${props.elapsedSec}`
+        : "Thought",
+  );
+
+  return (
+    <Show when={props.text.trim().length > 0}>
+      <box
+        width="100%"
+        flexDirection="column"
+        border={["left"]}
+        borderStyle="single"
+        borderColor={t().borderSubtle}
+        paddingLeft={2}
+        onMouseDown={() => setOpen((v) => !v)}
+      >
+        <text fg={t().textDim} wrapMode="none">
+          <i>
+            {expanded() ? "▾ " : "▸ "}
+            {label()}
+          </i>
+        </text>
+        <Show when={expanded()}>
+          <text fg={t().textDim} wrapMode="word">
+            <i>{props.text.trim()}</i>
+          </text>
+        </Show>
+      </box>
+    </Show>
+  );
+}
+
+/**
+ * OpenCode V2 `AssistantMessage`:
+ * Reasoning -> Specialized ToolBlocks -> Inline Unified Diffs -> Streaming Markdown -> Error -> `▣ Engine · model · duration · clock` Footer
+ */
+function AssistantTurn(props: { entry: TranscriptEntry }) {
+  const app = useApp();
+  const t = () => app.theme();
+  const accent = () => resolveModeColor(t(), props.entry.mode);
+
+  const durationSec = createMemo(() => {
+    const start = props.entry.startedAtMs;
+    const end = props.entry.completedAtMs;
+    if (!start || !end) return "";
+    const sec = Math.max(0.1, (end - start) / 1000);
+    return `${sec.toFixed(1)}s`;
+  });
+
+  const engineLabel = createMemo(() =>
+    props.entry.engine === "opencode" ? "OpenCode V2" : "Mastra",
+  );
+
+  return (
+    <box width="100%" flexDirection="column" paddingX={1} gap={1}>
+      <Show when={Boolean(props.entry.reasoning && props.entry.reasoning.trim().length > 0)}>
+        <ReasoningPart
+          text={props.entry.reasoning ?? ""}
+          streaming={props.entry.streaming}
+          elapsedSec={durationSec()}
+        />
+      </Show>
+
+      <For each={props.entry.tools}>{(tool) => <ToolBlock tool={tool} />}</For>
+
+      <For each={props.entry.diffs}>
+        {(d) => (
+          <box
+            width="100%"
+            flexDirection="column"
+            border={["left"]}
+            borderStyle="heavy"
+            borderColor={t().secondary}
+            backgroundColor={t().bgPanel}
+            paddingX={2}
+            paddingY={0}
+          >
+            <text fg={t().secondary} wrapMode="none" truncate={true}>
+              <b>← patch</b> <Tone fg={t().textBright}>{d.filePath}</Tone>
+            </text>
+            <box width="100%" maxHeight={app.showToolDetails() ? 24 : 10} overflow="hidden">
+              <diff
+                width="100%"
+                diff={d.unifiedDiff}
+                view="unified"
+                syntaxStyle={app.syntaxStyle()}
+                addedBg={t().diffAddedBg}
+                removedBg={t().diffRemovedBg}
+                addedSignColor={t().diffAddedSign}
+                removedSignColor={t().diffRemovedSign}
+              />
+            </box>
+          </box>
+        )}
+      </For>
+
+      <Show when={props.entry.content.length > 0}>
+        <box width="100%" paddingLeft={1}>
+          <markdown
+            width="100%"
+            syntaxStyle={app.syntaxStyle()}
+            conceal={true}
+            streaming={props.entry.streaming}
+            content={props.entry.content}
+          />
+        </box>
+      </Show>
+
+      <Show when={Boolean(props.entry.error)}>
+        <box
+          width="100%"
+          border={["left"]}
+          borderStyle="heavy"
+          borderColor={t().error}
+          backgroundColor={t().bgPanel}
+          paddingX={2}
+          paddingY={0}
+        >
+          <text fg={t().error} wrapMode="word">
+            ✗ {props.entry.error}
+          </text>
+        </box>
+      </Show>
+
+      {/* OpenCode V2 Assistant Completion Footer (`▣ Agent · model · duration · HH:mm`) */}
+      <Show when={!props.entry.streaming}>
+        <box paddingLeft={1} flexDirection="row" alignItems="center">
+          <text fg={t().textDim} wrapMode="none" truncate={true}>
+            <Tone fg={accent()}>▣ </Tone>
+            <Tone fg={t().textMuted}>{engineLabel()}</Tone>
+            <Tone fg={t().textDim}>
+              {props.entry.modelId ? ` · ${shortModelName(props.entry.modelId)}` : ""}
+              {durationSec().length > 0 ? ` · ${durationSec()}` : ""}
+              {props.entry.usage
+                ? ` · ${props.entry.usage.promptTokens + props.entry.usage.completionTokens} tok`
+                : ""}
+              {formatClock(props.entry.createdAt, props.entry.completedAtMs)
+                ? ` · ${formatClock(props.entry.createdAt, props.entry.completedAtMs)}`
+                : ""}
+            </Tone>
+          </text>
+        </box>
+      </Show>
+    </box>
+  );
+}
+
+/**
+ * OpenCode V2 inline system / mode-switch divider row.
+ */
+function SystemTurn(props: { entry: TranscriptEntry }) {
+  const app = useApp();
+  const t = () => app.theme();
+
+  return (
+    <box paddingX={2}>
+      <text fg={t().textDim} wrapMode="none" truncate={true}>
+        ── <Tone fg={resolveModeColor(t(), props.entry.mode)}>{props.entry.content}</Tone> ──
+      </text>
+    </box>
+  );
+}
+
+export function Transcript() {
+  const app = useApp();
+  const t = () => app.theme();
+
+  return (
+    <scrollbox
+      width="100%"
+      flexGrow={1}
+      flexShrink={1}
+      stickyScroll={true}
+      stickyStart="bottom"
+      scrollY={true}
+      scrollX={false}
+      backgroundColor={t().bg}
+      paddingX={2}
+      paddingY={1}
+    >
+      <Show
+        when={app.transcript().length > 0}
+        fallback={
+          <box
+            width="100%"
+            flexGrow={1}
+            justifyContent="center"
+            alignItems="center"
+            paddingY={4}
+          >
+            <text fg={t().textDim} wrapMode="none">
+              Session ready · Press <Tone fg={t().textMuted}>tab</Tone> to switch Chat/Code or{" "}
+              <Tone fg={t().textMuted}>ctrl+p</Tone> for commands
+            </text>
+          </box>
+        }
+      >
+        <box width="100%" flexDirection="column" gap={1}>
+          <Index each={app.transcript()}>
+            {(entry) => (
+              <Switch fallback={<SystemTurn entry={entry()} />}>
+                <Match when={entry().role === "user"}>
+                  <UserTurn entry={entry()} />
+                </Match>
+                <Match when={entry().role === "assistant"}>
+                  <AssistantTurn entry={entry()} />
+                </Match>
+              </Switch>
+            )}
+          </Index>
+        </box>
+      </Show>
+    </scrollbox>
+  );
+}

@@ -1,0 +1,6 @@
+export const Layout = {
+  SESSION_SIDEBAR_WIDTH: 38,
+  WIDE_TERMINAL_THRESHOLD: 116,
+  HOME_MAX_WIDTH: 76,
+  DIALOG_WIDTH: 74,
+} as const;

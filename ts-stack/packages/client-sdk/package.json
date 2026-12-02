@@ -1,0 +1,15 @@
+{
+  "name": "@matrix-agent/client-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@matrix-agent/shared-types": "workspace:*"
+  }
+}
