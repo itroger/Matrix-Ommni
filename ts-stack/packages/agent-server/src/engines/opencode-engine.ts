@@ -1,6 +1,11 @@
 import { streamText } from "ai";
 import type { ApprovalRiskLevel, CodeDiffPayload, SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import type { CoreConfig, ModelRouter, PgVectorStore } from "@matrix-agent/core-infra";
+import {
+  sanitizeConversationHistory,
+  type CoreConfig,
+  type ModelRouter,
+  type PgVectorStore,
+} from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
@@ -77,14 +82,13 @@ export class OpenCodeV2Engine {
 
           const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
           const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+          const sanitizedMessages = sanitizeConversationHistory(history);
 
           const result = streamText({
             model: resolved.model,
             system: systemPrompt,
-            messages: history.map((msg) => ({
-              role: msg.role === "tool" ? "assistant" : msg.role,
-              content: msg.content,
-            })),
+            messages: sanitizedMessages,
+            maxTokens: this.deps.config.MLX_MAX_TOKENS,
             maxRetries: resolved.isLocal ? 0 : 2,
             abortSignal: combinedSignal,
             onError({ error }) {
@@ -130,19 +134,21 @@ export class OpenCodeV2Engine {
       );
     }
 
-    await this.deps.store.appendMessage({
-      sessionId: session.id,
-      role: "assistant",
-      mode: "code",
-      platform: input.platform,
-      content: fullText,
-      metadata: {
-        engine: "opencode",
-        workspacePath,
-        opencodeServerUsed: opencodeReachable,
-        modelId: resolved.modelId,
-      },
-    });
+    if (fullText.trim().length > 0) {
+      await this.deps.store.appendMessage({
+        sessionId: session.id,
+        role: "assistant",
+        mode: "code",
+        platform: input.platform,
+        content: fullText,
+        metadata: {
+          engine: "opencode",
+          workspacePath,
+          opencodeServerUsed: opencodeReachable,
+          modelId: resolved.modelId,
+        },
+      });
+    }
 
     this.deps.bus.emit(session.id, "message.completed", {
       messageId: assistantMessageId,

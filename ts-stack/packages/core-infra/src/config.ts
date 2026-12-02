@@ -18,6 +18,7 @@ const EnvSchema = z.object({
         .filter(Boolean),
     ),
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  MLX_MAX_TOKENS: z.coerce.number().int().positive().default(4096),
 
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_DEFAULT_MODEL: z.string().default("claude-sonnet-4-20250514"),

@@ -1,9 +1,76 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV1 } from "ai";
-import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
+import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
 import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
+
+/**
+ * Normalizes `mlx_lm.server` SSE chunks so `"reasoning":` (used by mlx-lm for Gemma 4 / QwQ)
+ * is mapped to `"reasoning_content":` expected by `@ai-sdk/openai-compatible`.
+ */
+const mlxCompatFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const res = await globalThis.fetch(input, init);
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!res.body || !contentType.includes("text/event-stream")) {
+    return res;
+  }
+
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const transformed = res.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        const text = decoder.decode(chunk, { stream: true });
+        const normalized = text.replace(/"reasoning":/g, '"reasoning_content":');
+        controller.enqueue(encoder.encode(normalized));
+      },
+      flush(controller) {
+        const tail = decoder.decode();
+        if (tail) {
+          controller.enqueue(encoder.encode(tail.replace(/"reasoning":/g, '"reasoning_content":')));
+        }
+      },
+    }),
+  );
+
+  return new Response(transformed, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+}) as typeof globalThis.fetch;
+
+/**
+ * Prepares multi-turn history for strict chat templates (e.g. Gemma 4):
+ * - Drops empty messages left by failed/aborted turns
+ * - Merges consecutive same-role messages so roles strictly alternate user / assistant
+ * - Ensures the conversation starts with a user message
+ */
+export function sanitizeConversationHistory(
+  history: Message[],
+): Array<{ role: "user" | "assistant"; content: string }> {
+  const cleaned: Array<{ role: "user" | "assistant"; content: string }> = [];
+
+  for (const msg of history) {
+    if (msg.role === "system") continue;
+    const text = msg.content.trim();
+    if (!text) continue;
+    const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
+
+    const prev = cleaned[cleaned.length - 1];
+    if (!prev) {
+      if (role === "assistant") continue;
+      cleaned.push({ role, content: text });
+    } else if (prev.role === role) {
+      prev.content = `${prev.content}\n\n${text}`;
+    } else {
+      cleaned.push({ role, content: text });
+    }
+  }
+
+  return cleaned;
+}
 
 export interface ResolvedModel {
   provider: "mlx" | "anthropic" | "deepseek";
@@ -28,6 +95,7 @@ export class ModelRouter {
       name: "mlx-lm",
       baseURL: config.MLX_BASE_URL,
       apiKey: "mlx-local",
+      fetch: mlxCompatFetch,
     });
 
     this.anthropicProvider = config.ANTHROPIC_API_KEY

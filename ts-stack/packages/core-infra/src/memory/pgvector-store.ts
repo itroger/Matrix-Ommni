@@ -148,10 +148,13 @@ export class PgVectorStore {
 
   async listMessages(sessionId: string, limit = 100): Promise<Message[]> {
     const { rows } = await this.pool.query(
-      `SELECT * FROM messages
-       WHERE session_id = $1
-       ORDER BY created_at ASC
-       LIMIT $2`,
+      `SELECT * FROM (
+         SELECT * FROM messages
+         WHERE session_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2
+       ) recent
+       ORDER BY created_at ASC`,
       [sessionId, limit],
     );
     return rows.map((row) => this.mapMessage(row));

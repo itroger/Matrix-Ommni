@@ -38,6 +38,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const memoryBridge = new MemoryBridge(store, bus);
 
   const mastraEngine = new MastraChatEngine({
+    config,
     modelRouter,
     store,
     mcpRegistry,

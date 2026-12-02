@@ -1,12 +1,19 @@
 import { Agent } from "@mastra/core/agent";
 import { streamText } from "ai";
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import type { MCPRegistry, ModelRouter, PgVectorStore } from "@matrix-agent/core-infra";
+import {
+  sanitizeConversationHistory,
+  type CoreConfig,
+  type MCPRegistry,
+  type ModelRouter,
+  type PgVectorStore,
+} from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 
 export interface MastraEngineDeps {
+  config: CoreConfig;
   modelRouter: ModelRouter;
   store: PgVectorStore;
   mcpRegistry: MCPRegistry;
@@ -73,17 +80,16 @@ export class MastraChatEngine {
       async () => {
         let streamError: unknown = null;
 
-        const timeoutSignal = AbortSignal.timeout(120_000);
+        const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
         const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+        const sanitizedMessages = sanitizeConversationHistory(history);
 
         // Stream via Vercel AI SDK fullStream so network/provider errors are never silently swallowed
         const result = streamText({
           model: agent.model as typeof resolved.model,
           system: systemPrompt,
-          messages: history.map((msg) => ({
-            role: msg.role === "tool" ? "assistant" : msg.role,
-            content: msg.content,
-          })),
+          messages: sanitizedMessages,
+          maxTokens: this.deps.config.MLX_MAX_TOKENS,
           maxRetries: resolved.isLocal ? 0 : 2,
           abortSignal: combinedSignal,
           onError({ error }) {
@@ -136,18 +142,20 @@ export class MastraChatEngine {
               }
             : undefined;
 
-        await this.deps.store.appendMessage({
-          sessionId: session.id,
-          role: "assistant",
-          mode: "chat",
-          platform: input.platform,
-          content: fullText,
-          metadata: {
-            engine: "mastra",
-            modelId: resolved.modelId,
-            provider: resolved.provider,
-          },
-        });
+        if (fullText.trim().length > 0) {
+          await this.deps.store.appendMessage({
+            sessionId: session.id,
+            role: "assistant",
+            mode: "chat",
+            platform: input.platform,
+            content: fullText,
+            metadata: {
+              engine: "mastra",
+              modelId: resolved.modelId,
+              provider: resolved.provider,
+            },
+          });
+        }
 
         this.deps.bus.emit(session.id, "message.completed", {
           messageId: assistantMessageId,
