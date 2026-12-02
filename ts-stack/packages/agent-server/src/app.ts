@@ -76,9 +76,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // Health & Telemetry
   // ---------------------------------------------------------------------------
   app.get("/health", async (c) => {
-    const [dbHealth, mlxHealth] = await Promise.all([
+    const [dbHealth, mlxHealth, opencodeHealth] = await Promise.all([
       store.healthCheck(),
       modelRouter.checkLocalMLXHealth(),
+      opencodeEngine.checkHealth(),
     ]);
 
     return c.json({
@@ -87,6 +88,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       services: {
         postgres: dbHealth,
         mlxLocal: mlxHealth,
+        opencodeV2: opencodeHealth,
         mlxModels: modelRouter.listLocalModels(),
         mlxQueue: modelRouter.mlxQueue.snapshot(),
         sseConnections: bus.activeConnectionCount(),

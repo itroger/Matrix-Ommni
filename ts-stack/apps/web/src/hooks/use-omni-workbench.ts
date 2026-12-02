@@ -1,0 +1,571 @@
+"use client";
+
+import {
+  type ConnectionState,
+  type HealthStatus,
+  type MCPToolSummary,
+  OmniClient,
+} from "@matrix-agent/client-sdk";
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  CodeDiffPayload,
+  EngineKind,
+  InteractionMode,
+  Message,
+  ModelTier,
+  OmniSSEEvent,
+  Session,
+} from "@matrix-agent/shared-types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+export interface WebToolCall {
+  callId: string;
+  engine: EngineKind;
+  toolName: string;
+  args: Record<string, unknown>;
+  status: "running" | "success" | "error";
+  result?: unknown;
+  startedAtMs?: number;
+  completedAtMs?: number;
+}
+
+export interface WebTranscriptEntry {
+  id: string;
+  role: "user" | "assistant" | "system";
+  mode: InteractionMode;
+  engine?: EngineKind;
+  modelId?: string;
+  content: string;
+  reasoning?: string;
+  tools: WebToolCall[];
+  diffs: CodeDiffPayload[];
+  streaming: boolean;
+  usage?: { promptTokens: number; completionTokens: number };
+  error?: string;
+  createdAt: string;
+  startedAtMs?: number;
+  completedAtMs?: number;
+}
+
+const DEFAULT_SERVER_URL =
+  process.env.NEXT_PUBLIC_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
+
+function mapPersistedMessages(messages: Message[]): WebTranscriptEntry[] {
+  return messages.map((m) => ({
+    id: m.id,
+    role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
+    mode: m.mode,
+    engine: (m.metadata?.engine as EngineKind | undefined) ?? (m.mode === "code" ? "opencode" : "mastra"),
+    modelId: m.metadata?.modelId as string | undefined,
+    content: m.content,
+    tools: [],
+    diffs: [],
+    streaming: false,
+    createdAt: m.createdAt,
+  }));
+}
+
+export function useOmniWorkbench() {
+  const client = useMemo(
+    () =>
+      new OmniClient({
+        baseUrl: DEFAULT_SERVER_URL,
+        authToken: process.env.NEXT_PUBLIC_OMNI_AUTH_TOKEN || undefined,
+      }),
+    [],
+  );
+
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [activeSession, setActiveSession] = useState<Session | null>(null);
+  const [mode, setMode] = useState<InteractionMode>("chat");
+  const [modelTier, setModelTier] = useState<ModelTier>("auto");
+
+  const [transcript, setTranscript] = useState<WebTranscriptEntry[]>([]);
+  const [sessionDiffs, setSessionDiffs] = useState<CodeDiffPayload[]>([]);
+  const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
+
+  const [isRunning, setIsRunning] = useState(false);
+  const [liveTps, setLiveTps] = useState(0);
+  const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [mcpTools, setMcpTools] = useState<MCPToolSummary[]>([]);
+  const [toast, setToast] = useState<{ text: string; tone: "info" | "success" | "warn" | "error" } | null>(
+    null,
+  );
+
+  const activeSessionIdRef = useRef<string | null>(null);
+  const modeRef = useRef<InteractionMode>(mode);
+  const streamStartRef = useRef(0);
+  const streamCharsRef = useRef(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  activeSessionIdRef.current = activeSession?.id ?? null;
+  modeRef.current = mode;
+
+  const notify = useCallback(
+    (text: string, tone: "info" | "success" | "warn" | "error" = "info") => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToast({ text, tone });
+      toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+    },
+    [],
+  );
+
+  const refreshTelemetry = useCallback(async () => {
+    const [h, tools, approvals, list] = await Promise.all([
+      client.getHealth().catch(() => null),
+      client.listMCPTools().catch(() => []),
+      client.listPendingApprovals().catch(() => []),
+      client.listSessions().catch(() => null),
+    ]);
+    if (h) setHealth(h);
+    setMcpTools(tools);
+    setPendingApprovals(approvals);
+    if (list) setSessions(list);
+  }, [client]);
+
+  const handleSSEEvent = useCallback(
+    (event: OmniSSEEvent) => {
+      const currentSid = activeSessionIdRef.current;
+
+      if (event.type === "approval.requested") {
+        setPendingApprovals((prev) =>
+          prev.some((a) => a.id === event.payload.request.id)
+            ? prev
+            : [...prev, event.payload.request],
+        );
+        notify(`Approval required: ${event.payload.request.toolName}`, "warn");
+        return;
+      }
+
+      if (event.type === "approval.resolved") {
+        setPendingApprovals((prev) => prev.filter((a) => a.id !== event.payload.request.id));
+        return;
+      }
+
+      if (currentSid && event.sessionId !== currentSid && event.sessionId !== "global") {
+        return;
+      }
+
+      switch (event.type) {
+        case "session.updated": {
+          const updated = event.payload.session;
+          if (updated.id === currentSid) {
+            setActiveSession(updated);
+            setMode(updated.mode);
+          }
+          setSessions((prev) =>
+            prev.some((s) => s.id === updated.id)
+              ? prev.map((s) => (s.id === updated.id ? updated : s))
+              : [updated, ...prev],
+          );
+          break;
+        }
+
+        case "mode.switched": {
+          setMode(event.payload.to);
+          const label = event.payload.to === "code" ? "Code" : "Chat";
+          setTranscript((prev) => [
+            ...prev,
+            {
+              id: `sys-mode-${event.eventId}`,
+              role: "system",
+              mode: event.payload.to,
+              content: `Mode switched to ${label} (${event.payload.bridgedMemoryCount} memories synced)`,
+              tools: [],
+              diffs: [],
+              streaming: false,
+              createdAt: event.timestamp,
+            },
+          ]);
+          break;
+        }
+
+        case "message.started": {
+          setIsRunning(true);
+          streamStartRef.current = Date.now();
+          streamCharsRef.current = 0;
+          setLiveTps(0);
+          const { messageId, engine, modelId } = event.payload;
+          setTranscript((prev) => {
+            if (prev.some((m) => m.id === messageId)) return prev;
+            return [
+              ...prev,
+              {
+                id: messageId,
+                role: "assistant",
+                mode: engine === "opencode" ? "code" : "chat",
+                engine,
+                modelId,
+                content: "",
+                reasoning: "",
+                tools: [],
+                diffs: [],
+                streaming: true,
+                createdAt: event.timestamp,
+                startedAtMs: streamStartRef.current,
+              },
+            ];
+          });
+          break;
+        }
+
+        case "message.delta": {
+          const { messageId, delta, reasoningDelta } = event.payload;
+          streamCharsRef.current += delta.length + (reasoningDelta?.length ?? 0);
+          const elapsed = Math.max(0.15, (Date.now() - streamStartRef.current) / 1000);
+          setLiveTps(Math.round((streamCharsRef.current / 4 / elapsed) * 10) / 10);
+          setTranscript((prev) =>
+            prev.map((item) =>
+              item.id === messageId
+                ? {
+                    ...item,
+                    content: item.content + delta,
+                    reasoning: reasoningDelta
+                      ? (item.reasoning ?? "") + reasoningDelta
+                      : item.reasoning,
+                  }
+                : item,
+            ),
+          );
+          break;
+        }
+
+        case "message.completed": {
+          setIsRunning(false);
+          setLiveTps(0);
+          const completedAtMs = Date.now();
+          const { messageId, content, engine, modelId, usage } = event.payload;
+          setTranscript((prev) => {
+            if (!prev.some((m) => m.id === messageId)) {
+              return [
+                ...prev,
+                {
+                  id: messageId,
+                  role: "assistant",
+                  mode: engine === "opencode" ? "code" : "chat",
+                  engine,
+                  modelId,
+                  content,
+                  tools: [],
+                  diffs: [],
+                  streaming: false,
+                  usage,
+                  createdAt: event.timestamp,
+                  startedAtMs: streamStartRef.current || completedAtMs,
+                  completedAtMs,
+                },
+              ];
+            }
+            return prev.map((item) =>
+              item.id === messageId
+                ? { ...item, content, engine, modelId, usage, streaming: false, completedAtMs }
+                : item,
+            );
+          });
+          break;
+        }
+
+        case "tool.call": {
+          const { callId, engine, toolName, args } = event.payload;
+          const startedAtMs = Date.now();
+          setTranscript((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === "assistant") {
+              return [
+                ...prev.slice(0, -1),
+                {
+                  ...last,
+                  tools: [
+                    ...last.tools,
+                    { callId, engine, toolName, args, status: "running", startedAtMs },
+                  ],
+                },
+              ];
+            }
+            return [
+              ...prev,
+              {
+                id: `tool-turn-${callId}`,
+                role: "assistant",
+                mode: engine === "opencode" ? "code" : "chat",
+                engine,
+                content: "",
+                tools: [{ callId, engine, toolName, args, status: "running", startedAtMs }],
+                diffs: [],
+                streaming: true,
+                createdAt: event.timestamp,
+                startedAtMs,
+              },
+            ];
+          });
+          break;
+        }
+
+        case "tool.result": {
+          const { callId, ok, result } = event.payload;
+          const completedAtMs = Date.now();
+          setTranscript((prev) =>
+            prev.map((item) =>
+              item.tools.some((t) => t.callId === callId)
+                ? {
+                    ...item,
+                    tools: item.tools.map((t) =>
+                      t.callId === callId
+                        ? { ...t, status: ok ? "success" : "error", result, completedAtMs }
+                        : t,
+                    ),
+                  }
+                : item,
+            ),
+          );
+          break;
+        }
+
+        case "code.diff": {
+          const diff = event.payload;
+          setSessionDiffs((prev) => [diff, ...prev.filter((d) => d.filePath !== diff.filePath)]);
+          setSelectedDiffPath(diff.filePath);
+          setTranscript((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === "assistant") {
+              return [...prev.slice(0, -1), { ...last, diffs: [...last.diffs, diff] }];
+            }
+            return [
+              ...prev,
+              {
+                id: `diff-${crypto.randomUUID()}`,
+                role: "assistant",
+                mode: "code",
+                engine: "opencode",
+                content: "",
+                tools: [],
+                diffs: [diff],
+                streaming: false,
+                createdAt: event.timestamp,
+              },
+            ];
+          });
+          break;
+        }
+
+        case "error": {
+          setIsRunning(false);
+          setLiveTps(0);
+          notify(event.payload.message, "error");
+          setTranscript((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === "assistant" && last.streaming) {
+              return [
+                ...prev.slice(0, -1),
+                { ...last, streaming: false, error: event.payload.message },
+              ];
+            }
+            return [
+              ...prev,
+              {
+                id: `err-${crypto.randomUUID()}`,
+                role: "assistant",
+                mode: modeRef.current,
+                engine: modeRef.current === "code" ? "opencode" : "mastra",
+                content: "",
+                tools: [],
+                diffs: [],
+                streaming: false,
+                error: event.payload.message,
+                createdAt: event.timestamp,
+              },
+            ];
+          });
+          break;
+        }
+
+        default:
+          break;
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    void refreshTelemetry();
+    const unsub = client.subscribeEvents(null, {
+      onEvent: handleSSEEvent,
+      onStateChange: setConnectionState,
+    });
+    const healthInterval = setInterval(() => {
+      void client
+        .getHealth()
+        .then(setHealth)
+        .catch(() => {});
+    }, 15_000);
+    return () => {
+      unsub();
+      clearInterval(healthInterval);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, [client, handleSSEEvent, refreshTelemetry]);
+
+  const startNewSession = useCallback(() => {
+    setActiveSession(null);
+    setTranscript([]);
+    setSessionDiffs([]);
+    setSelectedDiffPath(null);
+    setIsRunning(false);
+    setLiveTps(0);
+  }, []);
+
+  const selectSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        const { session, messages } = await client.getSession(sessionId);
+        setActiveSession(session);
+        setMode(session.mode);
+        setModelTier(session.modelTier);
+        setTranscript(mapPersistedMessages(messages));
+        setSessionDiffs([]);
+        setSelectedDiffPath(null);
+        setIsRunning(false);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Failed to load session", "error");
+      }
+    },
+    [client, notify],
+  );
+
+  const switchMode = useCallback(
+    async (nextMode: InteractionMode) => {
+      if (nextMode === modeRef.current) return;
+      const current = activeSession;
+      if (!current) {
+        setMode(nextMode);
+        return;
+      }
+      try {
+        const updated = await client.switchMode(current.id, {
+          mode: nextMode,
+          syncMemory: true,
+        });
+        setActiveSession(updated);
+        setMode(updated.mode);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Failed to switch mode", "error");
+      }
+    },
+    [activeSession, client, notify],
+  );
+
+  const sendMessage = useCallback(
+    async (rawText: string) => {
+      const content = rawText.trim();
+      if (!content) return;
+
+      try {
+        let current = activeSession;
+        if (!current) {
+          current = await client.createSession({
+            mode: modeRef.current,
+            title: content.slice(0, 56),
+            modelTier,
+          });
+          const created = current;
+          setActiveSession(created);
+          activeSessionIdRef.current = created.id;
+          setSessions((prev) =>
+            prev.some((s) => s.id === created.id)
+              ? prev.map((s) => (s.id === created.id ? created : s))
+              : [created, ...prev],
+          );
+        }
+
+        setTranscript((prev) => [
+          ...prev,
+          {
+            id: `user-${crypto.randomUUID()}`,
+            role: "user",
+            mode: current!.mode,
+            content,
+            tools: [],
+            diffs: [],
+            streaming: false,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+
+        setIsRunning(true);
+        await client.sendMessage(current.id, {
+          content,
+          platform: "web",
+          modelTier,
+        });
+      } catch (err) {
+        setIsRunning(false);
+        notify(err instanceof Error ? err.message : "Failed to send message", "error");
+      }
+    },
+    [activeSession, client, modelTier, notify],
+  );
+
+  const abortGeneration = useCallback(async () => {
+    const sid = activeSessionIdRef.current;
+    setIsRunning(false);
+    setLiveTps(0);
+    setTranscript((prev) =>
+      prev.map((m) =>
+        m.streaming ? { ...m, streaming: false, completedAtMs: Date.now() } : m,
+      ),
+    );
+    if (sid) {
+      await client.abortSession(sid).catch(() => {});
+    }
+    notify("Generation interrupted", "warn");
+  }, [client, notify]);
+
+  const replyApproval = useCallback(
+    async (approvalId: string, decision: ApprovalDecision) => {
+      try {
+        await client.submitApprovalDecision(approvalId, {
+          decision,
+          platform: "web",
+        });
+        setPendingApprovals((prev) => prev.filter((a) => a.id !== approvalId));
+        notify(
+          decision === "deny" ? "Action denied" : "Approved",
+          decision === "deny" ? "warn" : "success",
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Failed to submit decision", "error");
+      }
+    },
+    [client, notify],
+  );
+
+  return {
+    serverUrl: client.baseUrl,
+    sessions,
+    activeSession,
+    mode,
+    modelTier,
+    setModelTier,
+    transcript,
+    sessionDiffs,
+    selectedDiffPath,
+    setSelectedDiffPath,
+    pendingApprovals,
+    isRunning,
+    liveTps,
+    connectionState,
+    health,
+    mcpTools,
+    toast,
+    refreshTelemetry,
+    startNewSession,
+    selectSession,
+    switchMode,
+    sendMessage,
+    abortGeneration,
+    replyApproval,
+  };
+}

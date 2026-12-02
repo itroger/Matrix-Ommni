@@ -13,7 +13,8 @@
     "dev:cli": "bun run --cwd apps/cli dev",
     "start:cli": "bun run --cwd apps/cli start",
     "build:cli": "bun run --cwd apps/cli build",
-    "dev:web": "bun run --filter @matrix-agent/web dev",
+    "dev:web": "bun run --cwd apps/web dev",
+    "build:web": "bun run --cwd apps/web build",
     "typecheck": "bun run --filter '*' typecheck"
   },
   "devDependencies": {

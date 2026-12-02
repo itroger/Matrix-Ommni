@@ -1,3 +1,4 @@
+import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { streamText } from "ai";
 import type { ApprovalRiskLevel, CodeDiffPayload, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
@@ -20,19 +21,38 @@ export interface OpenCodeEngineDeps {
 }
 
 /**
- * Code Mode Engine powered by OpenCode V2.
+ * Code Mode Engine powered by OpenCode 2.x (`@opencode/client`).
  *
- * Responsibilities:
- * - Bridges to a local OpenCode V2 server (`OPENCODE_SERVER_URL`) when running, or executes
- *   through the unified ModelRouter + workspace guard with full SSE diff/diagnostic/approval hooks.
- * - Routes destructive shell commands & file writes through `ApprovalGate` so CLI, Web, macOS,
- *   and iPhone (APNs) can approve or deny before execution.
+ * - Connects to a local OpenCode 2.x Serve (`OPENCODE_SERVER_URL`, default `:4096`) via `@opencode/client`
+ *   for workspace indexing, LSP diagnostics, tool execution, live diffs, and permission handshakes.
+ * - Bridges OpenCode 2.x SSE events (`session.text.delta`, `session.reasoning.delta`, `session.tool.*`,
+ *   `permission.requested`, `session.execution.*`) directly onto the Matrix Agent global SSE bus.
+ * - Falls back cleanly to `ModelRouter` (local MLX Gemma 4 26B / Claude) when OpenCode Serve is offline.
  */
 export class OpenCodeV2Engine {
   private readonly deps: OpenCodeEngineDeps;
+  private readonly opencodeClient: OpenCodeClient;
+  private readonly ensuredSessions = new Set<string>();
 
   constructor(deps: OpenCodeEngineDeps) {
     this.deps = deps;
+    this.opencodeClient = OpenCode.make({
+      baseUrl: deps.config.OPENCODE_SERVER_URL.replace(/\/+$/, ""),
+    });
+  }
+
+  async checkHealth(): Promise<{ ok: boolean; version?: string; error?: string }> {
+    try {
+      const info = await this.opencodeClient.server.info({
+        signal: AbortSignal.timeout(1000),
+      });
+      return { ok: true, version: info.version };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 
   async handleMessage(
@@ -61,25 +81,32 @@ export class OpenCodeV2Engine {
       .filter(Boolean)
       .join("\n\n");
 
+    const opencodeHealth = await this.checkHealth();
+    const useOpenCodeV2 = opencodeHealth.ok && Boolean(session.opencodeSessionId);
+
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,
       engine: "opencode",
-      modelId: resolved.modelId,
+      modelId: useOpenCodeV2 ? `opencode-v2 (${opencodeHealth.version ?? "2.x"})` : resolved.modelId,
     });
 
-    // Check if an external OpenCode V2 daemon is reachable; otherwise fall back to direct routed stream
-    const opencodeReachable = await this.isOpenCodeServerReachable();
     let fullText = "";
 
-    if (opencodeReachable && session.opencodeSessionId) {
-      fullText = await this.forwardToOpenCodeV2(session, workspacePath, input.content, assistantMessageId);
+    if (useOpenCodeV2 && session.opencodeSessionId) {
+      fullText = await this.runViaOpenCodeV2Client(
+        session,
+        session.opencodeSessionId,
+        workspacePath,
+        input.content,
+        assistantMessageId,
+        signal,
+      );
     } else {
       await this.deps.modelRouter.executeWithGuard(
         resolved,
         `opencode:code:${session.id}`,
         async () => {
           let streamError: unknown = null;
-
           const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
           const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
           const sanitizedMessages = sanitizeConversationHistory(history);
@@ -144,8 +171,8 @@ export class OpenCodeV2Engine {
         metadata: {
           engine: "opencode",
           workspacePath,
-          opencodeServerUsed: opencodeReachable,
-          modelId: resolved.modelId,
+          opencodeServerUsed: useOpenCodeV2,
+          modelId: useOpenCodeV2 ? `opencode-v2 (${opencodeHealth.version ?? "2.x"})` : resolved.modelId,
         },
       });
     }
@@ -154,7 +181,7 @@ export class OpenCodeV2Engine {
       messageId: assistantMessageId,
       content: fullText,
       engine: "opencode",
-      modelId: resolved.modelId,
+      modelId: useOpenCodeV2 ? `opencode-v2 (${opencodeHealth.version ?? "2.x"})` : resolved.modelId,
     });
   }
 
@@ -249,49 +276,174 @@ export class OpenCodeV2Engine {
     return outcome;
   }
 
-  private async isOpenCodeServerReachable(): Promise<boolean> {
+  private async ensureRemoteSession(
+    opencodeSessionId: string,
+    title: string,
+    workspacePath: string,
+  ): Promise<void> {
+    if (this.ensuredSessions.has(opencodeSessionId)) return;
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 800);
-      const res = await fetch(`${this.deps.config.OPENCODE_SERVER_URL.replace(/\/+$/, "")}/health`, {
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      return res.ok;
+      await this.opencodeClient.session.get({ sessionID: opencodeSessionId });
     } catch {
-      return false;
+      await this.opencodeClient.session.create({
+        id: opencodeSessionId,
+        title,
+        location: { directory: workspacePath },
+      });
     }
+    this.ensuredSessions.add(opencodeSessionId);
   }
 
-  private async forwardToOpenCodeV2(
+  /**
+   * Executes a turn against OpenCode 2.x Serve using `@opencode/client`:
+   * subscribes to the V2 SSE event stream, submits the prompt, bridges tools/diffs/permissions,
+   * and supports `signal` interruption via `session.interrupt()`.
+   */
+  private async runViaOpenCodeV2Client(
     session: Session,
+    opencodeSessionId: string,
     workspacePath: string,
     prompt: string,
     assistantMessageId: string,
+    signal?: AbortSignal,
   ): Promise<string> {
-    const base = this.deps.config.OPENCODE_SERVER_URL.replace(/\/+$/, "");
-    const res = await fetch(`${base}/session/${session.opencodeSessionId}/message`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        directory: workspacePath,
-        parts: [{ type: "text", text: prompt }],
-      }),
+    await this.ensureRemoteSession(opencodeSessionId, session.title, workspacePath);
+
+    const streamController = new AbortController();
+    const onParentAbort = () => {
+      void this.opencodeClient.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
+      streamController.abort();
+    };
+    signal?.addEventListener("abort", onParentAbort, { once: true });
+
+    let fullText = "";
+    const events = this.opencodeClient.event.subscribe({
+      signal: streamController.signal,
     });
 
-    if (!res.ok) {
-      throw new Error(`OpenCode V2 server error (${res.status}): ${await res.text()}`);
-    }
-
-    const body = (await res.json()) as { text?: string; content?: string };
-    const text = body.text ?? body.content ?? "";
-
-    if (text) {
-      this.deps.bus.emit(session.id, "message.delta", {
-        messageId: assistantMessageId,
-        delta: text,
+    try {
+      // Submit prompt once event subscription is initialized
+      const promptPromise = this.opencodeClient.session.prompt({
+        sessionID: opencodeSessionId,
+        text: prompt,
       });
+
+      for await (const rawEvent of events) {
+        const evt = rawEvent as { type?: string; data?: Record<string, unknown> };
+        const data = evt.data ?? {};
+        if (data.sessionID && data.sessionID !== opencodeSessionId) continue;
+
+        switch (evt.type) {
+          case "session.text.delta": {
+            const delta = typeof data.delta === "string" ? data.delta : "";
+            if (delta) {
+              fullText += delta;
+              this.deps.bus.emit(session.id, "message.delta", {
+                messageId: assistantMessageId,
+                delta,
+              });
+            }
+            break;
+          }
+
+          case "session.reasoning.delta": {
+            const reasoningDelta = typeof data.delta === "string" ? data.delta : "";
+            if (reasoningDelta) {
+              this.deps.bus.emit(session.id, "message.delta", {
+                messageId: assistantMessageId,
+                delta: "",
+                reasoningDelta,
+              });
+            }
+            break;
+          }
+
+          case "session.tool.called": {
+            this.deps.bus.emit(session.id, "tool.call", {
+              callId: String(data.id ?? crypto.randomUUID()),
+              engine: "opencode",
+              toolName: String(data.name ?? "tool"),
+              args: (data.input as Record<string, unknown>) ?? {},
+            });
+            break;
+          }
+
+          case "session.tool.success":
+          case "session.tool.error": {
+            this.deps.bus.emit(session.id, "tool.result", {
+              callId: String(data.id ?? ""),
+              engine: "opencode",
+              toolName: String(data.name ?? "tool"),
+              ok: evt.type === "session.tool.success",
+              result: data.content ?? data.error ?? null,
+            });
+            break;
+          }
+
+          case "permission.requested": {
+            const requestID = String(data.id ?? "");
+            if (requestID) {
+              void this.deps.approvalGate
+                .requireApproval({
+                  sessionId: session.id,
+                  engine: "opencode",
+                  toolName: String(data.action ?? "opencode.permission"),
+                  riskLevel: "high",
+                  summary: String(data.message ?? `OpenCode permission: ${String(data.action ?? "action")}`),
+                  payload: data,
+                })
+                .then(({ approved }) =>
+                  this.opencodeClient.permission.reply({
+                    sessionID: opencodeSessionId,
+                    requestID,
+                    decision: approved ? "once" : "reject",
+                  }),
+                )
+                .catch(() => {});
+            }
+            break;
+          }
+
+          case "session.execution.succeeded":
+          case "session.execution.interrupted": {
+            streamController.abort();
+            break;
+          }
+
+          case "session.execution.failed": {
+            streamController.abort();
+            throw new Error(String(data.message ?? "OpenCode V2 execution failed"));
+          }
+
+          default:
+            break;
+        }
+      }
+
+      await promptPromise;
+
+      // Sync any workspace file diffs produced by OpenCode V2 onto the SSE bus
+      const diffs = await this.opencodeClient.session
+        .diff({ sessionID: opencodeSessionId })
+        .catch(() => []);
+      for (const fileDiff of diffs) {
+        if (!fileDiff.patch) continue;
+        this.deps.bus.emit(session.id, "code.diff", {
+          filePath: fileDiff.file,
+          originalContent: "",
+          modifiedContent: "",
+          unifiedDiff: fileDiff.patch,
+        });
+      }
+    } catch (err) {
+      if (!signal?.aborted && !streamController.signal.aborted) {
+        throw err;
+      }
+    } finally {
+      signal?.removeEventListener("abort", onParentAbort);
+      streamController.abort();
     }
-    return text;
+
+    return fullText;
   }
 }
