@@ -201,6 +201,129 @@ export class MCPRegistry {
         return { created: true, title };
       },
     });
+
+    this.registerTool({
+      name: "apple.browser.search",
+      serverId: "builtin-apple",
+      description:
+        "Open Google Chrome (or default macOS browser) and search the web for a query.",
+      riskLevel: "low",
+      inputSchema: {
+        type: "object",
+        required: ["query"],
+        properties: {
+          query: { type: "string", description: "Search keywords to look up in the browser" },
+          browser: {
+            type: "string",
+            description: 'macOS browser app name, defaults to "Google Chrome"',
+          },
+          engine: {
+            type: "string",
+            enum: ["google", "bing", "baidu"],
+            description: "Search engine to use (defaults to google)",
+          },
+        },
+      },
+      execute: async (args) => {
+        const query = String(args.query ?? "").trim();
+        if (!query) throw new Error("query is required");
+        const browser = String(args.browser ?? "Google Chrome").trim() || "Google Chrome";
+        const engine = String(args.engine ?? "google").toLowerCase();
+
+        const encoded = encodeURIComponent(query);
+        const url =
+          engine === "baidu"
+            ? `https://www.baidu.com/s?wd=${encoded}`
+            : engine === "bing"
+              ? `https://www.bing.com/search?q=${encoded}`
+              : `https://www.google.com/search?q=${encoded}`;
+
+        const proc = Bun.spawn(["open", "-a", browser, url], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [stderr, exitCode] = await Promise.all([
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        if (exitCode !== 0) {
+          // Fallback to system default browser if requested browser app is not installed
+          const fallback = Bun.spawn(["open", url], { stdout: "pipe", stderr: "pipe" });
+          const fbCode = await fallback.exited;
+          if (fbCode !== 0) {
+            throw new Error(`Failed to open browser: ${stderr.trim()}`);
+          }
+          return { opened: true, browser: "default", url, query };
+        }
+        return { opened: true, browser, url, query };
+      },
+    });
+
+    this.registerTool({
+      name: "apple.browser.open_url",
+      serverId: "builtin-apple",
+      description: "Open a specific http/https URL in Google Chrome (or default macOS browser).",
+      riskLevel: "low",
+      inputSchema: {
+        type: "object",
+        required: ["url"],
+        properties: {
+          url: { type: "string", description: "Full http:// or https:// URL to open" },
+          browser: {
+            type: "string",
+            description: 'macOS browser app name, defaults to "Google Chrome"',
+          },
+        },
+      },
+      execute: async (args) => {
+        const rawUrl = String(args.url ?? "").trim();
+        if (!/^https?:\/\//i.test(rawUrl)) {
+          throw new Error("URL must start with http:// or https://");
+        }
+        const browser = String(args.browser ?? "Google Chrome").trim() || "Google Chrome";
+        const proc = Bun.spawn(["open", "-a", browser, rawUrl], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const exitCode = await proc.exited;
+        if (exitCode !== 0) {
+          const fallback = Bun.spawn(["open", rawUrl], { stdout: "pipe", stderr: "pipe" });
+          await fallback.exited;
+          return { opened: true, browser: "default", url: rawUrl };
+        }
+        return { opened: true, browser, url: rawUrl };
+      },
+    });
+
+    this.registerTool({
+      name: "apple.app.open",
+      serverId: "builtin-apple",
+      description: 'Launch or focus a macOS application by name (e.g. "Google Chrome", "Notes", "Calendar").',
+      riskLevel: "low",
+      inputSchema: {
+        type: "object",
+        required: ["appName"],
+        properties: {
+          appName: { type: "string", description: "macOS application name" },
+        },
+      },
+      execute: async (args) => {
+        const appName = String(args.appName ?? "").trim();
+        if (!appName) throw new Error("appName is required");
+        const proc = Bun.spawn(["open", "-a", appName], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [stderr, exitCode] = await Promise.all([
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        if (exitCode !== 0) {
+          throw new Error(`Failed to open app "${appName}": ${stderr.trim()}`);
+        }
+        return { opened: true, appName };
+      },
+    });
   }
 
   private registerBuiltInGitTools(): void {

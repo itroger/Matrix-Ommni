@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "streamdown/styles.css";
+@source "../../node_modules/streamdown/dist/*.js";
 
 /* ============================================================================
    Claude Code Dual Theme Tokens (Warm Parchment Light & Warm Obsidian Dark)
@@ -32,6 +33,19 @@
   --cl-heading: #141311;
   --cl-scroll: #d6d0c4;
   --cl-scroll-hover: #bcb4a6;
+
+  /* shadcn/ui tokens consumed by Streamdown CodeBlock / Table / Modal */
+  --background: var(--cl-canvas);
+  --foreground: var(--cl-ink);
+  --card: var(--cl-surface);
+  --card-foreground: var(--cl-ink);
+  --muted: var(--cl-sidebar);
+  --muted-foreground: var(--cl-ink-muted);
+  --border: var(--cl-border);
+  --input: var(--cl-border);
+  --primary: var(--cl-terracotta);
+  --primary-foreground: var(--cl-terracotta-fg);
+  --radius: 0.625rem;
 }
 
 .dark {
@@ -62,6 +76,18 @@
   --cl-heading: #f6f2eb;
   --cl-scroll: #3a3630;
   --cl-scroll-hover: #504a41;
+
+  --background: var(--cl-canvas);
+  --foreground: var(--cl-ink);
+  --card: var(--cl-surface);
+  --card-foreground: var(--cl-ink);
+  --muted: var(--cl-sidebar);
+  --muted-foreground: var(--cl-ink-muted);
+  --border: var(--cl-border);
+  --input: var(--cl-border);
+  --primary: var(--cl-terracotta);
+  --primary-foreground: var(--cl-terracotta-fg);
+  --radius: 0.625rem;
 }
 
 @theme inline {

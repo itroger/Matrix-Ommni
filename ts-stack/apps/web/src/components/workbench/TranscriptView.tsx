@@ -1,11 +1,42 @@
 "use client";
 
 import type { CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
-import { useEffect, useRef, useState } from "react";
+import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import type { WebToolCall, WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
 import { ChevronIcon, DiffIcon, SparkIcon, TerminalIcon } from "../icons.tsx";
+
+class StreamdownErrorBoundary extends Component<
+  { content: string; children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { content: string; children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: { content: string }) {
+    if (this.state.hasError && prevProps.content !== this.props.content) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink">
+          {this.props.content}
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function formatClock(iso?: string, ms?: number): string {
   const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
@@ -265,13 +296,15 @@ export function TranscriptView({
 
               {entry.content.length > 0 && (
                 <div className="claude-streamdown">
-                  <Streamdown
-                    mode={entry.streaming ? "streaming" : "static"}
-                    isAnimating={entry.streaming}
-                    caret={entry.streaming ? "block" : undefined}
-                  >
-                    {entry.content}
-                  </Streamdown>
+                  <StreamdownErrorBoundary content={entry.content}>
+                    <Streamdown
+                      mode="streaming"
+                      isAnimating={entry.streaming}
+                      caret="block"
+                    >
+                      {entry.content}
+                    </Streamdown>
+                  </StreamdownErrorBoundary>
                 </div>
               )}
 

@@ -1,5 +1,5 @@
 import { Agent } from "@mastra/core/agent";
-import { streamText } from "ai";
+import { jsonSchema, streamText, tool, type CoreTool } from "ai";
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
   sanitizeConversationHistory,
@@ -46,9 +46,28 @@ export class MastraChatEngine {
     const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "chat");
     const history = await this.deps.store.listMessages(session.id, 30);
 
+    const mcpToolDefs = this.deps.mcpRegistry.listTools();
+    const aiTools: Record<string, CoreTool> = {};
+    for (const def of mcpToolDefs) {
+      // OpenAI/MLX/Gateway function names must match ^[a-zA-Z0-9_-]+$
+      const safeName = def.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+      aiTools[safeName] = tool({
+        description: def.description,
+        parameters: jsonSchema<Record<string, unknown>>(
+          (def.inputSchema && Object.keys(def.inputSchema).length > 0
+            ? def.inputSchema
+            : { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0],
+        ),
+        execute: async (args) => {
+          return this.executeMCPTool(session.id, def.name, args ?? {});
+        },
+      });
+    }
+
     const systemPrompt = [
       "You are Matrix Agent in Chat Mode (powered by Mastra).",
-      "Be concise, helpful, and leverage Apple ecosystem MCP tools when the user asks about Calendar, Notes, or Reminders.",
+      "Be concise, helpful, and directly invoke the available macOS/MCP tools whenever the user asks to open Chrome, search the web, open an app, check Calendar, manage Notes, or inspect Git status.",
+      "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
       memoryContext,
       input.context?.activeApp
         ? `[Active macOS Context] App: ${input.context.activeApp}${
@@ -84,11 +103,13 @@ export class MastraChatEngine {
         const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
         const sanitizedMessages = sanitizeConversationHistory(history);
 
-        // Stream via Vercel AI SDK fullStream so network/provider errors are never silently swallowed
+        // Stream via Vercel AI SDK fullStream with live MCP tool calling (maxSteps: 5)
         const result = streamText({
           model: agent.model as typeof resolved.model,
           system: systemPrompt,
           messages: sanitizedMessages,
+          tools: aiTools,
+          maxSteps: 5,
           maxTokens: this.deps.config.MLX_MAX_TOKENS,
           maxRetries: resolved.isLocal ? 0 : 2,
           abortSignal: combinedSignal,
