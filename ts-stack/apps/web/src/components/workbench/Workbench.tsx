@@ -199,6 +199,7 @@ export function Workbench() {
         <Composer
           mode={wb.mode}
           modelTier={wb.modelTier}
+          cloudConfigured={wb.health?.services.cloudGateway?.configured ?? false}
           isRunning={wb.isRunning}
           liveTps={wb.liveTps}
           disabled={wb.pendingApprovals.length > 0}

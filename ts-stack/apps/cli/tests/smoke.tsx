@@ -221,7 +221,7 @@ async function runSmokeTest() {
     const homeFrame = await setup.waitForFrame(
       (frame) =>
         frame.includes("Chat ·") &&
-        frame.includes("tier:auto") &&
+        frame.includes("MLX") &&
         frame.includes("4 MCP") &&
         frame.includes("Matrix Agent v0.1.0"),
       { maxPasses: 60 },

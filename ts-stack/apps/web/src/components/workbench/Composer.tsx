@@ -8,6 +8,7 @@ import { SendIcon, StopIcon } from "../icons.tsx";
 export interface ComposerProps {
   mode: InteractionMode;
   modelTier: ModelTier;
+  cloudConfigured?: boolean;
   isRunning: boolean;
   liveTps: number;
   disabled?: boolean;
@@ -16,16 +17,28 @@ export interface ComposerProps {
   onToggleMode: () => Promise<void>;
 }
 
-const MODEL_LABEL = (mode: InteractionMode, tier: ModelTier) => {
-  if (tier === "cloud-reasoning" || tier === "cloud-fast") {
-    return "deepseek/deepseek-v4.1-flash-1017";
+function resolveModelDisplay(
+  mode: InteractionMode,
+  tier: ModelTier,
+  cloudConfigured: boolean,
+): { model: string; source: "MLX" | "Vercel AI Gateway" } {
+  if (
+    tier === "cloud-reasoning" ||
+    tier === "cloud-fast" ||
+    (tier === "auto" && mode === "code" && cloudConfigured)
+  ) {
+    return { model: "deepseek/deepseek-v4.1-flash-1017", source: "Vercel AI Gateway" };
   }
-  return mode === "code" ? "gemma-4-26b-a4b-it-4bit" : "gemma-4-e4b-it-OptiQ-4bit";
-};
+  return {
+    model: mode === "code" ? "gemma-4-26b-a4b-it-4bit" : "gemma-4-e4b-it-OptiQ-4bit",
+    source: "MLX",
+  };
+}
 
 export function Composer({
   mode,
   modelTier,
+  cloudConfigured = false,
   isRunning,
   liveTps,
   disabled,
@@ -65,6 +78,7 @@ export function Composer({
 
   const accentBorder = mode === "code" ? "border-l-amber" : "border-l-terracotta";
   const modeText = mode === "code" ? "text-amber" : "text-terracotta";
+  const modelDisplay = resolveModelDisplay(mode, modelTier, cloudConfigured);
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-4 pt-2">
@@ -108,8 +122,8 @@ export function Composer({
               {mode === "code" ? "Code" : "Chat"}
             </button>
             <span className="text-ink-dim">·</span>
-            <span className="text-ink-muted">{MODEL_LABEL(mode, modelTier)}</span>
-            <span className="hidden text-ink-dim sm:inline">tier:{modelTier}</span>
+            <span className="text-ink-muted">{modelDisplay.model}</span>
+            <span className="hidden text-ink-dim sm:inline">{modelDisplay.source}</span>
           </div>
 
           <div className="flex items-center gap-2">
