@@ -17,8 +17,9 @@ export interface ComposerProps {
 }
 
 const MODEL_LABEL = (mode: InteractionMode, tier: ModelTier) => {
-  if (tier === "cloud-reasoning") return "claude-sonnet-4";
-  if (tier === "cloud-fast") return "deepseek-chat";
+  if (tier === "cloud-reasoning" || tier === "cloud-fast") {
+    return "deepseek/deepseek-v4.1-flash-1017";
+  }
   return mode === "code" ? "gemma-4-26b-a4b-it-4bit" : "gemma-4-e4b-it-OptiQ-4bit";
 };
 

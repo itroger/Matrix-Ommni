@@ -15,8 +15,7 @@ import { TranscriptView } from "./TranscriptView.tsx";
 const TIER_OPTIONS: Array<{ value: ModelTier; label: string }> = [
   { value: "auto", label: "Auto" },
   { value: "local", label: "Local MLX" },
-  { value: "cloud-fast", label: "DeepSeek" },
-  { value: "cloud-reasoning", label: "Claude" },
+  { value: "cloud-fast", label: "deepseek-v4.1-flash-1017" },
 ];
 
 export function Workbench() {

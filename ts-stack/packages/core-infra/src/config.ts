@@ -20,12 +20,9 @@ const EnvSchema = z.object({
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   MLX_MAX_TOKENS: z.coerce.number().int().positive().default(4096),
 
-  ANTHROPIC_API_KEY: z.string().optional(),
-  ANTHROPIC_DEFAULT_MODEL: z.string().default("claude-sonnet-4-20250514"),
-
-  DEEPSEEK_API_KEY: z.string().optional(),
-  DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com/v1"),
-  DEEPSEEK_DEFAULT_MODEL: z.string().default("deepseek-chat"),
+  AI_GATEWAY_API_KEY: z.string().optional(),
+  AI_GATEWAY_BASE_URL: z.string().url().default("https://ai-gateway.vercel.sh/v1"),
+  AI_GATEWAY_MODEL: z.string().default("deepseek/deepseek-v4.1-flash-1017"),
 
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 

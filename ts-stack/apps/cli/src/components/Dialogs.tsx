@@ -11,7 +11,7 @@ const MODEL_TIERS: Array<{ id: ModelTier; title: string; subtitle: string; badge
   {
     id: "auto",
     title: "Auto Router",
-    subtitle: "Chat → Gemma 4 E4B · Code → Claude / Gemma 4 26B A4B",
+    subtitle: "Chat → Gemma 4 E4B · Code → deepseek-v4.1-flash-1017 / Gemma 4 26B",
     badge: "default",
   },
   {
@@ -22,15 +22,9 @@ const MODEL_TIERS: Array<{ id: ModelTier; title: string; subtitle: string; badge
   },
   {
     id: "cloud-fast",
-    title: "Cloud Fast (DeepSeek)",
-    subtitle: "Fast cloud inference via Vercel AI SDK",
-    badge: "fast",
-  },
-  {
-    id: "cloud-reasoning",
-    title: "Cloud Reasoning (Claude)",
-    subtitle: "Deep architectural & coding reasoning via Anthropic",
-    badge: "reasoning",
+    title: "Vercel AI Gateway",
+    subtitle: "deepseek/deepseek-v4.1-flash-1017",
+    badge: "cloud",
   },
 ];
 

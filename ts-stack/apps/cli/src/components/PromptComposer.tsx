@@ -186,8 +186,9 @@ export function PromptComposer(props: PromptComposerProps) {
 
   const modelSummary = createMemo(() => {
     const tier = app.modelTier();
-    if (tier === "cloud-reasoning") return { model: "claude-sonnet-4", provider: `tier:${tier}` };
-    if (tier === "cloud-fast") return { model: "deepseek-chat", provider: `tier:${tier}` };
+    if (tier === "cloud-reasoning" || tier === "cloud-fast") {
+      return { model: "deepseek/deepseek-v4.1-flash-1017", provider: "cloud" };
+    }
     if (app.mode() === "code") {
       return { model: "gemma-4-26b-a4b-it-4bit", provider: `tier:${tier}` };
     }

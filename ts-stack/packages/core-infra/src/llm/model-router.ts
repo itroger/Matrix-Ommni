@@ -1,4 +1,3 @@
-import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV1 } from "ai";
 import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
@@ -73,7 +72,7 @@ export function sanitizeConversationHistory(
 }
 
 export interface ResolvedModel {
-  provider: "mlx" | "anthropic" | "deepseek";
+  provider: "mlx" | "vercel-ai-gateway";
   modelId: string;
   isLocal: boolean;
   model: LanguageModelV1;
@@ -84,8 +83,7 @@ export class ModelRouter {
   public readonly mlxQueue: MLXSerialQueue;
 
   private readonly mlxProvider;
-  private readonly anthropicProvider;
-  private readonly deepseekProvider;
+  private readonly gatewayProvider;
 
   constructor(config: CoreConfig, mlxQueue = new MLXSerialQueue()) {
     this.config = config;
@@ -98,17 +96,21 @@ export class ModelRouter {
       fetch: mlxCompatFetch,
     });
 
-    this.anthropicProvider = config.ANTHROPIC_API_KEY
-      ? createAnthropic({ apiKey: config.ANTHROPIC_API_KEY })
-      : null;
-
-    this.deepseekProvider = config.DEEPSEEK_API_KEY
+    this.gatewayProvider = config.AI_GATEWAY_API_KEY
       ? createOpenAICompatible({
-          name: "deepseek",
-          baseURL: config.DEEPSEEK_BASE_URL,
-          apiKey: config.DEEPSEEK_API_KEY,
+          name: "vercel-ai-gateway",
+          baseURL: config.AI_GATEWAY_BASE_URL,
+          apiKey: config.AI_GATEWAY_API_KEY,
         })
       : null;
+  }
+
+  getCloudGatewayStatus(): { configured: boolean; baseUrl: string; model: string } {
+    return {
+      configured: Boolean(this.gatewayProvider),
+      baseUrl: this.config.AI_GATEWAY_BASE_URL,
+      model: this.config.AI_GATEWAY_MODEL,
+    };
   }
 
   /**
@@ -138,56 +140,30 @@ export class ModelRouter {
       return this.localModel(targetModel);
     }
 
-    if (tier === "cloud-reasoning") {
-      if (this.anthropicProvider) {
+    if (tier === "cloud-reasoning" || tier === "cloud-fast") {
+      if (this.gatewayProvider) {
         return {
-          provider: "anthropic",
-          modelId: this.config.ANTHROPIC_DEFAULT_MODEL,
+          provider: "vercel-ai-gateway",
+          modelId: this.config.AI_GATEWAY_MODEL,
           isLocal: false,
-          model: this.anthropicProvider(this.config.ANTHROPIC_DEFAULT_MODEL),
+          model: this.gatewayProvider(this.config.AI_GATEWAY_MODEL),
         };
       }
-      if (this.deepseekProvider) {
-        return {
-          provider: "deepseek",
-          modelId: this.config.DEEPSEEK_DEFAULT_MODEL,
-          isLocal: false,
-          model: this.deepseekProvider(this.config.DEEPSEEK_DEFAULT_MODEL),
-        };
-      }
-      return this.localModel(this.config.MLX_DEFAULT_MODEL);
-    }
-
-    if (tier === "cloud-fast") {
-      if (this.deepseekProvider) {
-        return {
-          provider: "deepseek",
-          modelId: this.config.DEEPSEEK_DEFAULT_MODEL,
-          isLocal: false,
-          model: this.deepseekProvider(this.config.DEEPSEEK_DEFAULT_MODEL),
-        };
-      }
-      if (this.anthropicProvider) {
-        return {
-          provider: "anthropic",
-          modelId: this.config.ANTHROPIC_DEFAULT_MODEL,
-          isLocal: false,
-          model: this.anthropicProvider(this.config.ANTHROPIC_DEFAULT_MODEL),
-        };
-      }
-      return this.localModel(this.config.MLX_FAST_MODEL);
+      return this.localModel(
+        tier === "cloud-reasoning" ? this.config.MLX_DEFAULT_MODEL : this.config.MLX_FAST_MODEL,
+      );
     }
 
     // tier === "auto":
-    // Prefer Claude for heavy Code Mode reasoning when configured; otherwise use Gemma 4 26B A4B for Code
-    // and Gemma 4 E4B OptiQ for snappy local Chat Mode.
+    // Prefer Vercel AI Gateway for Code Mode when AI_GATEWAY_API_KEY is configured;
+    // otherwise use local Gemma 4 26B A4B (Code) and Gemma 4 E4B OptiQ (Chat).
     if (mode === "code") {
-      if (this.anthropicProvider) {
+      if (this.gatewayProvider) {
         return {
-          provider: "anthropic",
-          modelId: this.config.ANTHROPIC_DEFAULT_MODEL,
+          provider: "vercel-ai-gateway",
+          modelId: this.config.AI_GATEWAY_MODEL,
           isLocal: false,
-          model: this.anthropicProvider(this.config.ANTHROPIC_DEFAULT_MODEL),
+          model: this.gatewayProvider(this.config.AI_GATEWAY_MODEL),
         };
       }
       return this.localModel(this.config.MLX_DEFAULT_MODEL);
