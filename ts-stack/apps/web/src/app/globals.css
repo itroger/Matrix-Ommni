@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "streamdown/styles.css";
 @source "../../node_modules/streamdown/dist/*.js";
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
    Claude Code Dual Theme Tokens (Warm Parchment Light & Warm Obsidian Dark)
@@ -188,7 +189,7 @@ body {
   border: 1px solid var(--cl-code-border);
 }
 
-.claude-streamdown pre {
+.claude-streamdown pre:not([data-streamdown="code-block-body"] pre) {
   background-color: var(--cl-pre-bg);
   border: 1px solid var(--cl-border);
   border-radius: 0.625rem;

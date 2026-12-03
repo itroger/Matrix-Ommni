@@ -1,5 +1,6 @@
 "use client";
 
+import { createCodePlugin } from "@streamdown/code";
 import type { CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
 import { Component, type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
@@ -16,6 +17,17 @@ import {
   TerminalIcon,
   UndoIcon,
 } from "../icons.tsx";
+
+const STREAMDOWN_SHIKI_THEME: ["github-light", "github-dark"] = [
+  "github-light",
+  "github-dark",
+];
+
+const STREAMDOWN_PLUGINS: NonNullable<ComponentProps<typeof Streamdown>["plugins"]> = {
+  code: createCodePlugin({
+    themes: STREAMDOWN_SHIKI_THEME,
+  }),
+};
 
 const STREAMDOWN_CONTROLS: NonNullable<ComponentProps<typeof Streamdown>["controls"]> = {
   mermaid: false,
@@ -504,6 +516,8 @@ export function TranscriptView({
                         mode="streaming"
                         isAnimating={entry.streaming}
                         caret="block"
+                        plugins={STREAMDOWN_PLUGINS}
+                        shikiTheme={STREAMDOWN_SHIKI_THEME}
                         controls={STREAMDOWN_CONTROLS}
                         components={STREAMDOWN_COMPONENTS}
                         mermaid={STREAMDOWN_MERMAID}
