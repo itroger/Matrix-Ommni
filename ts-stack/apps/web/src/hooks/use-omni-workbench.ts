@@ -79,7 +79,10 @@ export function useOmniWorkbench() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [mode, setMode] = useState<InteractionMode>("chat");
-  const [modelTier, setModelTier] = useState<ModelTier>("auto");
+  const [modelTierByMode, setModelTierByMode] = useState<Record<InteractionMode, ModelTier>>({
+    chat: "auto",
+    code: "auto",
+  });
 
   const [transcript, setTranscript] = useState<WebTranscriptEntry[]>([]);
   const [sessionDiffs, setSessionDiffs] = useState<CodeDiffPayload[]>([]);
@@ -417,13 +420,26 @@ export function useOmniWorkbench() {
     setLiveTps(0);
   }, []);
 
+  const isModelLocked = transcript.length > 0;
+  const modelTier: ModelTier = activeSession ? activeSession.modelTier : modelTierByMode[mode];
+
+  const setModelTier = useCallback(
+    (nextTier: ModelTier) => {
+      if (transcript.length > 0) {
+        notify("当前对话已开始，不支持切换模型；请新建对话", "warn");
+        return;
+      }
+      setModelTierByMode((prev) => ({ ...prev, [modeRef.current]: nextTier }));
+    },
+    [notify, transcript.length],
+  );
+
   const selectSession = useCallback(
     async (sessionId: string) => {
       try {
         const { session, messages } = await client.getSession(sessionId);
         setActiveSession(session);
         setMode(session.mode);
-        setModelTier(session.modelTier);
         setTranscript(mapPersistedMessages(messages));
         setSessionDiffs([]);
         setSelectedDiffPath(null);
@@ -438,23 +454,17 @@ export function useOmniWorkbench() {
   const switchMode = useCallback(
     async (nextMode: InteractionMode) => {
       if (nextMode === modeRef.current) return;
-      const current = activeSession;
-      if (!current) {
-        setMode(nextMode);
-        return;
-      }
-      try {
-        const updated = await client.switchMode(current.id, {
-          mode: nextMode,
-          syncMemory: true,
-        });
-        setActiveSession(updated);
-        setMode(updated.mode);
-      } catch (err) {
-        notify(err instanceof Error ? err.message : "Failed to switch mode", "error");
-      }
+      setMode(nextMode);
+      // Directly enter a clean new conversation page in the target mode (strict Chat/Code isolation)
+      setActiveSession(null);
+      activeSessionIdRef.current = null;
+      setTranscript([]);
+      setSessionDiffs([]);
+      setSelectedDiffPath(null);
+      setIsRunning(false);
+      setLiveTps(0);
     },
-    [activeSession, client, notify],
+    [],
   );
 
   const sendMessage = useCallback(
@@ -498,7 +508,7 @@ export function useOmniWorkbench() {
         await client.sendMessage(current.id, {
           content,
           platform: "web",
-          modelTier,
+          modelTier: current.modelTier,
         });
       } catch (err) {
         setIsRunning(false);
@@ -548,6 +558,7 @@ export function useOmniWorkbench() {
     activeSession,
     mode,
     modelTier,
+    isModelLocked,
     setModelTier,
     transcript,
     sessionDiffs,

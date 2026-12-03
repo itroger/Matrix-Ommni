@@ -67,9 +67,9 @@ function CommandPaletteDialog() {
     },
     {
       id: "cmd-tier",
-      title: "Select model tier",
+      title: app.isModelLocked() ? "Select model tier (locked)" : "Select model tier",
       category: "Mode & Model",
-      rightBadge: "ctrl+k",
+      rightBadge: app.isModelLocked() ? "locked" : "ctrl+k",
       keywords: "model tier mlx claude deepseek",
       value: () => app.setActiveModal("tiers"),
     },
@@ -159,26 +159,30 @@ function CommandPaletteDialog() {
 
 function SessionsDialog() {
   const app = useApp();
+  const modeLabel = () => (app.mode() === "code" ? "Code" : "Chat");
 
   const options = createMemo<DialogSelectOption<string>[]>(() =>
-    app.sessions().map((s) => ({
-      id: s.id,
-      title: s.title || s.id.slice(0, 8),
-      subtitle: `[${s.mode}]`,
-      category: s.mode === "code" ? "Code" : "Chat",
-      rightBadge: s.modelTier,
-      current: app.activeSessionId() === s.id,
-      keywords: `${s.id} ${s.mode} ${s.workspacePath ?? ""}`,
-      value: s.id,
-    })),
+    app
+      .sessions()
+      .filter((s) => s.mode === app.mode())
+      .map((s) => ({
+        id: s.id,
+        title: s.title || s.id.slice(0, 8),
+        subtitle: `[${s.mode}]`,
+        category: modeLabel(),
+        rightBadge: s.modelTier,
+        current: app.activeSessionId() === s.id,
+        keywords: `${s.id} ${s.mode} ${s.workspacePath ?? ""}`,
+        value: s.id,
+      })),
   );
 
   return (
     <DialogSelect
-      title="Sessions"
+      title={`${modeLabel()} Sessions`}
       size="large"
-      placeholder="Search sessions..."
-      emptyText="No persisted sessions yet"
+      placeholder={`Search ${modeLabel().toLowerCase()} sessions...`}
+      emptyText={`No ${modeLabel().toLowerCase()} sessions yet`}
       options={options()}
       onSelect={(opt) => {
         app.setActiveModal("none");

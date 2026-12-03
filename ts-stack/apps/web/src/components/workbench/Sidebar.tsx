@@ -4,14 +4,24 @@ import type { ConnectionState, HealthStatus } from "@matrix-agent/client-sdk";
 import type { InteractionMode, Session } from "@matrix-agent/shared-types";
 import { useMemo, useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { MatrixLogoIcon, PlusIcon, SearchIcon, SidebarIcon, XIcon } from "../icons.tsx";
+import {
+  ChatIcon,
+  MatrixLogoIcon,
+  PlusIcon,
+  SearchIcon,
+  SidebarIcon,
+  TerminalIcon,
+  XIcon,
+} from "../icons.tsx";
 
 export interface SidebarProps {
+  mode: InteractionMode;
   sessions: Session[];
   activeSessionId: string | null;
   connectionState: ConnectionState;
   health: HealthStatus | null;
   mcpCount: number;
+  onSwitchMode: (mode: InteractionMode) => void;
   onNewSession: () => void;
   onSelectSession: (id: string) => void;
   onCloseSidebar: () => void;
@@ -51,23 +61,28 @@ function formatRelativeTime(iso: string): string {
 const BUCKET_ORDER: TimeBucket[] = ["今天", "昨天", "过去 7 天", "更早"];
 
 export function Sidebar({
+  mode,
   sessions,
   activeSessionId,
   connectionState,
   health,
   mcpCount,
+  onSwitchMode,
   onNewSession,
   onSelectSession,
   onCloseSidebar,
   onRefresh,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
-  const [modeFilter, setModeFilter] = useState<"all" | InteractionMode>("all");
+
+  const modeSessions = useMemo(
+    () => sessions.filter((s) => s.mode === mode),
+    [sessions, mode],
+  );
 
   const groupedSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = sessions.filter((s) => {
-      if (modeFilter !== "all" && s.mode !== modeFilter) return false;
+    const filtered = modeSessions.filter((s) => {
       if (!q) return true;
       return (s.title || "").toLowerCase().includes(q) || s.id.toLowerCase().includes(q);
     });
@@ -84,7 +99,7 @@ export function Sidebar({
       bucket,
       items: buckets.get(bucket)!,
     }));
-  }, [sessions, query, modeFilter]);
+  }, [modeSessions, query]);
 
   const connDot =
     connectionState === "connected"
@@ -114,8 +129,38 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Claude-Style Primary "+ New Chat" Action & Search */}
+      {/* Mode Switcher (Chat | Code), Primary "+ New Chat" Action & Search */}
       <div className="space-y-2 px-3 pb-2">
+        {/* Chat / Code Isolated Mode Switcher */}
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/80 bg-canvas/70 p-0.5">
+          <button
+            type="button"
+            onClick={() => onSwitchMode("chat")}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium transition-all cursor-pointer",
+              mode === "chat"
+                ? "bg-surface text-terracotta shadow-xs border border-border/70"
+                : "text-ink-dim hover:text-ink-muted border border-transparent",
+            )}
+          >
+            <ChatIcon className="h-3.5 w-3.5" />
+            <span>Chat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSwitchMode("code")}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium transition-all cursor-pointer",
+              mode === "code"
+                ? "bg-surface text-amber shadow-xs border border-border/70"
+                : "text-ink-dim hover:text-ink-muted border border-transparent",
+            )}
+          >
+            <TerminalIcon className="h-3.5 w-3.5" />
+            <span>Code</span>
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={onNewSession}
@@ -125,7 +170,7 @@ export function Sidebar({
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-terracotta text-terracotta-fg">
               <PlusIcon className="h-3 w-3" />
             </span>
-            <span>新建对话</span>
+            <span>{mode === "code" ? "新建 Code 对话" : "新建 Chat 对话"}</span>
           </span>
           <kbd className="font-mono text-[10px] text-ink-dim">⌘N</kbd>
         </button>
@@ -137,7 +182,7 @@ export function Sidebar({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索历史记录..."
+            placeholder={mode === "code" ? "搜索 Code 历史..." : "搜索 Chat 历史..."}
             className="h-8 w-full rounded-xl border border-border/80 bg-canvas/60 pl-8 pr-7 text-xs text-ink placeholder:text-ink-dim focus:border-border-strong focus:bg-surface focus:outline-none"
           />
           {query && (
@@ -150,41 +195,15 @@ export function Sidebar({
             </button>
           )}
         </div>
-
-        {/* Mode Filter Pills */}
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-canvas/60 p-0.5 border border-border/60">
-          {(
-            [
-              { id: "all", label: "全部" },
-              { id: "chat", label: "Chat" },
-              { id: "code", label: "Code" },
-            ] as const
-          ).map((tab) => {
-            const active = modeFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setModeFilter(tab.id)}
-                className={cn(
-                  "rounded-lg py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                  active
-                    ? "bg-surface text-ink shadow-2xs"
-                    : "text-ink-dim hover:text-ink-muted",
-                )}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
-      {/* Time-Grouped Conversation History */}
+      {/* Time-Grouped Conversation History (Current Mode Only) */}
       <div className="flex-1 overflow-y-auto px-2.5 py-2">
         {groupedSessions.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-ink-dim">
-            {sessions.length === 0 ? "暂无对话记录" : "未找到匹配的对话"}
+            {modeSessions.length === 0
+              ? `暂无 ${mode === "code" ? "Code" : "Chat"} 对话记录`
+              : "未找到匹配的对话"}
           </div>
         ) : (
           <div className="space-y-4">

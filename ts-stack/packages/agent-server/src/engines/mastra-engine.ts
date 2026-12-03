@@ -40,7 +40,7 @@ export class MastraChatEngine {
     assistantMessageId: string,
     signal?: AbortSignal,
   ): Promise<void> {
-    const tier = input.modelTier ?? session.modelTier;
+    const tier = session.modelTier;
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
 
     const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "chat");

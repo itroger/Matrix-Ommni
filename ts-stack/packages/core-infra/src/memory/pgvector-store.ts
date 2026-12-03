@@ -92,12 +92,27 @@ export class PgVectorStore {
     return rows[0] ? this.mapSession(rows[0]) : null;
   }
 
-  async listSessions(limit = 50): Promise<Session[]> {
+  async listSessions(limit = 50, mode?: InteractionMode): Promise<Session[]> {
+    if (mode) {
+      const { rows } = await this.pool.query(
+        `SELECT * FROM sessions WHERE mode = $1 ORDER BY updated_at DESC LIMIT $2`,
+        [mode, limit],
+      );
+      return rows.map((row) => this.mapSession(row));
+    }
     const { rows } = await this.pool.query(
       `SELECT * FROM sessions ORDER BY updated_at DESC LIMIT $1`,
       [limit],
     );
     return rows.map((row) => this.mapSession(row));
+  }
+
+  async countMessages(sessionId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM messages WHERE session_id = $1`,
+      [sessionId],
+    );
+    return Number(rows[0]?.count ?? 0);
   }
 
   async updateSessionMode(

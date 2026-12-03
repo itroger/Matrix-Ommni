@@ -4,21 +4,21 @@ import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
-  ChatIcon,
   CheckIcon,
   ChevronDownIcon,
   CpuIcon,
   GlobeIcon,
+  LockIcon,
   SendIcon,
   SparkIcon,
   StopIcon,
-  TerminalIcon,
 } from "../icons.tsx";
 
 export interface ComposerProps {
   variant?: "hero" | "docked";
   mode: InteractionMode;
   modelTier: ModelTier;
+  modelLocked?: boolean;
   cloudConfigured?: boolean;
   mlxReady?: boolean;
   isRunning: boolean;
@@ -26,7 +26,6 @@ export interface ComposerProps {
   disabled?: boolean;
   onSend: (text: string) => Promise<void>;
   onAbort: () => Promise<void>;
-  onSwitchMode: (mode: InteractionMode) => Promise<void>;
   onSelectTier: (tier: ModelTier) => void;
 }
 
@@ -64,6 +63,7 @@ export function Composer({
   variant = "docked",
   mode,
   modelTier,
+  modelLocked = false,
   cloudConfigured = false,
   mlxReady = false,
   isRunning,
@@ -71,13 +71,16 @@ export function Composer({
   disabled,
   onSend,
   onAbort,
-  onSwitchMode,
   onSelectTier,
 }: ComposerProps) {
   const [draft, setDraft] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (modelLocked && pickerOpen) setPickerOpen(false);
+  }, [modelLocked, pickerOpen]);
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -115,11 +118,6 @@ export function Composer({
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void handleSubmit();
-      return;
-    }
-    if (e.key === "Tab" && draft.trim() === "") {
-      e.preventDefault();
-      void onSwitchMode(mode === "chat" ? "code" : "chat");
       return;
     }
     if (e.key === "Escape" && isRunning) {
@@ -211,69 +209,51 @@ export function Composer({
 
         {/* Inline Bottom Toolbar inside Composer (Claude Code Style) */}
         <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-          {/* Left: Inline Chat | Code Segmented Pill */}
-          <div className="flex items-center rounded-xl border border-border/80 bg-sidebar/80 p-0.5">
+          {/* Left: Bespoke Model Selector Popover (Locked once conversation starts) */}
+          <div ref={pickerRef} className="relative">
             <button
               type="button"
-              onClick={() => void onSwitchMode("chat")}
+              disabled={modelLocked}
+              onClick={() => {
+                if (!modelLocked) setPickerOpen((v) => !v);
+              }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-[9px] px-2.5 py-1 text-xs font-medium transition-all cursor-pointer",
-                mode === "chat"
-                  ? "bg-surface text-terracotta shadow-xs border border-border/70"
-                  : "text-ink-dim hover:text-ink-muted border border-transparent",
+                "inline-flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs transition-colors",
+                modelLocked
+                  ? "cursor-not-allowed text-ink-muted opacity-85"
+                  : "cursor-pointer text-ink-muted hover:bg-surface-hover hover:text-ink",
+                pickerOpen && !modelLocked && "bg-surface-hover text-ink",
               )}
+              title={
+                modelLocked
+                  ? `当前对话已锁定模型（${modelDisplay.fullModel}），新建对话可切换`
+                  : `${modelDisplay.fullModel} (${modelDisplay.source})`
+              }
             >
-              <ChatIcon className="h-3.5 w-3.5" />
-              <span>Chat</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void onSwitchMode("code")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-[9px] px-2.5 py-1 text-xs font-medium transition-all cursor-pointer",
-                mode === "code"
-                  ? "bg-surface text-amber shadow-xs border border-border/70"
-                  : "text-ink-dim hover:text-ink-muted border border-transparent",
-              )}
-            >
-              <TerminalIcon className="h-3.5 w-3.5" />
-              <span>Code</span>
-            </button>
-          </div>
-
-          {/* Right: Bespoke Model Selector Popover + Send/Stop Button */}
-          <div className="flex items-center gap-2">
-            <div ref={pickerRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setPickerOpen((v) => !v)}
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs transition-colors cursor-pointer",
-                  "text-ink-muted hover:bg-surface-hover hover:text-ink",
-                  pickerOpen && "bg-surface-hover text-ink",
-                )}
-                title={`${modelDisplay.fullModel} (${modelDisplay.source})`}
-              >
-                <span className="font-medium text-ink">{modelDisplay.shortName}</span>
-                <span className="rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
-                  {modelDisplay.source}
-                </span>
+              <span className="font-medium text-ink">{modelDisplay.shortName}</span>
+              <span className="rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
+                {modelDisplay.source}
+              </span>
+              {modelLocked ? (
+                <LockIcon className="h-3 w-3 text-ink-dim" />
+              ) : (
                 <ChevronDownIcon
                   className={cn(
                     "h-3.5 w-3.5 text-ink-dim transition-transform",
                     pickerOpen && "rotate-180",
                   )}
                 />
-              </button>
+              )}
+            </button>
 
-              {/* Claude-Style Floating Model Popover */}
-              {pickerOpen && (
-                <div
-                  className={cn(
-                    "absolute right-0 z-50 w-80 rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
-                    variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
-                  )}
-                >
+            {/* Claude-Style Floating Model Popover */}
+            {pickerOpen && !modelLocked && (
+              <div
+                className={cn(
+                  "absolute left-0 z-50 w-80 rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
+                  variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
+                )}
+              >
                   <div className="px-2.5 py-1.5 text-[11px] font-medium text-ink-dim">
                     选择模型与推理源
                   </div>
@@ -370,7 +350,6 @@ export function Composer({
                 <SendIcon className="h-4 w-4" />
               </button>
             )}
-          </div>
         </div>
       </div>
 

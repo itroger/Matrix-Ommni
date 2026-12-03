@@ -76,6 +76,7 @@ export function Workbench() {
       variant={variant}
       mode={wb.mode}
       modelTier={wb.modelTier}
+      modelLocked={wb.isModelLocked}
       cloudConfigured={cloudConfigured}
       mlxReady={mlxReady}
       isRunning={wb.isRunning}
@@ -83,7 +84,6 @@ export function Workbench() {
       disabled={wb.pendingApprovals.length > 0}
       onSend={wb.sendMessage}
       onAbort={wb.abortGeneration}
-      onSwitchMode={wb.switchMode}
       onSelectTier={wb.setModelTier}
     />
   );
@@ -93,11 +93,13 @@ export function Workbench() {
       {/* Left Claude-Style History Rail */}
       {sidebarOpen && (
         <Sidebar
+          mode={wb.mode}
           sessions={wb.sessions}
           activeSessionId={wb.activeSession?.id ?? null}
           connectionState={wb.connectionState}
           health={wb.health}
           mcpCount={wb.mcpTools.length}
+          onSwitchMode={(m) => void wb.switchMode(m)}
           onNewSession={wb.startNewSession}
           onSelectSession={(id) => void wb.selectSession(id)}
           onCloseSidebar={() => setSidebarOpen(false)}

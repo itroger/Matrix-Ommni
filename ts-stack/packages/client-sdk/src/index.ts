@@ -103,8 +103,9 @@ export class OmniClient {
     return data.session;
   }
 
-  async listSessions(): Promise<Session[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions`, {
+  async listSessions(mode?: "chat" | "code"): Promise<Session[]> {
+    const query = mode ? `?mode=${encodeURIComponent(mode)}` : "";
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listSessions failed: ${res.status}`);

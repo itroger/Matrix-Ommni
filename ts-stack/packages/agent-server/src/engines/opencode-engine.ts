@@ -62,7 +62,7 @@ export class OpenCodeV2Engine {
     signal?: AbortSignal,
   ): Promise<void> {
     const workspacePath = session.workspacePath ?? this.deps.config.OPENCODE_DEFAULT_WORKSPACE;
-    const tier = input.modelTier ?? session.modelTier;
+    const tier = session.modelTier;
     const resolved = this.deps.modelRouter.resolve(tier, "code");
     const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "code");
     const history = await this.deps.store.listMessages(session.id, 30);

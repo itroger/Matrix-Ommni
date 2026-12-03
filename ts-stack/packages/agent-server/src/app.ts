@@ -119,7 +119,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
 
   app.get("/api/v1/sessions", async (c) => {
-    const sessions = await store.listSessions(50);
+    const rawMode = c.req.query("mode");
+    const modeFilter = rawMode === "chat" || rawMode === "code" ? rawMode : undefined;
+    const sessions = await store.listSessions(50, modeFilter);
     return c.json({ sessions });
   });
 
@@ -138,6 +140,16 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     const parsed = SwitchModeRequestSchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    if (existing.mode !== parsed.data.mode) {
+      const existingMessages = await store.countMessages(sessionId);
+      if (existingMessages > 0) {
+        return c.json(
+          { error: "Cannot switch mode on a conversation that has already started. Please start a new session." },
+          409,
+        );
+      }
     }
 
     let bridgedMemoryCount = 0;
@@ -170,6 +182,16 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     const parsed = SendMessageRequestSchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    if (parsed.data.modelTier && parsed.data.modelTier !== session.modelTier) {
+      const existingMessages = await store.countMessages(session.id);
+      if (existingMessages > 0) {
+        return c.json(
+          { error: "Model is locked for this conversation. Please start a new session to switch models." },
+          409,
+        );
+      }
     }
 
     await store.appendMessage({
