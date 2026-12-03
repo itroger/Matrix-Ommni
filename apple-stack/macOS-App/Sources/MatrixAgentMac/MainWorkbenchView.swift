@@ -14,6 +14,8 @@ public struct MainWorkbenchView: View {
 
     @AppStorage("matrix-mac-theme") private var preferredTheme: String = "dark"
     @State private var sidebarVisible = true
+    @State private var inspectorVisible = false
+    @State private var inspectorTab: MastraInspectorTab = .memory
     @State private var searchQuery = ""
     @State private var draft = ""
     @State private var hoveredSessionId: String?
@@ -70,6 +72,21 @@ public struct MainWorkbenchView: View {
 
             mainStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if store.mode == .chat && inspectorVisible {
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(width: 1)
+                MastraInspectorPanel(
+                    store: store,
+                    activeTab: $inspectorTab,
+                    palette: palette,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.16)) { inspectorVisible = false }
+                    }
+                )
+                .frame(width: 390)
+            }
         }
         .background(palette.canvas)
         .foregroundStyle(palette.ink)
@@ -96,6 +113,11 @@ public struct MainWorkbenchView: View {
             Text("确定要删除「\(target.title)」吗？该对话的所有历史消息将被永久移除，无法恢复。")
         }
         .onAppear { inputFocused = true }
+        .onChange(of: store.mode) { _, newMode in
+            if newMode != .chat && inspectorVisible {
+                withAnimation(.easeInOut(duration: 0.16)) { inspectorVisible = false }
+            }
+        }
     }
 
     // MARK: - Left Claude-Style Sidebar
@@ -407,6 +429,40 @@ public struct MainWorkbenchView: View {
                 }
 
                 Spacer()
+
+                // Mastra Native Capabilities Quick Access (Chat Mode only)
+                if store.mode == .chat {
+                    HStack(spacing: 2) {
+                        ForEach(MastraInspectorTab.allCases) { tab in
+                            let active = inspectorVisible && inspectorTab == tab
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    if inspectorVisible && inspectorTab == tab {
+                                        inspectorVisible = false
+                                    } else {
+                                        inspectorTab = tab
+                                        inspectorVisible = true
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: tab.iconName)
+                                        .font(.system(size: 10.5))
+                                    Text(tab.rawValue)
+                                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(active ? palette.ink : palette.inkDim)
+                                .background(active ? palette.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
+                }
 
                 Button {
                     preferredTheme = preferredTheme == "dark" ? "light" : "dark"

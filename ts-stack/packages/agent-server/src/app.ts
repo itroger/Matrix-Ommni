@@ -22,7 +22,10 @@ import { MemoryBridge } from "./bridge/memory-bridge.ts";
 import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
+import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
+import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
+import { MatrixTelemetry } from "./telemetry/mastra-telemetry.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
 
 export interface AgentServerRuntime {
@@ -42,6 +45,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const approvalGate = new ApprovalGate(store, bus);
   const memoryBridge = new MemoryBridge(store, bus);
 
+  const telemetry = new MatrixTelemetry();
+  const evalsEngine = new MatrixEvalsEngine(telemetry);
+
   const workflowEngine = new MatrixWorkflowEngine({
     config,
     modelRouter,
@@ -50,6 +56,15 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
 
   const ragEngine = new MatrixRagEngine(store);
+
+  const networkEngine = new MatrixAgentNetworkEngine({
+    modelRouter,
+    store,
+    mcpRegistry,
+    ragEngine,
+    evalsEngine,
+    telemetry,
+  });
 
   const mastraEngine = new MastraChatEngine({
     config,
@@ -61,6 +76,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     bus,
     workflowEngine,
     ragEngine,
+    networkEngine,
+    evalsEngine,
+    telemetry,
   });
 
   const opencodeEngine = new OpenCodeV2Engine({
@@ -605,6 +623,84 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return c.json({ error: "Document not found" }, 404);
     }
     return c.json({ deleted: true, id: idOrSource });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Mastra Agent Network (Multi-Agent Collaboration)
+  // ---------------------------------------------------------------------------
+  app.get("/api/v1/network/agents", (c) => {
+    return c.json({
+      networkName: "matrix-collaborative-network",
+      agents: networkEngine.listSpecialists(),
+    });
+  });
+
+  app.post("/api/v1/network/run", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      task?: string;
+      modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
+    };
+    const task = typeof body.task === "string" ? body.task.trim() : "";
+    if (!task) {
+      return c.json({ error: "Missing `task` field" }, 400);
+    }
+
+    try {
+      const result = await networkEngine.runTask({
+        task,
+        modelTier: body.modelTier,
+      });
+      return c.json(result);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        500,
+      );
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Mastra Evals (Quality & Faithfulness Metrics)
+  // ---------------------------------------------------------------------------
+  app.get("/api/v1/evals", (c) => {
+    const limitParam = Number(c.req.query("limit") ?? "30");
+    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 100) : 30;
+    return c.json(evalsEngine.getSummary(limit));
+  });
+
+  app.post("/api/v1/evals/run", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      input?: string;
+      output?: string;
+      context?: string;
+      modelId?: string;
+    };
+    const input = typeof body.input === "string" ? body.input.trim() : "";
+    const output = typeof body.output === "string" ? body.output.trim() : "";
+    if (!input || !output) {
+      return c.json({ error: "Both `input` and `output` are required" }, 400);
+    }
+
+    const record = await evalsEngine.evaluateTurn({
+      source: "manual",
+      input,
+      output,
+      context: typeof body.context === "string" ? body.context : undefined,
+      modelId: typeof body.modelId === "string" ? body.modelId : undefined,
+    });
+    return c.json({ evaluation: record });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Mastra OpenTelemetry Traces & Summary
+  // ---------------------------------------------------------------------------
+  app.get("/api/v1/telemetry/traces", (c) => {
+    const limitParam = Number(c.req.query("limit") ?? "50");
+    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 50;
+    return c.json({
+      summary: telemetry.getSummary(),
+      spans: telemetry.listSpans(limit),
+    });
   });
 
   // ---------------------------------------------------------------------------

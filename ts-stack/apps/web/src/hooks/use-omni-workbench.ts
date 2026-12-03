@@ -727,6 +727,7 @@ export function useOmniWorkbench() {
   );
 
   return {
+    client,
     serverUrl: client.baseUrl,
     sessions,
     activeSession,

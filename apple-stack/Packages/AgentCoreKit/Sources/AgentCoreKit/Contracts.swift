@@ -211,3 +211,163 @@ public enum OmniSSEEvent: Sendable {
     case error(sessionId: String, code: String, message: String, recoverable: Bool)
     case unknown(type: String)
 }
+
+// MARK: - Mastra Native Capabilities (Memory, Workflows, RAG)
+
+public struct MemorySearchHit: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let kind: String
+    public let sourceMode: String
+    public let content: String
+    public let importance: Double
+    public let similarity: Double?
+    public let createdAt: String
+}
+
+public struct WorkflowSummary: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let name: String
+    public let description: String
+    public let supportsSuspendResume: Bool
+}
+
+public struct WorkflowSuspendPayload: Codable, Sendable, Equatable {
+    public let message: String?
+    public let suggestedTitle: String?
+    public let briefingPreview: String?
+}
+
+public struct WorkflowRunOutput: Codable, Sendable, Equatable {
+    public let savedToNotes: Bool?
+    public let savedToMemory: Bool?
+    public let title: String?
+    public let briefingMarkdown: String?
+    public let reportMarkdown: String?
+}
+
+public struct WorkflowRunResult: Codable, Sendable, Equatable {
+    public let runId: String
+    public let workflowId: String
+    public let status: String
+    public let suspendedSteps: [[String]]?
+    public let suspendPayload: WorkflowSuspendPayload?
+    public let result: WorkflowRunOutput?
+    public let error: String?
+}
+
+public struct RagStats: Codable, Sendable, Equatable {
+    public let documentCount: Int
+    public let chunkCount: Int
+
+    public init(documentCount: Int = 0, chunkCount: Int = 0) {
+        self.documentCount = documentCount
+        self.chunkCount = chunkCount
+    }
+}
+
+public struct RagDocumentSummary: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let source: String
+    public let title: String
+    public let docType: String
+    public let contentHash: String
+    public let chunkCount: Int
+    public let createdAt: String
+    public let updatedAt: String
+}
+
+public struct RagSearchHit: Codable, Sendable, Identifiable, Equatable {
+    public var id: String { chunkId }
+    public let chunkId: String
+    public let documentId: String
+    public let source: String
+    public let title: String
+    public let docType: String
+    public let chunkIndex: Int
+    public let content: String
+    public let similarity: Double
+}
+
+public struct RagIngestPathResult: Codable, Sendable, Equatable {
+    public let targetPath: String
+    public let indexedCount: Int
+    public let skippedCount: Int
+    public let failedCount: Int
+    public let totalChunks: Int
+}
+
+public struct RagIngestTextResult: Codable, Sendable, Equatable {
+    public let document: RagDocumentSummary
+    public let skipped: Bool
+    public let chunkCount: Int
+}
+
+public struct SpecialistAgentInfo: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let name: String
+    public let role: String
+    public let capabilities: [String]
+}
+
+public struct EvalScores: Codable, Sendable, Equatable {
+    public let relevancy: Double
+    public let completeness: Double
+    public let safety: Double
+    public let faithfulness: Double?
+    public let overall: Double
+}
+
+public struct EvalRunRecord: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let source: String
+    public let sessionId: String?
+    public let modelId: String?
+    public let inputPreview: String
+    public let outputPreview: String
+    public let scores: EvalScores
+    public let createdAt: String
+}
+
+public struct EvalAverages: Codable, Sendable, Equatable {
+    public let relevancy: Double
+    public let completeness: Double
+    public let safety: Double
+    public let overall: Double
+}
+
+public struct EvalSummary: Codable, Sendable, Equatable {
+    public let totalRuns: Int
+    public let averages: EvalAverages
+    public let recent: [EvalRunRecord]
+}
+
+public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
+    public let networkName: String
+    public let traceId: String
+    public let modelId: String
+    public let durationMs: Int
+    public let finalAnswer: String
+    public let delegatedAgents: [String]
+    public let interactionSummary: String
+    public let evaluation: EvalRunRecord
+}
+
+public struct TelemetrySpanRecord: Codable, Sendable, Identifiable, Equatable {
+    public var id: String { "\(traceId)-\(spanId)" }
+    public let traceId: String
+    public let spanId: String
+    public let name: String
+    public let status: String
+    public let startTime: String
+    public let durationMs: Int
+    public let errorMessage: String?
+}
+
+public struct TelemetrySummary: Codable, Sendable, Equatable {
+    public let serviceName: String
+    public let otelEnabled: Bool
+    public let otlpEndpoint: String?
+    public let totalSpans: Int
+    public let errorCount: Int
+    public let avgDurationMs: Int
+}

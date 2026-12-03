@@ -14,7 +14,10 @@ import {
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
+import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
 export interface MastraEngineDeps {
@@ -27,6 +30,9 @@ export interface MastraEngineDeps {
   bus: SSEEventBus;
   workflowEngine?: MatrixWorkflowEngine;
   ragEngine?: MatrixRagEngine;
+  networkEngine?: MatrixAgentNetworkEngine;
+  evalsEngine?: MatrixEvalsEngine;
+  telemetry?: MatrixTelemetry;
 }
 
 /**
@@ -78,6 +84,7 @@ export class MastraChatEngine {
       "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
       "Use `memory_update_working_memory` to maintain an accurate persistent profile of the user, `memory_save_fact` to store important facts/decisions, and `memory_recall` to search older conversations.",
       "Use `rag_search_knowledge` to search the local @mastra/rag pgvector knowledge base, `rag_ingest_path` to index local files or folders into the knowledge base, and `rag_list_documents` to inspect indexed documents.",
+      "For complex multi-domain tasks that require combining knowledge base research, live workspace/calendar inspection, and structured report writing, invoke `network_collaborate` to delegate across the Mastra Agent Network.",
       workingMemorySection,
       recallSection,
       bridgeContext,
@@ -212,9 +219,36 @@ export class MastraChatEngine {
           modelId: resolved.modelId,
           usage: validUsage,
         });
+
+        // Non-blocking Mastra Evals scoring for observability
+        if (this.deps.evalsEngine && fullText.trim().length > 0) {
+          void this.deps.evalsEngine
+            .evaluateTurn({
+              source: "chat",
+              sessionId: session.id,
+              modelId: resolved.modelId,
+              input: input.content,
+              output: fullText,
+              context: recalledMemories.map((m) => m.content).join("\n"),
+            })
+            .catch(() => {});
+        }
       },
       { priority: "normal" },
     );
+
+    if (this.deps.telemetry) {
+      await this.deps.telemetry.withSpan(
+        "mastra.chat.turn",
+        {
+          sessionId: session.id,
+          modelId: resolved.modelId,
+          provider: resolved.provider,
+          outputChars: fullText.length,
+        },
+        async () => {},
+      );
+    }
   }
 
   private buildMastraMemoryTools(sessionId: string) {
@@ -553,6 +587,47 @@ export class MastraChatEngine {
           } catch (err) {
             const out = { error: err instanceof Error ? err.message : String(err) };
             emitResult(callId, "rag.list_documents", false, out);
+            return out;
+          }
+        },
+      }),
+
+      network_collaborate: createTool({
+        id: "network_collaborate",
+        description:
+          "Delegate a complex task to the Mastra Agent Network (Research Agent + Workspace Agent + Writer Agent) for multi-agent collaboration with OTel tracing and automatic quality evaluation.",
+        inputSchema: z.object({
+          task: z.string().min(1).describe("Detailed collaborative goal for the specialist agent network"),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("network.collaborate", {
+            task: context.task.slice(0, 120),
+          });
+          if (!this.deps.networkEngine) {
+            const out = { error: "Agent Network engine not initialized" };
+            emitResult(callId, "network.collaborate", false, out);
+            return out;
+          }
+          try {
+            const res = await this.deps.networkEngine.runTask({
+              task: context.task,
+              modelTier: "cloud-fast",
+            });
+            emitResult(callId, "network.collaborate", true, {
+              delegatedAgents: res.delegatedAgents,
+              durationMs: res.durationMs,
+              overallScore: res.evaluation.scores.overall,
+            });
+            return {
+              finalAnswer: res.finalAnswer,
+              delegatedAgents: res.delegatedAgents,
+              durationMs: res.durationMs,
+              evalScores: res.evaluation.scores,
+              traceId: res.traceId,
+            };
+          } catch (err) {
+            const out = { error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "network.collaborate", false, out);
             return out;
           }
         },

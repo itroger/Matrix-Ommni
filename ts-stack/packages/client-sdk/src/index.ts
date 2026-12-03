@@ -53,6 +53,161 @@ export interface MCPToolSummary {
   inputSchema: Record<string, unknown>;
 }
 
+export interface MemorySearchHit {
+  id: string;
+  kind: string;
+  sourceMode: string;
+  content: string;
+  importance: number;
+  similarity?: number;
+  createdAt: string;
+}
+
+export interface WorkflowSummary {
+  id: string;
+  name: string;
+  description: string;
+  supportsSuspendResume: boolean;
+}
+
+export interface WorkflowRunResult {
+  runId: string;
+  workflowId: string;
+  status: "success" | "suspended" | "failed";
+  suspendedSteps?: string[][];
+  suspendPayload?: {
+    message?: string;
+    suggestedTitle?: string;
+    briefingPreview?: string;
+    [key: string]: unknown;
+  };
+  result?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface RagStats {
+  documentCount: number;
+  chunkCount: number;
+}
+
+export interface RagDocumentSummary {
+  id: string;
+  source: string;
+  title: string;
+  docType: string;
+  contentHash: string;
+  chunkCount: number;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RagSearchHit {
+  chunkId: string;
+  documentId: string;
+  source: string;
+  title: string;
+  docType: string;
+  chunkIndex: number;
+  content: string;
+  similarity: number;
+  metadata: Record<string, unknown>;
+}
+
+export interface RagIngestPathResult {
+  targetPath: string;
+  indexedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  totalChunks: number;
+  files: Array<{
+    source: string;
+    title: string;
+    status: "indexed" | "skipped" | "failed";
+    chunkCount?: number;
+    error?: string;
+  }>;
+}
+
+export interface RagIngestTextResult {
+  document: RagDocumentSummary;
+  skipped: boolean;
+  chunkCount: number;
+}
+
+export interface SpecialistAgentInfo {
+  id: string;
+  name: string;
+  role: string;
+  capabilities: string[];
+}
+
+export interface EvalScores {
+  relevancy: number;
+  completeness: number;
+  safety: number;
+  faithfulness?: number;
+  overall: number;
+}
+
+export interface EvalRunRecord {
+  id: string;
+  source: "chat" | "network" | "manual";
+  sessionId?: string;
+  modelId?: string;
+  inputPreview: string;
+  outputPreview: string;
+  scores: EvalScores;
+  createdAt: string;
+}
+
+export interface EvalSummary {
+  totalRuns: number;
+  averages: {
+    relevancy: number;
+    completeness: number;
+    safety: number;
+    overall: number;
+  };
+  recent: EvalRunRecord[];
+}
+
+export interface AgentNetworkRunResult {
+  networkName: string;
+  traceId: string;
+  modelId: string;
+  durationMs: number;
+  finalAnswer: string;
+  delegatedAgents: string[];
+  interactionHistory: Record<
+    string,
+    Array<{ input: string; output: string; timestamp: string }>
+  >;
+  interactionSummary: string;
+  evaluation: EvalRunRecord;
+}
+
+export interface TelemetrySpanRecord {
+  traceId: string;
+  spanId: string;
+  name: string;
+  status: "ok" | "error";
+  startTime: string;
+  durationMs: number;
+  attributes: Record<string, string | number | boolean>;
+  errorMessage?: string;
+}
+
+export interface TelemetrySummary {
+  serviceName: string;
+  otelEnabled: boolean;
+  otlpEndpoint: string | null;
+  totalSpans: number;
+  errorCount: number;
+  avgDurationMs: number;
+  byOperation: Record<string, { count: number; avgDurationMs: number; errorCount: number }>;
+}
+
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 export interface OmniClientOptions {
@@ -244,6 +399,183 @@ export class OmniClient {
     if (!res.ok) throw new Error(`submitApprovalDecision failed: ${res.status} ${await res.text()}`);
     const data = (await res.json()) as { approval: ApprovalRequest };
     return data.approval;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mastra Memory (Working Memory + pgvector Semantic Recall)
+  // ---------------------------------------------------------------------------
+
+  async getWorkingMemory(): Promise<string> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/memory/working`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getWorkingMemory failed: ${res.status}`);
+    const data = (await res.json()) as { content?: string };
+    return data.content ?? "";
+  }
+
+  async updateWorkingMemory(content: string): Promise<{ saved: boolean; id?: string }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/memory/working`, {
+      method: "PUT",
+      headers: this.headers(),
+      body: JSON.stringify({ content }),
+    });
+    if (!res.ok) throw new Error(`updateWorkingMemory failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as { saved: boolean; id?: string };
+  }
+
+  async searchMemories(query: string, limit = 8): Promise<MemorySearchHit[]> {
+    const params = new URLSearchParams({ q: query, limit: String(limit) });
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/memory/search?${params.toString()}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`searchMemories failed: ${res.status}`);
+    const data = (await res.json()) as { memories?: MemorySearchHit[] };
+    return data.memories ?? [];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mastra vNext Workflows (with suspend/resume)
+  // ---------------------------------------------------------------------------
+
+  async listWorkflows(): Promise<WorkflowSummary[]> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workflows`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listWorkflows failed: ${res.status}`);
+    const data = (await res.json()) as { workflows?: WorkflowSummary[] };
+    return data.workflows ?? [];
+  }
+
+  async runWorkflow(workflowId: string, input: Record<string, unknown> = {}): Promise<WorkflowRunResult> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/run`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`runWorkflow failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as WorkflowRunResult;
+  }
+
+  async resumeWorkflow(
+    workflowId: string,
+    runId: string,
+    stepId: string,
+    resumeData: Record<string, unknown>,
+  ): Promise<WorkflowRunResult> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/resume`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({ stepId, resumeData }),
+      },
+    );
+    if (!res.ok) throw new Error(`resumeWorkflow failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as WorkflowRunResult;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mastra RAG Local Knowledge Base (@mastra/rag + pgvector)
+  // ---------------------------------------------------------------------------
+
+  async listRagDocuments(limit = 100): Promise<{ stats: RagStats; documents: RagDocumentSummary[] }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/documents?limit=${limit}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listRagDocuments failed: ${res.status}`);
+    return (await res.json()) as { stats: RagStats; documents: RagDocumentSummary[] };
+  }
+
+  async ingestRagPath(input: {
+    path: string;
+    recursive?: boolean;
+    maxFiles?: number;
+  }): Promise<RagIngestPathResult> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/ingest`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`ingestRagPath failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as RagIngestPathResult;
+  }
+
+  async ingestRagText(input: {
+    title: string;
+    content: string;
+    source?: string;
+    docType?: "markdown" | "text" | "json" | "html";
+  }): Promise<RagIngestTextResult> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/ingest`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`ingestRagText failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as RagIngestTextResult;
+  }
+
+  async queryRag(input: {
+    query: string;
+    topK?: number;
+    minSimilarity?: number;
+    sourcePrefix?: string;
+  }): Promise<{ query: string; count: number; results: RagSearchHit[] }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/query`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`queryRag failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as { query: string; count: number; results: RagSearchHit[] };
+  }
+
+  async deleteRagDocument(id: string): Promise<{ deleted: boolean; id: string }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/documents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`deleteRagDocument failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as { deleted: boolean; id: string };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mastra Agent Network, Evals & OTel Telemetry
+  // ---------------------------------------------------------------------------
+
+  async listNetworkAgents(): Promise<{ networkName: string; agents: SpecialistAgentInfo[] }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/network/agents`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listNetworkAgents failed: ${res.status}`);
+    return (await res.json()) as { networkName: string; agents: SpecialistAgentInfo[] };
+  }
+
+  async runNetworkTask(input: { task: string; modelTier?: string }): Promise<AgentNetworkRunResult> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/network/run`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`runNetworkTask failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as AgentNetworkRunResult;
+  }
+
+  async getEvalsSummary(limit = 30): Promise<EvalSummary> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals?limit=${limit}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getEvalsSummary failed: ${res.status}`);
+    return (await res.json()) as EvalSummary;
+  }
+
+  async getTelemetryTraces(limit = 50): Promise<{ summary: TelemetrySummary; spans: TelemetrySpanRecord[] }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/telemetry/traces?limit=${limit}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getTelemetryTraces failed: ${res.status}`);
+    return (await res.json()) as { summary: TelemetrySummary; spans: TelemetrySpanRecord[] };
   }
 
   /**

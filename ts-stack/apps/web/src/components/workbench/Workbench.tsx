@@ -9,7 +9,7 @@ import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ApprovalBanner } from "./ApprovalBanner.tsx";
 import { Composer } from "./Composer.tsx";
-import { DiffInspector } from "./DiffInspector.tsx";
+import { DiffInspector, type InspectorTab } from "./DiffInspector.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { TranscriptView } from "./TranscriptView.tsx";
 
@@ -17,6 +17,7 @@ export function Workbench() {
   const wb = useOmniWorkbench();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
   const [themeMode, setThemeMode] = useState<"light" | "dark">("dark");
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
 
@@ -36,12 +37,49 @@ export function Workbench() {
     });
   };
 
+  // Keep inspector tabs strictly aligned with Chat (Mastra) vs Code (OpenCode)
+  useEffect(() => {
+    if (wb.mode === "code") {
+      setInspectorTab((prev) => {
+        if (
+          prev === "memory" ||
+          prev === "workflows" ||
+          prev === "rag" ||
+          prev === "network" ||
+          prev === "observability"
+        ) {
+          setInspectorOpen(false);
+          return "diff";
+        }
+        return prev;
+      });
+    } else {
+      setInspectorTab((prev) => {
+        if (prev === "diff") {
+          setInspectorOpen(false);
+          return "memory";
+        }
+        return prev;
+      });
+    }
+  }, [wb.mode]);
+
   // Auto-open Monaco DiffInspector when a new diff arrives in Code Mode
   useEffect(() => {
-    if (wb.sessionDiffs.length > 0) {
+    if (wb.mode === "code" && wb.sessionDiffs.length > 0) {
+      setInspectorTab("diff");
       setInspectorOpen(true);
     }
-  }, [wb.sessionDiffs.length]);
+  }, [wb.mode, wb.sessionDiffs.length]);
+
+  const openInspectorTab = (tab: InspectorTab) => {
+    if (inspectorOpen && inspectorTab === tab) {
+      setInspectorOpen(false);
+    } else {
+      setInspectorTab(tab);
+      setInspectorOpen(true);
+    }
+  };
 
   // Global keyboard shortcuts (⌘B sidebar, ⌘N new chat, ⌘⇧D diff inspector)
   useEffect(() => {
@@ -164,6 +202,38 @@ export function Workbench() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {/* Mastra Native Capabilities Quick Access (Chat Mode only) */}
+            {wb.mode === "chat" && (
+              <div className="hidden items-center gap-0.5 rounded-lg border border-border bg-surface/60 p-0.5 sm:flex">
+                {(
+                  [
+                    { id: "memory", label: "记忆" },
+                    { id: "workflows", label: "工作流" },
+                    { id: "rag", label: "知识库" },
+                    { id: "network", label: "协作" },
+                    { id: "observability", label: "观测" },
+                  ] as const
+                ).map((item) => {
+                  const active = inspectorOpen && inspectorTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => openInspectorTab(item.id)}
+                      className={cn(
+                        "rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
+                        active
+                          ? "bg-canvas text-ink shadow-xs"
+                          : "text-ink-dim hover:text-ink",
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Theme Toggle (Claude Warm Light <-> Warm Dark) */}
             <Button
               variant="ghost"
@@ -178,12 +248,12 @@ export function Workbench() {
               )}
             </Button>
 
-            {/* Right Monaco Diff & MCP Inspector Toggle */}
+            {/* Right Mastra / Diff / MCP Inspector Toggle */}
             <Button
               variant={inspectorOpen ? "secondary" : "ghost"}
               size={wb.sessionDiffs.length > 0 ? "sm" : "icon"}
               onClick={() => setInspectorOpen((v) => !v)}
-              title="切换 Diff 与 MCP 审查面板 (⌘⇧D)"
+              title="切换右侧工作台面板 (⌘⇧D)"
             >
               <PanelRightIcon className="h-4 w-4" />
               {wb.sessionDiffs.length > 0 && (
@@ -204,6 +274,7 @@ export function Workbench() {
           onQuickPrompt={(prompt, targetMode) => void handleQuickPrompt(prompt, targetMode)}
           onInspectDiff={(diff) => {
             wb.setSelectedDiffPath(diff.filePath);
+            setInspectorTab("diff");
             setInspectorOpen(true);
           }}
           onRecallMessage={(idx) => void handleRecall(idx)}
@@ -226,14 +297,21 @@ export function Workbench() {
         {!isEmpty && renderComposer("docked")}
       </main>
 
-      {/* Right Monaco DiffEditor & MCP Inspector */}
+      {/* Right Mastra (Chat Mode) or Monaco DiffEditor / MCP (Code Mode) Inspector */}
       {inspectorOpen && (
         <DiffInspector
+          client={wb.client}
+          mode={wb.mode}
+          workspacePath={wb.workspacePath}
+          modelTier={wb.modelTier}
+          activeTab={inspectorTab}
+          onChangeTab={setInspectorTab}
           diffs={wb.sessionDiffs}
           selectedPath={wb.selectedDiffPath}
           mcpTools={wb.mcpTools}
           themeMode={themeMode}
           onSelectPath={wb.setSelectedDiffPath}
+          onPickFolder={wb.pickWorkspaceFolder}
           onClose={() => setInspectorOpen(false)}
         />
       )}

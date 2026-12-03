@@ -13,14 +13,20 @@
 
 - **同构双核后端（`ts-stack/packages/agent-server`）**
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
-  - **Chat 内核（Mastra）**：多轮对话、长期语义记忆（PostgreSQL 16 + `pgvector`）、内置 7 个 macOS AppleScript / 浏览器 / 应用 / Git MCP 工具（支持外接 stdio MCP Server）。
+  - **Chat 内核（Mastra 全栈能力）**：
+    - **Native Runtime + Memory**：真实 `Mastra` + `Agent.stream()` 运行时，内置持久化 `Working Memory`（用户画像）与 PostgreSQL 16 `pgvector`（1536 维本地嵌入）跨会话语义召回，提供 `memory_update_working_memory` / `memory_save_fact` / `memory_recall` 原生工具。
+    - **vNext Workflows（`suspend/resume`）**：基于 `createWorkflow` / `createStep` 实现 `daily-briefing`（并行采集日历/Notes/记忆/Git → 生成晨报 → 挂起等待人工确认写入 Apple Notes）与 `workspace-audit`（项目架构与健康度巡检）。
+    - **本地知识库 RAG（`@mastra/rag`）**：使用 `MDocument` 切片 + SHA-256 增量去重 + `pgvector` 混合语义/关键词检索，支持单文件、目录递归与纯文本入库。
+    - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
+    - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
+    - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
   - **Code 内核（OpenCode 2.4.3）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 Vercel AI Gateway 模型凭证；离线或切换本地 MLX 时自动无缝降级到内置 6 工具工作区引擎（含高危命令审批与 Monaco Diff 联动）。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
 - **四端原生客户端**
-  - **Web 工作台（`ts-stack/apps/web`）**：Next.js 15 + Tailwind CSS v4 + **Streamdown**（内置 `@streamdown/code` Shiki 亮/暗双主题代码高亮）+ **Monaco DiffEditor**。参考 Claude Code 打造暖羊皮纸浅色 / 暖黑曜石深色双主题，支持左侧栏模式切换与按时间分组检索历史（`⋯` 菜单重命名/弹窗确认删除）、Chat 单行 vs Code 多行差异化输入框、Code 模式项目目录浏览器（支持原生 macOS Finder 选择）、用户提示词复制/撤回/原地编辑重做、模型回答复制/重做。
+  - **Web 工作台（`ts-stack/apps/web`）**：Next.js 15 + Tailwind CSS v4 + **Streamdown**（内置 `@streamdown/code` Shiki 亮/暗双主题代码高亮）+ **Monaco DiffEditor**。参考 Claude Code 打造暖羊皮纸浅色 / 暖黑曜石深色双主题，支持左侧栏模式切换与按时间分组检索历史（`⋯` 菜单重命名/弹窗确认删除）、Chat 单行 vs Code 多行差异化输入框、Code 模式项目目录浏览器（支持原生 macOS Finder 选择）、用户提示词复制/撤回/原地编辑重做、模型回答复制/重做；右侧抽屉按模式隔离展示（**Chat 模式**：`记忆 / 工作流 / 知识库 / 协作 / 观测 / MCP`；**Code 模式**：`Diff / MCP`）。
   - **终端 CLI（`ts-stack/apps/cli`）**：OpenTUI（`@opentui/solid`）原生终端界面，可编译为单文件独立二进制 `dist/matrix-agent`。
-  - **macOS 桌面端（`apple-stack/macOS-App`）**：Swift 6 Strict Concurrency + SwiftUI + AppKit，**主窗口 + 全局悬浮窗双形态**（Dock 完整工作台 + 菜单栏常驻 + `⌥Space` / `⌥⇧Space` 随时呼出毛玻璃 `NSPanel` 悬浮窗 + `AXUIElement` 捕获前台应用与选中文本），配套一键 `.app` 打包脚本。
+  - **macOS 桌面端（`apple-stack/macOS-App`）**：Swift 6 Strict Concurrency + SwiftUI + AppKit，**主窗口 + 全局悬浮窗双形态**（Dock 完整工作台 + 菜单栏常驻 + `⌥Space` / `⌥⇧Space` 随时呼出毛玻璃 `NSPanel` 悬浮窗 + `AXUIElement` 捕获前台应用与选中文本），Chat 模式内置原生 `记忆 / 工作流 / 知识库（含 NSOpenPanel 目录选择）/ 协作 / 观测` 右侧抽屉，配套一键 `.app` 打包脚本。
   - **iOS 18 移动端（`apple-stack/iOS-App`）**：Swift 6 + SwiftUI + 端侧语音输入（`Speech`）+ 锁屏可交互审批通知（`UserNotifications`）+ 灵动岛与锁屏实时活动（`ActivityKit`）。
 
 ---
@@ -34,8 +40,8 @@
 │   ├── packages/
 │   │   ├── shared-types/           # 四端共享类型与 Zod Schema
 │   │   ├── client-sdk/             # HTTP/SSE 客户端与断线重连状态机
-│   │   ├── core-infra/             # ModelRouter、MLXSerialQueue、pgvector 存储、MCP 注册中心
-│   │   └── agent-server/           # Hono 网关 + Mastra + OpenCode 2.x 双核 + ApprovalGate
+│   │   ├── core-infra/             # ModelRouter、MLXSerialQueue、pgvector 记忆/RAG 存储、MCP 注册中心
+│   │   └── agent-server/           # Hono 网关 + Mastra (Memory/Workflows/RAG/Network/Evals/OTel) + OpenCode 2.x 双核
 │   └── apps/
 │       ├── cli/                    # OpenTUI 终端应用 (dist/matrix-agent)
 │       └── web/                    # Next.js 15 + Streamdown + Shiki + Monaco 工作台
@@ -104,10 +110,22 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 
 | 端 | 快捷键 | 功能 |
 | :--- | :--- | :--- |
-| **Web** | `⌘N` / `⌘B` / `⌘⇧D` | 新建对话 / 折叠侧边栏 / 切换 Monaco Diff 与 MCP 面板 |
+| **Web** | `⌘N` / `⌘B` / `⌘⇧D` | 新建对话 / 折叠侧边栏 / 切换右侧面板（Chat 能力面板或 Code Diff） |
 | **Web** | `Enter` / `Shift+Enter` / `Esc` | 发送 / 换行 / 中断流式生成 |
 | **CLI** | `Tab` / `Ctrl+K` / `Ctrl+S` / `Ctrl+N` | 切换 Chat/Code / 选择模型 / 切换历史会话 / 新建对话 |
 | **macOS** | `Option + Space` / `Option + Shift + Space` | 全局呼出 Chat / Code 悬浮窗（`Esc` 隐藏） |
+
+---
+
+## Mastra 核心 REST API
+
+| 模块 | 接口 | 说明 |
+| :--- | :--- | :--- |
+| **Memory** | `GET/PUT /api/v1/memory/working` · `GET /api/v1/memory/search` | 读写 Working Memory 用户画像、检索 `pgvector` 长期记忆 |
+| **Workflows** | `GET /api/v1/workflows` · `POST /api/v1/workflows/:id/run` · `POST .../resume` | 运行工作流并恢复 `suspend()` 人工审批节点 |
+| **RAG** | `GET /api/v1/rag/documents` · `POST /api/v1/rag/ingest` · `POST /api/v1/rag/query` · `DELETE .../documents/:id` | `@mastra/rag` 文档切片入库与混合语义检索 |
+| **Network** | `GET /api/v1/network/agents` · `POST /api/v1/network/run` | 专家列表与多智能体协同任务执行 |
+| **Observability** | `GET /api/v1/evals` · `POST /api/v1/evals/run` · `GET /api/v1/telemetry/traces` | Mastra Evals 质量评分与 OpenTelemetry 链路追踪 |
 
 ---
 

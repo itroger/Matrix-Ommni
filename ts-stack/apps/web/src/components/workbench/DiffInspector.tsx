@@ -1,13 +1,20 @@
 "use client";
 
-import type { MCPToolSummary } from "@matrix-agent/client-sdk";
-import type { CodeDiffPayload } from "@matrix-agent/shared-types";
+import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
+import type { CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { DiffIcon, TerminalIcon, XIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
+import {
+  MemoryPanel,
+  NetworkPanel,
+  ObservabilityPanel,
+  RagPanel,
+  WorkflowsPanel,
+} from "./MastraPanels.tsx";
 
 const MonacoDiffEditor = dynamic(
   () => import("@monaco-editor/react").then((mod) => mod.DiffEditor),
@@ -61,24 +68,46 @@ function countDiff(unifiedDiff: string): { add: number; del: number } {
   return { add, del };
 }
 
+export type InspectorTab =
+  | "memory"
+  | "workflows"
+  | "rag"
+  | "network"
+  | "observability"
+  | "diff"
+  | "mcp";
+
 export interface DiffInspectorProps {
+  client: OmniClient;
+  mode: InteractionMode;
+  workspacePath: string;
+  modelTier: string;
+  activeTab: InspectorTab;
+  onChangeTab: (tab: InspectorTab) => void;
   diffs: CodeDiffPayload[];
   selectedPath: string | null;
   mcpTools: MCPToolSummary[];
   themeMode: "light" | "dark";
   onSelectPath: (path: string) => void;
+  onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
   onClose: () => void;
 }
 
 export function DiffInspector({
+  client,
+  mode,
+  workspacePath,
+  modelTier,
+  activeTab: tab,
+  onChangeTab: setTab,
   diffs,
   selectedPath,
   mcpTools,
   themeMode,
   onSelectPath,
+  onPickFolder,
   onClose,
 }: DiffInspectorProps) {
-  const [tab, setTab] = useState<"diff" | "mcp">("diff");
   const [sideBySide, setSideBySide] = useState(true);
 
   const activeDiff = useMemo(
@@ -86,40 +115,46 @@ export function DiffInspector({
     [diffs, selectedPath],
   );
 
+  const tabItems: Array<{ id: InspectorTab; label: string }> =
+    mode === "chat"
+      ? [
+          { id: "memory", label: "记忆" },
+          { id: "workflows", label: "工作流" },
+          { id: "rag", label: "知识库" },
+          { id: "network", label: "协作" },
+          { id: "observability", label: "观测" },
+          { id: "mcp", label: `MCP (${mcpTools.length})` },
+        ]
+      : [
+          { id: "diff", label: `Diff (${diffs.length})` },
+          { id: "mcp", label: `MCP (${mcpTools.length})` },
+        ];
+
   return (
-    <section className="flex h-full w-[44%] min-w-[380px] max-w-[760px] shrink-0 flex-col border-l border-border bg-sidebar">
+    <section className="flex h-full w-[44%] min-w-[400px] max-w-[760px] shrink-0 flex-col border-l border-border bg-sidebar">
       {/* Inspector Header */}
-      <div className="flex h-13 items-center justify-between border-b border-border px-3">
-        <div className="flex items-center gap-1 rounded-lg border border-border bg-canvas p-0.5">
-          <button
-            type="button"
-            onClick={() => setTab("diff")}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-              tab === "diff"
-                ? "bg-surface text-ink"
-                : "text-ink-dim hover:text-ink-muted",
-            )}
-          >
-            <DiffIcon className="h-3.5 w-3.5" />
-            <span>Diff ({diffs.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("mcp")}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-              tab === "mcp"
-                ? "bg-surface text-ink"
-                : "text-ink-dim hover:text-ink-muted",
-            )}
-          >
-            <TerminalIcon className="h-3.5 w-3.5" />
-            <span>MCP ({mcpTools.length})</span>
-          </button>
+      <div className="flex h-13 items-center justify-between gap-2 border-b border-border px-3">
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-canvas p-0.5">
+          {tabItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
+                tab === item.id
+                  ? "bg-surface text-ink"
+                  : "text-ink-dim hover:text-ink-muted",
+              )}
+            >
+              {item.id === "diff" && <DiffIcon className="h-3 w-3" />}
+              {item.id === "mcp" && <TerminalIcon className="h-3 w-3" />}
+              <span>{item.label}</span>
+            </button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {tab === "diff" && activeDiff && (
             <Button
               variant="outline"
@@ -129,13 +164,27 @@ export function DiffInspector({
               {sideBySide ? "Split" : "Inline"}
             </Button>
           )}
-          <Button variant="ghost" size="icon" onClick={onClose} title="Close inspector">
+          <Button variant="ghost" size="icon" onClick={onClose} title="关闭右侧面板">
             <XIcon className="h-4 w-4" />
           </Button>
         </div>
       </div>
 
-      {tab === "diff" ? (
+      {tab === "memory" ? (
+        <MemoryPanel client={client} />
+      ) : tab === "workflows" ? (
+        <WorkflowsPanel
+          client={client}
+          workspacePath={workspacePath}
+          modelTier={modelTier}
+        />
+      ) : tab === "rag" ? (
+        <RagPanel client={client} onPickFolder={onPickFolder} />
+      ) : tab === "network" ? (
+        <NetworkPanel client={client} modelTier={modelTier} />
+      ) : tab === "observability" ? (
+        <ObservabilityPanel client={client} />
+      ) : tab === "diff" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {diffs.length > 0 && (
             <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-canvas/60 px-2 py-1.5">

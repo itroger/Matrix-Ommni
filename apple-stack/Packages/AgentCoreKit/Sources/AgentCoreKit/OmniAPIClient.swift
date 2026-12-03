@@ -251,6 +251,260 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).approval
     }
 
+    // MARK: - Mastra Memory (Working Memory + pgvector Semantic Recall)
+
+    public func getWorkingMemory() async throws -> String {
+        struct Response: Decodable { let content: String? }
+        let url = config.baseURL.appendingPathComponent("api/v1/memory/working")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(Response.self, from: data).content ?? ""
+    }
+
+    public func updateWorkingMemory(_ content: String) async throws {
+        struct Payload: Encodable { let content: String }
+        let url = config.baseURL.appendingPathComponent("api/v1/memory/working")
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(Payload(content: content))
+        let (_, response) = try await session.data(for: request)
+        try validateHTTP(response)
+    }
+
+    public func searchMemories(query: String, limit: Int = 8) async throws -> [MemorySearchHit] {
+        struct Response: Decodable { let memories: [MemorySearchHit]? }
+        var components = URLComponents(
+            url: config.baseURL.appendingPathComponent("api/v1/memory/search"),
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "limit", value: String(limit))
+        ]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(Response.self, from: data).memories ?? []
+    }
+
+    // MARK: - Mastra vNext Workflows (with suspend/resume)
+
+    public func listWorkflows() async throws -> [WorkflowSummary] {
+        struct Response: Decodable { let workflows: [WorkflowSummary]? }
+        let url = config.baseURL.appendingPathComponent("api/v1/workflows")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(Response.self, from: data).workflows ?? []
+    }
+
+    public func runWorkflow(
+        id: String,
+        modelTier: ModelTier,
+        autoSave: Bool? = nil,
+        workspacePath: String? = nil
+    ) async throws -> WorkflowRunResult {
+        struct Payload: Encodable {
+            let modelTier: ModelTier
+            let autoSave: Bool?
+            let workspacePath: String?
+        }
+        let url = config.baseURL.appendingPathComponent("api/v1/workflows/\(id)/run")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(
+            Payload(modelTier: modelTier, autoSave: autoSave, workspacePath: workspacePath)
+        )
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(WorkflowRunResult.self, from: data)
+    }
+
+    public func resumeWorkflow(
+        id: String,
+        runId: String,
+        stepId: String,
+        approved: Bool,
+        customTitle: String? = nil
+    ) async throws -> WorkflowRunResult {
+        struct ResumeData: Encodable {
+            let approved: Bool
+            let customTitle: String?
+        }
+        struct Payload: Encodable {
+            let stepId: String
+            let resumeData: ResumeData
+        }
+        let url = config.baseURL.appendingPathComponent("api/v1/workflows/\(id)/runs/\(runId)/resume")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(
+            Payload(stepId: stepId, resumeData: ResumeData(approved: approved, customTitle: customTitle))
+        )
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(WorkflowRunResult.self, from: data)
+    }
+
+    // MARK: - Mastra RAG Knowledge Base
+
+    public func listRagDocuments(limit: Int = 100) async throws -> (stats: RagStats, documents: [RagDocumentSummary]) {
+        struct Response: Decodable {
+            let stats: RagStats
+            let documents: [RagDocumentSummary]
+        }
+        var components = URLComponents(
+            url: config.baseURL.appendingPathComponent("api/v1/rag/documents"),
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        let decoded = try decoder.decode(Response.self, from: data)
+        return (decoded.stats, decoded.documents)
+    }
+
+    public func ingestRagPath(path: String, recursive: Bool = true, maxFiles: Int = 60) async throws -> RagIngestPathResult {
+        struct Payload: Encodable {
+            let path: String
+            let recursive: Bool
+            let maxFiles: Int
+        }
+        let url = config.baseURL.appendingPathComponent("api/v1/rag/ingest")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(Payload(path: path, recursive: recursive, maxFiles: maxFiles))
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(RagIngestPathResult.self, from: data)
+    }
+
+    public func ingestRagText(title: String, content: String, docType: String = "markdown") async throws -> RagIngestTextResult {
+        struct Payload: Encodable {
+            let title: String
+            let content: String
+            let docType: String
+        }
+        let url = config.baseURL.appendingPathComponent("api/v1/rag/ingest")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(Payload(title: title, content: content, docType: docType))
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(RagIngestTextResult.self, from: data)
+    }
+
+    public func queryRag(query: String, topK: Int = 5) async throws -> [RagSearchHit] {
+        struct Payload: Encodable {
+            let query: String
+            let topK: Int
+        }
+        struct Response: Decodable {
+            let results: [RagSearchHit]
+        }
+        let url = config.baseURL.appendingPathComponent("api/v1/rag/query")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(Payload(query: query, topK: topK))
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(Response.self, from: data).results
+    }
+
+    public func deleteRagDocument(id: String) async throws {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let url = config.baseURL.appendingPathComponent("api/v1/rag/documents/\(encoded)")
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        applyAuth(&request)
+        let (_, response) = try await session.data(for: request)
+        try validateHTTP(response)
+    }
+
+    // MARK: - Mastra Agent Network, Evals & OTel Telemetry
+
+    public func listNetworkAgents() async throws -> [SpecialistAgentInfo] {
+        struct Response: Decodable { let agents: [SpecialistAgentInfo] }
+        let url = config.baseURL.appendingPathComponent("api/v1/network/agents")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(Response.self, from: data).agents
+    }
+
+    public func runNetworkTask(task: String, modelTier: ModelTier) async throws -> AgentNetworkRunResult {
+        struct Payload: Encodable {
+            let task: String
+            let modelTier: ModelTier
+        }
+        let url = config.baseURL.appendingPathComponent("api/v1/network/run")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(Payload(task: task, modelTier: modelTier))
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(AgentNetworkRunResult.self, from: data)
+    }
+
+    public func getEvalsSummary(limit: Int = 20) async throws -> EvalSummary {
+        var components = URLComponents(
+            url: config.baseURL.appendingPathComponent("api/v1/evals"),
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(EvalSummary.self, from: data)
+    }
+
+    public func getTelemetryTraces(limit: Int = 30) async throws -> (summary: TelemetrySummary, spans: [TelemetrySpanRecord]) {
+        struct Response: Decodable {
+            let summary: TelemetrySummary
+            let spans: [TelemetrySpanRecord]
+        }
+        var components = URLComponents(
+            url: config.baseURL.appendingPathComponent("api/v1/telemetry/traces"),
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        let decoded = try decoder.decode(Response.self, from: data)
+        return (decoded.summary, decoded.spans)
+    }
+
     private func applyAuth(_ request: inout URLRequest) {
         if let token = config.authToken, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
