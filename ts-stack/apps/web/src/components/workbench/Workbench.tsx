@@ -1,22 +1,17 @@
 "use client";
 
-import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
+import type { InteractionMode } from "@matrix-agent/shared-types";
 import { useEffect, useState } from "react";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
-import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
+import { MoonIcon, PanelRightIcon, PlusIcon, SidebarIcon, SunIcon } from "../icons.tsx";
+import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ApprovalBanner } from "./ApprovalBanner.tsx";
 import { Composer } from "./Composer.tsx";
 import { DiffInspector } from "./DiffInspector.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { TranscriptView } from "./TranscriptView.tsx";
-
-const TIER_OPTIONS: Array<{ value: ModelTier; label: string }> = [
-  { value: "auto", label: "Auto" },
-  { value: "local", label: "Local MLX" },
-  { value: "cloud-fast", label: "deepseek-v4.1-flash-1017" },
-];
 
 export function Workbench() {
   const wb = useOmniWorkbench();
@@ -47,12 +42,15 @@ export function Workbench() {
     }
   }, [wb.sessionDiffs.length]);
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (⌘B sidebar, ⌘N new chat, ⌘⇧D diff inspector)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        wb.startNewSession();
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "d") {
         e.preventDefault();
         setInspectorOpen((v) => !v);
@@ -60,7 +58,7 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [wb]);
 
   const handleQuickPrompt = async (prompt: string, targetMode?: InteractionMode) => {
     if (targetMode && targetMode !== wb.mode) {
@@ -69,9 +67,30 @@ export function Workbench() {
     await wb.sendMessage(prompt);
   };
 
+  const isEmpty = wb.transcript.length === 0;
+  const cloudConfigured = wb.health?.services.cloudGateway?.configured ?? false;
+  const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
+
+  const renderComposer = (variant: "hero" | "docked") => (
+    <Composer
+      variant={variant}
+      mode={wb.mode}
+      modelTier={wb.modelTier}
+      cloudConfigured={cloudConfigured}
+      mlxReady={mlxReady}
+      isRunning={wb.isRunning}
+      liveTps={wb.liveTps}
+      disabled={wb.pendingApprovals.length > 0}
+      onSend={wb.sendMessage}
+      onAbort={wb.abortGeneration}
+      onSwitchMode={wb.switchMode}
+      onSelectTier={wb.setModelTier}
+    />
+  );
+
   return (
     <div className="relative flex h-screen w-screen overflow-hidden bg-canvas text-ink">
-      {/* Left Collapsible Session Sidebar */}
+      {/* Left Claude-Style History Rail */}
       {sidebarOpen && (
         <Sidebar
           sessions={wb.sessions}
@@ -81,78 +100,60 @@ export function Workbench() {
           mcpCount={wb.mcpTools.length}
           onNewSession={wb.startNewSession}
           onSelectSession={(id) => void wb.selectSession(id)}
+          onCloseSidebar={() => setSidebarOpen(false)}
           onRefresh={() => void wb.refreshTelemetry()}
         />
       )}
 
       {/* Center Conversation Stage */}
       <main className="flex min-w-0 flex-1 flex-col bg-canvas">
-        {/* Top Bar */}
-        <header className="flex h-13 shrink-0 items-center justify-between border-b border-border px-3.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setSidebarOpen((v) => !v)}
-              title="Toggle sidebar (⌘B)"
-            >
-              <SidebarIcon className="h-4 w-4" />
-            </Button>
+        {/* Clean Minimalist Claude Top Header */}
+        <header className="flex h-13 shrink-0 items-center justify-between px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            {!sidebarOpen && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSidebarOpen(true)}
+                  title="展开侧边栏 (⌘B)"
+                >
+                  <SidebarIcon className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={wb.startNewSession}
+                  title="新建对话 (⌘N)"
+                >
+                  <PlusIcon className="h-4 w-4" />
+                </Button>
+              </>
+            )}
 
-            <span className="truncate text-sm font-medium text-ink">
-              {wb.activeSession?.title ?? "New Session"}
-            </span>
+            {wb.activeSession ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-sm font-medium text-ink">
+                  {wb.activeSession.title}
+                </span>
+                <Badge variant={wb.mode === "code" ? "code" : "chat"}>
+                  {wb.mode === "code" ? "Code" : "Chat"}
+                </Badge>
+              </div>
+            ) : (
+              <span className="font-mono text-xs tracking-widest text-ink-dim">
+                {!sidebarOpen ? "MATRIX" : ""}
+              </span>
+            )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {/* Segmented Mode Switcher: Chat | Code */}
-            <div className="flex items-center rounded-lg border border-border bg-sidebar p-0.5">
-              <button
-                type="button"
-                onClick={() => void wb.switchMode("chat")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                  wb.mode === "chat"
-                    ? "bg-terracotta/20 text-terracotta"
-                    : "text-ink-dim hover:text-ink-muted",
-                )}
-              >
-                Chat
-              </button>
-              <button
-                type="button"
-                onClick={() => void wb.switchMode("code")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                  wb.mode === "code"
-                    ? "bg-amber/20 text-amber"
-                    : "text-ink-dim hover:text-ink-muted",
-                )}
-              >
-                Code
-              </button>
-            </div>
-
-            {/* Model Tier Selector */}
-            <select
-              aria-label="Model tier"
-              value={wb.modelTier}
-              onChange={(e) => wb.setModelTier(e.target.value as ModelTier)}
-              className="h-8 rounded-lg border border-border bg-surface px-2.5 font-mono text-xs text-ink-muted focus:border-terracotta focus:outline-none cursor-pointer"
-            >
-              {TIER_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value} className="bg-sidebar text-ink">
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-
+          <div className="flex shrink-0 items-center gap-1.5">
             {/* Theme Toggle (Claude Warm Light <-> Warm Dark) */}
             <Button
               variant="ghost"
               size="icon"
               onClick={toggleTheme}
-              title={themeMode === "dark" ? "Switch to Light theme" : "Switch to Dark theme"}
+              title={themeMode === "dark" ? "切换至亮色主题" : "切换至暗色主题"}
             >
               {themeMode === "dark" ? (
                 <SunIcon className="h-4 w-4" />
@@ -164,19 +165,25 @@ export function Workbench() {
             {/* Right Monaco Diff & MCP Inspector Toggle */}
             <Button
               variant={inspectorOpen ? "secondary" : "ghost"}
-              size="icon"
+              size={wb.sessionDiffs.length > 0 ? "sm" : "icon"}
               onClick={() => setInspectorOpen((v) => !v)}
-              title="Toggle Diff & MCP Inspector (⌘⇧D)"
+              title="切换 Diff 与 MCP 审查面板 (⌘⇧D)"
             >
               <PanelRightIcon className="h-4 w-4" />
+              {wb.sessionDiffs.length > 0 && (
+                <span className="font-mono text-[11px] text-amber">
+                  {wb.sessionDiffs.length}
+                </span>
+              )}
             </Button>
           </div>
         </header>
 
-        {/* Streaming Transcript */}
+        {/* Streaming Transcript (with centered Hero Composer when empty) */}
         <TranscriptView
           entries={wb.transcript}
           mode={wb.mode}
+          heroComposer={isEmpty ? renderComposer("hero") : undefined}
           onQuickPrompt={(prompt, targetMode) => void handleQuickPrompt(prompt, targetMode)}
           onInspectDiff={(diff) => {
             wb.setSelectedDiffPath(diff.filePath);
@@ -195,18 +202,8 @@ export function Workbench() {
           </div>
         )}
 
-        {/* Warm Elevated Prompt Composer */}
-        <Composer
-          mode={wb.mode}
-          modelTier={wb.modelTier}
-          cloudConfigured={wb.health?.services.cloudGateway?.configured ?? false}
-          isRunning={wb.isRunning}
-          liveTps={wb.liveTps}
-          disabled={wb.pendingApprovals.length > 0}
-          onSend={wb.sendMessage}
-          onAbort={wb.abortGeneration}
-          onToggleMode={() => wb.switchMode(wb.mode === "chat" ? "code" : "chat")}
-        />
+        {/* Docked Bottom Composer (shown once conversation has started) */}
+        {!isEmpty && renderComposer("docked")}
       </main>
 
       {/* Right Monaco DiffEditor & MCP Inspector */}
@@ -225,7 +222,7 @@ export function Workbench() {
       {wb.toast && (
         <div
           className={cn(
-            "pointer-events-none fixed right-5 top-16 z-50 rounded-lg border border-l-[3px] bg-surface px-3.5 py-2 text-xs text-ink shadow-xl",
+            "pointer-events-none fixed right-5 top-15 z-50 rounded-xl border border-l-[3px] bg-surface px-3.5 py-2 text-xs text-ink shadow-xl",
             wb.toast.tone === "error" && "border-crimson/40 border-l-crimson",
             wb.toast.tone === "warn" && "border-amber/40 border-l-amber",
             wb.toast.tone === "success" && "border-sage/40 border-l-sage",
