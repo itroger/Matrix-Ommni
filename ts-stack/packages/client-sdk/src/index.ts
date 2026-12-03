@@ -10,6 +10,7 @@ import {
   type SendMessageRequest,
   type Session,
   type SwitchModeRequest,
+  type TranscriptPart,
 } from "@matrix-agent/shared-types";
 
 export interface ActiveStreamToolSnapshot {
@@ -31,6 +32,7 @@ export interface ActiveStreamSnapshot {
   content: string;
   reasoning: string;
   tools: ActiveStreamToolSnapshot[];
+  parts?: TranscriptPart[];
   diffs: CodeDiffPayload[];
   startedAt: string;
   updatedAt: string;
@@ -405,14 +407,26 @@ export class OmniClient {
   async truncateSession(
     sessionId: string,
     keepCount: number,
-  ): Promise<{ deletedCount: number; remainingCount: number }> {
+    restoreFiles?: boolean,
+  ): Promise<{
+    deletedCount: number;
+    remainingCount: number;
+    remoteRevert?: { reverted: boolean; error?: string };
+  }> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/truncate`, {
       method: "POST",
       headers: this.headers(),
-      body: JSON.stringify({ keepCount }),
+      body: JSON.stringify({
+        keepCount,
+        ...(restoreFiles === undefined ? {} : { restoreFiles }),
+      }),
     });
     if (!res.ok) throw new Error(`truncateSession failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as { deletedCount: number; remainingCount: number };
+    return (await res.json()) as {
+      deletedCount: number;
+      remainingCount: number;
+      remoteRevert?: { reverted: boolean; error?: string };
+    };
   }
 
   async listPendingApprovals(): Promise<ApprovalRequest[]> {

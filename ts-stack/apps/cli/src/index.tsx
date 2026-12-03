@@ -41,11 +41,13 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
         }
       },
       onEvent(event) {
-        if (event.type === "message.delta") {
-          if (event.payload.delta) {
-            wroteDelta = true;
-            process.stdout.write(event.payload.delta);
-          }
+        if (
+          event.type === "message.part.delta" &&
+          event.payload.kind === "text" &&
+          event.payload.delta
+        ) {
+          wroteDelta = true;
+          process.stdout.write(event.payload.delta);
         } else if (event.type === "message.completed") {
           // Deltas can be missed on reconnect; the completed message is the
           // authoritative fallback so pipe mode never emits an empty answer.

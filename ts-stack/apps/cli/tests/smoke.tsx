@@ -137,13 +137,37 @@ async function runSmokeTest() {
         } as never);
         pushEvent({
           sessionId,
-          type: "tool.call",
-          payload: { callId: "call-1", engine: "opencode", toolName: "git.status", args: { workspacePath: "." } },
+          type: "message.part.started",
+          payload: {
+            messageId: msgId,
+            part: {
+              kind: "tool",
+              partId: "call-1",
+              callId: "call-1",
+              toolName: "git.status",
+              args: { workspacePath: "." },
+              status: "running",
+              startedAt: new Date().toISOString(),
+            },
+          },
         } as never);
         pushEvent({
           sessionId,
-          type: "tool.result",
-          payload: { callId: "call-1", engine: "opencode", toolName: "git.status", ok: true, result: { status: "## main" } },
+          type: "message.part.updated",
+          payload: {
+            messageId: msgId,
+            part: {
+              kind: "tool",
+              partId: "call-1",
+              callId: "call-1",
+              toolName: "git.status",
+              args: { workspacePath: "." },
+              status: "success",
+              result: { status: "## main" },
+              startedAt: new Date().toISOString(),
+              completedAt: new Date().toISOString(),
+            },
+          },
         } as never);
         pushEvent({
           sessionId,
@@ -157,9 +181,19 @@ async function runSmokeTest() {
         } as never);
         pushEvent({
           sessionId,
-          type: "message.delta",
+          type: "message.part.started",
           payload: {
             messageId: msgId,
+            part: { kind: "text", partId: `${msgId}:0`, text: "" },
+          },
+        } as never);
+        pushEvent({
+          sessionId,
+          type: "message.part.delta",
+          payload: {
+            messageId: msgId,
+            partId: `${msgId}:0`,
+            kind: "text",
             delta: "### Dual-Core CLI Ready\n\nStreaming **Markdown** & inline **Diff** verified.",
           },
         } as never);
@@ -172,6 +206,23 @@ async function runSmokeTest() {
             engine: "opencode",
             modelId: "claude-sonnet-4",
             usage: { promptTokens: 420, completionTokens: 80 },
+            parts: [
+              {
+                kind: "tool",
+                partId: "call-1",
+                callId: "call-1",
+                toolName: "git.status",
+                args: { workspacePath: "." },
+                status: "success",
+                result: { status: "## main" },
+                startedAt: new Date().toISOString(),
+              },
+              {
+                kind: "text",
+                partId: `${msgId}:0`,
+                text: "### Dual-Core CLI Ready\n\nStreaming **Markdown** & inline **Diff** verified.",
+              },
+            ],
           },
         } as never);
       }, 25);

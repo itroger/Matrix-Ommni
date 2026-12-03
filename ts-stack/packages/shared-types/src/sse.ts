@@ -81,14 +81,6 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
     }),
   }),
   BaseSSEEnvelope.extend({
-    type: z.literal("message.delta"),
-    payload: z.object({
-      messageId: z.string(),
-      delta: z.string(),
-      reasoningDelta: z.string().optional(),
-    }),
-  }),
-  BaseSSEEnvelope.extend({
     type: z.literal("message.completed"),
     payload: z.object({
       messageId: z.string(),
@@ -126,24 +118,26 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
     }),
   }),
   BaseSSEEnvelope.extend({
-    type: z.literal("tool.call"),
+    type: z.literal("message.part.started"),
     payload: z.object({
-      callId: z.string(),
-      engine: EngineKindSchema,
-      toolName: z.string(),
-      args: z.record(z.unknown()),
-      messageId: z.string().optional(),
+      messageId: z.string(),
+      part: TranscriptPartSchema,
     }),
   }),
   BaseSSEEnvelope.extend({
-    type: z.literal("tool.result"),
+    type: z.literal("message.part.updated"),
     payload: z.object({
-      callId: z.string(),
-      engine: EngineKindSchema,
-      toolName: z.string(),
-      ok: z.boolean(),
-      result: z.unknown(),
-      messageId: z.string().optional(),
+      messageId: z.string(),
+      part: TranscriptPartSchema,
+    }),
+  }),
+  BaseSSEEnvelope.extend({
+    type: z.literal("message.part.delta"),
+    payload: z.object({
+      messageId: z.string(),
+      partId: z.string(),
+      kind: z.enum(["text", "reasoning"]),
+      delta: z.string(),
     }),
   }),
   BaseSSEEnvelope.extend({

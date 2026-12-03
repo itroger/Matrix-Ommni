@@ -177,20 +177,21 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
 
   const engineLabel = createMemo(() => (props.entry.mode === "code" ? "Code" : "Chat"));
   const hasAuthoritativeParts = createMemo(
-    () => !props.entry.streaming && props.entry.parts.length > 0,
+    () => props.entry.parts.length > 0,
   );
   const hasTextPart = createMemo(() =>
     props.entry.parts.some(
       (part) => part.kind === "text" && part.text.trim().length > 0,
     ),
   );
+  const groupedParts = createMemo(() => groupParts(props.entry.parts));
 
-  const renderPart = (part: TranscriptPart) => {
+  const renderPart = (part: TranscriptPart, isLast: boolean) => {
     if (part.kind === "reasoning") {
       return (
         <ReasoningPart
           text={part.text}
-          streaming={false}
+          streaming={props.entry.streaming && isLast}
           elapsedSec={durationSec()}
         />
       );
@@ -204,7 +205,7 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
           width="100%"
           syntaxStyle={app.syntaxStyle()}
           conceal={true}
-          streaming={false}
+          streaming={props.entry.streaming && isLast}
           content={part.text}
         />
       </box>
@@ -231,12 +232,16 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
           </>
         }
       >
-        <For each={groupParts(props.entry.parts)}>{(part) => renderPart(part)}</For>
+        <For each={groupedParts()}>
+          {(part, index) => renderPart(part, index() === groupedParts().length - 1)}
+        </For>
       </Show>
 
       <For each={props.entry.diffs}>{(d) => <InlineDiff diff={d} />}</For>
 
-      <Show when={hasAuthoritativeParts() && !hasTextPart() && !props.entry.error}>
+      <Show
+        when={hasAuthoritativeParts() && !hasTextPart() && !props.entry.error && !props.entry.streaming}
+      >
         <box
           width="100%"
           border={["left"]}

@@ -88,6 +88,47 @@ export interface TranscriptEntry {
   completedAtMs?: number;
 }
 
+function upsertPart(parts: TranscriptPart[], part: TranscriptPart): TranscriptPart[] {
+  const index = parts.findIndex((item) => item.partId === part.partId);
+  if (index === -1) return [...parts, part];
+  const next = parts.slice();
+  next[index] = part;
+  return next;
+}
+
+function appendPartDelta(
+  parts: TranscriptPart[],
+  partId: string,
+  kind: "text" | "reasoning",
+  delta: string,
+): TranscriptPart[] {
+  const index = parts.findIndex((item) => item.partId === partId);
+  if (index === -1) return [...parts, { kind, partId, text: delta }];
+  const part = parts[index];
+  if (!part || part.kind !== kind) return parts;
+  const next = parts.slice();
+  next[index] = { ...part, text: part.text + delta };
+  return next;
+}
+
+function finalizeRunningParts(
+  parts: TranscriptPart[],
+  reason: string,
+  completedAtMs = Date.now(),
+): TranscriptPart[] {
+  const completedAt = new Date(completedAtMs).toISOString();
+  return parts.map((part) =>
+    part.kind === "tool" && part.status === "running"
+      ? {
+          ...part,
+          status: "error" as const,
+          result: part.result ?? reason,
+          completedAt,
+        }
+      : part,
+  );
+}
+
 export interface AppContextValue {
   client: OmniClient;
   options: CliOptions;
@@ -503,48 +544,84 @@ export function AppProvider(props: {
         break;
       }
 
-      case "message.delta": {
-        const { messageId, delta, reasoningDelta } = event.payload;
+      case "message.part.started":
+      case "message.part.updated": {
+        const { messageId, part } = event.payload;
         const cutoff = snapshotCutoff.get(messageId);
         if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
           break;
         }
-        if (streamStartMs === 0) {
-          streamStartMs = Date.now();
-        }
-        streamCharCount += delta.length + (reasoningDelta?.length ?? 0);
-        const elapsedSec = Math.max(0.15, (Date.now() - streamStartMs) / 1000);
-        setLiveTps(Math.round(((streamCharCount / 4) / elapsedSec) * 10) / 10);
+        setIsRunning(true);
         setTranscript((prev) => {
-          if (!prev.some((item) => item.id === messageId)) {
+          const existing = prev.findIndex((entry) => entry.id === messageId);
+          if (existing === -1) {
             return [
               ...prev,
               {
                 id: messageId,
                 role: "assistant",
                 mode: mode(),
-                content: delta,
-                reasoning: reasoningDelta ?? "",
+                content: "",
+                reasoning: "",
                 tools: [],
-                parts: [],
+                parts: [part],
                 diffs: [],
                 streaming: true,
                 createdAt: event.timestamp,
-                startedAtMs: streamStartMs,
+                startedAtMs: streamStartMs || Date.now(),
               },
             ];
           }
-          return prev.map((item) =>
-            item.id === messageId
+          return prev.map((entry, index) =>
+            index === existing
+              ? { ...entry, parts: upsertPart(entry.parts, part), streaming: true }
+              : entry,
+          );
+        });
+        break;
+      }
+
+      case "message.part.delta": {
+        const { messageId, partId, kind, delta } = event.payload;
+        const cutoff = snapshotCutoff.get(messageId);
+        if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
+          break;
+        }
+        setIsRunning(true);
+        if (streamStartMs === 0) {
+          streamStartMs = Date.now();
+        }
+        streamCharCount += delta.length;
+        const elapsedSec = Math.max(0.15, (Date.now() - streamStartMs) / 1000);
+        setLiveTps(Math.round(((streamCharCount / 4) / elapsedSec) * 10) / 10);
+        setTranscript((prev) => {
+          const existing = prev.findIndex((entry) => entry.id === messageId);
+          if (existing === -1) {
+            return [
+              ...prev,
+              {
+                id: messageId,
+                role: "assistant",
+                mode: mode(),
+                content: "",
+                reasoning: "",
+                tools: [],
+                parts: [{ kind, partId, text: delta }],
+                diffs: [],
+                streaming: true,
+                createdAt: event.timestamp,
+                startedAtMs: streamStartMs || Date.now(),
+              },
+            ];
+          }
+          return prev.map((entry, index) =>
+            index === existing
               ? {
-                  ...item,
-                  content: item.content + delta,
-                  reasoning: reasoningDelta
-                    ? (item.reasoning ?? "") + reasoningDelta
-                    : item.reasoning,
+                  ...entry,
+                  parts: appendPartDelta(entry.parts, partId, kind, delta),
                   streaming: true,
                 }
-              : item,
+              : entry,
           );
         });
         break;
@@ -628,6 +705,11 @@ export function AppProvider(props: {
                               }
                             : tool,
                         ),
+                        parts: finalizeRunningParts(
+                          item.parts,
+                          "未收到工具结果（回合已结束）",
+                          completedAtMs,
+                        ),
                       }),
                   ...(completedError ? { error: completedError.message } : {}),
                   ...(finish ? { finish } : {}),
@@ -637,74 +719,6 @@ export function AppProvider(props: {
           );
         });
         renderer.requestRender();
-        break;
-      }
-
-      case "tool.call": {
-        const { callId, engine, toolName, args, messageId } = event.payload;
-        const startedAtMs = Date.now();
-        const tool: ToolCallItem = {
-          callId,
-          engine,
-          toolName,
-          args,
-          status: "running",
-          startedAtMs,
-        };
-        setTranscript((prev) => {
-          let target = messageId ? prev.findIndex((entry) => entry.id === messageId) : -1;
-          if (target === -1) {
-            for (let i = prev.length - 1; i >= 0; i--) {
-              if (prev[i]?.role === "assistant") {
-                target = i;
-                break;
-              }
-            }
-          }
-          if (target !== -1) {
-            return prev.map((entry, index) => {
-              if (index !== target) return entry;
-              if (entry.tools.some((existing) => existing.callId === callId)) return entry;
-              return { ...entry, tools: [...entry.tools, tool] };
-            });
-          }
-          return [
-            ...prev,
-            {
-              id: messageId ?? `tool-turn-${callId}`,
-              role: "assistant",
-              mode: engine === "opencode" ? "code" : "chat",
-              engine,
-              content: "",
-              tools: [tool],
-              parts: [],
-              diffs: [],
-              streaming: true,
-              createdAt: event.timestamp,
-              startedAtMs,
-            },
-          ];
-        });
-        break;
-      }
-
-      case "tool.result": {
-        const { callId, ok, result } = event.payload;
-        const completedAtMs = Date.now();
-        setTranscript((prev) =>
-          prev.map((item) =>
-            item.tools.some((t) => t.callId === callId)
-              ? {
-                  ...item,
-                  tools: item.tools.map((t) =>
-                    t.callId === callId
-                      ? { ...t, status: ok ? "success" : "error", result, completedAtMs }
-                      : t,
-                  ),
-                }
-              : item,
-          ),
-        );
         break;
       }
 
@@ -779,6 +793,7 @@ export function AppProvider(props: {
                       }
                     : tool,
                 ),
+                parts: finalizeRunningParts(last.parts, "工具执行未完成（回合异常结束）"),
               },
             ];
           }
@@ -875,12 +890,15 @@ export function AppProvider(props: {
           content: activeStream.content,
           reasoning: activeStream.reasoning,
           tools: activeTools,
-          parts: partsFromLegacy({
-            id: activeStream.messageId,
-            content: activeStream.content,
-            reasoning: activeStream.reasoning,
-            tools: activeTools,
-          }),
+          parts:
+            activeStream.parts && activeStream.parts.length > 0
+              ? activeStream.parts
+              : partsFromLegacy({
+                  id: activeStream.messageId,
+                  content: activeStream.content,
+                  reasoning: activeStream.reasoning,
+                  tools: activeTools,
+                }),
           diffs: activeStream.diffs,
           streaming: true,
           createdAt: activeStream.startedAt,
@@ -1125,6 +1143,11 @@ export function AppProvider(props: {
                       completedAtMs,
                     }
                   : tool,
+              ),
+              parts: finalizeRunningParts(
+                m.parts,
+                "用户已中断，未收到工具结果",
+                completedAtMs,
               ),
             }
           : m,

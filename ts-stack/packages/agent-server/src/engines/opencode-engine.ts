@@ -358,6 +358,7 @@ export class OpenCodeV2Engine {
   async revertRemoteToUserTurnCount(
     session: Session,
     keepUserTurns: number,
+    restoreFiles = this.deps.config.OPENCODE_REVERT_FILES,
   ): Promise<{ reverted: boolean; error?: string }> {
     if (session.mode !== "code" || !session.opencodeSessionId) {
       return { reverted: false };
@@ -375,9 +376,7 @@ export class OpenCodeV2Engine {
       await client.session.revert.stage({
         sessionID,
         messageID: firstRemoved.id,
-        // Keep workspace changes; destructive file restore is a product choice
-        // that should be explicit rather than a side effect of "撤回".
-        files: false,
+        files: restoreFiles,
       });
       await client.session.revert.commit({ sessionID });
       return { reverted: true };
@@ -386,6 +385,18 @@ export class OpenCodeV2Engine {
         reverted: false,
         error: err instanceof Error ? err.message : String(err),
       };
+    }
+  }
+
+  /** Best-effort removal of the matching OpenCode session when Matrix deletes one. */
+  async removeRemoteSession(session: Session): Promise<void> {
+    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    try {
+      const client = await this.resolveClient();
+      await client.session.remove({ sessionID: session.opencodeSessionId });
+    } catch {
+      // Best-effort: the Matrix session is already gone; a stale remote session
+      // must not block deletion.
     }
   }
 
@@ -400,17 +411,27 @@ export class OpenCodeV2Engine {
     signal?: AbortSignal,
   ): Promise<{ ok: boolean; stdout: string; stderr: string; exitCode: number }> {
     const callId = crypto.randomUUID();
-    this.deps.bus.emit(sessionId, "tool.call", {
-      callId,
-      engine: "opencode",
-      toolName: "opencode.shell.exec",
-      args: { workspacePath, command },
+    const toolName = "opencode.shell.exec";
+    const messageId =
+      this.deps.bus.getActiveStream(sessionId)?.messageId ?? `opencode-${sessionId}`;
+    const startedAt = new Date().toISOString();
+    this.deps.bus.emit(sessionId, "message.part.started", {
+      messageId,
+      part: {
+        kind: "tool",
+        partId: callId,
+        callId,
+        toolName,
+        args: { workspacePath, command },
+        status: "running",
+        startedAt,
+      },
     });
 
     const { approved } = await this.deps.approvalGate.requireApproval({
       sessionId,
       engine: "opencode",
-      toolName: "opencode.shell.exec",
+      toolName,
       riskLevel,
       summary: `Run command in ${workspacePath}: ${command.join(" ")}`,
       payload: { workspacePath, command },
@@ -419,12 +440,19 @@ export class OpenCodeV2Engine {
 
     if (!approved || signal?.aborted) {
       const denied = { ok: false, stdout: "", stderr: "Denied by user approval policy", exitCode: -1 };
-      this.deps.bus.emit(sessionId, "tool.result", {
-        callId,
-        engine: "opencode",
-        toolName: "opencode.shell.exec",
-        ok: false,
-        result: denied,
+      this.deps.bus.emit(sessionId, "message.part.updated", {
+        messageId,
+        part: {
+          kind: "tool",
+          partId: callId,
+          callId,
+          toolName,
+          args: { workspacePath, command },
+          status: "error",
+          result: denied,
+          startedAt,
+          completedAt: new Date().toISOString(),
+        },
       });
       return denied;
     }
@@ -441,12 +469,19 @@ export class OpenCodeV2Engine {
     ]);
 
     const outcome = { ok: exitCode === 0, stdout, stderr, exitCode };
-    this.deps.bus.emit(sessionId, "tool.result", {
-      callId,
-      engine: "opencode",
-      toolName: "opencode.shell.exec",
-      ok: outcome.ok,
-      result: outcome,
+    this.deps.bus.emit(sessionId, "message.part.updated", {
+      messageId,
+      part: {
+        kind: "tool",
+        partId: callId,
+        callId,
+        toolName,
+        args: { workspacePath, command },
+        status: outcome.ok ? "success" : "error",
+        result: outcome,
+        startedAt,
+        completedAt: new Date().toISOString(),
+      },
     });
     return outcome;
   }
@@ -615,21 +650,36 @@ export class OpenCodeV2Engine {
     const toolNames = new Map<string, string>();
     const textStream = new StreamPartAccumulator();
     const reasoningStream = new StreamPartAccumulator();
+    const startedTextParts = new Set<string>();
+    const startedReasoningParts = new Set<string>();
+    const endedTextParts = new Set<string>();
+    const endedReasoningParts = new Set<string>();
+    const liveToolParts = new Map<
+      string,
+      Extract<TranscriptPart, { kind: "tool" }>
+    >();
 
-    const emitTextDelta = (delta: string) => {
-      if (!delta) return;
-      this.deps.bus.emit(session.id, "message.delta", {
+    const emitPartStarted = (part: TranscriptPart) => {
+      this.deps.bus.emit(session.id, "message.part.started", {
         messageId: assistantMessageId,
-        delta,
+        part,
       });
     };
 
-    const emitReasoningDelta = (reasoningDelta: string) => {
-      if (!reasoningDelta) return;
-      this.deps.bus.emit(session.id, "message.delta", {
+    const emitPartUpdated = (part: TranscriptPart) => {
+      this.deps.bus.emit(session.id, "message.part.updated", {
         messageId: assistantMessageId,
-        delta: "",
-        reasoningDelta,
+        part,
+      });
+    };
+
+    const emitPartDelta = (partId: string, kind: "text" | "reasoning", delta: string) => {
+      if (!delta) return;
+      this.deps.bus.emit(session.id, "message.part.delta", {
+        messageId: assistantMessageId,
+        partId,
+        kind,
+        delta,
       });
     };
 
@@ -687,46 +737,60 @@ export class OpenCodeV2Engine {
 
       switch (evt.type) {
         case "session.text.started": {
-          textStream.start(partKey(data));
+          const key = partKey(data);
+          textStream.start(key);
+          if (!startedTextParts.has(key)) {
+            startedTextParts.add(key);
+            emitPartStarted({ kind: "text", partId: key, text: "" });
+          }
           break;
         }
 
         case "session.text.delta": {
-          emitTextDelta(
-            textStream.delta(partKey(data), typeof data.delta === "string" ? data.delta : ""),
-          );
+          const key = partKey(data);
+          const delta = typeof data.delta === "string" ? data.delta : "";
+          textStream.delta(key, delta);
+          if (!endedTextParts.has(key)) emitPartDelta(key, "text", delta);
           break;
         }
 
         case "session.text.ended": {
-          emitTextDelta(
-            textStream.end(partKey(data), typeof data.text === "string" ? data.text : ""),
-          );
+          const key = partKey(data);
+          const finalText = typeof data.text === "string" ? data.text : "";
+          textStream.end(key, finalText);
+          endedTextParts.add(key);
+          if (finalText) {
+            emitPartUpdated({ kind: "text", partId: key, text: finalText });
+          }
           break;
         }
 
         case "session.reasoning.started": {
-          reasoningStream.start(partKey(data));
+          const key = partKey(data);
+          reasoningStream.start(key);
+          if (!startedReasoningParts.has(key)) {
+            startedReasoningParts.add(key);
+            emitPartStarted({ kind: "reasoning", partId: key, text: "" });
+          }
           break;
         }
 
         case "session.reasoning.delta": {
-          emitReasoningDelta(
-            reasoningStream.delta(
-              partKey(data),
-              typeof data.delta === "string" ? data.delta : "",
-            ),
-          );
+          const key = partKey(data);
+          const delta = typeof data.delta === "string" ? data.delta : "";
+          reasoningStream.delta(key, delta);
+          if (!endedReasoningParts.has(key)) emitPartDelta(key, "reasoning", delta);
           break;
         }
 
         case "session.reasoning.ended": {
-          emitReasoningDelta(
-            reasoningStream.end(
-              partKey(data),
-              typeof data.text === "string" ? data.text : "",
-            ),
-          );
+          const key = partKey(data);
+          const finalText = typeof data.text === "string" ? data.text : "";
+          reasoningStream.end(key, finalText);
+          endedReasoningParts.add(key);
+          if (finalText) {
+            emitPartUpdated({ kind: "reasoning", partId: key, text: finalText });
+          }
           break;
         }
 
@@ -734,17 +798,36 @@ export class OpenCodeV2Engine {
           const id = String(data.id ?? "");
           const name = typeof data.name === "string" ? data.name : undefined;
           if (id && name) toolNames.set(id, name);
+          if (id) {
+            const part: Extract<TranscriptPart, { kind: "tool" }> = {
+              kind: "tool",
+              partId: id,
+              callId: id,
+              toolName: name ?? "tool",
+              args: {},
+              status: "running",
+              startedAt: new Date().toISOString(),
+            };
+            liveToolParts.set(id, part);
+            emitPartStarted(part);
+          }
           break;
         }
 
         case "session.tool.called": {
-          this.deps.bus.emit(session.id, "tool.call", {
-            callId: String(data.id ?? crypto.randomUUID()),
-            engine: "opencode",
+          const callId = String(data.id ?? crypto.randomUUID());
+          const previous = liveToolParts.get(callId);
+          const part: Extract<TranscriptPart, { kind: "tool" }> = {
+            kind: "tool",
+            partId: callId,
+            callId,
             toolName: resolveToolName(data),
             args: (data.input as Record<string, unknown>) ?? {},
-            messageId: assistantMessageId,
-          });
+            status: "running",
+            startedAt: previous?.startedAt ?? new Date().toISOString(),
+          };
+          liveToolParts.set(callId, part);
+          emitPartUpdated(part);
           break;
         }
 
@@ -752,14 +835,21 @@ export class OpenCodeV2Engine {
         case "session.tool.failed":
         case "session.tool.error": {
           const callId = String(data.id ?? "");
-          this.deps.bus.emit(session.id, "tool.result", {
+          const previous = liveToolParts.get(callId);
+          const result = flattenToolContent(data);
+          const part: Extract<TranscriptPart, { kind: "tool" }> = {
+            kind: "tool",
+            partId: callId,
             callId,
-            engine: "opencode",
             toolName: resolveToolName(data),
-            ok: evt.type === "session.tool.success",
-            result: flattenToolContent(data),
-            messageId: assistantMessageId,
-          });
+            args: previous?.args ?? {},
+            status: evt.type === "session.tool.success" ? "success" : "error",
+            ...(result !== undefined ? { result } : {}),
+            startedAt: previous?.startedAt ?? new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+          };
+          liveToolParts.set(callId, part);
+          emitPartUpdated(part);
           if (callId) toolNames.delete(callId);
           break;
         }

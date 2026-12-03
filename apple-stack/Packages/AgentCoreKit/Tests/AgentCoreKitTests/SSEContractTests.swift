@@ -110,28 +110,35 @@ final class SSEContractTests: XCTestCase {
         XCTAssertEqual(status, .denied)
     }
 
-    func testToolCallArgsAreSummarized() throws {
+    func testMessagePartToolDecodes() throws {
         let json = """
         {
           "eventId": "e-5",
           "sessionId": "11111111-1111-4111-8111-111111111111",
           "timestamp": "2026-12-04T00:00:00.000Z",
-          "type": "tool.call",
+          "type": "message.part.started",
           "payload": {
-            "callId": "call-1",
-            "engine": "opencode",
-            "toolName": "read_file",
-            "args": {"path": "README.md", "maxFiles": 10}
+            "messageId": "assistant-1",
+            "part": {
+              "kind": "tool",
+              "partId": "call-1",
+              "callId": "call-1",
+              "toolName": "read_file",
+              "args": {"path": "README.md", "maxFiles": 10},
+              "status": "running",
+              "startedAt": "2026-12-04T00:00:00Z"
+            }
           }
         }
         """
 
-        guard case .toolCall(_, _, _, _, let toolName, let argsSummary)? = OmniSSEStream.decodeEvent(from: json) else {
-            return XCTFail("tool.call should decode")
+        guard case .messagePartStarted(_, let messageId, let part)? = OmniSSEStream.decodeEvent(from: json) else {
+            return XCTFail("message.part.started should decode")
         }
-        XCTAssertEqual(toolName, "read_file")
-        XCTAssertTrue(argsSummary.contains("path=\"README.md\""), "unexpected summary: \(argsSummary)")
-        XCTAssertTrue(argsSummary.contains("maxFiles=10"), "unexpected summary: \(argsSummary)")
+        XCTAssertEqual(messageId, "assistant-1")
+        XCTAssertEqual(part.kind, .tool)
+        XCTAssertEqual(part.toolName, "read_file")
+        XCTAssertEqual(part.status, "running")
     }
 
     func testMessageCompletedDecodesAuthoritativeParts() throws {

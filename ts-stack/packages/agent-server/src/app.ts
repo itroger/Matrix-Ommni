@@ -424,12 +424,17 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   app.delete("/api/v1/sessions/:id", async (c) => {
     const sessionId = c.req.param("id");
+    const session = await store.getSession(sessionId);
     const discardsPartial = !discardPartialOnStop.has(sessionId);
     discardPartialOnStop.add(sessionId);
     try {
       const { value: deleted } = await turns.runExclusive(sessionId, async () => {
         approvalGate.forgetSession(sessionId);
-        return store.deleteSession(sessionId);
+        const removed = await store.deleteSession(sessionId);
+        if (removed && session) {
+          await opencodeEngine.removeRemoteSession(session);
+        }
+        return removed;
       });
       if (!deleted) return c.json({ error: "Session not found" }, 404);
       return c.json({ deleted: true, sessionId });
@@ -530,7 +535,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
 
-    const body = (await c.req.json().catch(() => ({}))) as { keepCount?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      keepCount?: unknown;
+      restoreFiles?: unknown;
+    };
     const keepCount =
       typeof body.keepCount === "number" && Number.isFinite(body.keepCount) && body.keepCount >= 0
         ? Math.floor(body.keepCount)
@@ -538,6 +546,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     if (keepCount === null) {
       return c.json({ error: "Invalid keepCount" }, 400);
     }
+    const restoreFiles =
+      typeof body.restoreFiles === "boolean" ? body.restoreFiles : config.OPENCODE_REVERT_FILES;
 
     const discardsPartial = !discardPartialOnStop.has(sessionId);
     discardPartialOnStop.add(sessionId);
@@ -550,7 +560,11 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         const keepUserTurns = kept.filter((message) => message.role === "user").length;
         const remoteRevert =
           session.mode === "code"
-            ? await opencodeEngine.revertRemoteToUserTurnCount(session, keepUserTurns)
+            ? await opencodeEngine.revertRemoteToUserTurnCount(
+                session,
+                keepUserTurns,
+                restoreFiles,
+              )
             : { reverted: false };
         if (remoteRevert.error) {
           console.warn(

@@ -85,6 +85,31 @@ function toolsFromParts(parts: TranscriptPart[]): WebToolCall[] {
     }));
 }
 
+function upsertPart(parts: TranscriptPart[], part: TranscriptPart): TranscriptPart[] {
+  const index = parts.findIndex((item) => item.partId === part.partId);
+  if (index === -1) return [...parts, part];
+  const next = parts.slice();
+  next[index] = part;
+  return next;
+}
+
+function appendPartDelta(
+  parts: TranscriptPart[],
+  partId: string,
+  kind: "text" | "reasoning",
+  delta: string,
+): TranscriptPart[] {
+  const index = parts.findIndex((item) => item.partId === partId);
+  if (index === -1) {
+    return [...parts, { kind, partId, text: delta }];
+  }
+  const part = parts[index];
+  if (!part || part.kind !== kind) return parts;
+  const next = parts.slice();
+  next[index] = { ...part, text: part.text + delta };
+  return next;
+}
+
 function reasoningFromParts(parts: TranscriptPart[]): string {
   return parts
     .filter(
@@ -165,6 +190,24 @@ function finalizeRunningTools(
     tool.status === "running"
       ? { ...tool, status: "error", result: tool.result ?? reason, completedAtMs }
       : tool,
+  );
+}
+
+function finalizeRunningParts(
+  parts: TranscriptPart[],
+  completedAtMs: number,
+  reason: string,
+): TranscriptPart[] {
+  const completedAt = new Date(completedAtMs).toISOString();
+  return parts.map((part) =>
+    part.kind === "tool" && part.status === "running"
+      ? {
+          ...part,
+          status: "error" as const,
+          result: part.result ?? reason,
+          completedAt,
+        }
+      : part,
   );
 }
 
@@ -416,46 +459,85 @@ export function useOmniWorkbench() {
           break;
         }
 
-        case "message.delta": {
-          const { messageId, delta, reasoningDelta } = event.payload;
+        case "message.part.started":
+        case "message.part.updated": {
+          const { messageId, part } = event.payload;
           const cutoff = snapshotCutoffRef.current.get(messageId);
           if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
             break;
           }
-          if (streamStartRef.current === 0) {
-            streamStartRef.current = Date.now();
-          }
           setIsRunning(true);
-          streamCharsRef.current += delta.length + (reasoningDelta?.length ?? 0);
-          const elapsed = Math.max(0.15, (Date.now() - streamStartRef.current) / 1000);
-          setLiveTps(Math.round((streamCharsRef.current / 4 / elapsed) * 10) / 10);
           setTranscript((prev) => {
-            if (!prev.some((m) => m.id === messageId)) {
+            const existing = prev.findIndex((entry) => entry.id === messageId);
+            if (existing === -1) {
               return [
                 ...prev,
                 {
                   id: messageId,
                   role: "assistant",
                   mode: modeRef.current,
-                  content: delta,
-                  reasoning: reasoningDelta ?? "",
+                  content: "",
+                  reasoning: "",
                   tools: [],
-                  parts: [],
+                  parts: [part],
                   diffs: [],
                   streaming: true,
                   createdAt: event.timestamp,
-                  startedAtMs: streamStartRef.current,
+                  startedAtMs: streamStartRef.current || Date.now(),
                 },
               ];
             }
-            return prev.map((item) =>
-              item.id === messageId
+            return prev.map((item, index) =>
+              index === existing
                 ? {
                     ...item,
-                    content: item.content + delta,
-                    reasoning: reasoningDelta
-                      ? (item.reasoning ?? "") + reasoningDelta
-                      : item.reasoning,
+                    parts: upsertPart(item.parts, part),
+                    streaming: true,
+                  }
+                : item,
+            );
+          });
+          break;
+        }
+
+        case "message.part.delta": {
+          const { messageId, partId, kind, delta } = event.payload;
+          const cutoff = snapshotCutoffRef.current.get(messageId);
+          if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
+            break;
+          }
+          setIsRunning(true);
+          if (streamStartRef.current === 0) {
+            streamStartRef.current = Date.now();
+          }
+          streamCharsRef.current += delta.length;
+          const elapsed = Math.max(0.15, (Date.now() - streamStartRef.current) / 1000);
+          setLiveTps(Math.round((streamCharsRef.current / 4 / elapsed) * 10) / 10);
+          setTranscript((prev) => {
+            const existing = prev.findIndex((entry) => entry.id === messageId);
+            if (existing === -1) {
+              return [
+                ...prev,
+                {
+                  id: messageId,
+                  role: "assistant",
+                  mode: modeRef.current,
+                  content: "",
+                  reasoning: "",
+                  tools: [],
+                  parts: [{ kind, partId, text: delta }],
+                  diffs: [],
+                  streaming: true,
+                  createdAt: event.timestamp,
+                  startedAtMs: streamStartRef.current || Date.now(),
+                },
+              ];
+            }
+            return prev.map((item, index) =>
+              index === existing
+                ? {
+                    ...item,
+                    parts: appendPartDelta(item.parts, partId, kind, delta),
                     streaming: true,
                   }
                 : item,
@@ -537,6 +619,11 @@ export function useOmniWorkbench() {
                             completedAtMs,
                             "未收到工具结果（回合已结束或连接中断）",
                           ),
+                          parts: finalizeRunningParts(
+                            item.parts,
+                            completedAtMs,
+                            "未收到工具结果（回合已结束或连接中断）",
+                          ),
                         }),
                     ...(completedError ? { error: completedError.message } : {}),
                     ...(finish ? { finish } : {}),
@@ -545,71 +632,6 @@ export function useOmniWorkbench() {
                 : item,
             );
           });
-          break;
-        }
-
-        case "tool.call": {
-          const { callId, engine, toolName, args, messageId } = event.payload;
-          const startedAtMs = Date.now();
-          const tool: WebToolCall = {
-            callId,
-            engine,
-            toolName,
-            args,
-            status: "running",
-            startedAtMs,
-          };
-
-          setTranscript((prev) => {
-            const target = assistantEntryIndex(prev, messageId);
-            if (target !== -1) {
-              return prev.map((entry, index) => {
-                if (index !== target) return entry;
-                if (entry.tools.some((existing) => existing.callId === callId)) return entry;
-                return { ...entry, tools: [...entry.tools, tool] };
-              });
-            }
-
-            // The message.started event is normally first, but after a
-            // reconnect it can be missed. Create the right assistant entry so
-            // the tool does not attach to the previous turn.
-            return [
-              ...prev,
-              {
-                id: messageId ?? `tool-turn-${callId}`,
-                role: "assistant",
-                mode: engine === "opencode" ? "code" : "chat",
-                engine,
-                content: "",
-                tools: [tool],
-                parts: [],
-                diffs: [],
-                streaming: true,
-                createdAt: event.timestamp,
-                startedAtMs,
-              },
-            ];
-          });
-          break;
-        }
-
-        case "tool.result": {
-          const { callId, ok, result } = event.payload;
-          const completedAtMs = Date.now();
-          setTranscript((prev) =>
-            prev.map((item) =>
-              item.tools.some((t) => t.callId === callId)
-                ? {
-                    ...item,
-                    tools: item.tools.map((t) =>
-                      t.callId === callId
-                        ? { ...t, status: ok ? "success" : "error", result, completedAtMs }
-                        : t,
-                    ),
-                  }
-                : item,
-            ),
-          );
           break;
         }
 
@@ -671,6 +693,11 @@ export function useOmniWorkbench() {
                       error: event.payload.message,
                       tools: finalizeRunningTools(
                         entry.tools,
+                        completedAtMs,
+                        "工具执行未完成（回合异常结束）",
+                      ),
+                      parts: finalizeRunningParts(
+                        entry.parts,
                         completedAtMs,
                         "工具执行未完成（回合异常结束）",
                       ),
@@ -857,12 +884,15 @@ export function useOmniWorkbench() {
             content: activeStream.content,
             reasoning: activeStream.reasoning,
             tools: activeTools,
-            parts: legacyParts({
-              id: activeStream.messageId,
-              content: activeStream.content,
-              reasoning: activeStream.reasoning,
-              tools: activeTools,
-            }),
+            parts:
+              activeStream.parts && activeStream.parts.length > 0
+                ? activeStream.parts
+                : legacyParts({
+                    id: activeStream.messageId,
+                    content: activeStream.content,
+                    reasoning: activeStream.reasoning,
+                    tools: activeTools,
+                  }),
             diffs: activeDiffs,
             streaming: true,
             createdAt: activeStream.startedAt,
@@ -1044,6 +1074,7 @@ export function useOmniWorkbench() {
           streaming: false,
           completedAtMs,
           tools: finalizeRunningTools(m.tools, completedAtMs, "用户已中断，未收到工具结果"),
+          parts: finalizeRunningParts(m.parts, completedAtMs, "用户已中断，未收到工具结果"),
         };
       }),
     );

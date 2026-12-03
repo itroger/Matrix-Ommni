@@ -3,7 +3,12 @@ import { Agent, type ToolsetsInput } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
 import { jsonSchema, tool, type CoreTool } from "ai";
 import { z } from "zod";
-import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type {
+  ModelTier,
+  SendMessageRequest,
+  Session,
+  TranscriptPart,
+} from "@matrix-agent/shared-types";
 import {
   sanitizeConversationHistory,
   type CoreConfig,
@@ -45,6 +50,10 @@ export interface MastraEngineDeps {
  */
 export class MastraChatEngine {
   private readonly deps: MastraEngineDeps;
+  private readonly mastraToolParts = new Map<
+    string,
+    { messageId: string; part: Extract<TranscriptPart, { kind: "tool" }> }
+  >();
 
   constructor(deps: MastraEngineDeps) {
     this.deps = deps;
@@ -152,20 +161,44 @@ export class MastraChatEngine {
           },
         });
 
+        let fullReasoning = "";
+        let textStarted = false;
+        let reasoningStarted = false;
+        const textPartId = `${assistantMessageId}:text`;
+        const reasoningPartId = `${assistantMessageId}:reasoning`;
+
         try {
           for await (const part of result.fullStream) {
             if (signal?.aborted) break;
             if (part.type === "text-delta") {
               fullText += part.textDelta;
-              this.deps.bus.emit(session.id, "message.delta", {
+              if (!textStarted) {
+                textStarted = true;
+                this.deps.bus.emit(session.id, "message.part.started", {
+                  messageId: assistantMessageId,
+                  part: { kind: "text", partId: textPartId, text: "" },
+                });
+              }
+              this.deps.bus.emit(session.id, "message.part.delta", {
                 messageId: assistantMessageId,
+                partId: textPartId,
+                kind: "text",
                 delta: part.textDelta,
               });
             } else if (part.type === "reasoning") {
-              this.deps.bus.emit(session.id, "message.delta", {
+              fullReasoning += part.textDelta;
+              if (!reasoningStarted) {
+                reasoningStarted = true;
+                this.deps.bus.emit(session.id, "message.part.started", {
+                  messageId: assistantMessageId,
+                  part: { kind: "reasoning", partId: reasoningPartId, text: "" },
+                });
+              }
+              this.deps.bus.emit(session.id, "message.part.delta", {
                 messageId: assistantMessageId,
-                delta: "",
-                reasoningDelta: part.textDelta,
+                partId: reasoningPartId,
+                kind: "reasoning",
+                delta: part.textDelta,
               });
             } else if (part.type === "error") {
               if (!signal?.aborted) {
@@ -173,6 +206,19 @@ export class MastraChatEngine {
               }
               break;
             }
+          }
+
+          if (textStarted && fullText) {
+            this.deps.bus.emit(session.id, "message.part.updated", {
+              messageId: assistantMessageId,
+              part: { kind: "text", partId: textPartId, text: fullText },
+            });
+          }
+          if (reasoningStarted && fullReasoning) {
+            this.deps.bus.emit(session.id, "message.part.updated", {
+              messageId: assistantMessageId,
+              part: { kind: "reasoning", partId: reasoningPartId, text: fullReasoning },
+            });
           }
         } catch (err) {
           if (!signal?.aborted) {
@@ -197,6 +243,7 @@ export class MastraChatEngine {
 
         if (fullText.trim().length > 0) {
           const liveSnap = this.deps.bus.getActiveStream(session.id);
+          const parts = liveSnap?.parts ?? [];
           await this.deps.store.appendMessage({
             sessionId: session.id,
             role: "assistant",
@@ -209,7 +256,10 @@ export class MastraChatEngine {
               provider: resolved.provider,
               recalledMemoriesCount: recalledMemories.length,
               usage: validUsage,
-              ...(liveSnap?.reasoning ? { reasoning: liveSnap.reasoning } : {}),
+              ...(parts.length ? { parts, partsVersion: 1 } : {}),
+              ...(fullReasoning || liveSnap?.reasoning
+                ? { reasoning: fullReasoning || liveSnap?.reasoning }
+                : {}),
               ...(liveSnap?.tools.length ? { tools: liveSnap.tools } : {}),
             },
           });
@@ -221,6 +271,10 @@ export class MastraChatEngine {
           engine: "mastra",
           modelId: resolved.modelId,
           usage: validUsage,
+          ...(this.deps.bus.getActiveStream(session.id)?.parts.length
+            ? { parts: this.deps.bus.getActiveStream(session.id)!.parts }
+            : {}),
+          ...(fullReasoning ? { reasoning: fullReasoning } : {}),
         });
 
         // Non-blocking Mastra Evals scoring for observability
@@ -254,26 +308,64 @@ export class MastraChatEngine {
     }
   }
 
+  private emitMastraToolStarted(
+    sessionId: string,
+    callId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): void {
+    const messageId =
+      this.deps.bus.getActiveStream(sessionId)?.messageId ?? `mastra-${sessionId}`;
+    const part: Extract<TranscriptPart, { kind: "tool" }> = {
+      kind: "tool",
+      partId: callId,
+      callId,
+      toolName,
+      args,
+      status: "running",
+      startedAt: new Date().toISOString(),
+    };
+    this.mastraToolParts.set(`${sessionId}:${callId}`, { messageId, part });
+    this.deps.bus.emit(sessionId, "message.part.started", { messageId, part });
+  }
+
+  private emitMastraToolResult(
+    sessionId: string,
+    callId: string,
+    toolName: string,
+    ok: boolean,
+    result: unknown,
+  ): void {
+    const key = `${sessionId}:${callId}`;
+    const context = this.mastraToolParts.get(key);
+    const messageId =
+      context?.messageId ??
+      this.deps.bus.getActiveStream(sessionId)?.messageId ??
+      `mastra-${sessionId}`;
+    const part: Extract<TranscriptPart, { kind: "tool" }> = {
+      kind: "tool",
+      partId: callId,
+      callId,
+      toolName,
+      args: context?.part.args ?? {},
+      status: ok ? "success" : "error",
+      result,
+      startedAt: context?.part.startedAt ?? new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+    };
+    this.deps.bus.emit(sessionId, "message.part.updated", { messageId, part });
+    this.mastraToolParts.delete(key);
+  }
+
   private buildMastraMemoryTools(sessionId: string, modelTier: ModelTier) {
     const emitCall = (toolName: string, args: Record<string, unknown>) => {
       const callId = crypto.randomUUID();
-      this.deps.bus.emit(sessionId, "tool.call", {
-        callId,
-        engine: "mastra",
-        toolName,
-        args,
-      });
+      this.emitMastraToolStarted(sessionId, callId, toolName, args);
       return callId;
     };
 
     const emitResult = (callId: string, toolName: string, ok: boolean, result: unknown) => {
-      this.deps.bus.emit(sessionId, "tool.result", {
-        callId,
-        engine: "mastra",
-        toolName,
-        ok,
-        result,
-      });
+      this.emitMastraToolResult(sessionId, callId, toolName, ok, result);
     };
 
     return {
@@ -668,12 +760,7 @@ export class MastraChatEngine {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const callId = crypto.randomUUID();
-    this.deps.bus.emit(sessionId, "tool.call", {
-      callId,
-      engine: "mastra",
-      toolName,
-      args,
-    });
+    this.emitMastraToolStarted(sessionId, callId, toolName, args);
 
     const def = this.deps.mcpRegistry.listTools().find((t) => t.name === toolName);
     if (def && def.riskLevel !== "low") {
@@ -694,36 +781,18 @@ export class MastraChatEngine {
             ? "Turn aborted before the tool could run"
             : "Rejected by user approval gate",
         };
-        this.deps.bus.emit(sessionId, "tool.result", {
-          callId,
-          engine: "mastra",
-          toolName,
-          ok: false,
-          result: deniedResult,
-        });
+        this.emitMastraToolResult(sessionId, callId, toolName, false, deniedResult);
         return deniedResult;
       }
     }
 
     try {
       const result = await this.deps.mcpRegistry.invokeTool(toolName, args);
-      this.deps.bus.emit(sessionId, "tool.result", {
-        callId,
-        engine: "mastra",
-        toolName,
-        ok: true,
-        result,
-      });
+      this.emitMastraToolResult(sessionId, callId, toolName, true, result);
       return result;
     } catch (err) {
       const errorPayload = { error: err instanceof Error ? err.message : String(err) };
-      this.deps.bus.emit(sessionId, "tool.result", {
-        callId,
-        engine: "mastra",
-        toolName,
-        ok: false,
-        result: errorPayload,
-      });
+      this.emitMastraToolResult(sessionId, callId, toolName, false, errorPayload);
       throw err;
     }
   }

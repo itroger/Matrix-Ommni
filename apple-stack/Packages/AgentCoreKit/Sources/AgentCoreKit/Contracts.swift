@@ -324,7 +324,23 @@ public enum OmniSSEEvent: Sendable {
     case heartbeat(sessionId: String, timestamp: String)
     case sessionUpdated(session: OmniSession)
     case messageStarted(sessionId: String, messageId: String, engine: EngineKind, modelId: String?)
-    case messageDelta(sessionId: String, messageId: String, delta: String, reasoningDelta: String?)
+    case messagePartStarted(
+        sessionId: String,
+        messageId: String,
+        part: TranscriptPart
+    )
+    case messagePartUpdated(
+        sessionId: String,
+        messageId: String,
+        part: TranscriptPart
+    )
+    case messagePartDelta(
+        sessionId: String,
+        messageId: String,
+        partId: String,
+        kind: String,
+        delta: String
+    )
     case messageCompleted(
         sessionId: String,
         messageId: String,
@@ -338,8 +354,6 @@ public enum OmniSSEEvent: Sendable {
         errorMessage: String?,
         interrupted: Bool?
     )
-    case toolCall(sessionId: String, messageId: String?, callId: String, engine: EngineKind, toolName: String, argsSummary: String)
-    case toolResult(sessionId: String, messageId: String?, callId: String, engine: EngineKind, toolName: String, ok: Bool)
     case codeDiff(sessionId: String, diff: CodeDiffPayload)
     case approvalRequired(sessionId: String, request: ApprovalRequest)
     case approvalResolved(sessionId: String, approvalId: String, status: ApprovalStatus)
@@ -524,6 +538,7 @@ public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
     public let content: String
     public let reasoning: String
     public let tools: [ActiveStreamToolSnapshot]
+    public let parts: [TranscriptPart]?
     public let diffs: [CodeDiffPayload]
     public let startedAt: String
     public let updatedAt: String

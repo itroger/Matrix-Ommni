@@ -1,4 +1,9 @@
-import type { CodeDiffPayload, EngineKind, OmniSSEEvent } from "@matrix-agent/shared-types";
+import type {
+  CodeDiffPayload,
+  EngineKind,
+  OmniSSEEvent,
+  TranscriptPart,
+} from "@matrix-agent/shared-types";
 
 export type SSEListener = (event: OmniSSEEvent) => void;
 
@@ -34,6 +39,8 @@ export interface ActiveStreamSnapshot {
   content: string;
   reasoning: string;
   tools: ActiveStreamToolSnapshot[];
+  /** Live ordered parts built from `message.part.*` events. */
+  parts: TranscriptPart[];
   diffs: CodeDiffPayload[];
   startedAt: string;
   updatedAt: string;
@@ -66,9 +73,35 @@ export class SSEEventBus {
   getActiveStream(sessionId: string): ActiveStreamSnapshot | null {
     const snap = this.activeStreams.get(sessionId);
     if (!snap) return null;
+    const parts = snap.parts.map((part) => ({ ...part }));
+    const text = parts
+      .filter((part) => part.kind === "text")
+      .map((part) => (part.kind === "text" ? part.text : ""))
+      .join("");
+    const reasoning = parts
+      .filter((part) => part.kind === "reasoning")
+      .map((part) => (part.kind === "reasoning" ? part.text : ""))
+      .join("\n\n");
+    const tools: ActiveStreamToolSnapshot[] = parts
+      .filter(
+        (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
+      )
+      .map((part) => ({
+        callId: part.callId,
+        engine: snap.engine,
+        toolName: part.toolName,
+        args: part.args,
+        status: part.status,
+        ...(part.result !== undefined ? { result: part.result } : {}),
+        startedAt: part.startedAt,
+        ...(part.completedAt ? { completedAt: part.completedAt } : {}),
+      }));
     return {
       ...snap,
-      tools: snap.tools.map((t) => ({ ...t })),
+      content: text,
+      reasoning,
+      tools,
+      parts,
       diffs: [...snap.diffs],
     };
   }
@@ -89,46 +122,40 @@ export class SSEEventBus {
           content: "",
           reasoning: "",
           tools: [],
+          parts: [],
           diffs: [],
           startedAt: event.timestamp,
           updatedAt: event.timestamp,
         });
         break;
       }
-      case "message.delta": {
+      case "message.part.started":
+      case "message.part.updated": {
         const snap = this.activeStreams.get(sessionId);
-        if (snap && snap.messageId === event.payload.messageId) {
-          snap.content += event.payload.delta;
-          if (event.payload.reasoningDelta) {
-            snap.reasoning += event.payload.reasoningDelta;
+        if (snap) {
+          const incoming = event.payload.part;
+          const index = snap.parts.findIndex((part) => part.partId === incoming.partId);
+          if (index === -1) {
+            snap.parts.push(incoming);
+          } else {
+            snap.parts[index] = incoming;
           }
           snap.updatedAt = event.timestamp;
         }
         break;
       }
-      case "tool.call": {
+      case "message.part.delta": {
         const snap = this.activeStreams.get(sessionId);
         if (snap) {
-          snap.tools.push({
-            callId: event.payload.callId,
-            engine: event.payload.engine,
-            toolName: event.payload.toolName,
-            args: event.payload.args,
-            status: "running",
-            startedAt: event.timestamp,
-          });
-          snap.updatedAt = event.timestamp;
-        }
-        break;
-      }
-      case "tool.result": {
-        const snap = this.activeStreams.get(sessionId);
-        if (snap) {
-          const tool = snap.tools.find((t) => t.callId === event.payload.callId);
-          if (tool) {
-            tool.status = event.payload.ok ? "success" : "error";
-            tool.result = event.payload.result;
-            tool.completedAt = event.timestamp;
+          const part = snap.parts.find((item) => item.partId === event.payload.partId);
+          if (part && (part.kind === "text" || part.kind === "reasoning")) {
+            part.text += event.payload.delta;
+          } else if (!part) {
+            snap.parts.push({
+              kind: event.payload.kind,
+              partId: event.payload.partId,
+              text: event.payload.delta,
+            });
           }
           snap.updatedAt = event.timestamp;
         }

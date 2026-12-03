@@ -21,19 +21,25 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
       engine: "opencode",
       modelId: "deepseek",
     });
-    bus.emit("sess-a", "message.delta", {
+    bus.emit("sess-a", "message.part.started", {
       messageId: "msg-1",
+      part: { kind: "text", partId: "msg-1:0", text: "" },
+    });
+    bus.emit("sess-a", "message.part.delta", {
+      messageId: "msg-1",
+      partId: "msg-1:0",
+      kind: "text",
       delta: "Hello ",
     });
 
-    expect(sessionAEvents.length).toBe(2);
-    expect(globalEvents.length).toBe(3);
+    expect(sessionAEvents.length).toBe(3);
+    expect(globalEvents.length).toBe(4);
 
     // Replay missed events for sess-a after e1
     const replayed: OmniSSEEvent[] = [];
     const unsubReplay = bus.subscribe("sess-a", (evt) => replayed.push(evt), e1.eventId);
-    expect(replayed.length).toBe(1);
-    expect(replayed[0]?.type).toBe("message.delta");
+    expect(replayed.length).toBe(2);
+    expect(replayed[1]?.type).toBe("message.part.delta");
 
     unsubA();
     unsubGlobal();
@@ -41,7 +47,7 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     expect(bus.activeConnectionCount()).toBe(0);
   });
 
-  test("accumulates content, reasoning, tools, and diffs into ActiveStreamSnapshot and clears on completion", () => {
+  test("derives content, reasoning, tools, and diffs from live parts and clears on completion", () => {
     const bus = new SSEEventBus();
     const sid = "sess-stream-1";
 
@@ -50,33 +56,63 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
       engine: "opencode",
       modelId: "deepseek/deepseek-v4.1-flash-1017",
     });
-    bus.emit(sid, "message.delta", {
+    bus.emit(sid, "message.part.started", {
       messageId: "m-100",
+      part: { kind: "text", partId: "m-100:0", text: "" },
+    });
+    bus.emit(sid, "message.part.delta", {
+      messageId: "m-100",
+      partId: "m-100:0",
+      kind: "text",
       delta: "Step 1: ",
-      reasoningDelta: "Analyzing repo...",
     });
-    bus.emit(sid, "tool.call", {
-      callId: "c-1",
-      engine: "opencode",
-      toolName: "read_file",
-      args: { path: "README.md" },
+    bus.emit(sid, "message.part.started", {
+      messageId: "m-100",
+      part: { kind: "reasoning", partId: "m-100:1", text: "" },
     });
-    bus.emit(sid, "tool.result", {
-      callId: "c-1",
-      engine: "opencode",
-      toolName: "read_file",
-      ok: true,
-      result: { bytes: 1024 },
+    bus.emit(sid, "message.part.delta", {
+      messageId: "m-100",
+      partId: "m-100:1",
+      kind: "reasoning",
+      delta: "Analyzing repo...",
+    });
+    bus.emit(sid, "message.part.started", {
+      messageId: "m-100",
+      part: {
+        kind: "tool",
+        partId: "c-1",
+        callId: "c-1",
+        toolName: "read_file",
+        args: { path: "README.md" },
+        status: "running",
+        startedAt: "2026-12-04T00:00:00.000Z",
+      },
+    });
+    bus.emit(sid, "message.part.updated", {
+      messageId: "m-100",
+      part: {
+        kind: "tool",
+        partId: "c-1",
+        callId: "c-1",
+        toolName: "read_file",
+        args: { path: "README.md" },
+        status: "success",
+        result: { bytes: 1024 },
+        startedAt: "2026-12-04T00:00:00.000Z",
+        completedAt: "2026-12-04T00:00:01.000Z",
+      },
     });
     bus.emit(sid, "code.diff", {
       filePath: "src/app.ts",
       language: "typescript",
-      original: "const a = 1;",
-      modified: "const a = 2;",
+      originalContent: "const a = 1;",
+      modifiedContent: "const a = 2;",
       unifiedDiff: "-const a = 1;\n+const a = 2;",
     });
-    bus.emit(sid, "message.delta", {
+    bus.emit(sid, "message.part.delta", {
       messageId: "m-100",
+      partId: "m-100:0",
+      kind: "text",
       delta: "Done.",
     });
 
@@ -87,6 +123,7 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     expect(snap?.reasoning).toBe("Analyzing repo...");
     expect(snap?.tools.length).toBe(1);
     expect(snap?.tools[0]?.status).toBe("success");
+    expect(snap?.parts.length).toBe(3);
     expect(snap?.diffs.length).toBe(1);
     expect(snap?.diffs[0]?.filePath).toBe("src/app.ts");
 
@@ -94,6 +131,7 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
       messageId: "m-100",
       content: "Step 1: Done.",
       engine: "opencode",
+      modelId: "deepseek/deepseek-v4.1-flash-1017",
     });
 
     expect(bus.getActiveStream(sid)).toBeNull();
@@ -120,8 +158,14 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
       engine: "mastra",
       modelId: "gemma-4",
     });
-    bus.emit("sess-heartbeat", "message.delta", {
+    bus.emit("sess-heartbeat", "message.part.started", {
       messageId: "m-hb",
+      part: { kind: "text", partId: "m-hb:0", text: "" },
+    });
+    bus.emit("sess-heartbeat", "message.part.delta", {
+      messageId: "m-hb",
+      partId: "m-hb:0",
+      kind: "text",
       delta: "hello",
     });
 
@@ -132,7 +176,7 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
       heartbeatId,
     );
 
-    expect(replayed).toEqual(["message.started", "message.delta"]);
+    expect(replayed).toEqual(["message.started", "message.part.started", "message.part.delta"]);
     unsubscribe();
   });
 

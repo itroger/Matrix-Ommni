@@ -45,6 +45,12 @@ const EnvSchema = z.object({
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
   OPENCODE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
+  // Whether a Matrix recall/regenerate also restores workspace files through
+  // OpenCode's snapshot revert. Default false: only the conversation is undone.
+  OPENCODE_REVERT_FILES: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
 
   // Additional roots allowed for RAG ingestion. The active workspace is always
   // allowed; leave empty to keep ingestion inside the workspace only.

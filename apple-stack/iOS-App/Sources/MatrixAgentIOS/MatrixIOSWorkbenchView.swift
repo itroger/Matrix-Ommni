@@ -116,14 +116,14 @@ public struct MatrixIOSWorkbenchView: View {
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 6) {
-                                if !entry.streaming, !entry.parts.isEmpty {
+                                if !entry.parts.isEmpty {
                                     ForEach(groupedParts(entry.parts)) { part in
                                         partView(part)
                                     }
                                     if !entry.parts.contains(where: {
                                         $0.kind == .text
                                             && !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    }), entry.error == nil {
+                                    }), entry.error == nil, !entry.streaming {
                                         Text(entry.interrupted
                                              ? "本轮已中断，未生成文字回答。"
                                              : "本轮未生成文字回答，上方保留了思考与工具调用。")
@@ -151,9 +151,7 @@ public struct MatrixIOSWorkbenchView: View {
                                 if !entry.diffs.isEmpty {
                                     ForEach(entry.diffs) { diff in
                                         DisclosureGroup {
-                                            Text(diff.unifiedDiff)
-                                                .font(.caption2.monospaced())
-                                                .textSelection(.enabled)
+                                            DiffDetailView(diff: diff)
                                         } label: {
                                             Label(diff.filePath, systemImage: "doc.badge.plus")
                                                 .font(.caption.monospaced())

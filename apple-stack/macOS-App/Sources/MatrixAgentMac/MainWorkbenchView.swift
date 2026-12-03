@@ -670,7 +670,7 @@ public struct MainWorkbenchView: View {
                     .padding(.top, 3)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    if !entry.streaming, !entry.parts.isEmpty {
+                    if !entry.parts.isEmpty {
                         assistantParts(entry)
                     } else {
                         if !entry.reasoning.isEmpty {
@@ -817,7 +817,8 @@ public struct MainWorkbenchView: View {
 
     @ViewBuilder
     private func assistantParts(_ entry: TranscriptEntry) -> some View {
-        ForEach(groupedParts(entry.parts)) { part in
+        let grouped = groupedParts(entry.parts)
+        ForEach(Array(grouped.enumerated()), id: \.element.id) { index, part in
             switch part.kind {
             case .reasoning:
                 if let text = part.text, !text.isEmpty {
@@ -829,7 +830,7 @@ public struct MainWorkbenchView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 4)
                     } label: {
-                        Text("思考过程")
+                        Text(entry.streaming && index == grouped.count - 1 ? "正在思考..." : "思考过程")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(palette.inkDim)
                     }
@@ -853,7 +854,7 @@ public struct MainWorkbenchView: View {
         let hasText = entry.parts.contains {
             $0.kind == .text && !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        if !hasText, entry.error == nil {
+        if !hasText, entry.error == nil, !entry.streaming {
             Text(entry.interrupted
                  ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
                  : "本轮未生成文字回答。上方保留了思考过程与工具调用。")
@@ -912,10 +913,7 @@ public struct MainWorkbenchView: View {
     private func assistantDiffs(_ diffs: [CodeDiffPayload]) -> some View {
         ForEach(diffs) { diff in
             DisclosureGroup {
-                Text(diff.unifiedDiff)
-                    .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                DiffDetailView(diff: diff)
                     .padding(.top, 4)
             } label: {
                 Label(diff.filePath, systemImage: "doc.badge.plus")

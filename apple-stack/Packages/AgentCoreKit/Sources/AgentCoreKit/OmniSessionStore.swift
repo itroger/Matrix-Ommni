@@ -205,12 +205,14 @@ public final class OmniSessionStore {
                         content: live.content,
                         reasoning: live.reasoning,
                         tools: liveTools,
-                        parts: self.legacyParts(
-                            id: live.messageId,
-                            content: live.content,
-                            reasoning: live.reasoning,
-                            tools: liveTools
-                        ),
+                        parts: (live.parts?.isEmpty == false)
+                            ? (live.parts ?? [])
+                            : self.legacyParts(
+                                id: live.messageId,
+                                content: live.content,
+                                reasoning: live.reasoning,
+                                tools: liveTools
+                            ),
                         diffs: live.diffs,
                         streaming: true,
                         error: nil,
@@ -293,6 +295,10 @@ public final class OmniSessionStore {
                     status: .error
                 )
             }
+            transcript[idx].parts = finalizeRunningParts(
+                transcript[idx].parts,
+                reason: "用户已中断，未收到工具结果"
+            )
         }
         if let sid = activeSession?.id {
             try? await client.abortSession(sessionId: sid)
@@ -439,6 +445,95 @@ public final class OmniSessionStore {
         return parts
     }
 
+    private func upsertPart(_ parts: [TranscriptPart], part: TranscriptPart) -> [TranscriptPart] {
+        var next = parts
+        if let index = next.firstIndex(where: { $0.partId == part.partId }) {
+            next[index] = part
+        } else {
+            next.append(part)
+        }
+        return next
+    }
+
+    private func appendPartDelta(
+        _ parts: [TranscriptPart],
+        partId: String,
+        kind: String,
+        delta: String
+    ) -> [TranscriptPart] {
+        var next = parts
+        if let index = next.firstIndex(where: { $0.partId == partId }) {
+            let existing = next[index]
+            let text = (existing.text ?? "") + delta
+            next[index] = TranscriptPart(
+                kind: existing.kind,
+                partId: existing.partId,
+                text: text,
+                callId: existing.callId,
+                toolName: existing.toolName,
+                args: existing.args,
+                status: existing.status,
+                result: existing.result,
+                startedAt: existing.startedAt,
+                completedAt: existing.completedAt
+            )
+        } else {
+            next.append(
+                TranscriptPart(
+                    kind: kind == "reasoning" ? .reasoning : .text,
+                    partId: partId,
+                    text: delta
+                )
+            )
+        }
+        return next
+    }
+
+    @discardableResult
+    private func ensureAssistantEntry(_ messageId: String) -> Int {
+        if let index = transcript.firstIndex(where: { $0.id == messageId }) {
+            return index
+        }
+        transcript.append(
+            TranscriptEntry(
+                id: messageId,
+                role: .assistant,
+                mode: mode,
+                modelId: nil,
+                content: "",
+                reasoning: "",
+                tools: [],
+                diffs: [],
+                streaming: true,
+                error: nil,
+                createdAt: ISO8601DateFormatter().string(from: Date())
+            )
+        )
+        return transcript.count - 1
+    }
+
+    private func finalizeRunningParts(
+        _ parts: [TranscriptPart],
+        reason: String
+    ) -> [TranscriptPart] {
+        let completedAt = ISO8601DateFormatter().string(from: Date())
+        return parts.map { part in
+            guard part.kind == .tool, part.status == "running" else { return part }
+            return TranscriptPart(
+                kind: part.kind,
+                partId: part.partId,
+                text: part.text,
+                callId: part.callId,
+                toolName: part.toolName,
+                args: part.args,
+                status: "error",
+                result: part.result ?? .string(reason),
+                startedAt: part.startedAt,
+                completedAt: completedAt
+            )
+        }
+    }
+
     private func lastAssistantIndex() -> Int? {
         transcript.lastIndex(where: { $0.role == .assistant })
     }
@@ -488,32 +583,28 @@ public final class OmniSessionStore {
                 )
             }
 
-        case .messageDelta(let sessionId, let messageId, let delta, let reasoningDelta):
+        case .messagePartStarted(let sessionId, let messageId, let part),
+             .messagePartUpdated(let sessionId, let messageId, let part):
             guard sessionId == activeSession?.id else { return }
             isRunning = true
-            if let idx = transcript.firstIndex(where: { $0.id == messageId }) {
-                transcript[idx].content += delta
-                if let r = reasoningDelta, !r.isEmpty {
-                    transcript[idx].reasoning += r
-                }
-                transcript[idx].streaming = true
-            } else {
-                transcript.append(
-                    TranscriptEntry(
-                        id: messageId,
-                        role: .assistant,
-                        mode: mode,
-                        modelId: nil,
-                        content: delta,
-                        reasoning: reasoningDelta ?? "",
-                        tools: [],
-                        diffs: [],
-                        streaming: true,
-                        error: nil,
-                        createdAt: ISO8601DateFormatter().string(from: Date())
-                    )
-                )
+            let idx = ensureAssistantEntry(messageId)
+            transcript[idx].parts = upsertPart(transcript[idx].parts, part: part)
+            if part.kind == .tool {
+                transcript[idx].tools = tools(from: transcript[idx].parts)
             }
+            transcript[idx].streaming = true
+
+        case .messagePartDelta(let sessionId, let messageId, let partId, let kind, let delta):
+            guard sessionId == activeSession?.id else { return }
+            isRunning = true
+            let idx = ensureAssistantEntry(messageId)
+            transcript[idx].parts = appendPartDelta(
+                transcript[idx].parts,
+                partId: partId,
+                kind: kind,
+                delta: delta
+            )
+            transcript[idx].streaming = true
 
         case let .messageCompleted(
             sessionId,
@@ -577,47 +668,6 @@ public final class OmniSessionStore {
                 )
             }
 
-        case let .toolCall(sessionId, messageId, callId, _, toolName, _):
-            guard sessionId == activeSession?.id else { return }
-            let target = messageId.flatMap { id in
-                transcript.firstIndex(where: { $0.id == id })
-            } ?? lastAssistantIndex()
-            if let target {
-                if !transcript[target].tools.contains(where: { $0.callId == callId }) {
-                    transcript[target].tools.append(
-                        TranscriptToolItem(callId: callId, toolName: toolName, status: .running)
-                    )
-                }
-            } else {
-                transcript.append(
-                    TranscriptEntry(
-                        id: messageId ?? "tool-turn-\(callId)",
-                        role: .assistant,
-                        mode: mode,
-                        modelId: nil,
-                        content: "",
-                        reasoning: "",
-                        tools: [
-                            TranscriptToolItem(callId: callId, toolName: toolName, status: .running)
-                        ],
-                        diffs: [],
-                        streaming: true,
-                        error: nil,
-                        createdAt: ISO8601DateFormatter().string(from: Date())
-                    )
-                )
-            }
-
-        case let .toolResult(sessionId, _, callId, _, _, ok):
-            guard sessionId == activeSession?.id else { return }
-            for idx in transcript.indices {
-                guard let tIdx = transcript[idx].tools.firstIndex(where: { $0.callId == callId }) else {
-                    continue
-                }
-                transcript[idx].tools[tIdx].status = ok ? .success : .error
-                break
-            }
-
         case .codeDiff(let sessionId, let diff):
             guard sessionId == activeSession?.id else { return }
             let target = diff.messageId.flatMap { id in
@@ -644,6 +694,10 @@ public final class OmniSessionStore {
                         status: .error
                     )
                 }
+                transcript[idx].parts = finalizeRunningParts(
+                    transcript[idx].parts,
+                    reason: "工具执行未完成（回合异常结束）"
+                )
             }
 
         case .heartbeat, .unknown:

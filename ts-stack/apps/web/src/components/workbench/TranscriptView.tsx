@@ -317,19 +317,23 @@ function groupParts(parts: TranscriptPart[]): TranscriptPart[] {
 function PartsTimeline({
   parts,
   elapsedSec,
+  streaming,
 }: {
   parts: TranscriptPart[];
   elapsedSec: string;
+  streaming: boolean;
 }) {
+  const grouped = groupParts(parts);
   return (
     <>
-      {groupParts(parts).map((part) => {
+      {grouped.map((part, index) => {
+        const isLast = index === grouped.length - 1;
         if (part.kind === "reasoning") {
           return (
             <ReasoningBlock
               key={part.partId}
               text={part.text}
-              streaming={false}
+              streaming={streaming && isLast}
               elapsedSec={elapsedSec}
             />
           );
@@ -341,7 +345,8 @@ function PartsTimeline({
           <div key={part.partId} className="claude-streamdown mb-3">
             <StreamdownErrorBoundary content={part.text}>
               <Streamdown
-                mode="static"
+                mode={streaming && isLast ? "streaming" : "static"}
+                isAnimating={streaming && isLast}
                 caret="block"
                 plugins={STREAMDOWN_PLUGINS}
                 shikiTheme={STREAMDOWN_SHIKI_THEME}
@@ -624,12 +629,12 @@ export function TranscriptView({
             entry.startedAtMs && entry.completedAtMs
               ? `${Math.max(0.1, (entry.completedAtMs - entry.startedAtMs) / 1000).toFixed(1)}s`
               : "";
-          const hasAuthoritativeParts = !entry.streaming && entry.parts.length > 0;
+          const hasAuthoritativeParts = entry.parts.length > 0;
           const hasTextPart = entry.parts.some(
             (part) => part.kind === "text" && part.text.trim().length > 0,
           );
           const showNoTextNote =
-            hasAuthoritativeParts && !hasTextPart && !entry.error;
+            hasAuthoritativeParts && !hasTextPart && !entry.error && !entry.streaming;
 
           // Claude-Style Editorial Assistant Turn
           return (
@@ -641,7 +646,23 @@ export function TranscriptView({
               <div className="min-w-0 flex-1">
                 {hasAuthoritativeParts ? (
                   <>
-                    <PartsTimeline parts={entry.parts} elapsedSec={elapsedSec} />
+                    <PartsTimeline
+                      parts={entry.parts}
+                      elapsedSec={elapsedSec}
+                      streaming={entry.streaming}
+                    />
+                    {entry.streaming &&
+                      !entry.parts.some(
+                        (part) =>
+                          (part.kind === "text" || part.kind === "reasoning") &&
+                          part.text.trim().length > 0,
+                      ) &&
+                      !entry.parts.some((part) => part.kind === "tool") && (
+                        <div className="mb-2 flex items-center gap-2 font-mono text-xs text-ink-dim">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber" />
+                          等待模型响应…
+                        </div>
+                      )}
                     <DiffChips
                       diffs={entry.diffs}
                       entryId={entry.id}

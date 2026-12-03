@@ -149,7 +149,9 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 
 - 同一会话的请求按 **FIFO 串行**执行：上一回合结束前，`POST /api/v1/sessions/:id/messages` 返回 `202` 并进入队列，避免同一 OpenCode Session 的流互相串台。
 - **Code 模式的最终回答以 OpenCode 权威 assistant message 为准**：回合结束后读取 `session.context`，把 `content[]` 映射为有序 `text / reasoning / tool` parts，随 `message.completed.parts` 下发并持久化；SSE delta 仅用于实时预览，不再作为最终文本来源。没有文本回答时不再写入占位符，而是保留 parts 并标记 `finish / error / interrupted`。
-- **Code 模式撤回/重做同步 OpenCode 历史**：`POST /sessions/:id/truncate` 会在截断 Matrix 消息前调用 OpenCode 的 `session.revert.stage` + `session.revert.commit`，确保模型不再看到 UI 已撤回的回合（默认保留工作区文件改动）。
+- **Code 模式撤回/重做同步 OpenCode 历史**：`POST /sessions/:id/truncate` 会在截断 Matrix 消息前调用 OpenCode 的 `session.revert.stage` + `session.revert.commit`，确保模型不再看到 UI 已撤回的回合。默认保留工作区文件改动；设置 `OPENCODE_REVERT_FILES=true` 或请求体 `restoreFiles: true` 可同时恢复文件。
+- **实时 parts 流式渲染**：服务端在回合进行中发送 `message.part.started / delta / updated`，四端按 `partId` 增量渲染 `reasoning / tool / text` 的真实顺序；回合结束时再用 OpenCode 权威 `parts` 做最终校准。
+- **会话删除清理远端**：删除 Matrix Code 会话时 best-effort 调用 OpenCode `session.remove`，避免遗留孤儿会话。
 - `POST /api/v1/sessions/:id/abort` 会中断当前回合并**丢弃尚未开始的排队消息**；中断期间新的发送/截断/删除请求返回 `409 SESSION_BUSY`，完成后再重试。
 - 删除或截断会话会先停止当前回合并等待其落盘，再执行破坏性操作；删除/截断不会把中断产生的半成品答案写回会话。
 - SSE 断点续传只使用可回放的真实事件 ID；心跳帧不再携带 SSE `id`，避免覆盖客户端 `Last-Event-ID`。
