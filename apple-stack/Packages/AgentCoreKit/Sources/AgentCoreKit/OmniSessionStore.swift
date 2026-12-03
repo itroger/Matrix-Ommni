@@ -242,6 +242,76 @@ public final class OmniSessionStore {
         }
     }
 
+    public func renameSession(_ sessionId: String, title: String) async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            let updated = try await client.renameSession(sessionId: sessionId, title: trimmed)
+            upsertSession(updated)
+            if activeSession?.id == updated.id {
+                activeSession = updated
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func recallMessage(at index: Int) async -> String? {
+        guard transcript.indices.contains(index), transcript[index].role == .user else { return nil }
+        let recalled = transcript[index].content
+        let persistedBefore = transcript.prefix(index).filter {
+            $0.role == .user || ($0.role == .assistant && $0.error == nil)
+        }.count
+        do {
+            if let sid = activeSession?.id {
+                try await client.truncateSession(sessionId: sid, keepCount: persistedBefore)
+            }
+            isRunning = false
+            transcript = Array(transcript.prefix(index))
+            return recalled
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func regenerateMessage(at index: Int) async {
+        guard transcript.indices.contains(index), transcript[index].role == .assistant else { return }
+        guard let userIndex = transcript.prefix(index).lastIndex(where: { $0.role == .user }) else { return }
+        let prompt = transcript[userIndex].content
+        let persistedBefore = transcript.prefix(userIndex).filter {
+            $0.role == .user || ($0.role == .assistant && $0.error == nil)
+        }.count
+        do {
+            if let sid = activeSession?.id {
+                try await client.truncateSession(sessionId: sid, keepCount: persistedBefore)
+            }
+            isRunning = false
+            transcript = Array(transcript.prefix(userIndex))
+            await sendPrompt(prompt)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func editAndResendMessage(at index: Int, newContent: String) async {
+        let trimmed = newContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, transcript.indices.contains(index), transcript[index].role == .user else { return }
+        let persistedBefore = transcript.prefix(index).filter {
+            $0.role == .user || ($0.role == .assistant && $0.error == nil)
+        }.count
+        do {
+            if let sid = activeSession?.id {
+                try await client.truncateSession(sessionId: sid, keepCount: persistedBefore)
+            }
+            isRunning = false
+            transcript = Array(transcript.prefix(index))
+            await sendPrompt(trimmed)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
     private func upsertSession(_ session: OmniSession) {
         if let idx = sessions.firstIndex(where: { $0.id == session.id }) {
             sessions[idx] = session
