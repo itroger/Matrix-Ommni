@@ -567,6 +567,9 @@ public struct MainWorkbenchView: View {
             .onChange(of: store.transcript.last?.content) { _, _ in
                 proxy.scrollTo("main-bottom", anchor: .bottom)
             }
+            .onChange(of: store.transcript.last?.parts) { _, _ in
+                proxy.scrollTo("main-bottom", anchor: .bottom)
+            }
             .onChange(of: store.transcript.count) { _, _ in
                 withAnimation(.easeOut(duration: 0.15)) {
                     proxy.scrollTo("main-bottom", anchor: .bottom)
@@ -667,71 +670,47 @@ public struct MainWorkbenchView: View {
                     .padding(.top, 3)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    if !entry.reasoning.isEmpty {
-                        DisclosureGroup {
-                            Text(entry.reasoning)
-                                .font(.system(size: 12))
-                                .foregroundStyle(palette.inkMuted)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 4)
-                        } label: {
-                            Text(entry.streaming ? "正在思考..." : "思考过程")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(palette.inkDim)
+                    if !entry.streaming, !entry.parts.isEmpty {
+                        assistantParts(entry)
+                    } else {
+                        if !entry.reasoning.isEmpty {
+                            DisclosureGroup {
+                                Text(entry.reasoning)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(palette.inkMuted)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, 4)
+                            } label: {
+                                Text(entry.streaming ? "正在思考..." : "思考过程")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(palette.inkDim)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(palette.border.opacity(0.7), lineWidth: 1)
+                            )
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .strokeBorder(palette.border.opacity(0.7), lineWidth: 1)
-                        )
-                    }
 
-                    if !entry.tools.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(entry.tools) { tool in
-                                HStack(spacing: 6) {
-                                    Image(
-                                        systemName: tool.status == .running
-                                            ? "gearshape.2"
-                                            : (tool.status == .success ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                    )
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(
-                                        tool.status == .error
-                                            ? palette.crimson
-                                            : (tool.status == .success ? palette.sage : palette.amber)
-                                    )
-                                    Text(tool.toolName)
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(palette.inkMuted)
+                        if !entry.tools.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(entry.tools) { tool in
+                                    assistantToolRow(tool)
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
                             }
                         }
+
+                        if !entry.content.isEmpty {
+                            assistantMarkdown(entry.content)
+                        }
                     }
 
-                    if !entry.content.isEmpty {
-                        if let attributed = try? AttributedString(
-                            markdown: entry.content,
-                            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                        ) {
-                            Text(attributed)
-                                .textSelection(.enabled)
-                                .font(.system(size: 14.5))
-                                .lineSpacing(5)
-                                .foregroundStyle(palette.ink)
-                        } else {
-                            Text(entry.content)
-                                .textSelection(.enabled)
-                                .font(.system(size: 14.5))
-                                .lineSpacing(5)
-                                .foregroundStyle(palette.ink)
+                    if !entry.diffs.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            assistantDiffs(entry.diffs)
                         }
                     }
 
@@ -802,6 +781,152 @@ public struct MainWorkbenchView: View {
     }
 
     // MARK: - Helpers
+
+    private func groupedParts(_ parts: [TranscriptPart]) -> [TranscriptPart] {
+        var grouped: [TranscriptPart] = []
+        for part in parts {
+            if part.kind == .reasoning,
+               let last = grouped.last,
+               last.kind == .reasoning {
+                grouped[grouped.count - 1] = TranscriptPart(
+                    kind: .reasoning,
+                    partId: last.partId,
+                    text: [last.text, part.text].compactMap { $0 }.joined(separator: "\n\n")
+                )
+            } else {
+                grouped.append(part)
+            }
+        }
+        return grouped
+    }
+
+    private func toolItem(from part: TranscriptPart) -> TranscriptToolItem {
+        let status: TranscriptToolItem.ToolStatus
+        switch part.status {
+        case "error": status = .error
+        case "running": status = .running
+        case "success": status = .success
+        default: status = part.completedAt == nil ? .running : .success
+        }
+        return TranscriptToolItem(
+            callId: part.callId ?? part.partId,
+            toolName: part.toolName ?? "tool",
+            status: status
+        )
+    }
+
+    @ViewBuilder
+    private func assistantParts(_ entry: TranscriptEntry) -> some View {
+        ForEach(groupedParts(entry.parts)) { part in
+            switch part.kind {
+            case .reasoning:
+                if let text = part.text, !text.isEmpty {
+                    DisclosureGroup {
+                        Text(text)
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.inkMuted)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    } label: {
+                        Text("思考过程")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.inkDim)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(palette.border.opacity(0.7), lineWidth: 1)
+                    )
+                }
+            case .tool:
+                assistantToolRow(toolItem(from: part))
+            case .text:
+                if let text = part.text, !text.isEmpty {
+                    assistantMarkdown(text)
+                }
+            }
+        }
+
+        let hasText = entry.parts.contains {
+            $0.kind == .text && !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if !hasText, entry.error == nil {
+            Text(entry.interrupted
+                 ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
+                 : "本轮未生成文字回答。上方保留了思考过程与工具调用。")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(palette.inkDim)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(palette.sidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+        }
+    }
+
+    @ViewBuilder
+    private func assistantMarkdown(_ text: String) -> some View {
+        if let attributed = try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            Text(attributed)
+                .textSelection(.enabled)
+                .font(.system(size: 14.5))
+                .lineSpacing(5)
+                .foregroundStyle(palette.ink)
+        } else {
+            Text(text)
+                .textSelection(.enabled)
+                .font(.system(size: 14.5))
+                .lineSpacing(5)
+                .foregroundStyle(palette.ink)
+        }
+    }
+
+    private func assistantToolRow(_ tool: TranscriptToolItem) -> some View {
+        HStack(spacing: 6) {
+            Image(
+                systemName: tool.status == .running
+                    ? "gearshape.2"
+                    : (tool.status == .success ? "checkmark.circle.fill" : "xmark.circle.fill")
+            )
+            .font(.system(size: 11))
+            .foregroundStyle(
+                tool.status == .error
+                    ? palette.crimson
+                    : (tool.status == .success ? palette.sage : palette.amber)
+            )
+            Text(tool.toolName)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(palette.inkMuted)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func assistantDiffs(_ diffs: [CodeDiffPayload]) -> some View {
+        ForEach(diffs) { diff in
+            DisclosureGroup {
+                Text(diff.unifiedDiff)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+            } label: {
+                Label(diff.filePath, systemImage: "doc.badge.plus")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(palette.amber)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(palette.sidebar.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
+        }
+    }
 
     private func iconAction(
         _ systemName: String,

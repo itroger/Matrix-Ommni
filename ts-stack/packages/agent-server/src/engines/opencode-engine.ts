@@ -349,6 +349,47 @@ export class OpenCodeV2Engine {
   }
 
   /**
+   * Mirrors a Matrix truncate/recall/regenerate onto the OpenCode session.
+   *
+   * `keepUserTurns` is the number of user turns that remain after truncation.
+   * The first removed user message is staged+committed via OpenCode's revert
+   * API, so the model no longer sees messages the UI has withdrawn.
+   */
+  async revertRemoteToUserTurnCount(
+    session: Session,
+    keepUserTurns: number,
+  ): Promise<{ reverted: boolean; error?: string }> {
+    if (session.mode !== "code" || !session.opencodeSessionId) {
+      return { reverted: false };
+    }
+
+    const sessionID = session.opencodeSessionId;
+    try {
+      const client = await this.resolveClient();
+      const messages = await client.session.context({ sessionID });
+      const userMessages = messages.filter((message) => message.type === "user");
+      const keep = Math.max(0, Math.trunc(keepUserTurns));
+      const firstRemoved = userMessages[keep];
+      if (!firstRemoved) return { reverted: false };
+
+      await client.session.revert.stage({
+        sessionID,
+        messageID: firstRemoved.id,
+        // Keep workspace changes; destructive file restore is a product choice
+        // that should be explicit rather than a side effect of "撤回".
+        files: false,
+      });
+      await client.session.revert.commit({ sessionID });
+      return { reverted: true };
+    } catch (err) {
+      return {
+        reverted: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
    * Executes a workspace shell command gated by `ApprovalGate`.
    */
   async runWorkspaceCommand(

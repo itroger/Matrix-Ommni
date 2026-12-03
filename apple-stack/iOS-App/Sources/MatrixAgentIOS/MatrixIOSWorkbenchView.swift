@@ -43,15 +43,8 @@ public struct MatrixIOSWorkbenchView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        ForEach([ModelTier.auto, .local, .cloudFast], id: \.self) { tier in
-                            Button {
-                                store.currentModelTier = tier
-                            } label: {
-                                Label(
-                                    "\(tier.displayTitle(for: store.mode)) (\(tier.sourceBadge))",
-                                    systemImage: store.currentModelTier == tier ? "checkmark" : "cpu"
-                                )
-                            }
+                        ForEach(selectableTiers, id: \.self) { tier in
+                            tierMenuButton(tier)
                         }
                         Divider()
                         Button {
@@ -123,16 +116,52 @@ public struct MatrixIOSWorkbenchView: View {
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 6) {
-                                ForEach(entry.tools) { tool in
-                                    Label(tool.toolName, systemImage: tool.status == .running ? "gearshape.2" : "checkmark.circle")
+                                if !entry.streaming, !entry.parts.isEmpty {
+                                    ForEach(groupedParts(entry.parts)) { part in
+                                        partView(part)
+                                    }
+                                    if !entry.parts.contains(where: {
+                                        $0.kind == .text
+                                            && !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    }), entry.error == nil {
+                                        Text(entry.interrupted
+                                             ? "本轮已中断，未生成文字回答。"
+                                             : "本轮未生成文字回答，上方保留了思考与工具调用。")
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } else {
+                                    ForEach(entry.tools) { tool in
+                                        Label(
+                                            tool.toolName,
+                                            systemImage: tool.status == .running
+                                                ? "gearshape.2"
+                                                : (tool.status == .success ? "checkmark.circle" : "xmark.circle")
+                                        )
                                         .font(.caption.monospaced())
                                         .foregroundStyle(.secondary)
+                                    }
+                                    if !entry.content.isEmpty {
+                                        Text(entry.content)
+                                            .textSelection(.enabled)
+                                            .font(.body)
+                                    }
                                 }
-                                if !entry.content.isEmpty {
-                                    Text(entry.content)
-                                        .textSelection(.enabled)
-                                        .font(.body)
+
+                                if !entry.diffs.isEmpty {
+                                    ForEach(entry.diffs) { diff in
+                                        DisclosureGroup {
+                                            Text(diff.unifiedDiff)
+                                                .font(.caption2.monospaced())
+                                                .textSelection(.enabled)
+                                        } label: {
+                                            Label(diff.filePath, systemImage: "doc.badge.plus")
+                                                .font(.caption.monospaced())
+                                                .foregroundStyle(.orange)
+                                        }
+                                    }
                                 }
+
                                 if let err = entry.error {
                                     Text("✗ \(err)")
                                         .font(.caption.monospaced())
@@ -143,6 +172,74 @@ public struct MatrixIOSWorkbenchView: View {
                     }
                 }
                 .padding(16)
+            }
+        }
+    }
+
+    private var selectableTiers: [ModelTier] {
+        [.local, .cloudFast, .cloudReasoning]
+    }
+
+    private func tierTitle(_ tier: ModelTier) -> String {
+        "\(tier.displayTitle(for: store.mode)) (\(tier.sourceBadge))"
+    }
+
+    private func tierMenuButton(_ tier: ModelTier) -> some View {
+        Button {
+            store.currentModelTier = tier
+        } label: {
+            Label(
+                tierTitle(tier),
+                systemImage: store.currentModelTier == tier ? "checkmark" : "cpu"
+            )
+        }
+    }
+
+    private func groupedParts(_ parts: [TranscriptPart]) -> [TranscriptPart] {
+        var grouped: [TranscriptPart] = []
+        for part in parts {
+            if part.kind == .reasoning,
+               let last = grouped.last,
+               last.kind == .reasoning {
+                grouped[grouped.count - 1] = TranscriptPart(
+                    kind: .reasoning,
+                    partId: last.partId,
+                    text: [last.text, part.text].compactMap { $0 }.joined(separator: "\n\n")
+                )
+            } else {
+                grouped.append(part)
+            }
+        }
+        return grouped
+    }
+
+    @ViewBuilder
+    private func partView(_ part: TranscriptPart) -> some View {
+        switch part.kind {
+        case .reasoning:
+            if let text = part.text, !text.isEmpty {
+                DisclosureGroup("思考过程") {
+                    Text(text)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+        case .tool:
+            let status = part.status ?? ""
+            Label(
+                part.toolName ?? "tool",
+                systemImage: status == "error"
+                    ? "xmark.circle"
+                    : (status == "running" ? "gearshape.2" : "checkmark.circle")
+            )
+            .font(.caption.monospaced())
+            .foregroundStyle(status == "error" ? .red : .secondary)
+        case .text:
+            if let text = part.text, !text.isEmpty {
+                Text(text)
+                    .textSelection(.enabled)
+                    .font(.body)
             }
         }
     }

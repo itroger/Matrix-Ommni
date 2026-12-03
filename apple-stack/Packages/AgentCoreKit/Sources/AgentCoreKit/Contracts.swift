@@ -89,12 +89,130 @@ public struct OmniSession: Codable, Sendable, Identifiable, Equatable {
     public let updatedAt: String
 }
 
+public struct OmniMessageError: Codable, Sendable, Equatable {
+    public let type: String?
+    public let message: String?
+}
+
 public struct OmniMessageMetadata: Codable, Sendable, Equatable {
     public let modelId: String?
     public let reasoning: String?
     public let tools: [ActiveStreamToolSnapshot]?
     public let diffs: [CodeDiffPayload]?
+    public let parts: [TranscriptPart]?
+    public let finish: String?
+    public let interrupted: Bool?
+    public let error: OmniMessageError?
 }
+
+/// Public JSON tree used by authoritative transcript parts (tool args/results).
+public enum JSONValue: Codable, Sendable, Equatable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: JSONValue])
+    case array([JSONValue])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([JSONValue].self) {
+            self = .array(value)
+        } else if let value = try? container.decode([String: JSONValue].self) {
+            self = .object(value)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported JSON value"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .object(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    public var compactDescription: String {
+        switch self {
+        case .string(let value):
+            let trimmed = value.replacingOccurrences(of: "\n", with: " ")
+            if trimmed.count > 60 { return "\"\(trimmed.prefix(57))…\"" }
+            return "\"\(trimmed)\""
+        case .number(let value):
+            if value.rounded() == value, value >= Double(Int.min), value <= Double(Int.max) {
+                return String(Int(value))
+            }
+            return String(value)
+        case .bool(let value): return value ? "true" : "false"
+        case .object: return "{…}"
+        case .array: return "[…]"
+        case .null: return "null"
+        }
+    }
+}
+
+/// One ordered assistant output part, mirroring OpenCode's `content[]`.
+public struct TranscriptPart: Codable, Sendable, Equatable, Identifiable {
+    public enum Kind: String, Codable, Sendable {
+        case text
+        case reasoning
+        case tool
+    }
+
+    public let kind: Kind
+    public let partId: String
+    public let text: String?
+    public let callId: String?
+    public let toolName: String?
+    public let args: [String: JSONValue]?
+    public let status: String?
+    public let result: JSONValue?
+    public let startedAt: String?
+    public let completedAt: String?
+
+    public var id: String { partId }
+
+    public init(
+        kind: Kind,
+        partId: String,
+        text: String? = nil,
+        callId: String? = nil,
+        toolName: String? = nil,
+        args: [String: JSONValue]? = nil,
+        status: String? = nil,
+        result: JSONValue? = nil,
+        startedAt: String? = nil,
+        completedAt: String? = nil
+    ) {
+        self.kind = kind
+        self.partId = partId
+        self.text = text
+        self.callId = callId
+        self.toolName = toolName
+        self.args = args
+        self.status = status
+        self.result = result
+        self.startedAt = startedAt
+        self.completedAt = completedAt
+    }
+}
+
 
 public struct OmniMessage: Codable, Sendable, Identifiable {
     public let id: String
@@ -127,11 +245,12 @@ public struct PromptContext: Codable, Sendable {
 }
 
 public struct CodeDiffPayload: Codable, Sendable, Identifiable, Equatable {
-    public var id: String { filePath }
+    public var id: String { "\(messageId ?? "")|\(filePath)" }
     public let filePath: String
     public let originalContent: String
     public let modifiedContent: String
     public let unifiedDiff: String
+    public let messageId: String?
 }
 
 public struct ApprovalRequest: Codable, Sendable, Identifiable, Equatable {
@@ -212,10 +331,15 @@ public enum OmniSSEEvent: Sendable {
         content: String,
         engine: EngineKind,
         modelId: String?,
-        usage: TokenUsage?
+        usage: TokenUsage?,
+        reasoning: String?,
+        parts: [TranscriptPart]?,
+        finish: String?,
+        errorMessage: String?,
+        interrupted: Bool?
     )
-    case toolCall(sessionId: String, callId: String, engine: EngineKind, toolName: String, argsSummary: String)
-    case toolResult(sessionId: String, callId: String, engine: EngineKind, toolName: String, ok: Bool)
+    case toolCall(sessionId: String, messageId: String?, callId: String, engine: EngineKind, toolName: String, argsSummary: String)
+    case toolResult(sessionId: String, messageId: String?, callId: String, engine: EngineKind, toolName: String, ok: Bool)
     case codeDiff(sessionId: String, diff: CodeDiffPayload)
     case approvalRequired(sessionId: String, request: ApprovalRequest)
     case approvalResolved(sessionId: String, approvalId: String, status: ApprovalStatus)

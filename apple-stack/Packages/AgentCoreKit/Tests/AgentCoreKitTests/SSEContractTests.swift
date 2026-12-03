@@ -126,11 +126,49 @@ final class SSEContractTests: XCTestCase {
         }
         """
 
-        guard case .toolCall(_, _, _, let toolName, let argsSummary)? = OmniSSEStream.decodeEvent(from: json) else {
+        guard case .toolCall(_, _, _, _, let toolName, let argsSummary)? = OmniSSEStream.decodeEvent(from: json) else {
             return XCTFail("tool.call should decode")
         }
         XCTAssertEqual(toolName, "read_file")
         XCTAssertTrue(argsSummary.contains("path=\"README.md\""), "unexpected summary: \(argsSummary)")
         XCTAssertTrue(argsSummary.contains("maxFiles=10"), "unexpected summary: \(argsSummary)")
+    }
+
+    func testMessageCompletedDecodesAuthoritativeParts() throws {
+        let json = """
+        {
+          "eventId": "e-6",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "message.completed",
+          "payload": {
+            "messageId": "assistant-1",
+            "content": "done",
+            "engine": "opencode",
+            "modelId": "deepseek/test",
+            "reasoning": "thought",
+            "finish": "stop",
+            "interrupted": false,
+            "parts": [
+              {"kind": "reasoning", "partId": "m:0", "text": "thought"},
+              {"kind": "tool", "partId": "call-1", "callId": "call-1", "toolName": "read", "args": {"path": "README.md"}, "status": "success", "startedAt": "2026-12-04T00:00:00Z"},
+              {"kind": "text", "partId": "m:2", "text": "done"}
+            ]
+          }
+        }
+        """
+
+        guard case let .messageCompleted(_, messageId, content, _, _, _, reasoning, parts, finish, errorMessage, interrupted)? =
+            OmniSSEStream.decodeEvent(from: json) else {
+            return XCTFail("message.completed should decode")
+        }
+        XCTAssertEqual(messageId, "assistant-1")
+        XCTAssertEqual(content, "done")
+        XCTAssertEqual(reasoning, "thought")
+        XCTAssertEqual(parts?.map(\.kind), [.reasoning, .tool, .text])
+        XCTAssertEqual(parts?.first(where: { $0.kind == .tool })?.toolName, "read")
+        XCTAssertEqual(finish, "stop")
+        XCTAssertNil(errorMessage)
+        XCTAssertEqual(interrupted, false)
     }
 }

@@ -229,11 +229,17 @@ public struct OmniSSEStream: Sendable {
         case "message.completed":
             struct P: Decodable {
                 struct Body: Decodable {
+                    struct Failure: Decodable { let type: String?; let message: String? }
                     let messageId: String
                     let content: String
                     let engine: EngineKind
                     let modelId: String?
                     let usage: TokenUsage?
+                    let reasoning: String?
+                    let parts: [TranscriptPart]?
+                    let finish: String?
+                    let error: Failure?
+                    let interrupted: Bool?
                 }
                 let payload: Body
             }
@@ -244,12 +250,18 @@ public struct OmniSSEStream: Sendable {
                 content: parsed.payload.content,
                 engine: parsed.payload.engine,
                 modelId: parsed.payload.modelId,
-                usage: parsed.payload.usage
+                usage: parsed.payload.usage,
+                reasoning: parsed.payload.reasoning,
+                parts: parsed.payload.parts,
+                finish: parsed.payload.finish,
+                errorMessage: parsed.payload.error?.message,
+                interrupted: parsed.payload.interrupted
             )
 
         case "tool.call":
             struct P: Decodable {
                 struct Body: Decodable {
+                    let messageId: String?
                     let callId: String
                     let engine: EngineKind
                     let toolName: String
@@ -260,6 +272,7 @@ public struct OmniSSEStream: Sendable {
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
             return .toolCall(
                 sessionId: env.sessionId,
+                messageId: parsed.payload.messageId,
                 callId: parsed.payload.callId,
                 engine: parsed.payload.engine,
                 toolName: parsed.payload.toolName,
@@ -268,12 +281,19 @@ public struct OmniSSEStream: Sendable {
 
         case "tool.result":
             struct P: Decodable {
-                struct Body: Decodable { let callId: String; let engine: EngineKind; let toolName: String; let ok: Bool }
+                struct Body: Decodable {
+                    let messageId: String?
+                    let callId: String
+                    let engine: EngineKind
+                    let toolName: String
+                    let ok: Bool
+                }
                 let payload: Body
             }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
             return .toolResult(
                 sessionId: env.sessionId,
+                messageId: parsed.payload.messageId,
                 callId: parsed.payload.callId,
                 engine: parsed.payload.engine,
                 toolName: parsed.payload.toolName,

@@ -543,9 +543,24 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     discardPartialOnStop.add(sessionId);
     try {
       const { value } = await turns.runExclusive(sessionId, async () => {
+        // Keep OpenCode's remote conversation in sync with the Matrix history:
+        // a withdrawn user turn must disappear from the model's context too.
+        const all = await store.listMessages(sessionId, 1000);
+        const kept = all.slice(0, keepCount);
+        const keepUserTurns = kept.filter((message) => message.role === "user").length;
+        const remoteRevert =
+          session.mode === "code"
+            ? await opencodeEngine.revertRemoteToUserTurnCount(session, keepUserTurns)
+            : { reverted: false };
+        if (remoteRevert.error) {
+          console.warn(
+            `[Matrix Agent] OpenCode revert failed for session ${sessionId}: ${remoteRevert.error}`,
+          );
+        }
+
         const deletedCount = await store.truncateMessages(sessionId, keepCount);
         const remainingCount = await store.countMessages(sessionId);
-        return { deletedCount, remainingCount };
+        return { deletedCount, remainingCount, remoteRevert };
       });
       return c.json(value);
     } catch (err) {

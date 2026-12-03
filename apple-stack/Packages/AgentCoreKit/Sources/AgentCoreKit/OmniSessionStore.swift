@@ -7,6 +7,12 @@ public struct TranscriptToolItem: Sendable, Identifiable, Equatable {
     public let toolName: String
     public var status: ToolStatus
 
+    public init(callId: String, toolName: String, status: ToolStatus) {
+        self.callId = callId
+        self.toolName = toolName
+        self.status = status
+    }
+
     public enum ToolStatus: String, Sendable, Equatable {
         case running
         case success
@@ -22,6 +28,11 @@ public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     public var content: String
     public var reasoning: String
     public var tools: [TranscriptToolItem]
+    /// Authoritative ordered parts; completed turns render these instead of the
+    /// flattened content/tools fields.
+    public var parts: [TranscriptPart] = []
+    public var finish: String? = nil
+    public var interrupted: Bool = false
     public var diffs: [CodeDiffPayload]
     public var streaming: Bool
     public var error: String?
@@ -140,28 +151,51 @@ public final class OmniSessionStore {
             if session.mode == .code, let ws = session.workspacePath {
                 workspacePath = ws
             }
-            var mapped = messages.map {
-                TranscriptEntry(
-                    id: $0.id,
-                    role: $0.role,
-                    mode: $0.mode,
-                    modelId: $0.metadata?.modelId,
-                    content: $0.content,
-                    reasoning: $0.metadata?.reasoning ?? "",
-                    tools: ($0.metadata?.tools ?? []).map {
-                        TranscriptToolItem(
-                            callId: $0.callId,
-                            toolName: $0.toolName,
-                            status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .success
-                        )
-                    },
-                    diffs: $0.metadata?.diffs ?? [],
+            var mapped: [TranscriptEntry] = messages.map { message in
+                let metadataTools: [TranscriptToolItem] = (message.metadata?.tools ?? []).map {
+                    TranscriptToolItem(
+                        callId: $0.callId,
+                        toolName: $0.toolName,
+                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .success
+                    )
+                }
+                let storedParts = message.metadata?.parts ?? []
+                let parts = storedParts.isEmpty
+                    ? self.legacyParts(
+                        id: message.id,
+                        content: message.content,
+                        reasoning: message.metadata?.reasoning ?? "",
+                        tools: metadataTools
+                    )
+                    : storedParts
+                let reasoning = message.metadata?.reasoning
+                    ?? parts.compactMap { $0.kind == .reasoning ? $0.text : nil }
+                        .joined(separator: "\n\n")
+                return TranscriptEntry(
+                    id: message.id,
+                    role: message.role,
+                    mode: message.mode,
+                    modelId: message.metadata?.modelId,
+                    content: message.content,
+                    reasoning: reasoning,
+                    tools: storedParts.isEmpty ? metadataTools : self.tools(from: parts),
+                    parts: parts,
+                    finish: message.metadata?.finish,
+                    interrupted: message.metadata?.interrupted ?? false,
+                    diffs: message.metadata?.diffs ?? [],
                     streaming: false,
-                    error: nil,
-                    createdAt: $0.createdAt
+                    error: message.metadata?.error?.message,
+                    createdAt: message.createdAt
                 )
             }
             if let live = activeStream, !mapped.contains(where: { $0.id == live.messageId }) {
+                let liveTools: [TranscriptToolItem] = live.tools.map {
+                    TranscriptToolItem(
+                        callId: $0.callId,
+                        toolName: $0.toolName,
+                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .running
+                    )
+                }
                 mapped.append(
                     TranscriptEntry(
                         id: live.messageId,
@@ -170,13 +204,13 @@ public final class OmniSessionStore {
                         modelId: live.modelId,
                         content: live.content,
                         reasoning: live.reasoning,
-                        tools: live.tools.map {
-                            TranscriptToolItem(
-                                callId: $0.callId,
-                                toolName: $0.toolName,
-                                status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .running
-                            )
-                        },
+                        tools: liveTools,
+                        parts: self.legacyParts(
+                            id: live.messageId,
+                            content: live.content,
+                            reasoning: live.reasoning,
+                            tools: liveTools
+                        ),
                         diffs: live.diffs,
                         streaming: true,
                         error: nil,
@@ -250,6 +284,15 @@ public final class OmniSessionStore {
         isRunning = false
         for idx in transcript.indices where transcript[idx].streaming {
             transcript[idx].streaming = false
+            transcript[idx].interrupted = true
+            transcript[idx].tools = transcript[idx].tools.map { tool in
+                guard tool.status == .running else { return tool }
+                return TranscriptToolItem(
+                    callId: tool.callId,
+                    toolName: tool.toolName,
+                    status: .error
+                )
+            }
         }
         if let sid = activeSession?.id {
             try? await client.abortSession(sessionId: sid)
@@ -351,6 +394,55 @@ public final class OmniSessionStore {
         }
     }
 
+    private func tools(from parts: [TranscriptPart]) -> [TranscriptToolItem] {
+        parts.compactMap { part in
+            guard part.kind == .tool,
+                  let callId = part.callId,
+                  let toolName = part.toolName else { return nil }
+            let status: TranscriptToolItem.ToolStatus
+            switch part.status {
+            case "error": status = .error
+            case "running": status = .running
+            case "success": status = .success
+            default: status = part.completedAt == nil ? .running : .success
+            }
+            return TranscriptToolItem(callId: callId, toolName: toolName, status: status)
+        }
+    }
+
+    private func legacyParts(
+        id: String,
+        content: String,
+        reasoning: String,
+        tools: [TranscriptToolItem]
+    ) -> [TranscriptPart] {
+        var parts: [TranscriptPart] = []
+        if !reasoning.isEmpty {
+            parts.append(
+                TranscriptPart(kind: .reasoning, partId: "\(id):reasoning", text: reasoning)
+            )
+        }
+        for tool in tools {
+            parts.append(
+                TranscriptPart(
+                    kind: .tool,
+                    partId: tool.callId,
+                    callId: tool.callId,
+                    toolName: tool.toolName,
+                    status: tool.status.rawValue
+                )
+            )
+        }
+        if !content.isEmpty {
+            parts.append(TranscriptPart(kind: .text, partId: "\(id):content", text: content))
+        }
+        return parts
+    }
+
+    private func lastAssistantIndex() -> Int? {
+        transcript.lastIndex(where: { $0.role == .assistant })
+    }
+
     private func upsertSession(_ session: OmniSession) {
         if let idx = sessions.firstIndex(where: { $0.id == session.id }) {
             sessions[idx] = session
@@ -423,38 +515,135 @@ public final class OmniSessionStore {
                 )
             }
 
-        case .messageCompleted(let sessionId, let messageId, let content, _, let modelId, _):
+        case let .messageCompleted(
+            sessionId,
+            messageId,
+            content,
+            _,
+            modelId,
+            _,
+            reasoning,
+            parts,
+            finish,
+            errorMessage,
+            interrupted
+        ):
             guard sessionId == activeSession?.id else { return }
             isRunning = false
+            let authoritativeTools = parts.map { self.tools(from: $0) }
+            let authoritativeReasoning = parts?
+                .compactMap { $0.kind == .reasoning ? $0.text : nil }
+                .joined(separator: "\n\n")
             if let idx = transcript.firstIndex(where: { $0.id == messageId }) {
-                if !content.isEmpty { transcript[idx].content = content }
+                transcript[idx].content = content
                 if let modelId { transcript[idx].modelId = modelId }
+                if let reasoning, !reasoning.isEmpty {
+                    transcript[idx].reasoning = reasoning
+                } else if let authoritativeReasoning, !authoritativeReasoning.isEmpty {
+                    transcript[idx].reasoning = authoritativeReasoning
+                }
+                if let parts {
+                    transcript[idx].parts = parts
+                    transcript[idx].tools = authoritativeTools ?? transcript[idx].tools
+                }
                 transcript[idx].streaming = false
+                transcript[idx].finish = finish
+                transcript[idx].interrupted = interrupted ?? false
+                if let errorMessage { transcript[idx].error = errorMessage }
+            } else {
+                transcript.append(
+                    TranscriptEntry(
+                        id: messageId,
+                        role: .assistant,
+                        mode: mode,
+                        modelId: modelId,
+                        content: content,
+                        reasoning: reasoning ?? authoritativeReasoning ?? "",
+                        tools: authoritativeTools ?? [],
+                        parts: parts
+                            ?? legacyParts(
+                                id: messageId,
+                                content: content,
+                                reasoning: reasoning ?? "",
+                                tools: []
+                            ),
+                        finish: finish,
+                        interrupted: interrupted ?? false,
+                        diffs: [],
+                        streaming: false,
+                        error: errorMessage,
+                        createdAt: ISO8601DateFormatter().string(from: Date())
+                    )
+                )
             }
 
-        case .toolCall(let sessionId, let callId, _, let toolName, _):
-            guard sessionId == activeSession?.id, let idx = transcript.indices.last else { return }
-            transcript[idx].tools.append(
-                TranscriptToolItem(callId: callId, toolName: toolName, status: .running)
-            )
+        case let .toolCall(sessionId, messageId, callId, _, toolName, _):
+            guard sessionId == activeSession?.id else { return }
+            let target = messageId.flatMap { id in
+                transcript.firstIndex(where: { $0.id == id })
+            } ?? lastAssistantIndex()
+            if let target {
+                if !transcript[target].tools.contains(where: { $0.callId == callId }) {
+                    transcript[target].tools.append(
+                        TranscriptToolItem(callId: callId, toolName: toolName, status: .running)
+                    )
+                }
+            } else {
+                transcript.append(
+                    TranscriptEntry(
+                        id: messageId ?? "tool-turn-\(callId)",
+                        role: .assistant,
+                        mode: mode,
+                        modelId: nil,
+                        content: "",
+                        reasoning: "",
+                        tools: [
+                            TranscriptToolItem(callId: callId, toolName: toolName, status: .running)
+                        ],
+                        diffs: [],
+                        streaming: true,
+                        error: nil,
+                        createdAt: ISO8601DateFormatter().string(from: Date())
+                    )
+                )
+            }
 
-        case .toolResult(let sessionId, let callId, _, _, let ok):
-            guard sessionId == activeSession?.id, let idx = transcript.indices.last else { return }
-            if let tIdx = transcript[idx].tools.firstIndex(where: { $0.callId == callId }) {
+        case let .toolResult(sessionId, _, callId, _, _, ok):
+            guard sessionId == activeSession?.id else { return }
+            for idx in transcript.indices {
+                guard let tIdx = transcript[idx].tools.firstIndex(where: { $0.callId == callId }) else {
+                    continue
+                }
                 transcript[idx].tools[tIdx].status = ok ? .success : .error
+                break
             }
 
         case .codeDiff(let sessionId, let diff):
-            guard sessionId == activeSession?.id, let idx = transcript.indices.last else { return }
-            transcript[idx].diffs.append(diff)
+            guard sessionId == activeSession?.id else { return }
+            let target = diff.messageId.flatMap { id in
+                transcript.firstIndex(where: { $0.id == id })
+            } ?? lastAssistantIndex()
+            if let target {
+                if !transcript[target].diffs.contains(where: { $0.filePath == diff.filePath }) {
+                    transcript[target].diffs.append(diff)
+                }
+            }
 
         case .error(let sessionId, _, let message, _):
             guard sessionId == activeSession?.id else { return }
             isRunning = false
             lastError = message
-            if let idx = transcript.indices.last, transcript[idx].streaming {
+            if let idx = lastAssistantIndex(), transcript[idx].streaming {
                 transcript[idx].streaming = false
                 transcript[idx].error = message
+                transcript[idx].tools = transcript[idx].tools.map { tool in
+                    guard tool.status == .running else { return tool }
+                    return TranscriptToolItem(
+                        callId: tool.callId,
+                        toolName: tool.toolName,
+                        status: .error
+                    )
+                }
             }
 
         case .heartbeat, .unknown:
