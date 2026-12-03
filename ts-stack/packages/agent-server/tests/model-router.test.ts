@@ -55,4 +55,13 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(maxObservedConcurrency).toBe(1);
     expect(order).toEqual(["start:A", "end:A", "start:B", "end:B", "start:C", "end:C"]);
   });
+
+  test("MLXSerialQueue supports nested re-entrant calls without deadlocking", async () => {
+    const queue = new MLXSerialQueue();
+    const out = await queue.enqueue("outer-chat", async () => {
+      const inner = await queue.enqueue("nested-workflow", async () => "inner-ok");
+      return `outer:${inner}`;
+    });
+    expect(out).toBe("outer:inner-ok");
+  });
 });

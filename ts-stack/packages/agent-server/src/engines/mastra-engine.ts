@@ -3,7 +3,7 @@ import { Agent, type ToolsetsInput } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
 import { jsonSchema, tool, type CoreTool } from "ai";
 import { z } from "zod";
-import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
   sanitizeConversationHistory,
   type CoreConfig,
@@ -98,7 +98,7 @@ export class MastraChatEngine {
       .join("\n\n");
 
     // 2. Build native Mastra Memory tools + MCP tools
-    const memoryTools = this.buildMastraMemoryTools(session.id);
+    const memoryTools = this.buildMastraMemoryTools(session.id, tier);
     const mcpTools = this.buildMCPCoreTools(session.id);
 
     // 3. Instantiate a real Mastra runtime with the Chat Agent bound to the resolved model
@@ -254,7 +254,7 @@ export class MastraChatEngine {
     }
   }
 
-  private buildMastraMemoryTools(sessionId: string) {
+  private buildMastraMemoryTools(sessionId: string, modelTier: ModelTier) {
     const emitCall = (toolName: string, args: Record<string, unknown>) => {
       const callId = crypto.randomUUID();
       this.deps.bus.emit(sessionId, "tool.call", {
@@ -390,7 +390,7 @@ export class MastraChatEngine {
           }
           try {
             const res = await this.deps.workflowEngine.startWorkflow("daily-briefing", {
-              modelTier: "cloud-fast",
+              modelTier,
               autoSave: context.autoSave,
             });
             emitResult(callId, "workflow.daily-briefing", true, res);
@@ -458,7 +458,7 @@ export class MastraChatEngine {
           try {
             const res = await this.deps.workflowEngine.startWorkflow("workspace-audit", {
               workspacePath: context.workspacePath,
-              modelTier: "cloud-fast",
+              modelTier,
             });
             emitResult(callId, "workflow.workspace-audit", true, res);
             return res;
@@ -614,7 +614,7 @@ export class MastraChatEngine {
           try {
             const res = await this.deps.networkEngine.runTask({
               task: context.task,
-              modelTier: "cloud-fast",
+              modelTier,
             });
             emitResult(callId, "network.collaborate", true, {
               delegatedAgents: res.delegatedAgents,

@@ -18,7 +18,7 @@ const EnvSchema = z.object({
         .filter(Boolean),
     ),
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
-  MLX_MAX_TOKENS: z.coerce.number().int().positive().default(4096),
+  MLX_MAX_TOKENS: z.coerce.number().int().positive().default(8192),
 
   AI_GATEWAY_API_KEY: z.string().optional(),
   AI_GATEWAY_BASE_URL: z.string().url().default("https://ai-gateway.vercel.sh/v1"),

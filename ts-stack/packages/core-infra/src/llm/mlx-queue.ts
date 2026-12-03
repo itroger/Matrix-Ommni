@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export type QueuePriority = "high" | "normal" | "low";
 
 const PRIORITY_WEIGHT: Record<QueuePriority, number> = {
@@ -31,6 +33,7 @@ export interface MLXQueueSnapshot {
  */
 export class MLXSerialQueue {
   private readonly queue: Array<QueuedTask<unknown>> = [];
+  private readonly activeContext = new AsyncLocalStorage<string>();
   private activeTask: QueuedTask<unknown> | null = null;
   private completedCount = 0;
 
@@ -44,6 +47,12 @@ export class MLXSerialQueue {
 
     if (signal?.aborted) {
       return Promise.reject(new Error(`MLX task "${label}" aborted before enqueue`));
+    }
+
+    // Re-entrant check: allow nested local MLX tool calls (e.g. Chat -> Workflow/Network)
+    // inside the currently active lock holder without deadlocking.
+    if (this.activeTask !== null && this.activeContext.getStore() === this.activeTask.id) {
+      return fn();
     }
 
     return new Promise<T>((resolve, reject) => {
@@ -105,7 +114,7 @@ export class MLXSerialQueue {
 
     this.activeTask = next;
     try {
-      const result = await next.fn();
+      const result = await this.activeContext.run(next.id, () => next.fn());
       this.completedCount += 1;
       next.resolve(result);
     } catch (err) {
