@@ -91,9 +91,10 @@ cd ts-stack && bun install
 ./infra/scripts/start-all.sh
 ```
 
-- Web 工作台会在 `http://localhost:3001` 以开发模式启动（前端热更新），CLI 随后在当前终端前台启动，按 `Ctrl+C` 只会退出 CLI，后台服务保持运行。
+- Web 工作台会在 `http://localhost:3001` 以开发模式启动（前端热更新），就绪后自动用默认浏览器打开；CLI 随后在当前终端前台启动，按 `Ctrl+C` 只会退出 CLI，后台服务保持运行。
 - `MATRIX_SKIP_CLI=1 ./infra/scripts/start-all.sh`：只拉起后端 + Web，不开 CLI（适合浏览器里工作）。
 - `MATRIX_SKIP_WEB=1 ./infra/scripts/start-all.sh`：只拉起后端 + CLI，不开 Web。
+- `MATRIX_OPEN_WEB=0 ./infra/scripts/start-all.sh`：照常启动 Web，但不自动打开浏览器。
 - 自定义端口：`WEB_PORT=3005 ./infra/scripts/start-all.sh`（需同步把该来源加入 `OMNI_ALLOWED_ORIGINS`）。
 - 停止后台服务（含 Web 端）：`./infra/scripts/stop-all.sh`。
 

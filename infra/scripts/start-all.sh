@@ -23,9 +23,11 @@ WEB_PORT="${WEB_PORT:-3001}"
 MLX_BOOT_MODEL="${MLX_BOOT_MODEL:-${MLX_FAST_MODEL:-mlx-community/gemma-4-e4b-it-OptiQ-4bit}}"
 
 # Set MATRIX_SKIP_WEB=1 to leave the web workbench down,
-# MATRIX_SKIP_CLI=1 to leave the terminal CLI closed (backend + web only).
+# MATRIX_SKIP_CLI=1 to leave the terminal CLI closed (backend + web only),
+# MATRIX_OPEN_WEB=0 to keep the browser closed after startup.
 SKIP_WEB="${MATRIX_SKIP_WEB:-0}"
 SKIP_CLI="${MATRIX_SKIP_CLI:-0}"
+OPEN_WEB="${MATRIX_OPEN_WEB:-1}"
 
 echo "◈ Matrix Agent — One-Click Stack Startup"
 
@@ -157,10 +159,22 @@ else
   fi
 fi
 
+# Open the web workbench in the default browser once the stack is up.
+WEB_URL="http://localhost:${WEB_PORT}"
+if [ "$SKIP_WEB" != "1" ] && [ "$OPEN_WEB" = "1" ]; then
+  if command -v open >/dev/null 2>&1; then
+    open "$WEB_URL" >/dev/null 2>&1 || true
+    echo "        ↗ opening ${WEB_URL} in your browser"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$WEB_URL" >/dev/null 2>&1 || true
+    echo "        ↗ opening ${WEB_URL} in your browser"
+  fi
+fi
+
 # 6. Foreground Full-Screen OpenTUI CLI (inherits real TTY)
 if [ "$SKIP_CLI" = "1" ]; then
   echo "  [5/5] CLI skipped (MATRIX_SKIP_CLI=1)"
-  echo "◈ Matrix Agent stack is up. Web: http://localhost:${WEB_PORT}  API: http://127.0.0.1:${SERVER_PORT}"
+  echo "◈ Matrix Agent stack is up. Web: ${WEB_URL}  API: http://127.0.0.1:${SERVER_PORT}"
   exit 0
 fi
 
