@@ -1,0 +1,222 @@
+import { describe, expect, test } from "bun:test";
+import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import {
+  SessionBusyError,
+  SessionTurnQueue,
+  type TurnQueueDeps,
+} from "../src/turns/turn-queue.ts";
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function deferred<T = void>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function request(content: string): SendMessageRequest {
+  return { content, platform: "web" };
+}
+
+function session(id = "sess-1"): Session {
+  const now = new Date().toISOString();
+  return {
+    id,
+    mode: "chat",
+    title: "Test",
+    workspacePath: null,
+    mastraThreadId: "mastra-1",
+    opencodeSessionId: null,
+    modelTier: "local",
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function setup(options: { slowTurns?: Set<string>; failingTurns?: Set<string> } = {}) {
+  const events: string[] = [];
+  const gates = new Map<string, Deferred<void>>();
+  const slowTurns = options.slowTurns ?? new Set<string>();
+  const failingTurns = options.failingTurns ?? new Set<string>();
+
+  const deps: TurnQueueDeps = {
+    getSession: async (sessionId) => (sessionId === "sess-1" ? session("sess-1") : null),
+    appendUserMessage: async (_session, input) => {
+      events.push(`user:${input.content}`);
+    },
+    runTurn: async (_session, input, _assistantMessageId, signal) => {
+      events.push(`start:${input.content}`);
+      if (failingTurns.has(input.content)) throw new Error("engine exploded");
+
+      const gate = deferred();
+      gates.set(input.content, gate);
+
+      if (slowTurns.has(input.content)) {
+        // Simulates an engine that does not settle immediately when aborted.
+        await gate.promise;
+        if (signal.aborted) throw new Error("aborted");
+        events.push(`end:${input.content}`);
+        return;
+      }
+
+      await new Promise<void>((resolve) => {
+        const onAbort = () => resolve();
+        signal.addEventListener("abort", onAbort, { once: true });
+        void gate.promise.then(() => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        });
+      });
+
+      if (signal.aborted) throw new Error("aborted");
+      events.push(`end:${input.content}`);
+    },
+    onTurnError: (sessionId, err) => {
+      events.push(`error:${sessionId}:${err instanceof Error ? err.message : String(err)}`);
+    },
+    onSessionIdle: (sessionId) => {
+      events.push(`idle:${sessionId}`);
+    },
+  };
+
+  return { queue: new SessionTurnQueue(deps), events, gates };
+}
+
+describe("SessionTurnQueue", () => {
+  test("serializes turns per session and preserves FIFO order", async () => {
+    const { queue, events, gates } = setup();
+
+    expect(queue.enqueue("sess-1", request("a"), "m-a")).toBe(true);
+    expect(queue.enqueue("sess-1", request("b"), "m-b")).toBe(true);
+    await tick();
+
+    expect(events).toContain("user:a");
+    expect(events).toContain("start:a");
+    expect(events).not.toContain("start:b");
+    expect(queue.pendingCount("sess-1")).toBe(2);
+
+    gates.get("a")?.resolve();
+    await tick();
+
+    expect(events).toContain("end:a");
+    expect(events).toContain("start:b");
+    expect(queue.pendingCount("sess-1")).toBe(1);
+
+    gates.get("b")?.resolve();
+    await tick();
+
+    expect(events).toContain("end:b");
+    expect(queue.hasPendingTurns("sess-1")).toBe(false);
+  });
+
+  test("abort signals the active turn, drops queued follow-ups, and idles the session", async () => {
+    const { queue, events } = setup();
+    queue.enqueue("sess-1", request("a"), "m-a");
+    queue.enqueue("sess-1", request("b"), "m-b");
+    await tick();
+
+    await expect(queue.abort("sess-1")).resolves.toBe(true);
+
+    expect(events).toContain("idle:sess-1");
+    expect(events).not.toContain("user:b");
+    expect(events).not.toContain("start:b");
+    expect(queue.hasPendingTurns("sess-1")).toBe(false);
+  });
+
+  test("rejects new messages while stopping and never starts an orphan turn", async () => {
+    const { queue, events, gates } = setup({ slowTurns: new Set(["slow"]) });
+    queue.enqueue("sess-1", request("slow"), "m-slow");
+    await tick();
+
+    const abortPromise = queue.abort("sess-1");
+    await tick();
+
+    expect(queue.isStopping("sess-1")).toBe(true);
+    expect(queue.enqueue("sess-1", request("late"), "m-late")).toBe(false);
+
+    gates.get("slow")?.resolve();
+    await expect(abortPromise).resolves.toBe(true);
+
+    expect(events).not.toContain("start:late");
+    expect(queue.hasPendingTurns("sess-1")).toBe(false);
+
+    // The session is usable again after maintenance.
+    expect(queue.enqueue("sess-1", request("after"), "m-after")).toBe(true);
+    await tick();
+    expect(events).toContain("start:after");
+    gates.get("after")?.resolve();
+  });
+
+  test("runExclusive blocks enqueues until destructive maintenance completes", async () => {
+    const { queue, events, gates } = setup({ slowTurns: new Set(["slow"]) });
+    queue.enqueue("sess-1", request("slow"), "m-slow");
+    await tick();
+
+    let maintenanceStarted = false;
+    const maintenanceGate = deferred();
+    const maintenance = queue.runExclusive("sess-1", async () => {
+      maintenanceStarted = true;
+      events.push("truncate");
+      await maintenanceGate.promise;
+      return 7;
+    });
+    await tick();
+
+    // The destructive callback only starts after the active turn has settled.
+    expect(maintenanceStarted).toBe(false);
+    expect(queue.isStopping("sess-1")).toBe(true);
+    expect(queue.enqueue("sess-1", request("blocked"), "m-blocked")).toBe(false);
+
+    gates.get("slow")?.resolve();
+    await tick();
+    expect(maintenanceStarted).toBe(true);
+    expect(queue.enqueue("sess-1", request("blocked"), "m-blocked")).toBe(false);
+
+    await expect(queue.runExclusive("sess-1", async () => 0)).rejects.toBeInstanceOf(
+      SessionBusyError,
+    );
+
+    maintenanceGate.resolve();
+    await expect(maintenance).resolves.toEqual({ aborted: true, value: 7 });
+    expect(events).not.toContain("start:blocked");
+    expect(queue.isStopping("sess-1")).toBe(false);
+
+    queue.enqueue("sess-1", request("after"), "m-after");
+    await tick();
+    expect(events).toContain("start:after");
+    gates.get("after")?.resolve();
+  });
+
+  test("reports engine failures and continues with the next queued turn", async () => {
+    const { queue, events, gates } = setup({ failingTurns: new Set(["boom"]) });
+    queue.enqueue("sess-1", request("boom"), "m-boom");
+    queue.enqueue("sess-1", request("next"), "m-next");
+    await tick();
+
+    expect(events).toContain("error:sess-1:engine exploded");
+    expect(events).toContain("start:next");
+    gates.get("next")?.resolve();
+  });
+
+  test("skips deleted sessions without persisting or running them", async () => {
+    const { queue, events } = setup();
+    expect(queue.enqueue("missing-session", request("ghost"), "m-ghost")).toBe(true);
+    await tick();
+
+    expect(events).not.toContain("user:ghost");
+    expect(events).not.toContain("start:ghost");
+    expect(queue.hasPendingTurns("missing-session")).toBe(false);
+  });
+});

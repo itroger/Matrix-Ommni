@@ -99,7 +99,7 @@ export class MastraChatEngine {
 
     // 2. Build native Mastra Memory tools + MCP tools
     const memoryTools = this.buildMastraMemoryTools(session.id, tier);
-    const mcpTools = this.buildMCPCoreTools(session.id);
+    const mcpTools = this.buildMCPCoreTools(session.id, signal);
 
     // 3. Instantiate a real Mastra runtime with the Chat Agent bound to the resolved model
     const chatAgent = new Agent({
@@ -638,7 +638,7 @@ export class MastraChatEngine {
     };
   }
 
-  private buildMCPCoreTools(sessionId: string): Record<string, CoreTool> {
+  private buildMCPCoreTools(sessionId: string, signal?: AbortSignal): Record<string, CoreTool> {
     const mcpToolDefs = this.deps.mcpRegistry.listTools();
     const aiTools: Record<string, CoreTool> = {};
     for (const def of mcpToolDefs) {
@@ -651,7 +651,7 @@ export class MastraChatEngine {
             : { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0],
         ),
         execute: async (args) => {
-          return this.executeMCPTool(sessionId, def.name, args ?? {});
+          return this.executeMCPTool(sessionId, def.name, args ?? {}, signal);
         },
       });
     }
@@ -665,6 +665,7 @@ export class MastraChatEngine {
     sessionId: string,
     toolName: string,
     args: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const callId = crypto.randomUUID();
     this.deps.bus.emit(sessionId, "tool.call", {
@@ -683,10 +684,16 @@ export class MastraChatEngine {
         riskLevel: def.riskLevel,
         summary: `Execute MCP tool "${toolName}" with args: ${JSON.stringify(args).slice(0, 180)}`,
         payload: { args },
+        signal,
       });
 
-      if (!approved) {
-        const deniedResult = { denied: true, reason: "Rejected by user approval gate" };
+      if (!approved || signal?.aborted) {
+        const deniedResult = {
+          denied: true,
+          reason: signal?.aborted
+            ? "Turn aborted before the tool could run"
+            : "Rejected by user approval gate",
+        };
         this.deps.bus.emit(sessionId, "tool.result", {
           callId,
           engine: "mastra",

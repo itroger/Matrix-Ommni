@@ -30,6 +30,7 @@ import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
 import { MatrixTelemetry } from "./telemetry/mastra-telemetry.ts";
+import { SessionBusyError, SessionTurnQueue } from "./turns/turn-queue.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
 
 export interface AgentServerRuntime {
@@ -67,6 +68,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
   const memoryBridge = new MemoryBridge(store, bus);
+
+  // Requests that timed out while the server was offline must not reappear as
+  // pending after a restart. Do not block startup if the DB is still warming up.
+  void store.expireStaleApprovals().catch(() => {});
 
   const telemetry = new MatrixTelemetry(store);
   const evalsEngine = new MatrixEvalsEngine(store, telemetry);
@@ -118,7 +123,91 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     bus,
   });
 
-  const activeTurnAborts = new Map<string, AbortController>();
+  // Set when delete/truncate stops a turn: the conversation is about to be
+  // removed, so the partial answer must not be persisted.
+  const discardPartialOnStop = new Set<string>();
+
+  /**
+   * Called by `SessionTurnQueue` whenever a running turn is stopped (abort,
+   * delete, truncate). DeepSeek turns can run for minutes while reasoning and
+   * calling tools; without this, aborting left the UI with an unanswered
+   * question and other devices stuck on a stream that never settled.
+   */
+  const finalizeStoppedTurn = async (sessionId: string): Promise<void> => {
+    try {
+      const snapshot = bus.getActiveStream(sessionId);
+      if (snapshot && !discardPartialOnStop.has(sessionId)) {
+        const hasPartial =
+          snapshot.content.trim().length > 0 ||
+          snapshot.reasoning.trim().length > 0 ||
+          snapshot.tools.length > 0;
+        if (hasPartial) {
+          const session = await store.getSession(sessionId);
+          if (session) {
+            const content =
+              snapshot.content.trim().length > 0
+                ? snapshot.content
+                : "（生成已中断，详见上方思考过程与工具调用。）";
+            const modelId = snapshot.modelId ?? "unknown";
+            await store.appendMessage({
+              sessionId,
+              role: "assistant",
+              mode: session.mode,
+              content,
+              metadata: {
+                engine: snapshot.engine,
+                modelId,
+                interrupted: true,
+                ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
+                ...(snapshot.tools.length ? { tools: snapshot.tools } : {}),
+                ...(snapshot.diffs.length ? { diffs: snapshot.diffs } : {}),
+              },
+            });
+            bus.emit(sessionId, "message.completed", {
+              messageId: snapshot.messageId,
+              content,
+              engine: snapshot.engine,
+              modelId,
+            });
+          }
+        }
+      }
+    } catch {
+      // Best-effort: abort/delete must still release the session if the DB is
+      // unavailable or the session vanished mid-flight.
+    } finally {
+      bus.clearActiveStream(sessionId);
+    }
+  };
+
+  // One engine turn per session at a time. Follow-up prompts are queued instead
+  // of racing the previous turn on the same OpenCode session (which would leak
+  // the previous prompt's stream into the new assistant message).
+  const turns = new SessionTurnQueue({
+    getSession: (sessionId) => store.getSession(sessionId),
+    appendUserMessage: async (session, input) => {
+      await store.appendMessage({
+        sessionId: session.id,
+        role: "user",
+        mode: session.mode,
+        platform: input.platform,
+        content: input.content,
+        metadata: input.context ? { context: input.context } : {},
+      });
+    },
+    runTurn: (session, input, assistantMessageId, signal) =>
+      session.mode === "code"
+        ? opencodeEngine.handleMessage(session, input, assistantMessageId, signal)
+        : mastraEngine.handleMessage(session, input, assistantMessageId, signal),
+    onTurnError: (sessionId, err) => {
+      bus.emit(sessionId, "error", {
+        code: "ENGINE_EXECUTION_ERROR",
+        message: err instanceof Error ? err.message : String(err),
+        recoverable: true,
+      });
+    },
+    onSessionIdle: (sessionId) => finalizeStoppedTurn(sessionId),
+  });
 
   // ---------------------------------------------------------------------------
   // Local API security boundary
@@ -292,15 +381,26 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   app.delete("/api/v1/sessions/:id", async (c) => {
     const sessionId = c.req.param("id");
-    const ctrl = activeTurnAborts.get(sessionId);
-    if (ctrl) {
-      ctrl.abort();
-      activeTurnAborts.delete(sessionId);
+    const discardsPartial = !discardPartialOnStop.has(sessionId);
+    discardPartialOnStop.add(sessionId);
+    try {
+      const { value: deleted } = await turns.runExclusive(sessionId, async () => {
+        approvalGate.forgetSession(sessionId);
+        return store.deleteSession(sessionId);
+      });
+      if (!deleted) return c.json({ error: "Session not found" }, 404);
+      return c.json({ deleted: true, sessionId });
+    } catch (err) {
+      if (err instanceof SessionBusyError) {
+        return c.json(
+          { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+      throw err;
+    } finally {
+      if (discardsPartial) discardPartialOnStop.delete(sessionId);
     }
-
-    const deleted = await store.deleteSession(sessionId);
-    if (!deleted) return c.json({ error: "Session not found" }, 404);
-    return c.json({ deleted: true, sessionId });
   });
 
   app.patch("/api/v1/sessions/:id/mode", async (c) => {
@@ -315,7 +415,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
     if (existing.mode !== parsed.data.mode) {
       const existingMessages = await store.countMessages(sessionId);
-      if (existingMessages > 0) {
+      const hasPendingTurns = turns.hasPendingTurns(sessionId) || turns.isStopping(sessionId);
+      if (existingMessages > 0 || hasPendingTurns) {
         return c.json(
           { error: "Cannot switch mode on a conversation that has already started. Please start a new session." },
           409,
@@ -355,53 +456,30 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
-    await store.appendMessage({
-      sessionId: session.id,
-      role: "user",
-      mode: session.mode,
-      platform: parsed.data.platform,
-      content: parsed.data.content,
-      metadata: parsed.data.context ? { context: parsed.data.context } : {},
-    });
-
     const assistantMessageId = crypto.randomUUID();
-    activeTurnAborts.get(session.id)?.abort();
-    const abortController = new AbortController();
-    activeTurnAborts.set(session.id, abortController);
-
-    // Run engine asynchronously so responses stream over the global SSE bus to all subscribed devices
-    const runner =
-      session.mode === "code"
-        ? opencodeEngine.handleMessage(session, parsed.data, assistantMessageId, abortController.signal)
-        : mastraEngine.handleMessage(session, parsed.data, assistantMessageId, abortController.signal);
-
-    runner
-      .catch((err) => {
-        if (abortController.signal.aborted) return;
-        bus.emit(session.id, "error", {
-          code: "ENGINE_EXECUTION_ERROR",
-          message: err instanceof Error ? err.message : String(err),
-          recoverable: true,
-        });
-      })
-      .finally(() => {
-        if (activeTurnAborts.get(session.id) === abortController) {
-          activeTurnAborts.delete(session.id);
-        }
-      });
+    if (!turns.enqueue(session.id, parsed.data, assistantMessageId)) {
+      return c.json(
+        { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+        409,
+      );
+    }
 
     return c.json({ accepted: true, messageId: assistantMessageId, mode: session.mode }, 202);
   });
 
-  app.post("/api/v1/sessions/:id/abort", (c) => {
-    const sessionId = c.req.param("id");
-    const ctrl = activeTurnAborts.get(sessionId);
-    if (ctrl) {
-      ctrl.abort();
-      activeTurnAborts.delete(sessionId);
+  app.post("/api/v1/sessions/:id/abort", async (c) => {
+    try {
+      const aborted = await turns.abort(c.req.param("id"));
+      return c.json({ aborted });
+    } catch (err) {
+      if (err instanceof SessionBusyError) {
+        return c.json(
+          { error: "Session is already being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+      throw err;
     }
-    bus.clearActiveStream(sessionId);
-    return c.json({ aborted: Boolean(ctrl) });
   });
 
   app.post("/api/v1/sessions/:id/truncate", async (c) => {
@@ -418,15 +496,26 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return c.json({ error: "Invalid keepCount" }, 400);
     }
 
-    const ctrl = activeTurnAborts.get(sessionId);
-    if (ctrl) {
-      ctrl.abort();
-      activeTurnAborts.delete(sessionId);
+    const discardsPartial = !discardPartialOnStop.has(sessionId);
+    discardPartialOnStop.add(sessionId);
+    try {
+      const { value } = await turns.runExclusive(sessionId, async () => {
+        const deletedCount = await store.truncateMessages(sessionId, keepCount);
+        const remainingCount = await store.countMessages(sessionId);
+        return { deletedCount, remainingCount };
+      });
+      return c.json(value);
+    } catch (err) {
+      if (err instanceof SessionBusyError) {
+        return c.json(
+          { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+      throw err;
+    } finally {
+      if (discardsPartial) discardPartialOnStop.delete(sessionId);
     }
-
-    const deletedCount = await store.truncateMessages(sessionId, keepCount);
-    const remainingCount = await store.countMessages(sessionId);
-    return c.json({ deletedCount, remainingCount });
   });
 
   // ---------------------------------------------------------------------------
@@ -477,7 +566,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       const sendHeartbeat = () => {
         const eventId = bus.nextEventId();
         return stream.writeSSE({
-          id: eventId,
+          // Never advertise a heartbeat as the SSE `id`. Heartbeats are not
+          // stored in the replay ring buffer, so a client resuming with that
+          // id would fail the exact-id lookup and replay nothing.
           event: "heartbeat",
           data: JSON.stringify({
             eventId,

@@ -137,6 +137,13 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 
 ---
 
+## 会话回合与中断语义
+
+- 同一会话的请求按 **FIFO 串行**执行：上一回合结束前，`POST /api/v1/sessions/:id/messages` 返回 `202` 并进入队列，避免同一 OpenCode Session 的流互相串台。
+- `POST /api/v1/sessions/:id/abort` 会中断当前回合并**丢弃尚未开始的排队消息**；中断期间新的发送/截断/删除请求返回 `409 SESSION_BUSY`，完成后再重试。
+- 删除或截断会话会先停止当前回合并等待其落盘，再执行破坏性操作；删除/截断不会把中断产生的半成品答案写回会话。
+- SSE 断点续传只使用可回放的真实事件 ID；心跳帧不再携带 SSE `id`，避免覆盖客户端 `Last-Event-ID`。
+
 ## 校验与构建
 
 ```bash

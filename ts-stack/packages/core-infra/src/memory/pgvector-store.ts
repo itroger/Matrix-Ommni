@@ -476,16 +476,36 @@ export class PgVectorStore {
            decided_by_platform = $3,
            reason = $4,
            decided_at = NOW()
-       WHERE id = $1
+       WHERE id = $1 AND status = 'pending'
        RETURNING *`,
       [input.id, input.status, input.decidedByPlatform ?? null, input.reason ?? null],
     );
     return rows[0] ? this.mapApproval(rows[0]) : null;
   }
 
+  /**
+   * Marks requests that expired while the server was offline as expired, so a
+   * restart cannot resurrect stale approval cards on every connected client.
+   */
+  async expireStaleApprovals(): Promise<number> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE approval_requests
+       SET status = 'expired',
+           reason = COALESCE(reason, 'Expired before the server restarted'),
+           decided_at = NOW()
+       WHERE status = 'pending'
+         AND expires_at IS NOT NULL
+         AND expires_at < NOW()`,
+    );
+    return rowCount ?? 0;
+  }
+
   async listPendingApprovals(): Promise<ApprovalRequest[]> {
     const { rows } = await this.pool.query(
-      `SELECT * FROM approval_requests WHERE status = 'pending' ORDER BY created_at ASC`,
+      `SELECT * FROM approval_requests
+       WHERE status = 'pending'
+         AND (expires_at IS NULL OR expires_at > NOW())
+       ORDER BY created_at ASC`,
     );
     return rows.map((row) => this.mapApproval(row));
   }

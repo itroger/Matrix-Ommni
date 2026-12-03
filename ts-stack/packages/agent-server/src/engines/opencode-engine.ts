@@ -209,9 +209,10 @@ export class OpenCodeV2Engine {
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,
       engine: "opencode",
-      modelId: useOpenCodeV2
-        ? `${resolved.modelId} · opencode ${opencodeHealth.version ?? "2.x"}`
-        : resolved.modelId,
+      // Always report the actual routed model (e.g. deepseek/deepseek-v4.1-flash-1017)
+      // instead of the OpenCode wrapper name, so all clients show the same label
+      // before and after completion.
+      modelId: resolved.modelId,
     });
 
     let fullText = "";
@@ -244,7 +245,7 @@ export class OpenCodeV2Engine {
           const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
           const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
           const sanitizedMessages = sanitizeConversationHistory(history);
-          const workspaceTools = this.buildWorkspaceTools(session, workspacePath);
+          const workspaceTools = this.buildWorkspaceTools(session, workspacePath, combinedSignal);
           const maxTokens = resolved.isLocal
             ? this.deps.config.MLX_MAX_TOKENS
             : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
@@ -432,31 +433,43 @@ export class OpenCodeV2Engine {
       );
     }
 
-    if (fullText.trim().length > 0) {
-      const liveSnap = this.deps.bus.getActiveStream(session.id);
+    const liveSnap = this.deps.bus.getActiveStream(session.id);
+    // A turn can legitimately end without final text (aborted mid-reasoning or
+    // tool-only). Persist what we have so the conversation never loses the
+    // answer bubble entirely; the reasoning/tools stay inspectable.
+    const hasFallbackContent = Boolean(liveSnap?.reasoning.trim() || liveSnap?.tools.length);
+    const interrupted = Boolean(signal?.aborted);
+    const finalContent =
+      fullText.trim().length > 0 || !hasFallbackContent
+        ? fullText
+        : interrupted
+          ? "（生成已中断，详见上方思考过程与工具调用。）"
+          : "（本轮未生成文本回答，详见上方思考过程与工具调用。）";
+    if (fullText.trim().length > 0 || hasFallbackContent) {
       await this.deps.store.appendMessage({
         sessionId: session.id,
         role: "assistant",
         mode: "code",
         platform: input.platform,
-        content: fullText,
+        content: finalContent,
         metadata: {
           engine: "opencode",
           workspacePath,
           opencodeServerUsed: useOpenCodeV2,
-          modelId: useOpenCodeV2 ? `opencode-v2 (${opencodeHealth.version ?? "2.x"})` : resolved.modelId,
+          modelId: resolved.modelId,
+          ...(interrupted ? { interrupted: true } : {}),
+          ...(useOpenCodeV2 ? { opencodeVersion: opencodeHealth.version ?? "2.x" } : {}),
           ...(liveSnap?.reasoning ? { reasoning: liveSnap.reasoning } : {}),
           ...(liveSnap?.tools.length ? { tools: liveSnap.tools } : {}),
           ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
         },
       });
     }
-
     this.deps.bus.emit(session.id, "message.completed", {
       messageId: assistantMessageId,
-      content: fullText,
+      content: finalContent,
       engine: "opencode",
-      modelId: useOpenCodeV2 ? `opencode-v2 (${opencodeHealth.version ?? "2.x"})` : resolved.modelId,
+      modelId: resolved.modelId,
     });
   }
 
@@ -468,6 +481,7 @@ export class OpenCodeV2Engine {
     sessionId: string,
     diff: CodeDiffPayload,
     riskLevel: ApprovalRiskLevel = "medium",
+    signal?: AbortSignal,
   ): Promise<{ applied: boolean }> {
     this.deps.bus.emit(sessionId, "code.diff", diff);
 
@@ -481,9 +495,10 @@ export class OpenCodeV2Engine {
         filePath: diff.filePath,
         unifiedDiff: diff.unifiedDiff,
       },
+      signal,
     });
 
-    if (!approved) {
+    if (!approved || signal?.aborted) {
       return { applied: false };
     }
 
@@ -499,6 +514,7 @@ export class OpenCodeV2Engine {
     workspacePath: string,
     command: string[],
     riskLevel: ApprovalRiskLevel = "high",
+    signal?: AbortSignal,
   ): Promise<{ ok: boolean; stdout: string; stderr: string; exitCode: number }> {
     const callId = crypto.randomUUID();
     this.deps.bus.emit(sessionId, "tool.call", {
@@ -515,9 +531,10 @@ export class OpenCodeV2Engine {
       riskLevel,
       summary: `Run command in ${workspacePath}: ${command.join(" ")}`,
       payload: { workspacePath, command },
+      signal,
     });
 
-    if (!approved) {
+    if (!approved || signal?.aborted) {
       const denied = { ok: false, stdout: "", stderr: "Denied by user approval policy", exitCode: -1 };
       this.deps.bus.emit(sessionId, "tool.result", {
         callId,
@@ -689,8 +706,67 @@ export class OpenCodeV2Engine {
     }
 
     let fullText = "";
+    let reasoningText = "";
     let executionError: Error | null = null;
+    // OpenCode emits the tool name in `session.tool.input.started`, but not in
+    // `session.tool.called` / `session.tool.success` (2.4.x payloads carry only
+    // the call id). Cache the name so tool cards aren't all rendered as "tool".
+    const toolNames = new Map<string, string>();
     const events = client.event.subscribe({ signal: streamController.signal });
+
+    const emitTextDelta = (delta: string) => {
+      if (!delta) return;
+      fullText += delta;
+      this.deps.bus.emit(session.id, "message.delta", {
+        messageId: assistantMessageId,
+        delta,
+      });
+    };
+
+    const emitReasoningDelta = (reasoningDelta: string) => {
+      if (!reasoningDelta) return;
+      reasoningText += reasoningDelta;
+      this.deps.bus.emit(session.id, "message.delta", {
+        messageId: assistantMessageId,
+        delta: "",
+        reasoningDelta,
+      });
+    };
+
+    const resolveToolName = (data: Record<string, unknown>): string => {
+      const id = String(data.id ?? "");
+      const cached = id ? toolNames.get(id) : undefined;
+      if (cached) return cached;
+      const native = data.native as { name?: unknown } | undefined;
+      const name = data.name ?? native?.name;
+      return typeof name === "string" && name.length > 0 ? name : "tool";
+    };
+
+    // `session.tool.success` returns structured content parts; flatten the text
+    // parts so clients render plain output instead of a raw JSON array.
+    const flattenToolContent = (data: Record<string, unknown>): unknown => {
+      const content = data.content;
+      if (Array.isArray(content)) {
+        const text = content
+          .map((part) => {
+            if (part && typeof part === "object" && "text" in part) {
+              const value = (part as { text?: unknown }).text;
+              return typeof value === "string" ? value : "";
+            }
+            return "";
+          })
+          .filter(Boolean)
+          .join("\n");
+        if (text) return text;
+        if (content.length === 1 && content[0] && typeof content[0] === "object") {
+          return content[0];
+        }
+      }
+      const error = data.error as { message?: unknown } | string | undefined;
+      if (typeof error === "string") return error;
+      if (error && typeof error.message === "string") return error.message;
+      return data.output ?? data.content ?? null;
+    };
 
     try {
       // Submit prompt once event subscription is initialized
@@ -705,27 +781,39 @@ export class OpenCodeV2Engine {
         if (data.sessionID && data.sessionID !== opencodeSessionId) continue;
 
         switch (evt.type) {
+          case "session.text.started": {
+            // DeepSeek can emit a short preamble, call tools, then a final
+            // answer as a second text part. Separate parts so they do not get
+            // glued together ("I'll inspect.<final answer>").
+            if (fullText.length > 0 && !fullText.endsWith("\n")) {
+              emitTextDelta("\n\n");
+            }
+            break;
+          }
+
           case "session.text.delta": {
-            const delta = typeof data.delta === "string" ? data.delta : "";
-            if (delta) {
-              fullText += delta;
-              this.deps.bus.emit(session.id, "message.delta", {
-                messageId: assistantMessageId,
-                delta,
-              });
+            emitTextDelta(typeof data.delta === "string" ? data.delta : "");
+            break;
+          }
+
+          case "session.reasoning.started": {
+            // Each agent step starts a fresh reasoning block; keep the blocks
+            // readable in the collapsed "思考过程" panel.
+            if (reasoningText.length > 0 && !reasoningText.endsWith("\n")) {
+              emitReasoningDelta("\n\n");
             }
             break;
           }
 
           case "session.reasoning.delta": {
-            const reasoningDelta = typeof data.delta === "string" ? data.delta : "";
-            if (reasoningDelta) {
-              this.deps.bus.emit(session.id, "message.delta", {
-                messageId: assistantMessageId,
-                delta: "",
-                reasoningDelta,
-              });
-            }
+            emitReasoningDelta(typeof data.delta === "string" ? data.delta : "");
+            break;
+          }
+
+          case "session.tool.input.started": {
+            const id = String(data.id ?? "");
+            const name = typeof data.name === "string" ? data.name : undefined;
+            if (id && name) toolNames.set(id, name);
             break;
           }
 
@@ -733,7 +821,7 @@ export class OpenCodeV2Engine {
             this.deps.bus.emit(session.id, "tool.call", {
               callId: String(data.id ?? crypto.randomUUID()),
               engine: "opencode",
-              toolName: String(data.name ?? "tool"),
+              toolName: resolveToolName(data),
               args: (data.input as Record<string, unknown>) ?? {},
             });
             break;
@@ -742,13 +830,15 @@ export class OpenCodeV2Engine {
           case "session.tool.success":
           case "session.tool.failed":
           case "session.tool.error": {
+            const callId = String(data.id ?? "");
             this.deps.bus.emit(session.id, "tool.result", {
-              callId: String(data.id ?? ""),
+              callId,
               engine: "opencode",
-              toolName: String(data.name ?? "tool"),
+              toolName: resolveToolName(data),
               ok: evt.type === "session.tool.success",
-              result: data.content ?? data.output ?? data.error ?? null,
+              result: flattenToolContent(data),
             });
+            if (callId) toolNames.delete(callId);
             break;
           }
 
@@ -770,14 +860,16 @@ export class OpenCodeV2Engine {
                       `OpenCode permission: ${String(data.action ?? "action")}${resources ? ` (${resources})` : ""}`,
                   ),
                   payload: data,
+                  signal: combinedSignal,
                 })
-                .then(({ approved }) =>
-                  client.permission.reply({
+                .then(({ approved }) => {
+                  if (combinedSignal.aborted) return;
+                  return client.permission.reply({
                     sessionID: opencodeSessionId,
                     requestID,
                     decision: approved ? "once" : "reject",
-                  }),
-                )
+                  });
+                })
                 .catch(() => {});
             }
             break;
@@ -855,6 +947,7 @@ export class OpenCodeV2Engine {
     session: Session,
     workspacePath: string,
     command: string,
+    signal?: AbortSignal,
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     // Only simple read-only commands with relative paths run without approval.
     // Everything else (builds, installs, pipes, absolute paths, writes) is gated
@@ -867,6 +960,7 @@ export class OpenCodeV2Engine {
         riskLevel: "high",
         summary: `Run shell command: ${command.slice(0, 120)}`,
         payload: { command, cwd: workspacePath },
+        signal,
       });
       if (!approval.approved) {
         return {
@@ -875,6 +969,10 @@ export class OpenCodeV2Engine {
           stderr: `Command denied by user (${approval.request?.status ?? "denied"}).`,
         };
       }
+    }
+
+    if (signal?.aborted) {
+      return { exitCode: 1, stdout: "", stderr: "Command aborted by user." };
     }
 
     const proc = Bun.spawn(["/bin/zsh", "-lc", command], {
@@ -909,6 +1007,7 @@ export class OpenCodeV2Engine {
   private buildWorkspaceTools(
     session: Session,
     workspacePath: string,
+    signal?: AbortSignal,
   ): Record<string, CoreTool> {
     const emitCall = (toolName: string, args: Record<string, unknown>) => {
       const callId = crypto.randomUUID();
@@ -945,7 +1044,7 @@ export class OpenCodeV2Engine {
         execute: async ({ command }) => {
           const callId = emitCall("bash", { command });
           try {
-            const res = await this.executeWorkspaceBash(session, workspacePath, command);
+            const res = await this.executeWorkspaceBash(session, workspacePath, command, signal);
             emitResult(callId, "bash", res.exitCode === 0 ? "success" : "error", res);
             return res;
           } catch (err) {
@@ -1074,9 +1173,15 @@ export class OpenCodeV2Engine {
               riskLevel: existed ? "medium" : "low",
               summary: `${existed ? "Overwrite" : "Create"} file: ${relPath}`,
               payload: { path: target, bytes: content.length },
+              signal,
             });
             if (!approval.approved) {
               const out = { error: `Write denied by user (${approval.request?.status ?? "denied"}).` };
+              emitResult(callId, "write_file", "error", out);
+              return out;
+            }
+            if (signal?.aborted) {
+              const out = { error: "Write aborted by user." };
               emitResult(callId, "write_file", "error", out);
               return out;
             }
@@ -1129,9 +1234,15 @@ export class OpenCodeV2Engine {
               riskLevel: "medium",
               summary: `Edit file: ${relPath}`,
               payload: { path: filePath },
+              signal,
             });
             if (!approval.approved) {
               const out = { error: `Edit denied by user (${approval.request?.status ?? "denied"}).` };
+              emitResult(callId, "edit_file", "error", out);
+              return out;
+            }
+            if (signal?.aborted) {
+              const out = { error: "Edit aborted by user." };
               emitResult(callId, "edit_file", "error", out);
               return out;
             }
@@ -1172,7 +1283,7 @@ export class OpenCodeV2Engine {
     abortSignal: AbortSignal,
     maxTokens: number,
   ): Promise<string> {
-    const workspaceTools = this.buildWorkspaceTools(session, workspacePath);
+    const workspaceTools = this.buildWorkspaceTools(session, workspacePath, abortSignal);
     const invokePattern =
       /<[｜|]DSML[｜|]\s*invoke\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*invoke>/g;
     const paramPattern =
@@ -1180,6 +1291,7 @@ export class OpenCodeV2Engine {
 
     const toolOutputs: string[] = [];
     for (const invokeMatch of rawText.matchAll(invokePattern)) {
+      if (abortSignal.aborted) break;
       const toolName = invokeMatch[1]?.trim() ?? "";
       const body = invokeMatch[2] ?? "";
       const params: Record<string, unknown> = {};

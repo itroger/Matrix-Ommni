@@ -12,6 +12,7 @@ interface PendingGate {
   request: ApprovalRequest;
   timer: ReturnType<typeof setTimeout>;
   resolve: (approved: boolean) => void;
+  detachAbort?: () => void;
 }
 
 export interface RequestApprovalInput {
@@ -22,6 +23,8 @@ export interface RequestApprovalInput {
   summary: string;
   payload: Record<string, unknown>;
   timeoutMs?: number;
+  /** Cancels the wait when the owning turn is aborted. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -52,6 +55,11 @@ export class ApprovalGate {
       return { approved: true };
     }
 
+    // Never queue an approval for a turn that was already aborted.
+    if (input.signal?.aborted) {
+      return { approved: false };
+    }
+
     const timeoutMs = input.timeoutMs ?? 5 * 60_000;
     const expiresAt = new Date(Date.now() + timeoutMs);
 
@@ -67,21 +75,86 @@ export class ApprovalGate {
 
     this.bus.emit(input.sessionId, "approval.requested", { request });
 
+    const denyAbortedRequest = async (
+      reason: string,
+    ): Promise<{ approved: boolean; request: ApprovalRequest }> => {
+      const denied = await this.store.resolveApprovalRequest({
+        id: request.id,
+        status: "denied",
+        reason,
+      });
+      if (denied) {
+        this.bus.emit(request.sessionId, "approval.resolved", { request: denied });
+      }
+      return { approved: false, request: denied ?? request };
+    };
+
+    // The signal may have aborted while the DB insert was in flight.
+    if (input.signal?.aborted) {
+      try {
+        return await denyAbortedRequest("Turn aborted before approval was requested");
+      } catch {
+        return { approved: false, request };
+      }
+    }
+
+    let settled = false;
+    let abortStarted = false;
+    let detachAbort: (() => void) | undefined;
+
     const approved = await new Promise<boolean>((resolve) => {
+      const finish = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        detachAbort?.();
+        resolve(value);
+      };
+
       const timer = setTimeout(async () => {
-        this.pending.delete(request.id);
-        const expired = await this.store.resolveApprovalRequest({
-          id: request.id,
-          status: "expired",
-          reason: "Approval request timed out",
-        });
-        if (expired) {
-          this.bus.emit(request.sessionId, "approval.resolved", { request: expired });
+        // Keep the in-memory gate until the DB transition is decided so a
+        // concurrent submitDecision can still resolve the waiter coherently.
+        try {
+          const expired = await this.store.resolveApprovalRequest({
+            id: request.id,
+            status: "expired",
+            reason: "Approval request timed out",
+          });
+          if (expired) {
+            this.bus.emit(request.sessionId, "approval.resolved", { request: expired });
+          }
+        } catch {
+          // Never leave the engine waiting forever on a DB failure.
+        } finally {
+          this.pending.delete(request.id);
+          finish(false);
         }
-        resolve(false);
       }, timeoutMs);
 
-      this.pending.set(request.id, { request, timer, resolve });
+      const onAbort = async () => {
+        if (settled || abortStarted) return;
+        abortStarted = true;
+        clearTimeout(timer);
+        try {
+          await denyAbortedRequest("Turn aborted by user");
+        } catch {
+          // Aborting must still release the engine even if persistence fails.
+        } finally {
+          this.pending.delete(request.id);
+          finish(false);
+        }
+      };
+
+      detachAbort = () => input.signal?.removeEventListener("abort", onAbort);
+      this.pending.set(request.id, { request, timer, resolve: finish, detachAbort });
+
+      if (input.signal?.aborted) {
+        void onAbort();
+      } else {
+        input.signal?.addEventListener("abort", onAbort, { once: true });
+        // Close the small race where the signal aborted between the check above
+        // and listener registration.
+        if (input.signal?.aborted) void onAbort();
+      }
     });
 
     return { approved, request };
@@ -107,19 +180,43 @@ export class ApprovalGate {
       this.bus.emit(updated.sessionId, "approval.resolved", { request: updated });
     }
 
-    if (gate) {
-      clearTimeout(gate.timer);
-      this.pending.delete(approvalId);
-      if (decision === "approve_session") {
-        this.sessionAllowlist.add(this.allowlistKey(gate.request.sessionId, gate.request.toolName));
-      }
-      gate.resolve(decision !== "deny");
+    if (!gate) return updated;
+
+    clearTimeout(gate.timer);
+    gate.detachAbort?.();
+    this.pending.delete(approvalId);
+
+    if (!updated) {
+      // Someone else (timeout/abort) already resolved this request.
+      gate.resolve(false);
+      return updated;
     }
+
+    if (decision === "approve_session") {
+      this.sessionAllowlist.add(this.allowlistKey(gate.request.sessionId, gate.request.toolName));
+    }
+    gate.resolve(decision !== "deny");
 
     return updated;
   }
 
   listInMemoryPending(): ApprovalRequest[] {
     return Array.from(this.pending.values()).map((item) => item.request);
+  }
+
+  /** Drops pending waits and session-scoped permission grants on session delete. */
+  forgetSession(sessionId: string): void {
+    const prefix = `${sessionId}::`;
+    for (const key of Array.from(this.sessionAllowlist)) {
+      if (key.startsWith(prefix)) this.sessionAllowlist.delete(key);
+    }
+
+    for (const [id, gate] of Array.from(this.pending)) {
+      if (gate.request.sessionId !== sessionId) continue;
+      clearTimeout(gate.timer);
+      gate.detachAbort?.();
+      this.pending.delete(id);
+      gate.resolve(false);
+    }
   }
 }

@@ -138,6 +138,45 @@ function ReasoningBlock({
   );
 }
 
+/**
+ * OpenCode 2.4.x only reports the tool id in `session.tool.*` events, so older
+ * persisted messages (and any client that missed `session.tool.input.started`)
+ * may still carry the generic name "tool". Infer a readable label from args.
+ */
+function displayToolName(tool: WebToolCall): string {
+  if (tool.toolName && tool.toolName !== "tool") return tool.toolName;
+  const args = tool.args ?? {};
+  if (typeof args.command === "string") return "shell";
+  if (typeof args.pattern === "string") return "grep";
+  if (typeof args.path === "string") {
+    if ("content" in args || "oldString" in args || "newString" in args) return "edit";
+    return "read";
+  }
+  if (typeof args.query === "string") return "search";
+  return tool.toolName || "tool";
+}
+
+function formatToolResult(result: unknown): string {
+  if (result === null || result === undefined) return "";
+  if (typeof result === "string") return result;
+  if (Array.isArray(result)) {
+    const text = result
+      .map((part) =>
+        part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+          ? (part as { text: string }).text
+          : "",
+      )
+      .filter(Boolean)
+      .join("\n");
+    if (text) return text;
+  }
+  try {
+    return JSON.stringify(result, null, 2) ?? "";
+  } catch {
+    return String(result);
+  }
+}
+
 function ToolCallRow({ tool }: { tool: WebToolCall }) {
   const [expanded, setExpanded] = useState(false);
   const dot =
@@ -146,6 +185,7 @@ function ToolCallRow({ tool }: { tool: WebToolCall }) {
       : tool.status === "error"
         ? "bg-crimson"
         : "bg-sage";
+  const toolLabel = displayToolName(tool);
 
   const duration =
     tool.startedAtMs && tool.completedAtMs
@@ -164,7 +204,7 @@ function ToolCallRow({ tool }: { tool: WebToolCall }) {
         <span className="flex min-w-0 items-center gap-2">
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
           <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
-          <span className="truncate font-medium text-ink">{tool.toolName}</span>
+          <span className="truncate font-medium text-ink">{toolLabel}</span>
         </span>
         <span className="shrink-0 text-[11px] text-ink-dim">{duration}</span>
       </button>
@@ -175,10 +215,8 @@ function ToolCallRow({ tool }: { tool: WebToolCall }) {
             <span className="break-all">{JSON.stringify(tool.args)}</span>
           </div>
           {tool.result !== undefined && (
-            <pre className="max-h-48 overflow-auto rounded-lg bg-canvas p-2 text-[11px] text-ink-muted">
-              {typeof tool.result === "string"
-                ? tool.result
-                : JSON.stringify(tool.result, null, 2)}
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-2 text-[11px] text-ink-muted">
+              {formatToolResult(tool.result)}
             </pre>
           )}
         </div>
@@ -513,7 +551,7 @@ export function TranscriptView({
                   <div className="claude-streamdown">
                     <StreamdownErrorBoundary content={entry.content}>
                       <Streamdown
-                        mode="streaming"
+                        mode={entry.streaming ? "streaming" : "static"}
                         isAnimating={entry.streaming}
                         caret="block"
                         plugins={STREAMDOWN_PLUGINS}

@@ -2,6 +2,19 @@ import type { CodeDiffPayload, EngineKind, OmniSSEEvent } from "@matrix-agent/sh
 
 export type SSEListener = (event: OmniSSEEvent) => void;
 
+/**
+ * Event ids are `${Date.now()}-${sequence}`. Heartbeats consume sequence
+ * numbers without being stored in the replay history, so resuming from a
+ * heartbeat id (or any evicted id) must fall back to "every buffered event
+ * newer than that sequence" instead of giving up on replay.
+ */
+function eventSequence(eventId: string): number | null {
+  const separator = eventId.lastIndexOf("-");
+  if (separator === -1) return null;
+  const sequence = Number(eventId.slice(separator + 1));
+  return Number.isSafeInteger(sequence) ? sequence : null;
+}
+
 export interface ActiveStreamToolSnapshot {
   callId: string;
   engine: EngineKind;
@@ -190,12 +203,21 @@ export class SSEEventBus {
 
     if (lastEventId) {
       const idx = this.history.findIndex((evt) => evt.eventId === lastEventId);
-      if (idx !== -1) {
-        const missed = this.history.slice(idx + 1);
-        for (const evt of missed) {
-          if (sessionId === null || evt.sessionId === sessionId) {
-            listener(evt);
-          }
+      const lastSequence = idx === -1 ? eventSequence(lastEventId) : null;
+
+      const missed =
+        idx !== -1
+          ? this.history.slice(idx + 1)
+          : lastSequence === null
+            ? []
+            : this.history.filter((evt) => {
+                const sequence = eventSequence(evt.eventId);
+                return sequence !== null && sequence > lastSequence;
+              });
+
+      for (const evt of missed) {
+        if (sessionId === null || evt.sessionId === sessionId) {
+          listener(evt);
         }
       }
     }

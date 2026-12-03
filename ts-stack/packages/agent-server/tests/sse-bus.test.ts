@@ -109,4 +109,50 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     bus.clearActiveStream("sess-abort");
     expect(bus.getActiveStream("sess-abort")).toBeNull();
   });
+
+  test("replays newer events when Last-Event-ID is a heartbeat id absent from history", () => {
+    const bus = new SSEEventBus(50);
+    // Heartbeats call nextEventId() but are written straight to the stream, so
+    // their ids never enter the replay ring buffer.
+    const heartbeatId = bus.nextEventId();
+    bus.emit("sess-heartbeat", "message.started", {
+      messageId: "m-hb",
+      engine: "mastra",
+      modelId: "gemma-4",
+    });
+    bus.emit("sess-heartbeat", "message.delta", {
+      messageId: "m-hb",
+      delta: "hello",
+    });
+
+    const replayed: string[] = [];
+    const unsubscribe = bus.subscribe(
+      "sess-heartbeat",
+      (event) => replayed.push(event.type),
+      heartbeatId,
+    );
+
+    expect(replayed).toEqual(["message.started", "message.delta"]);
+    unsubscribe();
+  });
+
+  test("sequence replay still filters by session", () => {
+    const bus = new SSEEventBus(50);
+    const heartbeatId = bus.nextEventId();
+    bus.emit("sess-a", "message.started", {
+      messageId: "m-a",
+      engine: "mastra",
+      modelId: "gemma-4",
+    });
+    bus.emit("sess-b", "message.started", {
+      messageId: "m-b",
+      engine: "mastra",
+      modelId: "gemma-4",
+    });
+
+    const replayed: string[] = [];
+    const unsubscribe = bus.subscribe("sess-a", (event) => replayed.push(event.sessionId), heartbeatId);
+    expect(replayed).toEqual(["sess-a"]);
+    unsubscribe();
+  });
 });
