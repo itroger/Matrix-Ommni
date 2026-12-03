@@ -132,6 +132,34 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     return c.json({ session, messages });
   });
 
+  app.patch("/api/v1/sessions/:id", async (c) => {
+    const sessionId = c.req.param("id");
+    const body = (await c.req.json().catch(() => ({}))) as { title?: unknown };
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+    if (!title) {
+      return c.json({ error: "Title cannot be empty" }, 400);
+    }
+
+    const updated = await store.renameSession(sessionId, title);
+    if (!updated) return c.json({ error: "Session not found" }, 404);
+
+    bus.emit(sessionId, "session.updated", { session: updated });
+    return c.json({ session: updated });
+  });
+
+  app.delete("/api/v1/sessions/:id", async (c) => {
+    const sessionId = c.req.param("id");
+    const ctrl = activeTurnAborts.get(sessionId);
+    if (ctrl) {
+      ctrl.abort();
+      activeTurnAborts.delete(sessionId);
+    }
+
+    const deleted = await store.deleteSession(sessionId);
+    if (!deleted) return c.json({ error: "Session not found" }, 404);
+    return c.json({ deleted: true, sessionId });
+  });
+
   app.patch("/api/v1/sessions/:id/mode", async (c) => {
     const sessionId = c.req.param("id");
     const existing = await store.getSession(sessionId);

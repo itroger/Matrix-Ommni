@@ -2,15 +2,18 @@
 
 import type { ConnectionState, HealthStatus } from "@matrix-agent/client-sdk";
 import type { InteractionMode, Session } from "@matrix-agent/shared-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
   ChatIcon,
   MatrixLogoIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
   PlusIcon,
   SearchIcon,
   SidebarIcon,
   TerminalIcon,
+  TrashIcon,
   XIcon,
 } from "../icons.tsx";
 
@@ -24,6 +27,8 @@ export interface SidebarProps {
   onSwitchMode: (mode: InteractionMode) => void;
   onNewSession: () => void;
   onSelectSession: (id: string) => void;
+  onRenameSession: (id: string, title: string) => Promise<void>;
+  onDeleteSession: (id: string) => Promise<void>;
   onCloseSidebar: () => void;
   onRefresh: () => void;
 }
@@ -70,10 +75,69 @@ export function Sidebar({
   onSwitchMode,
   onNewSession,
   onSelectSession,
+  onRenameSession,
+  onDeleteSession,
   onCloseSidebar,
   onRefresh,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [menuState, setMenuState] = useState<{
+    session: Session;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuState) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuState(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuState(null);
+    };
+    const onScroll = () => setMenuState(null);
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [menuState]);
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDeleteTarget(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [deleteTarget]);
+
+  const startRename = (session: Session) => {
+    setMenuState(null);
+    setEditingId(session.id);
+    setEditingTitle(session.title || "");
+    requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+  };
+
+  const commitRename = async (session: Session) => {
+    const trimmed = editingTitle.trim();
+    setEditingId(null);
+    if (!trimmed || trimmed === session.title) return;
+    await onRenameSession(session.id, trimmed);
+  };
 
   const modeSessions = useMemo(
     () => sessions.filter((s) => s.mode === mode),
@@ -216,39 +280,114 @@ export function Sidebar({
                   {group.items.map((session) => {
                     const active = session.id === activeSessionId;
                     const isCode = session.mode === "code";
+                    const isEditing = editingId === session.id;
+                    const isMenuOpen = menuState?.session.id === session.id;
+
+                    if (isEditing) {
+                      return (
+                        <div
+                          key={session.id}
+                          className="flex items-center gap-2 rounded-xl border border-terracotta/50 bg-surface px-2.5 py-1.5 ring-2 ring-terracotta/15"
+                        >
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 shrink-0 rounded-full",
+                              isCode ? "bg-amber" : "bg-terracotta",
+                            )}
+                          />
+                          <input
+                            ref={renameInputRef}
+                            type="text"
+                            value={editingTitle}
+                            onChange={(e) => setEditingTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void commitRename(session);
+                              } else if (e.key === "Escape") {
+                                setEditingId(null);
+                              }
+                            }}
+                            onBlur={() => void commitRename(session)}
+                            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink focus:outline-none"
+                          />
+                        </div>
+                      );
+                    }
+
                     return (
-                      <button
+                      <div
                         key={session.id}
-                        type="button"
-                        onClick={() => onSelectSession(session.id)}
                         className={cn(
-                          "group flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
-                          active
+                          "group relative flex w-full items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors",
+                          active || isMenuOpen
                             ? "bg-surface-active/90 text-ink font-medium"
                             : "text-ink-muted hover:bg-surface-hover/80 hover:text-ink",
                         )}
                       >
-                        <span
-                          className={cn(
-                            "h-1.5 w-1.5 shrink-0 rounded-full",
-                            isCode ? "bg-amber" : "bg-terracotta",
-                          )}
-                          title={isCode ? "Code" : "Chat"}
-                        />
-                        <span className="min-w-0 flex-1 truncate text-[13px]">
-                          {session.title || session.id.slice(0, 8)}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuState(null);
+                            onSelectSession(session.id);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                        >
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 shrink-0 rounded-full",
+                              isCode ? "bg-amber" : "bg-terracotta",
+                            )}
+                            title={isCode ? "Code" : "Chat"}
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[13px]">
+                            {session.title || session.id.slice(0, 8)}
+                          </span>
+                        </button>
+
+                        {/* Relative time when idle, replaced by single Claude-style ⋯ trigger on hover */}
                         <span
                           className={cn(
                             "shrink-0 font-mono text-[10px] transition-opacity",
-                            active
-                              ? "text-ink-muted opacity-100"
-                              : "text-ink-dim opacity-0 group-hover:opacity-100",
+                            isMenuOpen
+                              ? "hidden"
+                              : active
+                                ? "text-ink-muted group-hover:hidden"
+                                : "text-ink-dim opacity-0 group-hover:hidden",
                           )}
                         >
                           {formatRelativeTime(session.updatedAt || session.createdAt)}
                         </span>
-                      </button>
+
+                        <button
+                          type="button"
+                          aria-label="更多操作"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isMenuOpen) {
+                              setMenuState(null);
+                              return;
+                            }
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const menuHeight = 88;
+                            const top =
+                              rect.bottom + 6 + menuHeight > window.innerHeight
+                                ? rect.top - menuHeight - 6
+                                : rect.bottom + 6;
+                            setMenuState({
+                              session,
+                              top,
+                              left: Math.min(rect.right - 144, window.innerWidth - 156),
+                            });
+                          }}
+                          className={cn(
+                            "shrink-0 h-6 w-6 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface hover:text-ink cursor-pointer",
+                            isMenuOpen ? "flex bg-surface text-ink" : "hidden group-hover:flex",
+                          )}
+                        >
+                          <MoreHorizontalIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -279,6 +418,84 @@ export function Sidebar({
           </div>
         </button>
       </div>
+
+      {/* Claude-Style Floating Context Menu (Rename / Delete) */}
+      {menuState && (
+        <div
+          ref={menuRef}
+          style={{ top: menuState.top, left: menuState.left }}
+          className="fixed z-50 w-36 rounded-xl border border-border-strong/80 bg-surface p-1 shadow-xl"
+        >
+          <button
+            type="button"
+            onClick={() => startRename(menuState.session)}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink transition-colors hover:bg-surface-hover cursor-pointer"
+          >
+            <PencilIcon className="h-3.5 w-3.5 text-ink-muted" />
+            <span>重命名</span>
+          </button>
+          <div className="my-1 h-px bg-border/80" />
+          <button
+            type="button"
+            onClick={() => {
+              const target = menuState.session;
+              setMenuState(null);
+              setDeleteTarget(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-crimson transition-colors hover:bg-crimson/10 cursor-pointer"
+          >
+            <TrashIcon className="h-3.5 w-3.5" />
+            <span>删除</span>
+          </button>
+        </div>
+      )}
+
+      {/* Claude-Style Centered Delete Confirmation Dialog */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-[2px]"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-session-title"
+            className="w-full max-w-sm rounded-2xl border border-border-strong/80 bg-surface p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="delete-session-title" className="text-base font-semibold text-ink">
+              删除对话？
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+              确定要删除「
+              <span className="font-medium text-ink">
+                {deleteTarget.title || deleteTarget.id.slice(0, 8)}
+              </span>
+              」吗？该对话的所有历史消息将被永久移除，无法恢复。
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-border bg-transparent px-3.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = deleteTarget.id;
+                  setDeleteTarget(null);
+                  void onDeleteSession(id);
+                }}
+                className="rounded-xl bg-crimson px-3.5 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 cursor-pointer"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

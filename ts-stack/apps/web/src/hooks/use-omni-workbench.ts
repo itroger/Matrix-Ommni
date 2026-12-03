@@ -420,6 +420,44 @@ export function useOmniWorkbench() {
     setLiveTps(0);
   }, []);
 
+  const renameSession = useCallback(
+    async (sessionId: string, rawTitle: string) => {
+      const title = rawTitle.trim();
+      if (!title) return;
+      try {
+        const updated = await client.renameSession(sessionId, title);
+        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        setActiveSession((prev) => (prev?.id === updated.id ? updated : prev));
+        notify("已重命名对话", "success");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "重命名失败", "error");
+      }
+    },
+    [client, notify],
+  );
+
+  const deleteSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        await client.deleteSession(sessionId);
+        setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+        if (activeSessionIdRef.current === sessionId) {
+          setActiveSession(null);
+          activeSessionIdRef.current = null;
+          setTranscript([]);
+          setSessionDiffs([]);
+          setSelectedDiffPath(null);
+          setIsRunning(false);
+          setLiveTps(0);
+        }
+        notify("已删除对话记录", "info");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "删除失败", "error");
+      }
+    },
+    [client, notify],
+  );
+
   const isModelLocked = transcript.length > 0;
   const modelTier: ModelTier = activeSession ? activeSession.modelTier : modelTierByMode[mode];
 
@@ -636,6 +674,8 @@ export function useOmniWorkbench() {
     toast,
     refreshTelemetry,
     startNewSession,
+    renameSession,
+    deleteSession,
     selectSession,
     switchMode,
     sendMessage,

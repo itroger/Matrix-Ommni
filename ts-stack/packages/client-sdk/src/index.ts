@@ -121,6 +121,26 @@ export class OmniClient {
     return (await res.json()) as { session: Session; messages: Message[] };
   }
 
+  async renameSession(sessionId: string, title: string): Promise<Session> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
+      method: "PATCH",
+      headers: this.headers(),
+      body: JSON.stringify({ title }),
+    });
+    if (!res.ok) throw new Error(`renameSession failed: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { session: Session };
+    return data.session;
+  }
+
+  async deleteSession(sessionId: string): Promise<{ deleted: boolean; sessionId: string }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
+      method: "DELETE",
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`deleteSession failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as { deleted: boolean; sessionId: string };
+  }
+
   async switchMode(sessionId: string, input: SwitchModeRequest): Promise<Session> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/mode`, {
       method: "PATCH",

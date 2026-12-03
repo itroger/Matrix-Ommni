@@ -111,6 +111,8 @@ export function Workbench() {
           onSwitchMode={(m) => void wb.switchMode(m)}
           onNewSession={wb.startNewSession}
           onSelectSession={(id) => void wb.selectSession(id)}
+          onRenameSession={wb.renameSession}
+          onDeleteSession={wb.deleteSession}
           onCloseSidebar={() => setSidebarOpen(false)}
           onRefresh={() => void wb.refreshTelemetry()}
         />
