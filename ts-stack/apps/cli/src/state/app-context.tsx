@@ -667,7 +667,7 @@ export function AppProvider(props: {
       case "model":
       case "models":
       case "m":
-        if (arg === "auto" || arg === "local" || arg === "cloud-fast" || arg === "cloud-reasoning") {
+        if (arg === "local" || arg === "cloud-fast" || arg === "cloud-reasoning") {
           setModelTier(arg);
         } else {
           setActiveModal("tiers");

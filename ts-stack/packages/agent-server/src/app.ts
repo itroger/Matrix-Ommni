@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
@@ -11,6 +11,7 @@ import {
   SwitchModeRequestSchema,
 } from "@matrix-agent/shared-types";
 import {
+  EmbeddingProvider,
   loadCoreConfig,
   MCPRegistry,
   ModelRouter,
@@ -25,6 +26,8 @@ import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
+import { registerMastraRoutes } from "./routes/mastra-routes.ts";
+import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
 import { MatrixTelemetry } from "./telemetry/mastra-telemetry.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
 
@@ -38,15 +41,16 @@ export interface AgentServerRuntime {
 
 export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime {
   const app = new Hono();
-  const store = new PgVectorStore(config.DATABASE_URL);
+  const embedder = new EmbeddingProvider(config);
+  const store = new PgVectorStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
   const mcpRegistry = new MCPRegistry({ enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS });
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
   const memoryBridge = new MemoryBridge(store, bus);
 
-  const telemetry = new MatrixTelemetry();
-  const evalsEngine = new MatrixEvalsEngine(telemetry);
+  const telemetry = new MatrixTelemetry(store);
+  const evalsEngine = new MatrixEvalsEngine(store, telemetry);
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -124,6 +128,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         mlxLocal: mlxHealth,
         opencodeV2: opencodeHealth,
         cloudGateway: modelRouter.getCloudGatewayStatus(),
+        embedding: embedder.getInfo(),
         mlxModels: modelRouter.listLocalModels(),
         mlxQueue: modelRouter.mlxQueue.snapshot(),
         sseConnections: bus.activeConnectionCount(),
@@ -141,80 +146,16 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // Mastra Working Memory & pgvector Semantic Recall Endpoints
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/memory/working", async (c) => {
-    const [workingMemory, recent] = await Promise.all([
-      store.getWorkingMemory(),
-      store.listRecentMemories({ limit: 20 }),
-    ]);
-    return c.json({
-      workingMemory,
-      recentCount: recent.length,
-      recent,
-    });
+  // Mount modular Mastra (Memory, Workflows, RAG, Network, Evals, OTel) & Workspace/MCP routes
+  registerMastraRoutes(app, {
+    store,
+    workflowEngine,
+    ragEngine,
+    networkEngine,
+    evalsEngine,
+    telemetry,
   });
-
-  app.put("/api/v1/memory/working", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { content?: unknown };
-    const content = typeof body.content === "string" ? body.content.trim() : "";
-    if (!content) return c.json({ error: "Working memory content cannot be empty" }, 400);
-    const saved = await store.upsertWorkingMemory(content);
-    return c.json({ workingMemory: saved.content, entry: saved });
-  });
-
-  app.get("/api/v1/memory/search", async (c) => {
-    const q = c.req.query("q")?.trim() ?? "";
-    if (!q) return c.json({ results: [] });
-    const results = await store.semanticRecall(q, { limit: 10, minSimilarity: 0.08 });
-    return c.json({ query: q, results });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra vNext Workflows (Start / Suspend / Resume)
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/workflows", (c) => {
-    return c.json({ workflows: workflowEngine.listWorkflows() });
-  });
-
-  app.post("/api/v1/workflows/:id/run", async (c) => {
-    const workflowId = c.req.param("id");
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    try {
-      const outcome = await workflowEngine.startWorkflow(workflowId, body);
-      return c.json(outcome);
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Failed to run workflow" },
-        400,
-      );
-    }
-  });
-
-  app.post("/api/v1/workflows/:id/runs/:runId/resume", async (c) => {
-    const workflowId = c.req.param("id");
-    const runId = c.req.param("runId");
-    const body = (await c.req.json().catch(() => ({}))) as {
-      stepId?: string;
-      resumeData?: Record<string, unknown>;
-    };
-    const stepId = body.stepId || "save-to-notes";
-    try {
-      const outcome = await workflowEngine.resumeWorkflow(
-        workflowId,
-        runId,
-        stepId,
-        body.resumeData ?? {},
-      );
-      return c.json(outcome);
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Failed to resume workflow" },
-        400,
-      );
-    }
-  });
+  registerWorkspaceRoutes(app, { config, mcpRegistry });
 
   // ---------------------------------------------------------------------------
   // Sessions & Mode Switching (Chat <-> Code)
@@ -282,78 +223,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
     bus.emit(sessionId, "session.updated", { session: updated });
     return c.json({ session: updated });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Project Workspace Directory Discovery & Native macOS Picker (Code Mode)
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/workspaces", (c) => {
-    const defaultWorkspace = resolve(config.OPENCODE_DEFAULT_WORKSPACE);
-    const rawDir = c.req.query("dir")?.trim();
-    const initialDir = rawDir
-      ? resolve(rawDir.startsWith("~/") ? join(homedir(), rawDir.slice(2)) : rawDir)
-      : dirname(defaultWorkspace);
-
-    const targetDir =
-      existsSync(initialDir) && statSync(initialDir).isDirectory() ? initialDir : homedir();
-    const parent = dirname(targetDir);
-    const parentDir = parent !== targetDir ? parent : null;
-
-    const entries: Array<{ name: string; path: string; isGitRepo: boolean }> = [];
-    try {
-      const items = readdirSync(targetDir, { withFileTypes: true });
-      for (const item of items) {
-        if (item.name.startsWith(".")) continue;
-        if (!item.isDirectory()) continue;
-        const fullPath = join(targetDir, item.name);
-        const isGitRepo = existsSync(join(fullPath, ".git"));
-        entries.push({ name: item.name, path: fullPath, isGitRepo });
-      }
-      entries.sort((a, b) => {
-        if (a.isGitRepo !== b.isGitRepo) return a.isGitRepo ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
-    } catch {
-      // Permission-restricted folders return empty entries gracefully
-    }
-
-    return c.json({
-      defaultWorkspace,
-      currentDir: targetDir,
-      parentDir,
-      entries: entries.slice(0, 120),
-    });
-  });
-
-  app.post("/api/v1/workspaces/pick", async (c) => {
-    if (process.platform !== "darwin") {
-      return c.json({ error: "Native folder picker is only supported on macOS" }, 400);
-    }
-    try {
-      const proc = Bun.spawn(
-        [
-          "osascript",
-          "-e",
-          'POSIX path of (choose folder with prompt "选择 Code 模式项目目录")',
-        ],
-        { stdout: "pipe", stderr: "pipe" },
-      );
-      const stdout = await new Response(proc.stdout).text();
-      const exitCode = await proc.exited;
-      if (exitCode !== 0) {
-        return c.json({ path: null, cancelled: true });
-      }
-      const picked = stdout.trim().replace(/\/+$/, "");
-      if (!picked) {
-        return c.json({ path: null, cancelled: true });
-      }
-      return c.json({ path: picked, cancelled: false });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Failed to open folder picker" },
-        500,
-      );
-    }
   });
 
   app.delete("/api/v1/sessions/:id", async (c) => {
@@ -519,204 +388,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
     if (!updated) return c.json({ error: "Approval request not found" }, 404);
     return c.json({ approval: updated });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra RAG Local Knowledge Base (@mastra/rag + pgvector)
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/rag/documents", async (c) => {
-    const limitParam = Number(c.req.query("limit") ?? "100");
-    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 100;
-    const [stats, documents] = await Promise.all([
-      ragEngine.getStats(),
-      ragEngine.listDocuments(limit),
-    ]);
-    return c.json({ stats, documents });
-  });
-
-  app.post("/api/v1/rag/ingest", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      path?: string;
-      recursive?: boolean;
-      maxFiles?: number;
-      title?: string;
-      content?: string;
-      source?: string;
-      docType?: "markdown" | "text" | "json" | "html";
-      chunkSize?: number;
-      overlap?: number;
-      metadata?: Record<string, unknown>;
-    };
-
-    try {
-      if (typeof body.path === "string" && body.path.trim().length > 0) {
-        const result = await ragEngine.ingestPath({
-          targetPath: body.path.trim(),
-          recursive: body.recursive,
-          maxFiles: body.maxFiles,
-          chunkSize: body.chunkSize,
-          overlap: body.overlap,
-        });
-        return c.json(result);
-      }
-
-      if (typeof body.content === "string" && body.content.trim().length > 0) {
-        const title =
-          typeof body.title === "string" && body.title.trim().length > 0
-            ? body.title.trim()
-            : "Untitled Note";
-        const result = await ragEngine.ingestText({
-          title,
-          content: body.content,
-          source: body.source,
-          docType: body.docType,
-          chunkSize: body.chunkSize,
-          overlap: body.overlap,
-          metadata: body.metadata,
-        });
-        return c.json(result);
-      }
-
-      return c.json(
-        { error: "Provide either `path` (file or directory) or `content` (raw text) to ingest." },
-        400,
-      );
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
-  });
-
-  app.post("/api/v1/rag/query", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      query?: string;
-      topK?: number;
-      minSimilarity?: number;
-      sourcePrefix?: string;
-    };
-
-    const query = typeof body.query === "string" ? body.query.trim() : "";
-    if (!query) {
-      return c.json({ error: "Missing `query` field" }, 400);
-    }
-
-    try {
-      const results = await ragEngine.query({
-        query,
-        topK: body.topK,
-        minSimilarity: body.minSimilarity,
-        sourcePrefix: body.sourcePrefix,
-      });
-      return c.json({ query, count: results.length, results });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
-  });
-
-  app.delete("/api/v1/rag/documents/:id", async (c) => {
-    const idOrSource = decodeURIComponent(c.req.param("id"));
-    const deleted = await ragEngine.deleteDocument(idOrSource);
-    if (!deleted) {
-      return c.json({ error: "Document not found" }, 404);
-    }
-    return c.json({ deleted: true, id: idOrSource });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra Agent Network (Multi-Agent Collaboration)
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/network/agents", (c) => {
-    return c.json({
-      networkName: "matrix-collaborative-network",
-      agents: networkEngine.listSpecialists(),
-    });
-  });
-
-  app.post("/api/v1/network/run", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      task?: string;
-      modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
-    };
-    const task = typeof body.task === "string" ? body.task.trim() : "";
-    if (!task) {
-      return c.json({ error: "Missing `task` field" }, 400);
-    }
-
-    try {
-      const result = await networkEngine.runTask({
-        task,
-        modelTier: body.modelTier,
-      });
-      return c.json(result);
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra Evals (Quality & Faithfulness Metrics)
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/evals", (c) => {
-    const limitParam = Number(c.req.query("limit") ?? "30");
-    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 100) : 30;
-    return c.json(evalsEngine.getSummary(limit));
-  });
-
-  app.post("/api/v1/evals/run", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      input?: string;
-      output?: string;
-      context?: string;
-      modelId?: string;
-    };
-    const input = typeof body.input === "string" ? body.input.trim() : "";
-    const output = typeof body.output === "string" ? body.output.trim() : "";
-    if (!input || !output) {
-      return c.json({ error: "Both `input` and `output` are required" }, 400);
-    }
-
-    const record = await evalsEngine.evaluateTurn({
-      source: "manual",
-      input,
-      output,
-      context: typeof body.context === "string" ? body.context : undefined,
-      modelId: typeof body.modelId === "string" ? body.modelId : undefined,
-    });
-    return c.json({ evaluation: record });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra OpenTelemetry Traces & Summary
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/telemetry/traces", (c) => {
-    const limitParam = Number(c.req.query("limit") ?? "50");
-    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 50;
-    return c.json({
-      summary: telemetry.getSummary(),
-      spans: telemetry.listSpans(limit),
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // MCP Tools Discovery
-  // ---------------------------------------------------------------------------
-  app.get("/api/v1/mcp/tools", (c) => {
-    const tools = mcpRegistry.listTools().map((t) => ({
-      name: t.name,
-      serverId: t.serverId,
-      description: t.description,
-      riskLevel: t.riskLevel,
-      inputSchema: t.inputSchema,
-    }));
-    return c.json({ tools });
   });
 
   // ---------------------------------------------------------------------------

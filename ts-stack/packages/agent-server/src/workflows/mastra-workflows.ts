@@ -27,13 +27,20 @@ export interface WorkflowSummary {
 }
 
 /**
- * Lightweight Mastra workflow snapshot storage enabling native `suspend()` / `resume()`
- * without requiring an external storage adapter package.
+ * PostgreSQL-backed Mastra workflow snapshot storage enabling durable `suspend()` / `resume()`
+ * across `agent-server` restarts without requiring an external storage adapter package.
  */
-class InMemoryWorkflowStorage {
-  private readonly snapshots = new Map<string, unknown>();
+class PostgresWorkflowStorage {
+  private readonly store: PgVectorStore;
+  private readonly cache = new Map<string, unknown>();
 
-  async init(): Promise<void> {}
+  constructor(store: PgVectorStore) {
+    this.store = store;
+  }
+
+  async init(): Promise<void> {
+    await this.store.ensureOpsSchema().catch(() => {});
+  }
   __setTelemetry(_telemetry: unknown): void {}
   __getTelemetry(): unknown { return undefined; }
   __setLogger(_logger: unknown): void {}
@@ -47,14 +54,21 @@ class InMemoryWorkflowStorage {
     runId: string;
     snapshot: unknown;
   }): Promise<void> {
-    this.snapshots.set(this.key(params.workflowName, params.runId), params.snapshot);
+    this.cache.set(this.key(params.workflowName, params.runId), params.snapshot);
+    await this.store.upsertWorkflowSnapshot(params.workflowName, params.runId, params.snapshot);
   }
 
   async loadWorkflowSnapshot(params: {
     workflowName: string;
     runId: string;
   }): Promise<unknown | null> {
-    return this.snapshots.get(this.key(params.workflowName, params.runId)) ?? null;
+    const cached = this.cache.get(this.key(params.workflowName, params.runId));
+    if (cached !== undefined) return cached;
+    const persisted = await this.store.loadWorkflowSnapshot(params.workflowName, params.runId);
+    if (persisted !== null) {
+      this.cache.set(this.key(params.workflowName, params.runId), persisted);
+    }
+    return persisted;
   }
 }
 
@@ -76,7 +90,7 @@ export class MatrixWorkflowEngine {
     const dailyBriefing = this.createDailyBriefingWorkflow();
     const workspaceAudit = this.createWorkspaceAuditWorkflow();
 
-    const snapshotStorage = new InMemoryWorkflowStorage();
+    const snapshotStorage = new PostgresWorkflowStorage(deps.store);
     this.mastra = new Mastra({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       storage: snapshotStorage as any,
@@ -159,13 +173,24 @@ export class MatrixWorkflowEngine {
     status: string;
     result?: unknown;
   }> {
-    const entry = this.activeRuns.get(runId);
-    if (!entry || entry.workflowId !== workflowId) {
-      throw new Error(`Active workflow run "${runId}" not found for "${workflowId}"`);
+    let run = this.activeRuns.get(runId)?.run;
+    if (!run) {
+      // Rehydrate suspended workflow run from PostgreSQL snapshot after server restart
+      const wf = this.mastra.getWorkflow(workflowId as "daily-briefing" | "workspace-audit");
+      const snapshot = await this.deps.store.loadWorkflowSnapshot(workflowId, runId);
+      if (!snapshot) {
+        throw new Error(`Active workflow run "${runId}" not found for "${workflowId}"`);
+      }
+      run = wf.createRun({ runId });
+      this.activeRuns.set(runId, {
+        workflowId,
+        run,
+        createdAt: new Date().toISOString(),
+      });
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const output = (await entry.run.resume({
+    const output = (await run.resume({
       step: stepId,
       resumeData: resumeData as any,
     })) as any;
@@ -191,7 +216,7 @@ export class MatrixWorkflowEngine {
       id: "gather-context",
       description: "Parallel gather macOS Calendar, Notes, Working Memory, and Git status",
       inputSchema: z.object({
-        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning", "auto"]).default("local"),
+        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("local"),
         workspacePath: z.string().optional(),
         autoSave: z.boolean().default(false),
       }),
@@ -359,7 +384,7 @@ export class MatrixWorkflowEngine {
       id: "daily-briefing",
       description: "Generate a daily briefing from Calendar, Notes, Working Memory, and Git with approval gate",
       inputSchema: z.object({
-        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning", "auto"]).default("local"),
+        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("local"),
         workspacePath: z.string().optional(),
         autoSave: z.boolean().default(false),
       }),
@@ -386,7 +411,7 @@ export class MatrixWorkflowEngine {
       description: "Inspect repository directory layout, git status, and README",
       inputSchema: z.object({
         workspacePath: z.string().optional(),
-        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning", "auto"]).default("cloud-fast"),
+        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("cloud-fast"),
       }),
       outputSchema: z.object({
         workspacePath: z.string(),
@@ -480,7 +505,7 @@ export class MatrixWorkflowEngine {
       description: "Inspect repository structure & git state and produce an architecture audit",
       inputSchema: z.object({
         workspacePath: z.string().optional(),
-        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning", "auto"]).default("cloud-fast"),
+        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("cloud-fast"),
       }),
       outputSchema: z.object({
         workspacePath: z.string(),

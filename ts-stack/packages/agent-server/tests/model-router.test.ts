@@ -1,0 +1,58 @@
+import { describe, expect, test } from "bun:test";
+import { loadCoreConfig, MLXSerialQueue, ModelRouter } from "@matrix-agent/core-infra";
+import { ModelTierSchema } from "@matrix-agent/shared-types";
+
+describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
+  test("ModelTierSchema strictly excludes legacy auto tier", () => {
+    expect(ModelTierSchema.safeParse("local").success).toBe(true);
+    expect(ModelTierSchema.safeParse("cloud-fast").success).toBe(true);
+    expect(ModelTierSchema.safeParse("cloud-reasoning").success).toBe(true);
+    expect(ModelTierSchema.safeParse("auto").success).toBe(false);
+  });
+
+  test("ModelRouter lists only explicit MLX and Vercel AI Gateway models", () => {
+    const config = loadCoreConfig({
+      AI_GATEWAY_API_KEY: "test-gateway-key",
+    });
+    const router = new ModelRouter(config);
+
+    const chatModels = router.listSelectableModels("chat");
+    expect(chatModels.map((m) => m.tier)).toEqual(["local", "cloud-fast"]);
+
+    const localChat = router.resolve("local", "chat");
+    expect(localChat.isLocal).toBe(true);
+    expect(localChat.modelId).toBe(config.MLX_FAST_MODEL);
+
+    const localCode = router.resolve("local", "code");
+    expect(localCode.isLocal).toBe(true);
+    expect(localCode.modelId).toBe(config.MLX_DEFAULT_MODEL);
+
+    const cloud = router.resolve("cloud-fast", "code");
+    expect(cloud.isLocal).toBe(false);
+    expect(cloud.provider).toBe("vercel-ai-gateway");
+    expect(cloud.modelId).toBe(config.AI_GATEWAY_MODEL);
+  });
+
+  test("MLXSerialQueue executes concurrent local jobs strictly one at a time", async () => {
+    const queue = new MLXSerialQueue();
+    let inFlight = 0;
+    let maxObservedConcurrency = 0;
+    const order: string[] = [];
+
+    const makeJob = (label: string, ms: number) =>
+      queue.enqueue(label, async () => {
+        inFlight += 1;
+        maxObservedConcurrency = Math.max(maxObservedConcurrency, inFlight);
+        order.push(`start:${label}`);
+        await Bun.sleep(ms);
+        order.push(`end:${label}`);
+        inFlight -= 1;
+        return label;
+      });
+
+    const results = await Promise.all([makeJob("A", 20), makeJob("B", 15), makeJob("C", 10)]);
+    expect(results).toEqual(["A", "B", "C"]);
+    expect(maxObservedConcurrency).toBe(1);
+    expect(order).toEqual(["start:A", "end:A", "start:B", "end:B", "start:C", "end:C"]);
+  });
+});

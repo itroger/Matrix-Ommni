@@ -1,5 +1,5 @@
 import { Metric, type MetricResult } from "@mastra/core/eval";
-import { computeLocalEmbedding } from "@matrix-agent/core-infra";
+import { computeLocalEmbedding, type PgVectorStore } from "@matrix-agent/core-infra";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 function cosineSimilarity(a: number[], b: number[]): number {
@@ -182,13 +182,15 @@ const MAX_EVAL_RECORDS = 100;
  * recording scores into a live ring buffer for `/api/v1/evals`.
  */
 export class MatrixEvalsEngine {
+  private readonly store?: PgVectorStore;
   private readonly telemetry?: MatrixTelemetry;
   private readonly records: EvalRunRecord[] = [];
   private readonly relevancyMetric = new AnswerRelevancyMetric();
   private readonly completenessMetric = new CompletenessMetric();
   private readonly safetyMetric = new SafetyToneMetric();
 
-  constructor(telemetry?: MatrixTelemetry) {
+  constructor(store?: PgVectorStore, telemetry?: MatrixTelemetry) {
+    this.store = store;
     this.telemetry = telemetry;
   }
 
@@ -245,6 +247,9 @@ export class MatrixEvalsEngine {
       if (this.records.length > MAX_EVAL_RECORDS) {
         this.records.length = MAX_EVAL_RECORDS;
       }
+      if (this.store) {
+        await this.store.insertEvalRun(record).catch(() => {});
+      }
       return record;
     };
 
@@ -261,7 +266,23 @@ export class MatrixEvalsEngine {
     return runEval();
   }
 
-  getSummary(limit = 30): EvalSummary {
+  async getSummary(limit = 30): Promise<EvalSummary> {
+    if (this.store) {
+      try {
+        const persisted = await this.store.getPersistedEvalSummary(limit);
+        return {
+          totalRuns: persisted.totalRuns,
+          averages: persisted.averages,
+          recent: persisted.recent.map((r) => ({
+            ...r,
+            details: r.details as Record<string, MetricResult>,
+          })),
+        };
+      } catch {
+        // Fallback to in-memory ring buffer
+      }
+    }
+
     const total = this.records.length;
     if (total === 0) {
       return {

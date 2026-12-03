@@ -20,22 +20,25 @@ public enum ClientPlatform: String, Codable, Sendable {
 }
 
 public enum ModelTier: String, Codable, Sendable, CaseIterable {
-    case auto
     case local
     case cloudFast = "cloud-fast"
     case cloudReasoning = "cloud-reasoning"
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = ModelTier(rawValue: raw) ?? .local
+    }
 
     public var sourceBadge: String {
         switch self {
         case .local: return "MLX"
         case .cloudFast, .cloudReasoning: return "Vercel AI Gateway"
-        case .auto: return "Auto"
         }
     }
 
     public func displayTitle(for mode: InteractionMode) -> String {
         switch self {
-        case .auto: return "Auto"
         case .local: return mode == .code ? "Gemma 4 26B" : "Gemma 4 E4B"
         case .cloudFast, .cloudReasoning: return "DeepSeek V4.1 Flash"
         }
@@ -86,6 +89,13 @@ public struct OmniSession: Codable, Sendable, Identifiable, Equatable {
     public let updatedAt: String
 }
 
+public struct OmniMessageMetadata: Codable, Sendable, Equatable {
+    public let modelId: String?
+    public let reasoning: String?
+    public let tools: [ActiveStreamToolSnapshot]?
+    public let diffs: [CodeDiffPayload]?
+}
+
 public struct OmniMessage: Codable, Sendable, Identifiable {
     public let id: String
     public let sessionId: String
@@ -93,6 +103,7 @@ public struct OmniMessage: Codable, Sendable, Identifiable {
     public let mode: InteractionMode
     public let platform: ClientPlatform?
     public let content: String
+    public let metadata: OmniMessageMetadata?
     public let createdAt: String
 }
 

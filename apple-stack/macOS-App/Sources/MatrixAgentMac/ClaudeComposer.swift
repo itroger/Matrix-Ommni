@@ -33,11 +33,6 @@ public struct ClaudeModelPickerButton: View {
             return ("deepseek-v4.1-flash", "Vercel AI Gateway", true)
         case .local:
             return (store.mode == .code ? "gemma-4-26b" : "gemma-4-e4b", "MLX", false)
-        case .auto:
-            if store.mode == .code && cloudReady {
-                return ("deepseek-v4.1-flash", "Vercel AI Gateway", true)
-            }
-            return (store.mode == .code ? "gemma-4-26b" : "gemma-4-e4b", "MLX", false)
         }
     }
 
@@ -152,9 +147,7 @@ public struct ClaudeModelPickerButton: View {
             .padding(.bottom, 4)
 
             ForEach(options) { opt in
-                let effectiveTier: ModelTier = store.currentModelTier == .auto
-                    ? (store.mode == .code && cloudReady ? .cloudFast : .local)
-                    : store.currentModelTier
+                let effectiveTier = store.currentModelTier
                 let isSelected = effectiveTier == opt.tier
                     || (opt.tier == .cloudFast && effectiveTier == .cloudReasoning)
                 let isHovered = hoveredTier == opt.tier

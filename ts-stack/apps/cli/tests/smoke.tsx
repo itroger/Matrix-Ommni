@@ -32,7 +32,7 @@ async function runSmokeTest() {
     workspacePath: "/Users/itroger/Documents/GitHub/Matrix-AI",
     mastraThreadId: "mastra-001",
     opencodeSessionId: "opencode-001",
-    modelTier: "auto",
+    modelTier: "local",
     createdAt: now,
     updatedAt: now,
   };

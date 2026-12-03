@@ -186,12 +186,7 @@ export function PromptComposer(props: PromptComposerProps) {
 
   const modelSummary = createMemo(() => {
     const tier = app.modelTier();
-    const cloudConfigured = app.health()?.services.cloudGateway?.configured ?? false;
-    if (
-      tier === "cloud-reasoning" ||
-      tier === "cloud-fast" ||
-      (tier === "auto" && app.mode() === "code" && cloudConfigured)
-    ) {
+    if (tier === "cloud-reasoning" || tier === "cloud-fast") {
       return { model: "deepseek/deepseek-v4.1-flash-1017", provider: "Vercel AI Gateway" };
     }
     if (app.mode() === "code") {

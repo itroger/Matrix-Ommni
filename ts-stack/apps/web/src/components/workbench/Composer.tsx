@@ -43,17 +43,14 @@ function resolveModelDisplay(
   tier: ModelTier,
   cloudConfigured: boolean,
 ): { shortName: string; fullModel: string; source: "MLX" | "Vercel AI Gateway" } {
-  if (
-    tier === "cloud-reasoning" ||
-    tier === "cloud-fast" ||
-    (tier === "auto" && mode === "code" && cloudConfigured)
-  ) {
+  if (tier === "cloud-reasoning" || tier === "cloud-fast") {
     return {
       shortName: "deepseek-v4.1-flash",
       fullModel: "deepseek/deepseek-v4.1-flash-1017",
       source: "Vercel AI Gateway",
     };
   }
+  void cloudConfigured;
   if (mode === "code") {
     return {
       shortName: "Gemma 4 26B",
@@ -324,9 +321,7 @@ export function Composer({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        {opt.tier === "auto" ? (
-                          <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta" />
-                        ) : opt.source === "MLX" ? (
+                        {opt.source === "MLX" ? (
                           <CpuIcon className="h-3.5 w-3.5 shrink-0 text-sage" />
                         ) : (
                           <GlobeIcon className="h-3.5 w-3.5 shrink-0 text-amber" />

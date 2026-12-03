@@ -6,7 +6,7 @@ export type InteractionMode = z.infer<typeof InteractionModeSchema>;
 export const ClientPlatformSchema = z.enum(["cli", "web", "macos", "ios"]);
 export type ClientPlatform = z.infer<typeof ClientPlatformSchema>;
 
-export const ModelTierSchema = z.enum(["auto", "local", "cloud-fast", "cloud-reasoning"]);
+export const ModelTierSchema = z.enum(["local", "cloud-fast", "cloud-reasoning"]);
 export type ModelTier = z.infer<typeof ModelTierSchema>;
 
 export const MessageRoleSchema = z.enum(["system", "user", "assistant", "tool"]);

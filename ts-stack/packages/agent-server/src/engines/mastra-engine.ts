@@ -196,6 +196,7 @@ export class MastraChatEngine {
             : undefined;
 
         if (fullText.trim().length > 0) {
+          const liveSnap = this.deps.bus.getActiveStream(session.id);
           await this.deps.store.appendMessage({
             sessionId: session.id,
             role: "assistant",
@@ -208,6 +209,8 @@ export class MastraChatEngine {
               provider: resolved.provider,
               recalledMemoriesCount: recalledMemories.length,
               usage: validUsage,
+              ...(liveSnap?.reasoning ? { reasoning: liveSnap.reasoning } : {}),
+              ...(liveSnap?.tools.length ? { tools: liveSnap.tools } : {}),
             },
           });
         }

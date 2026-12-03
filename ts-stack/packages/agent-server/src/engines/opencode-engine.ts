@@ -343,6 +343,7 @@ export class OpenCodeV2Engine {
     }
 
     if (fullText.trim().length > 0) {
+      const liveSnap = this.deps.bus.getActiveStream(session.id);
       await this.deps.store.appendMessage({
         sessionId: session.id,
         role: "assistant",
@@ -354,6 +355,9 @@ export class OpenCodeV2Engine {
           workspacePath,
           opencodeServerUsed: useOpenCodeV2,
           modelId: useOpenCodeV2 ? `opencode-v2 (${opencodeHealth.version ?? "2.x"})` : resolved.modelId,
+          ...(liveSnap?.reasoning ? { reasoning: liveSnap.reasoning } : {}),
+          ...(liveSnap?.tools.length ? { tools: liveSnap.tools } : {}),
+          ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
         },
       });
     }

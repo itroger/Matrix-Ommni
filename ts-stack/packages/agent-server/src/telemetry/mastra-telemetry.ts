@@ -1,4 +1,5 @@
 import { Telemetry } from "@mastra/core/telemetry";
+import type { PgVectorStore } from "@matrix-agent/core-infra";
 
 export interface TelemetrySpanRecord {
   traceId: string;
@@ -31,10 +32,12 @@ const MAX_SPANS = 200;
 export class MatrixTelemetry {
   private readonly serviceName = "matrix-agent-mastra";
   private readonly mastraTelemetry: Telemetry;
+  private readonly store?: PgVectorStore;
   private readonly spans: TelemetrySpanRecord[] = [];
   private readonly otlpEndpoint: string | null;
 
-  constructor() {
+  constructor(store?: PgVectorStore) {
+    this.store = store;
     this.otlpEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() || null;
     this.mastraTelemetry = Telemetry.init({
       serviceName: this.serviceName,
@@ -108,13 +111,37 @@ export class MatrixTelemetry {
     if (this.spans.length > MAX_SPANS) {
       this.spans.length = MAX_SPANS;
     }
+    if (this.store) {
+      void this.store.insertTelemetrySpan(record).catch(() => {});
+    }
   }
 
-  listSpans(limit = 50): TelemetrySpanRecord[] {
+  async listSpans(limit = 50): Promise<TelemetrySpanRecord[]> {
+    if (this.store) {
+      try {
+        return await this.store.listPersistedTelemetrySpans(limit);
+      } catch {
+        // Fallback to in-memory ring buffer
+      }
+    }
     return this.spans.slice(0, Math.min(Math.max(limit, 1), MAX_SPANS));
   }
 
-  getSummary(): TelemetrySummary {
+  async getSummary(): Promise<TelemetrySummary> {
+    if (this.store) {
+      try {
+        const stats = await this.store.getPersistedTelemetryStats();
+        return {
+          serviceName: this.serviceName,
+          otelEnabled: true,
+          otlpEndpoint: this.otlpEndpoint,
+          ...stats,
+        };
+      } catch {
+        // Fallback to in-memory ring buffer
+      }
+    }
+
     const totalSpans = this.spans.length;
     let errorCount = 0;
     let totalDuration = 0;

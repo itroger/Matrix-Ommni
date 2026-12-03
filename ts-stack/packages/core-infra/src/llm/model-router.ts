@@ -156,16 +156,17 @@ export class ModelRouter {
   }
 
   /**
-   * Normalizes any legacy `"auto"` tier from older sessions into an explicit `"local"` or `"cloud-fast"` tier.
+   * Normalizes a requested model tier into an explicit `"local"` or `"cloud-fast"` tier
+   * (also safely falling back if an older DB record still stores legacy `"auto"`).
    */
-  normalizeTier(tier: ModelTier, mode: InteractionMode): "local" | "cloud-fast" {
+  normalizeTier(tier: ModelTier | string | undefined, mode: InteractionMode): "local" | "cloud-fast" {
     if (tier === "cloud-fast" || tier === "cloud-reasoning") {
       return this.gatewayProvider ? "cloud-fast" : "local";
     }
-    if (tier === "auto") {
-      return mode === "code" && this.gatewayProvider ? "cloud-fast" : "local";
+    if (tier === "local") {
+      return "local";
     }
-    return "local";
+    return mode === "code" && this.gatewayProvider ? "cloud-fast" : "local";
   }
 
   /**

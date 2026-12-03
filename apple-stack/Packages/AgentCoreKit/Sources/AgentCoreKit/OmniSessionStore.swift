@@ -49,7 +49,7 @@ public final class OmniSessionStore {
     public var lastError: String?
 
     public var currentModelTier: ModelTier {
-        get { modelTierByMode[mode] ?? .auto }
+        get { modelTierByMode[mode] ?? (mode == .code ? .cloudFast : .local) }
         set { modelTierByMode[mode] = newValue }
     }
 
@@ -145,11 +145,17 @@ public final class OmniSessionStore {
                     id: $0.id,
                     role: $0.role,
                     mode: $0.mode,
-                    modelId: nil,
+                    modelId: $0.metadata?.modelId,
                     content: $0.content,
-                    reasoning: "",
-                    tools: [],
-                    diffs: [],
+                    reasoning: $0.metadata?.reasoning ?? "",
+                    tools: ($0.metadata?.tools ?? []).map {
+                        TranscriptToolItem(
+                            callId: $0.callId,
+                            toolName: $0.toolName,
+                            status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .success
+                        )
+                    },
+                    diffs: $0.metadata?.diffs ?? [],
                     streaming: false,
                     error: nil,
                     createdAt: $0.createdAt

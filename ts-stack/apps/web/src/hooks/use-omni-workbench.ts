@@ -53,18 +53,55 @@ const DEFAULT_SERVER_URL =
   process.env.NEXT_PUBLIC_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
 
 function mapPersistedMessages(messages: Message[]): WebTranscriptEntry[] {
-  return messages.map((m) => ({
-    id: m.id,
-    role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
-    mode: m.mode,
-    engine: (m.metadata?.engine as EngineKind | undefined) ?? (m.mode === "code" ? "opencode" : "mastra"),
-    modelId: m.metadata?.modelId as string | undefined,
-    content: m.content,
-    tools: [],
-    diffs: [],
-    streaming: false,
-    createdAt: m.createdAt,
-  }));
+  return messages.map((m) => {
+    const rawTools = Array.isArray(m.metadata?.tools)
+      ? (m.metadata.tools as Array<Record<string, unknown>>)
+      : [];
+    const mappedTools: WebToolCall[] = rawTools.map((t) => ({
+      callId: String(t.callId ?? crypto.randomUUID()),
+      engine: (t.engine as EngineKind) ?? (m.mode === "code" ? "opencode" : "mastra"),
+      toolName: String(t.toolName ?? "tool"),
+      args: (t.args as Record<string, unknown>) ?? {},
+      status:
+        t.status === "error" ? "error" : t.status === "running" ? "running" : "success",
+      result: t.result,
+      startedAtMs: typeof t.startedAt === "string" ? Date.parse(t.startedAt) || undefined : undefined,
+      completedAtMs:
+        typeof t.completedAt === "string" ? Date.parse(t.completedAt) || undefined : undefined,
+    }));
+
+    const rawDiffs = Array.isArray(m.metadata?.diffs)
+      ? (m.metadata.diffs as CodeDiffPayload[])
+      : [];
+
+    const rawUsage = m.metadata?.usage as
+      | { promptTokens?: number; completionTokens?: number }
+      | undefined;
+    const usage =
+      rawUsage &&
+      typeof rawUsage.promptTokens === "number" &&
+      typeof rawUsage.completionTokens === "number"
+        ? {
+            promptTokens: rawUsage.promptTokens,
+            completionTokens: rawUsage.completionTokens,
+          }
+        : undefined;
+
+    return {
+      id: m.id,
+      role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
+      mode: m.mode,
+      engine: (m.metadata?.engine as EngineKind | undefined) ?? (m.mode === "code" ? "opencode" : "mastra"),
+      modelId: m.metadata?.modelId as string | undefined,
+      content: m.content,
+      reasoning: typeof m.metadata?.reasoning === "string" ? m.metadata.reasoning : undefined,
+      tools: mappedTools,
+      diffs: rawDiffs,
+      usage,
+      streaming: false,
+      createdAt: m.createdAt,
+    };
+  });
 }
 
 export function useOmniWorkbench() {

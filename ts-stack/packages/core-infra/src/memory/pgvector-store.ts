@@ -11,7 +11,7 @@ import type {
   ModelTier,
   Session,
 } from "@matrix-agent/shared-types";
-import { computeLocalEmbedding } from "./local-embedder.ts";
+import { EmbeddingProvider } from "./embedding-provider.ts";
 
 export type MemorySourceMode = "chat" | "code" | "system";
 export type MemoryKind = "fact" | "preference" | "decision" | "code_context" | "summary";
@@ -73,15 +73,47 @@ export interface RagStats {
   chunkCount: number;
 }
 
+export interface PersistedEvalRun {
+  id: string;
+  source: "chat" | "network" | "manual";
+  sessionId?: string;
+  modelId?: string;
+  inputPreview: string;
+  outputPreview: string;
+  scores: {
+    relevancy: number;
+    completeness: number;
+    safety: number;
+    faithfulness?: number;
+    overall: number;
+  };
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface PersistedTelemetrySpan {
+  traceId: string;
+  spanId: string;
+  name: string;
+  status: "ok" | "error";
+  startTime: string;
+  durationMs: number;
+  attributes: Record<string, string | number | boolean>;
+  errorMessage?: string;
+}
+
 function formatVectorLiteral(embedding: number[]): string {
   return `[${embedding.map((n) => (Number.isFinite(n) ? n.toFixed(6) : "0")).join(",")}]`;
 }
 
 export class PgVectorStore {
   private readonly pool: Pool;
+  public readonly embedder: EmbeddingProvider;
   private ragSchemaReady = false;
+  private opsSchemaReady = false;
 
-  constructor(databaseUrl: string) {
+  constructor(databaseUrl: string, embedder = new EmbeddingProvider()) {
+    this.embedder = embedder;
     this.pool = new Pool({
       connectionString: databaseUrl,
       max: 10,
@@ -268,7 +300,7 @@ export class PgVectorStore {
   // ---------------------------------------------------------------------------
 
   async saveMemory(input: UpsertMemoryInput): Promise<MemoryEntry> {
-    const embedding = input.embedding ?? computeLocalEmbedding(input.content);
+    const embedding = input.embedding ?? (await this.embedder.embed(input.content)).vector;
     const vectorLiteral = formatVectorLiteral(embedding);
     const { rows } = await this.pool.query(
       `INSERT INTO memory_entries (session_id, source_mode, kind, content, embedding, importance, metadata)
@@ -327,7 +359,8 @@ export class PgVectorStore {
   ): Promise<MemoryEntry[]> {
     const limit = options?.limit ?? 6;
     const minSimilarity = options?.minSimilarity ?? 0.12;
-    const vectorLiteral = formatVectorLiteral(computeLocalEmbedding(query));
+    const { vector } = await this.embedder.embed(query);
+    const vectorLiteral = formatVectorLiteral(vector);
 
     const { rows } = await this.pool.query(
       `SELECT *, 1 - (embedding <=> $1::vector) AS similarity
@@ -490,6 +523,16 @@ export class PgVectorStore {
     await this.pool.query(`
       CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_id ON rag_chunks (document_id);
     `);
+    await this.pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw
+        ON rag_chunks USING hnsw (embedding vector_cosine_ops)
+        WITH (m = 16, ef_construction = 64);
+    `);
+    await this.pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_memory_entries_embedding_hnsw
+        ON memory_entries USING hnsw (embedding vector_cosine_ops)
+        WITH (m = 16, ef_construction = 64);
+    `);
     this.ragSchemaReady = true;
   }
 
@@ -511,6 +554,8 @@ export class PgVectorStore {
     chunks: RagChunkInput[];
   }): Promise<RagDocument> {
     await this.ensureRagSchema();
+    // Batch-embed all chunks before opening the DB transaction
+    const batch = await this.embedder.embedBatch(input.chunks.map((c) => c.content));
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -531,15 +576,20 @@ export class PgVectorStore {
           input.docType,
           input.contentHash,
           input.chunks.length,
-          JSON.stringify(input.metadata ?? {}),
+          JSON.stringify({
+            ...(input.metadata ?? {}),
+            embeddingProvider: batch.provider,
+            embeddingModel: batch.model,
+          }),
         ],
       );
       const doc = this.mapRagDocument(rows[0]);
 
       await client.query(`DELETE FROM rag_chunks WHERE document_id = $1`, [doc.id]);
 
-      for (const chunk of input.chunks) {
-        const embeddingLiteral = formatVectorLiteral(computeLocalEmbedding(chunk.content));
+      for (let i = 0; i < input.chunks.length; i++) {
+        const chunk = input.chunks[i]!;
+        const embeddingLiteral = formatVectorLiteral(batch.vectors[i]!);
         await client.query(
           `INSERT INTO rag_chunks (document_id, chunk_index, content, embedding, metadata)
            VALUES ($1, $2, $3, $4::vector, $5::jsonb)`,
@@ -563,6 +613,49 @@ export class PgVectorStore {
     }
   }
 
+  /**
+   * Re-embeds all existing `rag_chunks` and `memory_entries` using the active EmbeddingProvider
+   * (e.g. upgrading from local feature-hash vectors to neural `openai/text-embedding-3-small`).
+   */
+  async reindexAllEmbeddings(): Promise<{
+    provider: string;
+    model: string;
+    ragChunksUpdated: number;
+    memoriesUpdated: number;
+  }> {
+    await this.ensureRagSchema();
+    const { rows: chunkRows } = await this.pool.query<{ id: string; content: string }>(
+      `SELECT id, content FROM rag_chunks ORDER BY created_at ASC`,
+    );
+    const { rows: memRows } = await this.pool.query<{ id: string; content: string }>(
+      `SELECT id, content FROM memory_entries ORDER BY created_at ASC`,
+    );
+
+    const chunkBatch = await this.embedder.embedBatch(chunkRows.map((r) => r.content));
+    for (let i = 0; i < chunkRows.length; i++) {
+      await this.pool.query(`UPDATE rag_chunks SET embedding = $2::vector WHERE id = $1`, [
+        chunkRows[i]!.id,
+        formatVectorLiteral(chunkBatch.vectors[i]!),
+      ]);
+    }
+
+    const memBatch = await this.embedder.embedBatch(memRows.map((r) => r.content));
+    for (let i = 0; i < memRows.length; i++) {
+      await this.pool.query(`UPDATE memory_entries SET embedding = $2::vector WHERE id = $1`, [
+        memRows[i]!.id,
+        formatVectorLiteral(memBatch.vectors[i]!),
+      ]);
+    }
+
+    const info = this.embedder.getInfo();
+    return {
+      provider: info.provider,
+      model: info.model,
+      ragChunksUpdated: chunkRows.length,
+      memoriesUpdated: memRows.length,
+    };
+  }
+
   async searchRagChunks(options: {
     query: string;
     topK?: number;
@@ -575,7 +668,8 @@ export class PgVectorStore {
 
     const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
     const minSimilarity = options.minSimilarity ?? 0.08;
-    const vectorLiteral = formatVectorLiteral(computeLocalEmbedding(query));
+    const { vector } = await this.embedder.embed(query);
+    const vectorLiteral = formatVectorLiteral(vector);
 
     // Extract up to 6 meaningful keywords for hybrid lexical boost alongside pgvector cosine similarity
     const keywords = Array.from(
@@ -679,18 +773,270 @@ export class PgVectorStore {
   }
 
   // ---------------------------------------------------------------------------
+  // Mastra Operational Persistence (Workflow Snapshots, Evals, Telemetry Spans)
+  // ---------------------------------------------------------------------------
+
+  async ensureOpsSchema(): Promise<void> {
+    if (this.opsSchemaReady) return;
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS workflow_snapshots (
+        workflow_name TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        snapshot JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (workflow_name, run_id)
+      );
+    `);
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS eval_runs (
+        id UUID PRIMARY KEY,
+        source TEXT NOT NULL,
+        session_id UUID,
+        model_id TEXT,
+        input_preview TEXT NOT NULL,
+        output_preview TEXT NOT NULL,
+        scores JSONB NOT NULL,
+        details JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await this.pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_eval_runs_created_at ON eval_runs (created_at DESC);
+    `);
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS telemetry_spans (
+        trace_id TEXT NOT NULL,
+        span_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        start_time TIMESTAMPTZ NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
+        error_message TEXT,
+        PRIMARY KEY (trace_id, span_id)
+      );
+    `);
+    await this.pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_telemetry_spans_start_time ON telemetry_spans (start_time DESC);
+    `);
+    this.opsSchemaReady = true;
+  }
+
+  async upsertWorkflowSnapshot(
+    workflowName: string,
+    runId: string,
+    snapshot: unknown,
+  ): Promise<void> {
+    await this.ensureOpsSchema();
+    await this.pool.query(
+      `INSERT INTO workflow_snapshots (workflow_name, run_id, snapshot)
+       VALUES ($1, $2, $3::jsonb)
+       ON CONFLICT (workflow_name, run_id) DO UPDATE
+         SET snapshot = EXCLUDED.snapshot,
+             updated_at = NOW()`,
+      [workflowName, runId, JSON.stringify(snapshot)],
+    );
+  }
+
+  async loadWorkflowSnapshot(workflowName: string, runId: string): Promise<unknown | null> {
+    await this.ensureOpsSchema();
+    const { rows } = await this.pool.query<{ snapshot: unknown }>(
+      `SELECT snapshot FROM workflow_snapshots WHERE workflow_name = $1 AND run_id = $2 LIMIT 1`,
+      [workflowName, runId],
+    );
+    return rows[0]?.snapshot ?? null;
+  }
+
+  async insertEvalRun(record: PersistedEvalRun): Promise<void> {
+    await this.ensureOpsSchema();
+    await this.pool.query(
+      `INSERT INTO eval_runs (id, source, session_id, model_id, input_preview, output_preview, scores, details, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        record.id,
+        record.source,
+        record.sessionId ?? null,
+        record.modelId ?? null,
+        record.inputPreview,
+        record.outputPreview,
+        JSON.stringify(record.scores),
+        JSON.stringify(record.details ?? {}),
+        record.createdAt,
+      ],
+    );
+  }
+
+  async getPersistedEvalSummary(limit = 30): Promise<{
+    totalRuns: number;
+    averages: { relevancy: number; completeness: number; safety: number; overall: number };
+    recent: PersistedEvalRun[];
+  }> {
+    await this.ensureOpsSchema();
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    const [aggRes, rowsRes] = await Promise.all([
+      this.pool.query<{
+        total: string;
+        avg_rel: string | null;
+        avg_comp: string | null;
+        avg_safe: string | null;
+        avg_overall: string | null;
+      }>(`
+        SELECT
+          COUNT(*)::text AS total,
+          AVG((scores->>'relevancy')::float)::text AS avg_rel,
+          AVG((scores->>'completeness')::float)::text AS avg_comp,
+          AVG((scores->>'safety')::float)::text AS avg_safe,
+          AVG((scores->>'overall')::float)::text AS avg_overall
+        FROM eval_runs
+      `),
+      this.pool.query(
+        `SELECT * FROM eval_runs ORDER BY created_at DESC LIMIT $1`,
+        [safeLimit],
+      ),
+    ]);
+
+    const agg = aggRes.rows[0];
+    const totalRuns = Number(agg?.total ?? 0);
+    const round3 = (val: string | null | undefined) =>
+      val ? Number(Number(val).toFixed(3)) : 0;
+
+    return {
+      totalRuns,
+      averages: {
+        relevancy: round3(agg?.avg_rel),
+        completeness: round3(agg?.avg_comp),
+        safety: round3(agg?.avg_safe),
+        overall: round3(agg?.avg_overall),
+      },
+      recent: rowsRes.rows.map((row) => ({
+        id: String(row.id),
+        source: row.source as PersistedEvalRun["source"],
+        sessionId: row.session_id ? String(row.session_id) : undefined,
+        modelId: row.model_id ? String(row.model_id) : undefined,
+        inputPreview: String(row.input_preview),
+        outputPreview: String(row.output_preview),
+        scores: row.scores as PersistedEvalRun["scores"],
+        details: (row.details as Record<string, unknown>) ?? {},
+        createdAt: new Date(String(row.created_at)).toISOString(),
+      })),
+    };
+  }
+
+  async insertTelemetrySpan(span: PersistedTelemetrySpan): Promise<void> {
+    await this.ensureOpsSchema();
+    await this.pool.query(
+      `INSERT INTO telemetry_spans (trace_id, span_id, name, status, start_time, duration_ms, attributes, error_message)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+       ON CONFLICT (trace_id, span_id) DO NOTHING`,
+      [
+        span.traceId,
+        span.spanId,
+        span.name,
+        span.status,
+        span.startTime,
+        Math.round(span.durationMs),
+        JSON.stringify(span.attributes ?? {}),
+        span.errorMessage ?? null,
+      ],
+    );
+  }
+
+  async listPersistedTelemetrySpans(limit = 50): Promise<PersistedTelemetrySpan[]> {
+    await this.ensureOpsSchema();
+    const safeLimit = Math.min(Math.max(limit, 1), 200);
+    const { rows } = await this.pool.query(
+      `SELECT * FROM telemetry_spans ORDER BY start_time DESC LIMIT $1`,
+      [safeLimit],
+    );
+    return rows.map((row) => ({
+      traceId: String(row.trace_id),
+      spanId: String(row.span_id),
+      name: String(row.name),
+      status: row.status === "error" ? "error" : "ok",
+      startTime: new Date(String(row.start_time)).toISOString(),
+      durationMs: Number(row.duration_ms ?? 0),
+      attributes: (row.attributes as Record<string, string | number | boolean>) ?? {},
+      errorMessage: row.error_message ? String(row.error_message) : undefined,
+    }));
+  }
+
+  async getPersistedTelemetryStats(): Promise<{
+    totalSpans: number;
+    errorCount: number;
+    avgDurationMs: number;
+    byOperation: Record<string, { count: number; avgDurationMs: number; errorCount: number }>;
+  }> {
+    await this.ensureOpsSchema();
+    const [overallRes, groupedRes] = await Promise.all([
+      this.pool.query<{
+        total: string;
+        errors: string;
+        avg_ms: string | null;
+      }>(`
+        SELECT
+          COUNT(*)::text AS total,
+          COUNT(*) FILTER (WHERE status = 'error')::text AS errors,
+          AVG(duration_ms)::text AS avg_ms
+        FROM telemetry_spans
+      `),
+      this.pool.query<{
+        name: string;
+        count: string;
+        avg_ms: string | null;
+        errors: string;
+      }>(`
+        SELECT
+          name,
+          COUNT(*)::text AS count,
+          AVG(duration_ms)::text AS avg_ms,
+          COUNT(*) FILTER (WHERE status = 'error')::text AS errors
+        FROM telemetry_spans
+        GROUP BY name
+      `),
+    ]);
+
+    const byOperation: Record<string, { count: number; avgDurationMs: number; errorCount: number }> =
+      {};
+    for (const row of groupedRes.rows) {
+      byOperation[row.name] = {
+        count: Number(row.count),
+        avgDurationMs: row.avg_ms ? Math.round(Number(row.avg_ms)) : 0,
+        errorCount: Number(row.errors),
+      };
+    }
+
+    const overall = overallRes.rows[0];
+    return {
+      totalSpans: Number(overall?.total ?? 0),
+      errorCount: Number(overall?.errors ?? 0),
+      avgDurationMs: overall?.avg_ms ? Math.round(Number(overall.avg_ms)) : 0,
+      byOperation,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
   // Row Mappers
   // ---------------------------------------------------------------------------
 
   private mapSession(row: Record<string, unknown>): Session {
+    const mode = row.mode as InteractionMode;
+    const rawTier = String(row.model_tier ?? "local");
+    const modelTier: ModelTier =
+      rawTier === "local" || rawTier === "cloud-fast" || rawTier === "cloud-reasoning"
+        ? rawTier
+        : mode === "code"
+          ? "cloud-fast"
+          : "local";
     return {
       id: String(row.id),
-      mode: row.mode as InteractionMode,
+      mode,
       title: String(row.title),
       workspacePath: row.workspace_path ? String(row.workspace_path) : null,
       mastraThreadId: row.mastra_thread_id ? String(row.mastra_thread_id) : null,
       opencodeSessionId: row.opencode_session_id ? String(row.opencode_session_id) : null,
-      modelTier: row.model_tier as ModelTier,
+      modelTier,
       createdAt: new Date(String(row.created_at)).toISOString(),
       updatedAt: new Date(String(row.updated_at)).toISOString(),
     };
