@@ -5,3 +5,4 @@ export * from "./memory/embedding-provider.ts";
 export * from "./memory/local-embedder.ts";
 export * from "./memory/pgvector-store.ts";
 export * from "./mcp/registry.ts";
+export * from "./security/path-guard.ts";

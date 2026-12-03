@@ -1,9 +1,20 @@
 import { z } from "zod";
 
 const EnvSchema = z.object({
-  OMNI_HOST: z.string().default("0.0.0.0"),
+  OMNI_HOST: z.string().default("127.0.0.1"),
   OMNI_PORT: z.coerce.number().int().positive().default(3000),
   OMNI_AUTH_TOKEN: z.string().optional(),
+  OMNI_ALLOWED_ORIGINS: z
+    .string()
+    .default(
+      "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000,http://localhost:3001,http://127.0.0.1:3001,http://[::1]:3001",
+    )
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim().replace(/\/+$/, ""))
+        .filter(Boolean),
+    ),
 
   MLX_BASE_URL: z.string().url().default("http://127.0.0.1:8080/v1"),
   MLX_DEFAULT_MODEL: z.string().default("mlx-community/gemma-4-26b-a4b-it-4bit"),
@@ -33,6 +44,25 @@ const EnvSchema = z.object({
 
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
+  OPENCODE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
+  // Local MLX via OpenCode 2.x Serve is enabled by default (guarded by MLXSerialQueue).
+  // Set OPENCODE_LOCAL_MLX=false to force the built-in streamText fallback engine.
+  OPENCODE_LOCAL_MLX: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "true").toLowerCase() !== "false"),
+
+  // Additional roots allowed for RAG ingestion. The active workspace is always
+  // allowed; leave empty to keep ingestion inside the workspace only.
+  OMNI_RAG_ALLOWED_ROOTS: z
+    .string()
+    .default("")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
 
   MCP_ENABLE_APPLE_SCRIPTS: z
     .string()

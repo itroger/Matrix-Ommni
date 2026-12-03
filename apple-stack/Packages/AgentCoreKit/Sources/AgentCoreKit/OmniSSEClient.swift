@@ -1,5 +1,64 @@
 import Foundation
 
+/// Minimal generic JSON value used to summarize arbitrary tool arguments
+/// without losing strongly-typed SSE envelope fields.
+private enum SSEJSONValue: Decodable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: SSEJSONValue])
+    case array([SSEJSONValue])
+    case null
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([SSEJSONValue].self) {
+            self = .array(value)
+        } else if let value = try? container.decode([String: SSEJSONValue].self) {
+            self = .object(value)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported JSON value"
+            )
+        }
+    }
+
+    var compactDescription: String {
+        switch self {
+        case .string(let value):
+            let trimmed = value.replacingOccurrences(of: "\n", with: " ")
+            if trimmed.count > 60 {
+                return "\"\(trimmed.prefix(57))…\""
+            }
+            return "\"\(trimmed)\""
+        case .number(let value):
+            if value.rounded() == value,
+               value >= Double(Int.min),
+               value <= Double(Int.max) {
+                return String(Int(value))
+            }
+            return String(value)
+        case .bool(let value):
+            return value ? "true" : "false"
+        case .object:
+            return "{…}"
+        case .array:
+            return "[…]"
+        case .null:
+            return "null"
+        }
+    }
+}
+
 /// Swift 6 Strict-Concurrency SSE frame parser and auto-reconnecting stream.
 public struct OmniSSEStream: Sendable {
     private let config: OmniServerConfiguration
@@ -107,6 +166,19 @@ public struct OmniSSEStream: Sendable {
         }
     }
 
+    private static func summarizeToolArgs(_ args: [String: SSEJSONValue]?) -> String {
+        guard let args, !args.isEmpty else { return "" }
+        let orderedKeys = args.keys.sorted()
+        let visible = orderedKeys.prefix(4).map { key in
+            "\(key)=\(args[key]!.compactDescription)"
+        }
+        var summary = visible.joined(separator: ", ")
+        if orderedKeys.count > 4 {
+            summary += ", …"
+        }
+        return String(summary.prefix(180))
+    }
+
     /// Decodes a single JSON SSE envelope emitted by `agent-server`.
     public static func decodeEvent(from jsonString: String) -> OmniSSEEvent? {
         guard let data = jsonString.data(using: .utf8) else { return nil }
@@ -177,7 +249,12 @@ public struct OmniSSEStream: Sendable {
 
         case "tool.call":
             struct P: Decodable {
-                struct Body: Decodable { let callId: String; let engine: EngineKind; let toolName: String }
+                struct Body: Decodable {
+                    let callId: String
+                    let engine: EngineKind
+                    let toolName: String
+                    let args: [String: SSEJSONValue]?
+                }
                 let payload: Body
             }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
@@ -186,7 +263,7 @@ public struct OmniSSEStream: Sendable {
                 callId: parsed.payload.callId,
                 engine: parsed.payload.engine,
                 toolName: parsed.payload.toolName,
-                argsSummary: parsed.payload.toolName
+                argsSummary: Self.summarizeToolArgs(parsed.payload.args)
             )
 
         case "tool.result":
@@ -208,19 +285,36 @@ public struct OmniSSEStream: Sendable {
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
             return .codeDiff(sessionId: env.sessionId, diff: parsed.payload)
 
-        case "approval.required":
+        case "approval.requested", "approval.required":
             struct P: Decodable { struct Body: Decodable { let request: ApprovalRequest }; let payload: Body }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
             return .approvalRequired(sessionId: env.sessionId, request: parsed.payload.request)
 
         case "approval.resolved":
-            struct P: Decodable { struct Body: Decodable { let approvalId: String; let status: ApprovalStatus }; let payload: Body }
+            struct P: Decodable {
+                struct Body: Decodable {
+                    let request: ApprovalRequest?
+                    let approvalId: String?
+                    let status: ApprovalStatus?
+                }
+                let payload: Body
+            }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
-            return .approvalResolved(
-                sessionId: env.sessionId,
-                approvalId: parsed.payload.approvalId,
-                status: parsed.payload.status
-            )
+            if let request = parsed.payload.request {
+                return .approvalResolved(
+                    sessionId: env.sessionId,
+                    approvalId: request.id,
+                    status: request.status
+                )
+            }
+            if let approvalId = parsed.payload.approvalId, let status = parsed.payload.status {
+                return .approvalResolved(
+                    sessionId: env.sessionId,
+                    approvalId: approvalId,
+                    status: status
+                )
+            }
+            return nil
 
         case "error":
             struct P: Decodable {

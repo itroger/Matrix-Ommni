@@ -166,10 +166,9 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
         400,
       );
     } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message.includes("outside allowed roots") ? 403 : 500;
+      return c.json({ error: message }, status);
     }
   });
 

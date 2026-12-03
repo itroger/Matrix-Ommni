@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { MDocument } from "@mastra/rag";
-import type {
-  PgVectorStore,
-  RagDocument,
-  RagSearchResult,
-  RagStats,
+import {
+  assertPathInsideRoots,
+  type PgVectorStore,
+  type RagDocument,
+  type RagSearchResult,
+  type RagStats,
 } from "@matrix-agent/core-infra";
 
 export type RagDocType = "markdown" | "text" | "json" | "html";
@@ -105,9 +106,14 @@ function inferDocType(filePath: string): RagDocType {
  */
 export class MatrixRagEngine {
   private readonly store: PgVectorStore;
+  private readonly allowedRoots: string[];
 
-  constructor(store: PgVectorStore) {
+  constructor(store: PgVectorStore, options?: { allowedRoots?: string[] }) {
     this.store = store;
+    this.allowedRoots = (options?.allowedRoots?.length
+      ? options.allowedRoots
+      : [process.cwd()]
+    ).map((root) => resolve(root));
   }
 
   private async chunkDocument(
@@ -238,6 +244,7 @@ export class MatrixRagEngine {
     if (!existsSync(absPath)) {
       throw new Error(`Path does not exist: ${absPath}`);
     }
+    assertPathInsideRoots(this.allowedRoots, absPath);
 
     const recursive = input.recursive ?? true;
     const maxFiles = Math.min(Math.max(input.maxFiles ?? 60, 1), 300);
@@ -278,6 +285,7 @@ export class MatrixRagEngine {
     for (const filePath of fileList) {
       const title = basename(filePath);
       try {
+        assertPathInsideRoots(this.allowedRoots, filePath);
         const fstat = statSync(filePath);
         if (fstat.size === 0 || fstat.size > MAX_FILE_BYTES) {
           skippedCount += 1;

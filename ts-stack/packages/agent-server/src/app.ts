@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,6 +40,24 @@ export interface AgentServerRuntime {
   bus: SSEEventBus;
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const PLACEHOLDER_AUTH_TOKEN = "change-me-in-tailscale-or-local";
+
+function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
+}
+
+function tokensMatch(actual: string, expected: string): boolean {
+  const actualBytes = Buffer.from(actual, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  if (actualBytes.length !== expectedBytes.length) return false;
+  return timingSafeEqual(actualBytes, expectedBytes);
+}
+
+function expandHomePath(rawPath: string): string {
+  return rawPath.startsWith("~/") ? join(homedir(), rawPath.slice(2)) : rawPath;
+}
+
 export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime {
   const app = new Hono();
   const embedder = new EmbeddingProvider(config);
@@ -59,7 +78,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     mcpRegistry,
   });
 
-  const ragEngine = new MatrixRagEngine(store);
+  const ragEngine = new MatrixRagEngine(store, {
+    allowedRoots: [
+      config.OPENCODE_DEFAULT_WORKSPACE,
+      ...config.OMNI_RAG_ALLOWED_ROOTS.map(expandHomePath),
+    ],
+  });
 
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
@@ -96,15 +120,56 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   const activeTurnAborts = new Map<string, AbortController>();
 
-  app.use("*", cors());
+  // ---------------------------------------------------------------------------
+  // Local API security boundary
+  // ---------------------------------------------------------------------------
+  const configuredToken = config.OMNI_AUTH_TOKEN?.trim() ?? "";
+  const authEnabled =
+    configuredToken.length > 0 && configuredToken !== PLACEHOLDER_AUTH_TOKEN;
 
-  // Optional Bearer token guard for Tailscale / multi-device access
+  // Never silently expose an unauthenticated API outside the loopback interface.
+  if (!isLoopbackHost(config.OMNI_HOST) && !authEnabled) {
+    throw new Error(
+      `Refusing to bind Matrix Agent to non-loopback host "${config.OMNI_HOST}" without a non-placeholder OMNI_AUTH_TOKEN.`,
+    );
+  }
+
+  if (!authEnabled) {
+    console.warn(
+      "[Matrix Agent] OMNI_AUTH_TOKEN is not configured; API access is limited to loopback and allowed browser origins.",
+    );
+  }
+
+  const allowedOrigins = new Set(config.OMNI_ALLOWED_ORIGINS);
+
+  // Reject cross-origin browser traffic from unapproved origins even for simple
+  // requests that would otherwise bypass CORS read restrictions.
+  app.use("*", async (c, next) => {
+    const origin = c.req.header("Origin");
+    if (origin && !allowedOrigins.has(origin)) {
+      return c.json({ error: "Origin not allowed" }, 403);
+    }
+    return next();
+  });
+
+  app.use(
+    "*",
+    cors({
+      origin: (origin) => (allowedOrigins.has(origin) ? origin : undefined),
+      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowHeaders: ["Content-Type", "Authorization", "Last-Event-ID"],
+      maxAge: 86_400,
+    }),
+  );
+
+  // Bearer token guard. Required for any non-loopback bind; optional for local
+  // loopback-only development (browser origins are still restricted above).
   app.use("/api/*", async (c, next) => {
-    if (!config.OMNI_AUTH_TOKEN || config.OMNI_AUTH_TOKEN === "change-me-in-tailscale-or-local") {
+    if (!authEnabled) {
       return next();
     }
-    const authHeader = c.req.header("Authorization");
-    if (authHeader !== `Bearer ${config.OMNI_AUTH_TOKEN}`) {
+    const authHeader = c.req.header("Authorization") ?? "";
+    if (!tokensMatch(authHeader, `Bearer ${configuredToken}`)) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     return next();

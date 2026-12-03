@@ -19,6 +19,14 @@ export interface ExternalMCPServerConfig {
   defaultRiskLevel?: ApprovalRiskLevel;
 }
 
+/** Escapes a value embedded inside an AppleScript double-quoted string. */
+function escapeAppleScriptString(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r?\n/g, "\\n");
+}
+
 async function runAppleScript(script: string): Promise<string> {
   const proc = Bun.spawn(["osascript", "-e", script], {
     stdout: "pipe",
@@ -190,8 +198,8 @@ export class MCPRegistry {
         },
       },
       execute: async (args) => {
-        const title = String(args.title ?? "Untitled").replace(/"/g, '\\"');
-        const body = String(args.body ?? "").replace(/"/g, '\\"');
+        const title = escapeAppleScriptString(String(args.title ?? "Untitled"));
+        const body = escapeAppleScriptString(String(args.body ?? ""));
         const script = `
           tell application "Notes"
             make new note at folder "Notes" with properties {name:"${title}", body:"${body}"}

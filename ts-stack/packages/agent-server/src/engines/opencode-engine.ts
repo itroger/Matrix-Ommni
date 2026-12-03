@@ -1,12 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import { streamText, tool, type CoreTool } from "ai";
 import { z } from "zod";
 import type { ApprovalRiskLevel, CodeDiffPayload, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
+  isSafeReadOnlyShellCommand,
+  resolveInsideRoot,
   sanitizeConversationHistory,
   type CoreConfig,
   type ModelRouter,
@@ -36,6 +38,8 @@ export interface OpenCodeEngineDeps {
  */
 export class OpenCodeV2Engine {
   private readonly deps: OpenCodeEngineDeps;
+  private readonly configuredClient: OpenCodeClient;
+  private readonly configuredUrl: string;
   private opencodeClient: OpenCodeClient;
   private discoveredUrl: string | null = null;
   private vercelKeySynced = false;
@@ -44,16 +48,29 @@ export class OpenCodeV2Engine {
 
   constructor(deps: OpenCodeEngineDeps) {
     this.deps = deps;
-    this.opencodeClient = OpenCode.make({
-      baseUrl: deps.config.OPENCODE_SERVER_URL.replace(/\/+$/, ""),
-    });
+    this.configuredUrl = deps.config.OPENCODE_SERVER_URL.replace(/\/+$/, "");
+    this.configuredClient = OpenCode.make({ baseUrl: this.configuredUrl });
+    this.opencodeClient = this.configuredClient;
   }
 
   /**
-   * Discovers the authenticated local OpenCode 2.x service via `@opencode/client/service`
-   * (with Basic Auth headers from `~/.config/opencode/service.json`), falling back to `OPENCODE_SERVER_URL`.
+   * Resolves the OpenCode client. An explicitly configured `OPENCODE_SERVER_URL`
+   * always wins when reachable, so local Code Mode cannot silently attach to an
+   * unrelated auto-discovered OpenCode instance. `Service.discover()` is only a
+   * fallback when the configured server is unavailable.
    */
   private async resolveClient(): Promise<OpenCodeClient> {
+    try {
+      await this.configuredClient.server.info({ signal: AbortSignal.timeout(800) });
+      if (this.discoveredUrl !== this.configuredUrl) {
+        this.opencodeClient = this.configuredClient;
+        this.discoveredUrl = this.configuredUrl;
+      }
+      return this.opencodeClient;
+    } catch {
+      // Fall through to service discovery
+    }
+
     try {
       const endpoint = await Service.discover();
       if (endpoint?.url) {
@@ -76,8 +93,8 @@ export class OpenCodeV2Engine {
    * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
    * provider (`mlx-local`) so OpenCode 2.4.3 can execute local Apple Silicon models natively.
    */
-  private ensureLocalMLXProviderConfig(): void {
-    if (this.mlxProviderSynced) return;
+  private ensureLocalMLXProviderConfig(): boolean {
+    if (this.mlxProviderSynced) return true;
     try {
       const configDir = join(homedir(), ".config", "opencode");
       const configPath = join(configDir, "opencode.json");
@@ -119,8 +136,10 @@ export class OpenCodeV2Engine {
       const nextConfig = { ...existing, providers };
       writeFileSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n", "utf8");
       this.mlxProviderSynced = true;
+      return true;
     } catch {
-      // Non-fatal: OpenCode may still have mlx-local configured externally
+      // Non-fatal: OpenCode may already have mlx-local configured externally.
+      return false;
     }
   }
 
@@ -170,13 +189,15 @@ export class OpenCodeV2Engine {
       .join("\n\n");
 
     const opencodeHealth = await this.checkHealth();
-    // Unify BOTH Cloud (Vercel AI Gateway) and Local MLX onto live OpenCode 2.4.3 Serve.
-    // Local MLX turns remain guarded by MLXSerialQueue to prevent Apple Silicon unified memory OOM.
-    const useOpenCodeV2 = opencodeHealth.ok;
-
-    if (useOpenCodeV2 && resolved.isLocal) {
+    // Cloud always prefers OpenCode Serve. Local MLX only uses it when explicitly
+    // enabled because it depends on OpenCode loading the generated `mlx-local`
+    // provider config; the built-in streamText path is a reliable fallback.
+    const localProviderReady =
+      !resolved.isLocal ||
+      !this.deps.config.OPENCODE_LOCAL_MLX ||
       this.ensureLocalMLXProviderConfig();
-    }
+    const useOpenCodeV2 =
+      opencodeHealth.ok && (!resolved.isLocal || this.deps.config.OPENCODE_LOCAL_MLX) && localProviderReady;
 
     const openCodeModel =
       resolved.provider === "vercel-ai-gateway"
@@ -211,7 +232,7 @@ export class OpenCodeV2Engine {
             resolved,
             `opencode:mlx:${session.id}`,
             runOpenCode,
-            { priority: "normal" },
+            { priority: "normal", signal },
           )
         : await runOpenCode();
     } else {
@@ -407,7 +428,7 @@ export class OpenCodeV2Engine {
             throw streamError instanceof Error ? streamError : new Error(String(streamError));
           }
         },
-        { priority: "high" },
+        { priority: "high", signal },
       );
     }
 
@@ -584,7 +605,12 @@ export class OpenCodeV2Engine {
         await this.deps.store.updateOpenCodeSessionId(session.id, remoteId);
       }
 
-      this.ensuredSessions.set(remoteId!, { workspacePath, modelKey });
+      // A rehydrated remote session (e.g. after restart) must still switch to the
+      // requested model, so only trust `modelKey` for newly created sessions.
+      this.ensuredSessions.set(remoteId!, {
+        workspacePath,
+        modelKey: exists ? undefined : modelKey,
+      });
     } else if (cached.workspacePath !== workspacePath) {
       await client.session
         .move({
@@ -596,12 +622,17 @@ export class OpenCodeV2Engine {
     }
 
     if (model && cached?.modelKey !== modelKey) {
-      await client.session
-        .switchModel({
+      try {
+        await client.session.switchModel({
           sessionID: remoteId!,
           model,
-        })
-        .catch(() => {});
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `Failed to switch OpenCode session ${remoteId} to ${model.providerID}/${model.id}: ${detail}`,
+        );
+      }
       const state = this.ensuredSessions.get(remoteId!);
       if (state) state.modelKey = modelKey;
     }
@@ -622,6 +653,20 @@ export class OpenCodeV2Engine {
     model?: { providerID: string; id: string },
     signal?: AbortSignal,
   ): Promise<string> {
+    const timeoutMs = this.deps.config.OPENCODE_TIMEOUT_MS;
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    let timedOut = false;
+    const onTimeout = () => {
+      timedOut = true;
+    };
+    timeoutSignal.addEventListener("abort", onTimeout, { once: true });
+
+    if (combinedSignal.aborted) {
+      timeoutSignal.removeEventListener("abort", onTimeout);
+      throw new Error("OpenCode turn aborted before start");
+    }
+
     const client = await this.resolveClient();
     const opencodeSessionId = await this.ensureRemoteSession(client, session, workspacePath, model);
 
@@ -630,7 +675,18 @@ export class OpenCodeV2Engine {
       void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
       streamController.abort();
     };
-    signal?.addEventListener("abort", onParentAbort, { once: true });
+    combinedSignal.addEventListener("abort", onParentAbort, { once: true });
+
+    if (combinedSignal.aborted) {
+      void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
+      combinedSignal.removeEventListener("abort", onParentAbort);
+      timeoutSignal.removeEventListener("abort", onTimeout);
+      throw new Error(
+        timedOut
+          ? `OpenCode turn timed out after ${timeoutMs}ms`
+          : "OpenCode turn aborted before start",
+      );
+    }
 
     let fullText = "";
     let executionError: Error | null = null;
@@ -777,11 +833,18 @@ export class OpenCodeV2Engine {
       if (executionError) {
         throw executionError;
       }
-      if (!signal?.aborted && !streamController.signal.aborted) {
+      if (timedOut) {
+        throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
+      }
+      if (signal?.aborted) {
+        throw new Error("OpenCode turn aborted");
+      }
+      if (!streamController.signal.aborted) {
         throw err;
       }
     } finally {
-      signal?.removeEventListener("abort", onParentAbort);
+      combinedSignal.removeEventListener("abort", onParentAbort);
+      timeoutSignal.removeEventListener("abort", onTimeout);
       streamController.abort();
     }
 
@@ -793,10 +856,10 @@ export class OpenCodeV2Engine {
     workspacePath: string,
     command: string,
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-    const destructivePattern =
-      /\b(rm\s+-rf|sudo|mkfs|dd\s+if=|git\s+push\s+.*--force|git\s+reset\s+--hard|chmod\s+-R\s+777)\b/i;
-
-    if (destructivePattern.test(command)) {
+    // Only simple read-only commands with relative paths run without approval.
+    // Everything else (builds, installs, pipes, absolute paths, writes) is gated
+    // so a model cannot silently execute arbitrary shell actions.
+    if (!isSafeReadOnlyShellCommand(command)) {
       const approval = await this.deps.approvalGate.requireApproval({
         sessionId: session.id,
         engine: "opencode",
@@ -816,6 +879,7 @@ export class OpenCodeV2Engine {
 
     const proc = Bun.spawn(["/bin/zsh", "-lc", command], {
       cwd: workspacePath,
+      env: { ...process.env, GIT_PAGER: "cat", PAGER: "cat" },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -899,9 +963,9 @@ export class OpenCodeV2Engine {
         }),
         execute: async ({ path }) => {
           const rel = path?.trim() || ".";
-          const target = resolve(workspacePath, rel);
           const callId = emitCall("list_directory", { path: rel });
           try {
+            const target = resolveInsideRoot(workspacePath, rel);
             if (!existsSync(target) || !statSync(target).isDirectory()) {
               const out = { error: `Directory not found: ${rel}` };
               emitResult(callId, "list_directory", "error", out);
@@ -930,9 +994,9 @@ export class OpenCodeV2Engine {
           endLine: z.number().int().positive().optional(),
         }),
         execute: async ({ path, startLine, endLine }) => {
-          const target = resolve(workspacePath, path);
           const callId = emitCall("read_file", { path, startLine, endLine });
           try {
+            const target = resolveInsideRoot(workspacePath, path);
             if (!existsSync(target) || !statSync(target).isFile()) {
               const out = { error: `File not found: ${path}` };
               emitResult(callId, "read_file", "error", out);
@@ -961,9 +1025,9 @@ export class OpenCodeV2Engine {
           subpath: z.string().optional().describe("Optional relative subdirectory"),
         }),
         execute: async ({ pattern, subpath }) => {
-          const target = resolve(workspacePath, subpath?.trim() || ".");
           const callId = emitCall("grep_search", { pattern, subpath });
           try {
+            const target = resolveInsideRoot(workspacePath, subpath?.trim() || ".");
             const proc = Bun.spawn(
               [
                 "grep",
@@ -997,10 +1061,10 @@ export class OpenCodeV2Engine {
           content: z.string().describe("Full file content to write"),
         }),
         execute: async ({ path, content }) => {
-          const target = resolve(workspacePath, path);
-          const relPath = relative(workspacePath, target) || path;
-          const callId = emitCall("write_file", { path: relPath });
+          const callId = emitCall("write_file", { path });
           try {
+            const target = resolveInsideRoot(workspacePath, path);
+            const relPath = relative(workspacePath, target) || path;
             const existed = existsSync(target) && statSync(target).isFile();
             const originalContent = existed ? readFileSync(target, "utf8") : "";
             const approval = await this.deps.approvalGate.requireApproval({
@@ -1043,10 +1107,10 @@ export class OpenCodeV2Engine {
           replacement: z.string().describe("Replacement text"),
         }),
         execute: async ({ path, target: targetText, replacement }) => {
-          const filePath = resolve(workspacePath, path);
-          const relPath = relative(workspacePath, filePath) || path;
-          const callId = emitCall("edit_file", { path: relPath });
+          const callId = emitCall("edit_file", { path });
           try {
+            const filePath = resolveInsideRoot(workspacePath, path);
+            const relPath = relative(workspacePath, filePath) || path;
             if (!existsSync(filePath) || !statSync(filePath).isFile()) {
               const out = { error: `File not found: ${relPath}` };
               emitResult(callId, "edit_file", "error", out);

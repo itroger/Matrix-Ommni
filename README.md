@@ -75,6 +75,14 @@ psql "$DATABASE_URL" -f infra/postgres/001_init.sql
 cd ts-stack && bun install
 ```
 
+### 安全默认值
+
+- 默认仅监听 `127.0.0.1`；绑定 `0.0.0.0` / Tailscale 前必须设置非占位 `OMNI_AUTH_TOKEN`，否则服务拒绝启动。
+- 浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 3000、3001）。
+- RAG 入库默认只允许当前项目目录，附加目录需配置 `OMNI_RAG_ALLOWED_ROOTS`。
+- Code 模式文件工具限制在项目目录内；shell 仅只读命令免审批，其余命令统一进入 `ApprovalGate`。
+- 本地 MLX 通过 OpenCode Serve 执行默认关闭；需要时设置 `OPENCODE_LOCAL_MLX=true`。
+
 ### 2. 启动后端与各端客户端
 
 #### 一键启动全栈（PostgreSQL + MLX + OpenCode + Agent Server + CLI）
