@@ -1,6 +1,30 @@
-import type { OmniSSEEvent } from "@matrix-agent/shared-types";
+import type { CodeDiffPayload, EngineKind, OmniSSEEvent } from "@matrix-agent/shared-types";
 
 export type SSEListener = (event: OmniSSEEvent) => void;
+
+export interface ActiveStreamToolSnapshot {
+  callId: string;
+  engine: EngineKind;
+  toolName: string;
+  args: Record<string, unknown>;
+  status: "running" | "success" | "error";
+  result?: unknown;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export interface ActiveStreamSnapshot {
+  sessionId: string;
+  messageId: string;
+  engine: EngineKind;
+  modelId?: string;
+  content: string;
+  reasoning: string;
+  tools: ActiveStreamToolSnapshot[];
+  diffs: CodeDiffPayload[];
+  startedAt: string;
+  updatedAt: string;
+}
 
 interface Subscriber {
   id: string;
@@ -11,16 +35,111 @@ interface Subscriber {
 /**
  * Global SSE Event Bus for Matrix Agent.
  * Fans out streaming tokens, code diffs, and approval requests to all connected devices
- * (CLI, Web, macOS, iPhone) and keeps a bounded ring buffer for `Last-Event-ID` replay.
+ * (CLI, Web, macOS, iPhone), keeps a bounded ring buffer for `Last-Event-ID` replay,
+ * and tracks live in-flight streaming snapshots so switching sessions or refreshing mid-turn
+ * resumes seamlessly without losing already-streamed tokens.
  */
 export class SSEEventBus {
   private readonly subscribers = new Map<string, Subscriber>();
   private readonly history: OmniSSEEvent[] = [];
+  private readonly activeStreams = new Map<string, ActiveStreamSnapshot>();
   private readonly maxHistory: number;
   private sequence = 0;
 
   constructor(maxHistory = 500) {
     this.maxHistory = maxHistory;
+  }
+
+  getActiveStream(sessionId: string): ActiveStreamSnapshot | null {
+    const snap = this.activeStreams.get(sessionId);
+    if (!snap) return null;
+    return {
+      ...snap,
+      tools: snap.tools.map((t) => ({ ...t })),
+      diffs: [...snap.diffs],
+    };
+  }
+
+  clearActiveStream(sessionId: string): void {
+    this.activeStreams.delete(sessionId);
+  }
+
+  private updateActiveStream(event: OmniSSEEvent): void {
+    const { sessionId } = event;
+    switch (event.type) {
+      case "message.started": {
+        this.activeStreams.set(sessionId, {
+          sessionId,
+          messageId: event.payload.messageId,
+          engine: event.payload.engine,
+          modelId: event.payload.modelId,
+          content: "",
+          reasoning: "",
+          tools: [],
+          diffs: [],
+          startedAt: event.timestamp,
+          updatedAt: event.timestamp,
+        });
+        break;
+      }
+      case "message.delta": {
+        const snap = this.activeStreams.get(sessionId);
+        if (snap && snap.messageId === event.payload.messageId) {
+          snap.content += event.payload.delta;
+          if (event.payload.reasoningDelta) {
+            snap.reasoning += event.payload.reasoningDelta;
+          }
+          snap.updatedAt = event.timestamp;
+        }
+        break;
+      }
+      case "tool.call": {
+        const snap = this.activeStreams.get(sessionId);
+        if (snap) {
+          snap.tools.push({
+            callId: event.payload.callId,
+            engine: event.payload.engine,
+            toolName: event.payload.toolName,
+            args: event.payload.args,
+            status: "running",
+            startedAt: event.timestamp,
+          });
+          snap.updatedAt = event.timestamp;
+        }
+        break;
+      }
+      case "tool.result": {
+        const snap = this.activeStreams.get(sessionId);
+        if (snap) {
+          const tool = snap.tools.find((t) => t.callId === event.payload.callId);
+          if (tool) {
+            tool.status = event.payload.ok ? "success" : "error";
+            tool.result = event.payload.result;
+            tool.completedAt = event.timestamp;
+          }
+          snap.updatedAt = event.timestamp;
+        }
+        break;
+      }
+      case "code.diff": {
+        const snap = this.activeStreams.get(sessionId);
+        if (snap) {
+          snap.diffs = [
+            event.payload,
+            ...snap.diffs.filter((d) => d.filePath !== event.payload.filePath),
+          ];
+          snap.updatedAt = event.timestamp;
+        }
+        break;
+      }
+      case "message.completed":
+      case "error": {
+        this.activeStreams.delete(sessionId);
+        break;
+      }
+      default:
+        break;
+    }
   }
 
   nextEventId(): string {
@@ -40,6 +159,8 @@ export class SSEEventBus {
       type,
       payload,
     } as OmniSSEEvent;
+
+    this.updateActiveStream(event);
 
     this.history.push(event);
     if (this.history.length > this.maxHistory) {

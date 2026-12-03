@@ -102,6 +102,7 @@ export function useOmniWorkbench() {
 
   const activeSessionIdRef = useRef<string | null>(null);
   const modeRef = useRef<InteractionMode>(mode);
+  const selectSeqRef = useRef(0);
   const streamStartRef = useRef(0);
   const streamCharsRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -150,25 +151,26 @@ export function useOmniWorkbench() {
         return;
       }
 
-      if (currentSid && event.sessionId !== currentSid && event.sessionId !== "global") {
+      if (event.type === "session.updated") {
+        const updated = event.payload.session;
+        if (updated.id === currentSid) {
+          setActiveSession(updated);
+          setMode(updated.mode);
+        }
+        setSessions((prev) =>
+          prev.some((s) => s.id === updated.id)
+            ? prev.map((s) => (s.id === updated.id ? updated : s))
+            : [updated, ...prev],
+        );
+        return;
+      }
+
+      // Strictly ignore per-session streaming events unless they match the currently open session
+      if (!currentSid || event.sessionId !== currentSid) {
         return;
       }
 
       switch (event.type) {
-        case "session.updated": {
-          const updated = event.payload.session;
-          if (updated.id === currentSid) {
-            setActiveSession(updated);
-            setMode(updated.mode);
-          }
-          setSessions((prev) =>
-            prev.some((s) => s.id === updated.id)
-              ? prev.map((s) => (s.id === updated.id ? updated : s))
-              : [updated, ...prev],
-          );
-          break;
-        }
-
         case "mode.switched": {
           setMode(event.payload.to);
           const label = event.payload.to === "code" ? "Code" : "Chat";
@@ -219,11 +221,32 @@ export function useOmniWorkbench() {
 
         case "message.delta": {
           const { messageId, delta, reasoningDelta } = event.payload;
+          if (streamStartRef.current === 0) {
+            streamStartRef.current = Date.now();
+          }
+          setIsRunning(true);
           streamCharsRef.current += delta.length + (reasoningDelta?.length ?? 0);
           const elapsed = Math.max(0.15, (Date.now() - streamStartRef.current) / 1000);
           setLiveTps(Math.round((streamCharsRef.current / 4 / elapsed) * 10) / 10);
-          setTranscript((prev) =>
-            prev.map((item) =>
+          setTranscript((prev) => {
+            if (!prev.some((m) => m.id === messageId)) {
+              return [
+                ...prev,
+                {
+                  id: messageId,
+                  role: "assistant",
+                  mode: modeRef.current,
+                  content: delta,
+                  reasoning: reasoningDelta ?? "",
+                  tools: [],
+                  diffs: [],
+                  streaming: true,
+                  createdAt: event.timestamp,
+                  startedAtMs: streamStartRef.current,
+                },
+              ];
+            }
+            return prev.map((item) =>
               item.id === messageId
                 ? {
                     ...item,
@@ -231,10 +254,11 @@ export function useOmniWorkbench() {
                     reasoning: reasoningDelta
                       ? (item.reasoning ?? "") + reasoningDelta
                       : item.reasoning,
+                    streaming: true,
                   }
                 : item,
-            ),
-          );
+            );
+          });
           break;
         }
 
@@ -426,7 +450,12 @@ export function useOmniWorkbench() {
   }, [client, handleSSEEvent, refreshTelemetry]);
 
   const startNewSession = useCallback(() => {
+    selectSeqRef.current += 1;
     setActiveSession(null);
+    activeSessionIdRef.current = null;
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem("matrix-active-session-id");
+    }
     setTranscript([]);
     setSessionDiffs([]);
     setSelectedDiffPath(null);
@@ -480,19 +509,63 @@ export function useOmniWorkbench() {
 
   const selectSession = useCallback(
     async (sessionId: string) => {
+      const seq = ++selectSeqRef.current;
       try {
-        const { session, messages } = await client.getSession(sessionId);
+        const { session, messages, activeStream } = await client.getSession(sessionId);
+        if (seq !== selectSeqRef.current) return;
+
+        activeSessionIdRef.current = session.id;
         setActiveSession(session);
         setMode(session.mode);
         setModelTierByMode((prev) => ({ ...prev, [session.mode]: session.modelTier }));
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem("matrix-active-session-id", session.id);
+        }
         if (session.mode === "code" && session.workspacePath) {
           setWorkspacePath(session.workspacePath);
         }
-        setTranscript(mapPersistedMessages(messages));
-        setSessionDiffs([]);
-        setSelectedDiffPath(null);
-        setIsRunning(false);
+
+        const mapped = mapPersistedMessages(messages);
+        if (activeStream && !mapped.some((m) => m.id === activeStream.messageId)) {
+          const startedAtMs = Date.parse(activeStream.startedAt) || Date.now();
+          streamStartRef.current = startedAtMs;
+          streamCharsRef.current = activeStream.content.length + activeStream.reasoning.length;
+          mapped.push({
+            id: activeStream.messageId,
+            role: "assistant",
+            mode: activeStream.engine === "opencode" ? "code" : "chat",
+            engine: activeStream.engine,
+            modelId: activeStream.modelId,
+            content: activeStream.content,
+            reasoning: activeStream.reasoning,
+            tools: activeStream.tools.map((t) => ({
+              callId: t.callId,
+              engine: t.engine,
+              toolName: t.toolName,
+              args: t.args,
+              status: t.status,
+              result: t.result,
+              startedAtMs: Date.parse(t.startedAt) || startedAtMs,
+              completedAtMs: t.completedAt ? Date.parse(t.completedAt) : undefined,
+            })),
+            diffs: activeStream.diffs,
+            streaming: true,
+            createdAt: activeStream.startedAt,
+            startedAtMs,
+          });
+          setTranscript(mapped);
+          setSessionDiffs(activeStream.diffs);
+          setSelectedDiffPath(activeStream.diffs[0]?.filePath ?? null);
+          setIsRunning(true);
+        } else {
+          setTranscript(mapped);
+          setSessionDiffs([]);
+          setSelectedDiffPath(null);
+          setIsRunning(false);
+          setLiveTps(0);
+        }
       } catch (err) {
+        if (seq !== selectSeqRef.current) return;
         notify(err instanceof Error ? err.message : "Failed to load session", "error");
       }
     },
@@ -538,10 +611,14 @@ export function useOmniWorkbench() {
   const switchMode = useCallback(
     async (nextMode: InteractionMode) => {
       if (nextMode === modeRef.current) return;
+      selectSeqRef.current += 1;
       setMode(nextMode);
       // Directly enter a clean new conversation page in the target mode (strict Chat/Code isolation)
       setActiveSession(null);
       activeSessionIdRef.current = null;
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem("matrix-active-session-id");
+      }
       setTranscript([]);
       setSessionDiffs([]);
       setSelectedDiffPath(null);
@@ -550,6 +627,15 @@ export function useOmniWorkbench() {
     },
     [],
   );
+
+  // Restore last active session on page refresh so in-flight streams resume seamlessly
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const savedSessionId = window.sessionStorage.getItem("matrix-active-session-id");
+    if (savedSessionId) {
+      void selectSession(savedSessionId);
+    }
+  }, [selectSession]);
 
   const sendMessage = useCallback(
     async (rawText: string) => {
@@ -568,6 +654,9 @@ export function useOmniWorkbench() {
           const created = current;
           setActiveSession(created);
           activeSessionIdRef.current = created.id;
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem("matrix-active-session-id", created.id);
+          }
           setSessions((prev) =>
             prev.some((s) => s.id === created.id)
               ? prev.map((s) => (s.id === created.id ? created : s))

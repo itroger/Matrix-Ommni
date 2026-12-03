@@ -248,7 +248,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messages = await store.listMessages(session.id, 100);
-    return c.json({ session, messages });
+    const activeStream = bus.getActiveStream(session.id);
+    return c.json({ session, messages, activeStream });
   });
 
   app.patch("/api/v1/sessions/:id", async (c) => {
@@ -465,6 +466,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       ctrl.abort();
       activeTurnAborts.delete(sessionId);
     }
+    bus.clearActiveStream(sessionId);
     return c.json({ aborted: Boolean(ctrl) });
   });
 

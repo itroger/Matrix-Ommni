@@ -1,7 +1,9 @@
 import {
   type ApprovalDecisionRequest,
   type ApprovalRequest,
+  type CodeDiffPayload,
   type CreateSessionRequest,
+  type EngineKind,
   type Message,
   type OmniSSEEvent,
   OmniSSEEventSchema,
@@ -9,6 +11,30 @@ import {
   type Session,
   type SwitchModeRequest,
 } from "@matrix-agent/shared-types";
+
+export interface ActiveStreamToolSnapshot {
+  callId: string;
+  engine: EngineKind;
+  toolName: string;
+  args: Record<string, unknown>;
+  status: "running" | "success" | "error";
+  result?: unknown;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export interface ActiveStreamSnapshot {
+  sessionId: string;
+  messageId: string;
+  engine: EngineKind;
+  modelId?: string;
+  content: string;
+  reasoning: string;
+  tools: ActiveStreamToolSnapshot[];
+  diffs: CodeDiffPayload[];
+  startedAt: string;
+  updatedAt: string;
+}
 
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
 
@@ -281,12 +307,20 @@ export class OmniClient {
     return data.sessions;
   }
 
-  async getSession(sessionId: string): Promise<{ session: Session; messages: Message[] }> {
+  async getSession(sessionId: string): Promise<{
+    session: Session;
+    messages: Message[];
+    activeStream?: ActiveStreamSnapshot | null;
+  }> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getSession failed: ${res.status}`);
-    return (await res.json()) as { session: Session; messages: Message[] };
+    return (await res.json()) as {
+      session: Session;
+      messages: Message[];
+      activeStream?: ActiveStreamSnapshot | null;
+    };
   }
 
   async renameSession(sessionId: string, title: string): Promise<Session> {

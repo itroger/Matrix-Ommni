@@ -58,6 +58,7 @@ public final class OmniSessionStore {
     }
 
     private var sseTask: Task<Void, Never>?
+    private var selectSeq: Int = 0
 
     public init(configuration: OmniServerConfiguration = .localDefault, platform: ClientPlatform) {
         self.platform = platform
@@ -120,6 +121,7 @@ public final class OmniSessionStore {
     }
 
     public func startNewSession() {
+        selectSeq += 1
         activeSession = nil
         transcript = []
         isRunning = false
@@ -127,15 +129,18 @@ public final class OmniSessionStore {
     }
 
     public func selectSession(_ sessionId: String) async {
+        selectSeq += 1
+        let currentSeq = selectSeq
         do {
-            let (session, messages) = try await client.getSession(sessionId: sessionId)
+            let (session, messages, activeStream) = try await client.getSession(sessionId: sessionId)
+            guard currentSeq == selectSeq else { return }
             activeSession = session
             mode = session.mode
             modelTierByMode[session.mode] = session.modelTier
             if session.mode == .code, let ws = session.workspacePath {
                 workspacePath = ws
             }
-            transcript = messages.map {
+            var mapped = messages.map {
                 TranscriptEntry(
                     id: $0.id,
                     role: $0.role,
@@ -150,8 +155,36 @@ public final class OmniSessionStore {
                     createdAt: $0.createdAt
                 )
             }
-            isRunning = false
+            if let live = activeStream, !mapped.contains(where: { $0.id == live.messageId }) {
+                mapped.append(
+                    TranscriptEntry(
+                        id: live.messageId,
+                        role: .assistant,
+                        mode: live.engine == .opencode ? .code : .chat,
+                        modelId: live.modelId,
+                        content: live.content,
+                        reasoning: live.reasoning,
+                        tools: live.tools.map {
+                            TranscriptToolItem(
+                                callId: $0.callId,
+                                toolName: $0.toolName,
+                                status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .running
+                            )
+                        },
+                        diffs: live.diffs,
+                        streaming: true,
+                        error: nil,
+                        createdAt: live.startedAt
+                    )
+                )
+                transcript = mapped
+                isRunning = true
+            } else {
+                transcript = mapped
+                isRunning = false
+            }
         } catch {
+            guard currentSeq == selectSeq else { return }
             lastError = error.localizedDescription
         }
     }
@@ -359,11 +392,29 @@ public final class OmniSessionStore {
 
         case .messageDelta(let sessionId, let messageId, let delta, let reasoningDelta):
             guard sessionId == activeSession?.id else { return }
+            isRunning = true
             if let idx = transcript.firstIndex(where: { $0.id == messageId }) {
                 transcript[idx].content += delta
                 if let r = reasoningDelta, !r.isEmpty {
                     transcript[idx].reasoning += r
                 }
+                transcript[idx].streaming = true
+            } else {
+                transcript.append(
+                    TranscriptEntry(
+                        id: messageId,
+                        role: .assistant,
+                        mode: mode,
+                        modelId: nil,
+                        content: delta,
+                        reasoning: reasoningDelta ?? "",
+                        tools: [],
+                        diffs: [],
+                        streaming: true,
+                        error: nil,
+                        createdAt: ISO8601DateFormatter().string(from: Date())
+                    )
+                )
             }
 
         case .messageCompleted(let sessionId, let messageId, let content, _, let modelId, _):

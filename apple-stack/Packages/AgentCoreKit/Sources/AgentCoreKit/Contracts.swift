@@ -371,3 +371,25 @@ public struct TelemetrySummary: Codable, Sendable, Equatable {
     public let errorCount: Int
     public let avgDurationMs: Int
 }
+
+public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
+    public let callId: String
+    public let engine: EngineKind
+    public let toolName: String
+    public let status: String
+    public let startedAt: String
+    public let completedAt: String?
+}
+
+public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let messageId: String
+    public let engine: EngineKind
+    public let modelId: String?
+    public let content: String
+    public let reasoning: String
+    public let tools: [ActiveStreamToolSnapshot]
+    public let diffs: [CodeDiffPayload]
+    public let startedAt: String
+    public let updatedAt: String
+}
