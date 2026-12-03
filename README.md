@@ -1,54 +1,125 @@
 # Matrix Agent
 
-个人全栈多端 AI Agent 系统，完整支持 **聊天模式（Chat Mode / Mastra）** 与 **编码模式（Code Mode / OpenCode V2）**，打通 **CLI、Web、macOS、iPhone** 四端。
+个人全栈多端 AI Agent 系统，完整支持 **Chat 模式（Mastra）** 与 **Code 模式（OpenCode 2.x）**，打通 **CLI、Web、macOS、iPhone** 四端统一体验。
 
-## 架构总览
+---
 
-- **本地推理层**：Apple Silicon + `mlx-lm` (`mlx_lm.server` `:8080`, `launchd` 守护) + `core-infra` 串行队列锁防统一内存 OOM。
-- **云端模型路由**：Vercel AI SDK (`@ai-sdk/openai-compatible` + `@ai-sdk/anthropic`) 统一路由本地 `mlx-lm` 与 Claude / DeepSeek。
-- **同构双核后端 (`ts-stack/packages/agent-server`)**：Bun + Hono (`:3000`) + 全局 SSE 事件总线 + Mastra (Chat Mode) + OpenCode V2 (Code Mode) + 双向记忆桥接器 + 高危权限挂起审批网关。
-- **共享基础设施 (`ts-stack/packages/core-infra`)**：PostgreSQL 16 + `pgvector`、MCP 注册中心（macOS AppleScript 日历/备忘录/提醒事项、Git 等）。
-- **四端客户端**：
-  - CLI (`ts-stack/apps/cli`)：OpenTUI (`@opentui/solid`) + `bun build --compile`
-  - Web (`ts-stack/apps/web`)：Next.js (App Router) + Tailwind CSS v4 + shadcn/ui + Streamdown + Monaco DiffEditor
-  - Apple 原生 (`apple-stack/`)：Swift 6 (Strict Concurrency) + SwiftUI + `AgentCoreKit`
+## 核心特性
+
+- **本地 + 云端混合推理路由**
+  - **本地推理（MLX）**：Apple Silicon + `mlx-lm`（`mlx_lm.server` `:8080`），配置 `mlx-community/gemma-4-26b-a4b-it-4bit`（主模型）与 `mlx-community/gemma-4-e4b-it-OptiQ-4bit`（轻量快速模型），内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。
+  - **云端网关（Vercel AI Gateway）**：通过标准 `https://ai-gateway.vercel.sh/v1`（`AI_GATEWAY_API_KEY`）统一接入云端模型 `deepseek/deepseek-v4.1-flash-1017`。
+  - **同对话自由切换模型，Chat / Code 模式严格隔离**：历史记录按当前模式隔离展示，同一会话内随时可切换本地 MLX 与云端模型。
+
+- **同构双核后端（`ts-stack/packages/agent-server`）**
+  - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
+  - **Chat 内核（Mastra）**：多轮对话、长期语义记忆（PostgreSQL 16 + `pgvector`）、内置 7 个 macOS AppleScript / 浏览器 / 应用 / Git MCP 工具（支持外接 stdio MCP Server）。
+  - **Code 内核（OpenCode 2.4.3）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 Vercel AI Gateway 模型凭证；离线或切换本地 MLX 时自动无缝降级到内置 6 工具工作区引擎（含高危命令审批与 Monaco Diff 联动）。
+  - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
+
+- **四端原生客户端**
+  - **Web 工作台（`ts-stack/apps/web`）**：Next.js 15 + Tailwind CSS v4 + **Streamdown**（内置 `@streamdown/code` Shiki 亮/暗双主题代码高亮）+ **Monaco DiffEditor**。参考 Claude Code 打造暖羊皮纸浅色 / 暖黑曜石深色双主题，支持左侧栏模式切换与按时间分组检索历史（`⋯` 菜单重命名/弹窗确认删除）、Chat 单行 vs Code 多行差异化输入框、Code 模式项目目录浏览器（支持原生 macOS Finder 选择）、用户提示词复制/撤回/原地编辑重做、模型回答复制/重做。
+  - **终端 CLI（`ts-stack/apps/cli`）**：OpenTUI（`@opentui/solid`）原生终端界面，可编译为单文件独立二进制 `dist/matrix-agent`。
+  - **macOS 桌面端（`apple-stack/macOS-App`）**：Swift 6 Strict Concurrency + SwiftUI + AppKit，**主窗口 + 全局悬浮窗双形态**（Dock 完整工作台 + 菜单栏常驻 + `⌥Space` / `⌥⇧Space` 随时呼出毛玻璃 `NSPanel` 悬浮窗 + `AXUIElement` 捕获前台应用与选中文本），配套一键 `.app` 打包脚本。
+  - **iOS 18 移动端（`apple-stack/iOS-App`）**：Swift 6 + SwiftUI + 端侧语音输入（`Speech`）+ 锁屏可交互审批通知（`UserNotifications`）+ 灵动岛与锁屏实时活动（`ActivityKit`）。
+
+---
 
 ## 仓库目录结构
 
 ```text
 .
-├── contracts/                      # 跨语言契约中心 (JSON Schema & TS/Swift 类型规范)
+├── contracts/                      # 跨语言契约中心 (JSON Schema)
 ├── ts-stack/                       # Bun Workspaces Monorepo
 │   ├── packages/
-│   │   ├── shared-types/           # 四端共享的 InteractionMode、SSE 事件、ApprovalRequest 定义
-│   │   ├── client-sdk/             # 统一流式 HTTP/SSE 客户端与断线重连状态机
-│   │   ├── core-infra/             # 统一模型路由(含 mlx-lm 串行队列锁)、pgvector 记忆、MCP 注册中心
-│   │   └── agent-server/           # Hono 网关 + Mastra + OpenCode V2 同构双核 + 双向记忆桥接器
+│   │   ├── shared-types/           # 四端共享类型与 Zod Schema
+│   │   ├── client-sdk/             # HTTP/SSE 客户端与断线重连状态机
+│   │   ├── core-infra/             # ModelRouter、MLXSerialQueue、pgvector 存储、MCP 注册中心
+│   │   └── agent-server/           # Hono 网关 + Mastra + OpenCode 2.x 双核 + ApprovalGate
 │   └── apps/
-│       ├── cli/                    # OpenTUI 终端应用
-│       └── web/                    # Next.js 双模自适应工作台
-├── apple-stack/                    # Xcode Workspace & SwiftPM
-│   ├── Packages/AgentCoreKit/      # Swift 6 共享核心库
-│   ├── macOS-App/                  # NSPanel 全局悬浮窗 & AXUIElement 上下文读取
-│   └── iOS-App/                    # 语音输入、APNs 锁屏审批、ActivityKit 灵动岛
-└── infra/                          # launchd .plist、PostgreSQL 初始化 SQL 与运维脚本
+│       ├── cli/                    # OpenTUI 终端应用 (dist/matrix-agent)
+│       └── web/                    # Next.js 15 + Streamdown + Shiki + Monaco 工作台
+├── apple-stack/                    # Swift 6 Apple 原生双端
+│   ├── Packages/AgentCoreKit/      # Swift 6 共享核心库 (SSE 解析、REST API、@Observable 状态机)
+│   ├── macOS-App/                  # 主窗口 + NSPanel 悬浮窗 + .app 产物 (dist/Matrix Agent.app)
+│   └── iOS-App/                    # 语音输入、锁屏审批通知、ActivityKit 灵动岛
+└── infra/
+    ├── postgres/001_init.sql       # PostgreSQL 16 + pgvector 初始化脚本
+    ├── launchd/                    # macOS launchd 后台守护配置
+    └── scripts/                    # 环境引导、全栈启停、服务端重启、macOS .app 打包脚本
 ```
+
+---
 
 ## 快速开始
 
-1. 安装依赖环境（Bun、PostgreSQL 16 + pgvector、mlx-lm）：
-   ```bash
-   ./infra/scripts/bootstrap-macos.sh
-   ```
-2. 复制环境变量并配置：
-   ```bash
-   cp .env.example .env
-   ```
-3. 初始化数据库：
-   ```bash
-   psql "$DATABASE_URL" -f infra/postgres/001_init.sql
-   ```
-4. 安装 TypeScript Monorepo 依赖并启动双核后端：
-   ```bash
-   cd ts-stack && bun install && bun run dev:server
-   ```
+### 1. 初始化环境与数据库
+
+```bash
+# 安装基础依赖（Homebrew、Bun、PostgreSQL 16 + pgvector、mlx-lm）
+./infra/scripts/bootstrap-macos.sh
+
+# 配置环境变量（填写 DATABASE_URL、AI_GATEWAY_API_KEY 等）
+cp .env.example .env
+
+# 初始化 PostgreSQL 16 + pgvector 表结构
+psql "$DATABASE_URL" -f infra/postgres/001_init.sql
+
+# 安装 TypeScript Monorepo 依赖
+cd ts-stack && bun install
+```
+
+### 2. 启动后端与各端客户端
+
+#### 一键启动全栈（PostgreSQL + MLX + OpenCode + Agent Server + CLI）
+```bash
+./infra/scripts/start-all.sh
+```
+
+#### 分端启动与常用命令
+```bash
+# 重启双核后端 (http://127.0.0.1:3000)
+./infra/scripts/restart-server.sh
+
+# 启动 Web 工作台 (http://localhost:3001 / 3000)
+cd ts-stack && bun run --cwd apps/web dev
+
+# 启动或编译 CLI 独立二进制
+cd ts-stack && bun run dev:cli
+cd ts-stack && bun run build:cli
+./ts-stack/apps/cli/dist/matrix-agent
+
+# 打包并安装 macOS 原生桌面端 (Matrix Agent.app)
+./infra/scripts/package-macos-app.sh             # 生成 apple-stack/macOS-App/dist/Matrix Agent.app
+./infra/scripts/package-macos-app.sh --install   # 同时安装到 /Applications/Matrix Agent.app
+open "apple-stack/macOS-App/dist/Matrix Agent.app"
+
+# 停止所有后台服务
+./infra/scripts/stop-all.sh
+```
+
+---
+
+## 常用快捷键
+
+| 端 | 快捷键 | 功能 |
+| :--- | :--- | :--- |
+| **Web** | `⌘N` / `⌘B` / `⌘⇧D` | 新建对话 / 折叠侧边栏 / 切换 Monaco Diff 与 MCP 面板 |
+| **Web** | `Enter` / `Shift+Enter` / `Esc` | 发送 / 换行 / 中断流式生成 |
+| **CLI** | `Tab` / `Ctrl+K` / `Ctrl+S` / `Ctrl+N` | 切换 Chat/Code / 选择模型 / 切换历史会话 / 新建对话 |
+| **macOS** | `Option + Space` / `Option + Shift + Space` | 全局呼出 Chat / Code 悬浮窗（`Esc` 隐藏） |
+
+---
+
+## 校验与构建
+
+```bash
+# 全仓 TypeScript 类型检查
+cd ts-stack && bun run typecheck
+
+# CLI 冒烟测试与 Next.js 生产构建
+cd ts-stack && bun run --cwd apps/cli test && bun run build:web
+
+# Swift 6 严格并发构建（AgentCoreKit + macOS App）
+swift build --package-path apple-stack/macOS-App
+```
