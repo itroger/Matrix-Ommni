@@ -52,6 +52,46 @@ export interface WebTranscriptEntry {
 const DEFAULT_SERVER_URL =
   process.env.NEXT_PUBLIC_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
 
+function dedupeDiffs(diffs: CodeDiffPayload[]): CodeDiffPayload[] {
+  const seen = new Set<string>();
+  const result: CodeDiffPayload[] = [];
+  for (const diff of diffs) {
+    if (seen.has(diff.filePath)) continue;
+    seen.add(diff.filePath);
+    result.push(diff);
+  }
+  return result;
+}
+
+/**
+ * Resolves the assistant entry for a stream event. New servers include the
+ * `messageId`; older persisted/forwarded events fall back to the last
+ * assistant entry for compatibility.
+ */
+function assistantEntryIndex(entries: WebTranscriptEntry[], messageId?: string): number {
+  // When the server supplies a messageId, never fall back to an older
+  // assistant turn: the entry may not have been created yet (missed
+  // message.started after a reconnect) and the caller will create it.
+  if (messageId) return entries.findIndex((entry) => entry.id === messageId);
+
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i]?.role === "assistant") return i;
+  }
+  return -1;
+}
+
+function finalizeRunningTools(
+  tools: WebToolCall[],
+  completedAtMs: number,
+  reason: string,
+): WebToolCall[] {
+  return tools.map((tool) =>
+    tool.status === "running"
+      ? { ...tool, status: "error", result: tool.result ?? reason, completedAtMs }
+      : tool,
+  );
+}
+
 function mapPersistedMessages(messages: Message[]): WebTranscriptEntry[] {
   return messages.map((m) => {
     const rawTools = Array.isArray(m.metadata?.tools)
@@ -139,6 +179,9 @@ export function useOmniWorkbench() {
 
   const activeSessionIdRef = useRef<string | null>(null);
   const modeRef = useRef<InteractionMode>(mode);
+  // Deltas at/before this timestamp are already included in an activeStream
+  // snapshot fetched after an SSE reconnect; ignore replayed duplicates.
+  const snapshotCutoffRef = useRef<Map<string, number>>(new Map());
   const selectSeqRef = useRef(0);
   const streamStartRef = useRef(0);
   const streamCharsRef = useRef(0);
@@ -234,7 +277,20 @@ export function useOmniWorkbench() {
           setLiveTps(0);
           const { messageId, engine, modelId } = event.payload;
           setTranscript((prev) => {
-            if (prev.some((m) => m.id === messageId)) return prev;
+            const existing = prev.findIndex((entry) => entry.id === messageId);
+            if (existing !== -1) {
+              return prev.map((entry, index) =>
+                index === existing
+                  ? {
+                      ...entry,
+                      mode: engine === "opencode" ? "code" : "chat",
+                      engine,
+                      modelId,
+                      streaming: true,
+                    }
+                  : entry,
+              );
+            }
             return [
               ...prev,
               {
@@ -258,6 +314,10 @@ export function useOmniWorkbench() {
 
         case "message.delta": {
           const { messageId, delta, reasoningDelta } = event.payload;
+          const cutoff = snapshotCutoffRef.current.get(messageId);
+          if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
+            break;
+          }
           if (streamStartRef.current === 0) {
             streamStartRef.current = Date.now();
           }
@@ -303,9 +363,11 @@ export function useOmniWorkbench() {
           setIsRunning(false);
           setLiveTps(0);
           const completedAtMs = Date.now();
-          const { messageId, content, engine, modelId, usage } = event.payload;
+          const { messageId, content, engine, modelId, reasoning, usage } = event.payload;
+          snapshotCutoffRef.current.delete(messageId);
           setTranscript((prev) => {
-            if (!prev.some((m) => m.id === messageId)) {
+            const existing = prev.findIndex((entry) => entry.id === messageId);
+            if (existing === -1) {
               return [
                 ...prev,
                 {
@@ -315,6 +377,7 @@ export function useOmniWorkbench() {
                   engine,
                   modelId,
                   content,
+                  reasoning: reasoning ?? "",
                   tools: [],
                   diffs: [],
                   streaming: false,
@@ -325,9 +388,23 @@ export function useOmniWorkbench() {
                 },
               ];
             }
-            return prev.map((item) =>
-              item.id === messageId
-                ? { ...item, content, engine, modelId, usage, streaming: false, completedAtMs }
+            return prev.map((item, index) =>
+              index === existing
+                ? {
+                    ...item,
+                    content,
+                    engine,
+                    modelId,
+                    reasoning: reasoning ?? item.reasoning,
+                    usage,
+                    streaming: false,
+                    completedAtMs,
+                    tools: finalizeRunningTools(
+                      item.tools,
+                      completedAtMs,
+                      "未收到工具结果（回合已结束或连接中断）",
+                    ),
+                  }
                 : item,
             );
           });
@@ -335,31 +412,39 @@ export function useOmniWorkbench() {
         }
 
         case "tool.call": {
-          const { callId, engine, toolName, args } = event.payload;
+          const { callId, engine, toolName, args, messageId } = event.payload;
           const startedAtMs = Date.now();
+          const tool: WebToolCall = {
+            callId,
+            engine,
+            toolName,
+            args,
+            status: "running",
+            startedAtMs,
+          };
+
           setTranscript((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last.role === "assistant") {
-              return [
-                ...prev.slice(0, -1),
-                {
-                  ...last,
-                  tools: [
-                    ...last.tools,
-                    { callId, engine, toolName, args, status: "running", startedAtMs },
-                  ],
-                },
-              ];
+            const target = assistantEntryIndex(prev, messageId);
+            if (target !== -1) {
+              return prev.map((entry, index) => {
+                if (index !== target) return entry;
+                if (entry.tools.some((existing) => existing.callId === callId)) return entry;
+                return { ...entry, tools: [...entry.tools, tool] };
+              });
             }
+
+            // The message.started event is normally first, but after a
+            // reconnect it can be missed. Create the right assistant entry so
+            // the tool does not attach to the previous turn.
             return [
               ...prev,
               {
-                id: `tool-turn-${callId}`,
+                id: messageId ?? `tool-turn-${callId}`,
                 role: "assistant",
                 mode: engine === "opencode" ? "code" : "chat",
                 engine,
                 content: "",
-                tools: [{ callId, engine, toolName, args, status: "running", startedAtMs }],
+                tools: [tool],
                 diffs: [],
                 streaming: true,
                 createdAt: event.timestamp,
@@ -392,17 +477,24 @@ export function useOmniWorkbench() {
 
         case "code.diff": {
           const diff = event.payload;
-          setSessionDiffs((prev) => [diff, ...prev.filter((d) => d.filePath !== diff.filePath)]);
+          setSessionDiffs((prev) => dedupeDiffs([diff, ...prev]));
           setSelectedDiffPath(diff.filePath);
           setTranscript((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last.role === "assistant") {
-              return [...prev.slice(0, -1), { ...last, diffs: [...last.diffs, diff] }];
+            const target = assistantEntryIndex(prev, diff.messageId);
+            if (target !== -1) {
+              return prev.map((entry, index) =>
+                index === target
+                  ? {
+                      ...entry,
+                      diffs: dedupeDiffs([...entry.diffs, diff]),
+                    }
+                  : entry,
+              );
             }
             return [
               ...prev,
               {
-                id: `diff-${crypto.randomUUID()}`,
+                id: diff.messageId ?? `diff-${crypto.randomUUID()}`,
                 role: "assistant",
                 mode: "code",
                 engine: "opencode",
@@ -421,13 +513,31 @@ export function useOmniWorkbench() {
           setIsRunning(false);
           setLiveTps(0);
           notify(event.payload.message, "error");
+          const completedAtMs = Date.now();
           setTranscript((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last.role === "assistant" && last.streaming) {
-              return [
-                ...prev.slice(0, -1),
-                { ...last, streaming: false, error: event.payload.message },
-              ];
+            let streamingIndex = -1;
+            for (let i = prev.length - 1; i >= 0; i--) {
+              if (prev[i]?.role === "assistant" && prev[i]?.streaming) {
+                streamingIndex = i;
+                break;
+              }
+            }
+            if (streamingIndex !== -1) {
+              return prev.map((entry, index) =>
+                index === streamingIndex
+                  ? {
+                      ...entry,
+                      streaming: false,
+                      completedAtMs,
+                      error: event.payload.message,
+                      tools: finalizeRunningTools(
+                        entry.tools,
+                        completedAtMs,
+                        "工具执行未完成（回合异常结束）",
+                      ),
+                    }
+                  : entry,
+              );
             }
             return [
               ...prev,
@@ -479,15 +589,25 @@ export function useOmniWorkbench() {
         .then(setHealth)
         .catch(() => {});
     }, 15_000);
+    // Approval requests can be missed during a long stream or disconnect; they
+    // are the one event where missing it blocks the agent for minutes.
+    const approvalsInterval = setInterval(() => {
+      void client
+        .listPendingApprovals()
+        .then(setPendingApprovals)
+        .catch(() => {});
+    }, 10_000);
     return () => {
       unsub();
       clearInterval(healthInterval);
+      clearInterval(approvalsInterval);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, [client, handleSSEEvent, refreshTelemetry]);
 
   const startNewSession = useCallback(() => {
     selectSeqRef.current += 1;
+    snapshotCutoffRef.current.clear();
     setActiveSession(null);
     activeSessionIdRef.current = null;
     if (typeof window !== "undefined") {
@@ -551,6 +671,7 @@ export function useOmniWorkbench() {
         const { session, messages, activeStream } = await client.getSession(sessionId);
         if (seq !== selectSeqRef.current) return;
 
+        snapshotCutoffRef.current.clear();
         activeSessionIdRef.current = session.id;
         setActiveSession(session);
         setMode(session.mode);
@@ -563,10 +684,18 @@ export function useOmniWorkbench() {
         }
 
         const mapped = mapPersistedMessages(messages);
+        const persistedDiffs = dedupeDiffs(mapped.flatMap((entry) => entry.diffs));
+        const activeDiffs = activeStream?.diffs ?? [];
+        const availableDiffs = dedupeDiffs([...activeDiffs, ...persistedDiffs]);
+
         if (activeStream && !mapped.some((m) => m.id === activeStream.messageId)) {
           const startedAtMs = Date.parse(activeStream.startedAt) || Date.now();
           streamStartRef.current = startedAtMs;
           streamCharsRef.current = activeStream.content.length + activeStream.reasoning.length;
+          snapshotCutoffRef.current.set(
+            activeStream.messageId,
+            Date.parse(activeStream.updatedAt) || Date.now(),
+          );
           mapped.push({
             id: activeStream.messageId,
             role: "assistant",
@@ -585,22 +714,22 @@ export function useOmniWorkbench() {
               startedAtMs: Date.parse(t.startedAt) || startedAtMs,
               completedAtMs: t.completedAt ? Date.parse(t.completedAt) : undefined,
             })),
-            diffs: activeStream.diffs,
+            diffs: activeDiffs,
             streaming: true,
             createdAt: activeStream.startedAt,
             startedAtMs,
           });
           setTranscript(mapped);
-          setSessionDiffs(activeStream.diffs);
-          setSelectedDiffPath(activeStream.diffs[0]?.filePath ?? null);
           setIsRunning(true);
         } else {
           setTranscript(mapped);
-          setSessionDiffs([]);
-          setSelectedDiffPath(null);
           setIsRunning(false);
           setLiveTps(0);
         }
+
+        // Diffs from every persisted turn must remain inspectable after reload.
+        setSessionDiffs(availableDiffs);
+        setSelectedDiffPath(availableDiffs[0]?.filePath ?? null);
       } catch (err) {
         if (seq !== selectSeqRef.current) return;
         notify(err instanceof Error ? err.message : "Failed to load session", "error");
@@ -608,6 +737,11 @@ export function useOmniWorkbench() {
     },
     [client, notify],
   );
+
+  const inspectDiff = useCallback((diff: CodeDiffPayload) => {
+    setSessionDiffs((prev) => dedupeDiffs([diff, ...prev]));
+    setSelectedDiffPath(diff.filePath);
+  }, []);
 
   const selectWorkspace = useCallback(
     async (nextPath: string) => {
@@ -649,6 +783,7 @@ export function useOmniWorkbench() {
     async (nextMode: InteractionMode) => {
       if (nextMode === modeRef.current) return;
       selectSeqRef.current += 1;
+      snapshotCutoffRef.current.clear();
       setMode(nextMode);
       // Directly enter a clean new conversation page in the target mode (strict Chat/Code isolation)
       setActiveSession(null);
@@ -673,6 +808,22 @@ export function useOmniWorkbench() {
       void selectSession(savedSessionId);
     }
   }, [selectSession]);
+
+  // A reconnect can miss tool/reasoning/approval events that are no longer in
+  // the SSE replay ring. Re-fetch the active session snapshot and approvals.
+  const lastConnectionStateRef = useRef<ConnectionState>("connecting");
+  useEffect(() => {
+    const previous = lastConnectionStateRef.current;
+    lastConnectionStateRef.current = connectionState;
+    if (connectionState !== "connected" || previous !== "reconnecting") return;
+
+    const sessionId = activeSessionIdRef.current;
+    if (sessionId) void selectSession(sessionId);
+    void client
+      .listPendingApprovals()
+      .then(setPendingApprovals)
+      .catch(() => {});
+  }, [client, connectionState, selectSession]);
 
   const sendMessage = useCallback(
     async (rawText: string) => {
@@ -731,12 +882,20 @@ export function useOmniWorkbench() {
 
   const abortGeneration = useCallback(async () => {
     const sid = activeSessionIdRef.current;
+    snapshotCutoffRef.current.clear();
+    const completedAtMs = Date.now();
     setIsRunning(false);
     setLiveTps(0);
     setTranscript((prev) =>
-      prev.map((m) =>
-        m.streaming ? { ...m, streaming: false, completedAtMs: Date.now() } : m,
-      ),
+      prev.map((m) => {
+        if (!m.streaming) return m;
+        return {
+          ...m,
+          streaming: false,
+          completedAtMs,
+          tools: finalizeRunningTools(m.tools, completedAtMs, "用户已中断，未收到工具结果"),
+        };
+      }),
     );
     if (sid) {
       await client.abortSession(sid).catch(() => {});
@@ -868,6 +1027,7 @@ export function useOmniWorkbench() {
     sessionDiffs,
     selectedDiffPath,
     setSelectedDiffPath,
+    inspectDiff,
     pendingApprovals,
     isRunning,
     liveTps,

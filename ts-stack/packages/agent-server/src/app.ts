@@ -149,6 +149,17 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
                 ? snapshot.content
                 : "（生成已中断，详见上方思考过程与工具调用。）";
             const modelId = snapshot.modelId ?? "unknown";
+            const completedAt = new Date().toISOString();
+            const finalizedTools = snapshot.tools.map((tool) =>
+              tool.status === "running"
+                ? {
+                    ...tool,
+                    status: "error" as const,
+                    result: tool.result ?? "用户中断或未收到工具结果",
+                    completedAt,
+                  }
+                : tool,
+            );
             await store.appendMessage({
               sessionId,
               role: "assistant",
@@ -159,7 +170,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
                 modelId,
                 interrupted: true,
                 ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
-                ...(snapshot.tools.length ? { tools: snapshot.tools } : {}),
+                ...(finalizedTools.length ? { tools: finalizedTools } : {}),
                 ...(snapshot.diffs.length ? { diffs: snapshot.diffs } : {}),
               },
             });
@@ -168,6 +179,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
               content,
               engine: snapshot.engine,
               modelId,
+              ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
             });
           }
         }

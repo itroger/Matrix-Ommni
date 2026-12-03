@@ -91,17 +91,11 @@ describe("shell command policy", () => {
 });
 
 describe("secure server defaults", () => {
-  test("binds loopback, restricts browser origins, and enables local MLX via OpenCode by default", () => {
+  test("binds loopback and restricts browser origins", () => {
     const config = loadCoreConfig({});
     expect(config.OMNI_HOST).toBe("127.0.0.1");
     expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://localhost:3001");
     expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://127.0.0.1:3001");
-    expect(config.OPENCODE_LOCAL_MLX).toBe(true);
     expect(config.OMNI_RAG_ALLOWED_ROOTS).toEqual([]);
-  });
-
-  test("allows opting out of local MLX via OpenCode explicitly", () => {
-    const config = loadCoreConfig({ OPENCODE_LOCAL_MLX: "false" });
-    expect(config.OPENCODE_LOCAL_MLX).toBe(false);
   });
 });

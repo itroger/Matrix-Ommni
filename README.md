@@ -20,7 +20,7 @@
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
     - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
-  - **Code 内核（OpenCode 2.4.3）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 Vercel AI Gateway 模型凭证；离线或切换本地 MLX 时自动无缝降级到内置 6 工具工作区引擎（含高危命令审批与 Monaco Diff 联动）。
+  - **Code 内核（OpenCode 2.4.3，唯一执行路径）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 Vercel AI Gateway 模型凭证；本地 MLX 也由 OpenCode 的 `mlx-local` provider 执行。Code 模式不再内置 `streamText` 降级引擎，OpenCode Serve 不可用时直接返回明确错误。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
 - **四端原生客户端**
@@ -80,23 +80,30 @@ cd ts-stack && bun install
 - 默认仅监听 `127.0.0.1`；绑定 `0.0.0.0` / Tailscale 前必须设置非占位 `OMNI_AUTH_TOKEN`，否则服务拒绝启动。
 - 浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 3000、3001）。
 - RAG 入库默认只允许当前项目目录，附加目录需配置 `OMNI_RAG_ALLOWED_ROOTS`。
-- Code 模式文件工具限制在项目目录内；shell 仅只读命令免审批，其余命令统一进入 `ApprovalGate`。
-- 本地 MLX 通过 OpenCode Serve 执行默认关闭；需要时设置 `OPENCODE_LOCAL_MLX=true`。
+- Code 模式的文件/shell 工具由 OpenCode Serve 在会话项目目录内执行；OpenCode 的 `permission.asked` 事件会桥接到 `ApprovalGate`，由任一端审批。
+- Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。
+- Code 模式（含本地 MLX）必须通过 OpenCode 2.x Serve 执行；OpenCode 不可用时不会回退到内置引擎。
 
 ### 2. 启动后端与各端客户端
 
-#### 一键启动全栈（PostgreSQL + MLX + OpenCode + Agent Server + CLI）
+#### 一键启动全栈（PostgreSQL + MLX + OpenCode + Agent Server + Web + CLI）
 ```bash
 ./infra/scripts/start-all.sh
 ```
+
+- Web 工作台会在 `http://localhost:3001` 以开发模式启动（前端热更新），CLI 随后在当前终端前台启动，按 `Ctrl+C` 只会退出 CLI，后台服务保持运行。
+- `MATRIX_SKIP_CLI=1 ./infra/scripts/start-all.sh`：只拉起后端 + Web，不开 CLI（适合浏览器里工作）。
+- `MATRIX_SKIP_WEB=1 ./infra/scripts/start-all.sh`：只拉起后端 + CLI，不开 Web。
+- 自定义端口：`WEB_PORT=3005 ./infra/scripts/start-all.sh`（需同步把该来源加入 `OMNI_ALLOWED_ORIGINS`）。
+- 停止后台服务（含 Web 端）：`./infra/scripts/stop-all.sh`。
 
 #### 分端启动与常用命令
 ```bash
 # 重启双核后端 (http://127.0.0.1:3000)
 ./infra/scripts/restart-server.sh
 
-# 启动 Web 工作台 (http://localhost:3001 / 3000)
-cd ts-stack && bun run --cwd apps/web dev
+# 启动 Web 工作台 (http://localhost:3001)
+cd ts-stack && bun run --cwd apps/web dev -- --port 3001
 
 # 启动或编译 CLI 独立二进制
 cd ts-stack && bun run dev:cli

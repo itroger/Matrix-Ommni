@@ -14,6 +14,8 @@ export const CodeDiffPayloadSchema = z.object({
   modifiedContent: z.string(),
   unifiedDiff: z.string(),
   language: z.string().optional(),
+  /** Assistant message that produced this diff (for precise Web attachment). */
+  messageId: z.string().optional(),
 });
 export type CodeDiffPayload = z.infer<typeof CodeDiffPayloadSchema>;
 
@@ -63,6 +65,8 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
       content: z.string(),
       engine: EngineKindSchema,
       modelId: z.string(),
+      /** Authoritative reasoning text (reconciles missed reasoning deltas). */
+      reasoning: z.string().optional(),
       usage: z
         .object({
           promptTokens: z
@@ -84,6 +88,7 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
       engine: EngineKindSchema,
       toolName: z.string(),
       args: z.record(z.unknown()),
+      messageId: z.string().optional(),
     }),
   }),
   BaseSSEEnvelope.extend({
@@ -94,6 +99,7 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
       toolName: z.string(),
       ok: z.boolean(),
       result: z.unknown(),
+      messageId: z.string().optional(),
     }),
   }),
   BaseSSEEnvelope.extend({

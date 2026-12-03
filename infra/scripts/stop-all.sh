@@ -18,7 +18,13 @@ stop_pid_file() {
 }
 
 stop_pid_file "agent-server" "agent-server.pid"
+stop_pid_file "web workbench" "web.pid"
 stop_pid_file "opencode serve" "opencode-serve.pid"
 stop_pid_file "mlx_lm.server" "mlx-lm.pid"
+
+# The web dev server runs through bun/next; clear any lingering listener too.
+WEB_PORT="$(cat "$LOG_DIR/web.port" 2>/dev/null || echo "${WEB_PORT:-3001}")"
+lsof -ti "tcp:${WEB_PORT}" 2>/dev/null | xargs kill 2>/dev/null || true
+rm -f "$LOG_DIR/web.port"
 
 echo "✓ Matrix Agent background services stopped."

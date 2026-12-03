@@ -273,7 +273,7 @@ export function Workbench() {
           heroComposer={isEmpty ? renderComposer("hero") : undefined}
           onQuickPrompt={(prompt, targetMode) => void handleQuickPrompt(prompt, targetMode)}
           onInspectDiff={(diff) => {
-            wb.setSelectedDiffPath(diff.filePath);
+            wb.inspectDiff(diff);
             setInspectorTab("diff");
             setInspectorOpen(true);
           }}

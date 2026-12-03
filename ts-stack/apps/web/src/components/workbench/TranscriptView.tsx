@@ -130,7 +130,7 @@ function ReasoningBlock({
         </span>
       </button>
       {expanded && (
-        <div className="border-t border-border/50 px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-dim">
+        <div className="max-h-64 overflow-y-auto overscroll-contain border-t border-border/50 px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-dim">
           {text.trim()}
         </div>
       )}
@@ -329,7 +329,7 @@ export function TranscriptView({
   onRegenerateMessage,
   onEditAndResend,
 }: TranscriptViewProps) {
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingText, setEditingText] = useState("");
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -356,7 +356,14 @@ export function TranscriptView({
   };
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const el = scrollRef.current;
+    if (!el) return;
+    // Only follow the stream when the user is already near the bottom, and use
+    // instant scrolling while tokens arrive (smooth scrolling per token is jank).
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+    if (!nearBottom) return;
+    const streaming = entries[entries.length - 1]?.streaming ?? false;
+    el.scrollTo({ top: el.scrollHeight, behavior: streaming ? "auto" : "smooth" });
   }, [entries]);
 
   // Claude / Claude Code Centered Welcome Hero + Centered Floating Input
@@ -407,7 +414,7 @@ export function TranscriptView({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-6">
+    <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-6">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
         {entries.map((entry, idx) => {
           if (entry.role === "system") {
@@ -522,7 +529,12 @@ export function TranscriptView({
                 {entry.reasoning && entry.reasoning.trim().length > 0 && (
                   <ReasoningBlock
                     text={entry.reasoning}
-                    streaming={entry.streaming}
+                    streaming={
+                      entry.streaming &&
+                      entry.content.length === 0 &&
+                      entry.tools.length === 0 &&
+                      entry.diffs.length === 0
+                    }
                     elapsedSec={elapsedSec}
                   />
                 )}
@@ -533,9 +545,9 @@ export function TranscriptView({
 
                 {entry.diffs.length > 0 && (
                   <div className="mb-3 flex flex-wrap gap-2">
-                    {entry.diffs.map((diff) => (
+                    {entry.diffs.map((diff, diffIndex) => (
                       <button
-                        key={`${entry.id}-${diff.filePath}`}
+                        key={`${entry.id}-${diff.filePath}-${diffIndex}`}
                         type="button"
                         onClick={() => onInspectDiff(diff)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1 font-mono text-xs text-amber transition-colors hover:bg-amber/20 cursor-pointer"
@@ -546,6 +558,17 @@ export function TranscriptView({
                     ))}
                   </div>
                 )}
+
+                {entry.streaming &&
+                  entry.content.length === 0 &&
+                  !(entry.reasoning && entry.reasoning.trim().length > 0) &&
+                  entry.tools.length === 0 &&
+                  entry.diffs.length === 0 && (
+                    <div className="mb-2 flex items-center gap-2 font-mono text-xs text-ink-dim">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber" />
+                      等待模型响应…
+                    </div>
+                  )}
 
                 {entry.content.length > 0 && (
                   <div className="claude-streamdown">
@@ -612,7 +635,6 @@ export function TranscriptView({
             </div>
           );
         })}
-        <div ref={bottomRef} />
       </div>
     </div>
   );

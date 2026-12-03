@@ -68,6 +68,47 @@ function countDiff(unifiedDiff: string): { add: number; del: number } {
   return { add, del };
 }
 
+/**
+ * OpenCode's session diff only exposes a unified patch (no before/after
+ * contents), so Monaco would show two empty editors. Render the patch itself
+ * instead of pretending the file is empty.
+ */
+function UnifiedPatchView({ patch, filePath }: { patch: string; filePath: string }) {
+  const lines = patch.split("\n");
+  if (lines.length === 0 || !patch.trim()) {
+    return (
+      <div className="flex flex-1 items-center justify-center px-6 text-center font-mono text-xs text-ink-dim">
+        No patch content for {filePath}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-0 flex-1 overflow-auto bg-canvas px-3 py-2 font-mono text-[12px] leading-[1.55]">
+      {lines.map((line, index) => {
+        const added = line.startsWith("+") && !line.startsWith("+++");
+        const removed = line.startsWith("-") && !line.startsWith("---");
+        const hunk = line.startsWith("@@");
+        const header = line.startsWith("+++") || line.startsWith("---");
+        return (
+          <div
+            key={`${index}-${line.slice(0, 24)}`}
+            className={cn(
+              "whitespace-pre-wrap break-all",
+              added && "bg-sage/10 text-sage",
+              removed && "bg-crimson/10 text-crimson",
+              hunk && "mt-1 text-ink-muted",
+              header && "text-ink-dim",
+            )}
+          >
+            {line || " "}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export type InspectorTab =
   | "memory"
   | "workflows"
@@ -114,6 +155,10 @@ export function DiffInspector({
     () => diffs.find((d) => d.filePath === selectedPath) ?? diffs[0] ?? null,
     [diffs, selectedPath],
   );
+  const hasSideContent = Boolean(
+    activeDiff &&
+      (activeDiff.originalContent.length > 0 || activeDiff.modifiedContent.length > 0),
+  );
 
   const tabItems: Array<{ id: InspectorTab; label: string }> =
     mode === "chat"
@@ -155,7 +200,7 @@ export function DiffInspector({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {tab === "diff" && activeDiff && (
+          {tab === "diff" && activeDiff && hasSideContent && (
             <Button
               variant="outline"
               size="sm"
@@ -214,6 +259,9 @@ export function DiffInspector({
           )}
 
           {activeDiff ? (
+            !hasSideContent ? (
+              <UnifiedPatchView patch={activeDiff.unifiedDiff} filePath={activeDiff.filePath} />
+            ) : (
             <div className="relative min-h-0 flex-1 bg-canvas">
               <MonacoDiffEditor
                 original={activeDiff.originalContent}
@@ -266,12 +314,14 @@ export function DiffInspector({
                 }}
               />
             </div>
+            )
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
               <DiffIcon className="h-6 w-6 text-ink-dim" />
               <p className="text-xs font-medium text-ink-muted">No active diffs yet</p>
               <p className="max-w-xs text-xs text-ink-dim">
-                When Code Mode proposes or applies file patches, live side-by-side diffs appear here in Monaco DiffEditor.
+                Code Mode file changes appear here. OpenCode provides a unified patch, rendered directly when
+                before/after contents are unavailable.
               </p>
             </div>
           )}

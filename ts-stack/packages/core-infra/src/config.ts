@@ -45,12 +45,6 @@ const EnvSchema = z.object({
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
   OPENCODE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
-  // Local MLX via OpenCode 2.x Serve is enabled by default (guarded by MLXSerialQueue).
-  // Set OPENCODE_LOCAL_MLX=false to force the built-in streamText fallback engine.
-  OPENCODE_LOCAL_MLX: z
-    .string()
-    .optional()
-    .transform((v) => (v ?? "true").toLowerCase() !== "false"),
 
   // Additional roots allowed for RAG ingestion. The active workspace is always
   // allowed; leave empty to keep ingestion inside the workspace only.
