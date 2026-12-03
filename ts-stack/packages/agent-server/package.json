@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@mastra/core": "^0.10.0",
+    "@mastra/rag": "^0.10.0",
     "@matrix-agent/core-infra": "workspace:*",
     "@matrix-agent/shared-types": "workspace:*",
     "@opencode/client": "latest",

@@ -1,5 +1,8 @@
-import { Agent } from "@mastra/core/agent";
-import { jsonSchema, streamText, tool, type CoreTool } from "ai";
+import { Mastra } from "@mastra/core";
+import { Agent, type ToolsetsInput } from "@mastra/core/agent";
+import { createTool } from "@mastra/core/tools";
+import { jsonSchema, tool, type CoreTool } from "ai";
+import { z } from "zod";
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
   sanitizeConversationHistory,
@@ -11,6 +14,8 @@ import {
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
+import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
 export interface MastraEngineDeps {
   config: CoreConfig;
@@ -20,12 +25,17 @@ export interface MastraEngineDeps {
   approvalGate: ApprovalGate;
   memoryBridge: MemoryBridge;
   bus: SSEEventBus;
+  workflowEngine?: MatrixWorkflowEngine;
+  ragEngine?: MatrixRagEngine;
 }
 
 /**
- * Chat Mode Engine powered by Mastra.
- * Handles daily assistant tasks, long-term memory retrieval, workflows,
- * and Apple ecosystem MCP tools (Notes, Calendar, Reminders).
+ * Chat Mode Engine powered by native Mastra (`Mastra` instance + `Agent.stream()`):
+ * - Native `Agent.stream()` execution lifecycle with `toolsets`
+ * - Persistent Working Memory (user profile & preferences stored in PostgreSQL)
+ * - PostgreSQL 16 + `pgvector` semantic recall (1536-dim cosine similarity across sessions)
+ * - Built-in Mastra Memory tools (`memory_update_working_memory`, `memory_save_fact`, `memory_recall`)
+ * - All registered MCP tools (macOS AppleScript Browser / Apps / Notes / Calendar / Git)
  */
 export class MastraChatEngine {
   private readonly deps: MastraEngineDeps;
@@ -43,32 +53,34 @@ export class MastraChatEngine {
     const tier = input.modelTier ?? session.modelTier;
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
 
-    const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "chat");
-    const history = await this.deps.store.listMessages(session.id, 30);
+    // 1. Load Working Memory (persistent user profile), pgvector Semantic Recall, and recent session history
+    const [workingMemory, recalledMemories, bridgeContext, history] = await Promise.all([
+      this.deps.store.getWorkingMemory().catch(() => ""),
+      this.deps.store.semanticRecall(input.content, { limit: 5, minSimilarity: 0.14 }).catch(() => []),
+      this.deps.memoryBridge.getPromptContext(session.id, "chat").catch(() => ""),
+      this.deps.store.listMessages(session.id, 30),
+    ]);
 
-    const mcpToolDefs = this.deps.mcpRegistry.listTools();
-    const aiTools: Record<string, CoreTool> = {};
-    for (const def of mcpToolDefs) {
-      // OpenAI/MLX/Gateway function names must match ^[a-zA-Z0-9_-]+$
-      const safeName = def.name.replace(/[^a-zA-Z0-9_-]/g, "_");
-      aiTools[safeName] = tool({
-        description: def.description,
-        parameters: jsonSchema<Record<string, unknown>>(
-          (def.inputSchema && Object.keys(def.inputSchema).length > 0
-            ? def.inputSchema
-            : { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0],
-        ),
-        execute: async (args) => {
-          return this.executeMCPTool(session.id, def.name, args ?? {});
-        },
-      });
-    }
+    const workingMemorySection = workingMemory
+      ? `## Working Memory (Persistent User Profile)\n${workingMemory}`
+      : "## Working Memory\n(Empty — whenever the user shares their name, preferences, tech stack, habits, or ongoing goals, call `memory_update_working_memory` to remember them across all future sessions.)";
 
-    const systemPrompt = [
+    const recallSection =
+      recalledMemories.length > 0
+        ? `## Semantically Recalled Long-Term Memories (pgvector)\n${recalledMemories
+            .map((m) => `- [${m.kind}] ${m.content}`)
+            .join("\n")}`
+        : "";
+
+    const instructions = [
       "You are Matrix Agent in Chat Mode (powered by Mastra).",
       "Be concise, helpful, and directly invoke the available macOS/MCP tools whenever the user asks to open Chrome, search the web, open an app, check Calendar, manage Notes, or inspect Git status.",
       "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
-      memoryContext,
+      "Use `memory_update_working_memory` to maintain an accurate persistent profile of the user, `memory_save_fact` to store important facts/decisions, and `memory_recall` to search older conversations.",
+      "Use `rag_search_knowledge` to search the local @mastra/rag pgvector knowledge base, `rag_ingest_path` to index local files or folders into the knowledge base, and `rag_list_documents` to inspect indexed documents.",
+      workingMemorySection,
+      recallSection,
+      bridgeContext,
       input.context?.activeApp
         ? `[Active macOS Context] App: ${input.context.activeApp}${
             input.context.selectedText ? `\nSelected Text:\n${input.context.selectedText}` : ""
@@ -78,12 +90,22 @@ export class MastraChatEngine {
       .filter(Boolean)
       .join("\n\n");
 
-    // Instantiate a Mastra Agent bound to the resolved Vercel AI SDK model
-    const agent = new Agent({
-      name: "omni-chat-assistant",
-      instructions: systemPrompt,
+    // 2. Build native Mastra Memory tools + MCP tools
+    const memoryTools = this.buildMastraMemoryTools(session.id);
+    const mcpTools = this.buildMCPCoreTools(session.id);
+
+    // 3. Instantiate a real Mastra runtime with the Chat Agent bound to the resolved model
+    const chatAgent = new Agent({
+      name: "matrix-chat-assistant",
+      instructions,
       model: resolved.model,
+      tools: memoryTools,
     });
+
+    const mastra = new Mastra({
+      agents: { matrixChat: chatAgent },
+    });
+    const managedAgent = mastra.getAgent("matrixChat");
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,
@@ -98,19 +120,22 @@ export class MastraChatEngine {
       `mastra:chat:${session.id}`,
       async () => {
         let streamError: unknown = null;
-
         const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
         const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
         const sanitizedMessages = sanitizeConversationHistory(history);
+        const maxTokens = resolved.isLocal
+          ? this.deps.config.MLX_MAX_TOKENS
+          : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
 
-        // Stream via Vercel AI SDK fullStream with live MCP tool calling (maxSteps: 5)
-        const result = streamText({
-          model: agent.model as typeof resolved.model,
-          system: systemPrompt,
-          messages: sanitizedMessages,
-          tools: aiTools,
-          maxSteps: 5,
-          maxTokens: this.deps.config.MLX_MAX_TOKENS,
+        const toolsets: ToolsetsInput =
+          Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
+
+        // Stream natively through Mastra's `Agent.stream()` lifecycle
+        const result = await managedAgent.stream(sanitizedMessages, {
+          instructions,
+          toolsets,
+          maxSteps: 6,
+          maxTokens,
           maxRetries: resolved.isLocal ? 0 : 2,
           abortSignal: combinedSignal,
           onError({ error }) {
@@ -174,6 +199,8 @@ export class MastraChatEngine {
               engine: "mastra",
               modelId: resolved.modelId,
               provider: resolved.provider,
+              recalledMemoriesCount: recalledMemories.length,
+              usage: validUsage,
             },
           });
         }
@@ -186,19 +213,381 @@ export class MastraChatEngine {
           usage: validUsage,
         });
       },
-      { priority: "high" },
+      { priority: "normal" },
     );
   }
 
-  /**
-   * Executes an MCP tool with ApprovalGate enforcement for medium/high risk AppleScript actions.
-   */
-  async executeMCPTool(sessionId: string, toolName: string, args: Record<string, unknown>): Promise<unknown> {
-    const tool = this.deps.mcpRegistry.getTool(toolName);
-    if (!tool) {
-      throw new Error(`Unknown MCP tool: ${toolName}`);
-    }
+  private buildMastraMemoryTools(sessionId: string) {
+    const emitCall = (toolName: string, args: Record<string, unknown>) => {
+      const callId = crypto.randomUUID();
+      this.deps.bus.emit(sessionId, "tool.call", {
+        callId,
+        engine: "mastra",
+        toolName,
+        args,
+      });
+      return callId;
+    };
 
+    const emitResult = (callId: string, toolName: string, ok: boolean, result: unknown) => {
+      this.deps.bus.emit(sessionId, "tool.result", {
+        callId,
+        engine: "mastra",
+        toolName,
+        ok,
+        result,
+      });
+    };
+
+    return {
+      memory_update_working_memory: createTool({
+        id: "memory_update_working_memory",
+        description:
+          "Update the user's persistent Working Memory profile (Markdown summary of their name, preferences, tech stack, habits, and long-term goals).",
+        inputSchema: z.object({
+          profileMarkdown: z
+            .string()
+            .min(1)
+            .describe("Complete updated Markdown profile of the user"),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("memory.update_working_memory", {
+            length: context.profileMarkdown.length,
+          });
+          try {
+            const saved = await this.deps.store.upsertWorkingMemory(
+              context.profileMarkdown,
+              sessionId,
+            );
+            const out = { ok: true, id: saved.id };
+            emitResult(callId, "memory.update_working_memory", true, out);
+            return out;
+          } catch (err) {
+            const out = { ok: false, error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "memory.update_working_memory", false, out);
+            return out;
+          }
+        },
+      }),
+
+      memory_save_fact: createTool({
+        id: "memory_save_fact",
+        description:
+          "Persist an important fact, preference, or decision into long-term pgvector semantic memory.",
+        inputSchema: z.object({
+          content: z.string().min(1).describe("Concise fact or decision to remember"),
+          kind: z.enum(["fact", "preference", "decision", "summary"]).default("fact"),
+          importance: z.number().min(0).max(1).default(0.7),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("memory.save_fact", {
+            kind: context.kind,
+            content: context.content.slice(0, 80),
+          });
+          try {
+            const saved = await this.deps.store.saveMemory({
+              sessionId,
+              sourceMode: "chat",
+              kind: context.kind,
+              content: context.content,
+              importance: context.importance,
+            });
+            const out = { ok: true, id: saved.id };
+            emitResult(callId, "memory.save_fact", true, out);
+            return out;
+          } catch (err) {
+            const out = { ok: false, error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "memory.save_fact", false, out);
+            return out;
+          }
+        },
+      }),
+
+      memory_recall: createTool({
+        id: "memory_recall",
+        description:
+          "Search long-term pgvector semantic memory across past sessions for relevant facts, preferences, or decisions.",
+        inputSchema: z.object({
+          query: z.string().min(1).describe("Natural language search query"),
+          limit: z.number().int().min(1).max(15).default(6),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("memory.recall", { query: context.query });
+          try {
+            const hits = await this.deps.store.semanticRecall(context.query, {
+              limit: context.limit,
+              minSimilarity: 0.08,
+            });
+            const out = {
+              count: hits.length,
+              memories: hits.map((h) => ({
+                kind: h.kind,
+                content: h.content,
+                similarity: h.similarity,
+                createdAt: h.createdAt,
+              })),
+            };
+            emitResult(callId, "memory.recall", true, out);
+            return out;
+          } catch (err) {
+            const out = { ok: false, error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "memory.recall", false, out);
+            return out;
+          }
+        },
+      }),
+
+      workflow_run_daily_briefing: createTool({
+        id: "workflow_run_daily_briefing",
+        description:
+          "Run the Mastra Daily Briefing workflow (gathers Calendar, Notes, Working Memory & Git, drafts briefing, and suspends for confirmation before saving to Apple Notes).",
+        inputSchema: z.object({
+          autoSave: z.boolean().default(false),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("workflow.daily-briefing", { autoSave: context.autoSave });
+          if (!this.deps.workflowEngine) {
+            const out = { error: "Workflow engine not initialized" };
+            emitResult(callId, "workflow.daily-briefing", false, out);
+            return out;
+          }
+          try {
+            const res = await this.deps.workflowEngine.startWorkflow("daily-briefing", {
+              modelTier: "cloud-fast",
+              autoSave: context.autoSave,
+            });
+            emitResult(callId, "workflow.daily-briefing", true, res);
+            return res;
+          } catch (err) {
+            const out = { error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "workflow.daily-briefing", false, out);
+            return out;
+          }
+        },
+      }),
+
+      workflow_resume_daily_briefing: createTool({
+        id: "workflow_resume_daily_briefing",
+        description:
+          "Resume a suspended Daily Briefing workflow run after user approves or declines saving to Apple Notes.",
+        inputSchema: z.object({
+          runId: z.string().min(1),
+          approved: z.boolean(),
+          customTitle: z.string().optional(),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("workflow.daily-briefing.resume", {
+            runId: context.runId,
+            approved: context.approved,
+          });
+          if (!this.deps.workflowEngine) {
+            const out = { error: "Workflow engine not initialized" };
+            emitResult(callId, "workflow.daily-briefing.resume", false, out);
+            return out;
+          }
+          try {
+            const res = await this.deps.workflowEngine.resumeWorkflow(
+              "daily-briefing",
+              context.runId,
+              "save-to-notes",
+              { approved: context.approved, customTitle: context.customTitle },
+            );
+            emitResult(callId, "workflow.daily-briefing.resume", true, res);
+            return res;
+          } catch (err) {
+            const out = { error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "workflow.daily-briefing.resume", false, out);
+            return out;
+          }
+        },
+      }),
+
+      workflow_run_workspace_audit: createTool({
+        id: "workflow_run_workspace_audit",
+        description:
+          "Run the Mastra Workspace Audit workflow to inspect repository structure, Git status, and README and produce an architecture audit report.",
+        inputSchema: z.object({
+          workspacePath: z.string().optional(),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("workflow.workspace-audit", {
+            workspacePath: context.workspacePath ?? "default",
+          });
+          if (!this.deps.workflowEngine) {
+            const out = { error: "Workflow engine not initialized" };
+            emitResult(callId, "workflow.workspace-audit", false, out);
+            return out;
+          }
+          try {
+            const res = await this.deps.workflowEngine.startWorkflow("workspace-audit", {
+              workspacePath: context.workspacePath,
+              modelTier: "cloud-fast",
+            });
+            emitResult(callId, "workflow.workspace-audit", true, res);
+            return res;
+          } catch (err) {
+            const out = { error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "workflow.workspace-audit", false, out);
+            return out;
+          }
+        },
+      }),
+
+      rag_search_knowledge: createTool({
+        id: "rag_search_knowledge",
+        description:
+          "Search the local @mastra/rag pgvector knowledge base for relevant document chunks using hybrid semantic + keyword retrieval.",
+        inputSchema: z.object({
+          query: z.string().min(1).describe("Natural language query or technical keywords"),
+          topK: z.number().int().min(1).max(15).default(6),
+          sourcePrefix: z.string().optional().describe("Optional file path prefix filter"),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("rag.search", {
+            query: context.query,
+            topK: context.topK,
+          });
+          if (!this.deps.ragEngine) {
+            const out = { error: "RAG engine not initialized" };
+            emitResult(callId, "rag.search", false, out);
+            return out;
+          }
+          try {
+            const results = await this.deps.ragEngine.query({
+              query: context.query,
+              topK: context.topK,
+              sourcePrefix: context.sourcePrefix,
+            });
+            const out = {
+              count: results.length,
+              chunks: results.map((r) => ({
+                title: r.title,
+                source: r.source,
+                chunkIndex: r.chunkIndex,
+                similarity: r.similarity,
+                content: r.content,
+              })),
+            };
+            emitResult(callId, "rag.search", true, out);
+            return out;
+          } catch (err) {
+            const out = { error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "rag.search", false, out);
+            return out;
+          }
+        },
+      }),
+
+      rag_ingest_path: createTool({
+        id: "rag_ingest_path",
+        description:
+          "Index a local file or directory (Markdown, docs, code, JSON, etc.) into the @mastra/rag pgvector knowledge base.",
+        inputSchema: z.object({
+          path: z.string().min(1).describe("Absolute path to a local file or directory"),
+          recursive: z.boolean().default(true),
+          maxFiles: z.number().int().min(1).max(200).default(50),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("rag.ingest_path", {
+            path: context.path,
+            recursive: context.recursive,
+          });
+          if (!this.deps.ragEngine) {
+            const out = { error: "RAG engine not initialized" };
+            emitResult(callId, "rag.ingest_path", false, out);
+            return out;
+          }
+          try {
+            const res = await this.deps.ragEngine.ingestPath({
+              targetPath: context.path,
+              recursive: context.recursive,
+              maxFiles: context.maxFiles,
+            });
+            emitResult(callId, "rag.ingest_path", true, {
+              indexedCount: res.indexedCount,
+              skippedCount: res.skippedCount,
+              failedCount: res.failedCount,
+              totalChunks: res.totalChunks,
+            });
+            return res;
+          } catch (err) {
+            const out = { error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "rag.ingest_path", false, out);
+            return out;
+          }
+        },
+      }),
+
+      rag_list_documents: createTool({
+        id: "rag_list_documents",
+        description:
+          "List documents currently indexed in the local @mastra/rag pgvector knowledge base along with total chunk counts.",
+        inputSchema: z.object({
+          limit: z.number().int().min(1).max(100).default(30),
+        }),
+        execute: async ({ context }) => {
+          const callId = emitCall("rag.list_documents", { limit: context.limit });
+          if (!this.deps.ragEngine) {
+            const out = { error: "RAG engine not initialized" };
+            emitResult(callId, "rag.list_documents", false, out);
+            return out;
+          }
+          try {
+            const [stats, docs] = await Promise.all([
+              this.deps.ragEngine.getStats(),
+              this.deps.ragEngine.listDocuments(context.limit),
+            ]);
+            const out = {
+              stats,
+              documents: docs.map((d) => ({
+                id: d.id,
+                title: d.title,
+                source: d.source,
+                docType: d.docType,
+                chunkCount: d.chunkCount,
+                updatedAt: d.updatedAt,
+              })),
+            };
+            emitResult(callId, "rag.list_documents", true, out);
+            return out;
+          } catch (err) {
+            const out = { error: err instanceof Error ? err.message : String(err) };
+            emitResult(callId, "rag.list_documents", false, out);
+            return out;
+          }
+        },
+      }),
+    };
+  }
+
+  private buildMCPCoreTools(sessionId: string): Record<string, CoreTool> {
+    const mcpToolDefs = this.deps.mcpRegistry.listTools();
+    const aiTools: Record<string, CoreTool> = {};
+    for (const def of mcpToolDefs) {
+      const safeName = def.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+      aiTools[safeName] = tool({
+        description: def.description,
+        parameters: jsonSchema<Record<string, unknown>>(
+          (def.inputSchema && Object.keys(def.inputSchema).length > 0
+            ? def.inputSchema
+            : { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0],
+        ),
+        execute: async (args) => {
+          return this.executeMCPTool(sessionId, def.name, args ?? {});
+        },
+      });
+    }
+    return aiTools;
+  }
+
+  /**
+   * Executes an MCP tool on behalf of Chat Mode, enforcing `ApprovalGate` for mutating/high-risk tools.
+   */
+  async executeMCPTool(
+    sessionId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
     const callId = crypto.randomUUID();
     this.deps.bus.emit(sessionId, "tool.call", {
       callId,
@@ -207,35 +596,50 @@ export class MastraChatEngine {
       args,
     });
 
-    const { approved } = await this.deps.approvalGate.requireApproval({
-      sessionId,
-      engine: "mastra",
-      toolName,
-      riskLevel: tool.riskLevel,
-      summary: `Chat Mode requested MCP tool "${toolName}"`,
-      payload: args,
-    });
+    const def = this.deps.mcpRegistry.listTools().find((t) => t.name === toolName);
+    if (def && def.riskLevel !== "low") {
+      const { approved } = await this.deps.approvalGate.requireApproval({
+        sessionId,
+        engine: "mastra",
+        toolName,
+        riskLevel: def.riskLevel,
+        summary: `Execute MCP tool "${toolName}" with args: ${JSON.stringify(args).slice(0, 180)}`,
+        payload: { args },
+      });
 
-    if (!approved) {
-      const deniedResult = { denied: true, reason: "User denied or approval timed out" };
+      if (!approved) {
+        const deniedResult = { denied: true, reason: "Rejected by user approval gate" };
+        this.deps.bus.emit(sessionId, "tool.result", {
+          callId,
+          engine: "mastra",
+          toolName,
+          ok: false,
+          result: deniedResult,
+        });
+        return deniedResult;
+      }
+    }
+
+    try {
+      const result = await this.deps.mcpRegistry.invokeTool(toolName, args);
+      this.deps.bus.emit(sessionId, "tool.result", {
+        callId,
+        engine: "mastra",
+        toolName,
+        ok: true,
+        result,
+      });
+      return result;
+    } catch (err) {
+      const errorPayload = { error: err instanceof Error ? err.message : String(err) };
       this.deps.bus.emit(sessionId, "tool.result", {
         callId,
         engine: "mastra",
         toolName,
         ok: false,
-        result: deniedResult,
+        result: errorPayload,
       });
-      return deniedResult;
+      throw err;
     }
-
-    const result = await this.deps.mcpRegistry.invokeTool(toolName, args);
-    this.deps.bus.emit(sessionId, "tool.result", {
-      callId,
-      engine: "mastra",
-      toolName,
-      ok: true,
-      result,
-    });
-    return result;
   }
 }
