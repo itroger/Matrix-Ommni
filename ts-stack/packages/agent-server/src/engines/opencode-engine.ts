@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import { streamText, tool, type CoreTool } from "ai";
@@ -38,6 +39,7 @@ export class OpenCodeV2Engine {
   private opencodeClient: OpenCodeClient;
   private discoveredUrl: string | null = null;
   private vercelKeySynced = false;
+  private mlxProviderSynced = false;
   private readonly ensuredSessions = new Map<string, { workspacePath: string; modelKey?: string }>();
 
   constructor(deps: OpenCodeEngineDeps) {
@@ -68,6 +70,58 @@ export class OpenCodeV2Engine {
       // Fall back to configured OPENCODE_SERVER_URL
     }
     return this.opencodeClient;
+  }
+
+  /**
+   * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
+   * provider (`mlx-local`) so OpenCode 2.4.3 can execute local Apple Silicon models natively.
+   */
+  private ensureLocalMLXProviderConfig(): void {
+    if (this.mlxProviderSynced) return;
+    try {
+      const configDir = join(homedir(), ".config", "opencode");
+      const configPath = join(configDir, "opencode.json");
+      mkdirSync(configDir, { recursive: true });
+
+      let existing: Record<string, unknown> = {};
+      if (existsSync(configPath)) {
+        try {
+          existing = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+        } catch {
+          existing = {};
+        }
+      }
+
+      const providers =
+        (existing.providers && typeof existing.providers === "object"
+          ? (existing.providers as Record<string, unknown>)
+          : {}) ?? {};
+
+      const modelsRecord: Record<string, unknown> = {};
+      for (const modelId of this.deps.config.MLX_MODELS) {
+        modelsRecord[modelId] = {
+          name: modelId.split("/").pop() ?? modelId,
+          capabilities: { tools: true, temperature: true },
+          limit: { context: 32768, output: this.deps.config.MLX_MAX_TOKENS },
+        };
+      }
+
+      providers["mlx-local"] = {
+        name: "Local MLX (Apple Silicon)",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: {
+          baseURL: this.deps.config.MLX_BASE_URL.replace(/\/+$/, ""),
+          apiKey: "local",
+        },
+        models: modelsRecord,
+      };
+
+      const nextConfig = { ...existing, providers };
+      writeFileSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n", "utf8");
+      this.mlxProviderSynced = true;
+    } catch {
+      // Non-fatal: OpenCode may still have mlx-local configured externally
+    }
   }
 
   async checkHealth(): Promise<{ ok: boolean; version?: string; url?: string; error?: string }> {
@@ -116,15 +170,20 @@ export class OpenCodeV2Engine {
       .join("\n\n");
 
     const opencodeHealth = await this.checkHealth();
-    // Route cloud / auto Code Mode turns directly through live OpenCode 2.x Serve (passing
-    // the selected project directory and Vercel AI Gateway model). Local MLX stays on ModelRouter
-    // + built-in workspace tools since local MLX is managed via MLXSerialQueue.
-    const useOpenCodeV2 = !resolved.isLocal && opencodeHealth.ok;
+    // Unify BOTH Cloud (Vercel AI Gateway) and Local MLX onto live OpenCode 2.4.3 Serve.
+    // Local MLX turns remain guarded by MLXSerialQueue to prevent Apple Silicon unified memory OOM.
+    const useOpenCodeV2 = opencodeHealth.ok;
+
+    if (useOpenCodeV2 && resolved.isLocal) {
+      this.ensureLocalMLXProviderConfig();
+    }
 
     const openCodeModel =
       resolved.provider === "vercel-ai-gateway"
         ? { providerID: "vercel", id: resolved.modelId }
-        : undefined;
+        : resolved.isLocal
+          ? { providerID: "mlx-local", id: resolved.modelId }
+          : undefined;
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,
@@ -137,14 +196,24 @@ export class OpenCodeV2Engine {
     let fullText = "";
 
     if (useOpenCodeV2) {
-      fullText = await this.runViaOpenCodeV2Client(
-        session,
-        workspacePath,
-        input.content,
-        assistantMessageId,
-        openCodeModel,
-        signal,
-      );
+      const runOpenCode = () =>
+        this.runViaOpenCodeV2Client(
+          session,
+          workspacePath,
+          input.content,
+          assistantMessageId,
+          openCodeModel,
+          signal,
+        );
+
+      fullText = resolved.isLocal
+        ? await this.deps.modelRouter.executeWithGuard(
+            resolved,
+            `opencode:mlx:${session.id}`,
+            runOpenCode,
+            { priority: "normal" },
+          )
+        : await runOpenCode();
     } else {
       await this.deps.modelRouter.executeWithGuard(
         resolved,
