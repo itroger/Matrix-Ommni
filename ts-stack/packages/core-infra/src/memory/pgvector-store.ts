@@ -76,15 +76,21 @@ export class PgVectorStore {
     modelTier: ModelTier;
   }): Promise<Session> {
     const mastraThreadId = `mastra-${crypto.randomUUID()}`;
-    const opencodeSessionId = `opencode-${crypto.randomUUID()}`;
 
     const { rows } = await this.pool.query(
       `INSERT INTO sessions (mode, title, workspace_path, mastra_thread_id, opencode_session_id, model_tier)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [input.mode, input.title, input.workspacePath ?? null, mastraThreadId, opencodeSessionId, input.modelTier],
+      [input.mode, input.title, input.workspacePath ?? null, mastraThreadId, null, input.modelTier],
     );
     return this.mapSession(rows[0]);
+  }
+
+  async updateOpenCodeSessionId(sessionId: string, opencodeSessionId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE sessions SET opencode_session_id = $2, updated_at = NOW() WHERE id = $1`,
+      [sessionId, opencodeSessionId],
+    );
   }
 
   async getSession(sessionId: string): Promise<Session | null> {

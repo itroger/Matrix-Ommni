@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
+import { Service } from "@opencode/client/service";
 import { streamText, tool, type CoreTool } from "ai";
 import { z } from "zod";
 import type { ApprovalRiskLevel, CodeDiffPayload, SendMessageRequest, Session } from "@matrix-agent/shared-types";
@@ -34,8 +35,10 @@ export interface OpenCodeEngineDeps {
  */
 export class OpenCodeV2Engine {
   private readonly deps: OpenCodeEngineDeps;
-  private readonly opencodeClient: OpenCodeClient;
-  private readonly ensuredSessions = new Set<string>();
+  private opencodeClient: OpenCodeClient;
+  private discoveredUrl: string | null = null;
+  private vercelKeySynced = false;
+  private readonly ensuredSessions = new Map<string, { workspacePath: string; modelKey?: string }>();
 
   constructor(deps: OpenCodeEngineDeps) {
     this.deps = deps;
@@ -44,12 +47,40 @@ export class OpenCodeV2Engine {
     });
   }
 
-  async checkHealth(): Promise<{ ok: boolean; version?: string; error?: string }> {
+  /**
+   * Discovers the authenticated local OpenCode 2.x service via `@opencode/client/service`
+   * (with Basic Auth headers from `~/.config/opencode/service.json`), falling back to `OPENCODE_SERVER_URL`.
+   */
+  private async resolveClient(): Promise<OpenCodeClient> {
     try {
-      const info = await this.opencodeClient.server.info({
-        signal: AbortSignal.timeout(1000),
+      const endpoint = await Service.discover();
+      if (endpoint?.url) {
+        if (this.discoveredUrl !== endpoint.url) {
+          this.opencodeClient = OpenCode.make({
+            baseUrl: endpoint.url.replace(/\/+$/, ""),
+            headers: Service.headers(endpoint),
+          });
+          this.discoveredUrl = endpoint.url;
+        }
+        return this.opencodeClient;
+      }
+    } catch {
+      // Fall back to configured OPENCODE_SERVER_URL
+    }
+    return this.opencodeClient;
+  }
+
+  async checkHealth(): Promise<{ ok: boolean; version?: string; url?: string; error?: string }> {
+    try {
+      const client = await this.resolveClient();
+      const info = await client.server.info({
+        signal: AbortSignal.timeout(1500),
       });
-      return { ok: true, version: info.version };
+      return {
+        ok: true,
+        version: info.version,
+        url: this.discoveredUrl ?? this.deps.config.OPENCODE_SERVER_URL,
+      };
     } catch (err) {
       return {
         ok: false,
@@ -85,26 +116,33 @@ export class OpenCodeV2Engine {
       .join("\n\n");
 
     const opencodeHealth = await this.checkHealth();
-    // Only route to local OpenCode V2 Serve when tier is "auto" (explicit cloud/local model selection
-    // must honor the user's chosen provider via ModelRouter + workspace tools).
-    const useOpenCodeV2 =
-      tier === "auto" && opencodeHealth.ok && Boolean(session.opencodeSessionId);
+    // Route cloud / auto Code Mode turns directly through live OpenCode 2.x Serve (passing
+    // the selected project directory and Vercel AI Gateway model). Local MLX stays on ModelRouter
+    // + built-in workspace tools since local MLX is managed via MLXSerialQueue.
+    const useOpenCodeV2 = !resolved.isLocal && opencodeHealth.ok;
+
+    const openCodeModel =
+      resolved.provider === "vercel-ai-gateway"
+        ? { providerID: "vercel", id: resolved.modelId }
+        : undefined;
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,
       engine: "opencode",
-      modelId: useOpenCodeV2 ? `opencode-v2 (${opencodeHealth.version ?? "2.x"})` : resolved.modelId,
+      modelId: useOpenCodeV2
+        ? `${resolved.modelId} · opencode ${opencodeHealth.version ?? "2.x"}`
+        : resolved.modelId,
     });
 
     let fullText = "";
 
-    if (useOpenCodeV2 && session.opencodeSessionId) {
+    if (useOpenCodeV2) {
       fullText = await this.runViaOpenCodeV2Client(
         session,
-        session.opencodeSessionId,
         workspacePath,
         input.content,
         assistantMessageId,
+        openCodeModel,
         signal,
       );
     } else {
@@ -419,54 +457,115 @@ export class OpenCodeV2Engine {
     return outcome;
   }
 
-  private async ensureRemoteSession(
-    opencodeSessionId: string,
-    title: string,
-    workspacePath: string,
-  ): Promise<void> {
-    if (this.ensuredSessions.has(opencodeSessionId)) return;
+  private async ensureVercelCredential(client: OpenCodeClient): Promise<void> {
+    if (this.vercelKeySynced) return;
+    const key = this.deps.config.AI_GATEWAY_API_KEY?.trim();
+    if (!key) return;
     try {
-      await this.opencodeClient.session.get({ sessionID: opencodeSessionId });
-    } catch {
-      await this.opencodeClient.session.create({
-        id: opencodeSessionId,
-        title,
-        location: { directory: workspacePath },
+      await client.integration.connect.key({
+        integrationID: "vercel",
+        key,
+        label: "Matrix Agent Vercel AI Gateway",
       });
+      this.vercelKeySynced = true;
+    } catch {
+      // Non-fatal: OpenCode may already have a valid credential configured
     }
-    this.ensuredSessions.add(opencodeSessionId);
+  }
+
+  private async ensureRemoteSession(
+    client: OpenCodeClient,
+    session: Session,
+    workspacePath: string,
+    model?: { providerID: string; id: string },
+  ): Promise<string> {
+    if (model?.providerID === "vercel") {
+      await this.ensureVercelCredential(client);
+    }
+    const modelKey = model ? `${model.providerID}/${model.id}` : undefined;
+    let remoteId =
+      session.opencodeSessionId && session.opencodeSessionId.startsWith("ses")
+        ? session.opencodeSessionId
+        : null;
+
+    const cached = remoteId ? this.ensuredSessions.get(remoteId) : undefined;
+
+    if (!remoteId || !cached) {
+      let exists = false;
+      if (remoteId) {
+        try {
+          await client.session.get({ sessionID: remoteId });
+          exists = true;
+        } catch {
+          exists = false;
+        }
+      }
+
+      if (!exists) {
+        const created = await client.session.create({
+          title: session.title,
+          location: { directory: workspacePath },
+          model: model ?? undefined,
+        });
+        remoteId = created.id;
+        await this.deps.store.updateOpenCodeSessionId(session.id, remoteId);
+      }
+
+      this.ensuredSessions.set(remoteId!, { workspacePath, modelKey });
+    } else if (cached.workspacePath !== workspacePath) {
+      await client.session
+        .move({
+          sessionID: remoteId,
+          directory: workspacePath,
+        })
+        .catch(() => {});
+      cached.workspacePath = workspacePath;
+    }
+
+    if (model && cached?.modelKey !== modelKey) {
+      await client.session
+        .switchModel({
+          sessionID: remoteId!,
+          model,
+        })
+        .catch(() => {});
+      const state = this.ensuredSessions.get(remoteId!);
+      if (state) state.modelKey = modelKey;
+    }
+
+    return remoteId!;
   }
 
   /**
    * Executes a turn against OpenCode 2.x Serve using `@opencode/client`:
-   * subscribes to the V2 SSE event stream, submits the prompt, bridges tools/diffs/permissions,
-   * and supports `signal` interruption via `session.interrupt()`.
+   * subscribes to the V2 SSE event stream, passes workspace directory & model, submits the prompt,
+   * bridges tools/diffs/permissions, and supports `signal` interruption via `session.interrupt()`.
    */
   private async runViaOpenCodeV2Client(
     session: Session,
-    opencodeSessionId: string,
     workspacePath: string,
     prompt: string,
     assistantMessageId: string,
+    model?: { providerID: string; id: string },
     signal?: AbortSignal,
   ): Promise<string> {
-    await this.ensureRemoteSession(opencodeSessionId, session.title, workspacePath);
+    const client = await this.resolveClient();
+    const opencodeSessionId = await this.ensureRemoteSession(client, session, workspacePath, model);
 
     const streamController = new AbortController();
     const onParentAbort = () => {
-      void this.opencodeClient.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
+      void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
       streamController.abort();
     };
     signal?.addEventListener("abort", onParentAbort, { once: true });
 
     let fullText = "";
-    const events = this.opencodeClient.event.subscribe({
-      signal: streamController.signal,
-    });
+    let executionError: Error | null = null;
+    const events = client.event.subscribe({ signal: streamController.signal });
 
     try {
       // Submit prompt once event subscription is initialized
-      const promptPromise = this.opencodeClient.session.prompt({
+      const promptPromise = client.session.prompt({
         sessionID: opencodeSessionId,
         text: prompt,
       });
@@ -512,31 +611,39 @@ export class OpenCodeV2Engine {
           }
 
           case "session.tool.success":
+          case "session.tool.failed":
           case "session.tool.error": {
             this.deps.bus.emit(session.id, "tool.result", {
               callId: String(data.id ?? ""),
               engine: "opencode",
               toolName: String(data.name ?? "tool"),
               ok: evt.type === "session.tool.success",
-              result: data.content ?? data.error ?? null,
+              result: data.content ?? data.output ?? data.error ?? null,
             });
             break;
           }
 
+          case "permission.asked":
           case "permission.requested": {
             const requestID = String(data.id ?? "");
             if (requestID) {
+              const resources = Array.isArray(data.resources)
+                ? data.resources.map(String).join(", ")
+                : "";
               void this.deps.approvalGate
                 .requireApproval({
                   sessionId: session.id,
                   engine: "opencode",
                   toolName: String(data.action ?? "opencode.permission"),
                   riskLevel: "high",
-                  summary: String(data.message ?? `OpenCode permission: ${String(data.action ?? "action")}`),
+                  summary: String(
+                    data.message ??
+                      `OpenCode permission: ${String(data.action ?? "action")}${resources ? ` (${resources})` : ""}`,
+                  ),
                   payload: data,
                 })
                 .then(({ approved }) =>
-                  this.opencodeClient.permission.reply({
+                  client.permission.reply({
                     sessionID: opencodeSessionId,
                     requestID,
                     decision: approved ? "once" : "reject",
@@ -548,14 +655,25 @@ export class OpenCodeV2Engine {
           }
 
           case "session.execution.succeeded":
-          case "session.execution.interrupted": {
+          case "session.execution.interrupted":
+          case "session.idle": {
             streamController.abort();
             break;
           }
 
           case "session.execution.failed": {
+            const errObj = data.error as { message?: string; type?: string } | string | undefined;
+            const errMsg =
+              typeof data.message === "string"
+                ? data.message
+                : typeof errObj === "string"
+                  ? errObj
+                  : typeof errObj?.message === "string"
+                    ? errObj.message
+                    : "OpenCode V2 execution failed";
+            executionError = new Error(errMsg);
             streamController.abort();
-            throw new Error(String(data.message ?? "OpenCode V2 execution failed"));
+            break;
           }
 
           default:
@@ -565,8 +683,12 @@ export class OpenCodeV2Engine {
 
       await promptPromise;
 
+      if (executionError) {
+        throw executionError;
+      }
+
       // Sync any workspace file diffs produced by OpenCode V2 onto the SSE bus
-      const diffs = await this.opencodeClient.session
+      const diffs = await client.session
         .diff({ sessionID: opencodeSessionId })
         .catch(() => []);
       for (const fileDiff of diffs) {
@@ -579,6 +701,9 @@ export class OpenCodeV2Engine {
         });
       }
     } catch (err) {
+      if (executionError) {
+        throw executionError;
+      }
       if (!signal?.aborted && !streamController.signal.aborted) {
         throw err;
       }
