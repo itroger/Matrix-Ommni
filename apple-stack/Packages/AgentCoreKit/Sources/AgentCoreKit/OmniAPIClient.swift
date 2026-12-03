@@ -79,7 +79,7 @@ public actor OmniAPIClient {
         mode: InteractionMode,
         title: String? = nil,
         workspacePath: String? = nil,
-        modelTier: ModelTier = .auto
+        modelTier: ModelTier = .local
     ) async throws -> OmniSession {
         struct Payload: Encodable {
             let mode: InteractionMode

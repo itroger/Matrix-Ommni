@@ -9,22 +9,16 @@ import { Tone } from "./Tone.tsx";
 
 const MODEL_TIERS: Array<{ id: ModelTier; title: string; subtitle: string; badge: string }> = [
   {
-    id: "auto",
-    title: "Auto Router",
-    subtitle: "Chat → Gemma 4 E4B · Code → deepseek-v4.1-flash-1017 / Gemma 4 26B",
-    badge: "default",
-  },
-  {
     id: "local",
     title: "Local MLX (:8080)",
     subtitle: "gemma-4-26b-a4b-it-4bit (Code) & gemma-4-e4b-it-OptiQ-4bit (Chat)",
-    badge: "private",
+    badge: "MLX",
   },
   {
     id: "cloud-fast",
     title: "Vercel AI Gateway",
     subtitle: "deepseek/deepseek-v4.1-flash-1017",
-    badge: "cloud",
+    badge: "Vercel AI Gateway",
   },
 ];
 

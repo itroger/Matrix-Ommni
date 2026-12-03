@@ -82,8 +82,8 @@ export function useOmniWorkbench() {
   const [mode, setMode] = useState<InteractionMode>("chat");
   const [workspacePath, setWorkspacePath] = useState<string>("");
   const [modelTierByMode, setModelTierByMode] = useState<Record<InteractionMode, ModelTier>>({
-    chat: "auto",
-    code: "auto",
+    chat: "local",
+    code: "cloud-fast",
   });
 
   const [transcript, setTranscript] = useState<WebTranscriptEntry[]>([]);

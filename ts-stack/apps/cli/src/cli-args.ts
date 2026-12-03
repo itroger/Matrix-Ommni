@@ -32,10 +32,10 @@ function parseMode(val?: string): InteractionMode {
 
 function parseTier(val?: string): ModelTier {
   const v = val?.toLowerCase();
-  if (v === "local" || v === "cloud-fast" || v === "cloud-reasoning" || v === "auto") {
+  if (v === "local" || v === "cloud-fast" || v === "cloud-reasoning") {
     return v;
   }
-  return "auto";
+  return "local";
 }
 
 export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions {
@@ -43,7 +43,7 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions
     url: process.env.OMNI_SERVER_URL || "http://127.0.0.1:3000",
     authToken: process.env.OMNI_AUTH_TOKEN || undefined,
     mode: "chat",
-    modelTier: "auto",
+    modelTier: "local",
     directory: process.cwd(),
     theme: process.env.OMNI_THEME || undefined,
     pipe: false,

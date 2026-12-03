@@ -237,19 +237,6 @@ export function Composer({
     ready: boolean;
   }> = [
     {
-      tier: "auto",
-      title: "Auto 智能路由",
-      modelId:
-        mode === "code" && cloudConfigured
-          ? "deepseek/deepseek-v4.1-flash-1017"
-          : mode === "code"
-            ? "gemma-4-26b-a4b-it-4bit"
-            : "gemma-4-e4b-it-OptiQ-4bit",
-      source: mode === "code" && cloudConfigured ? "Vercel AI Gateway" : "MLX",
-      desc: "Chat 优先本地低延迟 · Code 自动优选最强模型",
-      ready: mlxReady || cloudConfigured,
-    },
-    {
       tier: "local",
       title: mode === "code" ? "Gemma 4 26B A4B" : "Gemma 4 E4B OptiQ",
       modelId: mode === "code" ? "gemma-4-26b-a4b-it-4bit" : "gemma-4-e4b-it-OptiQ-4bit",

@@ -126,6 +126,49 @@ export class ModelRouter {
   }
 
   /**
+   * Lists explicitly selectable models across local MLX and cloud Vercel AI Gateway (no "auto" tier).
+   */
+  listSelectableModels(mode: InteractionMode): Array<{
+    tier: "local" | "cloud-fast";
+    provider: "mlx" | "vercel-ai-gateway";
+    source: "MLX" | "Vercel AI Gateway";
+    modelId: string;
+    configured: boolean;
+  }> {
+    const localModelId =
+      mode === "code" ? this.config.MLX_DEFAULT_MODEL : this.config.MLX_FAST_MODEL;
+    return [
+      {
+        tier: "local",
+        provider: "mlx",
+        source: "MLX",
+        modelId: localModelId,
+        configured: true,
+      },
+      {
+        tier: "cloud-fast",
+        provider: "vercel-ai-gateway",
+        source: "Vercel AI Gateway",
+        modelId: this.config.AI_GATEWAY_MODEL,
+        configured: Boolean(this.gatewayProvider),
+      },
+    ];
+  }
+
+  /**
+   * Normalizes any legacy `"auto"` tier from older sessions into an explicit `"local"` or `"cloud-fast"` tier.
+   */
+  normalizeTier(tier: ModelTier, mode: InteractionMode): "local" | "cloud-fast" {
+    if (tier === "cloud-fast" || tier === "cloud-reasoning") {
+      return this.gatewayProvider ? "cloud-fast" : "local";
+    }
+    if (tier === "auto") {
+      return mode === "code" && this.gatewayProvider ? "cloud-fast" : "local";
+    }
+    return "local";
+  }
+
+  /**
    * Resolves a Vercel AI SDK LanguageModelV1 for the requested tier and interaction mode.
    * When `overrideModelId` matches a configured MLX model, routes directly to it under the MLX serial queue.
    */
@@ -134,43 +177,19 @@ export class ModelRouter {
       return this.localModel(overrideModelId);
     }
 
-    if (tier === "local") {
-      // Use Gemma 4 26B A4B for Code Mode and Gemma 4 E4B OptiQ for fast Chat Mode by default
-      const targetModel =
-        mode === "chat" ? this.config.MLX_FAST_MODEL : this.config.MLX_DEFAULT_MODEL;
-      return this.localModel(targetModel);
+    const effectiveTier = this.normalizeTier(tier, mode);
+    if (effectiveTier === "cloud-fast" && this.gatewayProvider) {
+      return {
+        provider: "vercel-ai-gateway",
+        modelId: this.config.AI_GATEWAY_MODEL,
+        isLocal: false,
+        model: this.gatewayProvider(this.config.AI_GATEWAY_MODEL),
+      };
     }
 
-    if (tier === "cloud-reasoning" || tier === "cloud-fast") {
-      if (this.gatewayProvider) {
-        return {
-          provider: "vercel-ai-gateway",
-          modelId: this.config.AI_GATEWAY_MODEL,
-          isLocal: false,
-          model: this.gatewayProvider(this.config.AI_GATEWAY_MODEL),
-        };
-      }
-      return this.localModel(
-        tier === "cloud-reasoning" ? this.config.MLX_DEFAULT_MODEL : this.config.MLX_FAST_MODEL,
-      );
-    }
-
-    // tier === "auto":
-    // Prefer Vercel AI Gateway for Code Mode when AI_GATEWAY_API_KEY is configured;
-    // otherwise use local Gemma 4 26B A4B (Code) and Gemma 4 E4B OptiQ (Chat).
-    if (mode === "code") {
-      if (this.gatewayProvider) {
-        return {
-          provider: "vercel-ai-gateway",
-          modelId: this.config.AI_GATEWAY_MODEL,
-          isLocal: false,
-          model: this.gatewayProvider(this.config.AI_GATEWAY_MODEL),
-        };
-      }
-      return this.localModel(this.config.MLX_DEFAULT_MODEL);
-    }
-
-    return this.localModel(this.config.MLX_FAST_MODEL);
+    const targetModel =
+      mode === "chat" ? this.config.MLX_FAST_MODEL : this.config.MLX_DEFAULT_MODEL;
+    return this.localModel(targetModel);
   }
 
   private localModel(modelId = this.config.MLX_DEFAULT_MODEL): ResolvedModel {

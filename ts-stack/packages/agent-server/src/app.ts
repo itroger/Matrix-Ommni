@@ -101,6 +101,15 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     });
   });
 
+  app.get("/api/v1/models", (c) => {
+    const rawMode = c.req.query("mode");
+    const mode = rawMode === "code" ? "code" : "chat";
+    return c.json({
+      mode,
+      models: modelRouter.listSelectableModels(mode),
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // Sessions & Mode Switching (Chat <-> Code)
   // ---------------------------------------------------------------------------
@@ -110,11 +119,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
+    const normalizedTier = modelRouter.normalizeTier(parsed.data.modelTier, parsed.data.mode);
     const session = await store.createSession({
       mode: parsed.data.mode,
       title: parsed.data.title ?? (parsed.data.mode === "code" ? "Coding Session" : "Chat Session"),
       workspacePath: parsed.data.workspacePath ?? config.OPENCODE_DEFAULT_WORKSPACE,
-      modelTier: parsed.data.modelTier,
+      modelTier: normalizedTier,
     });
 
     bus.emit(session.id, "session.updated", { session });

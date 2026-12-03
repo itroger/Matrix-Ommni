@@ -733,149 +733,16 @@ public struct MainWorkbenchView: View {
     // MARK: - Differentiated Floating Composer
 
     private func composerCard(isHero: Bool) -> some View {
-        Group {
-            if store.mode == .chat {
-                HStack(alignment: .bottom, spacing: 10) {
-                    TextField("有什么可以帮你的？", text: $draft, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1...6)
-                        .focused($inputFocused)
-                        .onSubmit { submit() }
-                        .padding(.vertical, 6)
-                        .padding(.leading, 6)
-
-                    rightControls
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(palette.border, lineWidth: 1))
-                .shadow(color: .black.opacity(activeScheme == .dark ? 0.35 : 0.08), radius: 18, y: 6)
-            } else {
-                VStack(spacing: 0) {
-                    TextField("描述编码任务、审查工作区代码或执行终端命令...", text: $draft, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13.5, design: .monospaced))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(isHero ? 3...8 : 2...8)
-                        .focused($inputFocused)
-                        .onSubmit { submit() }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 14)
-                        .padding(.bottom, 10)
-
-                    Rectangle()
-                        .fill(palette.border.opacity(0.75))
-                        .frame(height: 1)
-
-                    HStack {
-                        Button(action: pickWorkspaceDirectory) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "folder.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(palette.amber)
-                                Text(workspaceDisplayName)
-                                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(palette.amber)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(palette.amber.opacity(0.7))
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(palette.surfaceHover.opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
-                        }
-                        .buttonStyle(.plain)
-                        .help(store.workspacePath.isEmpty ? "选择项目目录" : store.workspacePath)
-
-                        Spacer()
-
-                        rightControls
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.sidebar.opacity(0.45))
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(palette.amber.opacity(0.42), lineWidth: 1))
-                .shadow(color: .black.opacity(activeScheme == .dark ? 0.38 : 0.1), radius: 20, y: 8)
-            }
-        }
-    }
-
-    private var rightControls: some View {
-        HStack(spacing: 8) {
-            Menu {
-                ForEach([ModelTier.auto, .local, .cloudFast], id: \.self) { tier in
-                    Button {
-                        store.currentModelTier = tier
-                    } label: {
-                        HStack {
-                            Text("\(tier.displayTitle(for: store.mode))  ·  \(tier.sourceBadge)")
-                            if store.currentModelTier == tier {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(store.currentModelTier.displayTitle(for: store.mode))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(palette.ink)
-                    Text(store.currentModelTier.sourceBadge)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(palette.inkDim)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(palette.border, lineWidth: 0.8))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9))
-                        .foregroundStyle(palette.inkDim)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-
-            if store.isRunning {
-                Button {
-                    Task { await store.abortGeneration() }
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(palette.crimson)
-                        .frame(width: 30, height: 30)
-                        .background(palette.crimson.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .help("中断生成")
-            } else {
-                let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button(action: submit) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(canSend ? .white : palette.inkDim)
-                        .frame(width: 30, height: 30)
-                        .background(
-                            canSend
-                                ? (store.mode == .code ? palette.amber : palette.terracotta)
-                                : palette.surfaceHover,
-                            in: RoundedRectangle(cornerRadius: 10)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .help("发送 (Enter)")
-            }
-        }
+        ClaudeComposerCard(
+            store: store,
+            draft: $draft,
+            palette: palette,
+            isDark: activeScheme == .dark,
+            isHero: isHero,
+            compact: false,
+            onSubmit: submit,
+            onPickWorkspace: pickWorkspaceDirectory
+        )
     }
 
     // MARK: - Helpers

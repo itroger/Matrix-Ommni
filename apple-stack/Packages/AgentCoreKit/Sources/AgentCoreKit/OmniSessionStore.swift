@@ -36,7 +36,7 @@ public final class OmniSessionStore {
     public private(set) var client: OmniAPIClient
 
     public var mode: InteractionMode = .chat
-    public var modelTierByMode: [InteractionMode: ModelTier] = [.chat: .auto, .code: .auto]
+    public var modelTierByMode: [InteractionMode: ModelTier] = [.chat: .local, .code: .cloudFast]
     public var workspacePath: String = ""
 
     public private(set) var sessions: [OmniSession] = []

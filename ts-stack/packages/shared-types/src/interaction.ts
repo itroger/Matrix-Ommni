@@ -44,7 +44,7 @@ export const CreateSessionRequestSchema = z.object({
   mode: InteractionModeSchema.default("chat"),
   title: z.string().min(1).max(200).optional(),
   workspacePath: z.string().optional(),
-  modelTier: ModelTierSchema.default("auto"),
+  modelTier: ModelTierSchema.default("local"),
 });
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 

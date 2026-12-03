@@ -25,12 +25,10 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
         } else {
             let created = KeyablePanel(
                 contentRect: NSRect(x: 0, y: 0, width: 700, height: 520),
-                styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+                styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
             )
-            created.titleVisibility = .hidden
-            created.titlebarAppearsTransparent = true
             created.isMovableByWindowBackground = true
             created.level = .floating
             created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
