@@ -98,9 +98,7 @@ export function Sidebar({
       {/* Top Brand Bar */}
       <div className="flex h-13 items-center justify-between px-3.5">
         <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-surface text-ink">
-            <MatrixLogoIcon className="h-4 w-4" />
-          </div>
+          <MatrixLogoIcon className="h-5 w-5 shrink-0 text-ink" />
           <span className="font-mono text-xs font-semibold tracking-[0.2em] text-ink">
             MATRIX
           </span>

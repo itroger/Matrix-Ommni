@@ -229,13 +229,13 @@ export function TranscriptView({
         <div className="w-full max-w-2xl">
           {/* Editorial Greeting */}
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-surface text-ink shadow-2xs">
-              <MatrixLogoIcon className="h-7 w-7" />
+            <div className="flex items-center justify-center gap-3">
+              <MatrixLogoIcon className="h-8 w-8 shrink-0 text-ink sm:h-9 sm:w-9" />
+              <h1 className="font-serif text-[28px] font-normal tracking-[-0.02em] text-ink sm:text-[34px]">
+                {mode === "code" ? "准备好开始编码了吗？" : "今天想聊点什么？"}
+              </h1>
             </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">
-              {mode === "code" ? "准备好开始编码了吗？" : "今天想聊点什么？"}
-            </h1>
-            <p className="mt-1.5 text-sm text-ink-dim">
+            <p className="mt-2 text-sm text-ink-dim">
               {mode === "code"
                 ? "Code 模式 · 连接工作区检索、OpenCode 工具链与 Monaco Diff 审查"
                 : "Chat 模式 · 本地 Apple Silicon MLX 与云端网关统一路由"}
@@ -305,15 +305,8 @@ export function TranscriptView({
           // Claude-Style Editorial Assistant Turn
           return (
             <div key={entry.id} className="group flex gap-3.5">
-              <div
-                className={cn(
-                  "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border bg-surface text-ink",
-                  entry.mode === "code"
-                    ? "border-amber/35"
-                    : "border-border",
-                )}
-              >
-                <MatrixLogoIcon className="h-4 w-4" />
+              <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-ink">
+                <MatrixLogoIcon className="h-5 w-5" />
               </div>
 
               <div className="min-w-0 flex-1">
