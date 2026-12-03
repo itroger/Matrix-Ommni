@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
@@ -134,17 +137,106 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   app.patch("/api/v1/sessions/:id", async (c) => {
     const sessionId = c.req.param("id");
-    const body = (await c.req.json().catch(() => ({}))) as { title?: unknown };
-    const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
-    if (!title) {
-      return c.json({ error: "Title cannot be empty" }, 400);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: unknown;
+      workspacePath?: unknown;
+    };
+
+    let updated = null;
+    if (typeof body.title === "string") {
+      const title = body.title.trim().slice(0, 200);
+      if (!title) return c.json({ error: "Title cannot be empty" }, 400);
+      updated = await store.renameSession(sessionId, title);
     }
 
-    const updated = await store.renameSession(sessionId, title);
-    if (!updated) return c.json({ error: "Session not found" }, 404);
+    if (typeof body.workspacePath === "string") {
+      const rawPath = body.workspacePath.trim();
+      const expanded = rawPath.startsWith("~/") ? join(homedir(), rawPath.slice(2)) : rawPath;
+      const resolvedPath = resolve(expanded);
+      if (!existsSync(resolvedPath) || !statSync(resolvedPath).isDirectory()) {
+        return c.json({ error: `Directory does not exist: ${resolvedPath}` }, 400);
+      }
+      updated = await store.updateSessionWorkspace(sessionId, resolvedPath);
+    }
+
+    if (!updated) {
+      return c.json({ error: "Session not found or no valid fields provided" }, 404);
+    }
 
     bus.emit(sessionId, "session.updated", { session: updated });
     return c.json({ session: updated });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Project Workspace Directory Discovery & Native macOS Picker (Code Mode)
+  // ---------------------------------------------------------------------------
+  app.get("/api/v1/workspaces", (c) => {
+    const defaultWorkspace = resolve(config.OPENCODE_DEFAULT_WORKSPACE);
+    const rawDir = c.req.query("dir")?.trim();
+    const initialDir = rawDir
+      ? resolve(rawDir.startsWith("~/") ? join(homedir(), rawDir.slice(2)) : rawDir)
+      : dirname(defaultWorkspace);
+
+    const targetDir =
+      existsSync(initialDir) && statSync(initialDir).isDirectory() ? initialDir : homedir();
+    const parent = dirname(targetDir);
+    const parentDir = parent !== targetDir ? parent : null;
+
+    const entries: Array<{ name: string; path: string; isGitRepo: boolean }> = [];
+    try {
+      const items = readdirSync(targetDir, { withFileTypes: true });
+      for (const item of items) {
+        if (item.name.startsWith(".")) continue;
+        if (!item.isDirectory()) continue;
+        const fullPath = join(targetDir, item.name);
+        const isGitRepo = existsSync(join(fullPath, ".git"));
+        entries.push({ name: item.name, path: fullPath, isGitRepo });
+      }
+      entries.sort((a, b) => {
+        if (a.isGitRepo !== b.isGitRepo) return a.isGitRepo ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+    } catch {
+      // Permission-restricted folders return empty entries gracefully
+    }
+
+    return c.json({
+      defaultWorkspace,
+      currentDir: targetDir,
+      parentDir,
+      entries: entries.slice(0, 120),
+    });
+  });
+
+  app.post("/api/v1/workspaces/pick", async (c) => {
+    if (process.platform !== "darwin") {
+      return c.json({ error: "Native folder picker is only supported on macOS" }, 400);
+    }
+    try {
+      const proc = Bun.spawn(
+        [
+          "osascript",
+          "-e",
+          'POSIX path of (choose folder with prompt "选择 Code 模式项目目录")',
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      const stdout = await new Response(proc.stdout).text();
+      const exitCode = await proc.exited;
+      if (exitCode !== 0) {
+        return c.json({ path: null, cancelled: true });
+      }
+      const picked = stdout.trim().replace(/\/+$/, "");
+      if (!picked) {
+        return c.json({ path: null, cancelled: true });
+      }
+      return c.json({ path: picked, cancelled: false });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Failed to open folder picker" },
+        500,
+      );
+    }
   });
 
   app.delete("/api/v1/sessions/:id", async (c) => {

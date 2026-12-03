@@ -32,6 +32,19 @@ export interface HealthStatus {
   };
 }
 
+export interface WorkspaceDirectoryEntry {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+}
+
+export interface WorkspaceListResponse {
+  defaultWorkspace: string;
+  currentDir: string;
+  parentDir: string | null;
+  entries: WorkspaceDirectoryEntry[];
+}
+
 export interface MCPToolSummary {
   name: string;
   serverId: string;
@@ -130,6 +143,35 @@ export class OmniClient {
     if (!res.ok) throw new Error(`renameSession failed: ${res.status} ${await res.text()}`);
     const data = (await res.json()) as { session: Session };
     return data.session;
+  }
+
+  async updateSessionWorkspace(sessionId: string, workspacePath: string): Promise<Session> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
+      method: "PATCH",
+      headers: this.headers(),
+      body: JSON.stringify({ workspacePath }),
+    });
+    if (!res.ok) throw new Error(`updateSessionWorkspace failed: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { session: Session };
+    return data.session;
+  }
+
+  async listWorkspaces(dir?: string): Promise<WorkspaceListResponse> {
+    const query = dir ? `?dir=${encodeURIComponent(dir)}` : "";
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workspaces${query}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listWorkspaces failed: ${res.status}`);
+    return (await res.json()) as WorkspaceListResponse;
+  }
+
+  async pickWorkspaceFolder(): Promise<{ path: string | null; cancelled: boolean }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workspaces/pick`, {
+      method: "POST",
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`pickWorkspaceFolder failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as { path: string | null; cancelled: boolean };
   }
 
   async deleteSession(sessionId: string): Promise<{ deleted: boolean; sessionId: string }> {

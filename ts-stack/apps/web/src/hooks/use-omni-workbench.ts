@@ -5,6 +5,7 @@ import {
   type HealthStatus,
   type MCPToolSummary,
   OmniClient,
+  type WorkspaceListResponse,
 } from "@matrix-agent/client-sdk";
 import type {
   ApprovalDecision,
@@ -79,6 +80,7 @@ export function useOmniWorkbench() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [mode, setMode] = useState<InteractionMode>("chat");
+  const [workspacePath, setWorkspacePath] = useState<string>("");
   const [modelTierByMode, setModelTierByMode] = useState<Record<InteractionMode, ModelTier>>({
     chat: "auto",
     code: "auto",
@@ -394,6 +396,18 @@ export function useOmniWorkbench() {
 
   useEffect(() => {
     void refreshTelemetry();
+    const savedWs =
+      typeof window !== "undefined" ? window.localStorage.getItem("matrix-code-workspace") : null;
+    if (savedWs) {
+      setWorkspacePath(savedWs);
+    } else {
+      void client
+        .listWorkspaces()
+        .then((res) => {
+          if (res.defaultWorkspace) setWorkspacePath(res.defaultWorkspace);
+        })
+        .catch(() => {});
+    }
     const unsub = client.subscribeEvents(null, {
       onEvent: handleSSEEvent,
       onStateChange: setConnectionState,
@@ -471,6 +485,9 @@ export function useOmniWorkbench() {
         setActiveSession(session);
         setMode(session.mode);
         setModelTierByMode((prev) => ({ ...prev, [session.mode]: session.modelTier }));
+        if (session.mode === "code" && session.workspacePath) {
+          setWorkspacePath(session.workspacePath);
+        }
         setTranscript(mapPersistedMessages(messages));
         setSessionDiffs([]);
         setSelectedDiffPath(null);
@@ -480,6 +497,42 @@ export function useOmniWorkbench() {
       }
     },
     [client, notify],
+  );
+
+  const selectWorkspace = useCallback(
+    async (nextPath: string) => {
+      const cleaned = nextPath.trim();
+      if (!cleaned) return;
+      try {
+        const current = activeSession;
+        if (current && current.mode === "code") {
+          const updated = await client.updateSessionWorkspace(current.id, cleaned);
+          setActiveSession(updated);
+          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+          const finalPath = updated.workspacePath ?? cleaned;
+          setWorkspacePath(finalPath);
+          window.localStorage.setItem("matrix-code-workspace", finalPath);
+        } else {
+          setWorkspacePath(cleaned);
+          window.localStorage.setItem("matrix-code-workspace", cleaned);
+        }
+        const folderName = cleaned.split("/").filter(Boolean).pop() ?? cleaned;
+        notify(`已切换项目目录：${folderName}`, "success");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "切换项目目录失败", "error");
+      }
+    },
+    [activeSession, client, notify],
+  );
+
+  const listWorkspaces = useCallback(
+    (dir?: string): Promise<WorkspaceListResponse> => client.listWorkspaces(dir),
+    [client],
+  );
+
+  const pickWorkspaceFolder = useCallback(
+    () => client.pickWorkspaceFolder(),
+    [client],
   );
 
   const switchMode = useCallback(
@@ -509,6 +562,7 @@ export function useOmniWorkbench() {
           current = await client.createSession({
             mode: modeRef.current,
             title: content.slice(0, 56),
+            workspacePath: modeRef.current === "code" && workspacePath ? workspacePath : undefined,
             modelTier,
           });
           const created = current;
@@ -546,7 +600,7 @@ export function useOmniWorkbench() {
         notify(err instanceof Error ? err.message : "Failed to send message", "error");
       }
     },
-    [activeSession, client, modelTier, notify],
+    [activeSession, client, modelTier, notify, workspacePath],
   );
 
   const abortGeneration = useCallback(async () => {
@@ -677,6 +731,10 @@ export function useOmniWorkbench() {
     sessions,
     activeSession,
     mode,
+    workspacePath,
+    selectWorkspace,
+    listWorkspaces,
+    pickWorkspaceFolder,
     modelTier,
     setModelTier,
     transcript,

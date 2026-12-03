@@ -84,6 +84,7 @@ export function Workbench() {
       variant={variant}
       mode={wb.mode}
       modelTier={wb.modelTier}
+      workspacePath={wb.workspacePath}
       cloudConfigured={cloudConfigured}
       mlxReady={mlxReady}
       isRunning={wb.isRunning}
@@ -93,6 +94,9 @@ export function Workbench() {
       onSend={wb.sendMessage}
       onAbort={wb.abortGeneration}
       onSelectTier={wb.setModelTier}
+      onSelectWorkspace={wb.selectWorkspace}
+      onListWorkspaces={wb.listWorkspaces}
+      onPickWorkspace={wb.pickWorkspaceFolder}
     />
   );
 

@@ -144,6 +144,18 @@ export class PgVectorStore {
     return rows[0] ? this.mapSession(rows[0]) : null;
   }
 
+  async updateSessionWorkspace(sessionId: string, workspacePath: string): Promise<Session | null> {
+    const { rows } = await this.pool.query(
+      `UPDATE sessions
+       SET workspace_path = $2,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [sessionId, workspacePath],
+    );
+    return rows[0] ? this.mapSession(rows[0]) : null;
+  }
+
   async deleteSession(sessionId: string): Promise<boolean> {
     const { rowCount } = await this.pool.query(`DELETE FROM sessions WHERE id = $1`, [sessionId]);
     return (rowCount ?? 0) > 0;

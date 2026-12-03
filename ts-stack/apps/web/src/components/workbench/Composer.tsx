@@ -1,12 +1,16 @@
 "use client";
 
+import type { WorkspaceListResponse } from "@matrix-agent/client-sdk";
 import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
+  ArrowUpIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronIcon,
   CpuIcon,
+  FolderIcon,
   GlobeIcon,
   LockIcon,
   SendIcon,
@@ -18,6 +22,7 @@ export interface ComposerProps {
   variant?: "hero" | "docked";
   mode: InteractionMode;
   modelTier: ModelTier;
+  workspacePath?: string;
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   mlxReady?: boolean;
@@ -28,6 +33,9 @@ export interface ComposerProps {
   onSend: (text: string) => Promise<void>;
   onAbort: () => Promise<void>;
   onSelectTier: (tier: ModelTier) => void;
+  onSelectWorkspace?: (path: string) => Promise<void>;
+  onListWorkspaces?: (dir?: string) => Promise<WorkspaceListResponse>;
+  onPickWorkspace?: () => Promise<{ path: string | null; cancelled: boolean }>;
 }
 
 function resolveModelDisplay(
@@ -64,6 +72,7 @@ export function Composer({
   variant = "docked",
   mode,
   modelTier,
+  workspacePath = "",
   modelLocked = false,
   cloudConfigured = false,
   mlxReady = false,
@@ -74,15 +83,90 @@ export function Composer({
   onSend,
   onAbort,
   onSelectTier,
+  onSelectWorkspace,
+  onListWorkspaces,
+  onPickWorkspace,
 }: ComposerProps) {
   const [draft, setDraft] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [wsOpen, setWsOpen] = useState(false);
+  const [wsData, setWsData] = useState<WorkspaceListResponse | null>(null);
+  const [wsLoading, setWsLoading] = useState(false);
+  const [wsManualInput, setWsManualInput] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const wsPickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (modelLocked && pickerOpen) setPickerOpen(false);
   }, [modelLocked, pickerOpen]);
+
+  useEffect(() => {
+    if (!wsOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (wsPickerRef.current && !wsPickerRef.current.contains(e.target as Node)) {
+        setWsOpen(false);
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setWsOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [wsOpen]);
+
+  const loadWorkspaceDir = async (dir?: string) => {
+    if (!onListWorkspaces) return;
+    setWsLoading(true);
+    try {
+      const res = await onListWorkspaces(dir);
+      setWsData(res);
+      setWsManualInput(workspacePath || res.defaultWorkspace || res.currentDir);
+    } catch {
+      // Ignore transient errors
+    } finally {
+      setWsLoading(false);
+    }
+  };
+
+  const toggleWorkspacePicker = () => {
+    const next = !wsOpen;
+    setWsOpen(next);
+    if (next) {
+      setPickerOpen(false);
+      const parentOfSelected = workspacePath
+        ? workspacePath.split("/").slice(0, -1).join("/") || "/"
+        : undefined;
+      void loadWorkspaceDir(parentOfSelected);
+    }
+  };
+
+  const handleSelectWorkspacePath = async (targetPath: string) => {
+    if (!onSelectWorkspace) return;
+    await onSelectWorkspace(targetPath);
+    setWsOpen(false);
+  };
+
+  const handleNativeFolderPick = async () => {
+    if (!onPickWorkspace || !onSelectWorkspace) return;
+    setWsOpen(false);
+    try {
+      const res = await onPickWorkspace();
+      if (res.path && !res.cancelled) {
+        await onSelectWorkspace(res.path);
+      }
+    } catch {
+      // Handled gracefully
+    }
+  };
+
+  const workspaceFolderName = workspacePath
+    ? workspacePath.split("/").filter(Boolean).pop() ?? workspacePath
+    : "选择项目目录";
 
   useEffect(() => {
     if (!externalDraft) return;
@@ -183,6 +267,154 @@ export function Composer({
     },
   ];
 
+  const rightControls = (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {/* Right-Aligned Bespoke Model Selector Popover */}
+      <div ref={pickerRef} className="relative">
+        <button
+          type="button"
+          disabled={modelLocked}
+          onClick={() => {
+            if (!modelLocked) setPickerOpen((v) => !v);
+          }}
+          className={cn(
+            "inline-flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs transition-colors",
+            modelLocked
+              ? "cursor-not-allowed text-ink-muted opacity-85"
+              : "cursor-pointer text-ink-muted hover:bg-surface-hover hover:text-ink",
+            pickerOpen && !modelLocked && "bg-surface-hover text-ink",
+          )}
+          title={
+            modelLocked
+              ? `当前对话已锁定模型（${modelDisplay.fullModel}），新建对话可切换`
+              : `${modelDisplay.fullModel} (${modelDisplay.source})`
+          }
+        >
+          <span className="font-medium text-ink">{modelDisplay.shortName}</span>
+          <span className="rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
+            {modelDisplay.source}
+          </span>
+          {modelLocked ? (
+            <LockIcon className="h-3 w-3 text-ink-dim" />
+          ) : (
+            <ChevronDownIcon
+              className={cn(
+                "h-3.5 w-3.5 text-ink-dim transition-transform",
+                pickerOpen && "rotate-180",
+              )}
+            />
+          )}
+        </button>
+
+        {/* Claude-Style Floating Model Popover (Anchored Right) */}
+        {pickerOpen && !modelLocked && (
+          <div
+            className={cn(
+              "absolute right-0 z-50 w-80 rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
+              variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
+            )}
+          >
+            <div className="px-2.5 py-1.5 text-[11px] font-medium text-ink-dim">
+              选择模型与推理源
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {modelOptions.map((opt) => {
+                const selected =
+                  opt.tier === modelTier ||
+                  (opt.tier === "cloud-fast" && modelTier === "cloud-reasoning");
+                return (
+                  <button
+                    key={opt.tier}
+                    type="button"
+                    onClick={() => {
+                      onSelectTier(opt.tier);
+                      setPickerOpen(false);
+                    }}
+                    className={cn(
+                      "flex w-full items-start justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
+                      selected ? "bg-surface-hover" : "hover:bg-surface-hover/70",
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        {opt.tier === "auto" ? (
+                          <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta" />
+                        ) : opt.source === "MLX" ? (
+                          <CpuIcon className="h-3.5 w-3.5 shrink-0 text-sage" />
+                        ) : (
+                          <GlobeIcon className="h-3.5 w-3.5 shrink-0 text-amber" />
+                        )}
+                        <span className="truncate text-xs font-semibold text-ink">
+                          {opt.title}
+                        </span>
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded px-1.5 py-0.2 font-mono text-[10px]",
+                            opt.source === "MLX"
+                              ? "bg-sage/12 text-sage"
+                              : "bg-amber/12 text-amber",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 rounded-full",
+                              opt.ready ? "bg-current" : "bg-ink-dim",
+                            )}
+                          />
+                          {opt.source}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">
+                        {opt.modelId}
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-snug text-ink-dim">
+                        {opt.desc}
+                      </div>
+                    </div>
+
+                    <div className="pt-0.5">
+                      {selected && (
+                        <CheckIcon className="h-4 w-4 shrink-0 text-terracotta" />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {isRunning ? (
+        <button
+          type="button"
+          onClick={() => void onAbort()}
+          className="flex h-8 w-8 items-center justify-center rounded-xl bg-crimson/15 text-crimson transition-colors hover:bg-crimson/25 cursor-pointer"
+          title="中断生成 (Esc)"
+        >
+          <StopIcon className="h-3.5 w-3.5" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={!canSend}
+          onClick={() => void handleSubmit()}
+          className={cn(
+            "flex h-8 w-8 items-center justify-center rounded-xl transition-all cursor-pointer",
+            canSend
+              ? mode === "code"
+                ? "bg-amber text-terracotta-fg hover:opacity-90 shadow-xs"
+                : "bg-terracotta text-terracotta-fg hover:bg-terracotta-hover shadow-xs"
+              : "bg-surface-hover text-ink-dim opacity-50 cursor-not-allowed",
+          )}
+          title="发送 (Enter)"
+        >
+          <SendIcon className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
       className={cn(
@@ -190,183 +422,226 @@ export function Composer({
         variant === "hero" ? "max-w-2xl" : "max-w-3xl px-4 pb-4 pt-1",
       )}
     >
-      {/* Claude Code Signature Floating Rounded Composer */}
-      <div
-        className={cn(
-          "relative rounded-2xl border border-border bg-surface transition-all duration-150",
-          "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.18)] dark:shadow-[0_8px_32px_-8px_rgba(0,0,0,0.45)]",
-          "focus-within:border-border-strong",
-        )}
-      >
-        <textarea
-          ref={textareaRef}
-          rows={variant === "hero" ? 2 : 1}
-          value={draft}
-          disabled={disabled}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            e.target.style.height = "auto";
-            e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
-          }}
-          onKeyDown={handleKeyDown}
-          placeholder={
-            isRunning
-              ? "输入追问内容，或按 Esc 中断当前生成..."
-              : mode === "code"
-                ? "描述编码任务、审查工作区代码或执行终端命令..."
-                : "有什么可以帮你的？支持本地推理、长期记忆与 macOS 工具..."
-          }
+      {mode === "chat" ? (
+        /* Chat Mode: Compact Single-Row Floating Pill Composer */
+        <div
           className={cn(
-            "max-h-48 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-relaxed text-ink placeholder:text-ink-dim focus:outline-none",
-            variant === "hero" && "min-h-[68px]",
+            "relative flex items-end gap-2 rounded-2xl border border-border bg-surface px-3 py-2 transition-all duration-150",
+            "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.16)] dark:shadow-[0_8px_32px_-8px_rgba(0,0,0,0.42)]",
+            "focus-within:border-border-strong",
           )}
-        />
+        >
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={draft}
+            disabled={disabled}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              e.target.style.height = "auto";
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder={
+              isRunning
+                ? "输入追问内容，或按 Esc 中断当前生成..."
+                : "有什么可以帮你的？"
+            }
+            className="max-h-44 min-h-[32px] flex-1 resize-none bg-transparent py-1 pl-1.5 text-[15px] leading-6 text-ink placeholder:text-ink-dim focus:outline-none"
+          />
+          {rightControls}
+        </div>
+      ) : (
+        /* Code Mode: Dedicated Multi-Line Engineering Workspace Composer */
+        <div
+          className={cn(
+            "relative overflow-visible rounded-2xl border border-amber/35 bg-surface transition-all duration-150",
+            "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.2)] dark:shadow-[0_10px_36px_-8px_rgba(0,0,0,0.5)]",
+            "focus-within:border-amber/65",
+          )}
+        >
+          <textarea
+            ref={textareaRef}
+            rows={variant === "hero" ? 3 : 2}
+            value={draft}
+            disabled={disabled}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              e.target.style.height = "auto";
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 220)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder={
+              isRunning
+                ? "输入追问内容，或按 Esc 中断当前生成..."
+                : "描述编码任务、审查工作区代码或执行终端命令..."
+            }
+            className={cn(
+              "max-h-56 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 font-mono text-[13.5px] leading-relaxed text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
+              variant === "hero" && "min-h-[84px]",
+            )}
+          />
 
-        {/* Inline Bottom Toolbar inside Composer (Claude Code Style) */}
-        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-          {/* Left: Bespoke Model Selector Popover (Locked once conversation starts) */}
-          <div ref={pickerRef} className="relative">
-            <button
-              type="button"
-              disabled={modelLocked}
-              onClick={() => {
-                if (!modelLocked) setPickerOpen((v) => !v);
-              }}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs transition-colors",
-                modelLocked
-                  ? "cursor-not-allowed text-ink-muted opacity-85"
-                  : "cursor-pointer text-ink-muted hover:bg-surface-hover hover:text-ink",
-                pickerOpen && !modelLocked && "bg-surface-hover text-ink",
-              )}
-              title={
-                modelLocked
-                  ? `当前对话已锁定模型（${modelDisplay.fullModel}），新建对话可切换`
-                  : `${modelDisplay.fullModel} (${modelDisplay.source})`
-              }
-            >
-              <span className="font-medium text-ink">{modelDisplay.shortName}</span>
-              <span className="rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
-                {modelDisplay.source}
-              </span>
-              {modelLocked ? (
-                <LockIcon className="h-3 w-3 text-ink-dim" />
-              ) : (
-                <ChevronDownIcon
-                  className={cn(
-                    "h-3.5 w-3.5 text-ink-dim transition-transform",
-                    pickerOpen && "rotate-180",
-                  )}
-                />
-              )}
-            </button>
-
-            {/* Claude-Style Floating Model Popover */}
-            {pickerOpen && !modelLocked && (
-              <div
+          <div className="flex items-center justify-between gap-2 rounded-b-2xl border-t border-border/60 bg-sidebar/40 px-3 py-2">
+            {/* Left: Claude Code Project Directory Picker */}
+            <div ref={wsPickerRef} className="relative min-w-0">
+              <button
+                type="button"
+                onClick={toggleWorkspacePicker}
+                title={workspacePath || "点击选择 Code 模式项目目录"}
                 className={cn(
-                  "absolute left-0 z-50 w-80 rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
-                  variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
+                  "inline-flex h-8 max-w-[240px] items-center gap-1.5 rounded-xl px-2.5 text-xs transition-colors cursor-pointer",
+                  "text-amber hover:bg-surface-hover",
+                  wsOpen && "bg-surface-hover",
                 )}
               >
-                  <div className="px-2.5 py-1.5 text-[11px] font-medium text-ink-dim">
-                    选择模型与推理源
+                <FolderIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate font-mono font-medium">{workspaceFolderName}</span>
+                <ChevronDownIcon
+                  className={cn(
+                    "h-3 w-3 shrink-0 opacity-75 transition-transform",
+                    wsOpen && "rotate-180",
+                  )}
+                />
+              </button>
+
+              {wsOpen && (
+                <div
+                  className={cn(
+                    "absolute left-0 z-50 w-96 max-w-[85vw] rounded-2xl border border-border-strong/80 bg-surface p-2 shadow-2xl",
+                    variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
+                  )}
+                >
+                  {/* Manual Path Input + Native macOS Finder Picker */}
+                  <div className="flex items-center gap-1.5 pb-2">
+                    <input
+                      type="text"
+                      value={wsManualInput}
+                      onChange={(e) => setWsManualInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && wsManualInput.trim()) {
+                          e.preventDefault();
+                          void handleSelectWorkspacePath(wsManualInput.trim());
+                        }
+                      }}
+                      placeholder="输入项目绝对路径回车确认..."
+                      className="h-8 min-w-0 flex-1 rounded-xl border border-border bg-canvas/70 px-2.5 font-mono text-[11px] text-ink placeholder:font-sans placeholder:text-ink-dim focus:border-border-strong focus:outline-none"
+                    />
+                    {onPickWorkspace && (
+                      <button
+                        type="button"
+                        onClick={() => void handleNativeFolderPick()}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-border bg-sidebar px-2.5 text-[11px] font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface-hover cursor-pointer"
+                        title="打开 macOS Finder 选择文件夹"
+                      >
+                        <FolderIcon className="h-3.5 w-3.5 text-amber" />
+                        <span>浏览</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="flex flex-col gap-0.5">
-                    {modelOptions.map((opt) => {
-                      const selected =
-                        opt.tier === modelTier ||
-                        (opt.tier === "cloud-fast" && modelTier === "cloud-reasoning");
-                      return (
-                        <button
-                          key={opt.tier}
-                          type="button"
-                          onClick={() => {
-                            onSelectTier(opt.tier);
-                            setPickerOpen(false);
-                          }}
-                          className={cn(
-                            "flex w-full items-start justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
-                            selected ? "bg-surface-hover" : "hover:bg-surface-hover/70",
-                          )}
+
+                  {/* Current Browsing Directory Header */}
+                  {wsData && (
+                    <div className="mb-1.5 flex items-center justify-between gap-1.5 rounded-lg bg-sidebar/70 px-2 py-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {wsData.parentDir && (
+                          <button
+                            type="button"
+                            onClick={() => void loadWorkspaceDir(wsData.parentDir!)}
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink cursor-pointer"
+                            title="返回上级目录"
+                          >
+                            <ArrowUpIcon className="h-3 w-3" />
+                          </button>
+                        )}
+                        <span
+                          className="truncate font-mono text-[10px] text-ink-dim"
+                          title={wsData.currentDir}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              {opt.tier === "auto" ? (
-                                <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta" />
-                              ) : opt.source === "MLX" ? (
-                                <CpuIcon className="h-3.5 w-3.5 shrink-0 text-sage" />
-                              ) : (
-                                <GlobeIcon className="h-3.5 w-3.5 shrink-0 text-amber" />
+                          {wsData.currentDir}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleSelectWorkspacePath(wsData.currentDir)}
+                        className="shrink-0 rounded-md bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber hover:bg-amber/25 cursor-pointer"
+                      >
+                        选用此目录
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Subdirectory List */}
+                  <div className="max-h-56 overflow-y-auto">
+                    {wsLoading ? (
+                      <div className="py-6 text-center text-xs text-ink-dim">正在加载目录...</div>
+                    ) : !wsData || wsData.entries.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-ink-dim">
+                        当前目录下没有子文件夹
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-0.5">
+                        {wsData.entries.map((entry) => {
+                          const isSelected = workspacePath === entry.path;
+                          return (
+                            <div
+                              key={entry.path}
+                              className={cn(
+                                "group flex items-center justify-between gap-1.5 rounded-xl px-2 py-1.5 transition-colors",
+                                isSelected
+                                  ? "bg-surface-active text-ink"
+                                  : "text-ink-muted hover:bg-surface-hover hover:text-ink",
                               )}
-                              <span className="truncate text-xs font-semibold text-ink">
-                                {opt.title}
-                              </span>
-                              <span
-                                className={cn(
-                                  "inline-flex items-center gap-1 rounded px-1.5 py-0.2 font-mono text-[10px]",
-                                  opt.source === "MLX"
-                                    ? "bg-sage/12 text-sage"
-                                    : "bg-amber/12 text-amber",
-                                )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleSelectWorkspacePath(entry.path)}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                               >
-                                <span
+                                <FolderIcon
                                   className={cn(
-                                    "h-1.5 w-1.5 rounded-full",
-                                    opt.ready ? "bg-current" : "bg-ink-dim",
+                                    "h-3.5 w-3.5 shrink-0",
+                                    entry.isGitRepo ? "text-amber" : "text-ink-dim",
                                   )}
                                 />
-                                {opt.source}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">
-                              {opt.modelId}
-                            </div>
-                            <div className="mt-0.5 text-[11px] leading-snug text-ink-dim">
-                              {opt.desc}
-                            </div>
-                          </div>
+                                <span className="truncate font-mono text-xs">{entry.name}</span>
+                                {entry.isGitRepo && (
+                                  <span className="shrink-0 rounded bg-amber/12 px-1 py-0.2 font-mono text-[9px] text-amber">
+                                    git
+                                  </span>
+                                )}
+                              </button>
 
-                          <div className="pt-0.5">
-                            {selected && (
-                              <CheckIcon className="h-4 w-4 shrink-0 text-terracotta" />
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
+                              <div className="flex shrink-0 items-center gap-1">
+                                {isSelected && (
+                                  <CheckIcon className="h-3.5 w-3.5 text-terracotta" />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void loadWorkspaceDir(entry.path);
+                                  }}
+                                  className="flex h-5 w-5 items-center justify-center rounded-md text-ink-dim hover:bg-surface hover:text-ink cursor-pointer"
+                                  title="进入子目录"
+                                >
+                                  <ChevronIcon className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
             </div>
 
-            {isRunning ? (
-              <button
-                type="button"
-                onClick={() => void onAbort()}
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-crimson/15 text-crimson transition-colors hover:bg-crimson/25 cursor-pointer"
-                title="中断生成 (Esc)"
-              >
-                <StopIcon className="h-3.5 w-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!canSend}
-                onClick={() => void handleSubmit()}
-                className={cn(
-                  "flex h-8 w-8 items-center justify-center rounded-xl transition-all cursor-pointer",
-                  canSend
-                    ? "bg-terracotta text-terracotta-fg hover:bg-terracotta-hover shadow-xs"
-                    : "bg-surface-hover text-ink-dim opacity-50 cursor-not-allowed",
-                )}
-                title="发送 (Enter)"
-              >
-                <SendIcon className="h-4 w-4" />
-              </button>
-            )}
+            {rightControls}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Subtle Bottom Status Strip */}
       <div className="mt-2 flex h-4 items-center justify-between px-2 font-mono text-[11px] text-ink-dim">
