@@ -24,6 +24,7 @@ export interface ComposerProps {
   isRunning: boolean;
   liveTps: number;
   disabled?: boolean;
+  externalDraft?: { text: string; seq: number } | null;
   onSend: (text: string) => Promise<void>;
   onAbort: () => Promise<void>;
   onSelectTier: (tier: ModelTier) => void;
@@ -69,6 +70,7 @@ export function Composer({
   isRunning,
   liveTps,
   disabled,
+  externalDraft,
   onSend,
   onAbort,
   onSelectTier,
@@ -81,6 +83,19 @@ export function Composer({
   useEffect(() => {
     if (modelLocked && pickerOpen) setPickerOpen(false);
   }, [modelLocked, pickerOpen]);
+
+  useEffect(() => {
+    if (!externalDraft) return;
+    setDraft(externalDraft.text);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+      el.setSelectionRange(externalDraft.text.length, externalDraft.text.length);
+    });
+  }, [externalDraft]);
 
   useEffect(() => {
     textareaRef.current?.focus();

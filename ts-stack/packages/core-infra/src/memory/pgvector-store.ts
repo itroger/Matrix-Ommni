@@ -175,6 +175,22 @@ export class PgVectorStore {
     return rows.map((row) => this.mapMessage(row));
   }
 
+  async truncateMessages(sessionId: string, keepCount: number): Promise<number> {
+    const safeKeep = Math.max(0, Math.floor(keepCount));
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM messages
+       WHERE id IN (
+         SELECT id FROM messages
+         WHERE session_id = $1
+         ORDER BY created_at ASC, id ASC
+         OFFSET $2
+       )`,
+      [sessionId, safeKeep],
+    );
+    await this.pool.query(`UPDATE sessions SET updated_at = NOW() WHERE id = $1`, [sessionId]);
+    return rowCount ?? 0;
+  }
+
   // ---------------------------------------------------------------------------
   // Shared pgvector Memory
   // ---------------------------------------------------------------------------

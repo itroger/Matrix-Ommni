@@ -11,7 +11,9 @@ import {
   CopyIcon,
   DiffIcon,
   MatrixLogoIcon,
+  RefreshIcon,
   TerminalIcon,
+  UndoIcon,
 } from "../icons.tsx";
 
 class StreamdownErrorBoundary extends Component<
@@ -141,6 +143,38 @@ function ToolCallRow({ tool }: { tool: WebToolCall }) {
   );
 }
 
+function IconActionButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={label}
+      className={cn(
+        "group/btn relative inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-dim transition-colors",
+        disabled
+          ? "cursor-not-allowed opacity-40"
+          : "cursor-pointer hover:bg-surface-hover hover:text-ink",
+      )}
+    >
+      {children}
+      <span className="pointer-events-none absolute -top-7 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-md border border-border bg-surface px-1.5 py-0.5 font-sans text-[11px] text-ink shadow-md opacity-0 transition-opacity group-hover/btn:opacity-100">
+        {label}
+      </span>
+    </button>
+  );
+}
+
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -153,33 +187,25 @@ function CopyButton({ text }: { text: string }) {
   };
 
   return (
-    <button
-      type="button"
-      onClick={() => void handleCopy()}
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
-      title="复制回复"
-    >
+    <IconActionButton label={copied ? "已复制" : "复制"} onClick={() => void handleCopy()}>
       {copied ? (
-        <>
-          <CheckIcon className="h-3 w-3 text-sage" />
-          <span className="text-sage">已复制</span>
-        </>
+        <CheckIcon className="h-3.5 w-3.5 text-sage" />
       ) : (
-        <>
-          <CopyIcon className="h-3 w-3" />
-          <span>复制</span>
-        </>
+        <CopyIcon className="h-3.5 w-3.5" />
       )}
-    </button>
+    </IconActionButton>
   );
 }
 
 export interface TranscriptViewProps {
   entries: WebTranscriptEntry[];
   mode: InteractionMode;
+  isRunning?: boolean;
   heroComposer?: ReactNode;
   onQuickPrompt: (prompt: string, targetMode?: InteractionMode) => void;
   onInspectDiff: (diff: CodeDiffPayload) => void;
+  onRecallMessage: (index: number) => void;
+  onRegenerateMessage: (index: number) => void;
 }
 
 const QUICK_STARTS: Array<{
@@ -212,9 +238,12 @@ const QUICK_STARTS: Array<{
 export function TranscriptView({
   entries,
   mode,
+  isRunning = false,
   heroComposer,
   onQuickPrompt,
   onInspectDiff,
+  onRecallMessage,
+  onRegenerateMessage,
 }: TranscriptViewProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -272,7 +301,7 @@ export function TranscriptView({
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-        {entries.map((entry) => {
+        {entries.map((entry, idx) => {
           if (entry.role === "system") {
             return (
               <div
@@ -286,12 +315,18 @@ export function TranscriptView({
             );
           }
 
-          // Claude-Style Soft Warm Rounded User Message Card
+          // Claude-Style Soft Warm Rounded User Message Card with Copy & Recall
           if (entry.role === "user") {
             return (
-              <div key={entry.id} className="flex justify-end">
+              <div key={entry.id} className="group flex flex-col items-end gap-1">
                 <div className="max-w-[85%] rounded-2xl border border-border/80 bg-surface-hover/85 px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap text-ink shadow-2xs">
                   {entry.content}
+                </div>
+                <div className="flex items-center gap-0.5 pr-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <CopyButton text={entry.content} />
+                  <IconActionButton label="撤回" onClick={() => onRecallMessage(idx)}>
+                    <UndoIcon className="h-3.5 w-3.5" />
+                  </IconActionButton>
                 </div>
               </div>
             );
@@ -359,8 +394,9 @@ export function TranscriptView({
                 )}
 
                 {!entry.streaming && (
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-ink-dim">
-                    <div className="flex items-center gap-1.5">
+                  <div className="mt-2.5 flex flex-col gap-1.5">
+                    {/* Model, duration & timestamp metadata above action icons */}
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
                       <span
                         className={entry.mode === "code" ? "text-amber" : "text-terracotta"}
                       >
@@ -380,11 +416,17 @@ export function TranscriptView({
                       <span>· {formatClock(entry.createdAt, entry.completedAtMs)}</span>
                     </div>
 
-                    {entry.content.length > 0 && (
-                      <div className="opacity-0 transition-opacity group-hover:opacity-100">
-                        <CopyButton text={entry.content} />
-                      </div>
-                    )}
+                    {/* Bottom-Left Icon Actions (Copy & Regenerate) */}
+                    <div className="flex items-center gap-1 opacity-75 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      {entry.content.length > 0 && <CopyButton text={entry.content} />}
+                      <IconActionButton
+                        label="重做"
+                        disabled={isRunning}
+                        onClick={() => onRegenerateMessage(idx)}
+                      >
+                        <RefreshIcon className="h-3.5 w-3.5" />
+                      </IconActionButton>
+                    </div>
                   </div>
                 )}
               </div>

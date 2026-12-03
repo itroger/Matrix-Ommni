@@ -242,6 +242,31 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     return c.json({ aborted: Boolean(ctrl) });
   });
 
+  app.post("/api/v1/sessions/:id/truncate", async (c) => {
+    const sessionId = c.req.param("id");
+    const session = await store.getSession(sessionId);
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const body = (await c.req.json().catch(() => ({}))) as { keepCount?: unknown };
+    const keepCount =
+      typeof body.keepCount === "number" && Number.isFinite(body.keepCount) && body.keepCount >= 0
+        ? Math.floor(body.keepCount)
+        : null;
+    if (keepCount === null) {
+      return c.json({ error: "Invalid keepCount" }, 400);
+    }
+
+    const ctrl = activeTurnAborts.get(sessionId);
+    if (ctrl) {
+      ctrl.abort();
+      activeTurnAborts.delete(sessionId);
+    }
+
+    const deletedCount = await store.truncateMessages(sessionId, keepCount);
+    const remainingCount = await store.countMessages(sessionId);
+    return c.json({ deletedCount, remainingCount });
+  });
+
   // ---------------------------------------------------------------------------
   // High-Risk Permission Approval Endpoints
   // ---------------------------------------------------------------------------

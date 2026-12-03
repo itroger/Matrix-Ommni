@@ -533,6 +533,69 @@ export function useOmniWorkbench() {
     notify("Generation interrupted", "warn");
   }, [client, notify]);
 
+  const recallMessage = useCallback(
+    async (entryIndex: number): Promise<string | null> => {
+      const target = transcript[entryIndex];
+      if (!target || target.role !== "user") return null;
+
+      const sid = activeSessionIdRef.current;
+      const persistedBefore = transcript
+        .slice(0, entryIndex)
+        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+
+      try {
+        if (sid) {
+          await client.truncateSession(sid, persistedBefore);
+        }
+        setIsRunning(false);
+        setLiveTps(0);
+        setTranscript((prev) => prev.slice(0, entryIndex));
+        notify("已撤回对话，提示词已回填至输入框", "info");
+        return target.content;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "撤回失败", "error");
+        return null;
+      }
+    },
+    [client, notify, transcript],
+  );
+
+  const regenerateMessage = useCallback(
+    async (entryIndex: number): Promise<void> => {
+      const target = transcript[entryIndex];
+      if (!target || target.role !== "assistant") return;
+
+      // Find the preceding user message that triggered this assistant turn
+      let userIndex = -1;
+      for (let i = entryIndex - 1; i >= 0; i--) {
+        if (transcript[i]?.role === "user") {
+          userIndex = i;
+          break;
+        }
+      }
+      if (userIndex < 0) return;
+
+      const userPrompt = transcript[userIndex]!.content;
+      const sid = activeSessionIdRef.current;
+      const persistedBeforeUser = transcript
+        .slice(0, userIndex)
+        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+
+      try {
+        if (sid) {
+          await client.truncateSession(sid, persistedBeforeUser);
+        }
+        setIsRunning(false);
+        setLiveTps(0);
+        setTranscript((prev) => prev.slice(0, userIndex));
+        await sendMessage(userPrompt);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "重做失败", "error");
+      }
+    },
+    [client, notify, sendMessage, transcript],
+  );
+
   const replyApproval = useCallback(
     async (approvalId: string, decision: ApprovalDecision) => {
       try {
@@ -577,6 +640,8 @@ export function useOmniWorkbench() {
     switchMode,
     sendMessage,
     abortGeneration,
+    recallMessage,
+    regenerateMessage,
     replyApproval,
   };
 }

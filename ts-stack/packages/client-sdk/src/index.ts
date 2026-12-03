@@ -151,6 +151,19 @@ export class OmniClient {
     return (await res.json()) as { aborted: boolean };
   }
 
+  async truncateSession(
+    sessionId: string,
+    keepCount: number,
+  ): Promise<{ deletedCount: number; remainingCount: number }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/truncate`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify({ keepCount }),
+    });
+    if (!res.ok) throw new Error(`truncateSession failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as { deletedCount: number; remainingCount: number };
+  }
+
   async listPendingApprovals(): Promise<ApprovalRequest[]> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/approvals/pending`, {
       headers: this.headers(),

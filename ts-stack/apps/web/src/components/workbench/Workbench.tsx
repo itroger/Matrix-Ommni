@@ -18,6 +18,7 @@ export function Workbench() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<"light" | "dark">("dark");
+  const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("matrix-web-theme");
@@ -71,6 +72,13 @@ export function Workbench() {
   const cloudConfigured = wb.health?.services.cloudGateway?.configured ?? false;
   const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
 
+  const handleRecall = async (index: number) => {
+    const recalledText = await wb.recallMessage(index);
+    if (recalledText !== null) {
+      setExternalDraft({ text: recalledText, seq: Date.now() });
+    }
+  };
+
   const renderComposer = (variant: "hero" | "docked") => (
     <Composer
       variant={variant}
@@ -82,6 +90,7 @@ export function Workbench() {
       isRunning={wb.isRunning}
       liveTps={wb.liveTps}
       disabled={wb.pendingApprovals.length > 0}
+      externalDraft={externalDraft}
       onSend={wb.sendMessage}
       onAbort={wb.abortGeneration}
       onSelectTier={wb.setModelTier}
@@ -185,12 +194,15 @@ export function Workbench() {
         <TranscriptView
           entries={wb.transcript}
           mode={wb.mode}
+          isRunning={wb.isRunning}
           heroComposer={isEmpty ? renderComposer("hero") : undefined}
           onQuickPrompt={(prompt, targetMode) => void handleQuickPrompt(prompt, targetMode)}
           onInspectDiff={(diff) => {
             wb.setSelectedDiffPath(diff.filePath);
             setInspectorOpen(true);
           }}
+          onRecallMessage={(idx) => void handleRecall(idx)}
+          onRegenerateMessage={(idx) => void wb.regenerateMessage(idx)}
         />
 
         {/* High-Risk Permission Approval Gate */}
