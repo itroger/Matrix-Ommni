@@ -16,6 +16,7 @@ import type {
   ModelTier,
   OmniSSEEvent,
   Session,
+  TranscriptPart,
 } from "@matrix-agent/shared-types";
 import {
   createContext,
@@ -74,10 +75,14 @@ export interface TranscriptEntry {
   content: string;
   reasoning?: string;
   tools: ToolCallItem[];
+  /** Authoritative ordered parts from OpenCode; rendering prefers these when complete. */
+  parts: TranscriptPart[];
   diffs: CodeDiffPayload[];
   streaming: boolean;
   usage?: { promptTokens: number; completionTokens: number };
   error?: string;
+  finish?: string;
+  interrupted?: boolean;
   createdAt: string;
   startedAtMs?: number;
   completedAtMs?: number;
@@ -183,6 +188,7 @@ export function AppProvider(props: {
 
   let streamStartMs = 0;
   let streamCharCount = 0;
+  const snapshotCutoff = new Map<string, number>();
 
   const contextUsage = createMemo<ContextUsageSummary>(() => {
     let inputTokens = 0;
@@ -260,19 +266,151 @@ export function AppProvider(props: {
     showNotice(showToolDetails() ? "Tool details expanded" : "Tool details collapsed", "info");
   };
 
+  const toolsFromParts = (parts: TranscriptPart[]): ToolCallItem[] =>
+    parts
+      .filter(
+        (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
+      )
+      .map((part) => ({
+        callId: part.callId,
+        engine: "opencode",
+        toolName: part.toolName,
+        args: part.args,
+        status: part.status,
+        ...(part.result !== undefined ? { result: part.result } : {}),
+        startedAtMs: Date.parse(part.startedAt) || undefined,
+        completedAtMs: part.completedAt
+          ? Date.parse(part.completedAt) || undefined
+          : undefined,
+      }));
+
+  const reasoningFromParts = (parts: TranscriptPart[]): string =>
+    parts
+      .filter(
+        (part): part is Extract<TranscriptPart, { kind: "reasoning" }> =>
+          part.kind === "reasoning",
+      )
+      .map((part) => part.text)
+      .join("\n\n");
+
+  const partsFromLegacy = (input: {
+    id: string;
+    content: string;
+    reasoning?: string;
+    tools: ToolCallItem[];
+  }): TranscriptPart[] => {
+    const parts: TranscriptPart[] = [];
+    if (input.reasoning) {
+      parts.push({
+        kind: "reasoning",
+        partId: `${input.id}:reasoning`,
+        text: input.reasoning,
+      });
+    }
+    for (const tool of input.tools) {
+      parts.push({
+        kind: "tool",
+        partId: tool.callId,
+        callId: tool.callId,
+        toolName: tool.toolName,
+        args: tool.args,
+        status: tool.status,
+        ...(tool.result !== undefined ? { result: tool.result } : {}),
+        startedAt: new Date(tool.startedAtMs ?? Date.now()).toISOString(),
+        ...(tool.completedAtMs
+          ? { completedAt: new Date(tool.completedAtMs).toISOString() }
+          : {}),
+      });
+    }
+    if (input.content) {
+      parts.push({
+        kind: "text",
+        partId: `${input.id}:content`,
+        text: input.content,
+      });
+    }
+    return parts;
+  };
+
   const mapPersistedMessages = (messages: Message[]): TranscriptEntry[] =>
-    messages.map((m) => ({
-      id: m.id,
-      role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
-      mode: m.mode,
-      engine: (m.metadata?.engine as EngineKind | undefined) ?? (m.mode === "code" ? "opencode" : "mastra"),
-      modelId: m.metadata?.modelId as string | undefined,
-      content: m.content,
-      tools: [],
-      diffs: [],
-      streaming: false,
-      createdAt: m.createdAt,
-    }));
+    messages.map((m) => {
+      const rawTools = Array.isArray(m.metadata?.tools)
+        ? (m.metadata.tools as Array<Record<string, unknown>>)
+        : [];
+      const mappedTools: ToolCallItem[] = rawTools.map((t) => ({
+        callId: String(t.callId ?? crypto.randomUUID()),
+        engine: (t.engine as EngineKind) ?? (m.mode === "code" ? "opencode" : "mastra"),
+        toolName: String(t.toolName ?? "tool"),
+        args: (t.args as Record<string, unknown>) ?? {},
+        status: t.status === "error" ? "error" : t.status === "running" ? "running" : "success",
+        result: t.result,
+        startedAtMs:
+          typeof t.startedAt === "string" ? Date.parse(t.startedAt) || undefined : undefined,
+        completedAtMs:
+          typeof t.completedAt === "string" ? Date.parse(t.completedAt) || undefined : undefined,
+      }));
+
+      const storedParts = Array.isArray(m.metadata?.parts)
+        ? (m.metadata.parts as TranscriptPart[])
+        : [];
+      const parts =
+        m.role === "assistant"
+          ? storedParts.length > 0
+            ? storedParts
+            : partsFromLegacy({
+                id: m.id,
+                content: m.content,
+                reasoning:
+                  typeof m.metadata?.reasoning === "string"
+                    ? m.metadata.reasoning
+                    : undefined,
+                tools: mappedTools,
+              })
+          : [];
+      const reasoning =
+        typeof m.metadata?.reasoning === "string"
+          ? m.metadata.reasoning
+          : reasoningFromParts(parts) || undefined;
+
+      const rawDiffs = Array.isArray(m.metadata?.diffs)
+        ? (m.metadata.diffs as CodeDiffPayload[])
+        : [];
+      const rawUsage = m.metadata?.usage as
+        | { promptTokens?: number; completionTokens?: number }
+        | undefined;
+      const usage =
+        rawUsage &&
+        typeof rawUsage.promptTokens === "number" &&
+        typeof rawUsage.completionTokens === "number"
+          ? {
+              promptTokens: rawUsage.promptTokens,
+              completionTokens: rawUsage.completionTokens,
+            }
+          : undefined;
+
+      return {
+        id: m.id,
+        role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
+        mode: m.mode,
+        engine:
+          (m.metadata?.engine as EngineKind | undefined) ??
+          (m.mode === "code" ? "opencode" : "mastra"),
+        modelId: m.metadata?.modelId as string | undefined,
+        content: m.content,
+        reasoning,
+        tools: storedParts.length > 0 ? toolsFromParts(parts) : mappedTools,
+        parts,
+        diffs: rawDiffs,
+        streaming: false,
+        usage,
+        ...(typeof m.metadata?.finish === "string" ? { finish: m.metadata.finish } : {}),
+        ...(m.metadata?.interrupted === true ? { interrupted: true } : {}),
+        ...(typeof m.metadata?.error === "object" && m.metadata.error
+          ? { error: String((m.metadata.error as { message?: unknown }).message ?? "") }
+          : {}),
+        createdAt: m.createdAt,
+      };
+    });
 
   const handleSSEEvent = (event: OmniSSEEvent) => {
     const currentSid = activeSessionId();
@@ -321,6 +459,7 @@ export function AppProvider(props: {
             mode: event.payload.to,
             content: `Mode switched to ${modeLabel} (${event.payload.bridgedMemoryCount} memories synced)`,
             tools: [],
+            parts: [],
             diffs: [],
             streaming: false,
             createdAt: event.timestamp,
@@ -353,6 +492,7 @@ export function AppProvider(props: {
               content: "",
               reasoning: "",
               tools: [],
+              parts: [],
               diffs: [],
               streaming: true,
               createdAt: event.timestamp,
@@ -365,20 +505,48 @@ export function AppProvider(props: {
 
       case "message.delta": {
         const { messageId, delta, reasoningDelta } = event.payload;
+        const cutoff = snapshotCutoff.get(messageId);
+        if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
+          break;
+        }
+        if (streamStartMs === 0) {
+          streamStartMs = Date.now();
+        }
         streamCharCount += delta.length + (reasoningDelta?.length ?? 0);
         const elapsedSec = Math.max(0.15, (Date.now() - streamStartMs) / 1000);
         setLiveTps(Math.round(((streamCharCount / 4) / elapsedSec) * 10) / 10);
-        setTranscript((prev) =>
-          prev.map((item) =>
+        setTranscript((prev) => {
+          if (!prev.some((item) => item.id === messageId)) {
+            return [
+              ...prev,
+              {
+                id: messageId,
+                role: "assistant",
+                mode: mode(),
+                content: delta,
+                reasoning: reasoningDelta ?? "",
+                tools: [],
+                parts: [],
+                diffs: [],
+                streaming: true,
+                createdAt: event.timestamp,
+                startedAtMs: streamStartMs,
+              },
+            ];
+          }
+          return prev.map((item) =>
             item.id === messageId
               ? {
                   ...item,
                   content: item.content + delta,
-                  reasoning: reasoningDelta ? (item.reasoning ?? "") + reasoningDelta : item.reasoning,
+                  reasoning: reasoningDelta
+                    ? (item.reasoning ?? "") + reasoningDelta
+                    : item.reasoning,
+                  streaming: true,
                 }
               : item,
-          ),
-        );
+          );
+        });
         break;
       }
 
@@ -386,7 +554,29 @@ export function AppProvider(props: {
         setIsRunning(false);
         setLiveTps(0);
         const completedAtMs = Date.now();
-        const { messageId, content, engine, modelId, usage } = event.payload;
+        const {
+          messageId,
+          content,
+          engine,
+          modelId,
+          usage,
+          reasoning,
+          parts: completedParts,
+          finish,
+          error: completedError,
+          interrupted,
+        } = event.payload;
+        snapshotCutoff.delete(messageId);
+        const authoritativeParts =
+          Array.isArray(completedParts) && completedParts.length > 0
+            ? completedParts
+            : undefined;
+        const authoritativeTools = authoritativeParts
+          ? toolsFromParts(authoritativeParts)
+          : undefined;
+        const authoritativeReasoning = authoritativeParts
+          ? reasoningFromParts(authoritativeParts)
+          : undefined;
         setTranscript((prev) => {
           const exists = prev.some((m) => m.id === messageId);
           if (!exists) {
@@ -399,10 +589,15 @@ export function AppProvider(props: {
                 engine,
                 modelId,
                 content,
-                tools: [],
+                reasoning: reasoning ?? authoritativeReasoning ?? "",
+                tools: authoritativeTools ?? [],
+                parts: authoritativeParts ?? [],
                 diffs: [],
                 streaming: false,
                 usage,
+                ...(completedError ? { error: completedError.message } : {}),
+                ...(finish ? { finish } : {}),
+                ...(interrupted ? { interrupted: true } : {}),
                 createdAt: event.timestamp,
                 startedAtMs: streamStartMs || completedAtMs,
                 completedAtMs,
@@ -411,7 +606,33 @@ export function AppProvider(props: {
           }
           return prev.map((item) =>
             item.id === messageId
-              ? { ...item, content, engine, modelId, usage, streaming: false, completedAtMs }
+              ? {
+                  ...item,
+                  content,
+                  engine,
+                  modelId,
+                  reasoning: reasoning ?? authoritativeReasoning ?? item.reasoning,
+                  usage,
+                  streaming: false,
+                  completedAtMs,
+                  ...(authoritativeParts
+                    ? { parts: authoritativeParts, tools: authoritativeTools ?? [] }
+                    : {
+                        tools: item.tools.map((tool) =>
+                          tool.status === "running"
+                            ? {
+                                ...tool,
+                                status: "error" as const,
+                                result: tool.result ?? "未收到工具结果（回合已结束）",
+                                completedAtMs,
+                              }
+                            : tool,
+                        ),
+                      }),
+                  ...(completedError ? { error: completedError.message } : {}),
+                  ...(finish ? { finish } : {}),
+                  ...(interrupted ? { interrupted: true } : {}),
+                }
               : item,
           );
         });
@@ -420,28 +641,43 @@ export function AppProvider(props: {
       }
 
       case "tool.call": {
-        const { callId, engine, toolName, args } = event.payload;
+        const { callId, engine, toolName, args, messageId } = event.payload;
         const startedAtMs = Date.now();
+        const tool: ToolCallItem = {
+          callId,
+          engine,
+          toolName,
+          args,
+          status: "running",
+          startedAtMs,
+        };
         setTranscript((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant") {
-            return [
-              ...prev.slice(0, -1),
-              {
-                ...last,
-                tools: [...last.tools, { callId, engine, toolName, args, status: "running", startedAtMs }],
-              },
-            ];
+          let target = messageId ? prev.findIndex((entry) => entry.id === messageId) : -1;
+          if (target === -1) {
+            for (let i = prev.length - 1; i >= 0; i--) {
+              if (prev[i]?.role === "assistant") {
+                target = i;
+                break;
+              }
+            }
+          }
+          if (target !== -1) {
+            return prev.map((entry, index) => {
+              if (index !== target) return entry;
+              if (entry.tools.some((existing) => existing.callId === callId)) return entry;
+              return { ...entry, tools: [...entry.tools, tool] };
+            });
           }
           return [
             ...prev,
             {
-              id: `tool-turn-${callId}`,
+              id: messageId ?? `tool-turn-${callId}`,
               role: "assistant",
               mode: engine === "opencode" ? "code" : "chat",
               engine,
               content: "",
-              tools: [{ callId, engine, toolName, args, status: "running", startedAtMs }],
+              tools: [tool],
+              parts: [],
               diffs: [],
               streaming: true,
               createdAt: event.timestamp,
@@ -479,19 +715,40 @@ export function AppProvider(props: {
           return [diffPayload, ...filtered];
         });
         setTranscript((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant") {
-            return [...prev.slice(0, -1), { ...last, diffs: [...last.diffs, diffPayload] }];
+          let target = diffPayload.messageId
+            ? prev.findIndex((entry) => entry.id === diffPayload.messageId)
+            : -1;
+          if (target === -1) {
+            for (let i = prev.length - 1; i >= 0; i--) {
+              if (prev[i]?.role === "assistant") {
+                target = i;
+                break;
+              }
+            }
+          }
+          if (target !== -1) {
+            return prev.map((entry, index) =>
+              index === target
+                ? {
+                    ...entry,
+                    diffs: [
+                      diffPayload,
+                      ...entry.diffs.filter((d) => d.filePath !== diffPayload.filePath),
+                    ],
+                  }
+                : entry,
+            );
           }
           return [
             ...prev,
             {
-              id: `diff-${crypto.randomUUID()}`,
+              id: diffPayload.messageId ?? `diff-${crypto.randomUUID()}`,
               role: "assistant",
               mode: "code",
               engine: "opencode",
               content: "",
               tools: [],
+              parts: [],
               diffs: [diffPayload],
               streaming: false,
               createdAt: event.timestamp,
@@ -507,7 +764,23 @@ export function AppProvider(props: {
         setTranscript((prev) => {
           const last = prev[prev.length - 1];
           if (last && last.role === "assistant" && last.streaming) {
-            return [...prev.slice(0, -1), { ...last, streaming: false, error: event.payload.message }];
+            return [
+              ...prev.slice(0, -1),
+              {
+                ...last,
+                streaming: false,
+                error: event.payload.message,
+                tools: last.tools.map((tool) =>
+                  tool.status === "running"
+                    ? {
+                        ...tool,
+                        status: "error" as const,
+                        result: tool.result ?? "工具执行未完成（回合异常结束）",
+                      }
+                    : tool,
+                ),
+              },
+            ];
           }
           return [
             ...prev,
@@ -518,6 +791,7 @@ export function AppProvider(props: {
               engine: mode() === "code" ? "opencode" : "mastra",
               content: "",
               tools: [],
+              parts: [],
               diffs: [],
               streaming: false,
               error: event.payload.message,
@@ -567,13 +841,69 @@ export function AppProvider(props: {
 
   const selectSession = async (sessionId: string) => {
     try {
-      const { session, messages } = await props.client.getSession(sessionId);
+      const { session, messages, activeStream } = await props.client.getSession(sessionId);
       setActiveSession(session);
       setMode(session.mode);
       setModelTierByMode((prev) => ({ ...prev, [session.mode]: session.modelTier }));
-      setTranscript(mapPersistedMessages(messages));
-      setSessionDiffs([]);
-      setIsRunning(false);
+      snapshotCutoff.clear();
+      const mapped = mapPersistedMessages(messages);
+
+      if (activeStream && !mapped.some((m) => m.id === activeStream.messageId)) {
+        const startedAtMs = Date.parse(activeStream.startedAt) || Date.now();
+        streamStartMs = startedAtMs;
+        streamCharCount = activeStream.content.length + activeStream.reasoning.length;
+        snapshotCutoff.set(
+          activeStream.messageId,
+          Date.parse(activeStream.updatedAt) || Date.now(),
+        );
+        const activeTools: ToolCallItem[] = activeStream.tools.map((t) => ({
+          callId: t.callId,
+          engine: t.engine,
+          toolName: t.toolName,
+          args: t.args,
+          status: t.status,
+          result: t.result,
+          startedAtMs: Date.parse(t.startedAt) || startedAtMs,
+          completedAtMs: t.completedAt ? Date.parse(t.completedAt) : undefined,
+        }));
+        mapped.push({
+          id: activeStream.messageId,
+          role: "assistant",
+          mode: activeStream.engine === "opencode" ? "code" : "chat",
+          engine: activeStream.engine,
+          modelId: activeStream.modelId,
+          content: activeStream.content,
+          reasoning: activeStream.reasoning,
+          tools: activeTools,
+          parts: partsFromLegacy({
+            id: activeStream.messageId,
+            content: activeStream.content,
+            reasoning: activeStream.reasoning,
+            tools: activeTools,
+          }),
+          diffs: activeStream.diffs,
+          streaming: true,
+          createdAt: activeStream.startedAt,
+          startedAtMs,
+        });
+        setTranscript(mapped);
+        setIsRunning(true);
+      } else {
+        setTranscript(mapped);
+        setIsRunning(false);
+        setLiveTps(0);
+      }
+
+      // Newest turn first so a file's latest patch wins in the sidebar.
+      const persistedDiffs = [...mapped].reverse().flatMap((entry) => entry.diffs);
+      const seen = new Set<string>();
+      const latestDiffs: CodeDiffPayload[] = [];
+      for (const diff of persistedDiffs) {
+        if (seen.has(diff.filePath)) continue;
+        seen.add(diff.filePath);
+        latestDiffs.push(diff);
+      }
+      setSessionDiffs(latestDiffs);
       setRoute("session");
     } catch (err) {
       showNotice(err instanceof Error ? err.message : "Failed to load session", "error");
@@ -754,6 +1084,7 @@ export function AppProvider(props: {
           mode: current!.mode,
           content: text,
           tools: [],
+          parts: [],
           diffs: [],
           streaming: false,
           createdAt: new Date().toISOString(),
@@ -776,9 +1107,27 @@ export function AppProvider(props: {
     const sid = activeSessionId();
     setIsRunning(false);
     setLiveTps(0);
+    const completedAtMs = Date.now();
     setTranscript((prev) =>
       prev.map((m) =>
-        m.streaming ? { ...m, streaming: false, completedAtMs: Date.now() } : m,
+        m.streaming
+          ? {
+              ...m,
+              streaming: false,
+              interrupted: true,
+              completedAtMs,
+              tools: m.tools.map((tool) =>
+                tool.status === "running"
+                  ? {
+                      ...tool,
+                      status: "error" as const,
+                      result: tool.result ?? "用户已中断，未收到工具结果",
+                      completedAtMs,
+                    }
+                  : tool,
+              ),
+            }
+          : m,
       ),
     );
     if (sid) {
@@ -807,6 +1156,18 @@ export function AppProvider(props: {
 
   createEffect(() => {
     renderer.setBackgroundColor(theme().bg);
+  });
+
+  // A reconnect can miss tool/reasoning events that are no longer in the replay
+  // ring; re-fetch the active session snapshot once the stream is healthy again.
+  let lastConnectionState: ConnectionState = "idle";
+  createEffect(() => {
+    const state = connectionState();
+    if (state === "connected" && lastConnectionState === "reconnecting") {
+      const sessionId = activeSession()?.id;
+      if (sessionId) void selectSession(sessionId);
+    }
+    lastConnectionState = state;
   });
 
   onCleanup(() => {

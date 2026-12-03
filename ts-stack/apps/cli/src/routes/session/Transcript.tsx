@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
+import type { CodeDiffPayload, TranscriptPart } from "@matrix-agent/shared-types";
 import { Tone } from "../../components/Tone.tsx";
-import { type TranscriptEntry, useApp } from "../../state/app-context.tsx";
+import { type ToolCallItem, type TranscriptEntry, useApp } from "../../state/app-context.tsx";
 import { resolveModeColor } from "../../theme.ts";
 import { ToolBlock } from "./ToolBlock.tsx";
 
@@ -93,6 +94,74 @@ function ReasoningPart(props: { text: string; streaming: boolean; elapsedSec: st
  * OpenCode V2 `AssistantMessage`:
  * Reasoning -> Specialized ToolBlocks -> Inline Unified Diffs -> Streaming Markdown -> Error -> `▣ Engine · model · duration · clock` Footer
  */
+function toToolCall(part: Extract<TranscriptPart, { kind: "tool" }>): ToolCallItem {
+  return {
+    callId: part.callId,
+    engine: "opencode",
+    toolName: part.toolName,
+    args: part.args,
+    status: part.status,
+    ...(part.result !== undefined ? { result: part.result } : {}),
+    startedAtMs: Date.parse(part.startedAt) || undefined,
+    completedAtMs: part.completedAt ? Date.parse(part.completedAt) || undefined : undefined,
+  };
+}
+
+function groupParts(parts: TranscriptPart[]): TranscriptPart[] {
+  const grouped: TranscriptPart[] = [];
+  for (const part of parts) {
+    const last = grouped[grouped.length - 1];
+    if (part.kind === "reasoning" && last?.kind === "reasoning") {
+      grouped[grouped.length - 1] = {
+        kind: "reasoning",
+        partId: last.partId,
+        text: `${last.text}\n\n${part.text}`,
+      };
+    } else {
+      grouped.push(part);
+    }
+  }
+  return grouped;
+}
+
+function InlineDiff(props: { diff: CodeDiffPayload }) {
+  const app = useApp();
+  const t = () => app.theme();
+  return (
+    <box
+      width="100%"
+      flexDirection="column"
+      border={["left"]}
+      borderStyle="heavy"
+      borderColor={t().secondary}
+      backgroundColor={t().bgPanel}
+      paddingX={2}
+      paddingY={0}
+    >
+      <text fg={t().secondary} wrapMode="none" truncate={true}>
+        <b>← patch</b> <Tone fg={t().textBright}>{props.diff.filePath}</Tone>
+      </text>
+      <box width="100%" maxHeight={app.showToolDetails() ? 24 : 10} overflow="hidden">
+        <diff
+          width="100%"
+          diff={props.diff.unifiedDiff}
+          view="unified"
+          syntaxStyle={app.syntaxStyle()}
+          addedBg={t().diffAddedBg}
+          removedBg={t().diffRemovedBg}
+          addedSignColor={t().diffAddedSign}
+          removedSignColor={t().diffRemovedSign}
+        />
+      </box>
+    </box>
+  );
+}
+
+/**
+ * OpenCode V2 `AssistantMessage`:
+ * Completed turns render OpenCode's authoritative ordered parts; in-flight
+ * turns keep the legacy delta preview.
+ */
 function AssistantTurn(props: { entry: TranscriptEntry }) {
   const app = useApp();
   const t = () => app.theme();
@@ -107,51 +176,84 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
   });
 
   const engineLabel = createMemo(() => (props.entry.mode === "code" ? "Code" : "Chat"));
+  const hasAuthoritativeParts = createMemo(
+    () => !props.entry.streaming && props.entry.parts.length > 0,
+  );
+  const hasTextPart = createMemo(() =>
+    props.entry.parts.some(
+      (part) => part.kind === "text" && part.text.trim().length > 0,
+    ),
+  );
+
+  const renderPart = (part: TranscriptPart) => {
+    if (part.kind === "reasoning") {
+      return (
+        <ReasoningPart
+          text={part.text}
+          streaming={false}
+          elapsedSec={durationSec()}
+        />
+      );
+    }
+    if (part.kind === "tool") {
+      return <ToolBlock tool={toToolCall(part)} />;
+    }
+    return (
+      <box width="100%" paddingLeft={1}>
+        <markdown
+          width="100%"
+          syntaxStyle={app.syntaxStyle()}
+          conceal={true}
+          streaming={false}
+          content={part.text}
+        />
+      </box>
+    );
+  };
 
   return (
     <box width="100%" flexDirection="column" paddingX={1} gap={1}>
-      <Show when={Boolean(props.entry.reasoning && props.entry.reasoning.trim().length > 0)}>
-        <ReasoningPart
-          text={props.entry.reasoning ?? ""}
-          streaming={props.entry.streaming}
-          elapsedSec={durationSec()}
-        />
+      <Show
+        when={hasAuthoritativeParts()}
+        fallback={
+          <>
+            <Show
+              when={Boolean(props.entry.reasoning && props.entry.reasoning.trim().length > 0)}
+            >
+              <ReasoningPart
+                text={props.entry.reasoning ?? ""}
+                streaming={props.entry.streaming}
+                elapsedSec={durationSec()}
+              />
+            </Show>
+
+            <For each={props.entry.tools}>{(tool) => <ToolBlock tool={tool} />}</For>
+          </>
+        }
+      >
+        <For each={groupParts(props.entry.parts)}>{(part) => renderPart(part)}</For>
       </Show>
 
-      <For each={props.entry.tools}>{(tool) => <ToolBlock tool={tool} />}</For>
+      <For each={props.entry.diffs}>{(d) => <InlineDiff diff={d} />}</For>
 
-      <For each={props.entry.diffs}>
-        {(d) => (
-          <box
-            width="100%"
-            flexDirection="column"
-            border={["left"]}
-            borderStyle="heavy"
-            borderColor={t().secondary}
-            backgroundColor={t().bgPanel}
-            paddingX={2}
-            paddingY={0}
-          >
-            <text fg={t().secondary} wrapMode="none" truncate={true}>
-              <b>← patch</b> <Tone fg={t().textBright}>{d.filePath}</Tone>
-            </text>
-            <box width="100%" maxHeight={app.showToolDetails() ? 24 : 10} overflow="hidden">
-              <diff
-                width="100%"
-                diff={d.unifiedDiff}
-                view="unified"
-                syntaxStyle={app.syntaxStyle()}
-                addedBg={t().diffAddedBg}
-                removedBg={t().diffRemovedBg}
-                addedSignColor={t().diffAddedSign}
-                removedSignColor={t().diffRemovedSign}
-              />
-            </box>
-          </box>
-        )}
-      </For>
+      <Show when={hasAuthoritativeParts() && !hasTextPart() && !props.entry.error}>
+        <box
+          width="100%"
+          border={["left"]}
+          borderStyle="single"
+          borderColor={t().borderSubtle}
+          paddingX={2}
+          paddingY={0}
+        >
+          <text fg={t().textDim} wrapMode="word">
+            {props.entry.interrupted
+              ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
+              : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
+          </text>
+        </box>
+      </Show>
 
-      <Show when={props.entry.content.length > 0}>
+      <Show when={!hasAuthoritativeParts() && props.entry.content.length > 0}>
         <box width="100%" paddingLeft={1}>
           <markdown
             width="100%"

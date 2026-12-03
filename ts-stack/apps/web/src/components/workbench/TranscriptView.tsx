@@ -1,7 +1,11 @@
 "use client";
 
 import { createCodePlugin } from "@streamdown/code";
-import type { CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
+import type {
+  CodeDiffPayload,
+  InteractionMode,
+  TranscriptPart,
+} from "@matrix-agent/shared-types";
 import { Component, type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import type { WebToolCall, WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
@@ -279,6 +283,109 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+function toWebToolCall(part: Extract<TranscriptPart, { kind: "tool" }>): WebToolCall {
+  return {
+    callId: part.callId,
+    engine: "opencode",
+    toolName: part.toolName,
+    args: part.args,
+    status: part.status,
+    ...(part.result !== undefined ? { result: part.result } : {}),
+    startedAtMs: Date.parse(part.startedAt) || undefined,
+    completedAtMs: part.completedAt ? Date.parse(part.completedAt) || undefined : undefined,
+  };
+}
+
+/** Merge adjacent reasoning parts so a turn has one collapsible thought block per stretch. */
+function groupParts(parts: TranscriptPart[]): TranscriptPart[] {
+  const grouped: TranscriptPart[] = [];
+  for (const part of parts) {
+    const last = grouped[grouped.length - 1];
+    if (part.kind === "reasoning" && last?.kind === "reasoning") {
+      grouped[grouped.length - 1] = {
+        kind: "reasoning",
+        partId: last.partId,
+        text: `${last.text}\n\n${part.text}`,
+      };
+    } else {
+      grouped.push(part);
+    }
+  }
+  return grouped;
+}
+
+function PartsTimeline({
+  parts,
+  elapsedSec,
+}: {
+  parts: TranscriptPart[];
+  elapsedSec: string;
+}) {
+  return (
+    <>
+      {groupParts(parts).map((part) => {
+        if (part.kind === "reasoning") {
+          return (
+            <ReasoningBlock
+              key={part.partId}
+              text={part.text}
+              streaming={false}
+              elapsedSec={elapsedSec}
+            />
+          );
+        }
+        if (part.kind === "tool") {
+          return <ToolCallRow key={part.callId} tool={toWebToolCall(part)} />;
+        }
+        return (
+          <div key={part.partId} className="claude-streamdown mb-3">
+            <StreamdownErrorBoundary content={part.text}>
+              <Streamdown
+                mode="static"
+                caret="block"
+                plugins={STREAMDOWN_PLUGINS}
+                shikiTheme={STREAMDOWN_SHIKI_THEME}
+                controls={STREAMDOWN_CONTROLS}
+                components={STREAMDOWN_COMPONENTS}
+                mermaid={STREAMDOWN_MERMAID}
+              >
+                {part.text}
+              </Streamdown>
+            </StreamdownErrorBoundary>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function DiffChips({
+  diffs,
+  entryId,
+  onInspectDiff,
+}: {
+  diffs: CodeDiffPayload[];
+  entryId: string;
+  onInspectDiff: (diff: CodeDiffPayload) => void;
+}) {
+  if (diffs.length === 0) return null;
+  return (
+    <div className="mb-3 flex flex-wrap gap-2">
+      {diffs.map((diff, diffIndex) => (
+        <button
+          key={`${entryId}-${diff.filePath}-${diffIndex}`}
+          type="button"
+          onClick={() => onInspectDiff(diff)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1 font-mono text-xs text-amber transition-colors hover:bg-amber/20 cursor-pointer"
+        >
+          <DiffIcon className="h-3.5 w-3.5" />
+          <span>{diff.filePath}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export interface TranscriptViewProps {
   entries: WebTranscriptEntry[];
   mode: InteractionMode;
@@ -517,6 +624,12 @@ export function TranscriptView({
             entry.startedAtMs && entry.completedAtMs
               ? `${Math.max(0.1, (entry.completedAtMs - entry.startedAtMs) / 1000).toFixed(1)}s`
               : "";
+          const hasAuthoritativeParts = !entry.streaming && entry.parts.length > 0;
+          const hasTextPart = entry.parts.some(
+            (part) => part.kind === "text" && part.text.trim().length > 0,
+          );
+          const showNoTextNote =
+            hasAuthoritativeParts && !hasTextPart && !entry.error;
 
           // Claude-Style Editorial Assistant Turn
           return (
@@ -526,67 +639,77 @@ export function TranscriptView({
               </div>
 
               <div className="min-w-0 flex-1">
-                {entry.reasoning && entry.reasoning.trim().length > 0 && (
-                  <ReasoningBlock
-                    text={entry.reasoning}
-                    streaming={
-                      entry.streaming &&
-                      entry.content.length === 0 &&
-                      entry.tools.length === 0 &&
-                      entry.diffs.length === 0
-                    }
-                    elapsedSec={elapsedSec}
-                  />
-                )}
+                {hasAuthoritativeParts ? (
+                  <>
+                    <PartsTimeline parts={entry.parts} elapsedSec={elapsedSec} />
+                    <DiffChips
+                      diffs={entry.diffs}
+                      entryId={entry.id}
+                      onInspectDiff={onInspectDiff}
+                    />
+                    {showNoTextNote && (
+                      <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
+                        {entry.interrupted
+                          ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
+                          : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {entry.reasoning && entry.reasoning.trim().length > 0 && (
+                      <ReasoningBlock
+                        text={entry.reasoning}
+                        streaming={
+                          entry.streaming &&
+                          entry.content.length === 0 &&
+                          entry.tools.length === 0 &&
+                          entry.diffs.length === 0
+                        }
+                        elapsedSec={elapsedSec}
+                      />
+                    )}
 
-                {entry.tools.map((tool) => (
-                  <ToolCallRow key={tool.callId} tool={tool} />
-                ))}
-
-                {entry.diffs.length > 0 && (
-                  <div className="mb-3 flex flex-wrap gap-2">
-                    {entry.diffs.map((diff, diffIndex) => (
-                      <button
-                        key={`${entry.id}-${diff.filePath}-${diffIndex}`}
-                        type="button"
-                        onClick={() => onInspectDiff(diff)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1 font-mono text-xs text-amber transition-colors hover:bg-amber/20 cursor-pointer"
-                      >
-                        <DiffIcon className="h-3.5 w-3.5" />
-                        <span>{diff.filePath}</span>
-                      </button>
+                    {entry.tools.map((tool) => (
+                      <ToolCallRow key={tool.callId} tool={tool} />
                     ))}
-                  </div>
-                )}
 
-                {entry.streaming &&
-                  entry.content.length === 0 &&
-                  !(entry.reasoning && entry.reasoning.trim().length > 0) &&
-                  entry.tools.length === 0 &&
-                  entry.diffs.length === 0 && (
-                    <div className="mb-2 flex items-center gap-2 font-mono text-xs text-ink-dim">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber" />
-                      等待模型响应…
-                    </div>
-                  )}
+                    <DiffChips
+                      diffs={entry.diffs}
+                      entryId={entry.id}
+                      onInspectDiff={onInspectDiff}
+                    />
 
-                {entry.content.length > 0 && (
-                  <div className="claude-streamdown">
-                    <StreamdownErrorBoundary content={entry.content}>
-                      <Streamdown
-                        mode={entry.streaming ? "streaming" : "static"}
-                        isAnimating={entry.streaming}
-                        caret="block"
-                        plugins={STREAMDOWN_PLUGINS}
-                        shikiTheme={STREAMDOWN_SHIKI_THEME}
-                        controls={STREAMDOWN_CONTROLS}
-                        components={STREAMDOWN_COMPONENTS}
-                        mermaid={STREAMDOWN_MERMAID}
-                      >
-                        {entry.content}
-                      </Streamdown>
-                    </StreamdownErrorBoundary>
-                  </div>
+                    {entry.streaming &&
+                      entry.content.length === 0 &&
+                      !(entry.reasoning && entry.reasoning.trim().length > 0) &&
+                      entry.tools.length === 0 &&
+                      entry.diffs.length === 0 && (
+                        <div className="mb-2 flex items-center gap-2 font-mono text-xs text-ink-dim">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber" />
+                          等待模型响应…
+                        </div>
+                      )}
+
+                    {entry.content.length > 0 && (
+                      <div className="claude-streamdown">
+                        <StreamdownErrorBoundary content={entry.content}>
+                          <Streamdown
+                            mode={entry.streaming ? "streaming" : "static"}
+                            isAnimating={entry.streaming}
+                            caret="block"
+                            plugins={STREAMDOWN_PLUGINS}
+                            shikiTheme={STREAMDOWN_SHIKI_THEME}
+                            controls={STREAMDOWN_CONTROLS}
+                            components={STREAMDOWN_COMPONENTS}
+                            mermaid={STREAMDOWN_MERMAID}
+                          >
+                            {entry.content}
+                          </Streamdown>
+                        </StreamdownErrorBoundary>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {entry.error && (

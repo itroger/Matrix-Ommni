@@ -8,6 +8,7 @@ import type {
   CodeDiffPayload,
   SendMessageRequest,
   Session,
+  TranscriptPart,
 } from "@matrix-agent/shared-types";
 import {
   type CoreConfig,
@@ -18,6 +19,7 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
+import { reconcileTurn } from "./opencode-parts.ts";
 
 export interface OpenCodeEngineDeps {
   config: CoreConfig;
@@ -234,32 +236,65 @@ export class OpenCodeV2Engine {
       : await runOpenCode();
 
     const liveSnap = this.deps.bus.getActiveStream(session.id);
-    const fullText = result.text;
+    const parts = result.parts ?? [];
+    const authoritative = result.authoritative;
+    // The authoritative message wins. Only fall back to the live snapshot when
+    // OpenCode could not be queried, so a dropped `.ended` event can never
+    // replace a fully streamed answer with an empty body.
+    const fullText =
+      result.text.trim().length > 0
+        ? result.text
+        : authoritative
+          ? ""
+          : (liveSnap?.content ?? "");
     const reasoningText = result.reasoning || liveSnap?.reasoning || "";
-    const hasFallbackContent = Boolean(reasoningText.trim() || liveSnap?.tools.length);
-    const finalContent =
-      fullText.trim().length > 0 || !hasFallbackContent
-        ? fullText
-        : result.interrupted
-          ? "（生成已中断，详见上方思考过程与工具调用。）"
-          : "（本轮未生成文本回答，详见上方思考过程与工具调用。）";
+    const toolParts = parts.filter(
+      (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
+    );
+    const legacyTools = toolParts.map((part) => ({
+      callId: part.callId,
+      engine: "opencode" as const,
+      toolName: part.toolName,
+      args: part.args,
+      status: part.status,
+      ...(part.result !== undefined ? { result: part.result } : {}),
+      startedAt: part.startedAt,
+      ...(part.completedAt ? { completedAt: part.completedAt } : {}),
+    }));
+    const hasAnyContent =
+      parts.length > 0 ||
+      fullText.trim().length > 0 ||
+      reasoningText.trim().length > 0 ||
+      toolParts.length > 0 ||
+      Boolean(result.error);
+    const hasTextPart = parts.some((part) => part.kind === "text");
 
-    if (fullText.trim().length > 0 || hasFallbackContent) {
+    if (hasAnyContent) {
       await this.deps.store.appendMessage({
         sessionId: session.id,
         role: "assistant",
         mode: "code",
         platform: input.platform,
-        content: finalContent,
+        content: fullText,
         metadata: {
           engine: "opencode",
           workspacePath,
           opencodeServerUsed: true,
           modelId: resolved.modelId,
           opencodeVersion: opencodeHealth.version ?? "2.x",
+          ...(parts.length ? { parts, partsVersion: 1 } : {}),
+          ...(result.finish ? { finish: result.finish } : {}),
+          ...(result.error ? { error: result.error } : {}),
           ...(result.interrupted ? { interrupted: true } : {}),
+          ...(!hasTextPart && !result.error && !result.interrupted && parts.length
+            ? { noText: true }
+            : {}),
           ...(reasoningText ? { reasoning: reasoningText } : {}),
-          ...(liveSnap?.tools.length ? { tools: liveSnap.tools } : {}),
+          ...(legacyTools.length
+            ? { tools: legacyTools }
+            : liveSnap?.tools.length
+              ? { tools: liveSnap.tools }
+              : {}),
           ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
           ...(result.usage ? { usage: result.usage } : {}),
         },
@@ -268,9 +303,13 @@ export class OpenCodeV2Engine {
 
     this.deps.bus.emit(session.id, "message.completed", {
       messageId: assistantMessageId,
-      content: finalContent,
+      content: fullText,
       engine: "opencode",
       modelId: resolved.modelId,
+      ...(parts.length ? { parts } : {}),
+      ...(result.finish ? { finish: result.finish } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.interrupted ? { interrupted: true } : {}),
       ...(reasoningText ? { reasoning: reasoningText } : {}),
       ...(result.usage ? { usage: result.usage } : {}),
     });
@@ -472,7 +511,16 @@ export class OpenCodeV2Engine {
     assistantMessageId: string,
     model: { providerID: string; id: string },
     signal?: AbortSignal,
-  ): Promise<{ text: string; reasoning: string; usage?: { promptTokens: number; completionTokens: number }; interrupted: boolean }> {
+  ): Promise<{
+    text: string;
+    reasoning: string;
+    usage?: { promptTokens: number; completionTokens: number };
+    interrupted: boolean;
+    parts: TranscriptPart[];
+    finish?: string;
+    error?: { type: string; message: string };
+    authoritative: boolean;
+  }> {
     const timeoutMs = this.deps.config.OPENCODE_TIMEOUT_MS;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -513,6 +561,9 @@ export class OpenCodeV2Engine {
     let interrupted = false;
     let endTimer: ReturnType<typeof setTimeout> | undefined;
     let usage: { promptTokens: number; completionTokens: number } | undefined;
+    const assistantMessageIds = new Set<string>();
+    let turnStartedAt = Date.now();
+    let turnUserMessageId: string | undefined;
 
     // Give trailing durable events (text/tool .ended/.success) a moment to
     // arrive before closing the subscription.
@@ -584,6 +635,14 @@ export class OpenCodeV2Engine {
     const handleEvent = (evt: { type?: string; data?: Record<string, unknown> }) => {
       const data = evt.data ?? {};
       if (data.sessionID && data.sessionID !== opencodeSessionId) return;
+
+      const assistantMessageID =
+        typeof data.assistantMessageID === "string"
+          ? data.assistantMessageID
+          : typeof data.messageID === "string"
+            ? data.messageID
+            : undefined;
+      if (assistantMessageID) assistantMessageIds.add(assistantMessageID);
 
       switch (evt.type) {
         case "session.text.started": {
@@ -758,6 +817,23 @@ export class OpenCodeV2Engine {
     const events = client.event.subscribe({ signal: streamController.signal });
     const iterator = events[Symbol.asyncIterator]();
 
+    const reconcile = async () => {
+      try {
+        const result = await reconcileTurn({
+          client,
+          sessionID: opencodeSessionId,
+          assistantMessageIds,
+          turnStartedAt,
+        });
+        if (result.authoritative) {
+          turnUserMessageId = result.turnUserMessageId;
+        }
+        return result;
+      } catch {
+        return null;
+      }
+    };
+
     try {
       // The shared event subscription is lazy: it only connects on the first
       // next(). Wait for the connection before submitting the prompt, otherwise
@@ -782,6 +858,7 @@ export class OpenCodeV2Engine {
         throw new Error("OpenCode event stream closed before connecting");
       }
 
+      turnStartedAt = Date.now();
       const promptPromise = client.session.prompt({
         sessionID: opencodeSessionId,
         text: prompt,
@@ -801,29 +878,85 @@ export class OpenCodeV2Engine {
       if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
       if (executionError) throw executionError;
 
+      const reconciled = await reconcile();
+      if (reconciled?.authoritative) {
+        return {
+          text: reconciled.text,
+          reasoning: reconciled.reasoning,
+          usage: reconciled.usage ?? usage,
+          interrupted: interrupted || reconciled.interrupted,
+          parts: reconciled.parts,
+          ...(reconciled.finish ? { finish: reconciled.finish } : {}),
+          ...(reconciled.error ? { error: reconciled.error } : {}),
+          authoritative: true,
+        };
+      }
+
       return {
         text: textStream.finalText(),
         reasoning: reasoningStream.finalText(),
         usage,
         interrupted,
+        parts: [],
+        authoritative: false,
       };
     } catch (err) {
       if (executionError) throw executionError;
       if (promptError) throw promptError;
       if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
-      if (signal?.aborted) throw new Error("OpenCode turn aborted");
+      if (signal?.aborted) {
+        const reconciled = await reconcile();
+        if (reconciled?.authoritative) {
+          return {
+            text: reconciled.text,
+            reasoning: reconciled.reasoning,
+            usage: reconciled.usage ?? usage,
+            interrupted: true,
+            parts: reconciled.parts,
+            ...(reconciled.finish ? { finish: reconciled.finish } : {}),
+            ...(reconciled.error ? { error: reconciled.error } : {}),
+            authoritative: true,
+          };
+        }
+        return {
+          text: textStream.finalText(),
+          reasoning: reasoningStream.finalText(),
+          usage,
+          interrupted: true,
+          parts: [],
+          authoritative: false,
+        };
+      }
       if (!streamController.signal.aborted) throw err;
+      const reconciled = await reconcile();
+      if (reconciled?.authoritative) {
+        return {
+          text: reconciled.text,
+          reasoning: reconciled.reasoning,
+          usage: reconciled.usage ?? usage,
+          interrupted: true,
+          parts: reconciled.parts,
+          ...(reconciled.finish ? { finish: reconciled.finish } : {}),
+          ...(reconciled.error ? { error: reconciled.error } : {}),
+          authoritative: true,
+        };
+      }
       return {
         text: textStream.finalText(),
         reasoning: reasoningStream.finalText(),
         usage,
         interrupted: true,
+        parts: [],
+        authoritative: false,
       };
     } finally {
       // Sync workspace file diffs even when the turn was aborted or failed:
       // OpenCode may already have written files before the interruption.
       const diffs = await client.session
-        .diff({ sessionID: opencodeSessionId })
+        .diff({
+          sessionID: opencodeSessionId,
+          ...(turnUserMessageId ? { from: turnUserMessageId } : {}),
+        })
         .catch(() => []);
       for (const fileDiff of diffs) {
         if (!fileDiff.patch) continue;

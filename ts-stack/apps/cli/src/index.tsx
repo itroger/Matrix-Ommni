@@ -24,6 +24,7 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
       });
 
   await new Promise<void>((resolve, reject) => {
+    let wroteDelta = false;
     const stop = client.subscribeEvents(session.id, {
       onStateChange(state) {
         if (state === "connected") {
@@ -41,9 +42,22 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
       },
       onEvent(event) {
         if (event.type === "message.delta") {
-          process.stdout.write(event.payload.delta);
+          if (event.payload.delta) {
+            wroteDelta = true;
+            process.stdout.write(event.payload.delta);
+          }
         } else if (event.type === "message.completed") {
+          // Deltas can be missed on reconnect; the completed message is the
+          // authoritative fallback so pipe mode never emits an empty answer.
+          if (!wroteDelta && event.payload.content) {
+            process.stdout.write(event.payload.content);
+          }
           process.stdout.write("\n");
+          if (event.payload.error) {
+            stop();
+            reject(new Error(event.payload.error.message));
+            return;
+          }
           stop();
           resolve();
         } else if (event.type === "error") {

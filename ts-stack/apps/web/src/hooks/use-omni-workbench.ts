@@ -17,6 +17,7 @@ import type {
   ModelTier,
   OmniSSEEvent,
   Session,
+  TranscriptPart,
 } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -40,10 +41,14 @@ export interface WebTranscriptEntry {
   content: string;
   reasoning?: string;
   tools: WebToolCall[];
+  /** Authoritative ordered parts from OpenCode; rendering prefers these once complete. */
+  parts: TranscriptPart[];
   diffs: CodeDiffPayload[];
   streaming: boolean;
   usage?: { promptTokens: number; completionTokens: number };
   error?: string;
+  finish?: string;
+  interrupted?: boolean;
   createdAt: string;
   startedAtMs?: number;
   completedAtMs?: number;
@@ -61,6 +66,77 @@ function dedupeDiffs(diffs: CodeDiffPayload[]): CodeDiffPayload[] {
     result.push(diff);
   }
   return result;
+}
+
+function toolsFromParts(parts: TranscriptPart[]): WebToolCall[] {
+  return parts
+    .filter(
+      (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
+    )
+    .map((part) => ({
+      callId: part.callId,
+      engine: "opencode" as const,
+      toolName: part.toolName,
+      args: part.args,
+      status: part.status,
+      ...(part.result !== undefined ? { result: part.result } : {}),
+      startedAtMs: Date.parse(part.startedAt) || undefined,
+      completedAtMs: part.completedAt ? Date.parse(part.completedAt) || undefined : undefined,
+    }));
+}
+
+function reasoningFromParts(parts: TranscriptPart[]): string {
+  return parts
+    .filter(
+      (part): part is Extract<TranscriptPart, { kind: "reasoning" }> =>
+        part.kind === "reasoning",
+    )
+    .map((part) => part.text)
+    .join("\n\n");
+}
+
+/**
+ * Older messages (and in-flight streams) only have flattened content/tools.
+ * Rebuild a parts array in the historical display order so rendering can use
+ * one code path; authoritative `metadata.parts` always wins when present.
+ */
+function legacyParts(input: {
+  id: string;
+  content: string;
+  reasoning?: string;
+  tools: WebToolCall[];
+}): TranscriptPart[] {
+  const parts: TranscriptPart[] = [];
+  if (input.reasoning) {
+    parts.push({
+      kind: "reasoning",
+      partId: `${input.id}:reasoning`,
+      text: input.reasoning,
+    });
+  }
+  for (const tool of input.tools) {
+    parts.push({
+      kind: "tool",
+      partId: tool.callId,
+      callId: tool.callId,
+      toolName: tool.toolName,
+      args: tool.args,
+      status: tool.status,
+      ...(tool.result !== undefined ? { result: tool.result } : {}),
+      startedAt: new Date(tool.startedAtMs ?? Date.now()).toISOString(),
+      ...(tool.completedAtMs
+        ? { completedAt: new Date(tool.completedAtMs).toISOString() }
+        : {}),
+    });
+  }
+  if (input.content) {
+    parts.push({
+      kind: "text",
+      partId: `${input.id}:content`,
+      text: input.content,
+    });
+  }
+  return parts;
 }
 
 /**
@@ -127,6 +203,26 @@ function mapPersistedMessages(messages: Message[]): WebTranscriptEntry[] {
           }
         : undefined;
 
+    const storedParts = Array.isArray(m.metadata?.parts)
+      ? (m.metadata.parts as TranscriptPart[])
+      : [];
+    const parts =
+      m.role === "assistant"
+        ? storedParts.length > 0
+          ? storedParts
+          : legacyParts({
+              id: m.id,
+              content: m.content,
+              reasoning:
+                typeof m.metadata?.reasoning === "string" ? m.metadata.reasoning : undefined,
+              tools: mappedTools,
+            })
+        : [];
+    const reasoning =
+      typeof m.metadata?.reasoning === "string"
+        ? m.metadata.reasoning
+        : reasoningFromParts(parts) || undefined;
+
     return {
       id: m.id,
       role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
@@ -134,11 +230,17 @@ function mapPersistedMessages(messages: Message[]): WebTranscriptEntry[] {
       engine: (m.metadata?.engine as EngineKind | undefined) ?? (m.mode === "code" ? "opencode" : "mastra"),
       modelId: m.metadata?.modelId as string | undefined,
       content: m.content,
-      reasoning: typeof m.metadata?.reasoning === "string" ? m.metadata.reasoning : undefined,
-      tools: mappedTools,
+      reasoning,
+      tools: storedParts.length > 0 ? toolsFromParts(parts) : mappedTools,
+      parts,
       diffs: rawDiffs,
       usage,
       streaming: false,
+      ...(typeof m.metadata?.finish === "string" ? { finish: m.metadata.finish } : {}),
+      ...(m.metadata?.interrupted === true ? { interrupted: true } : {}),
+      ...(typeof m.metadata?.error === "object" && m.metadata.error
+        ? { error: String((m.metadata.error as { message?: unknown }).message ?? "") }
+        : {}),
       createdAt: m.createdAt,
     };
   });
@@ -262,6 +364,7 @@ export function useOmniWorkbench() {
               mode: event.payload.to,
               content: `Mode switched to ${label} (${event.payload.bridgedMemoryCount} memories synced)`,
               tools: [],
+              parts: [],
               diffs: [],
               streaming: false,
               createdAt: event.timestamp,
@@ -302,6 +405,7 @@ export function useOmniWorkbench() {
                 content: "",
                 reasoning: "",
                 tools: [],
+                parts: [],
                 diffs: [],
                 streaming: true,
                 createdAt: event.timestamp,
@@ -336,6 +440,7 @@ export function useOmniWorkbench() {
                   content: delta,
                   reasoning: reasoningDelta ?? "",
                   tools: [],
+                  parts: [],
                   diffs: [],
                   streaming: true,
                   createdAt: event.timestamp,
@@ -363,8 +468,29 @@ export function useOmniWorkbench() {
           setIsRunning(false);
           setLiveTps(0);
           const completedAtMs = Date.now();
-          const { messageId, content, engine, modelId, reasoning, usage } = event.payload;
+          const {
+            messageId,
+            content,
+            engine,
+            modelId,
+            reasoning,
+            usage,
+            parts: completedParts,
+            finish,
+            error: completedError,
+            interrupted,
+          } = event.payload;
           snapshotCutoffRef.current.delete(messageId);
+          const authoritativeParts =
+            Array.isArray(completedParts) && completedParts.length > 0
+              ? completedParts
+              : undefined;
+          const authoritativeTools = authoritativeParts
+            ? toolsFromParts(authoritativeParts)
+            : undefined;
+          const authoritativeReasoning = authoritativeParts
+            ? reasoningFromParts(authoritativeParts)
+            : undefined;
           setTranscript((prev) => {
             const existing = prev.findIndex((entry) => entry.id === messageId);
             if (existing === -1) {
@@ -377,11 +503,15 @@ export function useOmniWorkbench() {
                   engine,
                   modelId,
                   content,
-                  reasoning: reasoning ?? "",
-                  tools: [],
+                  reasoning: reasoning ?? authoritativeReasoning ?? "",
+                  tools: authoritativeTools ?? [],
+                  parts: authoritativeParts ?? [],
                   diffs: [],
                   streaming: false,
                   usage,
+                  ...(completedError ? { error: completedError.message } : {}),
+                  ...(finish ? { finish } : {}),
+                  ...(interrupted ? { interrupted: true } : {}),
                   createdAt: event.timestamp,
                   startedAtMs: streamStartRef.current || completedAtMs,
                   completedAtMs,
@@ -395,15 +525,22 @@ export function useOmniWorkbench() {
                     content,
                     engine,
                     modelId,
-                    reasoning: reasoning ?? item.reasoning,
+                    reasoning: reasoning ?? authoritativeReasoning ?? item.reasoning,
                     usage,
                     streaming: false,
                     completedAtMs,
-                    tools: finalizeRunningTools(
-                      item.tools,
-                      completedAtMs,
-                      "未收到工具结果（回合已结束或连接中断）",
-                    ),
+                    ...(authoritativeParts
+                      ? { parts: authoritativeParts, tools: authoritativeTools ?? [] }
+                      : {
+                          tools: finalizeRunningTools(
+                            item.tools,
+                            completedAtMs,
+                            "未收到工具结果（回合已结束或连接中断）",
+                          ),
+                        }),
+                    ...(completedError ? { error: completedError.message } : {}),
+                    ...(finish ? { finish } : {}),
+                    ...(interrupted ? { interrupted: true } : {}),
                   }
                 : item,
             );
@@ -445,6 +582,7 @@ export function useOmniWorkbench() {
                 engine,
                 content: "",
                 tools: [tool],
+                parts: [],
                 diffs: [],
                 streaming: true,
                 createdAt: event.timestamp,
@@ -486,7 +624,7 @@ export function useOmniWorkbench() {
                 index === target
                   ? {
                       ...entry,
-                      diffs: dedupeDiffs([...entry.diffs, diff]),
+                      diffs: dedupeDiffs([diff, ...entry.diffs]),
                     }
                   : entry,
               );
@@ -500,6 +638,7 @@ export function useOmniWorkbench() {
                 engine: "opencode",
                 content: "",
                 tools: [],
+                parts: [],
                 diffs: [diff],
                 streaming: false,
                 createdAt: event.timestamp,
@@ -548,6 +687,7 @@ export function useOmniWorkbench() {
                 engine: modeRef.current === "code" ? "opencode" : "mastra",
                 content: "",
                 tools: [],
+                parts: [],
                 diffs: [],
                 streaming: false,
                 error: event.payload.message,
@@ -684,7 +824,9 @@ export function useOmniWorkbench() {
         }
 
         const mapped = mapPersistedMessages(messages);
-        const persistedDiffs = dedupeDiffs(mapped.flatMap((entry) => entry.diffs));
+        const persistedDiffs = dedupeDiffs(
+          [...mapped].reverse().flatMap((entry) => entry.diffs),
+        );
         const activeDiffs = activeStream?.diffs ?? [];
         const availableDiffs = dedupeDiffs([...activeDiffs, ...persistedDiffs]);
 
@@ -696,6 +838,16 @@ export function useOmniWorkbench() {
             activeStream.messageId,
             Date.parse(activeStream.updatedAt) || Date.now(),
           );
+          const activeTools = activeStream.tools.map((t) => ({
+            callId: t.callId,
+            engine: t.engine,
+            toolName: t.toolName,
+            args: t.args,
+            status: t.status,
+            result: t.result,
+            startedAtMs: Date.parse(t.startedAt) || startedAtMs,
+            completedAtMs: t.completedAt ? Date.parse(t.completedAt) : undefined,
+          }));
           mapped.push({
             id: activeStream.messageId,
             role: "assistant",
@@ -704,16 +856,13 @@ export function useOmniWorkbench() {
             modelId: activeStream.modelId,
             content: activeStream.content,
             reasoning: activeStream.reasoning,
-            tools: activeStream.tools.map((t) => ({
-              callId: t.callId,
-              engine: t.engine,
-              toolName: t.toolName,
-              args: t.args,
-              status: t.status,
-              result: t.result,
-              startedAtMs: Date.parse(t.startedAt) || startedAtMs,
-              completedAtMs: t.completedAt ? Date.parse(t.completedAt) : undefined,
-            })),
+            tools: activeTools,
+            parts: legacyParts({
+              id: activeStream.messageId,
+              content: activeStream.content,
+              reasoning: activeStream.reasoning,
+              tools: activeTools,
+            }),
             diffs: activeDiffs,
             streaming: true,
             createdAt: activeStream.startedAt,
@@ -860,6 +1009,7 @@ export function useOmniWorkbench() {
             mode: current!.mode,
             content,
             tools: [],
+            parts: [],
             diffs: [],
             streaming: false,
             createdAt: new Date().toISOString(),

@@ -57,4 +57,11 @@ describe("StreamPartAccumulator", () => {
     expect(stream.end("m:0", "answer")).toBe("");
     expect(stream.finalText()).toBe("answer");
   });
+
+  test("keeps streamed deltas when the ended payload is empty", () => {
+    const stream = new StreamPartAccumulator();
+    stream.delta("m:0", "Hello");
+    expect(stream.end("m:0", "")).toBe("");
+    expect(stream.finalText()).toBe("Hello");
+  });
 });

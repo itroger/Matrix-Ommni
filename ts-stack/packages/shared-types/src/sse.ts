@@ -8,6 +8,36 @@ const BaseSSEEnvelope = z.object({
   timestamp: z.string().datetime(),
 });
 
+/**
+ * Ordered assistant output part, mirroring OpenCode's `SessionMessageAssistant.content[]`.
+ * This is the authoritative structure for rendering; `content` on a message is only a
+ * flattened, backwards-compatible projection of these parts.
+ */
+export const TranscriptPartSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("text"),
+    partId: z.string(),
+    text: z.string(),
+  }),
+  z.object({
+    kind: z.literal("reasoning"),
+    partId: z.string(),
+    text: z.string(),
+  }),
+  z.object({
+    kind: z.literal("tool"),
+    partId: z.string(),
+    callId: z.string(),
+    toolName: z.string(),
+    args: z.record(z.unknown()),
+    status: z.enum(["running", "success", "error"]),
+    result: z.unknown().optional(),
+    startedAt: z.string(),
+    completedAt: z.string().optional(),
+  }),
+]);
+export type TranscriptPart = z.infer<typeof TranscriptPartSchema>;
+
 export const CodeDiffPayloadSchema = z.object({
   filePath: z.string(),
   originalContent: z.string(),
@@ -62,9 +92,23 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
     type: z.literal("message.completed"),
     payload: z.object({
       messageId: z.string(),
+      /** Flattened text projection for backwards compatibility. */
       content: z.string(),
       engine: EngineKindSchema,
       modelId: z.string(),
+      /** Authoritative ordered parts from OpenCode's final assistant message. */
+      parts: z.array(TranscriptPartSchema).optional(),
+      /** OpenCode assistant message finish reason (stop/length/tool-calls/error/...). */
+      finish: z.string().optional(),
+      /** OpenCode assistant message error, if the turn ended in failure. */
+      error: z
+        .object({
+          type: z.string(),
+          message: z.string(),
+        })
+        .optional(),
+      /** True when the turn was aborted/interrupted rather than completed normally. */
+      interrupted: z.boolean().optional(),
       /** Authoritative reasoning text (reconciles missed reasoning deltas). */
       reasoning: z.string().optional(),
       usage: z

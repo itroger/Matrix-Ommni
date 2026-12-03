@@ -144,10 +144,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         if (hasPartial) {
           const session = await store.getSession(sessionId);
           if (session) {
-            const content =
-              snapshot.content.trim().length > 0
-                ? snapshot.content
-                : "（生成已中断，详见上方思考过程与工具调用。）";
+            const content = snapshot.content;
             const modelId = snapshot.modelId ?? "unknown";
             const completedAt = new Date().toISOString();
             const finalizedTools = snapshot.tools.map((tool) =>
@@ -160,6 +157,37 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
                   }
                 : tool,
             );
+            const parts = [
+              ...(snapshot.reasoning
+                ? [
+                    {
+                      kind: "reasoning" as const,
+                      partId: `${snapshot.messageId}:interrupted-reasoning`,
+                      text: snapshot.reasoning,
+                    },
+                  ]
+                : []),
+              ...finalizedTools.map((tool) => ({
+                kind: "tool" as const,
+                partId: tool.callId,
+                callId: tool.callId,
+                toolName: tool.toolName,
+                args: tool.args,
+                status: tool.status,
+                ...(tool.result !== undefined ? { result: tool.result } : {}),
+                startedAt: tool.startedAt,
+                ...(tool.completedAt ? { completedAt: tool.completedAt } : {}),
+              })),
+              ...(content
+                ? [
+                    {
+                      kind: "text" as const,
+                      partId: `${snapshot.messageId}:interrupted-text`,
+                      text: content,
+                    },
+                  ]
+                : []),
+            ];
             await store.appendMessage({
               sessionId,
               role: "assistant",
@@ -169,6 +197,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
                 engine: snapshot.engine,
                 modelId,
                 interrupted: true,
+                ...(parts.length ? { parts, partsVersion: 1 } : {}),
                 ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
                 ...(finalizedTools.length ? { tools: finalizedTools } : {}),
                 ...(snapshot.diffs.length ? { diffs: snapshot.diffs } : {}),
@@ -179,6 +208,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
               content,
               engine: snapshot.engine,
               modelId,
+              interrupted: true,
+              ...(parts.length ? { parts } : {}),
               ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
             });
           }

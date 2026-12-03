@@ -59,6 +59,13 @@ export class StreamPartAccumulator {
 
     part.final = finalText;
 
+    // Some providers emit an empty `.ended` payload after streaming deltas;
+    // never let that wipe the text already streamed to clients.
+    if (!finalText && part.emitted) {
+      part.final = part.emitted;
+      return "";
+    }
+
     // If a later part already started streaming, appending this part's suffix
     // now would put it out of order. The final assembly still includes it.
     const isLastPart = this.order[this.order.length - 1] === key;
