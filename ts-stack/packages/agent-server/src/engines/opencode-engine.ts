@@ -1,5 +1,8 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
-import { streamText } from "ai";
+import { streamText, tool, type CoreTool } from "ai";
+import { z } from "zod";
 import type { ApprovalRiskLevel, CodeDiffPayload, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
   sanitizeConversationHistory,
@@ -82,7 +85,10 @@ export class OpenCodeV2Engine {
       .join("\n\n");
 
     const opencodeHealth = await this.checkHealth();
-    const useOpenCodeV2 = opencodeHealth.ok && Boolean(session.opencodeSessionId);
+    // Only route to local OpenCode V2 Serve when tier is "auto" (explicit cloud/local model selection
+    // must honor the user's chosen provider via ModelRouter + workspace tools).
+    const useOpenCodeV2 =
+      tier === "auto" && opencodeHealth.ok && Boolean(session.opencodeSessionId);
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,
@@ -110,12 +116,18 @@ export class OpenCodeV2Engine {
           const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
           const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
           const sanitizedMessages = sanitizeConversationHistory(history);
+          const workspaceTools = this.buildWorkspaceTools(session, workspacePath);
+          const maxTokens = resolved.isLocal
+            ? this.deps.config.MLX_MAX_TOKENS
+            : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
 
           const result = streamText({
             model: resolved.model,
-            system: systemPrompt,
+            system: `${systemPrompt}\n\nIMPORTANT:\n1. Use the provided structured tools (bash, list_directory, read_file, grep_search, write_file, edit_file) to inspect and edit the workspace.\n2. Be efficient with tool calls (typically 2-5 steps to gather key files like README.md and directory layout), then ALWAYS write a complete, well-structured final answer in the user's language.\n3. NEVER output raw <｜DSML｜...> or XML tool-call markup in your text response.`,
             messages: sanitizedMessages,
-            maxTokens: this.deps.config.MLX_MAX_TOKENS,
+            tools: workspaceTools,
+            maxSteps: 12,
+            maxTokens,
             maxRetries: resolved.isLocal ? 0 : 2,
             abortSignal: combinedSignal,
             onError({ error }) {
@@ -125,8 +137,148 @@ export class OpenCodeV2Engine {
             },
           });
 
+          const DSML_MARKERS = ["<｜DSML｜", "<|DSML|"];
+          let rawBuffer = "";
+          let lookahead = "";
+          let suppressedDSML = false;
+          let lastFinishReason = "";
+          const collectedToolSummaries: string[] = [];
+
+          const emitCleanDelta = (chunk: string) => {
+            if (!chunk) return;
+            fullText += chunk;
+            this.deps.bus.emit(session.id, "message.delta", {
+              messageId: assistantMessageId,
+              delta: chunk,
+            });
+          };
+
+          const flushSafeLookahead = (flushAll = false) => {
+            if (!lookahead) return;
+            for (const marker of DSML_MARKERS) {
+              const idx = lookahead.indexOf(marker);
+              if (idx !== -1) {
+                emitCleanDelta(lookahead.slice(0, idx));
+                lookahead = "";
+                suppressedDSML = true;
+                return;
+              }
+            }
+            if (flushAll) {
+              emitCleanDelta(lookahead);
+              lookahead = "";
+              return;
+            }
+            // Hold back any trailing substring that could be the start of a DSML marker
+            let holdLen = 0;
+            for (const marker of DSML_MARKERS) {
+              const maxCheck = Math.min(lookahead.length, marker.length - 1);
+              for (let len = maxCheck; len >= 1; len--) {
+                if (marker.startsWith(lookahead.slice(lookahead.length - len))) {
+                  holdLen = Math.max(holdLen, len);
+                  break;
+                }
+              }
+            }
+            const safeEnd = lookahead.length - holdLen;
+            if (safeEnd > 0) {
+              emitCleanDelta(lookahead.slice(0, safeEnd));
+              lookahead = lookahead.slice(safeEnd);
+            }
+          };
+
           try {
             for await (const part of result.fullStream) {
+              if (signal?.aborted) break;
+              if (part.type === "text-delta") {
+                rawBuffer += part.textDelta;
+                if (suppressedDSML) continue;
+                lookahead += part.textDelta;
+                flushSafeLookahead(false);
+              } else if (part.type === "reasoning") {
+                this.deps.bus.emit(session.id, "message.delta", {
+                  messageId: assistantMessageId,
+                  delta: "",
+                  reasoningDelta: part.textDelta,
+                });
+              } else if ((part as { type: string }).type === "tool-result") {
+                const tr = part as unknown as {
+                  toolName?: string;
+                  args?: unknown;
+                  result?: unknown;
+                };
+                const snippet = JSON.stringify(tr.result ?? {}).slice(0, 3000);
+                collectedToolSummaries.push(
+                  `[${tr.toolName ?? "tool"}] args=${JSON.stringify(tr.args ?? {})} -> ${snippet}`,
+                );
+              } else if (part.type === "finish") {
+                lastFinishReason = part.finishReason;
+              } else if (part.type === "error") {
+                if (!signal?.aborted) {
+                  streamError = part.error;
+                }
+                break;
+              }
+            }
+            if (!suppressedDSML) {
+              flushSafeLookahead(true);
+            }
+          } catch (err) {
+            if (!signal?.aborted) {
+              streamError = err;
+            }
+          }
+
+          // Fallback 1: if model still emitted raw DSML tool calls in text, execute them and summarize cleanly
+          if (suppressedDSML && !signal?.aborted) {
+            const recovered = await this.recoverFromDSMLText(
+              session,
+              workspacePath,
+              rawBuffer,
+              resolved.model,
+              systemPrompt,
+              sanitizedMessages,
+              assistantMessageId,
+              combinedSignal,
+              maxTokens,
+            );
+            if (recovered) {
+              fullText += recovered;
+            }
+          } else if (
+            !signal?.aborted &&
+            !streamError &&
+            lastFinishReason === "tool-calls" &&
+            collectedToolSummaries.length > 0
+          ) {
+            // Fallback 2: maxSteps exhausted while model was still calling tools (common with DeepSeek V4.1).
+            // Run a guaranteed final tool-free synthesis turn so the user always gets a complete Markdown answer.
+            const prefix = fullText.trim().length > 0 ? "\n\n" : "";
+            if (prefix) {
+              fullText += prefix;
+              this.deps.bus.emit(session.id, "message.delta", {
+                messageId: assistantMessageId,
+                delta: prefix,
+              });
+            }
+
+            const synthResult = streamText({
+              model: resolved.model,
+              system: `${systemPrompt}\n\nYou have already gathered sufficient workspace information from the tool calls below. Now write a thorough, well-structured final answer in Markdown in the user's language. Do NOT call any tools or output XML/DSML.`,
+              messages: [
+                ...sanitizedMessages,
+                {
+                  role: "user",
+                  content: `Workspace tool results collected from ${workspacePath}:\n\n${collectedToolSummaries
+                    .slice(-12)
+                    .join("\n\n")}\n\nPlease synthesize these findings into a clear, comprehensive final answer for my request.`,
+                },
+              ],
+              maxTokens,
+              abortSignal: combinedSignal,
+            });
+
+            for await (const part of synthResult.fullStream) {
               if (signal?.aborted) break;
               if (part.type === "text-delta") {
                 fullText += part.textDelta;
@@ -140,16 +292,7 @@ export class OpenCodeV2Engine {
                   delta: "",
                   reasoningDelta: part.textDelta,
                 });
-              } else if (part.type === "error") {
-                if (!signal?.aborted) {
-                  streamError = part.error;
-                }
-                break;
               }
-            }
-          } catch (err) {
-            if (!signal?.aborted) {
-              streamError = err;
             }
           }
 
@@ -445,5 +588,406 @@ export class OpenCodeV2Engine {
     }
 
     return fullText;
+  }
+
+  private async executeWorkspaceBash(
+    session: Session,
+    workspacePath: string,
+    command: string,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    const destructivePattern =
+      /\b(rm\s+-rf|sudo|mkfs|dd\s+if=|git\s+push\s+.*--force|git\s+reset\s+--hard|chmod\s+-R\s+777)\b/i;
+
+    if (destructivePattern.test(command)) {
+      const approval = await this.deps.approvalGate.requireApproval({
+        sessionId: session.id,
+        engine: "opencode",
+        toolName: "bash",
+        riskLevel: "high",
+        summary: `Run shell command: ${command.slice(0, 120)}`,
+        payload: { command, cwd: workspacePath },
+      });
+      if (!approval.approved) {
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: `Command denied by user (${approval.request?.status ?? "denied"}).`,
+        };
+      }
+    }
+
+    const proc = Bun.spawn(["/bin/zsh", "-lc", command], {
+      cwd: workspacePath,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    const timeout = setTimeout(() => {
+      try {
+        proc.kill();
+      } catch {}
+    }, 15_000);
+
+    try {
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      return {
+        exitCode,
+        stdout: stdout.slice(0, 12_000),
+        stderr: stderr.slice(0, 4_000),
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private buildWorkspaceTools(
+    session: Session,
+    workspacePath: string,
+  ): Record<string, CoreTool> {
+    const emitCall = (toolName: string, args: Record<string, unknown>) => {
+      const callId = crypto.randomUUID();
+      this.deps.bus.emit(session.id, "tool.call", {
+        callId,
+        engine: "opencode",
+        toolName,
+        args,
+      });
+      return callId;
+    };
+
+    const emitResult = (
+      callId: string,
+      toolName: string,
+      status: "success" | "error",
+      result: unknown,
+    ) => {
+      this.deps.bus.emit(session.id, "tool.result", {
+        callId,
+        engine: "opencode",
+        toolName,
+        ok: status === "success",
+        result,
+      });
+    };
+
+    return {
+      bash: tool({
+        description: `Execute a shell command in the active project directory (${workspacePath}).`,
+        parameters: z.object({
+          command: z.string().describe("Shell command to execute"),
+        }),
+        execute: async ({ command }) => {
+          const callId = emitCall("bash", { command });
+          try {
+            const res = await this.executeWorkspaceBash(session, workspacePath, command);
+            emitResult(callId, "bash", res.exitCode === 0 ? "success" : "error", res);
+            return res;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            emitResult(callId, "bash", "error", { error: msg });
+            return { exitCode: 1, stdout: "", stderr: msg };
+          }
+        },
+      }),
+
+      list_directory: tool({
+        description: "List files and subdirectories inside the active project workspace.",
+        parameters: z.object({
+          path: z.string().optional().describe("Relative path inside workspace (default '.')"),
+        }),
+        execute: async ({ path }) => {
+          const rel = path?.trim() || ".";
+          const target = resolve(workspacePath, rel);
+          const callId = emitCall("list_directory", { path: rel });
+          try {
+            if (!existsSync(target) || !statSync(target).isDirectory()) {
+              const out = { error: `Directory not found: ${rel}` };
+              emitResult(callId, "list_directory", "error", out);
+              return out;
+            }
+            const entries = readdirSync(target, { withFileTypes: true })
+              .filter((e) => e.name !== ".git" && e.name !== "node_modules")
+              .map((e) => ({ name: e.name, type: e.isDirectory() ? "dir" : "file" }))
+              .slice(0, 200);
+            const out = { path: target, entries };
+            emitResult(callId, "list_directory", "success", out);
+            return out;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            emitResult(callId, "list_directory", "error", { error: msg });
+            return { error: msg };
+          }
+        },
+      }),
+
+      read_file: tool({
+        description: "Read a text file inside the active project workspace.",
+        parameters: z.object({
+          path: z.string().describe("Relative or absolute file path"),
+          startLine: z.number().int().positive().optional(),
+          endLine: z.number().int().positive().optional(),
+        }),
+        execute: async ({ path, startLine, endLine }) => {
+          const target = resolve(workspacePath, path);
+          const callId = emitCall("read_file", { path, startLine, endLine });
+          try {
+            if (!existsSync(target) || !statSync(target).isFile()) {
+              const out = { error: `File not found: ${path}` };
+              emitResult(callId, "read_file", "error", out);
+              return out;
+            }
+            const raw = readFileSync(target, "utf8");
+            const lines = raw.split("\n");
+            const start = Math.max(1, startLine ?? 1);
+            const end = Math.min(lines.length, endLine ?? start + 250);
+            const content = lines.slice(start - 1, end).join("\n").slice(0, 16_000);
+            const out = { path: target, totalLines: lines.length, startLine: start, endLine: end, content };
+            emitResult(callId, "read_file", "success", out);
+            return out;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            emitResult(callId, "read_file", "error", { error: msg });
+            return { error: msg };
+          }
+        },
+      }),
+
+      grep_search: tool({
+        description: "Search for a pattern across source files in the active project workspace.",
+        parameters: z.object({
+          pattern: z.string().describe("Search pattern"),
+          subpath: z.string().optional().describe("Optional relative subdirectory"),
+        }),
+        execute: async ({ pattern, subpath }) => {
+          const target = resolve(workspacePath, subpath?.trim() || ".");
+          const callId = emitCall("grep_search", { pattern, subpath });
+          try {
+            const proc = Bun.spawn(
+              [
+                "grep",
+                "-rn",
+                "--exclude-dir=node_modules",
+                "--exclude-dir=.git",
+                "--exclude-dir=.next",
+                "--exclude-dir=dist",
+                pattern,
+                target,
+              ],
+              { stdout: "pipe", stderr: "pipe" },
+            );
+            const stdout = await new Response(proc.stdout).text();
+            await proc.exited;
+            const matches = stdout.split("\n").filter(Boolean).slice(0, 80);
+            const out = { count: matches.length, matches };
+            emitResult(callId, "grep_search", "success", out);
+            return out;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            emitResult(callId, "grep_search", "error", { error: msg });
+            return { error: msg };
+          }
+        },
+      }),
+      write_file: tool({
+        description: "Create or overwrite a file inside the active project workspace (requires user approval and emits a live Diff).",
+        parameters: z.object({
+          path: z.string().describe("Relative or absolute path inside workspace"),
+          content: z.string().describe("Full file content to write"),
+        }),
+        execute: async ({ path, content }) => {
+          const target = resolve(workspacePath, path);
+          const relPath = relative(workspacePath, target) || path;
+          const callId = emitCall("write_file", { path: relPath });
+          try {
+            const existed = existsSync(target) && statSync(target).isFile();
+            const originalContent = existed ? readFileSync(target, "utf8") : "";
+            const approval = await this.deps.approvalGate.requireApproval({
+              sessionId: session.id,
+              engine: "opencode",
+              toolName: "write_file",
+              riskLevel: existed ? "medium" : "low",
+              summary: `${existed ? "Overwrite" : "Create"} file: ${relPath}`,
+              payload: { path: target, bytes: content.length },
+            });
+            if (!approval.approved) {
+              const out = { error: `Write denied by user (${approval.request?.status ?? "denied"}).` };
+              emitResult(callId, "write_file", "error", out);
+              return out;
+            }
+            mkdirSync(dirname(target), { recursive: true });
+            writeFileSync(target, content, "utf8");
+            this.deps.bus.emit(session.id, "code.diff", {
+              filePath: relPath,
+              originalContent,
+              modifiedContent: content,
+              unifiedDiff: `--- a/${relPath}\n+++ b/${relPath}`,
+            });
+            const out = { ok: true, path: relPath, bytes: content.length };
+            emitResult(callId, "write_file", "success", out);
+            return out;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            emitResult(callId, "write_file", "error", { error: msg });
+            return { error: msg };
+          }
+        },
+      }),
+
+      edit_file: tool({
+        description: "Replace an exact target snippet inside an existing workspace file and emit a live Diff for Monaco review.",
+        parameters: z.object({
+          path: z.string().describe("Relative or absolute path inside workspace"),
+          target: z.string().describe("Exact existing text to replace"),
+          replacement: z.string().describe("Replacement text"),
+        }),
+        execute: async ({ path, target: targetText, replacement }) => {
+          const filePath = resolve(workspacePath, path);
+          const relPath = relative(workspacePath, filePath) || path;
+          const callId = emitCall("edit_file", { path: relPath });
+          try {
+            if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+              const out = { error: `File not found: ${relPath}` };
+              emitResult(callId, "edit_file", "error", out);
+              return out;
+            }
+            const originalContent = readFileSync(filePath, "utf8");
+            if (!originalContent.includes(targetText)) {
+              const out = { error: `Target snippet not found in ${relPath}` };
+              emitResult(callId, "edit_file", "error", out);
+              return out;
+            }
+            const approval = await this.deps.approvalGate.requireApproval({
+              sessionId: session.id,
+              engine: "opencode",
+              toolName: "edit_file",
+              riskLevel: "medium",
+              summary: `Edit file: ${relPath}`,
+              payload: { path: filePath },
+            });
+            if (!approval.approved) {
+              const out = { error: `Edit denied by user (${approval.request?.status ?? "denied"}).` };
+              emitResult(callId, "edit_file", "error", out);
+              return out;
+            }
+            const modifiedContent = originalContent.replace(targetText, replacement);
+            writeFileSync(filePath, modifiedContent, "utf8");
+            this.deps.bus.emit(session.id, "code.diff", {
+              filePath: relPath,
+              originalContent,
+              modifiedContent,
+              unifiedDiff: `--- a/${relPath}\n+++ b/${relPath}`,
+            });
+            const out = { ok: true, path: relPath };
+            emitResult(callId, "edit_file", "success", out);
+            return out;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            emitResult(callId, "edit_file", "error", { error: msg });
+            return { error: msg };
+          }
+        },
+      }),
+    };
+  }
+
+  /**
+   * Recovers cleanly if a model (e.g. DeepSeek V4.1) emits raw `<｜DSML｜ calls>` XML in plain text
+   * instead of using structured tool_calls: executes all extracted workspace tool invocations
+   * (bash, list_directory, read_file, grep_search, write_file, edit_file) and generates a clean summary.
+   */
+  private async recoverFromDSMLText(
+    session: Session,
+    workspacePath: string,
+    rawText: string,
+    model: Parameters<typeof streamText>[0]["model"],
+    systemPrompt: string,
+    sanitizedMessages: Array<{ role: "user" | "assistant"; content: string }>,
+    assistantMessageId: string,
+    abortSignal: AbortSignal,
+    maxTokens: number,
+  ): Promise<string> {
+    const workspaceTools = this.buildWorkspaceTools(session, workspacePath);
+    const invokePattern =
+      /<[｜|]DSML[｜|]\s*invoke\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*invoke>/g;
+    const paramPattern =
+      /<[｜|]DSML[｜|]\s*parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*parameter>/g;
+
+    const toolOutputs: string[] = [];
+    for (const invokeMatch of rawText.matchAll(invokePattern)) {
+      const toolName = invokeMatch[1]?.trim() ?? "";
+      const body = invokeMatch[2] ?? "";
+      const params: Record<string, unknown> = {};
+      for (const paramMatch of body.matchAll(paramPattern)) {
+        const key = paramMatch[1]?.trim();
+        const rawVal = paramMatch[2]?.trim() ?? "";
+        if (!key) continue;
+        if (/^\d+$/.test(rawVal)) {
+          params[key] = Number(rawVal);
+        } else {
+          params[key] = rawVal;
+        }
+      }
+
+      const targetTool = workspaceTools[toolName];
+      if (targetTool && typeof targetTool.execute === "function") {
+        try {
+          const res = await targetTool.execute(params as never, {
+            toolCallId: crypto.randomUUID(),
+            messages: [],
+          });
+          toolOutputs.push(
+            `[${toolName}] args=${JSON.stringify(params)}\nresult=${JSON.stringify(res).slice(0, 8000)}`,
+          );
+        } catch (err) {
+          toolOutputs.push(
+            `[${toolName}] error=${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+
+    if (toolOutputs.length === 0) {
+      const cleaned = rawText
+        .replace(/<[｜|]DSML[｜|][\s\S]*?<\/[｜|]DSML[｜|]\s*calls>/g, "")
+        .trim();
+      if (cleaned) {
+        this.deps.bus.emit(session.id, "message.delta", {
+          messageId: assistantMessageId,
+          delta: cleaned,
+        });
+      }
+      return cleaned;
+    }
+
+    let summaryText = "";
+    const summaryResult = streamText({
+      model,
+      system: `${systemPrompt}\n\nSummarize the executed workspace tool results clearly in Markdown for the user. Do NOT output any XML or DSML tags.`,
+      messages: [
+        ...sanitizedMessages,
+        {
+          role: "user",
+          content: `Here are the tool execution results from ${workspacePath}:\n\n${toolOutputs.join("\n\n---\n\n")}\n\nPlease answer my original request based on these results.`,
+        },
+      ],
+      maxTokens,
+      abortSignal,
+    });
+
+    for await (const part of summaryResult.fullStream) {
+      if (abortSignal.aborted) break;
+      if (part.type === "text-delta") {
+        summaryText += part.textDelta;
+        this.deps.bus.emit(session.id, "message.delta", {
+          messageId: assistantMessageId,
+          delta: part.textDelta,
+        });
+      }
+    }
+    return summaryText;
   }
 }
