@@ -11,6 +11,7 @@ import {
   CopyIcon,
   DiffIcon,
   MatrixLogoIcon,
+  PencilIcon,
   RefreshIcon,
   TerminalIcon,
   UndoIcon,
@@ -206,6 +207,7 @@ export interface TranscriptViewProps {
   onInspectDiff: (diff: CodeDiffPayload) => void;
   onRecallMessage: (index: number) => void;
   onRegenerateMessage: (index: number) => void;
+  onEditAndResend: (index: number, content: string) => void;
 }
 
 const QUICK_STARTS: Array<{
@@ -244,8 +246,33 @@ export function TranscriptView({
   onInspectDiff,
   onRecallMessage,
   onRegenerateMessage,
+  onEditAndResend,
 }: TranscriptViewProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const startEdit = (idx: number, content: string) => {
+    setEditingIndex(idx);
+    setEditingText(content);
+    requestAnimationFrame(() => {
+      const el = editTextareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+      el.setSelectionRange(content.length, content.length);
+    });
+  };
+
+  const commitEdit = (idx: number) => {
+    const trimmed = editingText.trim();
+    if (!trimmed) return;
+    setEditingIndex(null);
+    setEditingText("");
+    onEditAndResend(idx, trimmed);
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -315,14 +342,80 @@ export function TranscriptView({
             );
           }
 
-          // Claude-Style Soft Warm Rounded User Message Card with Copy & Recall
+          // Claude-Style Soft Warm Rounded User Message Card with Edit, Copy & Recall
           if (entry.role === "user") {
+            const isEditing = editingIndex === idx;
+            if (isEditing) {
+              return (
+                <div key={entry.id} className="flex justify-end">
+                  <div className="w-full max-w-[85%] rounded-2xl border border-terracotta/50 bg-surface p-3 shadow-sm ring-2 ring-terracotta/15">
+                    <textarea
+                      ref={editTextareaRef}
+                      rows={2}
+                      value={editingText}
+                      onChange={(e) => {
+                        setEditingText(e.target.value);
+                        e.target.style.height = "auto";
+                        e.target.style.height = `${Math.min(e.target.scrollHeight, 260)}px`;
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditingIndex(null);
+                          return;
+                        }
+                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          commitEdit(idx);
+                        }
+                      }}
+                      className="max-h-64 w-full resize-none bg-transparent text-[15px] leading-relaxed text-ink focus:outline-none"
+                    />
+                    <div className="mt-2 flex items-center justify-between gap-2 pt-1.5 border-t border-border/60">
+                      <span className="text-[11px] text-ink-dim">
+                        修改后将重新生成此条及之后的回复
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingIndex(null)}
+                          className="rounded-lg border border-border px-2.5 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!editingText.trim()}
+                          onClick={() => commitEdit(idx)}
+                          className={cn(
+                            "rounded-lg px-3 py-1 text-xs font-medium transition-colors",
+                            editingText.trim()
+                              ? "bg-terracotta text-terracotta-fg hover:bg-terracotta-hover cursor-pointer"
+                              : "bg-surface-hover text-ink-dim opacity-50 cursor-not-allowed",
+                          )}
+                        >
+                          保存并发送
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
             return (
               <div key={entry.id} className="group flex flex-col items-end gap-1">
                 <div className="max-w-[85%] rounded-2xl border border-border/80 bg-surface-hover/85 px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap text-ink shadow-2xs">
                   {entry.content}
                 </div>
                 <div className="flex items-center gap-0.5 pr-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <IconActionButton
+                    label="编辑"
+                    disabled={isRunning}
+                    onClick={() => startEdit(idx, entry.content)}
+                  >
+                    <PencilIcon className="h-3.5 w-3.5" />
+                  </IconActionButton>
                   <CopyButton text={entry.content} />
                   <IconActionButton label="撤回" onClick={() => onRecallMessage(idx)}>
                     <UndoIcon className="h-3.5 w-3.5" />

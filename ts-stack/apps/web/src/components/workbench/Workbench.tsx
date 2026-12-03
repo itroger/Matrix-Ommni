@@ -205,6 +205,7 @@ export function Workbench() {
           }}
           onRecallMessage={(idx) => void handleRecall(idx)}
           onRegenerateMessage={(idx) => void wb.regenerateMessage(idx)}
+          onEditAndResend={(idx, text) => void wb.editAndResendMessage(idx, text)}
         />
 
         {/* High-Risk Permission Approval Gate */}

@@ -634,6 +634,32 @@ export function useOmniWorkbench() {
     [client, notify, sendMessage, transcript],
   );
 
+  const editAndResendMessage = useCallback(
+    async (entryIndex: number, rawContent: string): Promise<void> => {
+      const nextContent = rawContent.trim();
+      const target = transcript[entryIndex];
+      if (!nextContent || !target || target.role !== "user") return;
+
+      const sid = activeSessionIdRef.current;
+      const persistedBefore = transcript
+        .slice(0, entryIndex)
+        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+
+      try {
+        if (sid) {
+          await client.truncateSession(sid, persistedBefore);
+        }
+        setIsRunning(false);
+        setLiveTps(0);
+        setTranscript((prev) => prev.slice(0, entryIndex));
+        await sendMessage(nextContent);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "修改重做失败", "error");
+      }
+    },
+    [client, notify, sendMessage, transcript],
+  );
+
   const replyApproval = useCallback(
     async (approvalId: string, decision: ApprovalDecision) => {
       try {
@@ -682,6 +708,7 @@ export function useOmniWorkbench() {
     abortGeneration,
     recallMessage,
     regenerateMessage,
+    editAndResendMessage,
     replyApproval,
   };
 }
