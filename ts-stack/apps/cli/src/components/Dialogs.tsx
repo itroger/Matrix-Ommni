@@ -67,9 +67,9 @@ function CommandPaletteDialog() {
     },
     {
       id: "cmd-tier",
-      title: app.isModelLocked() ? "Select model tier (locked)" : "Select model tier",
+      title: "Select model tier",
       category: "Mode & Model",
-      rightBadge: app.isModelLocked() ? "locked" : "ctrl+k",
+      rightBadge: "ctrl+k",
       keywords: "model tier mlx claude deepseek",
       value: () => app.setActiveModal("tiers"),
     },

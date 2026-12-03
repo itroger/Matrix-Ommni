@@ -212,16 +212,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
-    if (parsed.data.modelTier && parsed.data.modelTier !== session.modelTier) {
-      const existingMessages = await store.countMessages(session.id);
-      if (existingMessages > 0) {
-        return c.json(
-          { error: "Model is locked for this conversation. Please start a new session to switch models." },
-          409,
-        );
-      }
-    }
-
     await store.appendMessage({
       sessionId: session.id,
       role: "user",

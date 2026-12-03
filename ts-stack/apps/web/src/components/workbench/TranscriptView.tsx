@@ -1,7 +1,7 @@
 "use client";
 
 import type { CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
-import { Component, type ReactNode, useEffect, useRef, useState } from "react";
+import { Component, type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import type { WebToolCall, WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
@@ -17,6 +17,33 @@ import {
   UndoIcon,
 } from "../icons.tsx";
 
+const STREAMDOWN_CONTROLS: NonNullable<ComponentProps<typeof Streamdown>["controls"]> = {
+  mermaid: false,
+};
+
+const STREAMDOWN_COMPONENTS: NonNullable<ComponentProps<typeof Streamdown>["components"]> = {
+  // Override default Streamdown image wrapper (which puts <div> inside <p> and triggers React 19 DOM nesting errors)
+  img: ({ src, alt }) => {
+    if (!src || typeof src !== "string") return null;
+    return (
+      <img
+        src={src}
+        alt={typeof alt === "string" ? alt : ""}
+        loading="lazy"
+        className="my-2 inline-block max-h-96 max-w-full rounded-xl border border-border object-contain"
+      />
+    );
+  },
+};
+
+const STREAMDOWN_MERMAID: NonNullable<ComponentProps<typeof Streamdown>["mermaid"]> = {
+  errorComponent: ({ chart }) => (
+    <pre className="my-3 overflow-x-auto rounded-xl border border-border bg-pre-bg p-3 font-mono text-xs text-ink">
+      <code>{chart}</code>
+    </pre>
+  ),
+};
+
 class StreamdownErrorBoundary extends Component<
   { content: string; children: ReactNode },
   { hasError: boolean }
@@ -28,6 +55,10 @@ class StreamdownErrorBoundary extends Component<
 
   static getDerivedStateFromError(): { hasError: boolean } {
     return { hasError: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.warn("[StreamdownErrorBoundary]", error);
   }
 
   componentDidUpdate(prevProps: { content: string }) {
@@ -473,6 +504,9 @@ export function TranscriptView({
                         mode="streaming"
                         isAnimating={entry.streaming}
                         caret="block"
+                        controls={STREAMDOWN_CONTROLS}
+                        components={STREAMDOWN_COMPONENTS}
+                        mermaid={STREAMDOWN_MERMAID}
                       >
                         {entry.content}
                       </Streamdown>

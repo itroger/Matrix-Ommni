@@ -104,7 +104,6 @@ export interface AppContextValue {
   toggleMode: () => Promise<void>;
 
   modelTier: () => ModelTier;
-  isModelLocked: () => boolean;
   setModelTier: (tier: ModelTier) => void;
 
   sessions: () => Session[];
@@ -162,7 +161,7 @@ export function AppProvider(props: {
       : DEFAULT_THEME_ID;
 
   const [route, setRoute] = createSignal<AppRoute>(props.options.sessionId ? "session" : "home");
-  const [activeModal, setActiveModalSignal] = createSignal<ActiveModal>("none");
+  const [activeModal, setActiveModal] = createSignal<ActiveModal>("none");
   const [themeId, setThemeId] = createSignal<string>(initialThemeId);
   const [mode, setMode] = createSignal<InteractionMode>(props.options.mode);
   const [modelTierByMode, setModelTierByMode] = createSignal<Record<InteractionMode, ModelTier>>({
@@ -248,24 +247,9 @@ export function AppProvider(props: {
     showNotice(`Theme switched to ${THEMES[key]!.name}`, "success");
   };
 
-  const isModelLocked = createMemo(() => transcript().length > 0);
-  const modelTier = createMemo<ModelTier>(
-    () => activeSession()?.modelTier ?? modelTierByMode()[mode()],
-  );
-
-  const setActiveModal = (nextModal: ActiveModal) => {
-    if (nextModal === "tiers" && isModelLocked()) {
-      showNotice("当前对话已开始，不支持切换模型；请新建对话 (Ctrl+N)", "warn");
-      return;
-    }
-    setActiveModalSignal(nextModal);
-  };
+  const modelTier = createMemo<ModelTier>(() => modelTierByMode()[mode()]);
 
   const setModelTier = (tier: ModelTier) => {
-    if (isModelLocked()) {
-      showNotice("当前对话已开始，不支持切换模型；请新建对话 (Ctrl+N)", "warn");
-      return;
-    }
     setModelTierByMode((prev) => ({ ...prev, [mode()]: tier }));
     showNotice(`Model tier set to ${tier}`, "info");
   };
@@ -586,6 +570,7 @@ export function AppProvider(props: {
       const { session, messages } = await props.client.getSession(sessionId);
       setActiveSession(session);
       setMode(session.mode);
+      setModelTierByMode((prev) => ({ ...prev, [session.mode]: session.modelTier }));
       setTranscript(mapPersistedMessages(messages));
       setSessionDiffs([]);
       setIsRunning(false);
@@ -779,7 +764,7 @@ export function AppProvider(props: {
       await props.client.sendMessage(current.id, {
         content: text,
         platform: "cli",
-        modelTier: current.modelTier,
+        modelTier: modelTier(),
       });
     } catch (err) {
       setIsRunning(false);
@@ -846,7 +831,6 @@ export function AppProvider(props: {
     switchMode,
     toggleMode,
     modelTier,
-    isModelLocked,
     setModelTier,
     sessions,
     activeSession,

@@ -84,7 +84,6 @@ export function Workbench() {
       variant={variant}
       mode={wb.mode}
       modelTier={wb.modelTier}
-      modelLocked={wb.isModelLocked}
       cloudConfigured={cloudConfigured}
       mlxReady={mlxReady}
       isRunning={wb.isRunning}

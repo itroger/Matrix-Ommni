@@ -458,19 +458,11 @@ export function useOmniWorkbench() {
     [client, notify],
   );
 
-  const isModelLocked = transcript.length > 0;
-  const modelTier: ModelTier = activeSession ? activeSession.modelTier : modelTierByMode[mode];
+  const modelTier: ModelTier = modelTierByMode[mode];
 
-  const setModelTier = useCallback(
-    (nextTier: ModelTier) => {
-      if (transcript.length > 0) {
-        notify("当前对话已开始，不支持切换模型；请新建对话", "warn");
-        return;
-      }
-      setModelTierByMode((prev) => ({ ...prev, [modeRef.current]: nextTier }));
-    },
-    [notify, transcript.length],
-  );
+  const setModelTier = useCallback((nextTier: ModelTier) => {
+    setModelTierByMode((prev) => ({ ...prev, [modeRef.current]: nextTier }));
+  }, []);
 
   const selectSession = useCallback(
     async (sessionId: string) => {
@@ -478,6 +470,7 @@ export function useOmniWorkbench() {
         const { session, messages } = await client.getSession(sessionId);
         setActiveSession(session);
         setMode(session.mode);
+        setModelTierByMode((prev) => ({ ...prev, [session.mode]: session.modelTier }));
         setTranscript(mapPersistedMessages(messages));
         setSessionDiffs([]);
         setSelectedDiffPath(null);
@@ -546,7 +539,7 @@ export function useOmniWorkbench() {
         await client.sendMessage(current.id, {
           content,
           platform: "web",
-          modelTier: current.modelTier,
+          modelTier,
         });
       } catch (err) {
         setIsRunning(false);
@@ -685,7 +678,6 @@ export function useOmniWorkbench() {
     activeSession,
     mode,
     modelTier,
-    isModelLocked,
     setModelTier,
     transcript,
     sessionDiffs,
