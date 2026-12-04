@@ -12,6 +12,7 @@ public struct MatrixIOSWorkbenchView: View {
     @State private var showSettings = false
     @State private var serverURLText = "http://127.0.0.1:3000"
     @State private var authTokenText = ""
+    @State private var expandedActivityIds: Set<String> = []
 
     public var body: some View {
         NavigationStack {
@@ -117,8 +118,22 @@ public struct MatrixIOSWorkbenchView: View {
                         } else {
                             VStack(alignment: .leading, spacing: 6) {
                                 if !entry.parts.isEmpty {
-                                    ForEach(groupedParts(entry.parts)) { part in
-                                        partView(part)
+                                    let groups = TranscriptGrouping.groups(entry.parts)
+                                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                                        switch group {
+                                        case .text(let part):
+                                            if let text = part.text, !text.isEmpty {
+                                                Text(text)
+                                                    .textSelection(.enabled)
+                                                    .font(.body)
+                                            }
+                                        case .activity(let id, let activityParts):
+                                            assistantActivityGroup(
+                                                id: id,
+                                                parts: activityParts,
+                                                active: entry.streaming && index == groups.count - 1
+                                            )
+                                        }
                                     }
                                     if !entry.parts.contains(where: {
                                         $0.kind == .text
@@ -193,53 +208,101 @@ public struct MatrixIOSWorkbenchView: View {
         }
     }
 
-    private func groupedParts(_ parts: [TranscriptPart]) -> [TranscriptPart] {
-        var grouped: [TranscriptPart] = []
-        for part in parts {
-            if part.kind == .reasoning,
-               let last = grouped.last,
-               last.kind == .reasoning {
-                grouped[grouped.count - 1] = TranscriptPart(
-                    kind: .reasoning,
-                    partId: last.partId,
-                    text: [last.text, part.text].compactMap { $0 }.joined(separator: "\n\n")
-                )
-            } else {
-                grouped.append(part)
-            }
-        }
-        return grouped
+    private func activityDurationLabel(_ summary: TranscriptActivitySummary) -> String {
+        guard let start = summary.startedAt, let end = summary.completedAt else { return "" }
+        let seconds = max(0.1, end.timeIntervalSince(start))
+        if seconds < 60 { return String(format: "%.1fs", seconds) }
+        let minutes = Int(seconds / 60)
+        let remainder = Int(seconds.truncatingRemainder(dividingBy: 60))
+        return "\(minutes)m \(remainder)s"
     }
 
     @ViewBuilder
-    private func partView(_ part: TranscriptPart) -> some View {
-        switch part.kind {
-        case .reasoning:
-            if let text = part.text, !text.isEmpty {
-                DisclosureGroup("思考过程") {
-                    Text(text)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+    private func assistantActivityGroup(
+        id: String,
+        parts: [TranscriptPart],
+        active: Bool
+    ) -> some View {
+        let summary = TranscriptGrouping.summarize(parts)
+        let duration = activityDurationLabel(summary)
+        let label = active ? "正在执行…" : (duration.isEmpty ? "执行过程" : "已工作 \(duration)")
+        let meta = [
+            summary.toolCount > 0 ? "\(summary.toolCount) 工具" : "",
+            summary.reasoningCount > 0 ? "\(summary.reasoningCount) 思考" : ""
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
+        let dotColor: Color = summary.hasError
+            ? .red
+            : (summary.running || active ? .orange : .green)
+        let expanded = active || expandedActivityIds.contains(id)
+
+        DisclosureGroup(
+            isExpanded: Binding(
+                get: { expanded },
+                set: { isOn in
+                    if isOn {
+                        expandedActivityIds.insert(id)
+                    } else {
+                        expandedActivityIds.remove(id)
+                    }
+                }
+            )
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(parts) { part in
+                    switch part.kind {
+                    case .reasoning:
+                        if let text = part.text, !text.isEmpty {
+                            Text(text)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    case .tool:
+                        toolLabel(part)
+                    case .text:
+                        EmptyView()
+                    }
                 }
             }
-        case .tool:
-            let status = part.status ?? ""
-            Label(
-                part.toolName ?? "tool",
-                systemImage: status == "error"
-                    ? "xmark.circle"
-                    : (status == "running" ? "gearshape.2" : "checkmark.circle")
-            )
-            .font(.caption.monospaced())
-            .foregroundStyle(status == "error" ? .red : .secondary)
-        case .text:
-            if let text = part.text, !text.isEmpty {
-                Text(text)
-                    .textSelection(.enabled)
-                    .font(.body)
+            .padding(.leading, 8)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.25))
+                    .frame(width: 1)
+            }
+            .padding(.top, 4)
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private func toolLabel(_ part: TranscriptPart) -> some View {
+        let status = part.status ?? ""
+        Label(
+            part.toolName ?? "tool",
+            systemImage: status == "error"
+                ? "xmark.circle"
+                : (status == "running" ? "gearshape.2" : "checkmark.circle")
+        )
+        .font(.caption.monospaced())
+        .foregroundStyle(status == "error" ? .red : .secondary)
     }
 
     private var inputBar: some View {

@@ -6,6 +6,11 @@ import type {
   InteractionMode,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
+import {
+  groupTranscriptForRender,
+  summarizeActivity,
+  type ActivityPart,
+} from "@matrix-agent/shared-types";
 import { Component, type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import type { WebToolCall, WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
@@ -18,6 +23,7 @@ import {
   MatrixLogoIcon,
   PencilIcon,
   RefreshIcon,
+  SparkIcon,
   TerminalIcon,
   UndoIcon,
 } from "../icons.tsx";
@@ -296,22 +302,79 @@ function toWebToolCall(part: Extract<TranscriptPart, { kind: "tool" }>): WebTool
   };
 }
 
-/** Merge adjacent reasoning parts so a turn has one collapsible thought block per stretch. */
-function groupParts(parts: TranscriptPart[]): TranscriptPart[] {
-  const grouped: TranscriptPart[] = [];
-  for (const part of parts) {
-    const last = grouped[grouped.length - 1];
-    if (part.kind === "reasoning" && last?.kind === "reasoning") {
-      grouped[grouped.length - 1] = {
-        kind: "reasoning",
-        partId: last.partId,
-        text: `${last.text}\n\n${part.text}`,
-      };
-    } else {
-      grouped.push(part);
-    }
-  }
-  return grouped;
+/**
+ * Antigravity-style "Worked for …" fold: groups adjacent reasoning/tool steps
+ * into one collapsible activity block while keeping text answers visible.
+ */
+function ActivityGroup({
+  parts,
+  active,
+  elapsedSec,
+}: {
+  parts: ActivityPart[];
+  active: boolean;
+  elapsedSec: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const expanded = active || open;
+  const summary = summarizeActivity(parts);
+  const duration =
+    summary.startedAtMs !== undefined && summary.completedAtMs !== undefined
+      ? `${Math.max(0.1, (summary.completedAtMs - summary.startedAtMs) / 1000).toFixed(1)}s`
+      : elapsedSec;
+  const label = active ? "正在执行…" : duration ? `已工作 ${duration}` : "执行过程";
+  const meta = [
+    summary.toolCount > 0 ? `${summary.toolCount} 次工具调用` : "",
+    summary.reasoningCount > 0 ? `${summary.reasoningCount} 段思考` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const dot = summary.hasError
+    ? "bg-crimson"
+    : summary.running || active
+      ? "bg-amber animate-pulse"
+      : "bg-sage";
+
+  return (
+    <div
+      className={cn(
+        "mb-3 overflow-hidden rounded-xl border bg-sidebar/60",
+        summary.hasError ? "border-crimson/40" : "border-border/75",
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left font-mono text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
+      >
+        <ChevronIcon
+          className={cn("h-3 w-3 transition-transform duration-150", expanded && "rotate-90")}
+        />
+        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
+        <SparkIcon className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+        <span className="font-medium text-ink-muted">{label}</span>
+        {meta && <span className="ml-auto truncate text-[10.5px] text-ink-dim">{meta}</span>}
+      </button>
+      {expanded && (
+        <div className="border-t border-border/50 px-3 py-2">
+          <div className="space-y-2 border-l border-border/60 pl-3">
+            {parts.map((part) =>
+              part.kind === "reasoning" ? (
+                <div
+                  key={part.partId}
+                  className="rounded-lg bg-canvas/50 px-2.5 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-dim"
+                >
+                  {part.text.trim()}
+                </div>
+              ) : (
+                <ToolCallRow key={part.callId} tool={toWebToolCall(part)} />
+              ),
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function PartsTimeline({
@@ -323,27 +386,24 @@ function PartsTimeline({
   elapsedSec: string;
   streaming: boolean;
 }) {
-  const grouped = groupParts(parts);
+  const groups = groupTranscriptForRender(parts);
   return (
     <>
-      {grouped.map((part, index) => {
-        const isLast = index === grouped.length - 1;
-        if (part.kind === "reasoning") {
+      {groups.map((group, index) => {
+        const isLast = index === groups.length - 1;
+        if (group.kind === "activity") {
           return (
-            <ReasoningBlock
-              key={part.partId}
-              text={part.text}
-              streaming={streaming && isLast}
+            <ActivityGroup
+              key={group.id}
+              parts={group.parts}
+              active={streaming && isLast}
               elapsedSec={elapsedSec}
             />
           );
         }
-        if (part.kind === "tool") {
-          return <ToolCallRow key={part.callId} tool={toWebToolCall(part)} />;
-        }
         return (
-          <div key={part.partId} className="claude-streamdown mb-3">
-            <StreamdownErrorBoundary content={part.text}>
+          <div key={group.id} className="claude-streamdown mb-3">
+            <StreamdownErrorBoundary content={group.part.text}>
               <Streamdown
                 mode={streaming && isLast ? "streaming" : "static"}
                 isAnimating={streaming && isLast}
@@ -354,7 +414,7 @@ function PartsTimeline({
                 components={STREAMDOWN_COMPONENTS}
                 mermaid={STREAMDOWN_MERMAID}
               >
-                {part.text}
+                {group.part.text}
               </Streamdown>
             </StreamdownErrorBoundary>
           </div>

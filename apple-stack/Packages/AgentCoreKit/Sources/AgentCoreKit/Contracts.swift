@@ -247,6 +247,117 @@ public struct TranscriptPart: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum TranscriptRenderGroup: Identifiable, Sendable {
+    case text(TranscriptPart)
+    case activity(id: String, parts: [TranscriptPart])
+
+    public var id: String {
+        switch self {
+        case .text(let part): return "text-\(part.partId)"
+        case .activity(let id, _): return "activity-\(id)"
+        }
+    }
+}
+
+public struct TranscriptActivitySummary: Sendable {
+    public let toolCount: Int
+    public let reasoningCount: Int
+    public let running: Bool
+    public let hasError: Bool
+    public let startedAt: Date?
+    public let completedAt: Date?
+}
+
+public enum TranscriptGrouping {
+    /// Antigravity-style fold: adjacent reasoning/tool parts become one activity
+    /// group, while user-facing text is kept as a separate visible group.
+    public static func groups(_ parts: [TranscriptPart]) -> [TranscriptRenderGroup] {
+        var groups: [TranscriptRenderGroup] = []
+        var activity: [TranscriptPart] = []
+        var activityId = ""
+
+        func flush() {
+            guard !activity.isEmpty else { return }
+            groups.append(
+                .activity(
+                    id: activityId.isEmpty ? activity[0].partId : activityId,
+                    parts: activity
+                )
+            )
+            activity.removeAll(keepingCapacity: true)
+            activityId = ""
+        }
+
+        for part in parts {
+            if part.kind == .text {
+                flush()
+                groups.append(.text(part))
+                continue
+            }
+
+            if activity.isEmpty { activityId = part.partId }
+            if part.kind == .reasoning,
+               let last = activity.last,
+               last.kind == .reasoning {
+                activity[activity.count - 1] = TranscriptPart(
+                    kind: .reasoning,
+                    partId: last.partId,
+                    text: [last.text, part.text].compactMap { $0 }.joined(separator: "\n\n")
+                )
+            } else {
+                activity.append(part)
+            }
+        }
+        flush()
+        return groups
+    }
+
+    public static func summarize(_ parts: [TranscriptPart]) -> TranscriptActivitySummary {
+        var toolCount = 0
+        var reasoningCount = 0
+        var running = false
+        var hasError = false
+        var startedAt: Date?
+        var completedAt: Date?
+
+        for part in parts {
+            switch part.kind {
+            case .reasoning:
+                reasoningCount += 1
+            case .tool:
+                toolCount += 1
+                if part.status == "running" { running = true }
+                if part.status == "error" { hasError = true }
+                if let date = parseDate(part.startedAt) {
+                    startedAt = startedAt.map { min($0, date) } ?? date
+                }
+                if let date = parseDate(part.completedAt) {
+                    completedAt = completedAt.map { max($0, date) } ?? date
+                }
+            case .text:
+                break
+            }
+        }
+
+        return TranscriptActivitySummary(
+            toolCount: toolCount,
+            reasoningCount: reasoningCount,
+            running: running,
+            hasError: hasError,
+            startedAt: startedAt,
+            completedAt: completedAt
+        )
+    }
+
+    private static func parseDate(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: value)
+    }
+}
 
 public struct OmniMessage: Codable, Sendable, Identifiable {
     public let id: String

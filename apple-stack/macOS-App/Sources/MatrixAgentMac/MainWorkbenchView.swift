@@ -23,6 +23,7 @@ public struct MainWorkbenchView: View {
     @State private var editingUserIndex: Int?
     @State private var editingUserText = ""
     @State private var copiedEntryId: String?
+    @State private var expandedActivityIds: Set<String> = []
 
     @State private var renamingSession: OmniSession?
     @State private var renameText = ""
@@ -782,22 +783,100 @@ public struct MainWorkbenchView: View {
 
     // MARK: - Helpers
 
-    private func groupedParts(_ parts: [TranscriptPart]) -> [TranscriptPart] {
-        var grouped: [TranscriptPart] = []
-        for part in parts {
-            if part.kind == .reasoning,
-               let last = grouped.last,
-               last.kind == .reasoning {
-                grouped[grouped.count - 1] = TranscriptPart(
-                    kind: .reasoning,
-                    partId: last.partId,
-                    text: [last.text, part.text].compactMap { $0 }.joined(separator: "\n\n")
-                )
-            } else {
-                grouped.append(part)
+    private func activityDurationLabel(_ summary: TranscriptActivitySummary) -> String {
+        guard let start = summary.startedAt, let end = summary.completedAt else { return "" }
+        let seconds = max(0.1, end.timeIntervalSince(start))
+        if seconds < 60 { return String(format: "%.1fs", seconds) }
+        let minutes = Int(seconds / 60)
+        let remainder = Int(seconds.truncatingRemainder(dividingBy: 60))
+        return "\(minutes)m \(remainder)s"
+    }
+
+    /// Antigravity-style "已工作 …" fold around reasoning + tool steps.
+    @ViewBuilder
+    private func assistantActivityGroup(
+        id: String,
+        parts: [TranscriptPart],
+        active: Bool
+    ) -> some View {
+        let summary = TranscriptGrouping.summarize(parts)
+        let duration = activityDurationLabel(summary)
+        let label = active ? "正在执行…" : (duration.isEmpty ? "执行过程" : "已工作 \(duration)")
+        let meta = [
+            summary.toolCount > 0 ? "\(summary.toolCount) 工具" : "",
+            summary.reasoningCount > 0 ? "\(summary.reasoningCount) 思考" : ""
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
+        let dotColor = summary.hasError
+            ? palette.crimson
+            : (summary.running || active ? palette.amber : palette.sage)
+        let expanded = active || expandedActivityIds.contains(id)
+
+        DisclosureGroup(
+            isExpanded: Binding(
+                get: { expanded },
+                set: { isOn in
+                    if isOn {
+                        expandedActivityIds.insert(id)
+                    } else {
+                        expandedActivityIds.remove(id)
+                    }
+                }
+            )
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(parts) { part in
+                    switch part.kind {
+                    case .reasoning:
+                        if let text = part.text, !text.isEmpty {
+                            Text(text)
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.inkMuted)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    case .tool:
+                        assistantToolRow(toolItem(from: part))
+                    case .text:
+                        EmptyView()
+                    }
+                }
+            }
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(palette.border.opacity(0.55))
+                    .frame(width: 1)
+            }
+            .padding(.top, 4)
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(palette.inkDim)
+                Text(label)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.inkDim)
+                Spacer(minLength: 6)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(palette.inkDim.opacity(0.85))
+                }
             }
         }
-        return grouped
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(palette.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    summary.hasError ? palette.crimson.opacity(0.45) : palette.border.opacity(0.7),
+                    lineWidth: 1
+                )
+        )
     }
 
     private func toolItem(from part: TranscriptPart) -> TranscriptToolItem {
@@ -817,37 +896,19 @@ public struct MainWorkbenchView: View {
 
     @ViewBuilder
     private func assistantParts(_ entry: TranscriptEntry) -> some View {
-        let grouped = groupedParts(entry.parts)
-        ForEach(Array(grouped.enumerated()), id: \.element.id) { index, part in
-            switch part.kind {
-            case .reasoning:
-                if let text = part.text, !text.isEmpty {
-                    DisclosureGroup {
-                        Text(text)
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.inkMuted)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 4)
-                    } label: {
-                        Text(entry.streaming && index == grouped.count - 1 ? "正在思考..." : "思考过程")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(palette.inkDim)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(palette.sidebar.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(palette.border.opacity(0.7), lineWidth: 1)
-                    )
-                }
-            case .tool:
-                assistantToolRow(toolItem(from: part))
-            case .text:
+        let groups = TranscriptGrouping.groups(entry.parts)
+        ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+            switch group {
+            case .text(let part):
                 if let text = part.text, !text.isEmpty {
                     assistantMarkdown(text)
                 }
+            case .activity(let id, let activityParts):
+                assistantActivityGroup(
+                    id: id,
+                    parts: activityParts,
+                    active: entry.streaming && index == groups.count - 1
+                )
             }
         }
 

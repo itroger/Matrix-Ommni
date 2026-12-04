@@ -1,5 +1,10 @@
 import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
 import type { CodeDiffPayload, TranscriptPart } from "@matrix-agent/shared-types";
+import {
+  groupTranscriptForRender,
+  summarizeActivity,
+  type ActivityPart,
+} from "@matrix-agent/shared-types";
 import { Tone } from "../../components/Tone.tsx";
 import { type ToolCallItem, type TranscriptEntry, useApp } from "../../state/app-context.tsx";
 import { resolveModeColor } from "../../theme.ts";
@@ -46,51 +51,6 @@ function UserTurn(props: { entry: TranscriptEntry }) {
 }
 
 /**
- * OpenCode V2 collapsible `ReasoningPart`:
- * Expanded while streaming ("Thinking..."), collapses to "▸ Thought for X.Xs" on completion.
- */
-function ReasoningPart(props: { text: string; streaming: boolean; elapsedSec: string }) {
-  const app = useApp();
-  const t = () => app.theme();
-  const [open, setOpen] = createSignal(false);
-
-  const expanded = createMemo(() => app.showToolDetails() || open() || props.streaming);
-  const label = createMemo(() =>
-    props.streaming
-      ? "Thinking..."
-      : props.elapsedSec
-        ? `Thought for ${props.elapsedSec}`
-        : "Thought",
-  );
-
-  return (
-    <Show when={props.text.trim().length > 0}>
-      <box
-        width="100%"
-        flexDirection="column"
-        border={["left"]}
-        borderStyle="single"
-        borderColor={t().borderSubtle}
-        paddingLeft={2}
-        onMouseDown={() => setOpen((v) => !v)}
-      >
-        <text fg={t().textDim} wrapMode="none">
-          <i>
-            {expanded() ? "▾ " : "▸ "}
-            {label()}
-          </i>
-        </text>
-        <Show when={expanded()}>
-          <text fg={t().textDim} wrapMode="word">
-            <i>{props.text.trim()}</i>
-          </text>
-        </Show>
-      </box>
-    </Show>
-  );
-}
-
-/**
  * OpenCode V2 `AssistantMessage`:
  * Reasoning -> Specialized ToolBlocks -> Inline Unified Diffs -> Streaming Markdown -> Error -> `▣ Engine · model · duration · clock` Footer
  */
@@ -107,21 +67,92 @@ function toToolCall(part: Extract<TranscriptPart, { kind: "tool" }>): ToolCallIt
   };
 }
 
-function groupParts(parts: TranscriptPart[]): TranscriptPart[] {
-  const grouped: TranscriptPart[] = [];
-  for (const part of parts) {
-    const last = grouped[grouped.length - 1];
-    if (part.kind === "reasoning" && last?.kind === "reasoning") {
-      grouped[grouped.length - 1] = {
-        kind: "reasoning",
-        partId: last.partId,
-        text: `${last.text}\n\n${part.text}`,
-      };
-    } else {
-      grouped.push(part);
+/**
+ * Antigravity-style "Worked for …" fold: adjacent reasoning/tool steps collapse
+ * into one activity block while text answers stay visible.
+ */
+function ActivityGroup(props: {
+  parts: ActivityPart[];
+  active: boolean;
+  elapsedSec: string;
+}) {
+  const app = useApp();
+  const t = () => app.theme();
+  const [open, setOpen] = createSignal(false);
+  const summary = createMemo(() => summarizeActivity(props.parts));
+  const expanded = createMemo(() => app.showToolDetails() || open() || props.active);
+  const duration = createMemo(() => {
+    const s = summary();
+    if (s.startedAtMs !== undefined && s.completedAtMs !== undefined) {
+      return `${Math.max(0.1, (s.completedAtMs - s.startedAtMs) / 1000).toFixed(1)}s`;
     }
-  }
-  return grouped;
+    return props.elapsedSec;
+  });
+  const label = createMemo(() =>
+    props.active ? "Running..." : duration() ? `Worked for ${duration()}` : "Worked",
+  );
+  const meta = createMemo(() =>
+    [
+      summary().toolCount > 0
+        ? `${summary().toolCount} tool${summary().toolCount === 1 ? "" : "s"}`
+        : "",
+      summary().reasoningCount > 0
+        ? `${summary().reasoningCount} thought${summary().reasoningCount === 1 ? "" : "s"}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  const statusColor = () =>
+    summary().hasError ? t().error : summary().running || props.active ? t().warning : t().success;
+
+  return (
+    <box
+      width="100%"
+      flexDirection="column"
+      border={["left"]}
+      borderStyle="single"
+      borderColor={summary().hasError ? t().error : t().borderSubtle}
+      paddingLeft={2}
+    >
+      <box
+        flexDirection="row"
+        gap={1}
+        alignItems="center"
+        onMouseDown={() => setOpen((v) => !v)}
+      >
+        <text fg={statusColor()} wrapMode="none">
+          ●
+        </text>
+        <text fg={t().textDim} wrapMode="none">
+          <i>
+            {expanded() ? "▾ " : "▸ "}
+            {label()}
+          </i>
+        </text>
+        <Show when={meta().length > 0}>
+          <text fg={t().textDim} wrapMode="none" truncate={true}>
+            · {meta()}
+          </text>
+        </Show>
+      </box>
+      <Show when={expanded()}>
+        <box width="100%" flexDirection="column" gap={1} paddingTop={1}>
+          <For each={props.parts}>
+            {(part) =>
+              part.kind === "reasoning" ? (
+                <text fg={t().textDim} wrapMode="word">
+                  <i>{part.text.trim()}</i>
+                </text>
+              ) : (
+                <ToolBlock tool={toToolCall(part)} />
+              )
+            }
+          </For>
+        </box>
+      </Show>
+    </box>
+  );
 }
 
 function InlineDiff(props: { diff: CodeDiffPayload }) {
@@ -184,56 +215,72 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
       (part) => part.kind === "text" && part.text.trim().length > 0,
     ),
   );
-  const groupedParts = createMemo(() => groupParts(props.entry.parts));
-
-  const renderPart = (part: TranscriptPart, isLast: boolean) => {
-    if (part.kind === "reasoning") {
-      return (
-        <ReasoningPart
-          text={part.text}
-          streaming={props.entry.streaming && isLast}
-          elapsedSec={durationSec()}
-        />
-      );
+  const renderGroups = createMemo(() => groupTranscriptForRender(props.entry.parts));
+  const legacyActivityParts = createMemo<ActivityPart[]>(() => {
+    const parts: ActivityPart[] = [];
+    if (props.entry.reasoning && props.entry.reasoning.trim().length > 0) {
+      parts.push({
+        kind: "reasoning",
+        partId: `legacy-reasoning-${props.entry.id}`,
+        text: props.entry.reasoning,
+      });
     }
-    if (part.kind === "tool") {
-      return <ToolBlock tool={toToolCall(part)} />;
+    for (const tool of props.entry.tools) {
+      parts.push({
+        kind: "tool",
+        partId: tool.callId,
+        callId: tool.callId,
+        toolName: tool.toolName,
+        args: tool.args,
+        status: tool.status,
+        ...(tool.result !== undefined ? { result: tool.result } : {}),
+        startedAt: new Date(tool.startedAtMs ?? Date.now()).toISOString(),
+        ...(tool.completedAtMs
+          ? { completedAt: new Date(tool.completedAtMs).toISOString() }
+          : {}),
+      });
     }
-    return (
-      <box width="100%" paddingLeft={1}>
-        <markdown
-          width="100%"
-          syntaxStyle={app.syntaxStyle()}
-          conceal={true}
-          streaming={props.entry.streaming && isLast}
-          content={part.text}
-        />
-      </box>
-    );
-  };
+    return parts;
+  });
 
   return (
     <box width="100%" flexDirection="column" paddingX={1} gap={1}>
       <Show
         when={hasAuthoritativeParts()}
         fallback={
-          <>
-            <Show
-              when={Boolean(props.entry.reasoning && props.entry.reasoning.trim().length > 0)}
-            >
-              <ReasoningPart
-                text={props.entry.reasoning ?? ""}
-                streaming={props.entry.streaming}
-                elapsedSec={durationSec()}
-              />
-            </Show>
-
-            <For each={props.entry.tools}>{(tool) => <ToolBlock tool={tool} />}</For>
-          </>
+          <Show when={legacyActivityParts().length > 0}>
+            <ActivityGroup
+              parts={legacyActivityParts()}
+              active={props.entry.streaming && props.entry.content.length === 0}
+              elapsedSec={durationSec()}
+            />
+          </Show>
         }
       >
-        <For each={groupedParts()}>
-          {(part, index) => renderPart(part, index() === groupedParts().length - 1)}
+        <For each={renderGroups()}>
+          {(group, index) => {
+            const isLast = index() === renderGroups().length - 1;
+            if (group.kind === "activity") {
+              return (
+                <ActivityGroup
+                  parts={group.parts}
+                  active={props.entry.streaming && isLast}
+                  elapsedSec={durationSec()}
+                />
+              );
+            }
+            return (
+              <box width="100%" paddingLeft={1}>
+                <markdown
+                  width="100%"
+                  syntaxStyle={app.syntaxStyle()}
+                  conceal={true}
+                  streaming={props.entry.streaming && isLast}
+                  content={group.part.text}
+                />
+              </box>
+            );
+          }}
         </For>
       </Show>
 

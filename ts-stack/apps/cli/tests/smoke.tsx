@@ -310,7 +310,7 @@ async function runSmokeTest() {
     const sessionFrame = await setup.waitForFrame(
       (frame) =>
         frame.includes("Dual-Core CLI Ready") &&
-        frame.includes("git.status") &&
+        frame.includes("Worked for") &&
         frame.includes("← patch src/App.tsx") &&
         frame.includes("▣ Code") &&
         frame.includes("Context") &&
@@ -319,9 +319,17 @@ async function runSmokeTest() {
       { maxPasses: 80 },
     );
     assert.ok(!sessionFrame.includes("esc interrupt"), "Loading indicator must disappear once message.completed arrives");
+    assert.ok(!sessionFrame.includes("git.status"), "Completed tool steps should be folded into the Worked-for accordion");
     assert.ok(sessionFrame.includes("+1 -1"), "Sidebar should show +additions -deletions diff counts");
     assert.ok(sessionFrame.includes("⊙ 1 MCP"), "SessionFooter should display OpenCode MCP count");
     assert.ok(sessionFrame.includes("opencode-git"), "Sidebar should show OpenCode MCP servers");
+
+    // 3.1 Ctrl+O expands the folded activity group and reveals tool calls.
+    setup.mockInput.pressKey("o", { ctrl: true });
+    const expandedActivity = await setup.waitForFrame((frame) => frame.includes("git.status"), {
+      maxPasses: 40,
+    });
+    assert.ok(expandedActivity.includes("Worked for"), "Expanded activity should keep its summary header");
 
     // 4. Escape interrupts an in-flight generation via the raw-sequence handler.
     pushEvent({
