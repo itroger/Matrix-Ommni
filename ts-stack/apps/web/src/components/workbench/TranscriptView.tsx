@@ -17,6 +17,7 @@ import type { WebToolCall, WebTranscriptEntry } from "../../hooks/use-omni-workb
 import { cn } from "../../lib/cn.ts";
 import {
   CheckIcon,
+  ChevronDownIcon,
   ChevronIcon,
   CopyIcon,
   DiffIcon,
@@ -113,6 +114,63 @@ function shortModel(modelId?: string): string {
   return parts[parts.length - 1] ?? modelId;
 }
 
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+}
+
+/** One-line, human-readable preview of the most meaningful tool argument. */
+function toolArgPreview(args: Record<string, unknown> | undefined): string {
+  if (!args) return "";
+  for (const key of ["command", "path", "filePath", "pattern", "query", "url", "description"]) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return value.trim().replace(/\s+/g, " ");
+  }
+  return "";
+}
+
+function ThinkingDots({ label }: { label: string }) {
+  return (
+    <div className="mb-2 flex items-center gap-2 text-xs text-ink-dim">
+      <span className="flex items-center gap-1" aria-hidden>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            style={{ animationDelay: `${i * 160}ms` }}
+            className="claude-dot inline-block h-1.5 w-1.5 rounded-full bg-terracotta"
+          />
+        ))}
+      </span>
+      <span className="shimmer-text">{label}</span>
+    </div>
+  );
+}
+
+function CollapsibleUserText({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = text.length > 800 || text.split("\n").length > 12;
+  return (
+    <>
+      <div className={cn("relative", long && !expanded && "max-h-64 overflow-hidden")}>
+        {text}
+        {long && !expanded && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-surface-hover to-transparent" />
+        )}
+      </div>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-1.5 text-xs font-medium text-ink-dim hover:text-ink cursor-pointer"
+        >
+          {expanded ? "收起" : "展开全部"}
+        </button>
+      )}
+    </>
+  );
+}
+
 function ReasoningBlock({
   text,
   streaming,
@@ -202,35 +260,46 @@ function ToolCallRow({ tool }: { tool: WebToolCall }) {
 
   const duration =
     tool.startedAtMs && tool.completedAtMs
-      ? `${Math.max(1, tool.completedAtMs - tool.startedAtMs)}ms`
+      ? formatDuration(tool.completedAtMs - tool.startedAtMs)
       : tool.status === "running"
         ? "执行中..."
         : "";
+  const preview = toolArgPreview(tool.args);
 
   return (
     <div className="mb-2 overflow-hidden rounded-xl border border-border/80 bg-sidebar/75 font-mono text-xs">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
         className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-surface-hover/50 cursor-pointer"
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
           <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
-          <span className="truncate font-medium text-ink">{toolLabel}</span>
+          <span className="shrink-0 font-medium text-ink">{toolLabel}</span>
+          {preview && <span className="truncate text-ink-dim">{preview}</span>}
         </span>
         <span className="shrink-0 text-[11px] text-ink-dim">{duration}</span>
       </button>
       {expanded && (
         <div className="space-y-1.5 border-t border-border/60 px-3 py-2 text-[11px] text-ink-muted">
-          <div>
-            <span className="text-ink-dim">args: </span>
-            <span className="break-all">{JSON.stringify(tool.args)}</span>
-          </div>
+          <div className="text-[10px] uppercase tracking-wide text-ink-dim">参数</div>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-2 text-[11px] text-ink-muted">
+            {JSON.stringify(tool.args ?? {}, null, 2)}
+          </pre>
           {tool.result !== undefined && (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-2 text-[11px] text-ink-muted">
-              {formatToolResult(tool.result)}
-            </pre>
+            <>
+              <div className="text-[10px] uppercase tracking-wide text-ink-dim">结果</div>
+              <pre
+                className={cn(
+                  "max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-2 text-[11px]",
+                  tool.status === "error" ? "text-crimson" : "text-ink-muted",
+                )}
+              >
+                {formatToolResult(tool.result)}
+              </pre>
+            </>
           )}
         </div>
       )}
@@ -507,6 +576,8 @@ export function TranscriptView({
   onEditAndResend,
 }: TranscriptViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [showJump, setShowJump] = useState(false);
+  const lastUserIdRef = useRef<string | undefined>(undefined);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingText, setEditingText] = useState("");
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -535,13 +606,27 @@ export function TranscriptView({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    // Only follow the stream when the user is already near the bottom, and use
-    // instant scrolling while tokens arrive (smooth scrolling per token is jank).
+    // Always jump to the bottom when the user sends a new message.
+    const lastUser = [...entries].reverse().find((e) => e.role === "user");
+    const userJustSent = lastUser && lastUser.id !== lastUserIdRef.current;
+    lastUserIdRef.current = lastUser?.id;
+    // Otherwise only follow the stream when the user is already near the bottom,
+    // and use instant scrolling while tokens arrive (smooth per token is jank).
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
-    if (!nearBottom) return;
+    if (!nearBottom && !userJustSent) return;
     const streaming = entries[entries.length - 1]?.streaming ?? false;
     el.scrollTo({ top: el.scrollHeight, behavior: streaming ? "auto" : "smooth" });
   }, [entries]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
+  };
+
+  const jumpToBottom = () => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  };
 
   // Claude / Claude Code Centered Welcome Hero + Centered Floating Input
   if (entries.length === 0) {
@@ -591,8 +676,9 @@ export function TranscriptView({
   }
 
   return (
-    <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-6">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-6">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
         {entries.map((entry, idx) => {
           if (entry.role === "system") {
             return (
@@ -670,8 +756,8 @@ export function TranscriptView({
 
             return (
               <div key={entry.id} className="group flex flex-col items-end gap-1">
-                <div className="max-w-[85%] rounded-2xl border border-border/80 bg-surface-hover/85 px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap text-ink shadow-2xs">
-                  {entry.content}
+                <div className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
+                  <CollapsibleUserText text={entry.content} />
                 </div>
                 <div className="flex items-center gap-0.5 pr-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                   <IconActionButton
@@ -700,6 +786,12 @@ export function TranscriptView({
           );
           const showNoTextNote =
             hasAuthoritativeParts && !hasTextPart && !entry.error && !entry.streaming;
+          const copyText =
+            entry.content ||
+            entry.parts
+              .filter((part) => part.kind === "text")
+              .map((part) => (part as { text: string }).text)
+              .join("\n\n");
 
           // Claude-Style Editorial Assistant Turn
           return (
@@ -723,10 +815,7 @@ export function TranscriptView({
                           part.text.trim().length > 0,
                       ) &&
                       !entry.parts.some((part) => part.kind === "tool") && (
-                        <div className="mb-2 flex items-center gap-2 font-mono text-xs text-ink-dim">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber" />
-                          等待模型响应…
-                        </div>
+                        <ThinkingDots label="正在思考…" />
                       )}
                     <DiffChips
                       diffs={entry.diffs}
@@ -770,12 +859,7 @@ export function TranscriptView({
                       entry.content.length === 0 &&
                       !(entry.reasoning && entry.reasoning.trim().length > 0) &&
                       entry.tools.length === 0 &&
-                      entry.diffs.length === 0 && (
-                        <div className="mb-2 flex items-center gap-2 font-mono text-xs text-ink-dim">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber" />
-                          等待模型响应…
-                        </div>
-                      )}
+                      entry.diffs.length === 0 && <ThinkingDots label="正在思考…" />}
 
                     {entry.content.length > 0 && (
                       <div className="claude-streamdown">
@@ -799,37 +883,29 @@ export function TranscriptView({
                 )}
 
                 {entry.error && (
-                  <div className="mt-2 rounded-xl border border-crimson/40 bg-crimson/10 px-3.5 py-2.5 font-mono text-xs text-crimson">
-                    ✗ {entry.error}
+                  <div className="mt-2 flex items-start justify-between gap-3 rounded-xl border border-crimson/35 bg-crimson/8 px-3.5 py-2.5 text-xs text-crimson">
+                    <span className="min-w-0 break-words leading-relaxed">
+                      <strong className="mr-1.5 font-semibold">生成失败</strong>
+                      <span className="font-mono">{entry.error}</span>
+                    </span>
+                    {!isRunning && (
+                      <button
+                        type="button"
+                        onClick={() => onRegenerateMessage(idx)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-crimson/35 px-2 py-0.5 font-medium hover:bg-crimson/12 cursor-pointer"
+                      >
+                        <RefreshIcon className="h-3 w-3" />
+                        重试
+                      </button>
+                    )}
                   </div>
                 )}
 
                 {!entry.streaming && (
                   <div className="mt-2.5 flex flex-col gap-1.5">
-                    {/* Model, duration & timestamp metadata above action icons */}
-                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
-                      <span
-                        className={entry.mode === "code" ? "text-amber" : "text-terracotta"}
-                      >
-                        ▣
-                      </span>
-                      <span className="text-ink-muted">
-                        {entry.mode === "code" ? "Code" : "Chat"}
-                      </span>
-                      {entry.modelId && <span>· {shortModel(entry.modelId)}</span>}
-                      {elapsedSec && <span>· {elapsedSec}</span>}
-                      {entry.usage &&
-                        entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
-                          <span>
-                            · {entry.usage.promptTokens + entry.usage.completionTokens} tok
-                          </span>
-                        )}
-                      <span>· {formatClock(entry.createdAt, entry.completedAtMs)}</span>
-                    </div>
-
-                    {/* Bottom-Left Icon Actions (Copy & Regenerate) */}
-                    <div className="flex items-center gap-1 opacity-75 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                      {entry.content.length > 0 && <CopyButton text={entry.content} />}
+                    {/* Actions first (most used), then quiet metadata */}
+                    <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      {copyText.length > 0 && <CopyButton text={copyText} />}
                       <IconActionButton
                         label="重做"
                         disabled={isRunning}
@@ -837,6 +913,20 @@ export function TranscriptView({
                       >
                         <RefreshIcon className="h-3.5 w-3.5" />
                       </IconActionButton>
+                      <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
+                        <span className={entry.mode === "code" ? "text-amber" : "text-terracotta"}>
+                          {entry.mode === "code" ? "Code" : "Chat"}
+                        </span>
+                        {entry.modelId && <span>· {shortModel(entry.modelId)}</span>}
+                        {elapsedSec && <span>· {elapsedSec}</span>}
+                        {entry.usage &&
+                          entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
+                            <span>
+                              · {(entry.usage.promptTokens + entry.usage.completionTokens).toLocaleString()} tok
+                            </span>
+                          )}
+                        <span>· {formatClock(entry.createdAt, entry.completedAtMs)}</span>
+                      </span>
                     </div>
                   </div>
                 )}
@@ -845,6 +935,17 @@ export function TranscriptView({
           );
         })}
       </div>
+    </div>
+    {showJump && (
+      <button
+        type="button"
+        onClick={jumpToBottom}
+        aria-label="滚动到底部"
+        className="absolute bottom-3 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-surface text-ink-muted shadow-lg transition-colors hover:text-ink cursor-pointer"
+      >
+        <ChevronDownIcon className="h-4 w-4" />
+      </button>
+    )}
     </div>
   );
 }

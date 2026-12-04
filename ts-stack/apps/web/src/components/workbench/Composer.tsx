@@ -3,7 +3,14 @@
 import type { WorkspaceListResponse } from "@matrix-agent/client-sdk";
 import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import type { ChatAttachment, InteractionMode, ModelTier } from "@matrix-agent/shared-types";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import {
@@ -16,9 +23,9 @@ import {
   GlobeIcon,
   LockIcon,
   PlusIcon,
-  SendIcon,
   SparkIcon,
   StopIcon,
+  XIcon,
 } from "../icons.tsx";
 
 export interface ComposerProps {
@@ -74,6 +81,7 @@ export function Composer({
   const [wsData, setWsData] = useState<WorkspaceListResponse | null>(null);
   const [wsLoading, setWsLoading] = useState(false);
   const [wsManualInput, setWsManualInput] = useState("");
+  const [dragActive, setDragActive] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
@@ -255,34 +263,89 @@ export function Composer({
     setAttachments((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const formatSize = (bytes = 0) =>
+    bytes >= 1024 * 1024
+      ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
   const attachmentBar =
     attachments.length > 0 || attachmentError ? (
-      <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">
-        {attachments.map((attachment, index) => (
-          <span
-            key={`${attachment.name}-${index}`}
-            className="inline-flex max-w-[240px] items-center gap-1 rounded-lg border border-border bg-sidebar px-2 py-1 font-mono text-[10px] text-ink-muted"
-            title={attachment.name}
-          >
-            <span className="truncate">{attachment.name}</span>
-            <span className="shrink-0 text-ink-dim">
-              {Math.max(1, Math.round((attachment.size ?? 0) / 1024))}k
-            </span>
-            <button
-              type="button"
-              onClick={() => removeAttachment(index)}
-              className="shrink-0 text-ink-dim hover:text-crimson cursor-pointer"
-              aria-label={`移除附件 ${attachment.name}`}
+      <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
+        {attachments.map((attachment, index) => {
+          const isImage = attachment.mime.startsWith("image/");
+          return (
+            <div
+              key={`${attachment.name}-${index}`}
+              className="group/att relative flex h-12 max-w-[220px] items-center gap-2 rounded-xl border border-border bg-sidebar/70 pr-3 pl-1 text-ink-muted"
+              title={attachment.name}
             >
-              ×
-            </button>
-          </span>
-        ))}
+              {isImage ? (
+                <img
+                  src={`data:${attachment.mime};base64,${attachment.data}`}
+                  alt={attachment.name}
+                  className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                />
+              ) : (
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface font-mono text-[9px] font-semibold uppercase text-ink-dim">
+                  {attachment.name.split(".").pop()?.slice(0, 4) || "file"}
+                </span>
+              )}
+              <span className="min-w-0">
+                <span className="block truncate text-xs text-ink">{attachment.name}</span>
+                <span className="block font-mono text-[10px] text-ink-dim">
+                  {formatSize(attachment.size)}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => removeAttachment(index)}
+                className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface text-ink-dim opacity-0 shadow-sm transition-opacity group-hover/att:opacity-100 focus:opacity-100 hover:text-crimson cursor-pointer"
+                aria-label={`移除附件 ${attachment.name}`}
+              >
+                <XIcon className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })}
         {attachmentError && (
-          <span className="text-[10px] text-crimson">{attachmentError}</span>
+          <span className="text-[11px] text-crimson">{attachmentError}</span>
         )}
       </div>
     ) : null;
+
+  const dropHandlers = {
+    onDragOver: (e: DragEvent<HTMLDivElement>) => {
+      if (disabled || !e.dataTransfer.types.includes("Files")) return;
+      e.preventDefault();
+      setDragActive(true);
+    },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragActive(false);
+    },
+    onDrop: (e: DragEvent<HTMLDivElement>) => {
+      if (disabled || e.dataTransfer.files.length === 0) return;
+      e.preventDefault();
+      setDragActive(false);
+      void handleFiles(e.dataTransfer.files);
+    },
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (disabled || e.clipboardData.files.length === 0) return;
+    e.preventDefault();
+    void handleFiles(e.clipboardData.files);
+  };
+
+  const autoResize = (el: HTMLTextAreaElement, max: number) => {
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+  };
+
+  const dropOverlay = dragActive ? (
+    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-terracotta/60 bg-surface/85 text-sm font-medium text-terracotta">
+      松开以添加附件
+    </div>
+  ) : null;
 
   const attachmentButton = (
     <>
@@ -369,7 +432,6 @@ export function Composer({
 
   const rightControls = (
     <div className="flex shrink-0 items-center gap-1.5">
-      {attachmentButton}
       {/* Right-Aligned Bespoke Model Selector Popover */}
       <div ref={pickerRef} className="relative">
         <button
@@ -509,7 +571,7 @@ export function Composer({
           )}
           title="发送 (Enter)"
         >
-          <SendIcon className="h-4 w-4" />
+          <ArrowUpIcon className="h-4 w-4" />
         </button>
       )}
     </div>
@@ -522,45 +584,56 @@ export function Composer({
         variant === "hero" ? "max-w-2xl" : "max-w-3xl px-4 pb-4 pt-1",
       )}
     >
-      {attachmentBar}
       {mode === "chat" ? (
-        /* Chat Mode: Compact Single-Row Floating Pill Composer */
+        /* Chat Mode: Stacked card — roomy textarea on top, toolbar below */
         <div
+          {...dropHandlers}
           className={cn(
-            "relative flex items-end gap-2 rounded-2xl border border-border bg-surface px-3 py-2 transition-all duration-150",
+            "relative rounded-2xl border border-border bg-surface transition-all duration-150",
             "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.16)] dark:shadow-[0_8px_32px_-8px_rgba(0,0,0,0.42)]",
-            "focus-within:border-border-strong",
+            "focus-within:border-border-strong focus-within:ring-4 focus-within:ring-terracotta/8",
           )}
         >
+          {dropOverlay}
+          {attachmentBar}
           <textarea
             ref={textareaRef}
-            rows={1}
+            rows={variant === "hero" ? 2 : 1}
             value={draft}
             disabled={disabled}
             onChange={(e) => {
               setDraft(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
+              autoResize(e.target, 240);
             }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             placeholder={
               isRunning
                 ? "输入追问内容，或按 Esc 中断当前生成..."
-                : "有什么可以帮你的？"
+                : "有什么可以帮你的？可粘贴或拖入图片/文件"
             }
-            className="max-h-44 min-h-[32px] flex-1 resize-none bg-transparent py-1 pl-1.5 text-[15px] leading-6 text-ink placeholder:text-ink-dim focus:outline-none"
+            className={cn(
+              "block max-h-60 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-6 text-ink placeholder:text-ink-dim focus:outline-none",
+              variant === "hero" && "min-h-[64px]",
+            )}
           />
-          {rightControls}
+          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
+            <div className="flex items-center gap-1">{attachmentButton}</div>
+            {rightControls}
+          </div>
         </div>
       ) : (
         /* Code Mode: Dedicated Multi-Line Engineering Workspace Composer */
         <div
+          {...dropHandlers}
           className={cn(
             "relative overflow-visible rounded-2xl border border-amber/35 bg-surface transition-all duration-150",
             "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.2)] dark:shadow-[0_10px_36px_-8px_rgba(0,0,0,0.5)]",
-            "focus-within:border-amber/65",
+            "focus-within:border-amber/65 focus-within:ring-4 focus-within:ring-amber/8",
           )}
         >
+          {dropOverlay}
+          {attachmentBar}
           <textarea
             ref={textareaRef}
             rows={variant === "hero" ? 3 : 2}
@@ -568,10 +641,10 @@ export function Composer({
             disabled={disabled}
             onChange={(e) => {
               setDraft(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 220)}px`;
+              autoResize(e.target, 260);
             }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             placeholder={
               isRunning
                 ? "输入追问内容，或按 Esc 中断当前生成..."
@@ -584,8 +657,9 @@ export function Composer({
           />
 
           <div className="flex items-center justify-between gap-2 rounded-b-2xl border-t border-border/60 bg-sidebar/40 px-3 py-2">
-            {/* Left: Claude Code Project Directory Picker */}
-            <div ref={wsPickerRef} className="relative min-w-0">
+            {/* Left: Attachments + Claude Code Project Directory Picker */}
+            <div ref={wsPickerRef} className="relative flex min-w-0 items-center gap-1">
+              {attachmentButton}
               <button
                 type="button"
                 onClick={toggleWorkspacePicker}
@@ -766,7 +840,7 @@ export function Composer({
             </span>
           </div>
         ) : variant === "docked" ? (
-          <span>Enter 发送 · Shift+Enter 换行 · 空输入按 Tab 切换模式</span>
+          <span>Enter 发送 · Shift+Enter 换行 · 支持粘贴/拖入附件 · 空输入按 Tab 切换模式</span>
         ) : (
           <span />
         )}
