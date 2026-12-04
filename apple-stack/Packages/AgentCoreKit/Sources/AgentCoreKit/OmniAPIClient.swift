@@ -275,6 +275,50 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).approval
     }
 
+    // MARK: - OpenCode Question Forms
+
+    public func listForms(sessionId: String) async throws -> [FormRequest] {
+        struct Response: Decodable { let forms: [FormRequest] }
+        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)/forms")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response)
+        return try decoder.decode(Response.self, from: data).forms
+    }
+
+    public func replyForm(
+        sessionId: String,
+        formId: String,
+        answer: [String: FormAnswerValue]
+    ) async throws {
+        struct Payload: Encodable { let answer: [String: FormAnswerValue] }
+        let url = config.baseURL
+            .appendingPathComponent("api/v1/sessions/\(sessionId)/forms/\(formId)/reply")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(Payload(answer: answer))
+
+        let (_, response) = try await session.data(for: request)
+        try validateHTTP(response)
+    }
+
+    public func cancelForm(sessionId: String, formId: String) async throws {
+        let url = config.baseURL
+            .appendingPathComponent("api/v1/sessions/\(sessionId)/forms/\(formId)/cancel")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = Data("{}".utf8)
+
+        let (_, response) = try await session.data(for: request)
+        try validateHTTP(response)
+    }
+
     // MARK: - Mastra Memory (Working Memory + pgvector Semantic Recall)
 
     public func getWorkingMemory() async throws -> String {

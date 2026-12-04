@@ -525,8 +525,251 @@ public enum OmniSSEEvent: Sendable {
     case codeDiff(sessionId: String, diff: CodeDiffPayload)
     case approvalRequired(sessionId: String, request: ApprovalRequest)
     case approvalResolved(sessionId: String, approvalId: String, status: ApprovalStatus)
+    case formRequested(sessionId: String, form: FormRequest)
+    case formResolved(sessionId: String, formId: String, status: String)
     case error(sessionId: String, code: String, message: String, recoverable: Bool)
     case unknown(type: String)
+}
+
+// MARK: - OpenCode Question Forms (aligned with the Web transcript cards)
+
+public struct FormOption: Codable, Sendable, Equatable {
+    public let value: String
+    public let label: String
+    public let description: String?
+
+    public init(value: String, label: String, description: String? = nil) {
+        self.value = value
+        self.label = label
+        self.description = description
+    }
+}
+
+/// One answer value for a form reply: string / number / bool / multi-select.
+public enum FormAnswerValue: Codable, Sendable, Equatable {
+    case text(String)
+    case number(Double)
+    case bool(Bool)
+    case list([String])
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode([String].self) {
+            self = .list(value)
+        } else {
+            self = .text(try container.decode(String.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .text(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .list(let value): try container.encode(value)
+        }
+    }
+}
+
+public struct FormField: Codable, Sendable, Equatable {
+    public let key: String
+    public let type: String
+    public let title: String?
+    public let description: String?
+    public let required: Bool?
+    public let hidden: Bool?
+    public let placeholder: String?
+    public let url: String?
+    public let `default`: FormAnswerValue?
+    public let options: [FormOption]?
+
+    private enum CodingKeys: String, CodingKey {
+        case key, type, title, description, required, hidden, placeholder, url
+        case `default` = "default"
+        case options
+    }
+}
+
+public struct FormRequest: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let sessionId: String
+    public let title: String
+    public let fields: [FormField]
+}
+
+// MARK: - Question tool payload (read-only rendering in the transcript)
+
+public struct QuestionOption: Sendable, Equatable {
+    public let label: String
+    public let description: String?
+}
+
+public struct QuestionItem: Sendable, Equatable {
+    public let header: String?
+    public let question: String
+    public let options: [QuestionOption]
+    public let multiple: Bool
+}
+
+/// Extracts the `questions` array from a `question` tool call's arguments,
+/// tolerating the shapes OpenCode produces (array, or a single object).
+public enum QuestionToolPayload {
+    public static func questions(from args: [String: JSONValue]?) -> [QuestionItem] {
+        guard let args else { return [] }
+        let raw: [JSONValue]
+        if case .array(let items)? = args["questions"] {
+            raw = items
+        } else if args["question"] != nil {
+            raw = [JSONValue.object(args)]
+        } else {
+            return []
+        }
+
+        return raw.compactMap { item in
+            guard case .object(let dict) = item else { return nil }
+            let questionText = stringValue(dict["question"]) ?? stringValue(dict["text"]) ?? ""
+            guard !questionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+
+            let multiple: Bool
+            switch dict["multiple"] ?? dict["multiSelect"] {
+            case .bool(let value): multiple = value
+            default: multiple = false
+            }
+
+            let options: [QuestionOption] = {
+                guard case .array(let optionItems)? = dict["options"] else { return [] }
+                return optionItems.compactMap { option in
+                    switch option {
+                    case .string(let label):
+                        return QuestionOption(label: label, description: nil)
+                    case .object(let optionDict):
+                        let label = stringValue(optionDict["label"]) ?? ""
+                        guard !label.isEmpty else { return nil }
+                        return QuestionOption(
+                            label: label,
+                            description: stringValue(optionDict["description"])
+                        )
+                    default:
+                        return nil
+                    }
+                }
+            }()
+
+            return QuestionItem(
+                header: stringValue(dict["header"]),
+                question: questionText,
+                options: options,
+                multiple: multiple
+            )
+        }
+    }
+
+    public static func isQuestionTool(_ name: String?) -> Bool {
+        let set: Set<String> = ["question", "ask_question", "askuserquestion", "ask_user"]
+        guard let name else { return false }
+        return set.contains(name.lowercased())
+    }
+
+    private static func stringValue(_ value: JSONValue?) -> String? {
+        guard case .string(let text)? = value else { return nil }
+        return text
+    }
+}
+
+/// Flattens a question tool result into atomic answer strings so option
+/// highlighting uses exact matches instead of substring guesses. Mirrors the
+/// Web implementation (`apps/web/src/lib/question-answers.ts`).
+public enum QuestionAnswers {
+    public static func atoms(from result: JSONValue?) -> Set<String> {
+        var atoms = Set<String>()
+
+        func addLeaf(_ value: JSONValue) {
+            switch value {
+            case .string(let text):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                atoms.insert(trimmed)
+                for piece in trimmed.split(whereSeparator: { "\n,;，；、".contains($0) }) {
+                    let item = piece.trimmingCharacters(in: .whitespaces)
+                    guard !item.isEmpty else { continue }
+                    atoms.insert(item)
+                    if let eq = item.firstIndex(of: "=") {
+                        let value = item[item.index(after: eq)...]
+                            .trimmingCharacters(in: .whitespaces)
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                        if !value.isEmpty { atoms.insert(String(value)) }
+                    }
+                }
+            case .number(let value):
+                // Render integral doubles the way JSON/JS would ("42", not "42.0")
+                // so option labels like "42" still match exactly.
+                if value == value.rounded(), abs(value) < 1e15 {
+                    atoms.insert(String(Int(value)))
+                } else {
+                    atoms.insert(String(value))
+                }
+            case .bool(let value):
+                atoms.insert(String(value))
+            case .array(let items):
+                items.forEach(addLeaf)
+            case .object(let dict):
+                dict.values.forEach(addLeaf)
+            case .null:
+                break
+            }
+        }
+
+        if case .string(let text)? = result {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let looksLikeJSON = (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+                || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]"))
+            if looksLikeJSON, let data = trimmed.data(using: .utf8),
+               let parsed = try? JSONDecoder().decode(JSONValue.self, from: data) {
+                addLeaf(parsed)
+            } else {
+                // OpenCode summarizes answers as `"question"="answer"` pairs;
+                // extract pair values first (the question text may contain
+                // separators that would break naive splitting).
+                let pairRegex = try? NSRegularExpression(pattern: "\"([^\"]*)\"\\s*=\\s*\"([^\"]*)\"")
+                if let pairRegex {
+                    for match in pairRegex.matches(
+                        in: trimmed,
+                        range: NSRange(trimmed.startIndex..., in: trimmed)
+                    ) where match.numberOfRanges >= 3 {
+                        if let answerRange = Range(match.range(at: 2), in: trimmed) {
+                            let answer = String(trimmed[answerRange])
+                            addLeaf(.string(answer))
+                        }
+                    }
+                }
+                addLeaf(.string(trimmed))
+            }
+        } else if let result {
+            addLeaf(result)
+        }
+        return atoms
+    }
+
+    /// Collapsed one-line summary of what the user picked.
+    public static func collapsedSummary(
+        questions: [QuestionItem],
+        atoms: Set<String>
+    ) -> String {
+        let chosen = questions.flatMap { item in
+            item.options.filter { atoms.contains($0.label) }.map { $0.label }
+        }
+        if !chosen.isEmpty {
+            return "已选：\(chosen.joined(separator: "、"))"
+        }
+        return ""
+    }
 }
 
 // MARK: - Mastra Native Capabilities (Memory, Workflows, RAG)

@@ -178,4 +178,80 @@ final class SSEContractTests: XCTestCase {
         XCTAssertNil(errorMessage)
         XCTAssertEqual(interrupted, false)
     }
+
+    func testFormRequestedDecodesOpenCodeForm() throws {
+        let json = """
+        {
+          "eventId": "e-9",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "form.requested",
+          "payload": {
+            "form": {
+              "id": "form-1",
+              "sessionId": "11111111-1111-4111-8111-111111111111",
+              "title": "页面设计方向",
+              "fields": [
+                {
+                  "key": "goal",
+                  "type": "select",
+                  "title": "设计目标",
+                  "description": "选择主要用途",
+                  "required": true,
+                  "options": [
+                    {"value": "product", "label": "补齐现有产品功能", "description": "直接可落地"},
+                    {"value": "portfolio", "label": "作品集"}
+                  ]
+                },
+                {
+                  "key": "multi",
+                  "type": "multiselect",
+                  "title": "页面方向",
+                  "options": [
+                    {"value": "a1", "label": "A1 观测仪表盘"},
+                    {"value": "a4", "label": "A4 记忆中心"}
+                  ]
+                },
+                {
+                  "key": "agree",
+                  "type": "boolean",
+                  "default": false
+                }
+              ]
+            }
+          }
+        }
+        """
+
+        guard case .formRequested(_, let form)? = OmniSSEStream.decodeEvent(from: json) else {
+            return XCTFail("form.requested should decode to .formRequested")
+        }
+        XCTAssertEqual(form.id, "form-1")
+        XCTAssertEqual(form.title, "页面设计方向")
+        XCTAssertEqual(form.fields.count, 3)
+        XCTAssertEqual(form.fields[0].key, "goal")
+        XCTAssertEqual(form.fields[0].required, true)
+        XCTAssertEqual(form.fields[0].options?.count, 2)
+        XCTAssertEqual(form.fields[0].options?.first?.value, "product")
+        XCTAssertEqual(form.fields[1].type, "multiselect")
+        XCTAssertEqual(form.fields[2].default, .bool(false))
+    }
+
+    func testFormResolvedDecodesFormIdAndStatus() throws {
+        let json = """
+        {
+          "eventId": "e-10",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "form.resolved",
+          "payload": {"formId": "form-1", "status": "answered"}
+        }
+        """
+
+        guard case .formResolved(_, let formId, let status)? = OmniSSEStream.decodeEvent(from: json) else {
+            return XCTFail("form.resolved should decode to .formResolved")
+        }
+        XCTAssertEqual(formId, "form-1")
+        XCTAssertEqual(status, "answered")
+    }
 }

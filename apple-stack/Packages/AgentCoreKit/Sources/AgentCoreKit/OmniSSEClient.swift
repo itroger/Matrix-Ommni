@@ -250,6 +250,23 @@ public struct OmniSSEStream: Sendable {
             }
             return nil
 
+        case "form.requested":
+            struct P: Decodable { struct Body: Decodable { let form: FormRequest }; let payload: Body }
+            guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
+            return .formRequested(sessionId: env.sessionId, form: parsed.payload.form)
+
+        case "form.resolved":
+            struct P: Decodable {
+                struct Body: Decodable { let formId: String; let status: String }
+                let payload: Body
+            }
+            guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
+            return .formResolved(
+                sessionId: env.sessionId,
+                formId: parsed.payload.formId,
+                status: parsed.payload.status
+            )
+
         case "error":
             struct P: Decodable {
                 struct Body: Decodable { let code: String; let message: String; let recoverable: Bool }

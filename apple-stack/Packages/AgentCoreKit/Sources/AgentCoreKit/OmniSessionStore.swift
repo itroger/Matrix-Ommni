@@ -55,6 +55,7 @@ public final class OmniSessionStore {
     public private(set) var activeSession: OmniSession?
     public private(set) var transcript: [TranscriptEntry] = []
     public private(set) var pendingApprovals: [ApprovalRequest] = []
+    public private(set) var pendingForms: [FormRequest] = []
     public private(set) var health: OmniHealthStatus?
     public private(set) var connectionState: ConnectionState = .idle
     public private(set) var isRunning: Bool = false
@@ -249,6 +250,12 @@ public final class OmniSessionStore {
                 transcript = mapped
                 isRunning = false
             }
+            // Reconnection can miss `form.requested` events that are no longer
+            // in the SSE replay ring; pull the authoritative pending list.
+            if let forms = try? await client.listForms(sessionId: sessionId),
+               currentSeq == selectSeq {
+                pendingForms = forms
+            }
         } catch {
             guard currentSeq == selectSeq else { return }
             lastError = error.localizedDescription
@@ -338,6 +345,24 @@ public final class OmniSessionStore {
                 platform: platform
             )
             pendingApprovals.removeAll { $0.id == approvalId }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    /// Submits answers to an OpenCode question form. A throw leaves the form
+    /// pending so the user can retry.
+    public func replyForm(_ formId: String, answer: [String: FormAnswerValue]) async throws {
+        guard let sessionId = activeSession?.id else { return }
+        try await client.replyForm(sessionId: sessionId, formId: formId, answer: answer)
+        pendingForms.removeAll { $0.id == formId }
+    }
+
+    public func cancelForm(_ formId: String) async {
+        guard let sessionId = activeSession?.id else { return }
+        do {
+            try await client.cancelForm(sessionId: sessionId, formId: formId)
+            pendingForms.removeAll { $0.id == formId }
         } catch {
             lastError = error.localizedDescription
         }
@@ -586,6 +611,15 @@ public final class OmniSessionStore {
 
         case .approvalResolved(_, let approvalId, _):
             pendingApprovals.removeAll { $0.id == approvalId }
+
+        case .formRequested(_, let form):
+            guard form.sessionId == activeSession?.id else { return }
+            if !pendingForms.contains(where: { $0.id == form.id }) {
+                pendingForms.append(form)
+            }
+
+        case .formResolved(_, let formId, _):
+            pendingForms.removeAll { $0.id == formId }
 
         case .messageStarted(let sessionId, let messageId, _, let modelId):
             guard sessionId == activeSession?.id else { return }
