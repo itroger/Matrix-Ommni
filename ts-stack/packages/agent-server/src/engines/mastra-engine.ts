@@ -237,7 +237,9 @@ export class MastraChatEngine {
           throw streamError instanceof Error ? streamError : new Error(String(streamError));
         }
 
-        const rawUsage = await result.usage.catch(() => undefined);
+        // `result.usage` may stay pending forever after an abort; never await
+        // it once the turn has been stopped.
+        const rawUsage = signal?.aborted ? undefined : await result.usage.catch(() => undefined);
         const validUsage =
           rawUsage &&
           Number.isFinite(rawUsage.promptTokens) &&
@@ -248,7 +250,9 @@ export class MastraChatEngine {
               }
             : undefined;
 
-        if (fullText.trim().length > 0) {
+        // A stopped turn must not persist or broadcast a completion: the
+        // stopped-turn finalizer owns interrupted output end to end.
+        if (!signal?.aborted && fullText.trim().length > 0) {
           const liveSnap = this.deps.bus.getActiveStream(session.id);
           const parts = liveSnap?.parts ?? [];
           await this.deps.store.appendMessage({
@@ -272,20 +276,22 @@ export class MastraChatEngine {
           });
         }
 
-        this.deps.bus.emit(session.id, "message.completed", {
-          messageId: assistantMessageId,
-          content: fullText,
-          engine: "mastra",
-          modelId: resolved.modelId,
-          usage: validUsage,
-          ...(this.deps.bus.getActiveStream(session.id)?.parts.length
-            ? { parts: this.deps.bus.getActiveStream(session.id)!.parts }
-            : {}),
-          ...(fullReasoning ? { reasoning: fullReasoning } : {}),
-        });
+        if (!signal?.aborted) {
+          this.deps.bus.emit(session.id, "message.completed", {
+            messageId: assistantMessageId,
+            content: fullText,
+            engine: "mastra",
+            modelId: resolved.modelId,
+            usage: validUsage,
+            ...(this.deps.bus.getActiveStream(session.id)?.parts.length
+              ? { parts: this.deps.bus.getActiveStream(session.id)!.parts }
+              : {}),
+            ...(fullReasoning ? { reasoning: fullReasoning } : {}),
+          });
+        }
 
         // Non-blocking Mastra Evals scoring for observability
-        if (this.deps.evalsEngine && fullText.trim().length > 0) {
+        if (this.deps.evalsEngine && !signal?.aborted && fullText.trim().length > 0) {
           void this.deps.evalsEngine
             .evaluateTurn({
               source: "chat",

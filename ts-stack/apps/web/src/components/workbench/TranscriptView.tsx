@@ -525,10 +525,16 @@ function PartsTimeline({
   parts,
   elapsedSec,
   streaming,
+  hideRunningQuestion = false,
 }: {
   parts: TranscriptPart[];
   elapsedSec: string;
   streaming: boolean;
+  /**
+   * While the answerable card is live at the end of the transcript, the
+   * read-only "waiting for your answer" card would be a redundant duplicate.
+   */
+  hideRunningQuestion?: boolean;
 }) {
   // Only the latest todo snapshot is lifted out (earlier ones stay in the fold);
   // every question is shown so the user sees what was asked and answered.
@@ -544,11 +550,11 @@ function PartsTimeline({
       {groups.map((group, index) => {
         const isLast = index === groups.length - 1;
         if (group.kind === "standalone") {
-          return isTodoTool(group.part.toolName) ? (
-            <TodoCard key={group.id} part={group.part} />
-          ) : (
-            <QuestionCard key={group.id} part={group.part} />
-          );
+          if (isTodoTool(group.part.toolName)) {
+            return <TodoCard key={group.id} part={group.part} />;
+          }
+          if (hideRunningQuestion && group.part.status === "running") return null;
+          return <QuestionCard key={group.id} part={group.part} />;
         }
         if (group.kind === "activity") {
           return (
@@ -902,6 +908,7 @@ export function TranscriptView({
                       parts={entry.parts}
                       elapsedSec={elapsedSec}
                       streaming={entry.streaming}
+                      hideRunningQuestion={Boolean(pendingForm)}
                     />
                     {entry.streaming &&
                       !entry.parts.some(
@@ -944,7 +951,9 @@ export function TranscriptView({
                       isTodoTool(tool.toolName) ? (
                         <TodoCard key={tool.callId} part={tool} />
                       ) : isQuestionTool(tool.toolName) ? (
-                        <QuestionCard key={tool.callId} part={tool} />
+                        pendingForm && tool.status === "running" ? null : (
+                          <QuestionCard key={tool.callId} part={tool} />
+                        )
                       ) : (
                         <ToolCallRow key={tool.callId} tool={tool} />
                       ),

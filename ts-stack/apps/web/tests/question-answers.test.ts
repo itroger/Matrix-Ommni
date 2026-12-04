@@ -35,6 +35,23 @@ describe("answerAtoms", () => {
     expect(atoms.has("I said yes earlier but now choose No")).toBe(true);
   });
 
+  test("extracts answers from OpenCode's question summary text", () => {
+    const atoms = answerAtoms(
+      'User has answered your questions: "这个页面主要是为了什么？"="补齐现有产品功能", ' +
+        '"视觉风格走哪个方向？"="B1 延续现有双主题", ' +
+        '"你想设计哪一类页面？（可多选）"="A1 观测仪表盘、A4 记忆中心". ' +
+        "You can now continue with the user's answers in mind.",
+    );
+    expect(atoms.has("补齐现有产品功能")).toBe(true);
+    expect(atoms.has("B1 延续现有双主题")).toBe(true);
+    // Multi-select answers joined with a Chinese enumeration comma also match
+    // each individual option label.
+    expect(atoms.has("A1 观测仪表盘")).toBe(true);
+    expect(atoms.has("A4 记忆中心")).toBe(true);
+    // Question text embedded in the pairs must not be mistaken for an answer.
+    expect(atoms.has("视觉风格走哪个方向？")).toBe(false);
+  });
+
   test("handles empty and non-string values", () => {
     expect(answerAtoms(undefined).size).toBe(0);
     expect(answerAtoms(null).size).toBe(0);

@@ -13,27 +13,49 @@ export function resultText(result: unknown): string {
 
 /**
  * Flattens an OpenCode question result into atomic answer strings so option
- * highlighting uses exact matches instead of substring guesses (e.g. "Yes"
- * must not light up because the free-form answer merely contains "yes").
+ * highlighting uses exact matches instead of substring guesses.
  *
- * Handles the shapes seen in practice: a bare string, comma/newline separated
- * multi-answers, JSON arrays, and `{ answers: { q1: "..." } }` objects.
+ * Shapes seen in practice:
+ * - OpenCode's native summary text:
+ *   `User has answered your questions: "问题"="答案", "问题2"="答案2". …`
+ * - bare strings, comma/newline separated multi-answers;
+ * - JSON arrays and `{ answers: { q1: "…" } }` objects.
  */
 export function answerAtoms(result: unknown): Set<string> {
   const atoms = new Set<string>();
-  const addText = (text: string) => {
+
+  /** Adds a leaf answer string plus its separator-split pieces. */
+  const addLeaf = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     atoms.add(trimmed);
-    for (const piece of trimmed.split(/[\n,;，；]+/)) {
+    for (const piece of trimmed.split(/[\n,;，；、]+/)) {
       const item = piece.trim();
-      if (item) atoms.add(item);
+      if (!item) continue;
+      atoms.add(item);
+      // `"question"="answer"` fragments survive comma splitting: keep the value
+      // side so the chosen option label becomes a comparable atom.
+      const eq = item.indexOf("=");
+      if (eq !== -1) {
+        const value = item.slice(eq + 1).trim().replace(/^"+|"+$/g, "");
+        if (value) atoms.add(value);
+      }
+      const quoted = item.match(/^"(.*)"$/);
+      if (quoted?.[1]) atoms.add(quoted[1].trim());
     }
   };
+
   const visit = (value: unknown): void => {
     if (value === null || value === undefined) return;
     if (typeof value === "string") {
-      addText(value);
+      // Extract `"question"="answer"` pairs first: the question text may
+      // itself contain commas, so splitting before pairing would break them.
+      const pairRegex = /"([^"]*)"\s*=\s*"([^"]*)"/g;
+      let match: RegExpExecArray | null;
+      while ((match = pairRegex.exec(value)) !== null) {
+        addLeaf(match[2]!);
+      }
+      addLeaf(value);
       return;
     }
     if (typeof value === "number" || typeof value === "boolean") {
@@ -58,10 +80,10 @@ export function answerAtoms(result: unknown): Set<string> {
       try {
         visit(JSON.parse(trimmed));
       } catch {
-        addText(trimmed);
+        visit(trimmed);
       }
     } else {
-      addText(trimmed);
+      visit(trimmed);
     }
   } else {
     visit(result);

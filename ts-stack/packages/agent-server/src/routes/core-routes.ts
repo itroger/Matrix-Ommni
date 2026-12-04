@@ -303,6 +303,13 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     }
 
     const assistantMessageId = crypto.randomUUID();
+    // "Stop then immediately regenerate" should not surface SESSION_BUSY: give
+    // an in-flight stop a moment to finish before rejecting the message.
+    try {
+      await turns.waitForStopToSettle(session.id);
+    } catch {
+      // Stop never settled; fall through so enqueue's own check rejects it.
+    }
     if (!turns.enqueue(session.id, parsed.data, assistantMessageId)) {
       return c.json(
         { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },

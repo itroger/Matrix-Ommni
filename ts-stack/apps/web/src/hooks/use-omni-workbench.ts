@@ -339,6 +339,8 @@ export function useOmniWorkbench() {
   );
 
   const activeSessionIdRef = useRef<string | null>(null);
+  /** In-flight "stop" request so regenerate/recall never races an abort. */
+  const abortInFlightRef = useRef<Promise<void> | null>(null);
   const modeRef = useRef<InteractionMode>(mode);
   // Deltas at/before this timestamp are already included in an activeStream
   // snapshot fetched after an SSE reconnect; ignore replayed duplicates.
@@ -1086,6 +1088,7 @@ export function useOmniWorkbench() {
     async (rawText: string, attachments?: ChatAttachment[]) => {
       const content = rawText.trim();
       if (!content && !attachments?.length) return;
+      let localUserId: string | null = null;
 
       try {
         let current = activeSession;
@@ -1109,10 +1112,11 @@ export function useOmniWorkbench() {
           );
         }
 
+        localUserId = `user-${crypto.randomUUID()}`;
         setTranscript((prev) => [
           ...prev,
           {
-            id: `user-${crypto.randomUUID()}`,
+            id: localUserId!,
             role: "user",
             mode: current!.mode,
             content,
@@ -1134,6 +1138,11 @@ export function useOmniWorkbench() {
         });
       } catch (err) {
         setIsRunning(false);
+        // The server never accepted this turn (e.g. SESSION_BUSY): roll back the
+        // optimistic user bubble so the transcript matches the persisted history.
+        if (localUserId) {
+          setTranscript((prev) => prev.filter((m) => m.id !== localUserId));
+        }
         notify(err instanceof Error ? err.message : "Failed to send message", "error");
       }
     },
@@ -1159,7 +1168,20 @@ export function useOmniWorkbench() {
       }),
     );
     if (sid) {
-      await client.abortSession(sid).catch(() => {});
+      let request: Promise<void> | null = null;
+      request = (async (): Promise<void> => {
+        try {
+          await client.abortSession(sid);
+        } catch {
+          // A concurrent truncate may have already stopped the turn (409).
+        } finally {
+          if (request && abortInFlightRef.current === request) {
+            abortInFlightRef.current = null;
+          }
+        }
+      })();
+      abortInFlightRef.current = request;
+      await request;
     }
     notify("Generation interrupted", "warn");
   }, [client, notify]);
@@ -1168,6 +1190,9 @@ export function useOmniWorkbench() {
     async (entryIndex: number): Promise<string | null> => {
       const target = transcript[entryIndex];
       if (!target || target.role !== "user") return null;
+      // An in-flight "stop" must finish first, otherwise the truncate below
+      // races the server-side abort and fails with SESSION_BUSY.
+      await abortInFlightRef.current;
 
       const sid = activeSessionIdRef.current;
       const persistedBefore = transcript
@@ -1208,6 +1233,8 @@ export function useOmniWorkbench() {
 
       const userPrompt = transcript[userIndex]!.content;
       const sid = activeSessionIdRef.current;
+      // Wait for an in-flight "stop" so truncate does not race the abort.
+      await abortInFlightRef.current;
       const persistedBeforeUser = transcript
         .slice(0, userIndex)
         .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
@@ -1234,6 +1261,8 @@ export function useOmniWorkbench() {
       if (!nextContent || !target || target.role !== "user") return;
 
       const sid = activeSessionIdRef.current;
+      // Wait for an in-flight "stop" so truncate does not race the abort.
+      await abortInFlightRef.current;
       const persistedBefore = transcript
         .slice(0, entryIndex)
         .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;

@@ -3,6 +3,7 @@ import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
   SessionBusyError,
   SessionTurnQueue,
+  type SessionTurnQueueOptions,
   type TurnQueueDeps,
 } from "../src/turns/turn-queue.ts";
 
@@ -45,7 +46,13 @@ function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function setup(options: { slowTurns?: Set<string>; failingTurns?: Set<string> } = {}) {
+function setup(
+  options: {
+    slowTurns?: Set<string>;
+    failingTurns?: Set<string>;
+    queueOptions?: SessionTurnQueueOptions;
+  } = {},
+) {
   const events: string[] = [];
   const gates = new Map<string, Deferred<void>>();
   const slowTurns = options.slowTurns ?? new Set<string>();
@@ -91,7 +98,7 @@ function setup(options: { slowTurns?: Set<string>; failingTurns?: Set<string> } 
     },
   };
 
-  return { queue: new SessionTurnQueue(deps), events, gates };
+  return { queue: new SessionTurnQueue(deps, options.queueOptions), events, gates };
 }
 
 describe("SessionTurnQueue", () => {
@@ -184,18 +191,100 @@ describe("SessionTurnQueue", () => {
     expect(maintenanceStarted).toBe(true);
     expect(queue.enqueue("sess-1", request("blocked"), "m-blocked")).toBe(false);
 
-    await expect(queue.runExclusive("sess-1", async () => 0)).rejects.toBeInstanceOf(
-      SessionBusyError,
-    );
-
+    // Concurrent maintenance now waits for the running one instead of failing
+    // with SESSION_BUSY ("stop then immediately regenerate" sequence).
+    const concurrent = queue.runExclusive("sess-1", async () => 0);
     maintenanceGate.resolve();
     await expect(maintenance).resolves.toEqual({ aborted: true, value: 7 });
+    await expect(concurrent).resolves.toEqual({ aborted: false, value: 0 });
     expect(events).not.toContain("start:blocked");
     expect(queue.isStopping("sess-1")).toBe(false);
 
     queue.enqueue("sess-1", request("after"), "m-after");
     await tick();
     expect(events).toContain("start:after");
+    gates.get("after")?.resolve();
+  });
+
+  test("runExclusive waits for an in-flight stop and then proceeds", async () => {
+    const { queue, events, gates } = setup({ slowTurns: new Set(["slow"]) });
+    queue.enqueue("sess-1", request("slow"), "m-slow");
+    await tick();
+
+    // User presses "stop" (abort settles slowly), then immediately "regenerate":
+    // the truncate must wait for the abort to finish instead of raising 409.
+    const abortPromise = queue.abort("sess-1");
+    await tick();
+    expect(queue.isStopping("sess-1")).toBe(true);
+
+    const truncate = queue.runExclusive("sess-1", async () => {
+      events.push("truncate");
+      return 3;
+    });
+
+    gates.get("slow")?.resolve();
+    await expect(abortPromise).resolves.toBe(true);
+    // The abort already removed the active turn, so the queued truncate finds
+    // nothing left to stop (aborted: false) but still runs to completion.
+    await expect(truncate).resolves.toEqual({ aborted: false, value: 3 });
+    expect(events).toContain("truncate");
+    expect(queue.isStopping("sess-1")).toBe(false);
+
+    // The session accepts new turns again right away.
+    expect(queue.enqueue("sess-1", request("after"), "m-after")).toBe(true);
+    await tick();
+    expect(events).toContain("start:after");
+    gates.get("after")?.resolve();
+  });
+
+  test("runExclusive still raises SessionBusyError when a stop never settles", async () => {
+    const { queue, events, gates } = setup({
+      slowTurns: new Set(["slow"]),
+      queueOptions: { stopSettleTimeoutMs: 60, stopSettlePollMs: 5 },
+    });
+    queue.enqueue("sess-1", request("slow"), "m-slow");
+    await tick();
+
+    const abortPromise = queue.abort("sess-1");
+    await tick();
+    expect(queue.isStopping("sess-1")).toBe(true);
+
+    await expect(queue.runExclusive("sess-1", async () => 0)).rejects.toBeInstanceOf(
+      SessionBusyError,
+    );
+
+    gates.get("slow")?.resolve();
+    await expect(abortPromise).resolves.toBe(true);
+    expect(events).toContain("idle:sess-1");
+  });
+
+  test("abort gives up on a stuck engine, releases the session, and unblocks regenerate", async () => {
+    // "stuck" simulates an engine whose completion never settles after abort.
+    const { queue, events, gates } = setup({
+      slowTurns: new Set(["stuck"]),
+      queueOptions: { abortGraceMs: 60, stopSettlePollMs: 5, stopSettleTimeoutMs: 1_000 },
+    });
+    queue.enqueue("sess-1", request("stuck"), "m-stuck");
+    await tick();
+
+    const start = Date.now();
+    await expect(queue.abort("sess-1")).resolves.toBe(true);
+    expect(Date.now() - start).toBeLessThan(5_000);
+    expect(events).toContain("idle:sess-1");
+    expect(queue.isStopping("sess-1")).toBe(false);
+
+    // The stale engine completion must not block the next turn (regenerate).
+    expect(queue.enqueue("sess-1", request("after"), "m-after")).toBe(true);
+    await tick();
+    expect(events).toContain("start:after");
+
+    // Nor must it block destructive maintenance (truncate after regenerate).
+    // The regenerated "after" turn is active, so the maintenance aborts it.
+    await expect(queue.runExclusive("sess-1", async () => 5)).resolves.toEqual({
+      aborted: true,
+      value: 5,
+    });
+
     gates.get("after")?.resolve();
   });
 

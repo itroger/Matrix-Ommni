@@ -258,7 +258,8 @@ function QuestionStatusIcon({
       className={cn(
         "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border transition-colors",
         multiple ? "rounded-[5px]" : "rounded-full",
-        selected ? "border-sage bg-sage text-canvas" : "border-border-strong bg-transparent",
+        // Mirrors the answerable card's selection mark, just read-only now.
+        selected ? "border-terracotta bg-terracotta text-terracotta-fg" : "border-border-strong",
       )}
     >
       {selected && <CheckIcon className="h-2.5 w-2.5" />}
@@ -267,25 +268,37 @@ function QuestionStatusIcon({
 }
 
 export function QuestionCard({ part }: { part: ToolPart }) {
+  const [open, setOpen] = useState(true);
   const questions = extractQuestions(part.args);
   const answered = part.status === "success";
   const answer = resultText(part.result);
   const atoms = answerAtoms(part.result);
   if (questions.length === 0) return null;
 
-  const anyOptionMatched = questions.some((q) => q.options.some((o) => atoms.has(o.label)));
   const running = part.status === "running";
   const failed = part.status === "error";
   const title = running ? "等待你的回答" : failed ? "提问已取消" : "提问与回答";
   // JSON-shaped answers (e.g. {"answers":{...}}) read better as joined labels
   // than as raw serialized JSON.
   const trimmedAnswer = answer.trim();
+  const chosenLabels = questions.flatMap((q) =>
+    q.options.filter((o) => atoms.has(o.label)).map((o) => o.label),
+  );
+  const anyOptionMatched = chosenLabels.length > 0;
   const freeAnswer =
     answered && !anyOptionMatched && trimmedAnswer
       ? (trimmedAnswer.startsWith("{") || trimmedAnswer.startsWith("[")) && atoms.size > 0
         ? [...atoms].join("、")
         : answer
       : "";
+  // Collapsed summary keeps the picked answers visible without expanding.
+  const collapsedSummary = failed
+    ? ""
+    : chosenLabels.length > 0
+      ? `已选：${chosenLabels.join("、")}`
+      : freeAnswer
+        ? `已答：${freeAnswer}`
+        : "";
 
   return (
     <div
@@ -298,7 +311,21 @@ export function QuestionCard({ part }: { part: ToolPart }) {
             : "border-border bg-surface/75",
       )}
     >
-      <div className="flex items-center gap-2.5 border-b border-border/60 px-4 py-2.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={cn(
+          "flex w-full items-center gap-2.5 px-4 py-2.5 text-left cursor-pointer transition-colors hover:bg-surface-hover/40",
+          open && "border-b border-border/60",
+        )}
+      >
+        <ChevronIcon
+          className={cn(
+            "h-3 w-3 shrink-0 text-ink-dim transition-transform duration-150",
+            open && "rotate-90",
+          )}
+        />
         <span
           className={cn(
             "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg",
@@ -322,8 +349,15 @@ export function QuestionCard({ part }: { part: ToolPart }) {
           />
           {running ? "待作答" : failed ? "已取消" : "已完成"}
         </span>
-      </div>
+      </button>
 
+      {!open && collapsedSummary && (
+        <div className="px-4 pb-2.5 pl-9 text-xs leading-5 text-ink-dim">
+          <span className="line-clamp-1">{collapsedSummary}</span>
+        </div>
+      )}
+
+      {open && (
       <div className="space-y-4 px-4 py-3.5">
         {questions.map((q, qi) => (
           <div key={qi} className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}>
@@ -348,9 +382,8 @@ export function QuestionCard({ part }: { part: ToolPart }) {
                       key={opt.label}
                       className={cn(
                         "flex items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors",
-                        chosen
-                          ? "border-sage/45 bg-sage/10"
-                          : "border-border/70 bg-surface/60",
+                        // Same selected look as the answerable card, read-only.
+                        chosen ? "border-terracotta/55 bg-terracotta/[0.07]" : "border-border/70 bg-surface/60",
                         answered && !chosen && "opacity-55",
                       )}
                     >
@@ -380,7 +413,7 @@ export function QuestionCard({ part }: { part: ToolPart }) {
 
         {running && (
           <div className="rounded-xl border border-dashed border-terracotta/35 bg-terracotta/[0.04] px-3 py-2 text-xs leading-5 text-ink-muted">
-            请在下方提问卡片中选择或填写答案，提交后 agent 会继续执行。
+            该提问尚未作答。若下方没有作答卡片，刷新页面即可恢复作答。
           </div>
         )}
         {freeAnswer && (
@@ -390,6 +423,7 @@ export function QuestionCard({ part }: { part: ToolPart }) {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

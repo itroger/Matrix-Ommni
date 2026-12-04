@@ -35,6 +35,22 @@ interface ActiveTurn {
   completion: Promise<void>;
 }
 
+export interface SessionTurnQueueOptions {
+  /**
+   * How long a competing stop (abort/truncate/delete) is awaited before
+   * raising `SessionBusyError`. "Stop then immediately regenerate" is a normal
+   * human sequence, so a short settle window removes the spurious 409s.
+   */
+  stopSettleTimeoutMs?: number;
+  stopSettlePollMs?: number;
+  /**
+   * How long the engine turn is given to settle after its abort signal before
+   * the stop gives up waiting. A stuck engine completion must not block the
+   * abort HTTP call (and the regenerate queued behind it) forever.
+   */
+  abortGraceMs?: number;
+}
+
 /** Raised when abort/truncate/delete is already running for a session. */
 export class SessionBusyError extends Error {
   constructor(readonly sessionId: string) {
@@ -56,11 +72,34 @@ export class SessionTurnQueue {
   private readonly active = new Map<string, ActiveTurn>();
   private readonly queued = new Map<string, QueuedTurn[]>();
   private readonly stopping = new Set<string>();
+  private readonly stopSettleTimeoutMs: number;
+  private readonly stopSettlePollMs: number;
+  private readonly abortGraceMs: number;
 
-  constructor(private readonly deps: TurnQueueDeps) {}
+  constructor(
+    private readonly deps: TurnQueueDeps,
+    options?: SessionTurnQueueOptions,
+  ) {
+    this.stopSettleTimeoutMs = options?.stopSettleTimeoutMs ?? 10_000;
+    this.stopSettlePollMs = options?.stopSettlePollMs ?? 25;
+    this.abortGraceMs = options?.abortGraceMs ?? 8_000;
+  }
 
   isStopping(sessionId: string): boolean {
     return this.stopping.has(sessionId);
+  }
+
+  /**
+   * Waits until a concurrent stop (abort/delete/truncate) has finished. Raises
+   * `SessionBusyError` only when the stop genuinely never settles, so callers
+   * can still surface a 409 for stuck sessions instead of hanging forever.
+   */
+  async waitForStopToSettle(sessionId: string): Promise<void> {
+    const deadline = Date.now() + this.stopSettleTimeoutMs;
+    while (this.stopping.has(sessionId)) {
+      if (Date.now() >= deadline) throw new SessionBusyError(sessionId);
+      await new Promise((resolve) => setTimeout(resolve, this.stopSettlePollMs));
+    }
   }
 
   hasPendingTurns(sessionId: string): boolean {
@@ -107,6 +146,11 @@ export class SessionTurnQueue {
     sessionId: string,
     fn: (aborted: boolean) => Promise<T>,
   ): Promise<{ aborted: boolean; value: T }> {
+    // A user that just pressed "stop" often immediately presses "regenerate":
+    // wait for the in-flight stop to finish instead of failing with 409.
+    await this.waitForStopToSettle(sessionId);
+    // Two callers can wake up from the wait together; the first one to grab
+    // the lock wins and the loser fails fast (it will succeed on retry).
     if (this.stopping.has(sessionId)) throw new SessionBusyError(sessionId);
     this.stopping.add(sessionId);
 
@@ -136,10 +180,21 @@ export class SessionTurnQueue {
     if (!active) return droppedQueuedTurns;
 
     active.abortController.abort();
-    await active.completion.catch(() => {});
+    // Engines normally settle within ~1s of the abort signal, but a stuck
+    // completion must not block the stop (and the regenerate queued behind it)
+    // forever. The engine already received the abort signal, so abandoning the
+    // wait is safe: its completion handler skips persistence for aborted turns
+    // and the identity guard below keeps it from touching a newer turn.
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      active.completion.catch(() => {}),
+      new Promise<void>((resolve) => {
+        graceTimer = setTimeout(resolve, this.abortGraceMs);
+      }),
+    ]).finally(() => {
+      if (graceTimer !== undefined) clearTimeout(graceTimer);
+    });
 
-    // The completion handler only deletes its own entry, but guard the identity
-    // anyway so a future turn can never be removed by a stale abort.
     if (this.active.get(sessionId)?.abortController === active.abortController) {
       this.active.delete(sessionId);
     }
