@@ -56,10 +56,11 @@ function OmniShell() {
 
   onMount(() => {
     const seqHandler = (sequence: string): boolean => {
+      // Handle Escape at the raw-sequence layer as well as the parsed keypress
+      // layer. Some terminals/tmux setups delay or swallow the parsed Escape
+      // event, which previously made `esc interrupt` unreliable.
       if (isEscapeSequence(sequence)) {
-        if (app.leaderActive() || app.activeModal() !== "none") {
-          return handleGlobalEscape();
-        }
+        return handleGlobalEscape();
       }
       return false;
     };

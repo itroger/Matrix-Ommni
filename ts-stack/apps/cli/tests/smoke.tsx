@@ -24,6 +24,7 @@ async function runSmokeTest() {
   const sessionId = "11111111-1111-4111-8111-111111111111";
   const approvalId = "22222222-2222-4222-8222-222222222222";
   let approvedDecision: string | null = null;
+  let aborted = false;
 
   const sessionObj: Session = {
     id: sessionId,
@@ -235,6 +236,11 @@ async function runSmokeTest() {
       return json({ accepted: true, messageId: msgId, mode: sessionObj.mode }, 202);
     }
 
+    if (u.pathname === `/api/v1/sessions/${sessionId}/abort` && method === "POST") {
+      aborted = true;
+      return json({ aborted: true });
+    }
+
     if (u.pathname === `/api/v1/approvals/${approvalId}/decision` && method === "POST") {
       approvedDecision = body?.decision ?? null;
       return json({
@@ -317,7 +323,19 @@ async function runSmokeTest() {
     assert.ok(sessionFrame.includes("⊙ 1 MCP"), "SessionFooter should display OpenCode MCP count");
     assert.ok(sessionFrame.includes("opencode-git"), "Sidebar should show OpenCode MCP servers");
 
-    // 4. Push an approval.requested SSE event -> verify ApprovalPrompt renders & 'y' approves it
+    // 4. Escape interrupts an in-flight generation via the raw-sequence handler.
+    pushEvent({
+      sessionId,
+      type: "message.started",
+      payload: { messageId: "msg-interrupt-001", engine: "opencode", modelId: "deepseek-flash" },
+    } as never);
+    await setup.waitForFrame((frame) => frame.includes("esc interrupt"), { maxPasses: 40 });
+    setup.mockInput.pressEscape();
+    await setup.waitForFrame((frame) => !frame.includes("esc interrupt"), { maxPasses: 40 });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(aborted, true, "Esc should POST /abort while a generation is running");
+
+    // 5. Push an approval.requested SSE event -> verify ApprovalPrompt renders & 'y' approves it
     pushEvent({
       sessionId,
       type: "approval.requested",
@@ -348,7 +366,7 @@ async function runSmokeTest() {
     await setup.waitForFrame((frame) => !frame.includes("Approval required [HIGH]"), { maxPasses: 50 });
     assert.equal(approvedDecision, "approve_once", "Pressing 'y' should submit approve_once");
 
-    // 5. Ctrl+P Command Palette -> search 'theme' -> Ctrl+C clear -> ESC close
+    // 6. Ctrl+P Command Palette -> search 'theme' -> Ctrl+C clear -> ESC close
     setup.mockInput.pressKey("p", { ctrl: true });
     await setup.waitForFrame(
       (frame) => frame.includes("Commands") && frame.includes("Suggested") && frame.includes("Switch session"),
@@ -365,7 +383,7 @@ async function runSmokeTest() {
     setup.mockInput.pressEscape();
     await setup.waitForFrame((frame) => !frame.includes("Commands"), { maxPasses: 40 });
 
-    // 6. Ctrl+X Leader -> 't' Theme Switcher -> select OpenCode Dark
+    // 7. Ctrl+X Leader -> 't' Theme Switcher -> select OpenCode Dark
     setup.mockInput.pressKey("x", { ctrl: true });
     await setup.waitForFrame((frame) => frame.includes("LEADER"), { maxPasses: 30 });
     setup.mockInput.pressKey("t");
