@@ -1,22 +1,8 @@
 import { readLocalAuthToken } from "@matrix-agent/shared-types/local-auth";
+import { LOOPBACK_HOSTNAMES, normalizeHostHeader } from "@matrix-agent/shared-types/local-access";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
-
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1"]);
-
-function normalizeHostHeader(hostHeader: string | null): string | null {
-  const raw = hostHeader?.trim().toLowerCase();
-  if (!raw) return null;
-  if (raw.startsWith("[")) {
-    const end = raw.indexOf("]");
-    return end === -1 ? null : raw.slice(1, end);
-  }
-  const firstColon = raw.indexOf(":");
-  const lastColon = raw.lastIndexOf(":");
-  if (firstColon !== -1 && firstColon !== lastColon) return raw;
-  return firstColon === -1 ? raw : raw.slice(0, firstColon);
-}
 
 /**
  * Serves the agent-server's local auth token to the same-origin web UI.

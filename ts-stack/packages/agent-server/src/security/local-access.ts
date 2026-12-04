@@ -14,42 +14,16 @@ export {
   LOCAL_AUTH_KEYCHAIN_SERVICE,
   LEGACY_AUTH_TOKEN_FILE,
 } from "@matrix-agent/shared-types/local-auth";
+// Host validation lives in shared-types so the web route and the
+// agent-server can never drift apart.
+export {
+  LOOPBACK_HOSTNAMES,
+  WILDCARD_BIND_HOSTS,
+  normalizeHostHeader,
+  buildAllowedHostnames,
+} from "@matrix-agent/shared-types/local-access";
 
 export const PLACEHOLDER_AUTH_TOKEN = "change-me-in-tailscale-or-local";
-
-export const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1"]);
-export const WILDCARD_BIND_HOSTS = new Set(["0.0.0.0", "::", "[::]", ""]);
-
-/**
- * Extracts the hostname from a `Host` header, dropping the port and IPv6
- * brackets (`localhost:3001` → `localhost`, `[::1]:3000` → `::1`).
- */
-export function normalizeHostHeader(hostHeader: string | undefined): string | null {
-  const raw = hostHeader?.trim().toLowerCase();
-  if (!raw) return null;
-
-  if (raw.startsWith("[")) {
-    const end = raw.indexOf("]");
-    return end === -1 ? null : raw.slice(1, end);
-  }
-
-  const firstColon = raw.indexOf(":");
-  const lastColon = raw.lastIndexOf(":");
-  // Bare IPv6 literal (not valid in Host, but be defensive).
-  if (firstColon !== -1 && firstColon !== lastColon) return raw;
-  return firstColon === -1 ? raw : raw.slice(0, firstColon);
-}
-
-/** Hostnames accepted for local API traffic. */
-export function buildAllowedHostnames(configuredHost: string): Set<string> {
-  const allowed = new Set(LOOPBACK_HOSTNAMES);
-  const bindHost = configuredHost.trim().toLowerCase();
-  const hostname = normalizeHostHeader(configuredHost);
-  if (hostname && !WILDCARD_BIND_HOSTS.has(bindHost)) {
-    allowed.add(hostname);
-  }
-  return allowed;
-}
 
 export interface LocalAuthResolution {
   token: string;

@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./local-auth": "./src/local-auth.ts"
+    "./local-auth": "./src/local-auth.ts",
+    "./local-access": "./src/local-access.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
