@@ -40,7 +40,7 @@
   --foreground: var(--cl-ink);
   --card: var(--cl-surface);
   --card-foreground: var(--cl-ink);
-  --muted: var(--cl-sidebar);
+  --muted: var(--cl-surface-active);
   --muted-foreground: var(--cl-ink-muted);
   --border: var(--cl-border);
   --input: var(--cl-border);
@@ -82,7 +82,7 @@
   --foreground: var(--cl-ink);
   --card: var(--cl-surface);
   --card-foreground: var(--cl-ink);
-  --muted: var(--cl-sidebar);
+  --muted: var(--cl-surface-active);
   --muted-foreground: var(--cl-ink-muted);
   --border: var(--cl-border);
   --input: var(--cl-border);
@@ -110,6 +110,29 @@
   --color-amber: var(--cl-amber);
   --color-sage: var(--cl-sage);
   --color-crimson: var(--cl-crimson);
+
+  /* shadcn/ui semantic colors consumed by Streamdown's built-in components
+     (chart fullscreen modal, code block menus, tables). Without these,
+     `bg-background` etc. resolve to an undefined variable and render
+     transparent, which made the chart modal unreadable. `muted` uses the
+     *active* surface tone so Streamdown's `hover:bg-muted` menu items have a
+     clearly visible hover state. */
+  --color-background: var(--cl-canvas);
+  --color-foreground: var(--cl-ink);
+  --color-card: var(--cl-surface);
+  --color-card-foreground: var(--cl-ink);
+  --color-popover: var(--cl-surface);
+  --color-popover-foreground: var(--cl-ink);
+  --color-muted: var(--cl-surface-active);
+  --color-muted-foreground: var(--cl-ink-muted);
+  --color-accent: var(--cl-surface-hover);
+  --color-accent-foreground: var(--cl-ink);
+  --color-secondary: var(--cl-surface-hover);
+  --color-secondary-foreground: var(--cl-ink);
+  --color-primary: var(--cl-terracotta);
+  --color-primary-foreground: var(--cl-terracotta-fg);
+  --color-destructive: var(--cl-crimson);
+  --color-ring: var(--cl-terracotta);
 
   --font-serif: "Tiempos Text", "Source Serif 4", "New York", "Songti SC", "STSong", "Noto Serif SC", Georgia, Cambria, "Times New Roman", serif;
   --font-sans: "Styrene B", "Anthropic Sans", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
@@ -249,8 +272,16 @@ body {
   margin: 0.875rem 0;
 }
 
-.claude-streamdown table { font-size: 0.875rem; }
-.claude-streamdown th { font-weight: 600; color: var(--cl-heading); }
+/* Table styling applies inside the prose container AND Streamdown's fullscreen
+   table modal, which portals to document.body outside .claude-streamdown —
+   without the :is() fallback the fullscreen view loses zebra + hover. */
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) table {
+  font-size: 0.875rem;
+}
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) th {
+  font-weight: 600;
+  color: var(--cl-heading);
+}
 
 /* Reasoning: same markdown structure, quieter and denser than the answer */
 .claude-streamdown.reasoning-md {
@@ -349,21 +380,33 @@ body {
   overflow: hidden;
 }
 
-.claude-streamdown table {
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) table {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.875rem;
 }
-.claude-streamdown th,
-.claude-streamdown td {
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) th,
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) td {
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--cl-border);
   text-align: left;
   vertical-align: top;
 }
-.claude-streamdown tbody tr:last-child td { border-bottom: 0; }
-.claude-streamdown tbody tr:nth-child(even) {
+/* The fullscreen modal pins thead while scrolling; it needs a solid backdrop
+   or rows bleed through the sticky header. The in-prose table keeps the
+   transparent canvas since it never scrolls under its header. */
+[data-streamdown="table-fullscreen"] thead th {
+  background-color: var(--cl-canvas);
+}
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr:last-child td { border-bottom: 0; }
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr {
+  transition: background-color 120ms ease;
+}
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr:nth-child(even) {
   background: color-mix(in srgb, var(--cl-sidebar) 55%, transparent);
+}
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr:hover {
+  background: color-mix(in srgb, var(--cl-surface-active) 55%, transparent);
 }
 .claude-streamdown img { border-radius: 0.875rem; }
 .claude-streamdown hr { margin: 1.5rem 0; }
@@ -383,4 +426,28 @@ body {
 .claude-streamdown.reasoning-md blockquote {
   background: transparent;
   padding: 0 0 0 0.75rem;
+}
+
+/* ============================================================================
+   Reasoning block reveal
+   ============================================================================ */
+@keyframes reasoning-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.reasoning-reveal {
+  animation: reasoning-reveal 180ms ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reasoning-reveal {
+    animation: none;
+  }
 }

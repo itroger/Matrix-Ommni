@@ -496,7 +496,7 @@ export function Composer({
                     }}
                     className={cn(
                       "flex w-full items-start justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
-                      selected ? "bg-surface-hover" : "hover:bg-surface-hover/70",
+                      selected ? "bg-surface-hover" : "hover:bg-surface-active/70",
                     )}
                   >
                     <div className="min-w-0 flex-1">

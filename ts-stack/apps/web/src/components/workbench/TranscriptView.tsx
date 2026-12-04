@@ -217,44 +217,85 @@ function ReasoningBlock({
   elapsedSec: string;
 }) {
   const [open, setOpen] = useState(false);
-  // Reasoning stays collapsed by default (header only); the user opts in to the
-  // full chain of thought. While streaming, a one-line live preview is shown.
+  // Reasoning stays collapsed by default (a quiet inline capsule); the user
+  // opts in to the full chain of thought. While streaming, the capsule shows
+  // a live timer plus a one-line preview of the latest thought.
   const expanded = open;
   const tail = streaming && !expanded ? reasoningTail(text) : "";
+  const charCount = text.trim().replace(/\s+/g, "").length;
+  const trimmed = text.trim();
 
   return (
-    <div
-      className={cn(
-        "mb-3 overflow-hidden rounded-2xl border transition-colors",
-        streaming ? "border-terracotta/30 bg-terracotta/[0.03]" : "border-border/70 bg-sidebar/45",
-      )}
-    >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={expanded}
-        className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
-      >
-        <ChevronIcon
-          className={cn("h-3 w-3 shrink-0 transition-transform duration-150", expanded && "rotate-90")}
-        />
-        <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta/80" />
-        <span className={cn("shrink-0 font-medium text-ink-muted", streaming && "shimmer-text")}>
-          {streaming ? "正在思考" : elapsedSec ? `已思考 ${elapsedSec}` : "思考过程"}
-        </span>
-        <span className="ml-auto shrink-0 text-[11px] text-ink-dim/70">
-          {expanded ? "收起" : "查看思考"}
-        </span>
-      </button>
+    <div className="mb-3.5">
+      {/* Inline capsule trigger — lighter than a full-width card so long
+          reasoning chains never visually compete with the answer itself. */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={expanded}
+          title={expanded ? "收起思考过程" : "展开思考过程"}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer",
+            streaming
+              ? "border-terracotta/40 bg-terracotta/[0.06]"
+              : "border-border/80 bg-surface/60 hover:border-border-strong hover:bg-surface-hover/80",
+          )}
+        >
+          {streaming ? (
+            <span className="flex items-center gap-1" aria-hidden>
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  style={{ animationDelay: `${i * 160}ms` }}
+                  className="claude-dot inline-block h-1 w-1 rounded-full bg-terracotta"
+                />
+              ))}
+            </span>
+          ) : (
+            <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta/70" />
+          )}
+          <span
+            className={cn(
+              "font-medium",
+              streaming ? "shimmer-text text-ink-muted" : "text-ink-dim",
+            )}
+          >
+            {streaming ? "正在思考" : elapsedSec ? `已思考 ${elapsedSec}` : "思考过程"}
+          </span>
+          {streaming && elapsedSec && (
+            <span className="font-mono text-[10px] tabular-nums text-ink-dim/80">{elapsedSec}</span>
+          )}
+          <ChevronIcon
+            className={cn(
+              "h-3 w-3 shrink-0 text-ink-dim/70 transition-transform duration-200",
+              expanded && "rotate-180",
+            )}
+          />
+        </button>
+        {!expanded && !streaming && charCount > 0 && (
+          <span className="font-mono text-[10.5px] text-ink-dim/60">
+            {charCount.toLocaleString()} 字
+          </span>
+        )}
+      </div>
+
+      {/* Live preview of the latest thought while streaming (collapsed). */}
       {tail && (
-        <div className="px-3.5 pb-2 pl-9 text-xs italic leading-5 text-ink-dim/90">
-          <span className="line-clamp-2">{tail}</span>
-        </div>
+        <p className="mt-1.5 line-clamp-2 pl-1 text-xs italic leading-5 text-ink-dim/85">{tail}</p>
       )}
-      {expanded && (
-        <div className="border-t border-border/50 px-3.5 py-3 pl-9">
-          <div className="max-h-96 overflow-y-auto overscroll-contain border-l-2 border-border/70 pl-3">
-            <ReasoningMarkdown text={text.trim()} />
+
+      {/* Expanded body: a quiet, quoted margin note. */}
+      {expanded && trimmed.length > 0 && (
+        <div className="reasoning-reveal mt-2.5 pl-1">
+          <div className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 py-2.5 pl-3.5 pr-3">
+            <ReasoningMarkdown text={trimmed} />
+          </div>
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <span className="font-mono text-[10.5px] text-ink-dim/70">
+              {charCount.toLocaleString()} 字{elapsedSec ? ` · ${elapsedSec}` : ""}
+            </span>
+            <CopyButton text={trimmed} />
           </div>
         </div>
       )}
@@ -506,7 +547,7 @@ function ActivityGroup({
               part.kind === "reasoning" ? (
                 <div
                   key={part.partId}
-                  className="max-h-72 overflow-y-auto overscroll-contain rounded-lg bg-canvas/50 px-3 py-2"
+                  className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 px-3.5 py-2.5"
                 >
                   <ReasoningMarkdown text={part.text.trim()} />
                 </div>
