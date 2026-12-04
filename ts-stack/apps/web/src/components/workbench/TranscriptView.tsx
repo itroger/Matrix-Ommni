@@ -3,6 +3,7 @@
 import { createCodePlugin } from "@streamdown/code";
 import type {
   CodeDiffPayload,
+  FormRequest,
   InteractionMode,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
@@ -17,6 +18,7 @@ import type { WebToolCall, WebTranscriptEntry } from "../../hooks/use-omni-workb
 import { cn } from "../../lib/cn.ts";
 import {
   CheckIcon,
+  ChatIcon,
   ChevronDownIcon,
   ChevronIcon,
   CopyIcon,
@@ -28,6 +30,7 @@ import {
   TerminalIcon,
   UndoIcon,
 } from "../icons.tsx";
+import { FormBanner } from "./FormBanner.tsx";
 import {
   friendlyToolLabel,
   isQuestionTool,
@@ -612,6 +615,13 @@ export interface TranscriptViewProps {
   mode: InteractionMode;
   isRunning?: boolean;
   heroComposer?: ReactNode;
+  /** Pending OpenCode question, rendered inline as the latest transcript card. */
+  pendingForm?: FormRequest | null;
+  onReplyForm?: (
+    formId: string,
+    answer: Record<string, string | number | boolean | string[]>,
+  ) => void;
+  onCancelForm?: (formId: string) => void;
   onQuickPrompt: (prompt: string, targetMode?: InteractionMode) => void;
   onInspectDiff: (diff: CodeDiffPayload) => void;
   onRecallMessage: (index: number) => void;
@@ -651,6 +661,9 @@ export function TranscriptView({
   mode,
   isRunning = false,
   heroComposer,
+  pendingForm,
+  onReplyForm,
+  onCancelForm,
   onQuickPrompt,
   onInspectDiff,
   onRecallMessage,
@@ -698,7 +711,7 @@ export function TranscriptView({
     if (!nearBottom && !userJustSent) return;
     const streaming = entries[entries.length - 1]?.streaming ?? false;
     el.scrollTo({ top: el.scrollHeight, behavior: streaming ? "auto" : "smooth" });
-  }, [entries]);
+  }, [entries, pendingForm?.id]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -711,7 +724,7 @@ export function TranscriptView({
   };
 
   // Claude / Claude Code Centered Welcome Hero + Centered Floating Input
-  if (entries.length === 0) {
+  if (entries.length === 0 && !pendingForm) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-12 pt-6">
         <div className="w-full max-w-2xl">
@@ -1022,6 +1035,22 @@ export function TranscriptView({
             </div>
           );
         })}
+
+        {/* OpenCode question lives inside the conversation, not as a popup */}
+        {pendingForm && (
+          <div className="flex gap-3.5">
+            <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-amber">
+              <ChatIcon className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <FormBanner
+                form={pendingForm}
+                onReply={(formId, answer) => onReplyForm?.(formId, answer)}
+                onCancel={(formId) => onCancelForm?.(formId)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
     {showJump && (

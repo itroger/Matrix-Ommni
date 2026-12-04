@@ -380,7 +380,7 @@ export function QuestionCard({ part }: { part: ToolPart }) {
 
         {running && (
           <div className="rounded-xl border border-dashed border-terracotta/35 bg-terracotta/[0.04] px-3 py-2 text-xs leading-5 text-ink-muted">
-            请在下方表单中选择或填写答案，提交后 agent 会继续执行。
+            请在下方提问卡片中选择或填写答案，提交后 agent 会继续执行。
           </div>
         )}
         {freeAnswer && (

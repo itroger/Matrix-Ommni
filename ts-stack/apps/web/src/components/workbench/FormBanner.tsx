@@ -119,7 +119,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
   };
 
   return (
-    <div className="mx-auto mb-3 w-full max-w-3xl overflow-hidden rounded-2xl border border-amber/40 bg-surface shadow-lg">
+    <div className="w-full overflow-hidden rounded-2xl border border-amber/40 bg-surface">
       {/* Header */}
       <div className="flex items-start gap-3 border-b border-border/60 bg-amber/[0.06] px-4 py-3">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber/15 text-amber">
