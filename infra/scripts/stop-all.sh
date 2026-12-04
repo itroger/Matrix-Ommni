@@ -28,4 +28,12 @@ WEB_PORT="$(cat "$LOG_DIR/web.port" 2>/dev/null || echo "${WEB_PORT:-3001}")"
 lsof -ti "tcp:${WEB_PORT}" 2>/dev/null | xargs kill 2>/dev/null || true
 rm -f "$LOG_DIR/web.port"
 
+# Quit the macOS app launched by start-all.sh (graceful, with TERM fallback).
+if pgrep -x "MatrixAgentMac" >/dev/null 2>&1; then
+  echo "Quitting Matrix Agent macOS app..."
+  osascript -e 'tell application "Matrix Agent" to quit' >/dev/null 2>&1 \
+    || pkill -x "MatrixAgentMac" 2>/dev/null \
+    || true
+fi
+
 echo "✓ Matrix Agent background services stopped."

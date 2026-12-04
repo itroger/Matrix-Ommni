@@ -8,6 +8,9 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LOG_DIR="$HOME/Library/Logs/matrix-agent"
 mkdir -p "$LOG_DIR"
 
+MAC_APP_DIR="$ROOT_DIR/apple-stack/macOS-App"
+MAC_APP_BUNDLE="$MAC_APP_DIR/dist/Matrix Agent.app"
+
 # Load .env if present
 if [ -f "$ROOT_DIR/.env" ]; then
   set -a
@@ -25,18 +28,30 @@ MLX_EMBEDDING_PORT="${MLX_EMBEDDING_PORT:-8081}"
 MLX_EMBEDDING_MODEL="${MLX_EMBEDDING_MODEL:-mlx-community/multilingual-e5-small-mlx}"
 
 # Set MATRIX_SKIP_WEB=1 to leave the web workbench down,
-# MATRIX_SKIP_CLI=1 to leave the terminal CLI closed (backend + web only),
-# MATRIX_OPEN_WEB=0 to keep the browser closed after startup.
+# MATRIX_SKIP_CLI=1 to leave the terminal CLI closed (backend + web + macOS only),
+# MATRIX_SKIP_MACOS=1 to leave the macOS app closed,
+# MATRIX_OPEN_WEB=0 to keep the browser closed after startup,
+# MATRIX_MACOS_REBUILD=1 to force a fresh release build of the macOS app.
 SKIP_WEB="${MATRIX_SKIP_WEB:-0}"
 SKIP_CLI="${MATRIX_SKIP_CLI:-0}"
+SKIP_MACOS="${MATRIX_SKIP_MACOS:-0}"
 OPEN_WEB="${MATRIX_OPEN_WEB:-1}"
+MACOS_REBUILD="${MATRIX_MACOS_REBUILD:-0}"
 
-echo "◈ Matrix Agent — One-Click Stack Startup"
+# OpenCode 2.4.4 requires auth, so a running server may answer 401 instead of 200.
+opencode_ready() {
+  local status
+  status="$(curl -s -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:${OPENCODE_PORT}/api/info" 2>/dev/null || true)"
+  [ "$status" = "200" ] || [ "$status" = "401" ]
+}
+
+echo "◈ Matrix Agent — One-Click Stack Startup (CLI + Web + macOS)"
 
 # 1. PostgreSQL 16
 if command -v pg_isready >/dev/null 2>&1; then
   if ! pg_isready -q 2>/dev/null; then
-    echo "  [0/5] Starting PostgreSQL 16..."
+    echo "  [0/6] Starting PostgreSQL 16..."
     brew services start postgresql@16 >/dev/null 2>&1 || true
     for _ in $(seq 1 15); do
       pg_isready -q 2>/dev/null && break
@@ -47,9 +62,9 @@ fi
 
 # 2. Local MLX Server (:8080)
 if curl -sf "http://127.0.0.1:${MLX_PORT}/v1/models" >/dev/null 2>&1; then
-  echo "  [1/5] mlx_lm.server already running on :${MLX_PORT}"
+  echo "  [1/6] mlx_lm.server already running on :${MLX_PORT}"
 else
-  echo "  [1/5] Starting mlx_lm.server on :${MLX_PORT} (model: ${MLX_BOOT_MODEL})..."
+  echo "  [1/6] Starting mlx_lm.server on :${MLX_PORT} (model: ${MLX_BOOT_MODEL})..."
   if command -v mlx_lm.server >/dev/null 2>&1; then
     nohup mlx_lm.server --model "$MLX_BOOT_MODEL" --host 127.0.0.1 --port "$MLX_PORT" \
       >"$LOG_DIR/mlx-lm.log" 2>&1 &
@@ -111,17 +126,17 @@ else
 fi
 
 # 3. Local OpenCode 2.x Serve (:4096) for Code Mode
-if curl -sf "http://127.0.0.1:${OPENCODE_PORT}/api/info" >/dev/null 2>&1; then
-  echo "  [2/5] OpenCode 2.x Serve already running on :${OPENCODE_PORT}"
+if opencode_ready; then
+  echo "  [2/6] OpenCode 2.x Serve already running on :${OPENCODE_PORT}"
 elif command -v opencode >/dev/null 2>&1; then
-  echo "  [2/5] Starting OpenCode 2.x Serve on :${OPENCODE_PORT}..."
+  echo "  [2/6] Starting OpenCode 2.x Serve on :${OPENCODE_PORT}..."
   nohup opencode serve --hostname 127.0.0.1 --port "$OPENCODE_PORT" \
     >"$LOG_DIR/opencode-serve.log" 2>&1 &
   echo $! >"$LOG_DIR/opencode-serve.pid"
 
   OC_READY=0
   for _ in $(seq 1 30); do
-    if curl -sf "http://127.0.0.1:${OPENCODE_PORT}/api/info" >/dev/null 2>&1; then
+    if opencode_ready; then
       OC_READY=1
       break
     fi
@@ -130,17 +145,17 @@ elif command -v opencode >/dev/null 2>&1; then
   if [ "$OC_READY" -eq 1 ]; then
     echo "        ✓ OpenCode 2.x Serve ready"
   else
-    echo "        ⚠ OpenCode 2.x Serve did not respond on :${OPENCODE_PORT} (Code Mode will fall back to ModelRouter)"
+    echo "        ⚠ OpenCode 2.x Serve did not respond on :${OPENCODE_PORT} (Code Mode unavailable until it starts)"
   fi
 else
-  echo "  [2/5] opencode binary not found; Code Mode will use ModelRouter fallback"
+  echo "  [2/6] opencode binary not found; Code Mode is unavailable (no built-in fallback)"
 fi
 
 # 4. Dual-Core Agent Server (:3000)
 if curl -sf "http://127.0.0.1:${SERVER_PORT}/health" >/dev/null 2>&1; then
-  echo "  [3/5] agent-server already running on :${SERVER_PORT}"
+  echo "  [3/6] agent-server already running on :${SERVER_PORT}"
 else
-  echo "  [3/5] Starting agent-server on :${SERVER_PORT}..."
+  echo "  [3/6] Starting agent-server on :${SERVER_PORT}..."
   nohup bun run --cwd "$ROOT_DIR/ts-stack/packages/agent-server" start \
     >"$LOG_DIR/agent-server.log" 2>&1 &
   echo $! >"$LOG_DIR/agent-server.pid"
@@ -156,11 +171,11 @@ fi
 
 # 5. Web Workbench (Next.js :3001)
 if [ "$SKIP_WEB" = "1" ]; then
-  echo "  [4/5] Web workbench skipped (MATRIX_SKIP_WEB=1)"
+  echo "  [4/6] Web workbench skipped (MATRIX_SKIP_WEB=1)"
 elif curl -sf "http://127.0.0.1:${WEB_PORT}" >/dev/null 2>&1; then
-  echo "  [4/5] Web workbench already running on :${WEB_PORT}"
+  echo "  [4/6] Web workbench already running on :${WEB_PORT}"
 else
-  echo "  [4/5] Starting web workbench on :${WEB_PORT}..."
+  echo "  [4/6] Starting web workbench on :${WEB_PORT}..."
   nohup bun run --cwd "$ROOT_DIR/ts-stack/apps/web" dev -- --port "$WEB_PORT" \
     >"$LOG_DIR/web.log" 2>&1 &
   echo $! >"$LOG_DIR/web.pid"
@@ -200,12 +215,57 @@ if [ "$SKIP_WEB" != "1" ] && [ "$OPEN_WEB" = "1" ]; then
   fi
 fi
 
-# 6. Foreground Full-Screen OpenTUI CLI (inherits real TTY)
+# 6. macOS Native App (build/pack on demand, then launch)
+if [ "$SKIP_MACOS" = "1" ]; then
+  echo "  [5/6] macOS app skipped (MATRIX_SKIP_MACOS=1)"
+else
+  echo "  [5/6] Preparing macOS app..."
+  NEED_MACOS_BUILD=0
+  MACOS_READY=0
+
+  if [ ! -d "$MAC_APP_BUNDLE" ]; then
+    NEED_MACOS_BUILD=1
+  elif [ "$MACOS_REBUILD" = "1" ]; then
+    NEED_MACOS_BUILD=1
+  elif find \
+    "$MAC_APP_DIR/Sources" \
+    "$MAC_APP_DIR/Package.swift" \
+    "$ROOT_DIR/apple-stack/Packages/AgentCoreKit/Sources" \
+    "$ROOT_DIR/apple-stack/Packages/AgentCoreKit/Package.swift" \
+    "$SCRIPT_DIR/package-macos-app.sh" \
+    -type f -newer "$MAC_APP_BUNDLE" -print -quit 2>/dev/null | grep -q .; then
+    NEED_MACOS_BUILD=1
+  fi
+
+  if [ "$NEED_MACOS_BUILD" = "1" ]; then
+    echo "        Building Matrix Agent.app (release)..."
+    if bash "$SCRIPT_DIR/package-macos-app.sh" >"$LOG_DIR/macos-app-build.log" 2>&1; then
+      MACOS_READY=1
+      echo "        ✓ macOS app packaged"
+    else
+      echo "        ✗ macOS app build failed; see $LOG_DIR/macos-app-build.log"
+      tail -n 20 "$LOG_DIR/macos-app-build.log" || true
+    fi
+  elif [ -d "$MAC_APP_BUNDLE" ]; then
+    MACOS_READY=1
+    echo "        ✓ macOS app bundle is up to date"
+  fi
+
+  if [ "$MACOS_READY" = "1" ] && [ -d "$MAC_APP_BUNDLE" ]; then
+    if open "$MAC_APP_BUNDLE" >/dev/null 2>&1; then
+      echo "        ↗ launched Matrix Agent.app"
+    else
+      echo "        ⚠ could not open $MAC_APP_BUNDLE"
+    fi
+  fi
+fi
+
+# 7. Foreground Full-Screen OpenTUI CLI (inherits real TTY)
 if [ "$SKIP_CLI" = "1" ]; then
-  echo "  [5/5] CLI skipped (MATRIX_SKIP_CLI=1)"
+  echo "  [6/6] CLI skipped (MATRIX_SKIP_CLI=1)"
   echo "◈ Matrix Agent stack is up. Web: ${WEB_URL}  API: http://127.0.0.1:${SERVER_PORT}"
   exit 0
 fi
 
-echo "  [5/5] Launching Matrix Agent OpenTUI CLI..."
+echo "  [6/6] Launching Matrix Agent OpenTUI CLI..."
 exec bun run --cwd "$ROOT_DIR/ts-stack/apps/cli" dev "$@"

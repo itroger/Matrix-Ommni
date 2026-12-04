@@ -157,7 +157,7 @@ export class OpenCodeV2Engine {
 
   /**
    * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
-   * provider (`mlx-local`) so OpenCode 2.4.3 can execute local Apple Silicon models natively.
+   * provider (`mlx-local`) so OpenCode 2.4.4 can execute local Apple Silicon models natively.
    */
   private async ensureLocalMLXProviderConfig(): Promise<boolean> {
     if (this.mlxProviderSynced) return true;
