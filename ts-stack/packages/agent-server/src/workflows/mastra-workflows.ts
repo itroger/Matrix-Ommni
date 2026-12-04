@@ -290,6 +290,11 @@ export class MatrixWorkflowEngine {
               model: resolved.model,
               prompt,
               maxTokens: 2048,
+              providerOptions: {
+                gateway: {
+                  fallback: false,
+                },
+              },
             });
             return res.text.trim();
           },
@@ -478,6 +483,11 @@ export class MatrixWorkflowEngine {
                 .filter(Boolean)
                 .join("\n\n"),
               maxTokens: 2048,
+              providerOptions: {
+                gateway: {
+                  fallback: false,
+                },
+              },
             });
             return res.text.trim();
           },

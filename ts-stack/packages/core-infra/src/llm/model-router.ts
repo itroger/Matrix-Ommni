@@ -101,6 +101,9 @@ export class ModelRouter {
           name: "vercel-ai-gateway",
           baseURL: config.AI_GATEWAY_BASE_URL,
           apiKey: config.AI_GATEWAY_API_KEY,
+          headers: {
+            "x-vercel-ai-gateway-fallback": "false",
+          },
           fetch: mlxCompatFetch,
         })
       : null;
