@@ -63,20 +63,9 @@ const EnvSchema = z.object({
     .default("false")
     .transform((value) => value === "true" || value === "1"),
 
-  // Additional roots allowed for RAG ingestion. The active workspace is always
-  // allowed; leave empty to keep ingestion inside the workspace only.
-  OMNI_RAG_ALLOWED_ROOTS: z
-    .string()
-    .default("")
-    .transform((v) =>
-      v
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-
   // Roots the workspace browser may traverse. Empty means "$HOME only".
-  // Accepts comma-separated absolute paths or "~/..." entries.
+  // Accepts comma-separated absolute paths or "~/..." entries. RAG ingestion
+  // is bounded by the same roots — there is no separate RAG allowlist.
   OMNI_WORKSPACE_ROOTS: z
     .string()
     .default("")

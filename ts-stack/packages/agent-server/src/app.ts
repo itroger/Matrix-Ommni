@@ -1,10 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import {
   EmbeddingProvider,
+  getAllowedWorkspaceRoots,
   loadCoreConfig,
   MCPRegistry,
   ModelRouter,
@@ -55,10 +54,6 @@ function tokensMatch(actual: string, expected: string): boolean {
   return timingSafeEqual(actualBytes, expectedBytes);
 }
 
-function expandHomePath(rawPath: string): string {
-  return rawPath.startsWith("~/") ? join(homedir(), rawPath.slice(2)) : rawPath;
-}
-
 export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime {
   const app = new Hono();
   const embedder = new EmbeddingProvider(config);
@@ -84,11 +79,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     mcpRegistry,
   });
 
+  // RAG ingestion must be bounded by the exact same roots as the workspace
+  // browser (`OMNI_WORKSPACE_ROOTS`, defaulting to `$HOME`). A separate RAG
+  // allowlist would let /api/v1/rag/ingest vectorize files the rest of the
+  // server refuses to read.
   const ragEngine = new MatrixRagEngine(store, {
-    allowedRoots: [
-      config.OPENCODE_DEFAULT_WORKSPACE,
-      ...config.OMNI_RAG_ALLOWED_ROOTS.map(expandHomePath),
-    ],
+    allowedRoots: getAllowedWorkspaceRoots(config),
   });
 
   const networkEngine = new MatrixAgentNetworkEngine({

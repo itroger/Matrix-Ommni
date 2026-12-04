@@ -252,7 +252,6 @@ describe("secure server defaults", () => {
     expect(config.OMNI_HOST).toBe("127.0.0.1");
     expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://localhost:3001");
     expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://127.0.0.1:3001");
-    expect(config.OMNI_RAG_ALLOWED_ROOTS).toEqual([]);
     expect(config.OMNI_WORKSPACE_ROOTS).toEqual([]);
   });
 });

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { MDocument } from "@mastra/rag";
 import {
   assertPathInsideRoots,
+  isSensitiveFilePath,
   type PgVectorStore,
   type RagDocument,
   type RagSearchResult,
@@ -87,6 +88,21 @@ const IGNORED_DIRS = new Set([
 ]);
 
 const MAX_FILE_BYTES = 512 * 1024; // 512 KB per file
+
+/**
+ * True when `filePath` — or the file a symlink ultimately points at — matches
+ * the shared sensitive-file rules (`.env*`, `*.pem`, `id_*`). Such files must
+ * never be chunked into embeddings, otherwise their contents would leak back
+ * out through `/rag/query`.
+ */
+function isSensitiveIngestTarget(filePath: string): boolean {
+  if (isSensitiveFilePath(filePath)) return true;
+  try {
+    return isSensitiveFilePath(realpathSync(filePath));
+  } catch {
+    return false;
+  }
+}
 
 function sha256(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
@@ -252,6 +268,11 @@ export class MatrixRagEngine {
 
     const stat = statSync(absPath);
     if (stat.isFile()) {
+      // A directly-targeted file bypasses the directory filters below, so it
+      // needs its own sensitive-file gate before anything is read.
+      if (isSensitiveIngestTarget(absPath)) {
+        throw new Error(`Refusing to ingest sensitive file: ${absPath}`);
+      }
       fileList.push(absPath);
     } else if (stat.isDirectory()) {
       const walk = (dir: string) => {
@@ -259,7 +280,7 @@ export class MatrixRagEngine {
         const entries = readdirSync(dir, { withFileTypes: true });
         for (const entry of entries) {
           if (fileList.length >= maxFiles) return;
-          if (entry.name.startsWith(".") && entry.name !== ".env.example") continue;
+          if (entry.name.startsWith(".")) continue;
           const full = join(dir, entry.name);
           if (entry.isDirectory()) {
             if (recursive && !IGNORED_DIRS.has(entry.name)) {
@@ -285,6 +306,11 @@ export class MatrixRagEngine {
     for (const filePath of fileList) {
       const title = basename(filePath);
       try {
+        if (isSensitiveIngestTarget(filePath)) {
+          skippedCount += 1;
+          files.push({ source: filePath, title, status: "skipped", error: "Sensitive file" });
+          continue;
+        }
         assertPathInsideRoots(this.allowedRoots, filePath);
         const fstat = statSync(filePath);
         if (fstat.size === 0 || fstat.size > MAX_FILE_BYTES) {

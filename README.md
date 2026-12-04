@@ -91,7 +91,7 @@ cd ts-stack && bun install
 - 所有请求都会校验 `Host` 只能是 `127.0.0.1` / `localhost` / `[::1]`（或显式配置的绑定地址），用于阻断 DNS rebinding；浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 3000、3001）。
 - 本地模式也会生成 Bearer token：首次启动写入 `~/Library/Logs/matrix-agent/auth-token`（权限 `0600`），`/api/*` 与 SSE 均需携带；CLI/Web/macOS 会自动读取，也可用非占位 `OMNI_AUTH_TOKEN` 覆盖。
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
-- RAG 入库默认只允许当前项目目录，附加目录需配置 `OMNI_RAG_ALLOWED_ROOTS`。
+- RAG 入库与工作区浏览器共用同一套允许目录（`OMNI_WORKSPACE_ROOTS`，默认 `$HOME`），没有独立的 RAG 白名单；`.env*`、`*.pem`、`id_*` 等敏感文件会被拒绝入库，防止私密内容经检索泄露。
 - 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/v1/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `rag_chunks` 与 `memory_entries` 的向量，避免新旧模型向量混用。
 - Code 模式的文件/shell 工具由 OpenCode Serve 在会话项目目录内执行；OpenCode 的 `permission.asked` 事件会桥接到 `ApprovalGate`，由任一端审批。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。
