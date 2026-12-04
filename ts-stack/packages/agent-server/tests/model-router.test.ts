@@ -10,9 +10,9 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(ModelTierSchema.safeParse("auto").success).toBe(false);
   });
 
-  test("ModelRouter lists only explicit MLX and Vercel AI Gateway models", () => {
+  test("ModelRouter lists only explicit MLX and DeepSeek models", () => {
     const config = loadCoreConfig({
-      AI_GATEWAY_API_KEY: "test-gateway-key",
+      DEEPSEEK_API_KEY: "test-deepseek-key",
     });
     const router = new ModelRouter(config);
 
@@ -29,8 +29,8 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
 
     const cloud = router.resolve("cloud-fast", "code");
     expect(cloud.isLocal).toBe(false);
-    expect(cloud.provider).toBe("vercel-ai-gateway");
-    expect(cloud.modelId).toBe(config.AI_GATEWAY_MODEL);
+    expect(cloud.provider).toBe("deepseek");
+    expect(cloud.modelId).toBe(config.DEEPSEEK_MODEL);
   });
 
   test("MLXSerialQueue executes concurrent local jobs strictly one at a time", async () => {

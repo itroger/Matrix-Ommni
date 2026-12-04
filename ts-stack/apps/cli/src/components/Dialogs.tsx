@@ -16,9 +16,9 @@ const MODEL_TIERS: Array<{ id: ModelTier; title: string; subtitle: string; badge
   },
   {
     id: "cloud-fast",
-    title: "Vercel AI Gateway",
-    subtitle: "deepseek/deepseek-v4.1-flash-1017",
-    badge: "Vercel AI Gateway",
+    title: "DeepSeek 直连",
+    subtitle: "deepseek-chat",
+    badge: "DeepSeek",
   },
 ];
 

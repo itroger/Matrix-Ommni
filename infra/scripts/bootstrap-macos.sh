@@ -56,11 +56,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "[3/4] Applying 001_init.sql..."
 psql -d omni_agent -f "$SCRIPT_DIR/../postgres/001_init.sql"
 
-# 4. mlx-lm check
+# 4. mlx-lm / mlx-embeddings check
 if ! python3 -c "import mlx_lm" >/dev/null 2>&1; then
   echo "[4/4] mlx-lm not detected in default python3. Install via: pip3 install mlx-lm"
 else
   echo "[4/4] mlx-lm is installed."
+fi
+
+if ! python3 -c "import mlx_embeddings" >/dev/null 2>&1; then
+  echo "[4/4] mlx-embeddings not detected. Install via: pip3 install mlx-embeddings"
+else
+  echo "[4/4] mlx-embeddings is installed."
 fi
 
 echo "=== Bootstrap complete ==="

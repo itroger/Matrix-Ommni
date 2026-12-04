@@ -43,12 +43,12 @@ function resolveModelDisplay(
   mode: InteractionMode,
   tier: ModelTier,
   cloudConfigured: boolean,
-): { shortName: string; fullModel: string; source: "MLX" | "Vercel AI Gateway" } {
+): { shortName: string; fullModel: string; source: "MLX" | "DeepSeek" } {
   if (tier === "cloud-reasoning" || tier === "cloud-fast") {
     return {
-      shortName: "deepseek-v4.1-flash",
-      fullModel: "deepseek/deepseek-v4.1-flash-1017",
-      source: "Vercel AI Gateway",
+      shortName: "deepseek-chat",
+      fullModel: "deepseek-chat",
+      source: "DeepSeek",
     };
   }
   void cloudConfigured;
@@ -346,7 +346,7 @@ export function Composer({
     tier: ModelTier;
     title: string;
     modelId: string;
-    source: "MLX" | "Vercel AI Gateway";
+    source: "MLX" | "DeepSeek";
     desc: string;
     ready: boolean;
   }> = [
@@ -360,10 +360,10 @@ export function Composer({
     },
     {
       tier: "cloud-fast",
-      title: "DeepSeek V4.1 Flash",
-      modelId: "deepseek/deepseek-v4.1-flash-1017",
-      source: "Vercel AI Gateway",
-      desc: cloudConfigured ? "云端高速推理已就绪" : "需在 .env 配置 AI_GATEWAY_API_KEY（当前回退 MLX）",
+      title: "DeepSeek Chat",
+      modelId: "deepseek-chat",
+      source: "DeepSeek",
+      desc: cloudConfigured ? "DeepSeek 官方直连已就绪" : "需在 .env 配置 DEEPSEEK_API_KEY（当前回退 MLX）",
       ready: cloudConfigured,
     },
   ];

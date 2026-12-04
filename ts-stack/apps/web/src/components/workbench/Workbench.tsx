@@ -108,7 +108,7 @@ export function Workbench() {
   };
 
   const isEmpty = wb.transcript.length === 0;
-  const cloudConfigured = wb.health?.services.cloudGateway?.configured ?? false;
+  const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
   const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
 
   const handleRecall = async (index: number) => {

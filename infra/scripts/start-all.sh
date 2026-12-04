@@ -21,6 +21,8 @@ OPENCODE_PORT="${OPENCODE_PORT:-4096}"
 SERVER_PORT="${OMNI_PORT:-3000}"
 WEB_PORT="${WEB_PORT:-3001}"
 MLX_BOOT_MODEL="${MLX_BOOT_MODEL:-${MLX_FAST_MODEL:-mlx-community/gemma-4-e4b-it-OptiQ-4bit}}"
+MLX_EMBEDDING_PORT="${MLX_EMBEDDING_PORT:-8081}"
+MLX_EMBEDDING_MODEL="${MLX_EMBEDDING_MODEL:-mlx-community/multilingual-e5-small-mlx}"
 
 # Set MATRIX_SKIP_WEB=1 to leave the web workbench down,
 # MATRIX_SKIP_CLI=1 to leave the terminal CLI closed (backend + web only),
@@ -79,6 +81,33 @@ else
   else
     echo "        ⚠ mlx_lm.server is still loading model weights in background ($LOG_DIR/mlx-lm.log)"
   fi
+fi
+
+# 2.5 Local MLX Embeddings Server (:8081, mlx-embeddings)
+if curl -sf "http://127.0.0.1:${MLX_EMBEDDING_PORT}/health" >/dev/null 2>&1; then
+  echo "        ✓ mlx-embeddings already running on :${MLX_EMBEDDING_PORT}"
+elif python3 -c "import mlx_embeddings" >/dev/null 2>&1; then
+  echo "        Starting mlx-embeddings on :${MLX_EMBEDDING_PORT} (model: ${MLX_EMBEDDING_MODEL})..."
+  MLX_EMBEDDING_MODEL="$MLX_EMBEDDING_MODEL" MLX_EMBEDDING_PORT="$MLX_EMBEDDING_PORT" \
+    nohup python3 "$ROOT_DIR/infra/mlx-embeddings/server.py" \
+    >"$LOG_DIR/mlx-embeddings.log" 2>&1 &
+  echo $! >"$LOG_DIR/mlx-embeddings.pid"
+
+  EMB_READY=0
+  for _ in $(seq 1 40); do
+    if curl -sf "http://127.0.0.1:${MLX_EMBEDDING_PORT}/health" >/dev/null 2>&1; then
+      EMB_READY=1
+      break
+    fi
+    sleep 0.5
+  done
+  if [ "$EMB_READY" -eq 1 ]; then
+    echo "        ✓ mlx-embeddings ready"
+  else
+    echo "        ⚠ mlx-embeddings did not respond on :${MLX_EMBEDDING_PORT} ($LOG_DIR/mlx-embeddings.log)"
+  fi
+else
+  echo "        ⚠ mlx-embeddings not installed; embeddings fall back to local hash (pip3 install mlx-embeddings)"
 fi
 
 # 3. Local OpenCode 2.x Serve (:4096) for Code Mode

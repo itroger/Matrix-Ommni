@@ -17,7 +17,7 @@ function assistant(
     id,
     type: "assistant",
     agent: "build",
-    model: { providerID: "vercel", id: "deepseek/test" } as never,
+    model: { providerID: "deepseek-direct", id: "deepseek-chat" } as never,
     time: { created, completed: created + 10 },
     content,
     ...extra,

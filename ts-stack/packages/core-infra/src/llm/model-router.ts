@@ -72,7 +72,7 @@ export function sanitizeConversationHistory(
 }
 
 export interface ResolvedModel {
-  provider: "mlx" | "vercel-ai-gateway";
+  provider: "mlx" | "deepseek";
   modelId: string;
   isLocal: boolean;
   model: LanguageModelV1;
@@ -83,7 +83,7 @@ export class ModelRouter {
   public readonly mlxQueue: MLXSerialQueue;
 
   private readonly mlxProvider;
-  private readonly gatewayProvider;
+  private readonly cloudProvider;
 
   constructor(config: CoreConfig, mlxQueue = new MLXSerialQueue()) {
     this.config = config;
@@ -96,24 +96,30 @@ export class ModelRouter {
       fetch: mlxCompatFetch,
     });
 
-    this.gatewayProvider = config.AI_GATEWAY_API_KEY
+    // DeepSeek is OpenAI-compatible, so the standard AI SDK provider reaches it
+    // directly. `mlxCompatFetch` is intentionally not applied here: DeepSeek
+    // already streams `reasoning_content`, and rewriting `"reasoning":` could
+    // corrupt legitimate JSON in code/text deltas.
+    this.cloudProvider = config.DEEPSEEK_API_KEY
       ? createOpenAICompatible({
-          name: "vercel-ai-gateway",
-          baseURL: config.AI_GATEWAY_BASE_URL,
-          apiKey: config.AI_GATEWAY_API_KEY,
-          headers: {
-            "x-vercel-ai-gateway-fallback": "false",
-          },
-          fetch: mlxCompatFetch,
+          name: "deepseek",
+          baseURL: config.DEEPSEEK_BASE_URL,
+          apiKey: config.DEEPSEEK_API_KEY,
         })
       : null;
   }
 
-  getCloudGatewayStatus(): { configured: boolean; baseUrl: string; model: string } {
+  getCloudStatus(): {
+    configured: boolean;
+    baseUrl: string;
+    model: string;
+    provider: string;
+  } {
     return {
-      configured: Boolean(this.gatewayProvider),
-      baseUrl: this.config.AI_GATEWAY_BASE_URL,
-      model: this.config.AI_GATEWAY_MODEL,
+      configured: Boolean(this.cloudProvider),
+      baseUrl: this.config.DEEPSEEK_BASE_URL,
+      model: this.config.DEEPSEEK_MODEL,
+      provider: "deepseek",
     };
   }
 
@@ -129,12 +135,12 @@ export class ModelRouter {
   }
 
   /**
-   * Lists explicitly selectable models across local MLX and cloud Vercel AI Gateway (no "auto" tier).
+   * Lists explicitly selectable models across local MLX and the direct DeepSeek API (no "auto" tier).
    */
   listSelectableModels(mode: InteractionMode): Array<{
     tier: "local" | "cloud-fast";
-    provider: "mlx" | "vercel-ai-gateway";
-    source: "MLX" | "Vercel AI Gateway";
+    provider: "mlx" | "deepseek";
+    source: "MLX" | "DeepSeek";
     modelId: string;
     configured: boolean;
   }> {
@@ -150,10 +156,10 @@ export class ModelRouter {
       },
       {
         tier: "cloud-fast",
-        provider: "vercel-ai-gateway",
-        source: "Vercel AI Gateway",
-        modelId: this.config.AI_GATEWAY_MODEL,
-        configured: Boolean(this.gatewayProvider),
+        provider: "deepseek",
+        source: "DeepSeek",
+        modelId: this.config.DEEPSEEK_MODEL,
+        configured: Boolean(this.cloudProvider),
       },
     ];
   }
@@ -164,12 +170,12 @@ export class ModelRouter {
    */
   normalizeTier(tier: ModelTier | string | undefined, mode: InteractionMode): "local" | "cloud-fast" {
     if (tier === "cloud-fast" || tier === "cloud-reasoning") {
-      return this.gatewayProvider ? "cloud-fast" : "local";
+      return this.cloudProvider ? "cloud-fast" : "local";
     }
     if (tier === "local") {
       return "local";
     }
-    return mode === "code" && this.gatewayProvider ? "cloud-fast" : "local";
+    return mode === "code" && this.cloudProvider ? "cloud-fast" : "local";
   }
 
   /**
@@ -182,12 +188,12 @@ export class ModelRouter {
     }
 
     const effectiveTier = this.normalizeTier(tier, mode);
-    if (effectiveTier === "cloud-fast" && this.gatewayProvider) {
+    if (effectiveTier === "cloud-fast" && this.cloudProvider) {
       return {
-        provider: "vercel-ai-gateway",
-        modelId: this.config.AI_GATEWAY_MODEL,
+        provider: "deepseek",
+        modelId: this.config.DEEPSEEK_MODEL,
         isLocal: false,
-        model: this.gatewayProvider(this.config.AI_GATEWAY_MODEL),
+        model: this.cloudProvider(this.config.DEEPSEEK_MODEL),
       };
     }
 

@@ -33,14 +33,14 @@ public enum ModelTier: String, Codable, Sendable, CaseIterable {
     public var sourceBadge: String {
         switch self {
         case .local: return "MLX"
-        case .cloudFast, .cloudReasoning: return "Vercel AI Gateway"
+        case .cloudFast, .cloudReasoning: return "DeepSeek"
         }
     }
 
     public func displayTitle(for mode: InteractionMode) -> String {
         switch self {
         case .local: return mode == .code ? "Gemma 4 26B" : "Gemma 4 E4B"
-        case .cloudFast, .cloudReasoning: return "DeepSeek V4.1 Flash"
+        case .cloudFast, .cloudReasoning: return "DeepSeek Chat"
         }
     }
 }
@@ -291,16 +291,17 @@ public struct OmniHealthStatus: Codable, Sendable {
         public let version: String?
         public let error: String?
     }
-    public struct CloudGatewayFlag: Codable, Sendable {
+    public struct CloudFlag: Codable, Sendable {
         public let configured: Bool
         public let baseUrl: String
         public let model: String
+        public let provider: String?
     }
     public struct Services: Codable, Sendable {
         public let postgres: ServiceFlag
         public let mlxLocal: ServiceFlag
         public let opencodeV2: ServiceFlag
-        public let cloudGateway: CloudGatewayFlag?
+        public let cloud: CloudFlag?
         public let mcpToolsCount: Int
     }
 

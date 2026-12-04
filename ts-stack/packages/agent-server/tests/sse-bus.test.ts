@@ -54,7 +54,7 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     bus.emit(sid, "message.started", {
       messageId: "m-100",
       engine: "opencode",
-      modelId: "deepseek/deepseek-v4.1-flash-1017",
+      modelId: "deepseek-chat",
     });
     bus.emit(sid, "message.part.started", {
       messageId: "m-100",
@@ -131,7 +131,7 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
       messageId: "m-100",
       content: "Step 1: Done.",
       engine: "opencode",
-      modelId: "deepseek/deepseek-v4.1-flash-1017",
+      modelId: "deepseek-chat",
     });
 
     expect(bus.getActiveStream(sid)).toBeNull();

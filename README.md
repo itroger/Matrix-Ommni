@@ -8,7 +8,8 @@
 
 - **本地 + 云端混合推理路由**
   - **本地推理（MLX）**：Apple Silicon + `mlx-lm`（`mlx_lm.server` `:8080`），配置 `mlx-community/gemma-4-26b-a4b-it-4bit`（主模型）与 `mlx-community/gemma-4-e4b-it-OptiQ-4bit`（轻量快速模型），内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。
-  - **云端网关（Vercel AI Gateway）**：通过标准 `https://ai-gateway.vercel.sh/v1`（`AI_GATEWAY_API_KEY`）统一接入云端模型 `deepseek/deepseek-v4.1-flash-1017`。
+  - **本地嵌入（mlx-embeddings）**：`infra/mlx-embeddings/server.py` 在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/multilingual-e5-small-mlx`；原生向量按 `EMBEDDING_DIMENSIONS=1536` 补零/截断后写入 pgvector，模型不可用时自动回落本地哈希。
+  - **云端直连（DeepSeek 官方）**：通过 OpenAI 兼容接口 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`）直连云端模型 `deepseek-chat`，不再经过任何 AI Gateway 中转。
   - **同对话自由切换模型，Chat / Code 模式严格隔离**：历史记录按当前模式隔离展示，同一会话内随时可切换本地 MLX 与云端模型。
 
 - **同构双核后端（`ts-stack/packages/agent-server`）**
@@ -20,7 +21,7 @@
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
     - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
-  - **Code 内核（OpenCode 2.4.3，唯一执行路径）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 Vercel AI Gateway 模型凭证；本地 MLX 也由 OpenCode 的 `mlx-local` provider 执行。Code 模式不再内置 `streamText` 降级引擎，OpenCode Serve 不可用时直接返回明确错误。
+  - **Code 内核（OpenCode 2.4.3，唯一执行路径）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 DeepSeek 直连 provider（`deepseek-direct`）凭证；本地 MLX 也由 OpenCode 的 `mlx-local` provider 执行。Code 模式不再内置 `streamText` 降级引擎，OpenCode Serve 不可用时直接返回明确错误。
   - **Code 模式优先复用 OpenCode 原生能力**：记忆/编辑器上下文通过 prompt file 附加，不污染用户消息；权限请求透传 OpenCode action/resource 并将「本会话允许」映射为 `always`；MCP 面板读取 OpenCode `mcp.list`；重命名同步 `session.update`；Diff 使用 OpenCode 的 additions/deletions/status；回合结束等待 `session.wait` 后再读取权威消息。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
@@ -63,10 +64,10 @@
 ### 1. 初始化环境与数据库
 
 ```bash
-# 安装基础依赖（Homebrew、Bun、PostgreSQL 16 + pgvector、mlx-lm）
+# 安装基础依赖（Homebrew、Bun、PostgreSQL 16 + pgvector、mlx-lm、mlx-embeddings）
 ./infra/scripts/bootstrap-macos.sh
 
-# 配置环境变量（填写 DATABASE_URL、AI_GATEWAY_API_KEY 等）
+# 配置环境变量（填写 DATABASE_URL、DEEPSEEK_API_KEY 等）
 cp .env.example .env
 
 # 初始化 PostgreSQL 16 + pgvector 表结构
@@ -81,6 +82,7 @@ cd ts-stack && bun install
 - 默认仅监听 `127.0.0.1`；绑定 `0.0.0.0` / Tailscale 前必须设置非占位 `OMNI_AUTH_TOKEN`，否则服务拒绝启动。
 - 浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 3000、3001）。
 - RAG 入库默认只允许当前项目目录，附加目录需配置 `OMNI_RAG_ALLOWED_ROOTS`。
+- 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/v1/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `rag_chunks` 与 `memory_entries` 的向量，避免新旧模型向量混用。
 - Code 模式的文件/shell 工具由 OpenCode Serve 在会话项目目录内执行；OpenCode 的 `permission.asked` 事件会桥接到 `ApprovalGate`，由任一端审批。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。
 - Code 模式（含本地 MLX）必须通过 OpenCode 2.x Serve 执行；OpenCode 不可用时不会回退到内置引擎。

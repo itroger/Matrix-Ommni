@@ -46,7 +46,7 @@ export class OpenCodeV2Engine {
   private readonly configuredUrl: string;
   private opencodeClient: OpenCodeClient;
   private discoveredUrl: string | null = null;
-  private vercelKeySynced = false;
+  private cloudProviderSynced = false;
   private mlxProviderSynced = false;
   private readonly ensuredSessions = new Map<string, { workspacePath: string; modelKey?: string }>();
 
@@ -94,11 +94,13 @@ export class OpenCodeV2Engine {
   }
 
   /**
-   * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
-   * provider (`mlx-local`) so OpenCode 2.4.3 can execute local Apple Silicon models natively.
+   * Merges a provider entry into `~/.config/opencode/opencode.json` so OpenCode
+   * 2.x can execute the models Matrix resolves (local MLX or direct DeepSeek).
    */
-  private ensureLocalMLXProviderConfig(): boolean {
-    if (this.mlxProviderSynced) return true;
+  private writeOpencodeProvider(
+    providerId: string,
+    providerConfig: Record<string, unknown>,
+  ): boolean {
     try {
       const configDir = join(homedir(), ".config", "opencode");
       const configPath = join(configDir, "opencode.json");
@@ -118,33 +120,75 @@ export class OpenCodeV2Engine {
           ? (existing.providers as Record<string, unknown>)
           : {}) ?? {};
 
-      const modelsRecord: Record<string, unknown> = {};
-      for (const modelId of this.deps.config.MLX_MODELS) {
-        modelsRecord[modelId] = {
-          name: modelId.split("/").pop() ?? modelId,
-          capabilities: { tools: true, temperature: true },
-          limit: { context: 32768, output: this.deps.config.MLX_MAX_TOKENS },
-        };
-      }
-
-      providers["mlx-local"] = {
-        name: "Local MLX (Apple Silicon)",
-        package: "@opencode/ai/providers/openai-compatible",
-        settings: {
-          baseURL: this.deps.config.MLX_BASE_URL.replace(/\/+$/, ""),
-          apiKey: "local",
-        },
-        models: modelsRecord,
-      };
-
+      providers[providerId] = providerConfig;
       const nextConfig = { ...existing, providers };
       writeFileSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n", "utf8");
-      this.mlxProviderSynced = true;
       return true;
     } catch {
-      // Non-fatal: OpenCode may already have mlx-local configured externally.
+      // Non-fatal: OpenCode may already have the provider configured externally.
       return false;
     }
+  }
+
+  /**
+   * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
+   * provider (`mlx-local`) so OpenCode 2.4.3 can execute local Apple Silicon models natively.
+   */
+  private ensureLocalMLXProviderConfig(): boolean {
+    if (this.mlxProviderSynced) return true;
+
+    const modelsRecord: Record<string, unknown> = {};
+    for (const modelId of this.deps.config.MLX_MODELS) {
+      modelsRecord[modelId] = {
+        name: modelId.split("/").pop() ?? modelId,
+        capabilities: { tools: true, temperature: true },
+        limit: { context: 32768, output: this.deps.config.MLX_MAX_TOKENS },
+      };
+    }
+
+    const ok = this.writeOpencodeProvider("mlx-local", {
+      name: "Local MLX (Apple Silicon)",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: {
+        baseURL: this.deps.config.MLX_BASE_URL.replace(/\/+$/, ""),
+        apiKey: "local",
+      },
+      models: modelsRecord,
+    });
+    if (ok) this.mlxProviderSynced = true;
+    return ok;
+  }
+
+  /**
+   * Registers the direct DeepSeek OpenAI-compatible provider (`deepseek-direct`)
+   * so Code mode reaches `https://api.deepseek.com/v1` without the Vercel AI
+   * Gateway. OpenCode performs the outbound request, so the API key is stored in
+   * its config file; keep `~/.config/opencode/opencode.json` private.
+   */
+  private ensureDirectCloudProviderConfig(): boolean {
+    if (this.cloudProviderSynced) return true;
+
+    const apiKey = this.deps.config.DEEPSEEK_API_KEY?.trim();
+    if (!apiKey) return false;
+
+    const modelId = this.deps.config.DEEPSEEK_MODEL;
+    const ok = this.writeOpencodeProvider("deepseek-direct", {
+      name: "DeepSeek (Direct)",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: {
+        baseURL: this.deps.config.DEEPSEEK_BASE_URL.replace(/\/+$/, ""),
+        apiKey,
+      },
+      models: {
+        [modelId]: {
+          name: modelId,
+          capabilities: { tools: true, temperature: true },
+          limit: { context: 65_536, output: this.deps.config.MLX_MAX_TOKENS },
+        },
+      },
+    });
+    if (ok) this.cloudProviderSynced = true;
+    return ok;
   }
 
   async checkHealth(): Promise<{ ok: boolean; version?: string; url?: string; error?: string }> {
@@ -219,14 +263,16 @@ export class OpenCodeV2Engine {
       );
     }
 
-    // Local MLX is served by OpenCode's generated `mlx-local` provider config.
+    // OpenCode executes both providers natively via generated config entries.
     if (resolved.isLocal) {
       this.ensureLocalMLXProviderConfig();
+    } else {
+      this.ensureDirectCloudProviderConfig();
     }
 
     const openCodeModel =
-      resolved.provider === "vercel-ai-gateway"
-        ? { providerID: "vercel", id: resolved.modelId }
+      resolved.provider === "deepseek"
+        ? { providerID: "deepseek-direct", id: resolved.modelId }
         : { providerID: "mlx-local", id: resolved.modelId };
 
     this.deps.bus.emit(session.id, "message.started", {
@@ -465,31 +511,12 @@ export class OpenCodeV2Engine {
     }
   }
 
-  private async ensureVercelCredential(client: OpenCodeClient): Promise<void> {
-    if (this.vercelKeySynced) return;
-    const key = this.deps.config.AI_GATEWAY_API_KEY?.trim();
-    if (!key) return;
-    try {
-      await client.integration.connect.key({
-        integrationID: "vercel",
-        key,
-        label: "Matrix Agent Vercel AI Gateway",
-      });
-      this.vercelKeySynced = true;
-    } catch {
-      // Non-fatal: OpenCode may already have a valid credential configured
-    }
-  }
-
   private async ensureRemoteSession(
     client: OpenCodeClient,
     session: Session,
     workspacePath: string,
     model?: { providerID: string; id: string },
   ): Promise<string> {
-    if (model?.providerID === "vercel") {
-      await this.ensureVercelCredential(client);
-    }
     const modelKey = model ? `${model.providerID}/${model.id}` : undefined;
     let remoteId =
       session.opencodeSessionId && session.opencodeSessionId.startsWith("ses")

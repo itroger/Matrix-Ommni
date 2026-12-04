@@ -24,7 +24,7 @@ export interface BatchEmbeddingResult {
 
 const MAX_CACHE_ENTRIES = 256;
 const BATCH_CHUNK_SIZE = 32;
-const REQUEST_TIMEOUT_MS = 10_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const FAILURE_COOLDOWN_MS = 30_000;
 
 function normalizeL2(vec: number[]): number[] {
@@ -50,10 +50,16 @@ function fitDimensions(vec: number[], targetDim = EMBEDDING_DIM): number[] {
 
 /**
  * Dual-mode Embedding Provider:
- * 1. Uses a real neural OpenAI-compatible `/embeddings` endpoint (Vercel AI Gateway
- *    `openai/text-embedding-3-small` or custom `EMBEDDING_BASE_URL`) when configured.
+ * 1. Uses a real neural OpenAI-compatible `/embeddings` endpoint when a custom
+ *    `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` is configured.
  * 2. Automatically falls back to zero-dependency 1536-dim `computeLocalEmbedding`
- *    when offline or on transient API error (with a 30s circuit-breaker cooldown).
+ *    when no endpoint is configured, offline, or on transient API error
+ *    (with a 30s circuit-breaker cooldown).
+ *
+ * The default endpoint is the bundled `infra/mlx-embeddings/server.py` on
+ * `:8081`. DeepSeek itself has no embeddings API, so none of the chat traffic
+ * is reused for embeddings; when the local server is unavailable the provider
+ * falls back to the built-in hash embedder.
  */
 export class EmbeddingProvider {
   private readonly endpoint: string | null;
@@ -61,39 +67,23 @@ export class EmbeddingProvider {
   private readonly model: string;
   private readonly providerName: string;
   private readonly dimensions: number;
+  private readonly timeoutMs: number;
   private readonly cache = new Map<string, number[]>();
   private circuitOpenUntil = 0;
 
   constructor(config?: Partial<CoreConfig>) {
     this.dimensions = config?.EMBEDDING_DIMENSIONS ?? EMBEDDING_DIM;
+    this.timeoutMs = config?.EMBEDDING_TIMEOUT_MS ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
     const customBase = config?.EMBEDDING_BASE_URL?.trim();
     const customKey = config?.EMBEDDING_API_KEY?.trim();
-    const hasCustomEndpoint =
-      Boolean(customBase) &&
-      customBase !== "http://127.0.0.1:8080/v1" &&
-      Boolean(customKey);
-
-    const gatewayKey = config?.AI_GATEWAY_API_KEY?.trim();
-    const gatewayBase = (config?.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1").replace(
-      /\/+$/,
-      "",
-    );
+    const hasCustomEndpoint = Boolean(customBase) && Boolean(customKey);
 
     if (hasCustomEndpoint && customBase) {
       this.endpoint = `${customBase.replace(/\/+$/, "")}/embeddings`;
       this.apiKey = customKey ?? null;
       this.model = config?.EMBEDDING_MODEL?.trim() || "text-embedding-3-small";
       this.providerName = "custom-embeddings";
-    } else if (gatewayKey) {
-      this.endpoint = `${gatewayBase}/embeddings`;
-      this.apiKey = gatewayKey;
-      const configuredModel = config?.EMBEDDING_MODEL?.trim();
-      this.model =
-        configuredModel && configuredModel.includes("/")
-          ? configuredModel
-          : "openai/text-embedding-3-small";
-      this.providerName = "vercel-ai-gateway";
     } else {
       this.endpoint = null;
       this.apiKey = null;
@@ -190,7 +180,7 @@ export class EmbeddingProvider {
             model: this.model,
             input: chunkTexts,
           }),
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          signal: AbortSignal.timeout(this.timeoutMs),
         });
 
         if (!response.ok) {

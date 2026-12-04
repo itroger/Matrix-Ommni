@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// Bespoke Claude Desktop / Claude Code floating model selector popover
-/// (replaces plain macOS system Menu with rich cards, icons, live status dots, and MLX / Vercel AI Gateway badges).
+/// (replaces plain macOS system Menu with rich cards, icons, live status dots, and MLX / DeepSeek badges).
 public struct ClaudeModelPickerButton: View {
     @Bindable var store: OmniSessionStore
     let palette: ClaudePalette
@@ -24,13 +24,13 @@ public struct ClaudeModelPickerButton: View {
     }
 
     private var cloudReady: Bool {
-        store.health?.services.cloudGateway?.configured ?? false
+        store.health?.services.cloud?.configured ?? false
     }
 
     private var currentDisplay: (shortName: String, source: String, isCloud: Bool) {
         switch store.currentModelTier {
         case .cloudFast, .cloudReasoning:
-            return ("deepseek-v4.1-flash", "Vercel AI Gateway", true)
+            return ("deepseek-chat", "DeepSeek", true)
         case .local:
             return (store.mode == .code ? "gemma-4-26b" : "gemma-4-e4b", "MLX", false)
         }
@@ -62,10 +62,10 @@ public struct ClaudeModelPickerButton: View {
             ),
             ModelOption(
                 tier: .cloudFast,
-                title: "DeepSeek V4.1 Flash",
-                modelId: "deepseek/deepseek-v4.1-flash-1017",
-                source: "Vercel AI Gateway",
-                description: cloudReady ? "云端高速推理已就绪" : "需配置 AI_GATEWAY_API_KEY（当前回退 MLX）",
+                title: "DeepSeek Chat",
+                modelId: "deepseek-chat",
+                source: "DeepSeek",
+                description: cloudReady ? "DeepSeek 官方直连已就绪" : "需配置 DEEPSEEK_API_KEY（当前回退 MLX）",
                 icon: "globe",
                 tint: palette.amber,
                 ready: cloudReady

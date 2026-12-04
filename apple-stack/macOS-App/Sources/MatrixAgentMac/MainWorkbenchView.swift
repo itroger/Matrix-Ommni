@@ -512,7 +512,7 @@ public struct MainWorkbenchView: View {
                 Text(
                     store.mode == .code
                         ? "Code 模式 · OpenCode 2.x 与本地工作区工具链"
-                        : "Chat 模式 · Apple Silicon MLX 与 Vercel AI Gateway 统一路由"
+                        : "Chat 模式 · Apple Silicon MLX 与 DeepSeek 直连统一路由"
                 )
                 .font(.system(size: 13))
                 .foregroundStyle(palette.inkDim)

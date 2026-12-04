@@ -48,7 +48,7 @@ export interface HealthStatus {
     postgres: { ok: boolean; error?: string };
     mlxLocal: { ok: boolean; latencyMs: number; error?: string };
     opencodeV2?: { ok: boolean; version?: string; error?: string };
-    cloudGateway?: { configured: boolean; baseUrl: string; model: string };
+    cloud?: { configured: boolean; baseUrl: string; model: string; provider: string };
     mlxModels?: Array<{ id: string; role: "primary" | "fast" }>;
     mlxQueue: {
       running: boolean;

@@ -324,7 +324,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         postgres: dbHealth,
         mlxLocal: mlxHealth,
         opencodeV2: opencodeHealth,
-        cloudGateway: modelRouter.getCloudGatewayStatus(),
+        cloud: modelRouter.getCloudStatus(),
         embedding: embedder.getInfo(),
         mlxModels: modelRouter.listLocalModels(),
         mlxQueue: modelRouter.mlxQueue.snapshot(),

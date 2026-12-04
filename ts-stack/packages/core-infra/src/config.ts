@@ -31,16 +31,22 @@ const EnvSchema = z.object({
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   MLX_MAX_TOKENS: z.coerce.number().int().positive().default(8192),
 
-  AI_GATEWAY_API_KEY: z.string().optional(),
-  AI_GATEWAY_BASE_URL: z.string().url().default("https://ai-gateway.vercel.sh/v1"),
-  AI_GATEWAY_MODEL: z.string().default("deepseek/deepseek-v4.1-flash-1017"),
+  // DeepSeek direct connection (OpenAI-compatible, no gateway in between).
+  DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com/v1"),
+  DEEPSEEK_API_KEY: z.string().optional(),
+  DEEPSEEK_MODEL: z.string().default("deepseek-chat"),
 
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 
-  EMBEDDING_BASE_URL: z.string().url().default("http://127.0.0.1:8080/v1"),
+  // Local neural embeddings served by `infra/mlx-embeddings/server.py`
+  // (`start-all.sh` launches it on :8081). The 1536-dim pgvector schema is kept
+  // by padding/truncating the native model output in EmbeddingProvider.
+  EMBEDDING_BASE_URL: z.string().url().default("http://127.0.0.1:8081/v1"),
   EMBEDDING_API_KEY: z.string().default("local"),
-  EMBEDDING_MODEL: z.string().default("text-embedding-3-small"),
+  EMBEDDING_MODEL: z.string().default("mlx-community/multilingual-e5-small-mlx"),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(1536),
+  // Generous enough for the first request, which may download model weights.
+  EMBEDDING_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
 
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),

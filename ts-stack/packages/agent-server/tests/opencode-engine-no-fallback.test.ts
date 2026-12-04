@@ -25,7 +25,7 @@ describe("Code mode has no streamText fallback", () => {
       config: loadCoreConfig({ OPENCODE_SERVER_URL: "http://127.0.0.1:9" }),
       modelRouter: {
         resolve: () => ({
-          provider: "vercel-ai-gateway",
+          provider: "deepseek",
           modelId: "deepseek/test",
           isLocal: false,
           model: {},
