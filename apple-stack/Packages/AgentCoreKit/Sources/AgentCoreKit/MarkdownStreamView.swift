@@ -40,7 +40,7 @@ public struct MarkdownStreamView: View {
                 thinkingPanel(thinking)
             }
 
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: theme.blockSpacing) {
                 ForEach(result.blocks) { block in
                     blockView(block)
                 }
@@ -154,6 +154,7 @@ public struct MarkdownStreamView: View {
         switch block.kind {
         case .paragraph(let attributed):
             Text(attributed)
+                .lineSpacing(theme.bodyLineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
 
@@ -169,13 +170,14 @@ public struct MarkdownStreamView: View {
                     .fill(theme.accentColor.opacity(0.4))
                     .frame(width: 2.5)
                 Text(attributed)
+                    .lineSpacing(theme.bodyLineSpacing - 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             .padding(.vertical, 1)
 
         case .list(let ordered, let items):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: theme.bodyLineSpacing - 3) {
                 ForEach(items) { item in
                     HStack(alignment: .top, spacing: 8) {
                         Text(item.marker)
@@ -183,6 +185,7 @@ public struct MarkdownStreamView: View {
                             .foregroundStyle(Color.secondary)
                             .monospacedDigit()
                         Text(item.content)
+                            .lineSpacing(theme.bodyLineSpacing - 3)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
@@ -202,6 +205,7 @@ public struct MarkdownStreamView: View {
                     GridRow {
                         ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
                             Text(column)
+                                .lineSpacing(theme.bodyLineSpacing - 4)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .frame(
@@ -222,6 +226,7 @@ public struct MarkdownStreamView: View {
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { index, cell in
                                 Text(cell)
+                                    .lineSpacing(theme.bodyLineSpacing - 4)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
                                     .frame(

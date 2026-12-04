@@ -192,7 +192,8 @@ public actor MarkdownASTParser {
             let attributed = styledInline(
                 Array(heading.children),
                 size: size,
-                weight: heading.level <= 2 ? .bold : .semibold
+                weight: heading.level <= 2 ? .bold : .semibold,
+                design: theme.headingDesign
             )
             return .heading(level: heading.level, attributed)
 
@@ -321,11 +322,13 @@ public actor MarkdownASTParser {
         _ children: [any Markup],
         size: CGFloat? = nil,
         weight: Font.Weight = .regular,
-        color: Color? = nil
+        color: Color? = nil,
+        design: Font.Design = .default
     ) -> AttributedString {
         var builder = InlineTextBuilder(theme: theme, baseSize: size ?? theme.baseFontSize)
         builder.baseWeight = weight
         builder.baseColor = color
+        builder.baseDesign = design
         for child in children {
             builder.visit(child)
         }
@@ -335,9 +338,10 @@ public actor MarkdownASTParser {
     private func styledInline(
         _ children: [any Markup],
         size: CGFloat,
-        weight: Font.Weight
+        weight: Font.Weight,
+        design: Font.Design = .default
     ) -> AttributedString {
-        inlineAttributedString(children, size: size, weight: weight)
+        inlineAttributedString(children, size: size, weight: weight, design: design)
     }
 }
 
@@ -357,6 +361,7 @@ struct InlineTextBuilder: MarkupWalker {
     let baseSize: CGFloat
     var baseWeight: Font.Weight = .regular
     var baseColor: Color?
+    var baseDesign: Font.Design = .default
 
     private var boldDepth = 0
     private var italicDepth = 0
@@ -438,9 +443,13 @@ struct InlineTextBuilder: MarkupWalker {
             return container
         }
 
-        var font = Font.system(size: baseSize, weight: baseWeight)
+        var font = Font.system(size: baseSize, weight: baseWeight, design: baseDesign)
         if boldDepth > 0 {
-            font = .system(size: baseSize, weight: baseWeight == .bold ? .heavy : .bold)
+            font = .system(
+                size: baseSize,
+                weight: baseWeight == .bold ? .heavy : .bold,
+                design: baseDesign
+            )
         }
         if italicDepth > 0 {
             font = font.italic()

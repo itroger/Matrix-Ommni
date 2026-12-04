@@ -4,14 +4,23 @@ import SwiftUI
 // MARK: - Theme
 
 /// Cross-platform (macOS / iOS) semantic colors and type metrics used by the
-/// markdown engine. `Color` and `Font` are value types and fully `Sendable`.
+/// markdown engine. Defaults mirror the Web workbench's `.claude-streamdown`
+/// prose scale: 15px body on a 1.7 line-height, 14px block rhythm, serif
+/// headings with tight tracking.
 public struct MarkdownTheme: Sendable {
-    /// Base body font size for paragraphs, list items and block quotes.
+    /// Base body font size (Web: 0.9375rem = 15px).
     public let baseFontSize: CGFloat
+    /// Extra per-line spacing so the body lands on a 1.7 line-height
+    /// (Web: `line-height: 1.7` ≈ lineSpacing 7pt at 15pt text).
+    public let bodyLineSpacing: CGFloat
+    /// Vertical rhythm between blocks (Web collapsed margins ≈ 0.875rem).
+    public let blockSpacing: CGFloat
     /// Monospace font size for inline code and code blocks.
     public let codeFontSize: CGFloat
-    /// Heading sizes for levels 1...6.
+    /// Heading sizes for levels 1...6 (Web: 1.5/1.25/1.075/1/0.9375rem).
     public let headingSizes: [CGFloat]
+    /// Heading typeface (Web headings use `--font-serif`).
+    public let headingDesign: Font.Design
     /// Accent used for links and the reasoning side line.
     public let accentColor: Color
     /// Foreground used for inline code text.
@@ -26,9 +35,12 @@ public struct MarkdownTheme: Sendable {
     public let mutedColor: Color
 
     public init(
-        baseFontSize: CGFloat = 14.5,
+        baseFontSize: CGFloat = 15,
+        bodyLineSpacing: CGFloat = 7,
+        blockSpacing: CGFloat = 14,
         codeFontSize: CGFloat = 12.5,
-        headingSizes: [CGFloat] = [24, 20, 17.5, 16, 15, 14.5],
+        headingSizes: [CGFloat] = [24, 20, 17, 16, 15, 14.5],
+        headingDesign: Font.Design = .serif,
         accentColor: Color = .accentColor,
         inlineCodeColor: Color = Color(red: 0.72, green: 0.35, blue: 0.22),
         inlineCodeBackground: Color = Color.primary.opacity(0.06),
@@ -37,8 +49,11 @@ public struct MarkdownTheme: Sendable {
         mutedColor: Color = .secondary
     ) {
         self.baseFontSize = baseFontSize
+        self.bodyLineSpacing = bodyLineSpacing
+        self.blockSpacing = blockSpacing
         self.codeFontSize = codeFontSize
         self.headingSizes = headingSizes
+        self.headingDesign = headingDesign
         self.accentColor = accentColor
         self.inlineCodeColor = inlineCodeColor
         self.inlineCodeBackground = inlineCodeBackground

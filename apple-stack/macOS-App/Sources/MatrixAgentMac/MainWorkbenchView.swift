@@ -1408,11 +1408,16 @@ public struct MainWorkbenchView: View {
 
     /// Markdown theme aligned with the Claude warm dual-theme palette so the
     /// native renderer (headings, code, tables) matches the rest of the app.
+    /// Type scale mirrors the Web workbench: 15px body, 1.7 line-height,
+    /// 14px block rhythm, serif headings.
     private var markdownTheme: MarkdownTheme {
         MarkdownTheme(
-            baseFontSize: 14.5,
+            baseFontSize: 15,
+            bodyLineSpacing: 7,
+            blockSpacing: 14,
             codeFontSize: 12.5,
-            headingSizes: [24, 20, 17.5, 16, 15, 14.5],
+            headingSizes: [24, 20, 17, 16, 15, 14.5],
+            headingDesign: .serif,
             accentColor: palette.terracotta,
             inlineCodeColor: palette.terracotta,
             inlineCodeBackground: palette.sidebar.opacity(0.8),
