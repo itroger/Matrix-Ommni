@@ -28,6 +28,40 @@ function escapeAppleScriptString(value: string): string {
     .replace(/\r?\n/g, "\\n");
 }
 
+/**
+ * Allowlisted macOS browser app names accepted by `open -a`.
+ * `open -a <name>` launches any installed app by name, so an unvalidated
+ * `browser` argument would let the model start arbitrary applications.
+ * Unknown names fall back to the system default browser instead.
+ */
+const ALLOWED_BROWSER_APPS = new Set([
+  "Google Chrome",
+  "Chromium",
+  "Safari",
+  "Firefox",
+  "Arc",
+  "Brave Browser",
+  "Microsoft Edge",
+  "Opera",
+  "DuckDuckGo",
+]);
+
+/** Returns the allowlisted browser name, or undefined to use the default browser. */
+function resolveBrowserApp(input: unknown): string | undefined {
+  const name = String(input ?? "Google Chrome").trim() || "Google Chrome";
+  return ALLOWED_BROWSER_APPS.has(name) ? name : undefined;
+}
+
+/** Opens a URL in the given browser, falling back to the default browser. */
+async function openUrlInBrowser(browser: string | undefined, url: string): Promise<void> {
+  const argv = browser ? ["open", "-a", browser, url] : ["open", url];
+  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
+  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+  if (exitCode !== 0) {
+    throw new Error(`Failed to open browser: ${stderr.trim()}`);
+  }
+}
+
 async function runAppleScript(script: string): Promise<string> {
   const proc = Bun.spawn(["osascript", "-e", script], {
     stdout: "pipe",
@@ -105,7 +139,10 @@ export class MCPRegistry {
         name: namespaced,
         serverId: config.id,
         description: remoteTool.description ?? "",
-        riskLevel: config.defaultRiskLevel ?? "medium",
+        // Third-party tool behavior is unknowable: default to "high" so every
+        // call must pass the approval gate unless the operator explicitly
+        // lowers the level via `defaultRiskLevel` in the server config.
+        riskLevel: config.defaultRiskLevel ?? "high",
         inputSchema: (remoteTool.inputSchema as Record<string, unknown>) ?? {},
         execute: async (args) => {
           return client.callTool({
@@ -224,7 +261,8 @@ export class MCPRegistry {
           query: { type: "string", description: "Search keywords to look up in the browser" },
           browser: {
             type: "string",
-            description: 'macOS browser app name, defaults to "Google Chrome"',
+            description:
+              'macOS browser app name (allowlisted: Google Chrome, Safari, Firefox, Arc, Brave, Edge, etc.). Unknown names use the system default browser.',
           },
           engine: {
             type: "string",
@@ -236,7 +274,7 @@ export class MCPRegistry {
       execute: async (args) => {
         const query = String(args.query ?? "").trim();
         if (!query) throw new Error("query is required");
-        const browser = String(args.browser ?? "Google Chrome").trim() || "Google Chrome";
+        const browser = resolveBrowserApp(args.browser);
         const engine = String(args.engine ?? "google").toLowerCase();
 
         const encoded = encodeURIComponent(query);
@@ -247,24 +285,8 @@ export class MCPRegistry {
               ? `https://www.bing.com/search?q=${encoded}`
               : `https://www.google.com/search?q=${encoded}`;
 
-        const proc = Bun.spawn(["open", "-a", browser, url], {
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [stderr, exitCode] = await Promise.all([
-          new Response(proc.stderr).text(),
-          proc.exited,
-        ]);
-        if (exitCode !== 0) {
-          // Fallback to system default browser if requested browser app is not installed
-          const fallback = Bun.spawn(["open", url], { stdout: "pipe", stderr: "pipe" });
-          const fbCode = await fallback.exited;
-          if (fbCode !== 0) {
-            throw new Error(`Failed to open browser: ${stderr.trim()}`);
-          }
-          return { opened: true, browser: "default", url, query };
-        }
-        return { opened: true, browser, url, query };
+        await openUrlInBrowser(browser, url);
+        return { opened: true, browser: browser ?? "default", url, query };
       },
     });
 
@@ -280,7 +302,8 @@ export class MCPRegistry {
           url: { type: "string", description: "Full http:// or https:// URL to open" },
           browser: {
             type: "string",
-            description: 'macOS browser app name, defaults to "Google Chrome"',
+            description:
+              'macOS browser app name (allowlisted: Google Chrome, Safari, Firefox, Arc, Brave, Edge, etc.). Unknown names use the system default browser.',
           },
         },
       },
@@ -289,26 +312,20 @@ export class MCPRegistry {
         if (!/^https?:\/\//i.test(rawUrl)) {
           throw new Error("URL must start with http:// or https://");
         }
-        const browser = String(args.browser ?? "Google Chrome").trim() || "Google Chrome";
-        const proc = Bun.spawn(["open", "-a", browser, rawUrl], {
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const exitCode = await proc.exited;
-        if (exitCode !== 0) {
-          const fallback = Bun.spawn(["open", rawUrl], { stdout: "pipe", stderr: "pipe" });
-          await fallback.exited;
-          return { opened: true, browser: "default", url: rawUrl };
-        }
-        return { opened: true, browser, url: rawUrl };
+        const browser = resolveBrowserApp(args.browser);
+        await openUrlInBrowser(browser, rawUrl);
+        return { opened: true, browser: browser ?? "default", url: rawUrl };
       },
     });
 
     this.registerTool({
       name: "apple.app.open",
       serverId: "builtin-apple",
-      description: 'Launch or focus a macOS application by name (e.g. "Google Chrome", "Notes", "Calendar").',
-      riskLevel: "low",
+      description: 'Launch or focus a macOS application by name (e.g. "Google Chrome", "Notes", "Calendar"). Requires user approval.',
+      // `open -a <name>` can launch any installed app, so this cannot be
+      // treated as a read-only/low-risk tool; medium routes it through the
+      // approval gate on every call.
+      riskLevel: "medium",
       inputSchema: {
         type: "object",
         required: ["appName"],

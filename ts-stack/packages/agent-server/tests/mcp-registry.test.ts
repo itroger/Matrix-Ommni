@@ -28,6 +28,18 @@ describe("MCPRegistry built-in tools", () => {
     expect(enabledNames).toContain("apple.browser.open_url");
   });
 
+  test("apple.app.open requires approval (medium) and browsers are allowlisted", () => {
+    const registry = new MCPRegistry({ enableAppleScripts: true });
+    const openApp = registry.listTools().find((tool) => tool.name === "apple.app.open");
+    expect(openApp?.riskLevel).toBe("medium");
+
+    // Browser tools document the allowlist in their schema description.
+    const search = registry.listTools().find((tool) => tool.name === "apple.browser.search");
+    const openUrl = registry.listTools().find((tool) => tool.name === "apple.browser.open_url");
+    expect(String(search?.inputSchema.properties?.browser?.description)).toContain("allowlisted");
+    expect(String(openUrl?.inputSchema.properties?.browser?.description)).toContain("allowlisted");
+  });
+
   test("git.status inspects a real workspace without external helpers", async () => {
     const repo = mkdtempSync(join(tmpdir(), "matrix-mcp-git-"));
     try {
