@@ -109,6 +109,7 @@ export function Workbench() {
 
   const isEmpty = wb.transcript.length === 0;
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
+  const cloudModel = wb.health?.services.cloud?.model;
   const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
 
   const handleRecall = async (index: number) => {
@@ -125,6 +126,7 @@ export function Workbench() {
       modelTier={wb.modelTier}
       workspacePath={wb.workspacePath}
       cloudConfigured={cloudConfigured}
+      cloudModel={cloudModel}
       mlxReady={mlxReady}
       isRunning={wb.isRunning}
       liveTps={wb.liveTps}

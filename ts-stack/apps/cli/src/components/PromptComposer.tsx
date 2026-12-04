@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { KeyBinding, TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
+import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { matchSlashSuggestions } from "../commands.ts";
 import { useApp } from "../state/app-context.tsx";
@@ -187,7 +188,12 @@ export function PromptComposer(props: PromptComposerProps) {
   const modelSummary = createMemo(() => {
     const tier = app.modelTier();
     if (tier === "cloud-reasoning" || tier === "cloud-fast") {
-      return { model: "deepseek-chat", provider: "DeepSeek" };
+      return {
+        model: formatModelDisplayName(
+          app.health()?.services.cloud?.model ?? "deepseek-flash",
+        ),
+        provider: "DeepSeek",
+      };
     }
     if (app.mode() === "code") {
       return { model: "gemma-4-26b-a4b-it-4bit", provider: "MLX" };

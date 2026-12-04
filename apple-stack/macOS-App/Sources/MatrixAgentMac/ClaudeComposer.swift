@@ -27,10 +27,14 @@ public struct ClaudeModelPickerButton: View {
         store.health?.services.cloud?.configured ?? false
     }
 
+    private var cloudModelId: String {
+        store.health?.services.cloud?.model ?? "deepseek-flash"
+    }
+
     private var currentDisplay: (shortName: String, source: String, isCloud: Bool) {
         switch store.currentModelTier {
         case .cloudFast, .cloudReasoning:
-            return ("deepseek-chat", "DeepSeek", true)
+            return (ModelDisplayName.cloud(cloudModelId), "DeepSeek", true)
         case .local:
             return (store.mode == .code ? "gemma-4-26b" : "gemma-4-e4b", "MLX", false)
         }
@@ -62,8 +66,8 @@ public struct ClaudeModelPickerButton: View {
             ),
             ModelOption(
                 tier: .cloudFast,
-                title: "DeepSeek Chat",
-                modelId: "deepseek-chat",
+                title: ModelDisplayName.cloud(cloudModelId),
+                modelId: cloudModelId,
                 source: "DeepSeek",
                 description: cloudReady ? "DeepSeek 官方直连已就绪" : "需配置 DEEPSEEK_API_KEY（当前回退 MLX）",
                 icon: "globe",

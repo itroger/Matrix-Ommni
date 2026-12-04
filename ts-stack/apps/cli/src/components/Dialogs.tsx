@@ -1,4 +1,5 @@
 import type { ModelTier } from "@matrix-agent/shared-types";
+import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import { createMemo, For, Match, Show, Switch } from "solid-js";
 import { BUILTIN_SLASH_COMMANDS } from "../commands.ts";
 import { useApp } from "../state/app-context.tsx";
@@ -17,7 +18,7 @@ const MODEL_TIERS: Array<{ id: ModelTier; title: string; subtitle: string; badge
   {
     id: "cloud-fast",
     title: "DeepSeek 直连",
-    subtitle: "deepseek-chat",
+    subtitle: "DeepSeek V4.1 Flash",
     badge: "DeepSeek",
   },
 ];
@@ -194,7 +195,12 @@ function ModelTierDialog() {
     MODEL_TIERS.map((tier) => ({
       id: tier.id,
       title: tier.title,
-      subtitle: tier.subtitle,
+      subtitle:
+        tier.id === "cloud-fast"
+          ? formatModelDisplayName(
+              app.health()?.services.cloud?.model ?? "deepseek-flash",
+            )
+          : tier.subtitle,
       rightBadge: tier.badge,
       current: app.modelTier() === tier.id,
       value: tier.id,

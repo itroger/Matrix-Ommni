@@ -19,6 +19,40 @@ public enum ClientPlatform: String, Codable, Sendable {
     case ios
 }
 
+public enum ModelDisplayName {
+    /// Human-readable labels for cloud model IDs. Keep in sync with
+    /// `ts-stack/packages/shared-types/src/model-display.ts`.
+    private static let cloudLabels: [String: String] = [
+        "deepseek-flash": "DeepSeek V4.1 Flash",
+        "deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash 1017",
+        "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash 1017",
+        "deepseek-chat": "DeepSeek Chat",
+        "deepseek-reasoner": "DeepSeek Reasoner",
+    ]
+
+    /// Resolves the configured cloud model ID into a display name. Unknown IDs
+    /// are humanized instead of showing a stale alias.
+    public static func cloud(_ modelId: String?) -> String {
+        guard let raw = modelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return "DeepSeek"
+        }
+        if let known = cloudLabels[raw] {
+            return known
+        }
+
+        let words = raw.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "/" })
+        let name = words.map { word -> String in
+            if word.lowercased() == "deepseek" { return "DeepSeek" }
+            if word.count <= 3, word.contains(where: { $0.isNumber }) {
+                return word.uppercased()
+            }
+            return String(word.prefix(1)).uppercased() + String(word.dropFirst())
+        }.joined(separator: " ")
+        return name.isEmpty ? "DeepSeek" : name
+    }
+}
+
 public enum ModelTier: String, Codable, Sendable, CaseIterable {
     case local
     case cloudFast = "cloud-fast"
@@ -37,10 +71,10 @@ public enum ModelTier: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    public func displayTitle(for mode: InteractionMode) -> String {
+    public func displayTitle(for mode: InteractionMode, cloudModel: String? = nil) -> String {
         switch self {
         case .local: return mode == .code ? "Gemma 4 26B" : "Gemma 4 E4B"
-        case .cloudFast, .cloudReasoning: return "DeepSeek Chat"
+        case .cloudFast, .cloudReasoning: return ModelDisplayName.cloud(cloudModel)
         }
     }
 }

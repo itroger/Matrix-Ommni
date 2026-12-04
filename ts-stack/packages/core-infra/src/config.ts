@@ -34,7 +34,7 @@ const EnvSchema = z.object({
   // DeepSeek direct connection (OpenAI-compatible, no gateway in between).
   DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com/v1"),
   DEEPSEEK_API_KEY: z.string().optional(),
-  DEEPSEEK_MODEL: z.string().default("deepseek-chat"),
+  DEEPSEEK_MODEL: z.string().default("deepseek-flash"),
 
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 

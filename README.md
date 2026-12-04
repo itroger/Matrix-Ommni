@@ -9,7 +9,7 @@
 - **本地 + 云端混合推理路由**
   - **本地推理（MLX）**：Apple Silicon + `mlx-lm`（`mlx_lm.server` `:8080`），配置 `mlx-community/gemma-4-26b-a4b-it-4bit`（主模型）与 `mlx-community/gemma-4-e4b-it-OptiQ-4bit`（轻量快速模型），内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。
   - **本地嵌入（mlx-embeddings）**：`infra/mlx-embeddings/server.py` 在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/multilingual-e5-small-mlx`；原生向量按 `EMBEDDING_DIMENSIONS=1536` 补零/截断后写入 pgvector，模型不可用时自动回落本地哈希。
-  - **云端直连（DeepSeek 官方）**：通过 OpenAI 兼容接口 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`）直连云端模型 `deepseek-chat`，不再经过任何 AI Gateway 中转。
+  - **云端直连（DeepSeek 官方）**：通过 OpenAI 兼容接口 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`）直连云端模型 **DeepSeek V4.1 Flash**（`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **同对话自由切换模型，Chat / Code 模式严格隔离**：历史记录按当前模式隔离展示，同一会话内随时可切换本地 MLX 与云端模型。
 
 - **同构双核后端（`ts-stack/packages/agent-server`）**

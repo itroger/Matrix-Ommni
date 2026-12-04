@@ -1,0 +1,37 @@
+/**
+ * Human-readable labels for cloud model IDs. Keep this in sync across clients so
+ * the UI never shows a bare API alias such as `deepseek-chat` when the concrete
+ * model is known.
+ */
+const CLOUD_MODEL_LABELS: Readonly<Record<string, string>> = {
+  "deepseek-flash": "DeepSeek V4.1 Flash",
+  "deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash 1017",
+  "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash 1017",
+  "deepseek-chat": "DeepSeek Chat",
+  "deepseek-reasoner": "DeepSeek Reasoner",
+};
+
+/**
+ * Converts a configured cloud model ID into a display name. Unknown IDs are
+ * humanized (e.g. `vendor/model-name` → `Vendor Model Name`) so new models do
+ * not fall back to a stale hardcoded label.
+ */
+export function formatModelDisplayName(modelId?: string | null): string {
+  const id = modelId?.trim();
+  if (!id) return "DeepSeek";
+
+  const known = CLOUD_MODEL_LABELS[id];
+  if (known) return known;
+
+  const name = id
+    .split(/[-_/]+/)
+    .filter(Boolean)
+    .map((part) => {
+      if (part.toLowerCase() === "deepseek") return "DeepSeek";
+      if (part.length <= 3 && /\d/.test(part)) return part.toUpperCase();
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(" ");
+
+  return name || "DeepSeek";
+}

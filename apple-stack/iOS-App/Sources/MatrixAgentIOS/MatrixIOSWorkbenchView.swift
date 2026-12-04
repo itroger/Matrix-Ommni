@@ -98,7 +98,7 @@ public struct MatrixIOSWorkbenchView: View {
                     Spacer(minLength: 100)
                     Text(store.mode == .code ? "准备好开始编码了吗？" : "今天想聊点什么？")
                         .font(.system(.title2, design: .serif))
-                    Text("\(store.currentModelTier.displayTitle(for: store.mode)) · \(store.currentModelTier.sourceBadge)")
+                    Text("\(store.currentModelTier.displayTitle(for: store.mode, cloudModel: store.health?.services.cloud?.model ?? "deepseek-flash")) · \(store.currentModelTier.sourceBadge)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -179,7 +179,7 @@ public struct MatrixIOSWorkbenchView: View {
     }
 
     private func tierTitle(_ tier: ModelTier) -> String {
-        "\(tier.displayTitle(for: store.mode)) (\(tier.sourceBadge))"
+        "\(tier.displayTitle(for: store.mode, cloudModel: store.health?.services.cloud?.model ?? "deepseek-flash")) (\(tier.sourceBadge))"
     }
 
     private func tierMenuButton(_ tier: ModelTier) -> some View {

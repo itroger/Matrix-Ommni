@@ -1,6 +1,7 @@
 "use client";
 
 import type { WorkspaceListResponse } from "@matrix-agent/client-sdk";
+import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import type { ChatAttachment, InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
@@ -26,6 +27,7 @@ export interface ComposerProps {
   workspacePath?: string;
   modelLocked?: boolean;
   cloudConfigured?: boolean;
+  cloudModel?: string;
   mlxReady?: boolean;
   isRunning: boolean;
   liveTps: number;
@@ -43,11 +45,13 @@ function resolveModelDisplay(
   mode: InteractionMode,
   tier: ModelTier,
   cloudConfigured: boolean,
+  cloudModel?: string,
 ): { shortName: string; fullModel: string; source: "MLX" | "DeepSeek" } {
   if (tier === "cloud-reasoning" || tier === "cloud-fast") {
+    const modelId = cloudModel?.trim() || "deepseek-flash";
     return {
-      shortName: "deepseek-chat",
-      fullModel: "deepseek-chat",
+      shortName: formatModelDisplayName(modelId),
+      fullModel: modelId,
       source: "DeepSeek",
     };
   }
@@ -73,6 +77,7 @@ export function Composer({
   workspacePath = "",
   modelLocked = false,
   cloudConfigured = false,
+  cloudModel,
   mlxReady = false,
   isRunning,
   liveTps,
@@ -339,7 +344,7 @@ export function Composer({
     }
   };
 
-  const modelDisplay = resolveModelDisplay(mode, modelTier, cloudConfigured);
+  const modelDisplay = resolveModelDisplay(mode, modelTier, cloudConfigured, cloudModel);
   const canSend = (draft.trim().length > 0 || attachments.length > 0) && !disabled;
 
   const modelOptions: Array<{
@@ -360,8 +365,8 @@ export function Composer({
     },
     {
       tier: "cloud-fast",
-      title: "DeepSeek Chat",
-      modelId: "deepseek-chat",
+      title: formatModelDisplayName(cloudModel?.trim() || "deepseek-flash"),
+      modelId: cloudModel?.trim() || "deepseek-flash",
       source: "DeepSeek",
       desc: cloudConfigured ? "DeepSeek 官方直连已就绪" : "需在 .env 配置 DEEPSEEK_API_KEY（当前回退 MLX）",
       ready: cloudConfigured,
