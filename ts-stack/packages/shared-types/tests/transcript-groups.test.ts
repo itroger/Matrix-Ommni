@@ -113,3 +113,22 @@ describe("summarizeActivity", () => {
     expect(summary.hasError).toBe(false);
   });
 });
+
+describe("groupTranscriptForRender standalone tools", () => {
+  test("lifts matching tool parts out of activity folds", () => {
+    const tool = (callId: string, toolName: string) => ({
+      kind: "tool" as const,
+      partId: callId,
+      callId,
+      toolName,
+      args: {},
+      status: "success" as const,
+      startedAt: "2026-01-01T00:00:00Z",
+    });
+    const groups = groupTranscriptForRender(
+      [tool("a", "read"), tool("b", "todowrite"), tool("c", "grep")],
+      { isStandalone: (p) => p.toolName === "todowrite" },
+    );
+    expect(groups.map((g) => g.kind)).toEqual(["activity", "standalone", "activity"]);
+  });
+});

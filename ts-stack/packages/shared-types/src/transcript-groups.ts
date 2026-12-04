@@ -12,7 +12,20 @@ export type TranscriptRenderGroup =
       kind: "activity";
       id: string;
       parts: ActivityPart[];
+    }
+  | {
+      kind: "standalone";
+      id: string;
+      part: Extract<TranscriptPart, { kind: "tool" }>;
     };
+
+export interface GroupTranscriptOptions {
+  /**
+   * Tool parts for which this returns true are lifted out of activity folds and
+   * rendered as their own always-visible block (e.g. todo lists, questions).
+   */
+  isStandalone?: (part: Extract<TranscriptPart, { kind: "tool" }>) => boolean;
+}
 
 /**
  * Groups adjacent reasoning/tool parts into one collapsible activity block while
@@ -20,7 +33,10 @@ export type TranscriptRenderGroup =
  * transcript: `Worked for …` folds execution steps, but conversational answers
  * always stay visible.
  */
-export function groupTranscriptForRender(parts: TranscriptPart[]): TranscriptRenderGroup[] {
+export function groupTranscriptForRender(
+  parts: TranscriptPart[],
+  options: GroupTranscriptOptions = {},
+): TranscriptRenderGroup[] {
   const groups: TranscriptRenderGroup[] = [];
   let activity: ActivityPart[] = [];
   let activityId = "";
@@ -40,6 +56,12 @@ export function groupTranscriptForRender(parts: TranscriptPart[]): TranscriptRen
     if (part.kind === "text") {
       flushActivity();
       groups.push({ kind: "text", id: part.partId, part });
+      continue;
+    }
+
+    if (part.kind === "tool" && options.isStandalone?.(part)) {
+      flushActivity();
+      groups.push({ kind: "standalone", id: part.partId, part });
       continue;
     }
 

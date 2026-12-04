@@ -28,6 +28,39 @@ import {
   TerminalIcon,
   UndoIcon,
 } from "../icons.tsx";
+import {
+  friendlyToolLabel,
+  isQuestionTool,
+  isTodoTool,
+  QuestionCard,
+  TodoCard,
+} from "./StructuredParts.tsx";
+
+/** Compact, non-animated markdown renderer for reasoning text. */
+function ReasoningMarkdown({ text }: { text: string }) {
+  return (
+    <div className="claude-streamdown reasoning-md">
+      <StreamdownErrorBoundary content={text}>
+        <Streamdown
+          mode="static"
+          plugins={STREAMDOWN_PLUGINS}
+          shikiTheme={STREAMDOWN_SHIKI_THEME}
+          controls={STREAMDOWN_CONTROLS}
+          components={STREAMDOWN_COMPONENTS}
+          mermaid={STREAMDOWN_MERMAID}
+        >
+          {text}
+        </Streamdown>
+      </StreamdownErrorBoundary>
+    </div>
+  );
+}
+
+/** Last non-empty line of streaming reasoning, used as a live one-line preview. */
+function reasoningTail(text: string): string {
+  const lines = text.trim().split("\n").map((l) => l.trim()).filter(Boolean);
+  return (lines[lines.length - 1] ?? "").replace(/^[#>*\-\s]+/, "").slice(0, 160);
+}
 
 const STREAMDOWN_SHIKI_THEME: ["github-light", "github-dark"] = [
   "github-light",
@@ -182,27 +215,30 @@ function ReasoningBlock({
 }) {
   const [open, setOpen] = useState(false);
   // Reasoning stays collapsed by default (header only); the user opts in to the
-  // full chain of thought. Auto-expanding on `streaming` made the block pop
-  // open, vanish once the answer started, then reappear after completion.
+  // full chain of thought. While streaming, a one-line live preview is shown.
   const expanded = open;
+  const tail = streaming && !expanded ? reasoningTail(text) : "";
 
   return (
     <div className="mb-3 overflow-hidden rounded-xl border border-border/75 bg-sidebar/60">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left font-mono text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
       >
         <ChevronIcon
-          className={cn("h-3 w-3 transition-transform duration-150", expanded && "rotate-90")}
+          className={cn("h-3 w-3 shrink-0 transition-transform duration-150", expanded && "rotate-90")}
         />
-        <span>
-          {streaming ? "正在思考..." : elapsedSec ? `已思考 ${elapsedSec}` : "思考过程"}
+        <SparkIcon className="h-3.5 w-3.5 shrink-0" />
+        <span className={cn("shrink-0 font-medium", streaming && "shimmer-text")}>
+          {streaming ? "正在思考" : elapsedSec ? `已思考 ${elapsedSec}` : "思考过程"}
         </span>
+        {tail && <span className="min-w-0 truncate italic text-ink-dim/80">{tail}</span>}
       </button>
       {expanded && (
-        <div className="max-h-64 overflow-y-auto overscroll-contain border-t border-border/50 px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-dim">
-          {text.trim()}
+        <div className="max-h-80 overflow-y-auto overscroll-contain border-t border-border/50 px-3.5 py-2.5">
+          <ReasoningMarkdown text={text.trim()} />
         </div>
       )}
     </div>
@@ -256,7 +292,7 @@ function ToolCallRow({ tool }: { tool: WebToolCall }) {
       : tool.status === "error"
         ? "bg-crimson"
         : "bg-sage";
-  const toolLabel = displayToolName(tool);
+  const toolLabel = friendlyToolLabel(displayToolName(tool));
 
   const duration =
     tool.startedAtMs && tool.completedAtMs
@@ -396,7 +432,15 @@ function ActivityGroup({
     summary.startedAtMs !== undefined && summary.completedAtMs !== undefined
       ? `${Math.max(0.1, (summary.completedAtMs - summary.startedAtMs) / 1000).toFixed(1)}s`
       : elapsedSec;
-  const label = active ? "正在执行…" : duration ? `已工作 ${duration}` : "执行过程";
+  const label = active ? "正在执行" : duration ? `已工作 ${duration}` : "执行过程";
+  // Live "current step" shown in the collapsed header while the turn runs.
+  const lastPart = parts[parts.length - 1];
+  const currentStep =
+    active && !expanded && lastPart
+      ? lastPart.kind === "reasoning"
+        ? `思考：${reasoningTail(lastPart.text)}`
+        : `${friendlyToolLabel(displayToolName(toWebToolCall(lastPart)))} ${toolArgPreview(lastPart.args)}`.trim()
+      : "";
   const meta = [
     summary.toolCount > 0 ? `${summary.toolCount} 次工具调用` : "",
     summary.reasoningCount > 0 ? `${summary.reasoningCount} 段思考` : "",
@@ -419,15 +463,22 @@ function ActivityGroup({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left font-mono text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
       >
         <ChevronIcon
-          className={cn("h-3 w-3 transition-transform duration-150", expanded && "rotate-90")}
+          className={cn("h-3 w-3 shrink-0 transition-transform duration-150", expanded && "rotate-90")}
         />
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
-        <SparkIcon className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
-        <span className="font-medium text-ink-muted">{label}</span>
-        {meta && <span className="ml-auto truncate text-[10.5px] text-ink-dim">{meta}</span>}
+        <span className={cn("shrink-0 font-medium text-ink-muted", active && "shimmer-text")}>
+          {label}
+        </span>
+        {currentStep && (
+          <span className="min-w-0 truncate font-mono text-[11px] text-ink-dim">{currentStep}</span>
+        )}
+        {meta && !currentStep && (
+          <span className="ml-auto shrink-0 font-mono text-[10.5px] text-ink-dim">{meta}</span>
+        )}
       </button>
       {expanded && (
         <div className="border-t border-border/50 px-3 py-2">
@@ -436,9 +487,9 @@ function ActivityGroup({
               part.kind === "reasoning" ? (
                 <div
                   key={part.partId}
-                  className="rounded-lg bg-canvas/50 px-2.5 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-dim"
+                  className="max-h-72 overflow-y-auto overscroll-contain rounded-lg bg-canvas/50 px-3 py-2"
                 >
-                  {part.text.trim()}
+                  <ReasoningMarkdown text={part.text.trim()} />
                 </div>
               ) : (
                 <ToolCallRow key={part.callId} tool={toWebToolCall(part)} />
@@ -460,11 +511,26 @@ function PartsTimeline({
   elapsedSec: string;
   streaming: boolean;
 }) {
-  const groups = groupTranscriptForRender(parts);
+  // Only the latest todo snapshot is lifted out (earlier ones stay in the fold);
+  // every question is shown so the user sees what was asked and answered.
+  let lastTodoCallId: string | undefined;
+  for (const part of parts) {
+    if (part.kind === "tool" && isTodoTool(part.toolName)) lastTodoCallId = part.callId;
+  }
+  const groups = groupTranscriptForRender(parts, {
+    isStandalone: (part) => part.callId === lastTodoCallId || isQuestionTool(part.toolName),
+  });
   return (
     <>
       {groups.map((group, index) => {
         const isLast = index === groups.length - 1;
+        if (group.kind === "standalone") {
+          return isTodoTool(group.part.toolName) ? (
+            <TodoCard key={group.id} part={group.part} />
+          ) : (
+            <QuestionCard key={group.id} part={group.part} />
+          );
+        }
         if (group.kind === "activity") {
           return (
             <ActivityGroup
@@ -845,9 +911,15 @@ export function TranscriptView({
                       />
                     )}
 
-                    {entry.tools.map((tool) => (
-                      <ToolCallRow key={tool.callId} tool={tool} />
-                    ))}
+                    {entry.tools.map((tool) =>
+                      isTodoTool(tool.toolName) ? (
+                        <TodoCard key={tool.callId} part={tool} />
+                      ) : isQuestionTool(tool.toolName) ? (
+                        <QuestionCard key={tool.callId} part={tool} />
+                      ) : (
+                        <ToolCallRow key={tool.callId} tool={tool} />
+                      ),
+                    )}
 
                     <DiffChips
                       diffs={entry.diffs}

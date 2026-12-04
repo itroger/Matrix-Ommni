@@ -272,6 +272,8 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
                 />
               );
             }
+            // The CLI does not request standalone groups; guard for type narrowing.
+            if (group.kind !== "text") return null;
             return (
               <box width="100%" paddingLeft={1}>
                 <markdown
