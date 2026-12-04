@@ -3,8 +3,9 @@ import WebKit
 
 /// Offline asset host for the single-instance WKWebView.
 ///
-/// Serves the Next.js static export (HTML / JS / CSS / Wasm / fonts) from the
-/// App Bundle under the custom `app://local/` scheme. Using a custom scheme —
+/// Serves the WKWebView render bundle (Vite + React SPA built from
+/// `ts-stack/apps/webview`: HTML / JS / CSS / Wasm / fonts) from the App
+/// Bundle under the custom `app://local/` scheme. Using a custom scheme —
 /// instead of `loadFileURL` — avoids `file://` CORS restrictions that break
 /// ES Module imports, Wasm instantiation and web fonts.
 public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
@@ -24,6 +25,26 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
         self.bundle = bundle
         self.rootSubdirectory = rootSubdirectory
         super.init()
+    }
+
+    /// Bundles probed for the render bundle, in order:
+    /// 1. The injected bundle (`.main` → `<App>.app/Contents/Resources` when
+    ///    packaged, which is the production path).
+    /// 2. SPM sibling resource bundles (`<Target>_<Target>.bundle`) next to
+    ///    the executable, which is where SwiftPM stages `.copy` resources for
+    ///    `swift run` development builds.
+    private var candidateBundles: [Bundle] {
+        var bundles = [bundle]
+        if let execURL = Bundle.main.executableURL {
+            let parent = execURL.deletingLastPathComponent()
+            let contents = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+            for entry in contents where entry.hasSuffix(".bundle") {
+                if let b = Bundle(url: parent.appendingPathComponent(entry)) {
+                    bundles.append(b)
+                }
+            }
+        }
+        return bundles
     }
 
     // MARK: - WKURLSchemeHandler
@@ -59,11 +80,18 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
         var subpath = url.path.isEmpty ? "index.html" : url.path
         subpath.removeFirstIfSlash()
 
-        guard let fileURL = bundle.url(
-            forResource: (subpath as NSString).deletingPathExtension,
-            withExtension: (subpath as NSString).pathExtension,
-            subdirectory: rootSubdirectory
-        ) else {
+        // Probe the production bundle first, then SPM staging bundles.
+        var fileURL: URL?
+        for candidate in candidateBundles {
+            fileURL = candidate.url(
+                forResource: (subpath as NSString).deletingPathExtension,
+                withExtension: (subpath as NSString).pathExtension,
+                subdirectory: rootSubdirectory
+            )
+            if fileURL != nil { break }
+        }
+
+        guard let fileURL else {
             // Dev ergonomics: log what the web layer asked for, then 404.
             #if DEBUG
             print("[LocalAssetSchemeHandler] 404 \(subpath)")
@@ -115,7 +143,7 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
         task.didFinish()
     }
 
-    /// Common MIME types for a Next.js static export plus Shiki/KaTeX assets.
+    /// Common MIME types for the Vite render bundle plus Shiki/KaTeX assets.
     nonisolated static func mime(for url: URL) -> String {
         switch url.pathExtension.lowercased() {
         case "html", "htm":            return "text/html; charset=utf-8"

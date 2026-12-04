@@ -1,33 +1,19 @@
 import type { SVGProps } from "react";
 
+// Shared transcript icons live in @matrix-agent/markdown-renderer so the
+// WKWebView render bundle renders pixel-identical UI; re-export here for the
+// existing import sites inside the web app.
+export {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronIcon,
+  CopyIcon,
+  MatrixLogoIcon,
+  SparkIcon,
+  TerminalIcon,
+} from "@matrix-agent/markdown-renderer";
+
 type IconProps = SVGProps<SVGSVGElement>;
-
-export function MatrixLogoIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 120 120" fill="none" {...props}>
-      <path
-        d="M42 20H26C21.5817 20 18 23.5817 18 28V92C18 96.4183 21.5817 100 26 100H42V88H30V32H42V20Z"
-        fill="currentColor"
-      />
-      <path
-        d="M78 20H94C98.4183 20 102 23.5817 102 28V92C102 96.4183 98.4183 100 94 100H78V88H90V32H78V20Z"
-        fill="currentColor"
-      />
-      <rect x="42" y="42" width="15" height="15" rx="3" fill="currentColor" />
-      <rect x="63" y="42" width="15" height="15" rx="3" fill="var(--cl-terracotta)" />
-      <rect x="42" y="63" width="15" height="15" rx="3" fill="currentColor" />
-      <rect x="63" y="63" width="15" height="15" rx="3" fill="currentColor" />
-    </svg>
-  );
-}
-
-export function SparkIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" />
-    </svg>
-  );
-}
 
 export function PlusIcon(props: IconProps) {
   return (
@@ -88,34 +74,10 @@ export function DiffIcon(props: IconProps) {
   );
 }
 
-export function TerminalIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="m5 8 5 4-5 4m7 0h7" />
-    </svg>
-  );
-}
-
 export function ChatIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
       <path strokeLinecap="round" strokeLinejoin="round" d="M5 18.5V6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H9l-4 2.5Z" />
-    </svg>
-  );
-}
-
-export function ChevronIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="m9 6 6 6-6 6" />
-    </svg>
-  );
-}
-
-export function ChevronDownIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
     </svg>
   );
 }
@@ -198,23 +160,6 @@ export function ArrowUpIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
       <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m0 0-5 5m5-5 5 5" />
-    </svg>
-  );
-}
-
-export function CheckIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="m5 12.5 4.5 4.5L19 7.5" />
-    </svg>
-  );
-}
-
-export function CopyIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <rect x="9" y="9" width="11" height="11" rx="2" />
-      <path strokeLinecap="round" d="M5 15V6a2 2 0 0 1 2-2h9" />
     </svg>
   );
 }

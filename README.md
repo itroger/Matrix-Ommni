@@ -32,6 +32,11 @@
   - **macOS 桌面端（`apple-stack/macOS-App`）**：Swift 6 Strict Concurrency + SwiftUI + AppKit，**主窗口 + 全局悬浮窗双形态**（Dock 完整工作台 + 菜单栏常驻 + `⌥Space` / `⌥⇧Space` 随时呼出毛玻璃 `NSPanel` 悬浮窗 + `AXUIElement` 捕获前台应用与选中文本），Chat 模式内置原生 `记忆 / 工作流 / 知识库（含 NSOpenPanel 目录选择）/ 协作 / 观测` 右侧抽屉，配套一键 `.app` 打包脚本。
   - **iOS 18 移动端（`apple-stack/iOS-App`）**：Swift 6 + SwiftUI + 端侧语音输入（`Speech`）+ 锁屏可交互审批通知（`UserNotifications`）+ 灵动岛与锁屏实时活动（`ActivityKit`）。
 
+- **WKWebView 渲染包与共享渲染内核（`ts-stack/apps/webview` + `ts-stack/packages/markdown-renderer`）**
+  - Apple 端内嵌 WKWebView 使用**纯 React SPA**（Vite + React + TypeScript）渲染会话流：Swift `MarkdownWebBridge` 通过 `window.NativeBridge.dispatch` 推送 `setMessages / appendChunk / finishStream / setTheme` 命令，JS 侧回发 `ready / copyCode / openLink / fileAction / contentHeightChanged / scrollBottomChanged / error` 事件，协议版本化（`v: 1`）双侧同步演进。
+  - **`packages/markdown-renderer` 是 Web 工作台与渲染包共用的渲染内核**：Streamdown 排版（Shiki 亮/暗双主题）、折叠式思考 / Antigravity 风格执行折叠 / 工具调用行、Claude 暖色双主题 token 与 `claude-streamdown` 排版样式全部只维护一份，四端观感一致。
+  - `infra/scripts/build-webview-bundle.sh` 构建 SPA 并同步到 `macOS-App/Sources/MatrixAgentMac/Resources/WebAssets`；`package-macos-app.sh` 自动调用并拷贝到 `.app/Contents/Resources/WebAssets`，由 `LocalAssetSchemeHandler` 以 `app://local` 自定义 scheme 离线伺服（开发态 `swift run` 从 SPM resource bundle 回退加载）。
+
 ---
 
 ## 仓库目录结构
@@ -44,10 +49,12 @@
 │   │   ├── shared-types/           # 四端共享类型与 Zod Schema
 │   │   ├── client-sdk/             # HTTP/SSE 客户端与断线重连状态机
 │   │   ├── core-infra/             # ModelRouter、MLXSerialQueue、pgvector 记忆/RAG 存储、MCP 注册中心
+│   │   ├── markdown-renderer/      # 共享聊天渲染内核（Streamdown 排版 + WKWebView 桥接协议），Web 与 WebView 复用
 │   │   └── agent-server/           # Hono 网关 + Mastra (Memory/Workflows/RAG/Network/Evals/OTel) + OpenCode 2.x 双核
 │   └── apps/
 │       ├── cli/                    # OpenTUI 终端应用 (dist/matrix-agent)
-│       └── web/                    # Next.js 15 + Streamdown + Shiki + Monaco 工作台
+│       ├── web/                    # Next.js 15 + Streamdown + Shiki + Monaco 工作台
+│       └── webview/                # WKWebView 渲染包（Vite + React 纯 SPA，离线打进 .app）
 ├── apple-stack/                    # Swift 6 Apple 原生双端
 │   ├── Packages/AgentCoreKit/      # Swift 6 共享核心库 (SSE 解析、REST API、@Observable 状态机)
 │   ├── macOS-App/                  # 主窗口 + NSPanel 悬浮窗 + .app 产物 (dist/Matrix Agent.app)
@@ -118,6 +125,13 @@ cd ts-stack && bun install
 # 启动 Web 工作台 (http://localhost:3001)
 cd ts-stack && bun run --cwd apps/web dev -- --port 3001
 
+# 浏览器预览 WKWebView 渲染包（非原生宿主时自动播放演示流）
+cd ts-stack && bun run dev:webview
+
+# 构建 WKWebView 渲染包并同步到 macOS-App 资源目录（.app 打包脚本会自动调用）
+cd ts-stack && bun run build:webview
+./infra/scripts/build-webview-bundle.sh
+
 # 启动或编译 CLI 独立二进制
 cd ts-stack && bun run dev:cli
 cd ts-stack && bun run build:cli
@@ -182,6 +196,9 @@ cd ts-stack && bun run test:swift
 
 # Next.js 生产构建
 cd ts-stack && bun run build:web
+
+# WKWebView 渲染包（Vite 静态产物，打进 .app 的 WebAssets）
+cd ts-stack && bun run build:webview
 
 # Swift 6 严格并发构建（AgentCoreKit + macOS App）
 swift build --package-path apple-stack/macOS-App

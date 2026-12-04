@@ -8,9 +8,21 @@ APP_NAME="Matrix Agent.app"
 APP_BUNDLE="$DIST_DIR/$APP_NAME"
 EXECUTABLE_NAME="MatrixAgentMac"
 INSTALL_TO_APPLICATIONS=false
+WEBVIEW_STAGE_DIR="$MAC_PKG_DIR/Sources/MatrixAgentMac/Resources/WebAssets"
 
 if [[ "${1:-}" == "--install" ]]; then
   INSTALL_TO_APPLICATIONS=true
+fi
+
+# The WKWebView render bundle (Vite + React SPA) is served offline from
+# Contents/Resources/WebAssets by LocalAssetSchemeHandler. Build it fresh
+# unless callers opt out (MATRIX_SKIP_WEBVIEW_BUILD=1 reuses the staged copy).
+if [[ "${MATRIX_SKIP_WEBVIEW_BUILD:-0}" != "1" || ! -f "$WEBVIEW_STAGE_DIR/index.html" ]]; then
+  "$ROOT_DIR/infra/scripts/build-webview-bundle.sh"
+fi
+if [[ ! -f "$WEBVIEW_STAGE_DIR/index.html" ]]; then
+  echo "Error: WKWebView render bundle missing — run infra/scripts/build-webview-bundle.sh" >&2
+  exit 1
 fi
 
 echo "==> [1/4] Building $EXECUTABLE_NAME (Release, Swift 6)..."
@@ -27,6 +39,10 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$EXECUTABLE_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$EXECUTABLE_NAME"
+
+# Offline WKWebView render bundle (app://local scheme root).
+rm -rf "$APP_BUNDLE/Contents/Resources/WebAssets"
+cp -R "$WEBVIEW_STAGE_DIR" "$APP_BUNDLE/Contents/Resources/WebAssets"
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

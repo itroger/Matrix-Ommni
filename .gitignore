@@ -27,6 +27,9 @@ DerivedData/
 *.xcscmblueprint
 *.xccheckout
 
+# WKWebView render bundle (built by infra/scripts/build-webview-bundle.sh)
+apple-stack/macOS-App/Sources/MatrixAgentMac/Resources/WebAssets/
+
 # macOS & IDE
 .DS_Store
 .idea/

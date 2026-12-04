@@ -1,5 +1,5 @@
 /**
- * native-bridge.ts
+ * bridge.ts
  *
  * Front-end half of the Matrix-AI Markdown WebView pipeline.
  *
@@ -16,83 +16,16 @@
  *   together.
  */
 
-// ---------------------------------------------------------------------------
-// Wire types — MUST stay aligned with Swift `ChatMessageWire` / `TokenUsageWire`
-// ---------------------------------------------------------------------------
-
-export type NativeTheme = "light" | "dark";
-export type StreamTarget = "content" | "reasoning";
-
-export interface TokenUsage {
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-}
-
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant" | "reasoning" | "tool";
-  /** Stable ordering key across incremental pushes. */
-  order: number;
-  content: string;
-  reasoning?: string;
-  toolName?: string;
-  toolStatus?: "running" | "succeeded" | "failed";
-  streamState: "idle" | "streaming" | "done";
-}
-
-/** Swift → JS command envelope. */
-export interface NativeCommand {
-  v: 1;
-  type: "setMessages" | "appendChunk" | "finishStream" | "setTheme";
-  payload: {
-    messages?: ChatMessage[];
-    messageId?: string;
-    delta?: string;
-    target?: StreamTarget;
-    usage?: TokenUsage | null;
-    theme?: NativeTheme;
-    fontSize?: number;
-  };
-}
-
-/** JS → Swift event payloads (mirrors Swift `NativeEvent`). */
-export type NativeEventMap = {
-  ready: Record<string, never>;
-  copyCode: { code: string; language?: string };
-  openLink: { url: string };
-  fileAction: {
-    action: "preview" | "openInEditor";
-    filePath: string;
-    line?: number;
-  };
-  contentHeightChanged: { height: number };
-  scrollBottomChanged: { isAtBottom: boolean };
-  error: { message: string };
-};
-
-declare global {
-  interface Window {
-    NativeBridge?: {
-      /** Single entry point for Swift → JS commands. */
-      dispatch(commandJson: string): void;
-    };
-    webkit?: {
-      messageHandlers: {
-        bridge: { postMessage(event: unknown): void };
-      };
-    };
-  }
-}
+import type { ChatMessage, NativeCommand, NativeEventMap, NativeTheme, StreamTarget, TokenUsage } from "./wire.ts";
 
 // ---------------------------------------------------------------------------
 // Event plumbing (JS → Swift)
 // ---------------------------------------------------------------------------
 
-const isNativeHosted = (): boolean =>
+export const isNativeHosted = (): boolean =>
   typeof window !== "undefined" && !!window.webkit?.messageHandlers?.bridge;
 
-function postEvent<K extends keyof NativeEventMap>(
+export function postEvent<K extends keyof NativeEventMap>(
   type: K,
   payload: NativeEventMap[K],
 ): void {
@@ -191,6 +124,7 @@ export class NativeChatStore {
     this._theme = theme;
     this._fontSize = fontSize;
     document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.style.setProperty(
       "--native-font-size",
       `${fontSize}px`,
@@ -243,6 +177,11 @@ export class SmartScroller {
     const observer = new ResizeObserver(() => this.scheduleStabilize());
     observer.observe(container);
     if (container.firstElementChild) observer.observe(container.firstElementChild);
+  }
+
+  /** The scroll container this scroller is bound to (React mounts inside it). */
+  get element(): HTMLElement {
+    return this.container;
   }
 
   /** Native layer just rendered a new user turn → snap down and re-arm. */
@@ -303,7 +242,7 @@ export interface NativeBridgeHandle {
 
 /**
  * Mounts `window.NativeBridge` and wires the store. Call once from the
- * conversation page's effect, then emit `ready` after the first paint.
+ * render bundle's bootstrap, then emit `ready` after the first paint.
  *
  * @param container the scroll container that hosts the Streamdown list.
  */
@@ -376,6 +315,12 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
   };
 }
 
+// Small indirection so tests can observe the ready handshake.
+let storeReadySignal: (() => void) | null = null;
+export function __setReadySignalForTests(fn: (() => void) | null): void {
+  storeReadySignal = fn;
+}
+
 /**
  * Emit `ready` — but only after React has actually painted the tree, so the
  * first `setMessages` lands on mounted components (no cold-start flicker).
@@ -383,10 +328,4 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
 export function notifyNativeReady(): void {
   storeReadySignal?.();
   postEvent("ready", {});
-}
-
-// Small indirection so tests can observe the ready handshake.
-let storeReadySignal: (() => void) | null = null;
-export function __setReadySignalForTests(fn: (() => void) | null): void {
-  storeReadySignal = fn;
 }
