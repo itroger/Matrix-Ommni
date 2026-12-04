@@ -153,6 +153,9 @@ export interface AppContextValue {
 
   modelTier: () => ModelTier;
   setModelTier: (tier: ModelTier) => void;
+  localModels: () => Array<{ id: string; role: "primary" | "fast" }>;
+  localModelId: () => string | undefined;
+  setModelSelection: (tier: ModelTier, modelId?: string) => void;
 
   sessions: () => Session[];
   activeSession: () => Session | null;
@@ -216,6 +219,9 @@ export function AppProvider(props: {
     chat: props.options.modelTier,
     code: props.options.modelTier,
   });
+  const [localModelByMode, setLocalModelByMode] = createSignal<
+    Record<InteractionMode, string | undefined>
+  >({ chat: undefined, code: undefined });
 
   const [sessions, setSessions] = createSignal<Session[]>([]);
   const [activeSession, setActiveSession] = createSignal<Session | null>(null);
@@ -297,6 +303,29 @@ export function AppProvider(props: {
   };
 
   const modelTier = createMemo<ModelTier>(() => modelTierByMode()[mode()]);
+
+  const localModels = createMemo(() => health()?.services.mlxModels ?? []);
+  const defaultLocalModelId = createMemo(() => {
+    const models = localModels();
+    const fast = models.find((m) => m.role === "fast")?.id;
+    const primary = models.find((m) => m.role === "primary")?.id;
+    return (mode() === "code" ? (primary ?? fast) : (fast ?? primary)) ?? models[0]?.id;
+  });
+  const localModelId = createMemo(
+    () => localModelByMode()[mode()] ?? defaultLocalModelId(),
+  );
+
+  const setModelSelection = (tier: ModelTier, modelId?: string) => {
+    const targetMode = mode();
+    setModelTierByMode((prev) => ({ ...prev, [targetMode]: tier }));
+    if (tier === "local" && modelId) {
+      setLocalModelByMode((prev) => ({ ...prev, [targetMode]: modelId }));
+    }
+    showNotice(
+      tier === "local" && modelId ? `Model set to ${modelId}` : `Model tier set to ${tier}`,
+      "info",
+    );
+  };
 
   const setModelTier = (tier: ModelTier) => {
     setModelTierByMode((prev) => ({ ...prev, [mode()]: tier }));
@@ -1129,6 +1158,7 @@ export function AppProvider(props: {
         content: text || "请查看附件。",
         platform: "cli",
         modelTier: modelTier(),
+        ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
         ...(attachments?.length ? { attachments } : {}),
       });
     } catch (err) {
@@ -1240,6 +1270,9 @@ export function AppProvider(props: {
     toggleMode,
     modelTier,
     setModelTier,
+    localModels,
+    localModelId,
+    setModelSelection,
     sessions,
     activeSession,
     activeSessionId,

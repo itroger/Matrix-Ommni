@@ -136,6 +136,10 @@ export class ModelRouter {
 
   /**
    * Lists explicitly selectable models across local MLX and the direct DeepSeek API (no "auto" tier).
+   *
+   * All configured MLX models are exposed (not just the current mode's default) so
+   * the UI can offer 26B vs E4B in the same picker; `default` marks the one the
+   * mode boots with when the user has not chosen explicitly.
    */
   listSelectableModels(mode: InteractionMode): Array<{
     tier: "local" | "cloud-fast";
@@ -143,17 +147,21 @@ export class ModelRouter {
     source: "MLX" | "DeepSeek";
     modelId: string;
     configured: boolean;
+    role?: "primary" | "fast";
+    default?: boolean;
   }> {
-    const localModelId =
+    const defaultLocalModelId =
       mode === "code" ? this.config.MLX_DEFAULT_MODEL : this.config.MLX_FAST_MODEL;
     return [
-      {
-        tier: "local",
-        provider: "mlx",
-        source: "MLX",
-        modelId: localModelId,
+      ...this.config.MLX_MODELS.map((modelId) => ({
+        tier: "local" as const,
+        provider: "mlx" as const,
+        source: "MLX" as const,
+        modelId,
         configured: true,
-      },
+        role: modelId === this.config.MLX_FAST_MODEL ? ("fast" as const) : ("primary" as const),
+        default: modelId === defaultLocalModelId,
+      })),
       {
         tier: "cloud-fast",
         provider: "deepseek",

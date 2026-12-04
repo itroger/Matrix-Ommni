@@ -24,6 +24,8 @@ export interface ComposerProps {
   variant?: "hero" | "docked";
   mode: InteractionMode;
   modelTier: ModelTier;
+  localModels: Array<{ id: string; role: "primary" | "fast" }>;
+  localModelId?: string;
   workspacePath?: string;
   modelLocked?: boolean;
   cloudConfigured?: boolean;
@@ -35,10 +37,18 @@ export interface ComposerProps {
   externalDraft?: { text: string; seq: number } | null;
   onSend: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
   onAbort: () => Promise<void>;
-  onSelectTier: (tier: ModelTier) => void;
+  onSelectModel: (tier: ModelTier, localModelId?: string) => void;
   onSelectWorkspace?: (path: string) => Promise<void>;
   onListWorkspaces?: (dir?: string) => Promise<WorkspaceListResponse>;
   onPickWorkspace?: () => Promise<{ path: string | null; cancelled: boolean }>;
+}
+
+function localModelLabel(modelId?: string): string {
+  if (!modelId) return "Local MLX";
+  const lower = modelId.toLowerCase();
+  if (lower.includes("26b")) return "Gemma 4 26B A4B";
+  if (lower.includes("e4b")) return "Gemma 4 E4B OptiQ";
+  return formatModelDisplayName(modelId.split("/").pop() ?? modelId);
 }
 
 function resolveModelDisplay(
@@ -46,6 +56,7 @@ function resolveModelDisplay(
   tier: ModelTier,
   cloudConfigured: boolean,
   cloudModel?: string,
+  localModelId?: string,
 ): { shortName: string; fullModel: string; source: "MLX" | "DeepSeek" } {
   if (tier === "cloud-reasoning" || tier === "cloud-fast") {
     const modelId = cloudModel?.trim() || "deepseek-flash";
@@ -56,16 +67,11 @@ function resolveModelDisplay(
     };
   }
   void cloudConfigured;
-  if (mode === "code") {
-    return {
-      shortName: "Gemma 4 26B",
-      fullModel: "gemma-4-26b-a4b-it-4bit",
-      source: "MLX",
-    };
-  }
+  void mode;
+  const modelId = localModelId ?? "local-mlx-model";
   return {
-    shortName: "Gemma 4 E4B",
-    fullModel: "gemma-4-e4b-it-OptiQ-4bit",
+    shortName: localModelLabel(modelId),
+    fullModel: modelId,
     source: "MLX",
   };
 }
@@ -74,6 +80,8 @@ export function Composer({
   variant = "docked",
   mode,
   modelTier,
+  localModels,
+  localModelId,
   workspacePath = "",
   modelLocked = false,
   cloudConfigured = false,
@@ -85,7 +93,7 @@ export function Composer({
   externalDraft,
   onSend,
   onAbort,
-  onSelectTier,
+  onSelectModel,
   onSelectWorkspace,
   onListWorkspaces,
   onPickWorkspace,
@@ -344,10 +352,23 @@ export function Composer({
     }
   };
 
-  const modelDisplay = resolveModelDisplay(mode, modelTier, cloudConfigured, cloudModel);
+  const fallbackLocalModels: Array<{ id: string; role: "primary" | "fast" }> =
+    mode === "code"
+      ? [{ id: "mlx-community/gemma-4-26b-a4b-it-4bit", role: "primary" }]
+      : [{ id: "mlx-community/gemma-4-e4b-it-OptiQ-4bit", role: "fast" }];
+  const availableLocalModels = localModels.length > 0 ? localModels : fallbackLocalModels;
+  const effectiveLocalModelId = localModelId ?? availableLocalModels[0]!.id;
+  const modelDisplay = resolveModelDisplay(
+    mode,
+    modelTier,
+    cloudConfigured,
+    cloudModel,
+    effectiveLocalModelId,
+  );
   const canSend = (draft.trim().length > 0 || attachments.length > 0) && !disabled;
 
   const modelOptions: Array<{
+    key: string;
     tier: ModelTier;
     title: string;
     modelId: string;
@@ -355,15 +376,20 @@ export function Composer({
     desc: string;
     ready: boolean;
   }> = [
-    {
-      tier: "local",
-      title: mode === "code" ? "Gemma 4 26B A4B" : "Gemma 4 E4B OptiQ",
-      modelId: mode === "code" ? "gemma-4-26b-a4b-it-4bit" : "gemma-4-e4b-it-OptiQ-4bit",
-      source: "MLX",
-      desc: "Apple Silicon 本地统一内存推理 · 隐私零外发",
+    ...availableLocalModels.map((model) => ({
+      key: model.id,
+      tier: "local" as const,
+      title: localModelLabel(model.id),
+      modelId: model.id,
+      source: "MLX" as const,
+      desc:
+        model.role === "primary"
+          ? "本地大模型 · 推理更慢、占用更多统一内存"
+          : "Apple Silicon 本地统一内存推理 · 隐私零外发",
       ready: mlxReady,
-    },
+    })),
     {
+      key: "cloud-fast",
       tier: "cloud-fast",
       title: formatModelDisplayName(cloudModel?.trim() || "deepseek-flash"),
       modelId: cloudModel?.trim() || "deepseek-flash",
@@ -427,14 +453,15 @@ export function Composer({
             <div className="flex flex-col gap-0.5">
               {modelOptions.map((opt) => {
                 const selected =
-                  opt.tier === modelTier ||
-                  (opt.tier === "cloud-fast" && modelTier === "cloud-reasoning");
+                  opt.tier === "local"
+                    ? modelTier === "local" && opt.modelId === effectiveLocalModelId
+                    : modelTier === "cloud-fast" || modelTier === "cloud-reasoning";
                 return (
                   <button
-                    key={opt.tier}
+                    key={opt.key}
                     type="button"
                     onClick={() => {
-                      onSelectTier(opt.tier);
+                      onSelectModel(opt.tier, opt.tier === "local" ? opt.modelId : undefined);
                       setPickerOpen(false);
                     }}
                     className={cn(

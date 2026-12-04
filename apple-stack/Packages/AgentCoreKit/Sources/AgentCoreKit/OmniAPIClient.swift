@@ -152,12 +152,14 @@ public actor OmniAPIClient {
         content: String,
         platform: ClientPlatform,
         modelTier: ModelTier? = nil,
+        localModelId: String? = nil,
         context: PromptContext? = nil
     ) async throws -> String {
         struct Payload: Encodable {
             let content: String
             let platform: ClientPlatform
             let modelTier: ModelTier?
+            let localModelId: String?
             let context: PromptContext?
         }
         struct Response: Decodable {
@@ -171,7 +173,13 @@ public actor OmniAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(&request)
         request.httpBody = try encoder.encode(
-            Payload(content: content, platform: platform, modelTier: modelTier, context: context)
+            Payload(
+                content: content,
+                platform: platform,
+                modelTier: modelTier,
+                localModelId: localModelId,
+                context: context
+            )
         )
 
         let (data, response) = try await session.data(for: request)

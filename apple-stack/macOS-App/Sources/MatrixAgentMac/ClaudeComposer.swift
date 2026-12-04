@@ -11,7 +11,7 @@ public struct ClaudeModelPickerButton: View {
 
     @State private var isPopoverPresented = false
     @State private var isButtonHovered = false
-    @State private var hoveredTier: ModelTier?
+    @State private var hoveredId: String?
 
     public init(store: OmniSessionStore, palette: ClaudePalette, compact: Bool = false) {
         self.store = store
@@ -36,12 +36,12 @@ public struct ClaudeModelPickerButton: View {
         case .cloudFast, .cloudReasoning:
             return (ModelDisplayName.cloud(cloudModelId), "DeepSeek", true)
         case .local:
-            return (store.mode == .code ? "gemma-4-26b" : "gemma-4-e4b", "MLX", false)
+            return (ModelDisplayName.local(store.currentLocalModelId), "MLX", false)
         }
     }
 
     private struct ModelOption: Identifiable {
-        var id: ModelTier { tier }
+        let id: String
         let tier: ModelTier
         let title: String
         let modelId: String
@@ -53,18 +53,31 @@ public struct ClaudeModelPickerButton: View {
     }
 
     private var options: [ModelOption] {
-        [
+        let configured = store.availableLocalModels.map { (id: $0.id, role: $0.role) }
+        let fallback: [(id: String, role: String)] = store.mode == .code
+            ? [("mlx-community/gemma-4-26b-a4b-it-4bit", "primary")]
+            : [("mlx-community/gemma-4-e4b-it-OptiQ-4bit", "fast")]
+        let locals = configured.isEmpty ? fallback : configured
+
+        let localOptions = locals.map { model in
             ModelOption(
+                id: model.id,
                 tier: .local,
-                title: store.mode == .code ? "Gemma 4 26B A4B" : "Gemma 4 E4B OptiQ",
-                modelId: store.mode == .code ? "gemma-4-26b-a4b-it-4bit" : "gemma-4-e4b-it-OptiQ-4bit",
+                title: ModelDisplayName.local(model.id),
+                modelId: model.id,
                 source: "MLX",
-                description: "Apple Silicon 本地统一内存推理 · 隐私零外发",
+                description: model.role == "primary"
+                    ? "本地大模型 · 推理更慢、占用更多统一内存"
+                    : "Apple Silicon 本地统一内存推理 · 隐私零外发",
                 icon: "cpu",
                 tint: palette.sage,
                 ready: mlxReady
-            ),
+            )
+        }
+
+        return localOptions + [
             ModelOption(
+                id: "cloud-fast",
                 tier: .cloudFast,
                 title: ModelDisplayName.cloud(cloudModelId),
                 modelId: cloudModelId,
@@ -152,12 +165,16 @@ public struct ClaudeModelPickerButton: View {
 
             ForEach(options) { opt in
                 let effectiveTier = store.currentModelTier
-                let isSelected = effectiveTier == opt.tier
-                    || (opt.tier == .cloudFast && effectiveTier == .cloudReasoning)
-                let isHovered = hoveredTier == opt.tier
+                let isSelected = opt.tier == .local
+                    ? (effectiveTier == .local && opt.modelId == store.currentLocalModelId)
+                    : (effectiveTier == .cloudFast || effectiveTier == .cloudReasoning)
+                let isHovered = hoveredId == opt.id
 
                 Button {
-                    store.currentModelTier = opt.tier
+                    store.setModelSelection(
+                        opt.tier,
+                        localModelId: opt.tier == .local ? opt.modelId : nil
+                    )
                     isPopoverPresented = false
                 } label: {
                     HStack(alignment: .top, spacing: 10) {
@@ -222,7 +239,7 @@ public struct ClaudeModelPickerButton: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { over in
-                    hoveredTier = over ? opt.tier : (hoveredTier == opt.tier ? nil : hoveredTier)
+                    hoveredId = over ? opt.id : (hoveredId == opt.id ? nil : hoveredId)
                 }
             }
         }

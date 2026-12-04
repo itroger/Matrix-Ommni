@@ -48,6 +48,7 @@ public final class OmniSessionStore {
 
     public var mode: InteractionMode = .chat
     public var modelTierByMode: [InteractionMode: ModelTier] = [.chat: .local, .code: .cloudFast]
+    public var localModelByMode: [InteractionMode: String] = [:]
     public var workspacePath: String = ""
 
     public private(set) var sessions: [OmniSession] = []
@@ -62,6 +63,29 @@ public final class OmniSessionStore {
     public var currentModelTier: ModelTier {
         get { modelTierByMode[mode] ?? (mode == .code ? .cloudFast : .local) }
         set { modelTierByMode[mode] = newValue }
+    }
+
+    public var availableLocalModels: [OmniHealthStatus.MlxModel] {
+        health?.services.mlxModels ?? []
+    }
+
+    public var defaultLocalModelId: String? {
+        let models = availableLocalModels
+        if mode == .code {
+            return models.first(where: { $0.role == "primary" })?.id ?? models.first?.id
+        }
+        return models.first(where: { $0.role == "fast" })?.id ?? models.first?.id
+    }
+
+    public var currentLocalModelId: String? {
+        localModelByMode[mode] ?? defaultLocalModelId
+    }
+
+    public func setModelSelection(_ tier: ModelTier, localModelId: String? = nil) {
+        currentModelTier = tier
+        if tier == .local, let localModelId {
+            localModelByMode[mode] = localModelId
+        }
     }
 
     public var modeSessions: [OmniSession] {
@@ -274,6 +298,7 @@ public final class OmniSessionStore {
                 content: content,
                 platform: platform,
                 modelTier: currentModelTier,
+                localModelId: currentModelTier == .local ? currentLocalModelId : nil,
                 context: context
             )
         } catch {

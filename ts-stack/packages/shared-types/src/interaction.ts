@@ -68,6 +68,8 @@ export const SendMessageRequestSchema = z.object({
   content: z.string().min(1),
   platform: ClientPlatformSchema.default("cli"),
   modelTier: ModelTierSchema.optional(),
+  /** Explicit MLX model id when `modelTier` is `local` (e.g. the 26B vs E4B). */
+  localModelId: z.string().min(1).optional(),
   /** Optional active UI/editor context (e.g. macOS AXUIElement or open file) */
   context: z
     .object({

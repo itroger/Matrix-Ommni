@@ -124,6 +124,8 @@ export function Workbench() {
       variant={variant}
       mode={wb.mode}
       modelTier={wb.modelTier}
+      localModels={wb.localModels}
+      localModelId={wb.localModelId}
       workspacePath={wb.workspacePath}
       cloudConfigured={cloudConfigured}
       cloudModel={cloudModel}
@@ -134,7 +136,7 @@ export function Workbench() {
       externalDraft={externalDraft}
       onSend={wb.sendMessage}
       onAbort={wb.abortGeneration}
-      onSelectTier={wb.setModelTier}
+      onSelectModel={wb.setModelSelection}
       onSelectWorkspace={wb.selectWorkspace}
       onListWorkspaces={wb.listWorkspaces}
       onPickWorkspace={wb.pickWorkspaceFolder}

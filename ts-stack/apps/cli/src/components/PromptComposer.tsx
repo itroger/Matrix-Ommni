@@ -196,9 +196,15 @@ export function PromptComposer(props: PromptComposerProps) {
       };
     }
     if (app.mode() === "code") {
-      return { model: "gemma-4-26b-a4b-it-4bit", provider: "MLX" };
+      return {
+        model: app.localModelId() ?? "gemma-4-26b-a4b-it-4bit",
+        provider: "MLX",
+      };
     }
-    return { model: "gemma-4-e4b-it-OptiQ-4bit", provider: "MLX" };
+    return {
+      model: app.localModelId() ?? "gemma-4-e4b-it-OptiQ-4bit",
+      provider: "MLX",
+    };
   });
 
   const placeholderText = createMemo(() => {

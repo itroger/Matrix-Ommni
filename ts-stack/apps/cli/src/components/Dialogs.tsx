@@ -8,20 +8,6 @@ import { Dialog, DIALOG_LIST_INSET } from "../ui/Dialog.tsx";
 import { DialogSelect, type DialogSelectOption } from "../ui/DialogSelect.tsx";
 import { Tone } from "./Tone.tsx";
 
-const MODEL_TIERS: Array<{ id: ModelTier; title: string; subtitle: string; badge: string }> = [
-  {
-    id: "local",
-    title: "Local MLX (:8080)",
-    subtitle: "gemma-4-26b-a4b-it-4bit (Code) & gemma-4-e4b-it-OptiQ-4bit (Chat)",
-    badge: "MLX",
-  },
-  {
-    id: "cloud-fast",
-    title: "DeepSeek 直连",
-    subtitle: "DeepSeek V4.1 Flash",
-    badge: "DeepSeek",
-  },
-];
 
 function CommandPaletteDialog() {
   const app = useApp();
@@ -191,30 +177,48 @@ function SessionsDialog() {
 function ModelTierDialog() {
   const app = useApp();
 
-  const options = createMemo<DialogSelectOption<ModelTier>[]>(() =>
-    MODEL_TIERS.map((tier) => ({
-      id: tier.id,
-      title: tier.title,
-      subtitle:
-        tier.id === "cloud-fast"
-          ? formatModelDisplayName(
-              app.health()?.services.cloud?.model ?? "deepseek-flash",
-            )
-          : tier.subtitle,
-      rightBadge: tier.badge,
-      current: app.modelTier() === tier.id,
-      value: tier.id,
-    })),
-  );
+  type ModelChoice = { tier: ModelTier; modelId?: string };
+
+  const options = createMemo<DialogSelectOption<ModelChoice>[]>(() => {
+    const configured = app.localModels();
+    const fallback: Array<{ id: string; role: "primary" | "fast" }> =
+      app.mode() === "code"
+        ? [{ id: "mlx-community/gemma-4-26b-a4b-it-4bit", role: "primary" }]
+        : [{ id: "mlx-community/gemma-4-e4b-it-OptiQ-4bit", role: "fast" }];
+    const locals = configured.length > 0 ? configured : fallback;
+    const effectiveLocalId = app.localModelId() ?? locals[0]!.id;
+
+    return [
+      ...locals.map((model) => ({
+        id: model.id,
+        title: `Local MLX · ${formatModelDisplayName(model.id.split("/").pop() ?? model.id)}`,
+        subtitle: model.id,
+        rightBadge: "MLX",
+        current: app.modelTier() === "local" && effectiveLocalId === model.id,
+        value: { tier: "local" as ModelTier, modelId: model.id },
+      })),
+      {
+        id: "cloud-fast",
+        title: "DeepSeek 直连",
+        subtitle: formatModelDisplayName(
+          app.health()?.services.cloud?.model ?? "deepseek-flash",
+        ),
+        rightBadge: "DeepSeek",
+        current:
+          app.modelTier() === "cloud-fast" || app.modelTier() === "cloud-reasoning",
+        value: { tier: "cloud-fast" as ModelTier },
+      },
+    ];
+  });
 
   return (
     <DialogSelect
-      title="Select model tier"
+      title="Select model"
       size="large"
-      placeholder="Filter model tier..."
+      placeholder="Filter model..."
       options={options()}
       onSelect={(opt) => {
-        app.setModelTier(opt.value);
+        app.setModelSelection(opt.value.tier, opt.value.modelId);
         app.setActiveModal("none");
       }}
       onClose={() => app.setActiveModal("none")}

@@ -20,6 +20,7 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { LocalMlxModelManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
@@ -28,6 +29,7 @@ import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 export interface MastraEngineDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
+  localModels: LocalMlxModelManager;
   store: PgVectorStore;
   mcpRegistry: MCPRegistry;
   approvalGate: ApprovalGate;
@@ -66,7 +68,7 @@ export class MastraChatEngine {
     signal?: AbortSignal,
   ): Promise<void> {
     const tier = input.modelTier ?? session.modelTier;
-    const resolved = this.deps.modelRouter.resolve(tier, "chat");
+    const resolved = this.deps.modelRouter.resolve(tier, "chat", input.localModelId);
 
     // 1. Load Working Memory (persistent user profile), pgvector Semantic Recall, and recent session history
     const [workingMemory, recalledMemories, bridgeContext, history] = await Promise.all([
@@ -135,6 +137,11 @@ export class MastraChatEngine {
       resolved,
       `mastra:chat:${session.id}`,
       async () => {
+        // The server hosts one MLX model at a time; swap weights while holding
+        // the queue lock so a concurrent turn cannot change it mid-generation.
+        if (resolved.isLocal) {
+          await this.deps.localModels.ensureLoaded(resolved.modelId);
+        }
         let streamError: unknown = null;
         const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
         const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;

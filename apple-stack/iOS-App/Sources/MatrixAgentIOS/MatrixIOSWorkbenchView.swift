@@ -44,8 +44,23 @@ public struct MatrixIOSWorkbenchView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        ForEach(selectableTiers, id: \.self) { tier in
-                            tierMenuButton(tier)
+                        ForEach(localModelOptions, id: \.id) { model in
+                            modelMenuButton(
+                                title: model.title,
+                                isSelected: store.currentModelTier == .local
+                                    && store.currentLocalModelId == model.id
+                            ) {
+                                store.setModelSelection(.local, localModelId: model.id)
+                            }
+                        }
+                        modelMenuButton(
+                            title: ModelDisplayName.cloud(
+                                store.health?.services.cloud?.model ?? "deepseek-flash"
+                            ),
+                            isSelected: store.currentModelTier == .cloudFast
+                                || store.currentModelTier == .cloudReasoning
+                        ) {
+                            store.setModelSelection(.cloudFast)
                         }
                         Divider()
                         Button {
@@ -99,7 +114,7 @@ public struct MatrixIOSWorkbenchView: View {
                     Spacer(minLength: 100)
                     Text(store.mode == .code ? "准备好开始编码了吗？" : "今天想聊点什么？")
                         .font(.system(.title2, design: .serif))
-                    Text("\(store.currentModelTier.displayTitle(for: store.mode, cloudModel: store.health?.services.cloud?.model ?? "deepseek-flash")) · \(store.currentModelTier.sourceBadge)")
+                    Text("\(currentModelTitle) · \(store.currentModelTier.sourceBadge)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -189,22 +204,35 @@ public struct MatrixIOSWorkbenchView: View {
         }
     }
 
-    private var selectableTiers: [ModelTier] {
-        [.local, .cloudFast, .cloudReasoning]
+    private struct LocalModelOption: Identifiable {
+        let id: String
+        let title: String
     }
 
-    private func tierTitle(_ tier: ModelTier) -> String {
-        "\(tier.displayTitle(for: store.mode, cloudModel: store.health?.services.cloud?.model ?? "deepseek-flash")) (\(tier.sourceBadge))"
+    private var localModelOptions: [LocalModelOption] {
+        let configured = store.availableLocalModels.map { (id: $0.id, role: $0.role) }
+        let fallback: [(id: String, role: String)] = store.mode == .code
+            ? [("mlx-community/gemma-4-26b-a4b-it-4bit", "primary")]
+            : [("mlx-community/gemma-4-e4b-it-OptiQ-4bit", "fast")]
+        return (configured.isEmpty ? fallback : configured).map {
+            LocalModelOption(id: $0.id, title: ModelDisplayName.local($0.id))
+        }
     }
 
-    private func tierMenuButton(_ tier: ModelTier) -> some View {
-        Button {
-            store.currentModelTier = tier
-        } label: {
-            Label(
-                tierTitle(tier),
-                systemImage: store.currentModelTier == tier ? "checkmark" : "cpu"
-            )
+    private var currentModelTitle: String {
+        if store.currentModelTier == .local {
+            return ModelDisplayName.local(store.currentLocalModelId)
+        }
+        return ModelDisplayName.cloud(store.health?.services.cloud?.model ?? "deepseek-flash")
+    }
+
+    private func modelMenuButton(
+        title: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: isSelected ? "checkmark" : "cpu")
         }
     }
 

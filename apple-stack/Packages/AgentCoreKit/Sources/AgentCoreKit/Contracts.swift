@@ -51,6 +51,20 @@ public enum ModelDisplayName {
         }.joined(separator: " ")
         return name.isEmpty ? "DeepSeek" : name
     }
+
+    /// Human-readable label for a local MLX model id (26B / E4B have known
+    /// friendly names; other repos fall back to the humanized last segment).
+    public static func local(_ modelId: String?) -> String {
+        guard let raw = modelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return "Local MLX"
+        }
+        let lower = raw.lowercased()
+        if lower.contains("26b") { return "Gemma 4 26B A4B" }
+        if lower.contains("e4b") { return "Gemma 4 E4B OptiQ" }
+        let last = raw.split(separator: "/").last.map(String.init) ?? raw
+        return cloud(last)
+    }
 }
 
 public enum ModelTier: String, Codable, Sendable, CaseIterable {
@@ -442,11 +456,16 @@ public struct OmniHealthStatus: Codable, Sendable {
         public let model: String
         public let provider: String?
     }
+    public struct MlxModel: Codable, Sendable, Identifiable, Equatable {
+        public let id: String
+        public let role: String
+    }
     public struct Services: Codable, Sendable {
         public let postgres: ServiceFlag
         public let mlxLocal: ServiceFlag
         public let opencodeV2: ServiceFlag
         public let cloud: CloudFlag?
+        public let mlxModels: [MlxModel]?
         public let mcpToolsCount: Int
     }
 

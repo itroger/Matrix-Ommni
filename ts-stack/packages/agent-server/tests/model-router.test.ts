@@ -17,7 +17,13 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const router = new ModelRouter(config);
 
     const chatModels = router.listSelectableModels("chat");
-    expect(chatModels.map((m) => m.tier)).toEqual(["local", "cloud-fast"]);
+    expect(chatModels.map((m) => m.tier)).toEqual(["local", "local", "cloud-fast"]);
+    const localChatModels = chatModels.filter((m) => m.tier === "local");
+    expect(localChatModels.map((m) => m.modelId)).toEqual(config.MLX_MODELS);
+    expect(localChatModels.find((m) => m.default)?.modelId).toBe(config.MLX_FAST_MODEL);
+    expect(router.listSelectableModels("code").find((m) => m.default)?.modelId).toBe(
+      config.MLX_DEFAULT_MODEL,
+    );
 
     const localChat = router.resolve("local", "chat");
     expect(localChat.isLocal).toBe(true);
@@ -26,6 +32,10 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const localCode = router.resolve("local", "code");
     expect(localCode.isLocal).toBe(true);
     expect(localCode.modelId).toBe(config.MLX_DEFAULT_MODEL);
+
+    const overridden = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);
+    expect(overridden.isLocal).toBe(true);
+    expect(overridden.modelId).toBe(config.MLX_DEFAULT_MODEL);
 
     const cloud = router.resolve("cloud-fast", "code");
     expect(cloud.isLocal).toBe(false);

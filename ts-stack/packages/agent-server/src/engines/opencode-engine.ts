@@ -18,6 +18,7 @@ import {
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import type { LocalMlxModelManager } from "../mlx/model-manager.ts";
 import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
 import { reconcileTurn } from "./opencode-parts.ts";
 import {
@@ -28,6 +29,7 @@ import {
 export interface OpenCodeEngineDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
+  localModels: LocalMlxModelManager;
   store: PgVectorStore;
   approvalGate: ApprovalGate;
   memoryBridge: MemoryBridge;
@@ -256,7 +258,7 @@ export class OpenCodeV2Engine {
   ): Promise<void> {
     const workspacePath = session.workspacePath ?? this.deps.config.OPENCODE_DEFAULT_WORKSPACE;
     const tier = input.modelTier ?? session.modelTier;
-    const resolved = this.deps.modelRouter.resolve(tier, "code");
+    const resolved = this.deps.modelRouter.resolve(tier, "code", input.localModelId);
 
     // Matrix memory/editor context is delivered as an OpenCode synthetic
     // message so it never pollutes the user's prompt/history.
@@ -319,8 +321,13 @@ export class OpenCodeV2Engine {
       modelId: resolved.modelId,
     });
 
-    const runOpenCode = () =>
-      this.runViaOpenCodeV2Client(
+    const runOpenCode = async () => {
+      // Swap the single MLX server onto the requested weights while holding the
+      // queue lock (OpenCode talks to the same :8080 endpoint).
+      if (resolved.isLocal) {
+        await this.deps.localModels.ensureLoaded(resolved.modelId);
+      }
+      return this.runViaOpenCodeV2Client(
         session,
         workspacePath,
         input.content,
@@ -329,6 +336,7 @@ export class OpenCodeV2Engine {
         signal,
         promptFiles,
       );
+    };
 
     const result = resolved.isLocal
       ? await this.deps.modelRouter.executeWithGuard(

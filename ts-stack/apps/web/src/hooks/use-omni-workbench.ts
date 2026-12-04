@@ -309,6 +309,9 @@ export function useOmniWorkbench() {
     chat: "local",
     code: "cloud-fast",
   });
+  const [localModelByMode, setLocalModelByMode] = useState<
+    Record<InteractionMode, string | undefined>
+  >({ chat: undefined, code: undefined });
 
   const [transcript, setTranscript] = useState<WebTranscriptEntry[]>([]);
   const [sessionDiffs, setSessionDiffs] = useState<CodeDiffPayload[]>([]);
@@ -845,6 +848,25 @@ export function useOmniWorkbench() {
 
   const modelTier: ModelTier = modelTierByMode[mode];
 
+  const localModels = useMemo(
+    () => health?.services.mlxModels ?? [],
+    [health?.services.mlxModels],
+  );
+  const defaultLocalModelId = useMemo(() => {
+    const fast = localModels.find((m) => m.role === "fast")?.id;
+    const primary = localModels.find((m) => m.role === "primary")?.id;
+    return (mode === "code" ? (primary ?? fast) : (fast ?? primary)) ?? localModels[0]?.id;
+  }, [localModels, mode]);
+  const localModelId = localModelByMode[mode] ?? defaultLocalModelId;
+
+  const setModelSelection = useCallback((nextTier: ModelTier, modelId?: string) => {
+    const targetMode = modeRef.current;
+    setModelTierByMode((prev) => ({ ...prev, [targetMode]: nextTier }));
+    if (nextTier === "local" && modelId) {
+      setLocalModelByMode((prev) => ({ ...prev, [targetMode]: modelId }));
+    }
+  }, []);
+
   const setModelTier = useCallback((nextTier: ModelTier) => {
     setModelTierByMode((prev) => ({ ...prev, [modeRef.current]: nextTier }));
   }, []);
@@ -1081,6 +1103,7 @@ export function useOmniWorkbench() {
           content,
           platform: "web",
           modelTier,
+          ...(modelTier === "local" && localModelId ? { localModelId } : {}),
           ...(attachments?.length ? { attachments } : {}),
         });
       } catch (err) {
@@ -1088,7 +1111,7 @@ export function useOmniWorkbench() {
         notify(err instanceof Error ? err.message : "Failed to send message", "error");
       }
     },
-    [activeSession, client, modelTier, notify, workspacePath],
+    [activeSession, client, localModelId, modelTier, notify, workspacePath],
   );
 
   const abortGeneration = useCallback(async () => {
@@ -1264,6 +1287,9 @@ export function useOmniWorkbench() {
     listWorkspaces,
     pickWorkspaceFolder,
     modelTier,
+    localModels,
+    localModelId,
+    setModelSelection,
     setModelTier,
     transcript,
     sessionDiffs,
