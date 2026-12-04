@@ -1,6 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
@@ -15,6 +14,11 @@ import type {
   MCPRegistry,
   ModelRouter,
   PgVectorStore,
+} from "@matrix-agent/core-infra";
+import {
+  getAllowedWorkspaceRoots,
+  isInsideAllowedRoots,
+  resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
@@ -56,6 +60,22 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     turns,
     discardPartialOnStop,
   } = deps;
+
+  // Session workspaces must live inside the same roots as the workspace
+  // browser (OMNI_WORKSPACE_ROOTS, defaulting to $HOME). Without this, a
+  // client could point Code mode at arbitrary directories like / or /etc.
+  const allowedRoots = getAllowedWorkspaceRoots(config);
+  const configuredDefaultWorkspace = resolve(config.OPENCODE_DEFAULT_WORKSPACE);
+  const defaultWorkspace = isInsideAllowedRoots(
+    allowedRoots,
+    configuredDefaultWorkspace,
+  )
+    ? configuredDefaultWorkspace
+    : allowedRoots[0]!;
+
+  /** Resolves a client-supplied workspace path or returns a 403-safe null. */
+  const resolveSessionWorkspace = (rawPath: string): string | null =>
+    resolveWorkspacePathInsideRoots(allowedRoots, rawPath);
 
   // ---------------------------------------------------------------------------
   // Health & Models
@@ -148,10 +168,20 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     }
 
     const normalizedTier = modelRouter.normalizeTier(parsed.data.modelTier, parsed.data.mode);
+
+    let workspacePath = defaultWorkspace;
+    if (typeof parsed.data.workspacePath === "string" && parsed.data.workspacePath.trim()) {
+      const resolved = resolveSessionWorkspace(parsed.data.workspacePath);
+      if (!resolved) {
+        return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
+      }
+      workspacePath = resolved;
+    }
+
     const session = await store.createSession({
       mode: parsed.data.mode,
       title: parsed.data.title ?? (parsed.data.mode === "code" ? "Coding Session" : "Chat Session"),
-      workspacePath: parsed.data.workspacePath ?? config.OPENCODE_DEFAULT_WORKSPACE,
+      workspacePath,
       modelTier: normalizedTier,
     });
 
@@ -191,10 +221,11 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
       }
     }
 
-    if (typeof body.workspacePath === "string") {
-      const rawPath = body.workspacePath.trim();
-      const expanded = rawPath.startsWith("~/") ? join(homedir(), rawPath.slice(2)) : rawPath;
-      const resolvedPath = resolve(expanded);
+    if (typeof body.workspacePath === "string" && body.workspacePath.trim()) {
+      const resolvedPath = resolveSessionWorkspace(body.workspacePath);
+      if (!resolvedPath) {
+        return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
+      }
       if (!existsSync(resolvedPath) || !statSync(resolvedPath).isDirectory()) {
         return c.json({ error: `Directory does not exist: ${resolvedPath}` }, 400);
       }
@@ -272,10 +303,19 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
       bridgedMemoryCount = syncResult.entriesSynced;
     }
 
+    let switchedWorkspacePath: string | undefined;
+    if (typeof parsed.data.workspacePath === "string" && parsed.data.workspacePath.trim()) {
+      const resolved = resolveSessionWorkspace(parsed.data.workspacePath);
+      if (!resolved) {
+        return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
+      }
+      switchedWorkspacePath = resolved;
+    }
+
     const updated = await store.updateSessionMode(
       sessionId,
       parsed.data.mode,
-      parsed.data.workspacePath,
+      switchedWorkspacePath,
     );
     if (!updated) return c.json({ error: "Failed to update session" }, 500);
 

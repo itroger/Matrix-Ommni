@@ -11,8 +11,10 @@ import {
   isSafeReadOnlyShellCommand,
   loadCoreConfig,
   resolveInsideRoot,
+  resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
 import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
+import { registerCoreRoutes } from "../src/routes/core-routes.ts";
 import {
   buildAllowedHostnames,
   normalizeHostHeader,
@@ -252,5 +254,127 @@ describe("secure server defaults", () => {
     expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://127.0.0.1:3001");
     expect(config.OMNI_RAG_ALLOWED_ROOTS).toEqual([]);
     expect(config.OMNI_WORKSPACE_ROOTS).toEqual([]);
+  });
+});
+
+describe("session workspace allowlist", () => {
+  test("resolveWorkspacePathInsideRoots rejects paths outside the roots", () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-sess-root-"));
+    const outside = mkdtempSync(join(tmpdir(), "matrix-sess-outside-"));
+    try {
+      expect(resolveWorkspacePathInsideRoots([root], join(root, "project"))).toBe(
+        join(root, "project"),
+      );
+      expect(resolveWorkspacePathInsideRoots([root], outside)).toBeNull();
+      // Even existing directories outside the roots are denied (e.g. /etc).
+      expect(resolveWorkspacePathInsideRoots([root], "/etc")).toBeNull();
+      // A symlink inside the root cannot smuggle in an outside directory.
+      symlinkSync(outside, join(root, "escape"), "dir");
+      expect(resolveWorkspacePathInsideRoots([root], join(root, "escape"))).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("create and patch session reject workspaces outside the roots", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-sess-api-root-"));
+    const outside = mkdtempSync(join(tmpdir(), "matrix-sess-api-outside-"));
+    const project = join(root, "project");
+    mkdirSync(project);
+
+    try {
+      const app = new Hono();
+      const config = loadCoreConfig({
+        OPENCODE_DEFAULT_WORKSPACE: root,
+        OMNI_WORKSPACE_ROOTS: root,
+      });
+
+      const createdWorkspaces: string[] = [];
+      const patchedWorkspaces: Array<{ id: string; path: string }> = [];
+      const session = {
+        id: "11111111-1111-1111-1111-111111111111",
+        mode: "code",
+        title: "Session",
+        workspacePath: root,
+        mastraThreadId: null,
+        opencodeSessionId: null,
+        modelTier: "local",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const deps = {
+        config,
+        embedder: {},
+        store: {
+          createSession: async (input: { workspacePath: string }) => {
+            createdWorkspaces.push(input.workspacePath);
+            return { ...session, workspacePath: input.workspacePath };
+          },
+          updateSessionWorkspace: async (id: string, workspacePath: string) => {
+            patchedWorkspaces.push({ id, path: workspacePath });
+            return { ...session, id, workspacePath };
+          },
+        },
+        modelRouter: { normalizeTier: (tier: string) => tier },
+        mcpRegistry: { listTools: () => [] },
+        bus: { emit: () => {}, activeConnectionCount: () => 0 },
+        opencodeEngine: {},
+        memoryBridge: {},
+        approvalGate: {},
+        turns: {},
+        discardPartialOnStop: new Set<string>(),
+      };
+
+      registerCoreRoutes(app, deps as never);
+
+      // Unset workspace falls back to the (allowed) default workspace.
+      const fallback = await app.request("/api/v1/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "code" }),
+      });
+      expect(fallback.status).toBe(201);
+      expect(createdWorkspaces.at(-1)).toBe(root);
+
+      // An allowed explicit workspace is stored resolved.
+      const ok = await app.request("/api/v1/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "code", workspacePath: project }),
+      });
+      expect(ok.status).toBe(201);
+      expect(createdWorkspaces.at(-1)).toBe(project);
+
+      // Creating a session outside the roots is denied.
+      const deniedCreate = await app.request("/api/v1/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "code", workspacePath: outside }),
+      });
+      expect(deniedCreate.status).toBe(403);
+
+      // Patching an existing session to an outside directory is denied.
+      const deniedPatch = await app.request(`/api/v1/sessions/${session.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspacePath: "/etc" }),
+      });
+      expect(deniedPatch.status).toBe(403);
+      expect(patchedWorkspaces).toHaveLength(0);
+
+      // Patching to an allowed directory still works.
+      const okPatch = await app.request(`/api/v1/sessions/${session.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspacePath: project }),
+      });
+      expect(okPatch.status).toBe(200);
+      expect(patchedWorkspaces.at(-1)?.path).toBe(project);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
