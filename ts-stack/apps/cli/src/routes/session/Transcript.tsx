@@ -80,7 +80,10 @@ function ActivityGroup(props: {
   const t = () => app.theme();
   const [open, setOpen] = createSignal(false);
   const summary = createMemo(() => summarizeActivity(props.parts));
-  const expanded = createMemo(() => app.showToolDetails() || open() || props.active);
+  // Collapsed by default: the header stays visible for the whole turn, but the
+  // fold no longer force-opens while `active` (which caused it to pop open,
+  // disappear when the answer started, then reappear at completion).
+  const expanded = createMemo(() => app.showToolDetails() || open());
   const duration = createMemo(() => {
     const s = summary();
     if (s.startedAtMs !== undefined && s.completedAtMs !== undefined) {

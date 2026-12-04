@@ -61,41 +61,30 @@ if command -v pg_isready >/dev/null 2>&1; then
 fi
 
 # 2. Local MLX Server (:8080)
-if curl -sf "http://127.0.0.1:${MLX_PORT}/v1/models" >/dev/null 2>&1; then
+# `GET /v1/models` keeps returning 200 after the generation thread dies from a
+# Metal OOM ("generation thread died"), so verify with a tiny completion before
+# trusting an existing server; otherwise restart it with memory guards.
+mlx_alive() {
+  curl -sf "http://127.0.0.1:${MLX_PORT}/v1/models" >/dev/null 2>&1
+}
+mlx_generation_ok() {
+  local resp
+  resp="$(curl -s --max-time 30 -X POST "http://127.0.0.1:${MLX_PORT}/v1/chat/completions" \
+    -H 'Content-Type: application/json' \
+    -d '{"messages":[{"role":"user","content":"ping"}],"max_tokens":1}' 2>/dev/null || true)"
+  if [ -z "$resp" ]; then
+    return 1
+  fi
+  if [[ "$resp" == *"generation thread died"* ]]; then
+    return 1
+  fi
+  return 0
+}
+if mlx_alive && mlx_generation_ok; then
   echo "  [1/6] mlx_lm.server already running on :${MLX_PORT}"
 else
   echo "  [1/6] Starting mlx_lm.server on :${MLX_PORT} (model: ${MLX_BOOT_MODEL})..."
-  if command -v mlx_lm.server >/dev/null 2>&1; then
-    nohup mlx_lm.server --model "$MLX_BOOT_MODEL" --host 127.0.0.1 --port "$MLX_PORT" \
-      >"$LOG_DIR/mlx-lm.log" 2>&1 &
-  else
-    nohup python3 -m mlx_lm.server --model "$MLX_BOOT_MODEL" --host 127.0.0.1 --port "$MLX_PORT" \
-      >"$LOG_DIR/mlx-lm.log" 2>&1 &
-  fi
-  echo $! >"$LOG_DIR/mlx-lm.pid"
-
-  echo -n "        Waiting for mlx_lm.server"
-  MLX_READY=0
-  for _ in $(seq 1 90); do
-    if curl -sf "http://127.0.0.1:${MLX_PORT}/v1/models" >/dev/null 2>&1; then
-      MLX_READY=1
-      break
-    fi
-    if ! kill -0 "$(cat "$LOG_DIR/mlx-lm.pid")" 2>/dev/null; then
-      echo ""
-      echo "✗ mlx_lm.server exited unexpectedly. Check log: $LOG_DIR/mlx-lm.log"
-      tail -n 20 "$LOG_DIR/mlx-lm.log" || true
-      exit 1
-    fi
-    echo -n "."
-    sleep 1
-  done
-  echo ""
-  if [ "$MLX_READY" -eq 1 ]; then
-    echo "        ✓ mlx_lm.server ready"
-  else
-    echo "        ⚠ mlx_lm.server is still loading model weights in background ($LOG_DIR/mlx-lm.log)"
-  fi
+  "$SCRIPT_DIR/restart-mlx.sh" "${MLX_BOOT_MODEL}"
 fi
 
 # 2.5 Local MLX Embeddings Server (:8081, mlx-embeddings)

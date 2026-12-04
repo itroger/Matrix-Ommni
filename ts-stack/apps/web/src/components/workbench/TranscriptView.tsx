@@ -123,7 +123,10 @@ function ReasoningBlock({
   elapsedSec: string;
 }) {
   const [open, setOpen] = useState(false);
-  const expanded = streaming || open;
+  // Reasoning stays collapsed by default (header only); the user opts in to the
+  // full chain of thought. Auto-expanding on `streaming` made the block pop
+  // open, vanish once the answer started, then reappear after completion.
+  const expanded = open;
 
   return (
     <div className="mb-3 overflow-hidden rounded-xl border border-border/75 bg-sidebar/60">
@@ -316,7 +319,9 @@ function ActivityGroup({
   elapsedSec: string;
 }) {
   const [open, setOpen] = useState(false);
-  const expanded = active || open;
+  // Default collapsed: only the summary header is shown. `active` still drives
+  // the "正在执行…" label and pulsing dot, but never force-expands the fold.
+  const expanded = open;
   const summary = summarizeActivity(parts);
   const duration =
     summary.startedAtMs !== undefined && summary.completedAtMs !== undefined

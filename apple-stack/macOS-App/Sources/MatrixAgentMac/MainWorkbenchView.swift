@@ -809,7 +809,10 @@ public struct MainWorkbenchView: View {
         let dotColor = summary.hasError
             ? palette.crimson
             : (summary.running || active ? palette.amber : palette.sage)
-        let expanded = active || expandedActivityIds.contains(id)
+        // Collapsed by default: only the summary header is visible. `active`
+        // still drives the "正在执行…" label / pulsing dot, but never
+        // force-expands the fold (which caused the pop-in, vanish, reappear).
+        let expanded = expandedActivityIds.contains(id)
 
         DisclosureGroup(
             isExpanded: Binding(

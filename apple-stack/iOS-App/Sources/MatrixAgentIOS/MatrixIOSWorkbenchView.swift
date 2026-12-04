@@ -233,7 +233,9 @@ public struct MatrixIOSWorkbenchView: View {
         let dotColor: Color = summary.hasError
             ? .red
             : (summary.running || active ? .orange : .green)
-        let expanded = active || expandedActivityIds.contains(id)
+        // Collapsed by default: only the summary header is visible. `active`
+        // still drives the "正在执行…" label / dot, but never force-expands.
+        let expanded = expandedActivityIds.contains(id)
 
         DisclosureGroup(
             isExpanded: Binding(

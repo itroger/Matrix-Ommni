@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Restart the local mlx_lm.server, optionally with a different boot model.
+#
+# Why this exists: `mlx_lm.server` keeps answering `GET /v1/models` even after
+# its generation thread dies from a Metal OOM ("generation thread died"). The
+# process looks healthy but every chat request returns 404, so the app needs
+# an explicit restart. This script also applies conservative memory guards so
+# concurrent prompts are less likely to trigger the OOM in the first place.
+set -euo pipefail
+
+export PATH="$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+LOG_DIR="$HOME/Library/Logs/matrix-agent"
+mkdir -p "$LOG_DIR"
+
+if [ -f "$ROOT_DIR/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env"
+  set +a
+fi
+
+PORT="${MLX_PORT:-8080}"
+MODEL="${1:-${MLX_BOOT_MODEL:-${MLX_FAST_MODEL:-mlx-community/gemma-4-e4b-it-OptiQ-4bit}}}"
+PROMPT_CACHE_SIZE="${MLX_PROMPT_CACHE_SIZE:-4}"
+PROMPT_CONCURRENCY="${MLX_PROMPT_CONCURRENCY:-1}"
+PID_FILE="$LOG_DIR/mlx-lm.pid"
+LOG_FILE="$LOG_DIR/mlx-lm.log"
+
+echo "Stopping existing mlx_lm.server on :${PORT}..."
+if [ -f "$PID_FILE" ]; then
+  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ]; then
+    kill "$OLD_PID" 2>/dev/null || true
+  fi
+fi
+# Also clear anything else holding the port (e.g. a manually started server).
+for pid in $(lsof -ti "tcp:${PORT}" 2>/dev/null || true); do
+  kill "$pid" 2>/dev/null || true
+done
+for _ in $(seq 1 15); do
+  if ! lsof -ti "tcp:${PORT}" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+echo "Starting mlx_lm.server on :${PORT} (model: ${MODEL})..."
+echo "  prompt-cache-size=${PROMPT_CACHE_SIZE} prompt-concurrency=${PROMPT_CONCURRENCY}"
+if command -v mlx_lm.server >/dev/null 2>&1; then
+  nohup mlx_lm.server \
+    --model "$MODEL" \
+    --host 127.0.0.1 \
+    --port "$PORT" \
+    --prompt-cache-size "$PROMPT_CACHE_SIZE" \
+    --prompt-concurrency "$PROMPT_CONCURRENCY" \
+    >>"$LOG_FILE" 2>&1 &
+else
+  nohup python3 -m mlx_lm.server \
+    --model "$MODEL" \
+    --host 127.0.0.1 \
+    --port "$PORT" \
+    --prompt-cache-size "$PROMPT_CACHE_SIZE" \
+    --prompt-concurrency "$PROMPT_CONCURRENCY" \
+    >>"$LOG_FILE" 2>&1 &
+fi
+echo $! >"$PID_FILE"
+
+echo -n "Waiting for mlx_lm.server"
+READY=0
+for _ in $(seq 1 120); do
+  if curl -sf "http://127.0.0.1:${PORT}/v1/models" >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+    echo ""
+    echo "✗ mlx_lm.server exited unexpectedly. Check log: $LOG_FILE"
+    tail -n 20 "$LOG_FILE" || true
+    exit 1
+  fi
+  echo -n "."
+  sleep 1
+done
+echo ""
+
+if [ "$READY" -ne 1 ]; then
+  echo "⚠ mlx_lm.server is still loading weights in the background ($LOG_FILE)"
+  exit 0
+fi
+
+# `GET /v1/models` succeeds even when generation is dead, so probe an actual
+# tiny completion to confirm the server recovered.
+echo -n "Verifying generation..."
+RESP="$(curl -s --max-time 30 -X POST "http://127.0.0.1:${PORT}/v1/chat/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"ping"}],"max_tokens":1}' 2>/dev/null || true)"
+if [ -z "$RESP" ] || [[ "$RESP" == *"generation thread died"* ]]; then
+  echo " ✗"
+  echo "✗ Generation probe failed; check $LOG_FILE"
+  exit 1
+fi
+echo " ✓"
+echo "✓ mlx_lm.server ready on http://127.0.0.1:${PORT}"
