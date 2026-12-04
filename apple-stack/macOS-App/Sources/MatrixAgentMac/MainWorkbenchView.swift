@@ -727,7 +727,7 @@ public struct MainWorkbenchView: View {
                         }
 
                         if !entry.content.isEmpty {
-                            assistantMarkdown(entry.content)
+                            assistantMarkdown(entry.content, isStreaming: entry.streaming)
                         }
                     }
 
@@ -1092,7 +1092,7 @@ public struct MainWorkbenchView: View {
             switch unit {
             case .text(let part):
                 if let text = part.text, !text.isEmpty {
-                    assistantMarkdown(text)
+                    assistantMarkdown(text, isStreaming: entry.streaming)
                 }
             case .activity(let id, let activityParts):
                 assistantActivityGroup(
@@ -1406,24 +1406,33 @@ public struct MainWorkbenchView: View {
         }
     }
 
-    @ViewBuilder
-    private func assistantMarkdown(_ text: String) -> some View {
-        if let attributed = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            Text(attributed)
-                .textSelection(.enabled)
-                .font(.system(size: 14.5))
-                .lineSpacing(5)
-                .foregroundStyle(palette.ink)
-        } else {
-            Text(text)
-                .textSelection(.enabled)
-                .font(.system(size: 14.5))
-                .lineSpacing(5)
-                .foregroundStyle(palette.ink)
-        }
+    /// Markdown theme aligned with the Claude warm dual-theme palette so the
+    /// native renderer (headings, code, tables) matches the rest of the app.
+    private var markdownTheme: MarkdownTheme {
+        MarkdownTheme(
+            baseFontSize: 14.5,
+            codeFontSize: 12.5,
+            headingSizes: [24, 20, 17.5, 16, 15, 14.5],
+            accentColor: palette.terracotta,
+            inlineCodeColor: palette.terracotta,
+            inlineCodeBackground: palette.sidebar.opacity(0.8),
+            tableStripeBackground: palette.sidebar.opacity(0.55),
+            blockBorderColor: palette.border,
+            mutedColor: palette.inkDim
+        )
+    }
+
+    /// Assistant answer body: rendered by the native streaming markdown
+    /// engine (background actor AST parse → block-level native views).
+    /// The previous `AttributedString(markdown:, inlineOnly…)` fallback
+    /// dropped every block construct (headings/lists/code/tables) into
+    /// plain text.
+    private func assistantMarkdown(_ text: String, isStreaming: Bool) -> some View {
+        MarkdownStreamView(
+            rawMarkdown: text,
+            isStreaming: isStreaming,
+            theme: markdownTheme
+        )
     }
 
     private func assistantToolRow(_ tool: TranscriptToolItem) -> some View {

@@ -13,11 +13,24 @@ let package = Package(
             targets: ["AgentCoreKit"]
         )
     ],
+    dependencies: [
+        // Apple's official GitHub-Flavored Markdown AST parser (cmark-gfm).
+        .package(url: "https://github.com/apple/swift-markdown", from: "0.5.0"),
+        // Pure-Swift syntax highlighter for native code blocks (no WebView).
+        .package(url: "https://github.com/JohnSundell/Splash", from: "0.16.0")
+    ],
     targets: [
         .target(
             name: "AgentCoreKit",
+            dependencies: [
+                .product(name: "Markdown", package: "swift-markdown"),
+                .product(name: "Splash", package: "Splash")
+            ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                // Swift 6 strict concurrency: all models are Sendable; UI
+                // state stays isolated to @MainActor.
+                .swiftLanguageMode(.v6),
+                .enableUpcomingFeature("StrictConcurrency")
             ]
         ),
         .testTarget(

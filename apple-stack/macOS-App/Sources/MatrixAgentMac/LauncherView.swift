@@ -176,20 +176,21 @@ public struct LauncherView: View {
                     }
                 }
                 if !entry.content.isEmpty {
-                    if let attributed = try? AttributedString(
-                        markdown: entry.content,
-                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                    ) {
-                        Text(attributed)
-                            .textSelection(.enabled)
-                            .font(.system(size: 14))
-                            .lineSpacing(4)
-                    } else {
-                        Text(entry.content)
-                            .textSelection(.enabled)
-                            .font(.system(size: 14))
-                            .lineSpacing(4)
-                    }
+                    // Native streaming markdown engine (headings, lists, code
+                    // blocks, tables) instead of the inline-only fallback.
+                    MarkdownStreamView(
+                        rawMarkdown: entry.content,
+                        isStreaming: entry.streaming,
+                        theme: MarkdownTheme(
+                            baseFontSize: 14,
+                            accentColor: palette.terracotta,
+                            inlineCodeColor: palette.terracotta,
+                            inlineCodeBackground: palette.sidebar.opacity(0.8),
+                            tableStripeBackground: palette.sidebar.opacity(0.55),
+                            blockBorderColor: palette.border,
+                            mutedColor: palette.inkDim
+                        )
+                    )
                 }
                 if let error = entry.error {
                     Text("✗ \(error)")
