@@ -2,7 +2,8 @@
 
 import type { FormField, FormRequest } from "@matrix-agent/shared-types";
 import { useEffect, useState } from "react";
-import { CheckIcon, XIcon } from "../icons.tsx";
+import { cn } from "../../lib/cn.ts";
+import { ChatIcon, CheckIcon, XIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
 
 export interface FormBannerProps {
@@ -20,9 +21,65 @@ function initialValue(field: FormField): AnswerValue | undefined {
   return undefined;
 }
 
+const inputClass =
+  "h-9 w-full rounded-xl border border-border bg-canvas px-3 text-[13px] text-ink placeholder:text-ink-dim/70 transition-colors focus:border-terracotta/60 focus:outline-none focus:ring-2 focus:ring-terracotta/15";
+
+function OptionRow({
+  selected,
+  multiple,
+  label,
+  description,
+  onClick,
+}: {
+  selected: boolean;
+  multiple: boolean;
+  label: string;
+  description?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role={multiple ? "checkbox" : "radio"}
+      aria-checked={selected}
+      onClick={onClick}
+      className={cn(
+        "flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer",
+        selected
+          ? "border-terracotta/55 bg-terracotta/[0.07]"
+          : "border-border bg-canvas/70 hover:border-border-strong hover:bg-surface-hover/60",
+      )}
+    >
+      <span
+        className={cn(
+          "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border transition-colors",
+          multiple ? "rounded-[5px]" : "rounded-full",
+          selected ? "border-terracotta bg-terracotta text-terracotta-fg" : "border-border-strong",
+        )}
+      >
+        {selected && <CheckIcon className="h-2.5 w-2.5" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span
+          className={cn(
+            "block text-[13px] leading-5",
+            selected ? "font-medium text-ink" : "text-ink-muted",
+          )}
+        >
+          {label}
+        </span>
+        {description && (
+          <span className="mt-0.5 block text-xs leading-5 text-ink-dim">{description}</span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
   const [values, setValues] = useState<Record<string, AnswerValue>>({});
   const [error, setError] = useState<string | null>(null);
+  const visibleFields = form.fields.filter((field) => !field.hidden);
 
   useEffect(() => {
     const next: Record<string, AnswerValue> = {};
@@ -62,119 +119,169 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
   };
 
   return (
-    <div className="mx-auto mb-3 w-full max-w-3xl rounded-xl border border-amber/45 bg-surface px-4 py-3 shadow-lg">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="rounded-md bg-amber/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber">
-            OPENCODE QUESTION
-          </span>
-          <span className="text-xs font-semibold text-ink">{form.title}</span>
+    <div className="mx-auto mb-3 w-full max-w-3xl overflow-hidden rounded-2xl border border-amber/40 bg-surface shadow-lg">
+      {/* Header */}
+      <div className="flex items-start gap-3 border-b border-border/60 bg-amber/[0.06] px-4 py-3">
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber/15 text-amber">
+          <ChatIcon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[14px] font-semibold leading-5 text-ink">{form.title}</h3>
+            <span className="rounded-full border border-amber/30 bg-amber/10 px-2 py-0.5 font-mono text-[10px] text-amber">
+              {visibleFields.length} 项待填写
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs leading-5 text-ink-dim">
+            OpenCode 需要你的输入才能继续执行。
+          </p>
         </div>
-        <span className="font-mono text-[11px] text-ink-dim">{form.fields.length} fields</span>
+        <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber" />
       </div>
 
-      <div className="mt-2 flex flex-col gap-2.5">
-        {form.fields.map((field) => {
-          if (field.hidden) return null;
+      {/* Fields */}
+      <div className="max-h-[52vh] space-y-4 overflow-y-auto overscroll-contain px-4 py-3.5">
+        {visibleFields.map((field, index) => {
           const label = field.title ?? field.key;
           const value = values[field.key];
+          const options = field.options ?? [];
           return (
-            <label key={field.key} className="flex flex-col gap-1 text-xs text-ink">
-              <span className="font-medium">
-                {label}
-                {field.required && <span className="text-crimson"> *</span>}
-              </span>
+            <div key={field.key} className="flex flex-col gap-1.5">
+              <div className="flex items-baseline gap-1.5 text-[13px] text-ink">
+                <span className="shrink-0 font-mono text-[11px] text-ink-dim">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <span className="font-medium leading-5">
+                  {label}
+                  {field.required && <span className="ml-0.5 text-crimson">*</span>}
+                </span>
+              </div>
               {field.description && (
-                <span className="text-[11px] text-ink-dim">{field.description}</span>
+                <p className="pl-7 text-xs leading-5 text-ink-dim">{field.description}</p>
               )}
-              {field.type === "boolean" ? (
-                <input
-                  type="checkbox"
-                  checked={value === true}
-                  onChange={(e) => update(field.key, e.target.checked)}
-                  className="h-4 w-4 accent-[var(--terracotta)]"
-                />
-              ) : field.type === "multiselect" ? (
-                <div className="flex flex-wrap gap-2">
-                  {(field.options ?? []).map((option) => {
-                    const selected = Array.isArray(value) ? value : [];
-                    return (
-                      <label
-                        key={option.value}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-sidebar px-2 py-1 text-[11px]"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(option.value)}
-                          onChange={(e) => {
-                            const next = e.target.checked
-                              ? [...selected, option.value]
-                              : selected.filter((item) => item !== option.value);
-                            update(field.key, next);
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--terracotta)]"
+
+              <div className="pl-7">
+                {field.type === "boolean" ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={value === true}
+                    onClick={() => update(field.key, value !== true)}
+                    className="inline-flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <span
+                      className={cn(
+                        "relative h-5 w-9 rounded-full transition-colors",
+                        value === true ? "bg-terracotta" : "bg-surface-active",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all",
+                          value === true ? "left-[18px]" : "left-0.5",
+                        )}
+                      />
+                    </span>
+                    <span className="text-xs text-ink-muted">{value === true ? "是" : "否"}</span>
+                  </button>
+                ) : field.type === "multiselect" ? (
+                  <div role="group" className="grid gap-1.5">
+                    {options.map((option) => {
+                      const selected = Array.isArray(value) ? value : [];
+                      const checked = selected.includes(option.value);
+                      return (
+                        <OptionRow
+                          key={option.value}
+                          multiple
+                          selected={checked}
+                          label={option.label}
+                          {...(option.description ? { description: option.description } : {})}
+                          onClick={() =>
+                            update(
+                              field.key,
+                              checked
+                                ? selected.filter((item) => item !== option.value)
+                                : [...selected, option.value],
+                            )
+                          }
                         />
-                        {option.label}
-                      </label>
-                    );
-                  })}
-                </div>
-              ) : field.options && field.options.length > 0 ? (
-                <select
-                  value={typeof value === "string" ? value : ""}
-                  onChange={(e) => update(field.key, e.target.value)}
-                  className="h-8 rounded-lg border border-border bg-canvas px-2 text-xs text-ink focus:border-border-strong focus:outline-none"
-                >
-                  <option value="">请选择…</option>
-                  {field.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              ) : field.type === "number" || field.type === "integer" ? (
-                <input
-                  type="number"
-                  value={typeof value === "number" ? value : ""}
-                  onChange={(e) =>
-                    update(field.key, e.target.value === "" ? "" : Number(e.target.value))
-                  }
-                  className="h-8 rounded-lg border border-border bg-canvas px-2 font-mono text-xs text-ink focus:border-border-strong focus:outline-none"
-                />
-              ) : field.type === "external" ? (
-                <a
-                  href={String((field as { url?: string }).url ?? "")}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[11px] text-amber underline"
-                >
-                  打开外部表单
-                </a>
-              ) : (
-                <input
-                  type="text"
-                  value={typeof value === "string" ? value : ""}
-                  placeholder={field.placeholder}
-                  onChange={(e) => update(field.key, e.target.value)}
-                  className="h-8 rounded-lg border border-border bg-canvas px-2 text-xs text-ink focus:border-border-strong focus:outline-none"
-                />
-              )}
-            </label>
+                      );
+                    })}
+                    {options.length === 0 && (
+                      <span className="text-xs text-ink-dim">无可选项</span>
+                    )}
+                  </div>
+                ) : options.length > 0 ? (
+                  <div role="radiogroup" aria-label={label} className="grid gap-1.5">
+                    {options.map((option) => (
+                      <OptionRow
+                        key={option.value}
+                        multiple={false}
+                        selected={value === option.value}
+                        label={option.label}
+                        {...(option.description ? { description: option.description } : {})}
+                        onClick={() => update(field.key, option.value)}
+                      />
+                    ))}
+                  </div>
+                ) : field.type === "number" || field.type === "integer" ? (
+                  <input
+                    type="number"
+                    value={typeof value === "number" ? value : ""}
+                    onChange={(e) =>
+                      update(field.key, e.target.value === "" ? "" : Number(e.target.value))
+                    }
+                    className={cn(inputClass, "font-mono")}
+                  />
+                ) : field.type === "external" ? (
+                  <a
+                    href={String((field as { url?: string }).url ?? "")}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-[13px] text-amber underline underline-offset-4"
+                  >
+                    打开外部表单
+                  </a>
+                ) : (
+                  <input
+                    type="text"
+                    value={typeof value === "string" ? value : ""}
+                    placeholder={field.placeholder}
+                    onChange={(e) => update(field.key, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        submit();
+                      }
+                    }}
+                    className={inputClass}
+                  />
+                )}
+              </div>
+            </div>
           );
         })}
       </div>
 
-      {error && <p className="mt-2 text-[11px] text-crimson">{error}</p>}
-
-      <div className="mt-3 flex items-center gap-2">
-        <Button variant="primary" size="sm" onClick={submit}>
-          <CheckIcon className="h-3.5 w-3.5" />
-          提交回答
-        </Button>
-        <Button variant="secondary" size="sm" onClick={() => onCancel(form.id)}>
-          <XIcon className="h-3.5 w-3.5" />
-          取消
-        </Button>
+      {/* Footer */}
+      <div className="flex items-center justify-between gap-3 border-t border-border/60 bg-sidebar/40 px-4 py-2.5">
+        <div className="min-w-0 text-[11px] leading-5">
+          {error ? (
+            <span className="text-crimson">{error}</span>
+          ) : (
+            <span className="text-ink-dim">带 * 为必填项，提交后 agent 将继续执行。</span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={() => onCancel(form.id)}>
+            <XIcon className="h-3.5 w-3.5" />
+            取消
+          </Button>
+          <Button variant="primary" size="sm" onClick={submit}>
+            <CheckIcon className="h-3.5 w-3.5" />
+            提交回答
+          </Button>
+        </div>
       </div>
     </div>
   );

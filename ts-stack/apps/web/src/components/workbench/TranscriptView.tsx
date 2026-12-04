@@ -220,25 +220,39 @@ function ReasoningBlock({
   const tail = streaming && !expanded ? reasoningTail(text) : "";
 
   return (
-    <div className="mb-3 overflow-hidden rounded-xl border border-border/75 bg-sidebar/60">
+    <div
+      className={cn(
+        "mb-3 overflow-hidden rounded-2xl border transition-colors",
+        streaming ? "border-terracotta/30 bg-terracotta/[0.03]" : "border-border/70 bg-sidebar/45",
+      )}
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
+        className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
       >
         <ChevronIcon
           className={cn("h-3 w-3 shrink-0 transition-transform duration-150", expanded && "rotate-90")}
         />
-        <SparkIcon className="h-3.5 w-3.5 shrink-0" />
-        <span className={cn("shrink-0 font-medium", streaming && "shimmer-text")}>
+        <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta/80" />
+        <span className={cn("shrink-0 font-medium text-ink-muted", streaming && "shimmer-text")}>
           {streaming ? "正在思考" : elapsedSec ? `已思考 ${elapsedSec}` : "思考过程"}
         </span>
-        {tail && <span className="min-w-0 truncate italic text-ink-dim/80">{tail}</span>}
+        <span className="ml-auto shrink-0 text-[11px] text-ink-dim/70">
+          {expanded ? "收起" : "查看思考"}
+        </span>
       </button>
+      {tail && (
+        <div className="px-3.5 pb-2 pl-9 text-xs italic leading-5 text-ink-dim/90">
+          <span className="line-clamp-2">{tail}</span>
+        </div>
+      )}
       {expanded && (
-        <div className="max-h-80 overflow-y-auto overscroll-contain border-t border-border/50 px-3.5 py-2.5">
-          <ReasoningMarkdown text={text.trim()} />
+        <div className="border-t border-border/50 px-3.5 py-3 pl-9">
+          <div className="max-h-96 overflow-y-auto overscroll-contain border-l-2 border-border/70 pl-3">
+            <ReasoningMarkdown text={text.trim()} />
+          </div>
         </div>
       )}
     </div>
@@ -303,7 +317,7 @@ function ToolCallRow({ tool }: { tool: WebToolCall }) {
   const preview = toolArgPreview(tool.args);
 
   return (
-    <div className="mb-2 overflow-hidden rounded-xl border border-border/80 bg-sidebar/75 font-mono text-xs">
+    <div className="mb-2 overflow-hidden rounded-xl border border-border/70 bg-sidebar/50 font-mono text-xs">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
@@ -456,15 +470,15 @@ function ActivityGroup({
   return (
     <div
       className={cn(
-        "mb-3 overflow-hidden rounded-xl border bg-sidebar/60",
-        summary.hasError ? "border-crimson/40" : "border-border/75",
+        "mb-3 overflow-hidden rounded-2xl border bg-sidebar/45",
+        summary.hasError ? "border-crimson/40" : active ? "border-amber/35" : "border-border/70",
       )}
     >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
+        className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
       >
         <ChevronIcon
           className={cn("h-3 w-3 shrink-0 transition-transform duration-150", expanded && "rotate-90")}
@@ -473,16 +487,18 @@ function ActivityGroup({
         <span className={cn("shrink-0 font-medium text-ink-muted", active && "shimmer-text")}>
           {label}
         </span>
-        {currentStep && (
-          <span className="min-w-0 truncate font-mono text-[11px] text-ink-dim">{currentStep}</span>
-        )}
-        {meta && !currentStep && (
+        {meta && (
           <span className="ml-auto shrink-0 font-mono text-[10.5px] text-ink-dim">{meta}</span>
         )}
       </button>
+      {currentStep && (
+        <div className="px-3.5 pb-2 pl-9 font-mono text-[11px] leading-5 text-ink-dim">
+          <span className="line-clamp-2">{currentStep}</span>
+        </div>
+      )}
       {expanded && (
-        <div className="border-t border-border/50 px-3 py-2">
-          <div className="space-y-2 border-l border-border/60 pl-3">
+        <div className="border-t border-border/50 px-3.5 py-3 pl-9">
+          <div className="space-y-2 border-l-2 border-border/70 pl-3">
             {parts.map((part) =>
               part.kind === "reasoning" ? (
                 <div

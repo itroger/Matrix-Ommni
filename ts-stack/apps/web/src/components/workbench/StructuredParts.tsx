@@ -3,7 +3,8 @@
 import type { TranscriptPart } from "@matrix-agent/shared-types";
 import { useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { CheckIcon, ChevronIcon, XIcon } from "../icons.tsx";
+import { answerAtoms, resultText } from "../../lib/question-answers.ts";
+import { ChatIcon, CheckIcon, ChevronIcon, XIcon } from "../icons.tsx";
 
 /** Minimal tool shape shared by persisted parts and live `WebToolCall`s. */
 type ToolPart = Pick<Extract<TranscriptPart, { kind: "tool" }>, "args" | "result" | "status">;
@@ -144,12 +145,12 @@ export function TodoCard({ part }: { part: ToolPart }) {
   const pct = Math.round((done / todos.length) * 100);
 
   return (
-    <div className="mb-3 overflow-hidden rounded-xl border border-border bg-surface/70">
+    <div className="mb-3 overflow-hidden rounded-2xl border border-border bg-surface/75">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left cursor-pointer hover:bg-surface-hover/50"
+        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left cursor-pointer hover:bg-surface-hover/50"
       >
         <ChevronIcon
           className={cn("h-3 w-3 shrink-0 text-ink-dim transition-transform", open && "rotate-90")}
@@ -169,7 +170,7 @@ export function TodoCard({ part }: { part: ToolPart }) {
         </span>
       </button>
       {open && (
-        <ul className="space-y-1.5 border-t border-border/60 px-3.5 py-2.5">
+        <ul className="space-y-1.5 border-t border-border/60 px-4 py-3">
           {todos.map((todo) => (
             <li key={todo.id} className="flex items-start gap-2.5 text-[13.5px] leading-snug">
               <span className="mt-[1px]">
@@ -245,89 +246,147 @@ function extractQuestions(args: Record<string, unknown>): QuestionItem[] {
     .filter((q) => q.question.trim().length > 0);
 }
 
-function resultText(result: unknown): string {
-  if (typeof result === "string") return result;
-  if (result === undefined || result === null) return "";
-  try {
-    return JSON.stringify(result);
-  } catch {
-    return String(result);
-  }
+function QuestionStatusIcon({
+  selected,
+  multiple,
+}: {
+  selected: boolean;
+  multiple: boolean;
+}) {
+  return (
+    <span
+      className={cn(
+        "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border transition-colors",
+        multiple ? "rounded-[5px]" : "rounded-full",
+        selected ? "border-sage bg-sage text-canvas" : "border-border-strong bg-transparent",
+      )}
+    >
+      {selected && <CheckIcon className="h-2.5 w-2.5" />}
+    </span>
+  );
 }
 
 export function QuestionCard({ part }: { part: ToolPart }) {
   const questions = extractQuestions(part.args);
   const answered = part.status === "success";
   const answer = resultText(part.result);
+  const atoms = answerAtoms(part.result);
   if (questions.length === 0) return null;
+
+  const anyOptionMatched = questions.some((q) => q.options.some((o) => atoms.has(o.label)));
+  const running = part.status === "running";
+  const failed = part.status === "error";
+  const title = running ? "等待你的回答" : failed ? "提问已取消" : "提问与回答";
+  // JSON-shaped answers (e.g. {"answers":{...}}) read better as joined labels
+  // than as raw serialized JSON.
+  const trimmedAnswer = answer.trim();
+  const freeAnswer =
+    answered && !anyOptionMatched && trimmedAnswer
+      ? (trimmedAnswer.startsWith("{") || trimmedAnswer.startsWith("[")) && atoms.size > 0
+        ? [...atoms].join("、")
+        : answer
+      : "";
 
   return (
     <div
       className={cn(
-        "mb-3 overflow-hidden rounded-xl border",
-        part.status === "running"
-          ? "border-terracotta/45 bg-terracotta/[0.04]"
-          : part.status === "error"
+        "mb-3 overflow-hidden rounded-2xl border",
+        running
+          ? "border-terracotta/40 bg-terracotta/[0.035]"
+          : failed
             ? "border-crimson/35 bg-crimson/[0.04]"
-            : "border-border bg-surface/70",
+            : "border-border bg-surface/75",
       )}
     >
-      <div className="flex items-center gap-2 px-3.5 pt-2.5 text-[11px] font-medium uppercase tracking-wide text-ink-dim">
+      <div className="flex items-center gap-2.5 border-b border-border/60 px-4 py-2.5">
         <span
           className={cn(
-            "h-1.5 w-1.5 rounded-full",
-            part.status === "running"
-              ? "animate-pulse bg-terracotta"
-              : part.status === "error"
-                ? "bg-crimson"
-                : "bg-sage",
+            "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg",
+            running ? "bg-terracotta/15 text-terracotta" : "bg-surface-active text-ink-muted",
           )}
-        />
-        {part.status === "running"
-          ? "等待你的回答"
-          : part.status === "error"
-            ? "提问已取消"
-            : "已回答"}
-      </div>
-      <div className="space-y-3 px-3.5 pt-1.5 pb-3">
-        {questions.map((q, qi) => (
-          <div key={qi}>
-            {q.header && (
-              <div className="mb-0.5 text-[11px] font-semibold text-terracotta">{q.header}</div>
+        >
+          <ChatIcon className="h-3.5 w-3.5" />
+        </span>
+        <span className="text-[13px] font-semibold text-ink">{title}</span>
+        {questions.length > 1 && (
+          <span className="rounded-full bg-surface-active/80 px-2 py-0.5 font-mono text-[10px] text-ink-dim">
+            {questions.length} 个问题
+          </span>
+        )}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-ink-dim">
+          <span
+            className={cn(
+              "h-1.5 w-1.5 rounded-full",
+              running ? "animate-pulse bg-terracotta" : failed ? "bg-crimson" : "bg-sage",
             )}
-            <div className="text-[14px] font-medium leading-snug text-ink">{q.question}</div>
+          />
+          {running ? "待作答" : failed ? "已取消" : "已完成"}
+        </span>
+      </div>
+
+      <div className="space-y-4 px-4 py-3.5">
+        {questions.map((q, qi) => (
+          <div key={qi} className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              {q.header && (
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-terracotta">
+                  {q.header}
+                </span>
+              )}
+              {q.multiple && (
+                <span className="text-[11px] text-ink-dim">可多选</span>
+              )}
+            </div>
+            <div className="mt-0.5 text-[14.5px] font-medium leading-6 text-ink">{q.question}</div>
+
             {q.options.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <ul className="mt-2.5 space-y-1.5">
                 {q.options.map((opt) => {
-                  const chosen = answered && answer.includes(opt.label);
+                  const chosen = answered && atoms.has(opt.label);
                   return (
-                    <span
+                    <li
                       key={opt.label}
-                      title={opt.description}
                       className={cn(
-                        "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs",
+                        "flex items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors",
                         chosen
-                          ? "border-sage/50 bg-sage/12 font-medium text-sage"
-                          : answered
-                            ? "border-border text-ink-dim"
-                            : "border-border bg-surface text-ink-muted",
+                          ? "border-sage/45 bg-sage/10"
+                          : "border-border/70 bg-surface/60",
+                        answered && !chosen && "opacity-55",
                       )}
                     >
-                      {chosen && <CheckIcon className="h-3 w-3" />}
-                      {opt.label}
-                    </span>
+                      <QuestionStatusIcon selected={chosen} multiple={Boolean(q.multiple)} />
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={cn(
+                            "block text-[13px] leading-5",
+                            chosen ? "font-medium text-ink" : "text-ink-muted",
+                          )}
+                        >
+                          {opt.label}
+                        </span>
+                        {opt.description && (
+                          <span className="mt-0.5 block text-xs leading-5 text-ink-dim">
+                            {opt.description}
+                          </span>
+                        )}
+                      </span>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
             )}
           </div>
         ))}
-        {part.status === "running" && (
-          <div className="text-xs text-ink-dim">请在下方弹出的表单中作答，回答后将继续执行。</div>
+
+        {running && (
+          <div className="rounded-xl border border-dashed border-terracotta/35 bg-terracotta/[0.04] px-3 py-2 text-xs leading-5 text-ink-muted">
+            请在下方表单中选择或填写答案，提交后 agent 会继续执行。
+          </div>
         )}
-        {answered && answer && !questions.some((q) => q.options.some((o) => answer.includes(o.label))) && (
-          <div className="rounded-lg bg-canvas/70 px-2.5 py-1.5 text-xs leading-relaxed text-ink-muted">
-            {answer}
+        {freeAnswer && (
+          <div className="rounded-xl bg-canvas/80 px-3 py-2 text-xs leading-relaxed text-ink-muted">
+            <span className="mr-1.5 font-medium text-ink-dim">回答</span>
+            {freeAnswer}
           </div>
         )}
       </div>
