@@ -32,6 +32,12 @@ public struct MainWorkbenchView: View {
     @State private var deleteTarget: OmniSession?
     @FocusState private var inputFocused: Bool
 
+    /// Scene-level WKWebView bridge injected by `MatrixAgentMacApp`.
+    /// Renders the whole conversation stream with the shared web kernel so
+    /// the macOS transcript stays pixel-identical to the Web workbench.
+    @Environment(MarkdownWebBridge.self) private var webBridge
+    @State private var webSync = TranscriptBridgeSync()
+
     private var activeScheme: ColorScheme {
         preferredTheme == "light" ? .light : .dark
     }
@@ -528,6 +534,24 @@ public struct MainWorkbenchView: View {
                 if let errorText = store.lastError, !errorText.isEmpty {
                     errorBanner(errorText)
                 }
+                // The web transcript has no native hover actions, so the
+                // per-message regenerate affordance lives here instead.
+                if !store.isRunning, let last = store.transcript.last, last.role == .assistant {
+                    HStack {
+                        Spacer()
+                        Button {
+                            Task { await store.regenerateMessage(at: store.transcript.count - 1) }
+                        } label: {
+                            Label("重新生成", systemImage: "arrow.counterclockwise")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .buttonStyle(.wideHitPlain)
+                        .help("重新生成上一条回复")
+                    }
+                    .frame(maxWidth: 780)
+                    .padding(.horizontal, 24)
+                }
                 composerCard(isHero: false)
                     .frame(maxWidth: 780)
                     .padding(.horizontal, 24)
@@ -589,31 +613,32 @@ public struct MainWorkbenchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Conversation surface rendered by the resident WKWebView (shared
+    /// markdown kernel, identical to the Web workbench). Scrolling and
+    /// sticky-bottom live inside the web layer (`SmartScroller`); the
+    /// native side only feeds transcript snapshots through the bridge and
+    /// answers its intent events (open link / reveal file).
     private var transcriptScrollView: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    ForEach(Array(store.transcript.enumerated()), id: \.element.id) { idx, entry in
-                        messageTurnView(entry, index: idx)
-                    }
-                    Color.clear.frame(height: 1).id("main-bottom")
-                }
-                .frame(maxWidth: 780)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 20)
-                .frame(maxWidth: .infinity)
-            }
-            .onChange(of: store.transcript.last?.content) { _, _ in
-                proxy.scrollTo("main-bottom", anchor: .bottom)
-            }
-            .onChange(of: store.transcript.last?.parts) { _, _ in
-                proxy.scrollTo("main-bottom", anchor: .bottom)
-            }
-            .onChange(of: store.transcript.count) { _, _ in
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo("main-bottom", anchor: .bottom)
+        MarkdownSessionWebView(
+            onOpenLink: { url in NSWorkspace.shared.open(url) },
+            onFileAction: { action, filePath, _ in
+                let url = URL(fileURLWithPath: filePath)
+                if action == "openInEditor" {
+                    NSWorkspace.shared.open(url)
+                } else {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            // Full snapshot on (re)mount — covers session switches and the
+            // hero → transcript transition. The bridge buffers until JS
+            // reports `ready`, so a cold start is race-free.
+            webSync.sync(store.transcript, bridge: webBridge)
+        }
+        .onChange(of: store.transcript) { _, entries in
+            webSync.sync(entries, bridge: webBridge)
         }
     }
 

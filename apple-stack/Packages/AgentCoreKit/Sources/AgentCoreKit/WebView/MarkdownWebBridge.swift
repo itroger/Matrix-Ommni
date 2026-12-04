@@ -44,7 +44,7 @@ struct BridgeCommand: Encodable {
     }
 }
 
-public struct ChatMessageWire: Codable, Sendable, Identifiable {
+public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     public enum Role: String, Codable, Sendable {
         case user, assistant, reasoning, tool
     }
@@ -295,10 +295,14 @@ public final class MarkdownWebBridge: NSObject {
             // The encoded JSON object literal is itself a valid JS
             // expression, so we can interpolate it directly — no escaping
             // hazards, and it sidesteps the `[String: Any]` Sendable
-            // friction of callAsyncJavaScript.
-            let js = "window.NativeBridge.dispatch(\(String(decoding: data, as: UTF8.self)))"
-            webView.evaluateJavaScript(js) { _, _ in
+            // friction of callAsyncJavaScript. `dispatch` takes a JSON
+            // STRING (wire.ts contract), so stringify the literal first.
+            let js = "window.NativeBridge.dispatch(JSON.stringify(\(String(decoding: data, as: UTF8.self))))"
+            webView.evaluateJavaScript(js) { _, error in
                 // Fire-and-forget; failures surface via bridge error events.
+                if let error {
+                    NSLog("[MarkdownWebBridge] dispatch failed: %@", String(describing: error))
+                }
             }
         } catch {
             #if DEBUG
@@ -313,6 +317,9 @@ public final class MarkdownWebBridge: NSObject {
         switch event {
         case .ready:
             isWebReady = true
+            #if DEBUG
+            NSLog("[MarkdownWebBridge] ready — flushing %d buffered commands", pendingCommands.count)
+            #endif
             let queued = pendingCommands
             pendingCommands.removeAll()
             for command in queued { send(command) }
@@ -338,7 +345,7 @@ public final class MarkdownWebBridge: NSObject {
 
         case .error(let message):
             #if DEBUG
-            print("[MarkdownWebBridge] js error: \(message)")
+            NSLog("[MarkdownWebBridge] js error: %@", message)
             #endif
         }
     }
@@ -472,6 +479,8 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler, 
         case "scrollBottomChanged":
             guard let atBottom = dict["isAtBottom"] as? Bool else { break }
             return .scrollBottomChanged(isAtBottom: atBottom)
+        case "error":
+            return .error(message: (dict["message"] as? String) ?? "unknown js error")
         default:
             return .error(message: "unknown event \(type)")
         }

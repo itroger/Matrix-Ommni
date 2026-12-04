@@ -11,6 +11,10 @@ struct MatrixAgentMacApp: App {
         // Primary Desktop Window (Dock icon + Full Sidebar & Workbench)
         WindowGroup("Matrix Agent", id: "main") {
             MainWorkbenchView(store: delegate.store)
+                // Scene-level bridge: exactly one resident WKWebView per
+                // conversation surface; owned by the app delegate so the
+                // WebContent process survives window re-creation.
+                .environment(delegate.webBridge)
                 .onAppear {
                     delegate.onRequestOpenMainWindow = {
                         openWindow(id: "main")
@@ -51,9 +55,23 @@ struct MatrixAgentMacApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = OmniSessionStore(configuration: .localDefault, platform: .macos)
+
+    /// Resident WKWebView bridge for the main workbench transcript. Seeded
+    /// with the persisted appearance so the first paint already matches
+    /// (Swift also injects a documentStart bootstrap for the same reason).
+    let webBridge: MarkdownWebBridge
+
     private let panelController = FloatingPanelController()
     private let hotKeyManager = GlobalHotKeyManager()
     var onRequestOpenMainWindow: (() -> Void)?
+
+    override init() {
+        let preferredTheme = UserDefaults.standard.string(forKey: "matrix-mac-theme") ?? "dark"
+        var config = MarkdownWebBridge.Configuration()
+        config.theme = preferredTheme == "light" ? "light" : "dark"
+        webBridge = MarkdownWebBridge(configuration: config)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Dual-mode desktop app: appears in Dock with full main window AND lives in Menu Bar with global hotkeys

@@ -1,0 +1,221 @@
+import Foundation
+
+/// Adapter between the native `OmniSessionStore.transcript` stream and the
+/// versioned WebView wire protocol (`ChatMessageWire`, `v: 1`).
+///
+/// Push policy — minimal traffic for the same visual result:
+/// - message set / role / tool identity changes → full `setMessages`
+/// - pure growth of a streaming message body → `appendChunk` deltas
+///   (the bridge coalesces them on its ~55 ms cadence)
+/// - `streaming → done` transitions → `finishStream` (final AST close-out
+///   and full syntax highlighting in Streamdown)
+/// - anything unexpected (shrunk/replaced content) → full `setMessages`
+///
+/// Wire IDs are derived deterministically from entry/part IDs (mirroring
+/// `OmniSessionStore.legacyParts`) so successive syncs of the same logical
+/// message always address the same JS store object.
+@MainActor
+public final class TranscriptBridgeSync {
+
+    /// Last snapshot pushed (or about to be flushed) to the WebView.
+    private var lastWires: [ChatMessageWire] = []
+
+    public init() {}
+
+    /// Push the current native transcript snapshot into the render WebView.
+    public func sync(_ entries: [TranscriptEntry], bridge: MarkdownWebBridge) {
+        let next = Self.wires(from: entries)
+        defer { lastWires = next }
+
+        // Different message set (count or identity) → full snapshot. Also
+        // covers the very first sync after mount and session switches.
+        guard next.count == lastWires.count,
+              next.map(\.id) == lastWires.map(\.id) else {
+            bridge.setMessages(next)
+            return
+        }
+
+        var deltas: [(id: String, target: String, delta: String)] = []
+        var finished: [String] = []
+
+        for (new, old) in zip(next, lastWires) {
+            // Any structural drift on an existing message falls back to a
+            // full snapshot; the JS store mutates objects by identity so
+            // Streamdown's per-message memo still survives.
+            guard new.role == old.role,
+                  new.toolName == old.toolName,
+                  new.toolStatus == old.toolStatus else {
+                bridge.setMessages(next)
+                return
+            }
+
+            switch (old.streamState, new.streamState) {
+            case (.streaming, .done):
+                finished.append(new.id)
+            case (.streaming, .streaming), (.done, .done), (.idle, .idle):
+                break
+            default:
+                bridge.setMessages(next)
+                return
+            }
+
+            // Content/reasoning may only grow incrementally during a stream.
+            guard new.content.hasPrefix(old.content) else {
+                bridge.setMessages(next)
+                return
+            }
+            if new.content.count > old.content.count {
+                deltas.append(
+                    (new.id, "content", String(new.content.dropFirst(old.content.count)))
+                )
+            }
+
+            let newReasoning = new.reasoning ?? ""
+            let oldReasoning = old.reasoning ?? ""
+            guard newReasoning.hasPrefix(oldReasoning) else {
+                bridge.setMessages(next)
+                return
+            }
+            if newReasoning.count > oldReasoning.count {
+                deltas.append(
+                    (new.id, "reasoning", String(newReasoning.dropFirst(oldReasoning.count)))
+                )
+            }
+        }
+
+        // Pure no-op sync (e.g. a re-render triggered by unrelated state):
+        // keep the wire quiet.
+        guard !deltas.isEmpty || !finished.isEmpty else { return }
+
+        for delta in deltas {
+            bridge.appendChunk(messageId: delta.id, delta: delta.delta, target: delta.target)
+        }
+        // finishStream flushes any in-flight chunk first, so it must come
+        // after the deltas above.
+        for id in finished {
+            bridge.finishStream(messageId: id)
+        }
+    }
+
+    // MARK: - TranscriptEntry → ChatMessageWire
+
+    /// Deterministic mapping of one native transcript into wire messages.
+    /// Repeated calls over the same logical state produce identical IDs.
+    public static func wires(from entries: [TranscriptEntry]) -> [ChatMessageWire] {
+        var out: [ChatMessageWire] = []
+        var order = 0
+
+        func push(
+            _ role: ChatMessageWire.Role,
+            id: String,
+            content: String = "",
+            reasoning: String? = nil,
+            toolName: String? = nil,
+            toolStatus: ChatMessageWire.ToolStatus? = nil,
+            streaming: Bool = false
+        ) {
+            out.append(
+                ChatMessageWire(
+                    id: id,
+                    role: role,
+                    order: order,
+                    content: content,
+                    reasoning: reasoning,
+                    toolName: toolName,
+                    toolStatus: toolStatus,
+                    streamState: streaming ? .streaming : .done
+                )
+            )
+            order += 1
+        }
+
+        for entry in entries {
+            // User turn: one bubble, copy affordance comes from the web layer.
+            if entry.role == .user {
+                push(.user, id: entry.id, content: entry.content)
+                continue
+            }
+
+            // Assistant turn: ordered parts are authoritative. Entries
+            // persisted before parts were tracked (and live events without
+            // parts) fall back to the same legacy synthesis the store uses,
+            // so IDs stay stable across the transition.
+            let parts = entry.parts.isEmpty ? legacyParts(for: entry) : entry.parts
+
+            for part in parts {
+                let id = "\(entry.id):\(part.partId)"
+                switch part.kind {
+                case .reasoning:
+                    push(.reasoning, id: id, content: part.text ?? "", streaming: entry.streaming)
+                case .tool:
+                    push(
+                        .tool,
+                        id: id,
+                        toolName: part.toolName ?? part.callId ?? "tool",
+                        toolStatus: wireToolStatus(part.status, completedAt: part.completedAt),
+                        streaming: entry.streaming && part.status == "running"
+                    )
+                case .text:
+                    push(.assistant, id: id, content: part.text ?? "", streaming: entry.streaming)
+                }
+            }
+
+            // Code diffs ride along as fenced ```diff blocks appended to the
+            // turn (the v:1 protocol has no dedicated diff message kind).
+            for diff in entry.diffs {
+                var block = ""
+                if !diff.filePath.isEmpty { block += "**\(diff.filePath)**\n\n" }
+                block += "```diff\n\(diff.unifiedDiff)\n```"
+                push(.assistant, id: "\(entry.id):diff:\(diff.id)", content: block, streaming: entry.streaming)
+            }
+
+            // Terminal failures surface as a failed tool-style row.
+            if let error = entry.error, !error.isEmpty {
+                push(
+                    .tool,
+                    id: "\(entry.id):error",
+                    content: "✗ \(error)",
+                    toolName: "error",
+                    toolStatus: .failed
+                )
+            }
+        }
+
+        return out
+    }
+
+    /// Mirrors `OmniSessionStore.legacyParts` so synthesized and stored
+    /// parts produce the same wire IDs.
+    private static func legacyParts(for entry: TranscriptEntry) -> [TranscriptPart] {
+        var parts: [TranscriptPart] = []
+        if !entry.reasoning.isEmpty {
+            parts.append(
+                TranscriptPart(kind: .reasoning, partId: "\(entry.id):reasoning", text: entry.reasoning)
+            )
+        }
+        for tool in entry.tools {
+            parts.append(
+                TranscriptPart(
+                    kind: .tool,
+                    partId: tool.callId,
+                    callId: tool.callId,
+                    toolName: tool.toolName,
+                    status: tool.status.rawValue
+                )
+            )
+        }
+        if !entry.content.isEmpty {
+            parts.append(TranscriptPart(kind: .text, partId: "\(entry.id):content", text: entry.content))
+        }
+        return parts
+    }
+
+    private static func wireToolStatus(_ raw: String?, completedAt: String?) -> ChatMessageWire.ToolStatus {
+        switch raw {
+        case "running": return .running
+        case "error": return .failed
+        case "success": return .succeeded
+        default: return completedAt == nil ? .running : .succeeded
+        }
+    }
+}

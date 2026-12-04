@@ -128,11 +128,23 @@ export function App({ bridge }: { bridge: NativeBridgeHandle }) {
   // `setMessages` snapshot lands on mounted components (cold-start race fix).
   useEffect(() => {
     store.markReady();
-    const raf = requestAnimationFrame(() => {
+    let fired = false;
+    const fire = () => {
+      if (fired) return;
+      fired = true;
       scroller?.scrollToBottom("auto");
       notifyNativeReady();
-    });
-    return () => cancelAnimationFrame(raf);
+    };
+    const raf = requestAnimationFrame(fire);
+    // rAF can stall indefinitely while the window is occluded or the
+    // surface is not yet drawable; without the handshake Swift buffers
+    // every command forever. A one-shot timer guarantees delivery —
+    // a duplicate `ready` is harmless (the flush is idempotent).
+    const fallback = setTimeout(fire, 1500);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(fallback);
+    };
   }, [store, scroller]);
 
   return (
