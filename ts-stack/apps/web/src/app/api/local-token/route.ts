@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { readLocalAuthToken } from "@matrix-agent/shared-types/local-auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +21,8 @@ function normalizeHostHeader(hostHeader: string | null): string | null {
 /**
  * Serves the agent-server's local auth token to the same-origin web UI.
  * Host is restricted to loopback so DNS rebinding cannot read it. The token
- * file is mode 0600, so other local users cannot read it either.
+ * itself lives in the macOS Keychain (legacy log-file fallback during
+ * migration), so other local users cannot read it either.
  */
 export async function GET(request: Request) {
   const hostname = normalizeHostHeader(request.headers.get("host"));
@@ -31,13 +30,6 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Host not allowed" }, { status: 403 });
   }
 
-  try {
-    const token = readFileSync(
-      join(homedir(), "Library", "Logs", "matrix-agent", "auth-token"),
-      "utf8",
-    ).trim();
-    return NextResponse.json({ token: token || null });
-  } catch {
-    return NextResponse.json({ token: null });
-  }
+  const token = readLocalAuthToken();
+  return NextResponse.json({ token: token || null });
 }

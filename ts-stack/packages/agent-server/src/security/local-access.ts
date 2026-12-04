@@ -1,17 +1,21 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { rmSync } from "node:fs";
+import {
+  LEGACY_AUTH_TOKEN_FILE,
+  LOCAL_AUTH_KEYCHAIN_ACCOUNT,
+  LOCAL_AUTH_KEYCHAIN_SERVICE,
+  readLocalAuthTokenFromKeychain,
+  readLegacyAuthTokenFile,
+  writeLocalAuthTokenToKeychain,
+} from "@matrix-agent/shared-types/local-auth";
+
+export {
+  LOCAL_AUTH_KEYCHAIN_ACCOUNT,
+  LOCAL_AUTH_KEYCHAIN_SERVICE,
+  LEGACY_AUTH_TOKEN_FILE,
+} from "@matrix-agent/shared-types/local-auth";
 
 export const PLACEHOLDER_AUTH_TOKEN = "change-me-in-tailscale-or-local";
-
-export const AUTH_TOKEN_FILE = join(
-  homedir(),
-  "Library",
-  "Logs",
-  "matrix-agent",
-  "auth-token",
-);
 
 export const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1"]);
 export const WILDCARD_BIND_HOSTS = new Set(["0.0.0.0", "::", "[::]", ""]);
@@ -50,17 +54,21 @@ export function buildAllowedHostnames(configuredHost: string): Set<string> {
 export interface LocalAuthResolution {
   token: string;
   persisted: boolean;
-  source: "env" | "file" | "generated";
+  source: "env" | "keychain" | "legacy-file" | "generated";
 }
 
 /**
  * Resolves the bearer token used by the local API:
  * 1. a real (non-placeholder) `OMNI_AUTH_TOKEN`;
- * 2. an existing `auth-token` file from a previous start;
- * 3. a freshly generated 32-byte token persisted with mode 0600.
+ * 2. the Keychain item (service `${LOCAL_AUTH_KEYCHAIN_SERVICE}`, account
+ *    `${LOCAL_AUTH_KEYCHAIN_ACCOUNT}`) written by a previous start;
+ * 3. a legacy `auth-token` file under `~/Library/Logs`, migrated into the
+ *    Keychain and removed on first read;
+ * 4. a freshly generated 32-byte token persisted to the Keychain.
  *
  * Persisting the generated token keeps clients working across restarts while
- * still requiring a secret for local API/SSE access.
+ * still requiring a secret for local API/SSE access. The Keychain is used
+ * instead of a file so sysdiagnose / log-cleanup tooling never sees it.
  */
 export function resolveLocalAuthToken(configuredToken: string): LocalAuthResolution {
   const trimmed = configuredToken.trim();
@@ -68,22 +76,30 @@ export function resolveLocalAuthToken(configuredToken: string): LocalAuthResolut
     return { token: trimmed, persisted: true, source: "env" };
   }
 
-  try {
-    const existing = readFileSync(AUTH_TOKEN_FILE, "utf8").trim();
-    if (existing) return { token: existing, persisted: true, source: "file" };
-  } catch {
-    // No token file yet.
+  const existing = readLocalAuthTokenFromKeychain();
+  if (existing) return { token: existing, persisted: true, source: "keychain" };
+
+  // One-time migration from the old log-directory token file.
+  const legacy = readLegacyAuthTokenFile();
+  if (legacy) {
+    try {
+      writeLocalAuthTokenToKeychain(legacy);
+      rmSync(LEGACY_AUTH_TOKEN_FILE, { force: true });
+      return { token: legacy, persisted: true, source: "keychain" };
+    } catch {
+      // Keychain unavailable: keep serving with the legacy file token.
+      return { token: legacy, persisted: true, source: "legacy-file" };
+    }
   }
 
   const generated = randomBytes(32).toString("hex");
   try {
-    mkdirSync(dirname(AUTH_TOKEN_FILE), { recursive: true });
-    writeFileSync(AUTH_TOKEN_FILE, `${generated}\n`, { mode: 0o600 });
-    chmodSync(AUTH_TOKEN_FILE, 0o600);
+    writeLocalAuthTokenToKeychain(generated);
     return { token: generated, persisted: true, source: "generated" };
   } catch (err) {
     console.warn(
-      `[Matrix Agent] Could not persist local auth token at ${AUTH_TOKEN_FILE}:`,
+      `[Matrix Agent] Could not persist local auth token to the macOS Keychain ` +
+        `(${LOCAL_AUTH_KEYCHAIN_SERVICE} / ${LOCAL_AUTH_KEYCHAIN_ACCOUNT}):`,
       err instanceof Error ? err.message : err,
     );
     return { token: "", persisted: false, source: "generated" };

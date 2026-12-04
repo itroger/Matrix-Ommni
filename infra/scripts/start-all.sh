@@ -159,17 +159,33 @@ else
 fi
 
 # Propagate the local API token to clients started by this script. A real
-# OMNI_AUTH_TOKEN is mirrored to the 0600 token file so native apps (which read
-# the file) stay in sync; otherwise reuse the server-generated token.
+# OMNI_AUTH_TOKEN is mirrored into the Keychain so native apps (which read it
+# via Security framework / `security`) stay in sync; otherwise reuse the
+# server-generated token. The legacy auth-token file under ~/Library/Logs is
+# migrated once and removed — that directory is swept by sysdiagnose and log
+# cleanup tooling and must not hold secrets.
+KEYCHAIN_SERVICE="com.matrix-agent.server"
+KEYCHAIN_ACCOUNT="local-api-token"
 if [ -n "${OMNI_AUTH_TOKEN:-}" ] && [ "${OMNI_AUTH_TOKEN}" != "change-me-in-tailscale-or-local" ]; then
-  mkdir -p "$LOG_DIR"
-  printf '%s\n' "$OMNI_AUTH_TOKEN" >"$LOG_DIR/auth-token"
-  chmod 600 "$LOG_DIR/auth-token"
+  printf 'add-generic-password -U -s %s -a %s -w %s\n' \
+    "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$OMNI_AUTH_TOKEN" \
+    | security -i -q >/dev/null 2>&1 || true
   export NEXT_PUBLIC_OMNI_AUTH_TOKEN="${OMNI_AUTH_TOKEN}"
-elif [ -f "$LOG_DIR/auth-token" ]; then
-  OMNI_AUTH_TOKEN="$(tr -d '[:space:]' < "$LOG_DIR/auth-token")"
-  export OMNI_AUTH_TOKEN
-  export NEXT_PUBLIC_OMNI_AUTH_TOKEN="${OMNI_AUTH_TOKEN}"
+else
+  OMNI_AUTH_TOKEN="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '[:space:]' || true)"
+  if [ -z "$OMNI_AUTH_TOKEN" ] && [ -f "$LOG_DIR/auth-token" ]; then
+    OMNI_AUTH_TOKEN="$(tr -d '[:space:]' < "$LOG_DIR/auth-token")"
+    if [ -n "$OMNI_AUTH_TOKEN" ]; then
+      printf 'add-generic-password -U -s %s -a %s -w %s\n' \
+        "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$OMNI_AUTH_TOKEN" \
+        | security -i -q >/dev/null 2>&1 || true
+      rm -f "$LOG_DIR/auth-token"
+    fi
+  fi
+  if [ -n "$OMNI_AUTH_TOKEN" ]; then
+    export OMNI_AUTH_TOKEN
+    export NEXT_PUBLIC_OMNI_AUTH_TOKEN="${OMNI_AUTH_TOKEN}"
+  fi
 fi
 
 # 5. Web Workbench (Next.js :3001)

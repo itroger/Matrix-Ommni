@@ -23,7 +23,8 @@ import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
 import {
-  AUTH_TOKEN_FILE,
+  LOCAL_AUTH_KEYCHAIN_ACCOUNT,
+  LOCAL_AUTH_KEYCHAIN_SERVICE,
   buildAllowedHostnames,
   normalizeHostHeader,
   resolveLocalAuthToken,
@@ -176,12 +177,15 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   if (authEnabled && authResolution.source === "generated") {
     console.info(
-      `[Matrix Agent] Generated a local auth token at ${AUTH_TOKEN_FILE} (mode 0600).`,
+      `[Matrix Agent] Generated a local auth token in the macOS Keychain ` +
+        `(service "${LOCAL_AUTH_KEYCHAIN_SERVICE}", account "${LOCAL_AUTH_KEYCHAIN_ACCOUNT}").`,
     );
   }
   if (!authEnabled) {
     console.warn(
-      `[Matrix Agent] Could not persist an auth token (${AUTH_TOKEN_FILE}); API access is limited to loopback + Host/Origin checks only.`,
+      `[Matrix Agent] Could not persist an auth token to the macOS Keychain ` +
+        `(${LOCAL_AUTH_KEYCHAIN_SERVICE} / ${LOCAL_AUTH_KEYCHAIN_ACCOUNT}); ` +
+        `API access is limited to loopback + Host/Origin checks only.`,
     );
   }
 

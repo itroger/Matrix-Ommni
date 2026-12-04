@@ -14,17 +14,11 @@ public struct OmniServerConfiguration: Sendable, Equatable {
         authToken: localAuthToken()
     )
 
-    /// The agent server generates `~/Library/Logs/matrix-agent/auth-token` on
-    /// first start (mode 0600). Native apps read it directly so local auth does
-    /// not require a manual token.
+    /// The agent server persists its generated token in the macOS Keychain
+    /// (`LocalAuthTokenStore`). Native apps read it directly so local auth
+    /// does not require a manual token.
     private static func localAuthToken() -> String? {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/matrix-agent/auth-token")
-        guard let raw = try? String(contentsOf: url, encoding: .utf8) else {
-            return nil
-        }
-        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return token.isEmpty ? nil : token
+        LocalAuthTokenStore.read()
     }
 }
 
