@@ -22,7 +22,7 @@
     - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
   - **Code 内核（OpenCode 2.4.3，唯一执行路径）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 DeepSeek 直连 provider（`deepseek-direct`）凭证；本地 MLX 也由 OpenCode 的 `mlx-local` provider 执行。Code 模式不再内置 `streamText` 降级引擎，OpenCode Serve 不可用时直接返回明确错误。
-  - **Code 模式优先复用 OpenCode 原生能力**：记忆/编辑器上下文通过 prompt file 附加，不污染用户消息；权限请求透传 OpenCode action/resource 并将「本会话允许」映射为 `always`；MCP 面板读取 OpenCode `mcp.list`；重命名同步 `session.update`；Diff 使用 OpenCode 的 additions/deletions/status；回合结束等待 `session.wait` 后再读取权威消息。
+  - **Code 模式优先复用 OpenCode 原生能力**：记忆/编辑器上下文通过 prompt file 附加，不污染用户消息；provider 的上下文/输出上限与输入模态优先从 `/models` 元数据读取，缺失时回退 `.env` 配置；权限请求透传 OpenCode action/resource 并将「本会话允许」映射为 `always`；MCP 面板读取 OpenCode `mcp.list`；重命名同步 `session.update`；Diff 使用 OpenCode 的 additions/deletions/status；回合结束等待 `session.wait` 后再读取权威消息。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
 - **四端原生客户端**

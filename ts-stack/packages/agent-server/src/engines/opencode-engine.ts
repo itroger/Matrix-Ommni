@@ -20,6 +20,10 @@ import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
 import { reconcileTurn } from "./opencode-parts.ts";
+import {
+  extractModelMetadata,
+  toOpencodeCapabilities,
+} from "./model-metadata.ts";
 
 export interface OpenCodeEngineDeps {
   config: CoreConfig;
@@ -131,18 +135,44 @@ export class OpenCodeV2Engine {
   }
 
   /**
+   * Reads the provider's OpenAI-compatible `/models` catalog. Providers are not
+   * required to expose limits/modalities, so failures are non-fatal and callers
+   * fall back to the configured defaults.
+   */
+  private async fetchProviderModelCatalog(
+    baseUrl: string,
+    apiKey?: string,
+  ): Promise<unknown | null> {
+    try {
+      const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/models`, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as unknown;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
    * provider (`mlx-local`) so OpenCode 2.4.3 can execute local Apple Silicon models natively.
    */
-  private ensureLocalMLXProviderConfig(): boolean {
+  private async ensureLocalMLXProviderConfig(): Promise<boolean> {
     if (this.mlxProviderSynced) return true;
 
+    const catalog = await this.fetchProviderModelCatalog(this.deps.config.MLX_BASE_URL, "local");
     const modelsRecord: Record<string, unknown> = {};
     for (const modelId of this.deps.config.MLX_MODELS) {
+      const metadata = catalog ? extractModelMetadata(catalog, modelId) : null;
       modelsRecord[modelId] = {
         name: modelId.split("/").pop() ?? modelId,
-        capabilities: { tools: true, temperature: true },
-        limit: { context: 32768, output: this.deps.config.MLX_MAX_TOKENS },
+        capabilities: toOpencodeCapabilities(metadata),
+        limit: {
+          context: metadata?.contextWindow ?? this.deps.config.MLX_CONTEXT_WINDOW,
+          output: metadata?.maxOutputTokens ?? this.deps.config.MLX_MAX_TOKENS,
+        },
       };
     }
 
@@ -165,13 +195,18 @@ export class OpenCodeV2Engine {
    * Gateway. OpenCode performs the outbound request, so the API key is stored in
    * its config file; keep `~/.config/opencode/opencode.json` private.
    */
-  private ensureDirectCloudProviderConfig(): boolean {
+  private async ensureDirectCloudProviderConfig(): Promise<boolean> {
     if (this.cloudProviderSynced) return true;
 
     const apiKey = this.deps.config.DEEPSEEK_API_KEY?.trim();
     if (!apiKey) return false;
 
     const modelId = this.deps.config.DEEPSEEK_MODEL;
+    const catalog = await this.fetchProviderModelCatalog(
+      this.deps.config.DEEPSEEK_BASE_URL,
+      apiKey,
+    );
+    const metadata = catalog ? extractModelMetadata(catalog, modelId) : null;
     const ok = this.writeOpencodeProvider("deepseek-direct", {
       name: "DeepSeek (Direct)",
       package: "@opencode/ai/providers/openai-compatible",
@@ -182,8 +217,11 @@ export class OpenCodeV2Engine {
       models: {
         [modelId]: {
           name: modelId,
-          capabilities: { tools: true, temperature: true },
-          limit: { context: 65_536, output: this.deps.config.MLX_MAX_TOKENS },
+          capabilities: toOpencodeCapabilities(metadata),
+          limit: {
+            context: metadata?.contextWindow ?? this.deps.config.DEEPSEEK_CONTEXT_WINDOW,
+            output: metadata?.maxOutputTokens ?? this.deps.config.DEEPSEEK_MAX_OUTPUT_TOKENS,
+          },
         },
       },
     });
@@ -265,9 +303,9 @@ export class OpenCodeV2Engine {
 
     // OpenCode executes both providers natively via generated config entries.
     if (resolved.isLocal) {
-      this.ensureLocalMLXProviderConfig();
+      await this.ensureLocalMLXProviderConfig();
     } else {
-      this.ensureDirectCloudProviderConfig();
+      await this.ensureDirectCloudProviderConfig();
     }
 
     const openCodeModel =

@@ -29,12 +29,17 @@ const EnvSchema = z.object({
         .filter(Boolean),
     ),
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  // Fallbacks used only when the local `/models` endpoint does not report limits.
+  MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),
   MLX_MAX_TOKENS: z.coerce.number().int().positive().default(8192),
 
   // DeepSeek direct connection (OpenAI-compatible, no gateway in between).
   DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com/v1"),
   DEEPSEEK_API_KEY: z.string().optional(),
   DEEPSEEK_MODEL: z.string().default("deepseek-flash"),
+  // Fallbacks used only when DeepSeek's `/models` metadata is unavailable.
+  DEEPSEEK_CONTEXT_WINDOW: z.coerce.number().int().positive().default(1_048_576),
+  DEEPSEEK_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(393_216),
 
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 
