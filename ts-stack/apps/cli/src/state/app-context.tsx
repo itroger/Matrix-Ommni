@@ -9,6 +9,7 @@ import {
 import type {
   ApprovalDecision,
   ApprovalRequest,
+  ChatAttachment,
   CodeDiffPayload,
   EngineKind,
   InteractionMode,
@@ -36,6 +37,7 @@ import {
   THEMES,
   type ThemePalette,
 } from "../theme.ts";
+import { loadChatAttachments } from "../attachments.ts";
 
 export type AppRoute = "home" | "session";
 export type ActiveModal = "none" | "command" | "sessions" | "tiers" | "themes" | "status" | "help";
@@ -837,7 +839,20 @@ export function AppProvider(props: {
   const refreshStatus = async () => {
     const [h, tools, approvals] = await Promise.all([
       props.client.getHealth().catch(() => null),
-      props.client.listMCPTools().catch(() => []),
+      mode() === "code"
+        ? props.client
+            .listOpenCodeMCP()
+            .then((servers): MCPToolSummary[] =>
+              servers.map((server) => ({
+                name: server.title || server.name,
+                serverId: server.name,
+                description: `OpenCode MCP · ${server.status}`,
+                riskLevel: "low",
+                inputSchema: {},
+              })),
+            )
+            .catch(() => [])
+        : props.client.listMCPTools().catch(() => []),
       props.client.listPendingApprovals().catch(() => []),
     ]);
     if (h) setHealth(h);
@@ -1069,9 +1084,9 @@ export function AppProvider(props: {
     }
   };
 
-  const submitPrompt = async (rawText: string) => {
+  const submitPrompt = async (rawText: string, attachments?: ChatAttachment[]) => {
     const text = rawText.trim();
-    if (!text) return;
+    if (!text && !attachments?.length) return;
 
     setPromptHistory((prev) => [text, ...prev.filter((h) => h !== text)].slice(0, 50));
 
@@ -1100,7 +1115,7 @@ export function AppProvider(props: {
           id: `user-${crypto.randomUUID()}`,
           role: "user",
           mode: current!.mode,
-          content: text,
+          content: text || "请查看附件。",
           tools: [],
           parts: [],
           diffs: [],
@@ -1111,9 +1126,10 @@ export function AppProvider(props: {
 
       setIsRunning(true);
       await props.client.sendMessage(current.id, {
-        content: text,
+        content: text || "请查看附件。",
         platform: "cli",
         modelTier: modelTier(),
+        ...(attachments?.length ? { attachments } : {}),
       });
     } catch (err) {
       setIsRunning(false);
@@ -1173,12 +1189,20 @@ export function AppProvider(props: {
     if (props.options.sessionId) {
       void selectSession(props.options.sessionId);
     } else if (props.options.initialPrompt) {
-      void submitPrompt(props.options.initialPrompt);
+      void loadChatAttachments(props.options.attachments).then((attachments) =>
+        submitPrompt(props.options.initialPrompt!, attachments),
+      );
     }
   });
 
   createEffect(() => {
     renderer.setBackgroundColor(theme().bg);
+  });
+
+  // Keep the MCP list aligned with the active engine (OpenCode vs Matrix Chat).
+  createEffect(() => {
+    mode();
+    void refreshStatus();
   });
 
   // A reconnect can miss tool/reasoning events that are no longer in the replay

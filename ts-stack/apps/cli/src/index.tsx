@@ -1,5 +1,6 @@
 import { render } from "@opentui/solid";
 import { OmniClient } from "@matrix-agent/client-sdk";
+import { loadChatAttachments } from "./attachments.ts";
 import { App } from "./App.tsx";
 import { CLI_VERSION, type CliOptions, parseCliArgs, printHelp } from "./cli-args.ts";
 import { DEFAULT_THEME_ID, THEMES } from "./theme.ts";
@@ -14,6 +15,7 @@ async function readStdinIfPiped(): Promise<string> {
 }
 
 async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prompt: string) {
+  const attachments = await loadChatAttachments(options.attachments);
   const session = options.sessionId
     ? (await client.getSession(options.sessionId)).session
     : await client.createSession({
@@ -33,6 +35,7 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
               content: prompt,
               platform: "cli",
               modelTier: options.modelTier,
+              ...(attachments.length ? { attachments } : {}),
             })
             .catch((err) => {
               stop();

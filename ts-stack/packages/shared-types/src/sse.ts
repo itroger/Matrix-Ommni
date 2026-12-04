@@ -44,20 +44,44 @@ export const CodeDiffPayloadSchema = z.object({
   modifiedContent: z.string(),
   unifiedDiff: z.string(),
   language: z.string().optional(),
+  /** OpenCode per-file stats, when available. */
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional(),
+  status: z.enum(["added", "deleted", "modified"]).optional(),
   /** Assistant message that produced this diff (for precise Web attachment). */
   messageId: z.string().optional(),
 });
 export type CodeDiffPayload = z.infer<typeof CodeDiffPayloadSchema>;
 
-export const CodeDiagnosticSchema = z.object({
-  filePath: z.string(),
-  line: z.number().int().nonnegative(),
-  column: z.number().int().nonnegative(),
-  severity: z.enum(["error", "warning", "info", "hint"]),
-  message: z.string(),
-  source: z.string().optional(),
+export const FormOptionSchema = z.object({
+  value: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
 });
-export type CodeDiagnostic = z.infer<typeof CodeDiagnosticSchema>;
+export type FormOption = z.infer<typeof FormOptionSchema>;
+
+export const FormFieldSchema = z
+  .object({
+    key: z.string(),
+    type: z.string(),
+    title: z.string().optional(),
+    description: z.string().optional(),
+    required: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+    placeholder: z.string().optional(),
+    default: z.unknown().optional(),
+    options: z.array(FormOptionSchema).optional(),
+  })
+  .passthrough();
+export type FormField = z.infer<typeof FormFieldSchema>;
+
+export const FormRequestSchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  title: z.string(),
+  fields: z.array(FormFieldSchema),
+});
+export type FormRequest = z.infer<typeof FormRequestSchema>;
 
 export const OmniSSEEventSchema = z.discriminatedUnion("type", [
   BaseSSEEnvelope.extend({
@@ -145,9 +169,14 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
     payload: CodeDiffPayloadSchema,
   }),
   BaseSSEEnvelope.extend({
-    type: z.literal("code.diagnostics"),
+    type: z.literal("form.requested"),
+    payload: z.object({ form: FormRequestSchema }),
+  }),
+  BaseSSEEnvelope.extend({
+    type: z.literal("form.resolved"),
     payload: z.object({
-      diagnostics: z.array(CodeDiagnosticSchema),
+      formId: z.string(),
+      status: z.enum(["answered", "cancelled"]),
     }),
   }),
   BaseSSEEnvelope.extend({

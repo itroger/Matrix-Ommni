@@ -55,6 +55,15 @@ export const SwitchModeRequestSchema = z.object({
 });
 export type SwitchModeRequest = z.infer<typeof SwitchModeRequestSchema>;
 
+export const ChatAttachmentSchema = z.object({
+  name: z.string().min(1).max(255),
+  mime: z.string().min(1).max(255),
+  /** Base64 payload (no data: prefix). */
+  data: z.string().min(1),
+  size: z.number().int().nonnegative().optional(),
+});
+export type ChatAttachment = z.infer<typeof ChatAttachmentSchema>;
+
 export const SendMessageRequestSchema = z.object({
   content: z.string().min(1),
   platform: ClientPlatformSchema.default("cli"),
@@ -68,5 +77,7 @@ export const SendMessageRequestSchema = z.object({
       cursorLine: z.number().int().positive().optional(),
     })
     .optional(),
+  /** User-provided file/image attachments (base64). */
+  attachments: z.array(ChatAttachmentSchema).max(10).optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;

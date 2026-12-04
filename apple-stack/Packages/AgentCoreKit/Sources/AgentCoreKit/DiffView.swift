@@ -211,10 +211,14 @@ public struct DiffDetailView: View {
         let parsed = ParsedDiff(unifiedDiff: diff.unifiedDiff)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("+\(parsed.additions)")
+                Text("+\(diff.additions ?? parsed.additions)")
                     .foregroundStyle(.green)
-                Text("-\(parsed.deletions)")
+                Text("-\(diff.deletions ?? parsed.deletions)")
                     .foregroundStyle(.red)
+                if let status = diff.status {
+                    Text(status)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Picker("Diff Mode", selection: $mode) {
                     ForEach(Mode.allCases) { item in

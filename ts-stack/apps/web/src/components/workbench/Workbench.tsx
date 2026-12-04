@@ -10,6 +10,7 @@ import { Button } from "../ui/button.tsx";
 import { ApprovalBanner } from "./ApprovalBanner.tsx";
 import { Composer } from "./Composer.tsx";
 import { DiffInspector, type InspectorTab } from "./DiffInspector.tsx";
+import { FormBanner } from "./FormBanner.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { TranscriptView } from "./TranscriptView.tsx";
 
@@ -127,7 +128,7 @@ export function Workbench() {
       mlxReady={mlxReady}
       isRunning={wb.isRunning}
       liveTps={wb.liveTps}
-      disabled={wb.pendingApprovals.length > 0}
+      disabled={wb.pendingApprovals.length > 0 || wb.pendingForms.length > 0}
       externalDraft={externalDraft}
       onSend={wb.sendMessage}
       onAbort={wb.abortGeneration}
@@ -281,6 +282,17 @@ export function Workbench() {
           onRegenerateMessage={(idx) => void wb.regenerateMessage(idx)}
           onEditAndResend={(idx, text) => void wb.editAndResendMessage(idx, text)}
         />
+
+        {/* OpenCode Question / Form gate */}
+        {wb.pendingForms.length > 0 && (
+          <div className="px-4">
+            <FormBanner
+              form={wb.pendingForms[0]!}
+              onReply={(formId, answer) => void wb.replyForm(formId, answer)}
+              onCancel={(formId) => void wb.cancelForm(formId)}
+            />
+          </div>
+        )}
 
         {/* High-Risk Permission Approval Gate */}
         {wb.pendingApprovals.length > 0 && (

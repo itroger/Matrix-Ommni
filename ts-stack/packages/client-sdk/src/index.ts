@@ -4,6 +4,7 @@ import {
   type CodeDiffPayload,
   type CreateSessionRequest,
   type EngineKind,
+  type FormRequest,
   type Message,
   type OmniSSEEvent,
   OmniSSEEventSchema,
@@ -79,6 +80,12 @@ export interface MCPToolSummary {
   description: string;
   riskLevel: string;
   inputSchema: Record<string, unknown>;
+}
+
+export interface OpenCodeMCPServer {
+  name: string;
+  title?: string;
+  status: string;
 }
 
 export interface MemorySearchHit {
@@ -286,6 +293,53 @@ export class OmniClient {
     if (!res.ok) throw new Error(`listMCPTools failed: ${res.status}`);
     const data = (await res.json()) as { tools: MCPToolSummary[] };
     return data.tools;
+  }
+
+  async listOpenCodeMCP(workspacePath?: string): Promise<OpenCodeMCPServer[]> {
+    const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/mcp${query}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listOpenCodeMCP failed: ${res.status}`);
+    const data = (await res.json()) as { servers: OpenCodeMCPServer[] };
+    return data.servers;
+  }
+
+  async listForms(sessionId: string): Promise<FormRequest[]> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/forms`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listForms failed: ${res.status}`);
+    const data = (await res.json()) as { forms: FormRequest[] };
+    return data.forms;
+  }
+
+  async replyForm(
+    sessionId: string,
+    formId: string,
+    answer: Record<string, string | number | boolean | string[]>,
+  ): Promise<void> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${sessionId}/forms/${encodeURIComponent(formId)}/reply`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({ answer }),
+      },
+    );
+    if (!res.ok) throw new Error(`replyForm failed: ${res.status} ${await res.text()}`);
+  }
+
+  async cancelForm(sessionId: string, formId: string, message?: string): Promise<void> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${sessionId}/forms/${encodeURIComponent(formId)}/cancel`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(message ? { message } : {}),
+      },
+    );
+    if (!res.ok) throw new Error(`cancelForm failed: ${res.status} ${await res.text()}`);
   }
 
   async createSession(input: CreateSessionRequest): Promise<Session> {

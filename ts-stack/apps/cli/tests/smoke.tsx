@@ -89,6 +89,12 @@ async function runSmokeTest() {
       });
     }
 
+    if (u.pathname === "/api/v1/opencode/mcp") {
+      return json({
+        servers: [{ name: "opencode-git", title: "opencode-git", status: "connected" }],
+      });
+    }
+
     if (u.pathname === "/api/v1/mcp/tools") {
       return json({
         tools: [
@@ -308,8 +314,8 @@ async function runSmokeTest() {
     );
     assert.ok(!sessionFrame.includes("esc interrupt"), "Loading indicator must disappear once message.completed arrives");
     assert.ok(sessionFrame.includes("+1 -1"), "Sidebar should show +additions -deletions diff counts");
-    assert.ok(sessionFrame.includes("⊙ 4 MCP"), "SessionFooter should display MCP count");
-    assert.ok(sessionFrame.includes("apple.notes.list"), "Sidebar should show registered MCP tools");
+    assert.ok(sessionFrame.includes("⊙ 1 MCP"), "SessionFooter should display OpenCode MCP count");
+    assert.ok(sessionFrame.includes("opencode-git"), "Sidebar should show OpenCode MCP servers");
 
     // 4. Push an approval.requested SSE event -> verify ApprovalPrompt renders & 'y' approves it
     pushEvent({

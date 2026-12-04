@@ -11,7 +11,7 @@ import type { SSEEventBus } from "../bus/sse-bus.ts";
 interface PendingGate {
   request: ApprovalRequest;
   timer: ReturnType<typeof setTimeout>;
-  resolve: (approved: boolean) => void;
+  resolve: (approved: boolean, decision?: ApprovalDecision) => void;
   detachAbort?: () => void;
 }
 
@@ -46,13 +46,17 @@ export class ApprovalGate {
     return `${sessionId}::${toolName}`;
   }
 
-  async requireApproval(input: RequestApprovalInput): Promise<{ approved: boolean; request?: ApprovalRequest }> {
+  async requireApproval(input: RequestApprovalInput): Promise<{
+    approved: boolean;
+    request?: ApprovalRequest;
+    decision?: ApprovalDecision;
+  }> {
     if (input.riskLevel === "low") {
       return { approved: true };
     }
 
     if (this.sessionAllowlist.has(this.allowlistKey(input.sessionId, input.toolName))) {
-      return { approved: true };
+      return { approved: true, decision: "approve_session" };
     }
 
     // Never queue an approval for a turn that was already aborted.
@@ -101,11 +105,13 @@ export class ApprovalGate {
     let settled = false;
     let abortStarted = false;
     let detachAbort: (() => void) | undefined;
+    let decided: ApprovalDecision | undefined;
 
     const approved = await new Promise<boolean>((resolve) => {
-      const finish = (value: boolean) => {
+      const finish = (value: boolean, decision?: ApprovalDecision) => {
         if (settled) return;
         settled = true;
+        decided = decision;
         detachAbort?.();
         resolve(value);
       };
@@ -157,7 +163,7 @@ export class ApprovalGate {
       }
     });
 
-    return { approved, request };
+    return { approved, request, ...(decided ? { decision: decided } : {}) };
   }
 
   async submitDecision(
@@ -195,7 +201,7 @@ export class ApprovalGate {
     if (decision === "approve_session") {
       this.sessionAllowlist.add(this.allowlistKey(gate.request.sessionId, gate.request.toolName));
     }
-    gate.resolve(decision !== "deny");
+    gate.resolve(decision !== "deny", decision);
 
     return updated;
   }

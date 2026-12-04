@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { createMemo, For, Show } from "solid-js";
+import type { CodeDiffPayload } from "@matrix-agent/shared-types";
 import { Tone } from "../../components/Tone.tsx";
 import { useApp } from "../../state/app-context.tsx";
 import { Layout } from "../../ui/layout.ts";
@@ -22,10 +23,16 @@ function buildProgressBar(percent: number, cells = 18): { filled: string; empty:
   };
 }
 
-function countDiffStats(unifiedDiff: string): { additions: number; deletions: number } {
+function countDiffStats(diff: CodeDiffPayload): { additions: number; deletions: number } {
+  if (
+    typeof diff.additions === "number" &&
+    typeof diff.deletions === "number"
+  ) {
+    return { additions: diff.additions, deletions: diff.deletions };
+  }
   let additions = 0;
   let deletions = 0;
-  for (const line of unifiedDiff.split("\n")) {
+  for (const line of diff.unifiedDiff.split("\n")) {
     if (line.startsWith("+") && !line.startsWith("+++")) additions += 1;
     else if (line.startsWith("-") && !line.startsWith("---")) deletions += 1;
   }
@@ -150,7 +157,7 @@ export function Sidebar(props: { overlay?: boolean }) {
             >
               <For each={app.sessionDiffs().slice(0, 10)}>
                 {(d) => {
-                  const stats = countDiffStats(d.unifiedDiff);
+                  const stats = countDiffStats(d);
                   return (
                     <box width="100%" flexDirection="row" justifyContent="space-between" gap={1}>
                       <text fg={t().textMuted} wrapMode="none" truncate={true} flexShrink={1}>

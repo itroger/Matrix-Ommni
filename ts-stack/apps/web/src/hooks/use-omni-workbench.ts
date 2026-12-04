@@ -10,8 +10,10 @@ import {
 import type {
   ApprovalDecision,
   ApprovalRequest,
+  ChatAttachment,
   CodeDiffPayload,
   EngineKind,
+  FormRequest,
   InteractionMode,
   Message,
   ModelTier,
@@ -312,6 +314,7 @@ export function useOmniWorkbench() {
   const [sessionDiffs, setSessionDiffs] = useState<CodeDiffPayload[]>([]);
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
+  const [pendingForms, setPendingForms] = useState<FormRequest[]>([]);
 
   const [isRunning, setIsRunning] = useState(false);
   const [liveTps, setLiveTps] = useState(0);
@@ -373,6 +376,21 @@ export function useOmniWorkbench() {
 
       if (event.type === "approval.resolved") {
         setPendingApprovals((prev) => prev.filter((a) => a.id !== event.payload.request.id));
+        return;
+      }
+
+      if (event.type === "form.requested") {
+        setPendingForms((prev) =>
+          prev.some((form) => form.id === event.payload.form.id)
+            ? prev
+            : [...prev, event.payload.form],
+        );
+        notify(`OpenCode question: ${event.payload.form.title}`, "warn");
+        return;
+      }
+
+      if (event.type === "form.resolved") {
+        setPendingForms((prev) => prev.filter((form) => form.id !== event.payload.formId));
         return;
       }
 
@@ -849,6 +867,12 @@ export function useOmniWorkbench() {
         if (session.mode === "code" && session.workspacePath) {
           setWorkspacePath(session.workspacePath);
         }
+        void client
+          .listForms(session.id)
+          .then((forms) => {
+            if (seq === selectSeqRef.current) setPendingForms(forms);
+          })
+          .catch(() => {});
 
         const mapped = mapPersistedMessages(messages);
         const persistedDiffs = dedupeDiffs(
@@ -1002,19 +1026,25 @@ export function useOmniWorkbench() {
       .listPendingApprovals()
       .then(setPendingApprovals)
       .catch(() => {});
+    if (sessionId) {
+      void client
+        .listForms(sessionId)
+        .then(setPendingForms)
+        .catch(() => {});
+    }
   }, [client, connectionState, selectSession]);
 
   const sendMessage = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, attachments?: ChatAttachment[]) => {
       const content = rawText.trim();
-      if (!content) return;
+      if (!content && !attachments?.length) return;
 
       try {
         let current = activeSession;
         if (!current) {
           current = await client.createSession({
             mode: modeRef.current,
-            title: content.slice(0, 56),
+            title: (content || attachments?.[0]?.name || "Attachment").slice(0, 56),
             workspacePath: modeRef.current === "code" && workspacePath ? workspacePath : undefined,
             modelTier,
           });
@@ -1051,6 +1081,7 @@ export function useOmniWorkbench() {
           content,
           platform: "web",
           modelTier,
+          ...(attachments?.length ? { attachments } : {}),
         });
       } catch (err) {
         setIsRunning(false);
@@ -1192,6 +1223,36 @@ export function useOmniWorkbench() {
     [client, notify],
   );
 
+  const replyForm = useCallback(
+    async (formId: string, answer: Record<string, string | number | boolean | string[]>) => {
+      const sid = activeSessionIdRef.current;
+      if (!sid) return;
+      try {
+        await client.replyForm(sid, formId, answer);
+        setPendingForms((prev) => prev.filter((form) => form.id !== formId));
+        notify("已回答 OpenCode 问题", "success");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "回答失败", "error");
+      }
+    },
+    [client, notify],
+  );
+
+  const cancelForm = useCallback(
+    async (formId: string) => {
+      const sid = activeSessionIdRef.current;
+      if (!sid) return;
+      try {
+        await client.cancelForm(sid, formId);
+        setPendingForms((prev) => prev.filter((form) => form.id !== formId));
+        notify("已取消 OpenCode 问题", "info");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "取消失败", "error");
+      }
+    },
+    [client, notify],
+  );
+
   return {
     client,
     serverUrl: client.baseUrl,
@@ -1210,6 +1271,7 @@ export function useOmniWorkbench() {
     setSelectedDiffPath,
     inspectDiff,
     pendingApprovals,
+    pendingForms,
     isRunning,
     liveTps,
     connectionState,
@@ -1228,5 +1290,7 @@ export function useOmniWorkbench() {
     regenerateMessage,
     editAndResendMessage,
     replyApproval,
+    replyForm,
+    cancelForm,
   };
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import type { WorkspaceListResponse } from "@matrix-agent/client-sdk";
-import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
+import type { ChatAttachment, InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
@@ -13,6 +13,7 @@ import {
   FolderIcon,
   GlobeIcon,
   LockIcon,
+  PlusIcon,
   SendIcon,
   SparkIcon,
   StopIcon,
@@ -30,7 +31,7 @@ export interface ComposerProps {
   liveTps: number;
   disabled?: boolean;
   externalDraft?: { text: string; seq: number } | null;
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
   onAbort: () => Promise<void>;
   onSelectTier: (tier: ModelTier) => void;
   onSelectWorkspace?: (path: string) => Promise<void>;
@@ -85,12 +86,15 @@ export function Composer({
   onPickWorkspace,
 }: ComposerProps) {
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [wsOpen, setWsOpen] = useState(false);
   const [wsData, setWsData] = useState<WorkspaceListResponse | null>(null);
   const [wsLoading, setWsLoading] = useState(false);
   const [wsManualInput, setWsManualInput] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const wsPickerRef = useRef<HTMLDivElement | null>(null);
 
@@ -202,13 +206,126 @@ export function Composer({
 
   const handleSubmit = async () => {
     const text = draft.trim();
-    if (!text || disabled) return;
+    if ((!text && attachments.length === 0) || disabled) return;
+    const outgoing = attachments;
     setDraft("");
+    setAttachments([]);
+    setAttachmentError(null);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-    await onSend(text);
+    await onSend(text || "请查看附件。", outgoing.length > 0 ? outgoing : undefined);
   };
+
+  const readFileAsAttachment = (file: File): Promise<ChatAttachment> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error ?? new Error("读取附件失败"));
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const comma = result.indexOf(",");
+        if (comma === -1) {
+          reject(new Error("附件编码失败"));
+          return;
+        }
+        resolve({
+          name: file.name,
+          mime: file.type || "application/octet-stream",
+          data: result.slice(comma + 1),
+          size: file.size,
+        });
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setAttachmentError(null);
+    const existingSize = attachments.reduce((sum, item) => sum + (item.size ?? 0), 0);
+    let total = existingSize;
+    const next: ChatAttachment[] = [];
+    for (const file of Array.from(files)) {
+      if (attachments.length + next.length >= 10) {
+        setAttachmentError("最多附加 10 个文件");
+        break;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        setAttachmentError(`${file.name} 超过 10MB`);
+        continue;
+      }
+      total += file.size;
+      if (total > 25 * 1024 * 1024) {
+        setAttachmentError("附件总大小不能超过 25MB");
+        break;
+      }
+      try {
+        next.push(await readFileAsAttachment(file));
+      } catch (err) {
+        setAttachmentError(err instanceof Error ? err.message : "读取附件失败");
+      }
+    }
+    if (next.length > 0) {
+      setAttachments((prev) => [...prev, ...next].slice(0, 10));
+    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const removeAttachment = (index: number) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const attachmentBar =
+    attachments.length > 0 || attachmentError ? (
+      <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">
+        {attachments.map((attachment, index) => (
+          <span
+            key={`${attachment.name}-${index}`}
+            className="inline-flex max-w-[240px] items-center gap-1 rounded-lg border border-border bg-sidebar px-2 py-1 font-mono text-[10px] text-ink-muted"
+            title={attachment.name}
+          >
+            <span className="truncate">{attachment.name}</span>
+            <span className="shrink-0 text-ink-dim">
+              {Math.max(1, Math.round((attachment.size ?? 0) / 1024))}k
+            </span>
+            <button
+              type="button"
+              onClick={() => removeAttachment(index)}
+              className="shrink-0 text-ink-dim hover:text-crimson cursor-pointer"
+              aria-label={`移除附件 ${attachment.name}`}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        {attachmentError && (
+          <span className="text-[10px] text-crimson">{attachmentError}</span>
+        )}
+      </div>
+    ) : null;
+
+  const attachmentButton = (
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => void handleFiles(e.target.files)}
+      />
+      <button
+        type="button"
+        onClick={() => fileInputRef.current?.click()}
+        disabled={disabled}
+        title="添加文件/图片附件"
+        className={cn(
+          "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-ink-dim transition-colors",
+          disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer hover:bg-surface-hover hover:text-ink",
+        )}
+      >
+        <PlusIcon className="h-3.5 w-3.5" />
+      </button>
+    </>
+  );
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -223,7 +340,7 @@ export function Composer({
   };
 
   const modelDisplay = resolveModelDisplay(mode, modelTier, cloudConfigured);
-  const canSend = draft.trim().length > 0 && !disabled;
+  const canSend = (draft.trim().length > 0 || attachments.length > 0) && !disabled;
 
   const modelOptions: Array<{
     tier: ModelTier;
@@ -253,6 +370,7 @@ export function Composer({
 
   const rightControls = (
     <div className="flex shrink-0 items-center gap-1.5">
+      {attachmentButton}
       {/* Right-Aligned Bespoke Model Selector Popover */}
       <div ref={pickerRef} className="relative">
         <button
@@ -404,6 +522,7 @@ export function Composer({
         variant === "hero" ? "max-w-2xl" : "max-w-3xl px-4 pb-4 pt-1",
       )}
     >
+      {attachmentBar}
       {mode === "chat" ? (
         /* Chat Mode: Compact Single-Row Floating Pill Composer */
         <div

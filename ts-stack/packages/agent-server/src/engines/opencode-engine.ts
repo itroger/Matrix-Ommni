@@ -5,7 +5,7 @@ import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type {
   ApprovalRiskLevel,
-  CodeDiffPayload,
+  FormRequest,
   SendMessageRequest,
   Session,
   TranscriptPart,
@@ -34,7 +34,7 @@ export interface OpenCodeEngineDeps {
  * Code Mode Engine powered by OpenCode 2.x (`@opencode/client`).
  *
  * - Connects to a local OpenCode 2.x Serve (`OPENCODE_SERVER_URL`, default `:4096`) via `@opencode/client`
- *   for workspace indexing, LSP diagnostics, tool execution, live diffs, and permission handshakes.
+ *   for session/message APIs, tool execution, live diffs, and permission handshakes.
  * - Bridges OpenCode 2.x SSE events (`session.text.*`, `session.reasoning.*`, `session.tool.*`,
  *   `permission.requested`, `session.usage.*`, `session.execution.*`) onto the Matrix SSE bus.
  * - This is the only Code mode execution path: if OpenCode Serve is offline, the turn fails
@@ -176,9 +176,8 @@ export class OpenCodeV2Engine {
     const tier = input.modelTier ?? session.modelTier;
     const resolved = this.deps.modelRouter.resolve(tier, "code");
 
-    // OpenCode owns the remote conversation history, but Matrix-specific memory
-    // and editor context still need to reach the model. Prefix them to the
-    // prompt because the OpenCode prompt API only accepts text.
+    // Matrix memory/editor context is delivered as an OpenCode synthetic
+    // message so it never pollutes the user's prompt/history.
     const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "code");
     const editorContext = input.context?.activeFilePath
       ? `[Editor Context] File: ${input.context.activeFilePath}${
@@ -186,9 +185,29 @@ export class OpenCodeV2Engine {
         }`
       : "";
     const contextPreamble = [memoryContext, editorContext].filter(Boolean).join("\n\n");
-    const promptText = contextPreamble
-      ? `${contextPreamble}\n\n${input.content}`
-      : input.content;
+    const promptFiles: Array<{
+      uri: string;
+      source: { type: "inline" };
+      name?: string;
+      description?: string;
+    }> = [
+      ...(contextPreamble
+        ? [
+            {
+              uri: `data:text/markdown;base64,${Buffer.from(contextPreamble, "utf8").toString("base64")}`,
+              source: { type: "inline" as const },
+              name: "matrix-context.md",
+              description: "Matrix memory and editor context",
+            },
+          ]
+        : []),
+      ...(input.attachments ?? []).map((attachment) => ({
+        uri: `data:${attachment.mime};base64,${attachment.data}`,
+        source: { type: "inline" as const },
+        name: attachment.name,
+        description: "User attachment",
+      })),
+    ];
 
     const opencodeHealth = await this.checkHealth();
     if (!opencodeHealth.ok) {
@@ -220,10 +239,11 @@ export class OpenCodeV2Engine {
       this.runViaOpenCodeV2Client(
         session,
         workspacePath,
-        promptText,
+        input.content,
         assistantMessageId,
         openCodeModel,
         signal,
+        promptFiles,
       );
 
     const result = resolved.isLocal
@@ -316,39 +336,6 @@ export class OpenCodeV2Engine {
   }
 
   /**
-   * Emits a structured diff event for Web Monaco DiffEditor / CLI / Apple clients
-   * and gates disk write behind `ApprovalGate`.
-   */
-  async proposeAndApplyPatch(
-    sessionId: string,
-    diff: CodeDiffPayload,
-    riskLevel: ApprovalRiskLevel = "medium",
-    signal?: AbortSignal,
-  ): Promise<{ applied: boolean }> {
-    this.deps.bus.emit(sessionId, "code.diff", diff);
-
-    const { approved } = await this.deps.approvalGate.requireApproval({
-      sessionId,
-      engine: "opencode",
-      toolName: "opencode.file.patch",
-      riskLevel,
-      summary: `Apply patch to ${diff.filePath}`,
-      payload: {
-        filePath: diff.filePath,
-        unifiedDiff: diff.unifiedDiff,
-      },
-      signal,
-    });
-
-    if (!approved || signal?.aborted) {
-      return { applied: false };
-    }
-
-    await Bun.write(diff.filePath, diff.modifiedContent);
-    return { applied: true };
-  }
-
-  /**
    * Mirrors a Matrix truncate/recall/regenerate onto the OpenCode session.
    *
    * `keepUserTurns` is the number of user turns that remain after truncation.
@@ -388,6 +375,84 @@ export class OpenCodeV2Engine {
     }
   }
 
+  private mapForm(form: Record<string, unknown>): FormRequest {
+    const fields = Array.isArray(form.fields)
+      ? (form.fields as FormRequest["fields"])
+      : [];
+    return {
+      id: String(form.id ?? crypto.randomUUID()),
+      sessionId: String(form.sessionID ?? ""),
+      title: String(form.title ?? "Question"),
+      fields,
+    };
+  }
+
+  async listForms(session: Session): Promise<FormRequest[]> {
+    if (session.mode !== "code" || !session.opencodeSessionId) return [];
+    try {
+      const client = await this.resolveClient();
+      const forms = await client.session.form.list({
+        sessionID: session.opencodeSessionId,
+      });
+      return forms.map((form) => this.mapForm(form as unknown as Record<string, unknown>));
+    } catch {
+      return [];
+    }
+  }
+
+  async replyForm(
+    session: Session,
+    formId: string,
+    answer: Record<string, string | number | boolean | string[]>,
+  ): Promise<void> {
+    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    const client = await this.resolveClient();
+    await client.session.form.reply({
+      sessionID: session.opencodeSessionId,
+      formID: formId,
+      answer,
+    });
+  }
+
+  async cancelForm(session: Session, formId: string, message?: string): Promise<void> {
+    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    const client = await this.resolveClient();
+    await client.session.form.cancel({
+      sessionID: session.opencodeSessionId,
+      formID: formId,
+      ...(message ? { message } : {}),
+    });
+  }
+
+  /** Lists MCP servers registered inside OpenCode (Code mode's real tool source). */  async listMcpServers(
+    workspacePath?: string,
+  ): Promise<Array<{ name: string; title?: string; status: string }>> {
+    try {
+      const client = await this.resolveClient();
+      const result = await client.mcp.list(
+        workspacePath ? { location: { directory: workspacePath } } : {},
+      );
+      return result.data.map((server) => ({
+        name: server.name,
+        ...(server.title ? { title: server.title } : {}),
+        status: server.status.status,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Best-effort title sync so OpenCode TUI/history matches Matrix. */
+  async syncSessionTitle(session: Session, title: string): Promise<void> {
+    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    try {
+      const client = await this.resolveClient();
+      await client.session.update({ sessionID: session.opencodeSessionId, title });
+    } catch {
+      // Non-fatal: Matrix remains the source of truth for its own history.
+    }
+  }
+
   /** Best-effort removal of the matching OpenCode session when Matrix deletes one. */
   async removeRemoteSession(session: Session): Promise<void> {
     if (session.mode !== "code" || !session.opencodeSessionId) return;
@@ -398,92 +463,6 @@ export class OpenCodeV2Engine {
       // Best-effort: the Matrix session is already gone; a stale remote session
       // must not block deletion.
     }
-  }
-
-  /**
-   * Executes a workspace shell command gated by `ApprovalGate`.
-   */
-  async runWorkspaceCommand(
-    sessionId: string,
-    workspacePath: string,
-    command: string[],
-    riskLevel: ApprovalRiskLevel = "high",
-    signal?: AbortSignal,
-  ): Promise<{ ok: boolean; stdout: string; stderr: string; exitCode: number }> {
-    const callId = crypto.randomUUID();
-    const toolName = "opencode.shell.exec";
-    const messageId =
-      this.deps.bus.getActiveStream(sessionId)?.messageId ?? `opencode-${sessionId}`;
-    const startedAt = new Date().toISOString();
-    this.deps.bus.emit(sessionId, "message.part.started", {
-      messageId,
-      part: {
-        kind: "tool",
-        partId: callId,
-        callId,
-        toolName,
-        args: { workspacePath, command },
-        status: "running",
-        startedAt,
-      },
-    });
-
-    const { approved } = await this.deps.approvalGate.requireApproval({
-      sessionId,
-      engine: "opencode",
-      toolName,
-      riskLevel,
-      summary: `Run command in ${workspacePath}: ${command.join(" ")}`,
-      payload: { workspacePath, command },
-      signal,
-    });
-
-    if (!approved || signal?.aborted) {
-      const denied = { ok: false, stdout: "", stderr: "Denied by user approval policy", exitCode: -1 };
-      this.deps.bus.emit(sessionId, "message.part.updated", {
-        messageId,
-        part: {
-          kind: "tool",
-          partId: callId,
-          callId,
-          toolName,
-          args: { workspacePath, command },
-          status: "error",
-          result: denied,
-          startedAt,
-          completedAt: new Date().toISOString(),
-        },
-      });
-      return denied;
-    }
-
-    const proc = Bun.spawn(command, {
-      cwd: workspacePath,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-
-    const outcome = { ok: exitCode === 0, stdout, stderr, exitCode };
-    this.deps.bus.emit(sessionId, "message.part.updated", {
-      messageId,
-      part: {
-        kind: "tool",
-        partId: callId,
-        callId,
-        toolName,
-        args: { workspacePath, command },
-        status: outcome.ok ? "success" : "error",
-        result: outcome,
-        startedAt,
-        completedAt: new Date().toISOString(),
-      },
-    });
-    return outcome;
   }
 
   private async ensureVercelCredential(client: OpenCodeClient): Promise<void> {
@@ -587,6 +566,12 @@ export class OpenCodeV2Engine {
     assistantMessageId: string,
     model: { providerID: string; id: string },
     signal?: AbortSignal,
+    promptFiles?: Array<{
+      uri: string;
+      source: { type: "inline" };
+      name?: string;
+      description?: string;
+    }>,
   ): Promise<{
     text: string;
     reasoning: string;
@@ -854,6 +839,27 @@ export class OpenCodeV2Engine {
           break;
         }
 
+        case "form.created": {
+          const form = data.form as Record<string, unknown> | undefined;
+          if (form) {
+            const mapped = this.mapForm(form);
+            this.deps.bus.emit(session.id, "form.requested", { form: mapped });
+          }
+          break;
+        }
+
+        case "form.replied":
+        case "form.cancelled": {
+          const formId = String(data.id ?? "");
+          if (formId) {
+            this.deps.bus.emit(session.id, "form.resolved", {
+              formId,
+              status: evt.type === "form.replied" ? "answered" : "cancelled",
+            });
+          }
+          break;
+        }
+
         case "session.usage.updated": {
           const tokens = data.tokens as
             | { input?: unknown; output?: unknown; reasoning?: unknown }
@@ -887,30 +893,41 @@ export class OpenCodeV2Engine {
         case "permission.requested": {
           const requestID = String(data.id ?? "");
           if (requestID) {
+            const action = String(data.action ?? "opencode.permission");
             const resources = Array.isArray(data.resources)
               ? data.resources.map(String).join(", ")
               : "";
+            const riskLevel: ApprovalRiskLevel =
+              /shell|bash|exec|write|edit|patch|delete|remove/i.test(action)
+                ? "high"
+                : /read|list|grep|glob|search/i.test(action)
+                  ? "low"
+                  : "medium";
             void this.deps.approvalGate
               .requireApproval({
                 sessionId: session.id,
                 engine: "opencode",
-                toolName: String(data.action ?? "opencode.permission"),
-                riskLevel: "high",
+                toolName: action,
+                riskLevel,
                 summary: String(
                   data.message ??
-                    `OpenCode permission: ${String(data.action ?? "action")}${
+                    `OpenCode permission: ${action}${
                       resources ? ` (${resources})` : ""
                     }`,
                 ),
                 payload: data,
                 signal: combinedSignal,
               })
-              .then(({ approved }) => {
+              .then(({ approved, decision }) => {
                 if (combinedSignal.aborted) return;
                 return client.permission.reply({
                   sessionID: opencodeSessionId,
                   requestID,
-                  decision: approved ? "once" : "reject",
+                  decision: approved
+                    ? decision === "approve_session"
+                      ? "always"
+                      : "once"
+                    : "reject",
                 });
               })
               .catch(() => {});
@@ -993,6 +1010,7 @@ export class OpenCodeV2Engine {
       const promptPromise = client.session.prompt({
         sessionID: opencodeSessionId,
         text: prompt,
+        ...(promptFiles?.length ? { files: promptFiles } : {}),
       });
       void promptPromise.catch((err) => {
         promptError = err;
@@ -1006,6 +1024,9 @@ export class OpenCodeV2Engine {
       }
 
       await promptPromise;
+      // Wait for OpenCode's agent loop to become idle before reading the final
+      // messages; this replaces guesswork about trailing events.
+      await client.session.wait({ sessionID: opencodeSessionId }).catch(() => {});
       if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
       if (executionError) throw executionError;
 
@@ -1096,6 +1117,9 @@ export class OpenCodeV2Engine {
           originalContent: "",
           modifiedContent: "",
           unifiedDiff: fileDiff.patch,
+          additions: fileDiff.additions,
+          deletions: fileDiff.deletions,
+          status: fileDiff.status,
           messageId: assistantMessageId,
         });
       }

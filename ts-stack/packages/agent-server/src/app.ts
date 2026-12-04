@@ -343,6 +343,48 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     });
   });
 
+  // OpenCode-native MCP servers (Code mode). The Matrix MCP registry below is
+  // intentionally Chat-only; Code mode tools live inside OpenCode.
+  app.get("/api/v1/opencode/mcp", async (c) => {
+    const workspace = c.req.query("workspace")?.trim() || undefined;
+    const servers = await opencodeEngine.listMcpServers(workspace);
+    return c.json({ servers });
+  });
+
+  app.get("/api/v1/sessions/:id/forms", async (c) => {
+    const session = await store.getSession(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+    const forms = await opencodeEngine.listForms(session);
+    return c.json({ forms });
+  });
+
+  app.post("/api/v1/sessions/:id/forms/:formId/reply", async (c) => {
+    const session = await store.getSession(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { answer?: unknown };
+    if (!body.answer || typeof body.answer !== "object" || Array.isArray(body.answer)) {
+      return c.json({ error: "Invalid answer" }, 400);
+    }
+    await opencodeEngine.replyForm(
+      session,
+      c.req.param("formId"),
+      body.answer as Record<string, string | number | boolean | string[]>,
+    );
+    return c.json({ replied: true });
+  });
+
+  app.post("/api/v1/sessions/:id/forms/:formId/cancel", async (c) => {
+    const session = await store.getSession(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { message?: unknown };
+    await opencodeEngine.cancelForm(
+      session,
+      c.req.param("formId"),
+      typeof body.message === "string" ? body.message : undefined,
+    );
+    return c.json({ cancelled: true });
+  });
+
   // Mount modular Mastra (Memory, Workflows, RAG, Network, Evals, OTel) & Workspace/MCP routes
   registerMastraRoutes(app, {
     store,
@@ -402,6 +444,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       const title = body.title.trim().slice(0, 200);
       if (!title) return c.json({ error: "Title cannot be empty" }, 400);
       updated = await store.renameSession(sessionId, title);
+      if (updated) {
+        await opencodeEngine.syncSessionTitle(updated, title);
+      }
     }
 
     if (typeof body.workspacePath === "string") {

@@ -20,6 +20,8 @@ export interface CliOptions {
   pipe: boolean;
   /** Optional initial prompt */
   initialPrompt?: string;
+  /** Files/images attached to the initial prompt (paths). */
+  attachments: string[];
   showHelp: boolean;
   showVersion: boolean;
 }
@@ -47,6 +49,7 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions
     directory: process.cwd(),
     theme: process.env.OMNI_THEME || undefined,
     pipe: false,
+    attachments: [],
     showHelp: false,
     showVersion: false,
   };
@@ -105,6 +108,12 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions
       case "--print":
         options.pipe = true;
         break;
+      case "-a":
+      case "--attach": {
+        const file = argv[++i];
+        if (file) options.attachments.push(path.resolve(file));
+        break;
+      }
       default:
         if (arg.startsWith("--url=")) {
           options.url = arg.slice("--url=".length);
@@ -120,6 +129,8 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions
           options.sessionId = arg.slice("--session=".length);
         } else if (arg.startsWith("--theme=")) {
           options.theme = arg.slice("--theme=".length);
+        } else if (arg.startsWith("--attach=")) {
+          options.attachments.push(path.resolve(arg.slice("--attach=".length)));
         } else if (!arg.startsWith("-")) {
           positional.push(arg);
         }
@@ -152,6 +163,7 @@ Options:
   -s, --session <id>        Resume an existing session ID
   -t, --theme <name>        Color theme: matrix | opencode | tokyonight | catppuccin
   -p, --pipe                Headless pipe mode (stream response to stdout and exit)
+  -a, --attach <path>       Attach a file/image to the initial prompt (repeatable)
   -h, --help                Show this help message
   -v, --version             Show version number
 

@@ -250,6 +250,9 @@ public struct CodeDiffPayload: Codable, Sendable, Identifiable, Equatable {
     public let originalContent: String
     public let modifiedContent: String
     public let unifiedDiff: String
+    public let additions: Int?
+    public let deletions: Int?
+    public let status: String?
     public let messageId: String?
 }
 
