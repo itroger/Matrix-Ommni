@@ -319,10 +319,12 @@ export function Sidebar({
                       <div
                         key={session.id}
                         className={cn(
-                          "group relative flex w-full items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors",
+                          // Fixed row height: the ⋯ trigger appears on hover
+                          // without changing the item's height (no list jitter).
+                          "group relative flex h-10 w-full items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors",
                           active || isMenuOpen
                             ? "bg-surface-active/90 text-ink font-medium"
-                            : "text-ink-muted hover:bg-surface-hover/80 hover:text-ink",
+                            : "text-ink-muted hover:bg-surface-active/75 hover:text-ink",
                         )}
                       >
                         <button
@@ -345,15 +347,16 @@ export function Sidebar({
                           </span>
                         </button>
 
-                        {/* Relative time when idle, replaced by single Claude-style ⋯ trigger on hover */}
+                        {/* Relative time when idle, cross-faded to the ⋯ trigger
+                            on hover — opacity swap keeps the layout static. */}
                         <span
                           className={cn(
                             "shrink-0 font-mono text-[10px] transition-opacity",
                             isMenuOpen
-                              ? "hidden"
+                              ? "opacity-0"
                               : active
-                                ? "text-ink-muted group-hover:hidden"
-                                : "text-ink-dim opacity-0 group-hover:hidden",
+                                ? "text-ink-muted group-hover:opacity-0"
+                                : "text-ink-dim group-hover:opacity-0",
                           )}
                         >
                           {formatRelativeTime(session.updatedAt || session.createdAt)}
@@ -381,8 +384,12 @@ export function Sidebar({
                             });
                           }}
                           className={cn(
-                            "shrink-0 h-6 w-6 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface hover:text-ink cursor-pointer",
-                            isMenuOpen ? "flex bg-surface text-ink" : "hidden group-hover:flex",
+                            "shrink-0 flex h-6 w-6 items-center justify-center rounded-lg text-ink-dim transition-all hover:bg-surface hover:text-ink cursor-pointer",
+                            // Always occupies its 24px slot and only fades in on
+                            // hover; toggling display would resize the row.
+                            isMenuOpen
+                              ? "bg-surface text-ink"
+                              : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto",
                           )}
                         >
                           <MoreHorizontalIcon className="h-3.5 w-3.5" />
