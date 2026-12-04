@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 
@@ -40,10 +42,31 @@ function parseTier(val?: string): ModelTier {
   return "local";
 }
 
+const PLACEHOLDER_AUTH_TOKEN = "change-me-in-tailscale-or-local";
+
+/**
+ * CLI token resolution: an explicit env token wins, otherwise read the token
+ * file the agent server generates on first start (0600, same user).
+ */
+function resolveLocalAuthToken(): string | undefined {
+  const envToken = process.env.OMNI_AUTH_TOKEN?.trim();
+  if (envToken && envToken !== PLACEHOLDER_AUTH_TOKEN) return envToken;
+
+  try {
+    const token = readFileSync(
+      path.join(homedir(), "Library", "Logs", "matrix-agent", "auth-token"),
+      "utf8",
+    ).trim();
+    return token || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions {
   const options: CliOptions = {
     url: process.env.OMNI_SERVER_URL || "http://127.0.0.1:3000",
-    authToken: process.env.OMNI_AUTH_TOKEN || undefined,
+    authToken: resolveLocalAuthToken(),
     mode: "chat",
     modelTier: "local",
     directory: process.cwd(),

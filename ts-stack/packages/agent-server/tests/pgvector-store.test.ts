@@ -1,0 +1,147 @@
+import { describe, expect, test } from "bun:test";
+import type { Pool } from "pg";
+import { PgVectorStore } from "@matrix-agent/core-infra";
+
+interface QueryCall {
+  text: string;
+  params?: unknown[];
+}
+
+class FakePool {
+  readonly calls: QueryCall[] = [];
+  ended = false;
+
+  constructor(
+    private readonly responder: (
+      text: string,
+      params?: unknown[],
+    ) => { rows?: unknown[]; rowCount?: number } | Promise<{ rows?: unknown[]; rowCount?: number }>,
+  ) {}
+
+  async query(text: string, params?: unknown[]) {
+    this.calls.push({ text, params });
+    return this.responder(text, params);
+  }
+
+  async end() {
+    this.ended = true;
+  }
+}
+
+function storeWith(pool: FakePool): PgVectorStore {
+  return new PgVectorStore("postgres://unused", undefined, pool as unknown as Pool);
+}
+
+const NOW = "2026-01-02T03:04:05.000Z";
+
+describe("PgVectorStore row mapping and SQL contract", () => {
+  test("createSession maps a session row and unknown tiers fall back per mode", async () => {
+    const sessionRow = {
+      id: "session-1",
+      mode: "code",
+      title: "Fix tests",
+      workspace_path: "/tmp/ws",
+      mastra_thread_id: "mastra-1",
+      opencode_session_id: "ses_1",
+      model_tier: "auto",
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const pool = new FakePool(() => ({ rows: [sessionRow] }));
+    const store = storeWith(pool);
+
+    const session = await store.createSession({
+      mode: "code",
+      title: "Fix tests",
+      workspacePath: "/tmp/ws",
+      modelTier: "local",
+    });
+
+    expect(session).toEqual({
+      id: "session-1",
+      mode: "code",
+      title: "Fix tests",
+      workspacePath: "/tmp/ws",
+      mastraThreadId: "mastra-1",
+      opencodeSessionId: "ses_1",
+      modelTier: "cloud-fast",
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+
+    expect(pool.calls).toHaveLength(1);
+    const [mode, title, workspacePath, threadId, opencodeId, modelTier] =
+      pool.calls[0]!.params as unknown[];
+    expect(mode).toBe("code");
+    expect(title).toBe("Fix tests");
+    expect(workspacePath).toBe("/tmp/ws");
+    expect(String(threadId)).toStartWith("mastra-");
+    expect(opencodeId).toBeNull();
+    expect(modelTier).toBe("local");
+  });
+
+  test("appendMessage serializes metadata and returns the mapped message", async () => {
+    const messageRow = {
+      id: "message-1",
+      session_id: "session-1",
+      role: "assistant",
+      mode: "chat",
+      platform: "web",
+      content: "hello",
+      metadata: { engine: "mastra" },
+      created_at: NOW,
+    };
+    const pool = new FakePool(() => ({ rows: [messageRow] }));
+    const store = storeWith(pool);
+
+    const message = await store.appendMessage({
+      sessionId: "session-1",
+      role: "assistant",
+      mode: "chat",
+      platform: "web",
+      content: "hello",
+      metadata: { engine: "mastra" },
+    });
+
+    expect(message).toEqual({
+      id: "message-1",
+      sessionId: "session-1",
+      role: "assistant",
+      mode: "chat",
+      platform: "web",
+      content: "hello",
+      metadata: { engine: "mastra" },
+      createdAt: NOW,
+    });
+
+    const insert = pool.calls[0]!;
+    expect(insert.text).toContain("INSERT INTO messages");
+    expect(insert.params).toEqual([
+      "session-1",
+      "assistant",
+      "chat",
+      "web",
+      "hello",
+      JSON.stringify({ engine: "mastra" }),
+    ]);
+    expect(pool.calls[1]!.text).toContain("UPDATE sessions");
+  });
+
+  test("healthCheck reports failures without throwing and close ends the pool", async () => {
+    const failing = new FakePool(() => {
+      throw new Error("db down");
+    });
+    await expect(storeWith(failing).healthCheck()).resolves.toEqual({
+      ok: false,
+      error: "db down",
+    });
+
+    const healthy = new FakePool(() => ({ rows: [{ "?column?": 1 }] }));
+    await expect(storeWith(healthy).healthCheck()).resolves.toEqual({ ok: true });
+
+    const pool = new FakePool(() => ({ rows: [] }));
+    const closeStore = new PgVectorStore("postgres://unused", undefined, pool as unknown as Pool);
+    await closeStore.close();
+    expect(pool.ended).toBe(true);
+  });
+});

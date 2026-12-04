@@ -15,10 +15,12 @@
     "build:cli": "bun run --cwd apps/cli build",
     "dev:web": "bun run --cwd apps/web dev",
     "build:web": "bun run --cwd apps/web build",
+    "test": "bun test packages/agent-server/tests packages/shared-types/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test",
+    "test:swift": "swift test --package-path ../apple-stack/Packages/AgentCoreKit",
     "typecheck": "bun run --filter '*' typecheck"
   },
   "devDependencies": {
-    "@types/bun": "latest",
+    "@types/bun": "1.4.5",
     "typescript": "^5.8.0"
   }
 }

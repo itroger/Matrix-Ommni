@@ -158,6 +158,20 @@ else
   echo "        ✓ agent-server ready"
 fi
 
+# Propagate the local API token to clients started by this script. A real
+# OMNI_AUTH_TOKEN is mirrored to the 0600 token file so native apps (which read
+# the file) stay in sync; otherwise reuse the server-generated token.
+if [ -n "${OMNI_AUTH_TOKEN:-}" ] && [ "${OMNI_AUTH_TOKEN}" != "change-me-in-tailscale-or-local" ]; then
+  mkdir -p "$LOG_DIR"
+  printf '%s\n' "$OMNI_AUTH_TOKEN" >"$LOG_DIR/auth-token"
+  chmod 600 "$LOG_DIR/auth-token"
+  export NEXT_PUBLIC_OMNI_AUTH_TOKEN="${OMNI_AUTH_TOKEN}"
+elif [ -f "$LOG_DIR/auth-token" ]; then
+  OMNI_AUTH_TOKEN="$(tr -d '[:space:]' < "$LOG_DIR/auth-token")"
+  export OMNI_AUTH_TOKEN
+  export NEXT_PUBLIC_OMNI_AUTH_TOKEN="${OMNI_AUTH_TOKEN}"
+fi
+
 # 5. Web Workbench (Next.js :3001)
 if [ "$SKIP_WEB" = "1" ]; then
   echo "  [4/6] Web workbench skipped (MATRIX_SKIP_WEB=1)"

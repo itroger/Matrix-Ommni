@@ -75,6 +75,18 @@ const EnvSchema = z.object({
         .filter(Boolean),
     ),
 
+  // Roots the workspace browser may traverse. Empty means "$HOME only".
+  // Accepts comma-separated absolute paths or "~/..." entries.
+  OMNI_WORKSPACE_ROOTS: z
+    .string()
+    .default("")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+
   MCP_ENABLE_APPLE_SCRIPTS: z
     .string()
     .optional()

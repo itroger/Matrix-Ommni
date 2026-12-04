@@ -2,11 +2,21 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Hono } from "hono";
-import type { CoreConfig, MCPRegistry } from "@matrix-agent/core-infra";
+import {
+  assertPathInsideRoots,
+  type CoreConfig,
+  type MCPRegistry,
+} from "@matrix-agent/core-infra";
 
 export interface WorkspaceRoutesDeps {
   config: CoreConfig;
   mcpRegistry: MCPRegistry;
+}
+
+function expandUserPath(input: string): string {
+  if (input === "~") return homedir();
+  if (input.startsWith("~/")) return join(homedir(), input.slice(2));
+  return input;
 }
 
 /**
@@ -16,17 +26,51 @@ export interface WorkspaceRoutesDeps {
 export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): void {
   const { config, mcpRegistry } = deps;
 
+  // The browser may only traverse $HOME by default. Deployments that keep
+  // projects elsewhere can add roots through OMNI_WORKSPACE_ROOTS.
+  const allowedRoots = (
+    config.OMNI_WORKSPACE_ROOTS.length > 0
+      ? config.OMNI_WORKSPACE_ROOTS
+      : [homedir()]
+  ).map((root) => resolve(expandUserPath(root)));
+
+  const isInsideAllowedRoots = (target: string): boolean => {
+    try {
+      assertPathInsideRoots(allowedRoots, target);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const configuredDefaultWorkspace = resolve(
+    expandUserPath(config.OPENCODE_DEFAULT_WORKSPACE),
+  );
+  const defaultWorkspace = isInsideAllowedRoots(configuredDefaultWorkspace)
+    ? configuredDefaultWorkspace
+    : allowedRoots[0]!;
+
   app.get("/api/v1/workspaces", (c) => {
-    const defaultWorkspace = resolve(config.OPENCODE_DEFAULT_WORKSPACE);
     const rawDir = c.req.query("dir")?.trim();
-    const initialDir = rawDir
-      ? resolve(rawDir.startsWith("~/") ? join(homedir(), rawDir.slice(2)) : rawDir)
-      : dirname(defaultWorkspace);
+    let initialDir: string;
+
+    if (rawDir) {
+      initialDir = resolve(expandUserPath(rawDir));
+      if (!isInsideAllowedRoots(initialDir)) {
+        return c.json({ error: "Directory is outside allowed workspace roots" }, 403);
+      }
+    } else {
+      initialDir = dirname(defaultWorkspace);
+      if (!isInsideAllowedRoots(initialDir)) initialDir = defaultWorkspace;
+    }
 
     const targetDir =
-      existsSync(initialDir) && statSync(initialDir).isDirectory() ? initialDir : homedir();
+      existsSync(initialDir) && statSync(initialDir).isDirectory()
+        ? initialDir
+        : defaultWorkspace;
     const parent = dirname(targetDir);
-    const parentDir = parent !== targetDir ? parent : null;
+    const parentDir =
+      parent !== targetDir && isInsideAllowedRoots(parent) ? parent : null;
 
     const entries: Array<{ name: string; path: string; isGitRepo: boolean }> = [];
     try {
@@ -75,6 +119,12 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
       const picked = stdout.trim().replace(/\/+$/, "");
       if (!picked) {
         return c.json({ path: null, cancelled: true });
+      }
+      if (!isInsideAllowedRoots(picked)) {
+        return c.json(
+          { error: "Selected folder is outside allowed workspace roots" },
+          403,
+        );
       }
       return c.json({ path: picked, cancelled: false });
     } catch (err) {

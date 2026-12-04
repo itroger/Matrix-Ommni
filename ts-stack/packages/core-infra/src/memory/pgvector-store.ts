@@ -112,13 +112,15 @@ export class PgVectorStore {
   private ragSchemaReady = false;
   private opsSchemaReady = false;
 
-  constructor(databaseUrl: string, embedder = new EmbeddingProvider()) {
+  constructor(databaseUrl: string, embedder = new EmbeddingProvider(), pool?: Pool) {
     this.embedder = embedder;
-    this.pool = new Pool({
-      connectionString: databaseUrl,
-      max: 10,
-      idleTimeoutMillis: 30_000,
-    });
+    this.pool =
+      pool ??
+      new Pool({
+        connectionString: databaseUrl,
+        max: 10,
+        idleTimeoutMillis: 30_000,
+      });
   }
 
   async healthCheck(): Promise<{ ok: boolean; error?: string }> {

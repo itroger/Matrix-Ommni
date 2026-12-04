@@ -10,6 +10,10 @@ build/
 out/
 *.tsbuildinfo
 
+# Python bytecode
+__pycache__/
+*.pyc
+
 # Environment & Secrets
 .env
 .env.local

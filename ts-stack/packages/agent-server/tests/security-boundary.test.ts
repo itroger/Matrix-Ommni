@@ -2,14 +2,22 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Hono } from "hono";
 import {
   assertPathInsideRoots,
   buildSafeReadOnlyInvocation,
+  type MCPRegistry,
   isPathInsideRoot,
   isSafeReadOnlyShellCommand,
   loadCoreConfig,
   resolveInsideRoot,
 } from "@matrix-agent/core-infra";
+import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
+import {
+  buildAllowedHostnames,
+  normalizeHostHeader,
+  resolveLocalAuthToken,
+} from "../src/security/local-access.ts";
 
 describe("workspace and RAG path guards", () => {
   test("allows paths inside the workspace and rejects traversal", () => {
@@ -159,6 +167,83 @@ describe("shell command policy", () => {
   });
 });
 
+describe("local API host allowlist", () => {
+  test("normalizes ports, IPv6 brackets and bare hostnames", () => {
+    expect(normalizeHostHeader("127.0.0.1:3000")).toBe("127.0.0.1");
+    expect(normalizeHostHeader("localhost:3001")).toBe("localhost");
+    expect(normalizeHostHeader("[::1]:3000")).toBe("::1");
+    expect(normalizeHostHeader("evil.example")).toBe("evil.example");
+    expect(normalizeHostHeader(undefined)).toBeNull();
+  });
+
+  test("only allows loopback and the configured bind host", () => {
+    const allowed = buildAllowedHostnames("127.0.0.1");
+    expect(allowed.has("127.0.0.1")).toBe(true);
+    expect(allowed.has("localhost")).toBe(true);
+    expect(allowed.has("::1")).toBe(true);
+    expect(allowed.has("evil.example")).toBe(false);
+
+    // Wildcard binds must not turn into a wildcard Host allowlist.
+    const wildcard = buildAllowedHostnames("0.0.0.0");
+    expect(wildcard.has("evil.example")).toBe(false);
+    expect(wildcard.has("127.0.0.1")).toBe(true);
+  });
+
+  test("prefers an explicit auth token over the on-disk one", () => {
+    expect(resolveLocalAuthToken("explicit-token")).toEqual({
+      token: "explicit-token",
+      persisted: true,
+      source: "env",
+    });
+  });
+});
+
+describe("workspace browser allowlist", () => {
+  test("rejects directories outside the configured roots", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-ws-root-"));
+    const outside = mkdtempSync(join(tmpdir(), "matrix-ws-outside-"));
+    const secret = join(outside, "secret");
+    mkdirSync(secret);
+
+    try {
+      const app = new Hono();
+      const config = loadCoreConfig({
+        OPENCODE_DEFAULT_WORKSPACE: root,
+        OMNI_WORKSPACE_ROOTS: root,
+      });
+      const mcpRegistry = { listTools: () => [] } as unknown as MCPRegistry;
+      registerWorkspaceRoutes(app, { config, mcpRegistry });
+
+      const inside = await app.request(
+        `/api/v1/workspaces?dir=${encodeURIComponent(root)}`,
+      );
+      expect(inside.status).toBe(200);
+      const insideBody = (await inside.json()) as {
+        currentDir: string;
+        parentDir: string | null;
+      };
+      expect(insideBody.currentDir).toBe(root);
+      expect(insideBody.parentDir).toBeNull();
+
+      const denied = await app.request(
+        `/api/v1/workspaces?dir=${encodeURIComponent(outside)}`,
+      );
+      expect(denied.status).toBe(403);
+
+      // A symlink inside the allowed root must not expose an outside directory.
+      const link = join(root, "escape");
+      symlinkSync(outside, link, "dir");
+      const viaLink = await app.request(
+        `/api/v1/workspaces?dir=${encodeURIComponent(link)}`,
+      );
+      expect(viaLink.status).toBe(403);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("secure server defaults", () => {
   test("binds loopback and restricts browser origins", () => {
     const config = loadCoreConfig({});
@@ -166,5 +251,6 @@ describe("secure server defaults", () => {
     expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://localhost:3001");
     expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://127.0.0.1:3001");
     expect(config.OMNI_RAG_ALLOWED_ROOTS).toEqual([]);
+    expect(config.OMNI_WORKSPACE_ROOTS).toEqual([]);
   });
 });

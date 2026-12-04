@@ -1,0 +1,53 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MCPRegistry } from "@matrix-agent/core-infra";
+
+async function run(command: string[], cwd: string): Promise<void> {
+  const proc = Bun.spawn(command, { cwd, stdout: "pipe", stderr: "pipe" });
+  const [stderr, exitCode] = await Promise.all([
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`${command.join(" ")} failed: ${stderr.trim()}`);
+  }
+}
+
+describe("MCPRegistry built-in tools", () => {
+  test("registers git.status and gates AppleScript tools behind the flag", () => {
+    const disabled = new MCPRegistry({ enableAppleScripts: false });
+    const disabledNames = disabled.listTools().map((tool) => tool.name);
+    expect(disabledNames).toContain("git.status");
+    expect(disabledNames.some((name) => name.startsWith("apple."))).toBe(false);
+
+    const enabled = new MCPRegistry({ enableAppleScripts: true });
+    const enabledNames = enabled.listTools().map((tool) => tool.name);
+    expect(enabledNames).toContain("apple.notes.list");
+    expect(enabledNames).toContain("apple.browser.open_url");
+  });
+
+  test("git.status inspects a real workspace without external helpers", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "matrix-mcp-git-"));
+    try {
+      await run(["git", "init", "-q"], repo);
+      await run(["git", "config", "user.email", "test@example.com"], repo);
+      await run(["git", "config", "user.name", "Matrix Test"], repo);
+      writeFileSync(join(repo, "README.md"), "# Test\n");
+      await run(["git", "add", "README.md"], repo);
+      await run(["git", "commit", "-qm", "init"], repo);
+      writeFileSync(join(repo, "untracked.txt"), "new\n");
+
+      const registry = new MCPRegistry({ enableAppleScripts: false });
+      const result = (await registry.invokeTool("git.status", {
+        workspacePath: repo,
+      })) as { status: string };
+
+      expect(result.status).toContain("untracked.txt");
+      expect(result.status).toContain("## ");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});

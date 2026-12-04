@@ -59,6 +59,15 @@ export interface WebTranscriptEntry {
 const DEFAULT_SERVER_URL =
   process.env.NEXT_PUBLIC_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
 
+const PLACEHOLDER_AUTH_TOKEN = "change-me-in-tailscale-or-local";
+
+function normalizeAuthToken(raw?: string): string | undefined {
+  const token = raw?.trim();
+  return token && token !== PLACEHOLDER_AUTH_TOKEN ? token : undefined;
+}
+
+const BUILT_IN_AUTH_TOKEN = normalizeAuthToken(process.env.NEXT_PUBLIC_OMNI_AUTH_TOKEN);
+
 function dedupeDiffs(diffs: CodeDiffPayload[]): CodeDiffPayload[] {
   const seen = new Set<string>();
   const result: CodeDiffPayload[] = [];
@@ -292,13 +301,14 @@ function mapPersistedMessages(messages: Message[]): WebTranscriptEntry[] {
 }
 
 export function useOmniWorkbench() {
+  const [authToken, setAuthToken] = useState<string | undefined>(BUILT_IN_AUTH_TOKEN);
   const client = useMemo(
     () =>
       new OmniClient({
         baseUrl: DEFAULT_SERVER_URL,
-        authToken: process.env.NEXT_PUBLIC_OMNI_AUTH_TOKEN || undefined,
+        authToken,
       }),
-    [],
+    [authToken],
   );
 
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -349,6 +359,22 @@ export function useOmniWorkbench() {
     },
     [],
   );
+
+  // The agent server generates a per-machine token on first start. When the
+  // Next build did not inline one, ask the same-origin web route for it.
+  useEffect(() => {
+    if (BUILT_IN_AUTH_TOKEN) return;
+    let cancelled = false;
+    void fetch("/api/local-token")
+      .then((res) => (res.ok ? (res.json() as Promise<{ token?: string | null }>) : null))
+      .then((data) => {
+        if (!cancelled && data?.token) setAuthToken(data.token);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const refreshTelemetry = useCallback(async () => {
     const [h, tools, approvals, list] = await Promise.all([

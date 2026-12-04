@@ -2,6 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { createAgentServer } from "../src/app.ts";
 
+const TEST_CONFIG = {
+  OMNI_HOST: "127.0.0.1",
+  OMNI_PORT: "3000",
+  OMNI_AUTH_TOKEN: "test-token",
+} as const;
+
+function requestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    host: "127.0.0.1",
+    authorization: "Bearer test-token",
+    ...extra,
+  };
+}
+
 function frameData(frame: string): Record<string, unknown> | null {
   const dataLine = frame
     .split("\n")
@@ -16,12 +30,12 @@ function frameData(frame: string): Record<string, unknown> | null {
 
 describe("SSE heartbeat frames", () => {
   test("do not advertise an SSE id, keeping Last-Event-ID on replayable events", async () => {
-    const runtime = createAgentServer(
-      loadCoreConfig({ OMNI_HOST: "127.0.0.1", OMNI_PORT: "3000" }),
-    );
+    const runtime = createAgentServer(loadCoreConfig(TEST_CONFIG));
 
     try {
-      const response = await runtime.app.request("http://127.0.0.1/api/v1/events");
+      const response = await runtime.app.request("http://127.0.0.1/api/v1/events", {
+        headers: requestHeaders(),
+      });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/event-stream");
       expect(response.body).not.toBeNull();
@@ -43,9 +57,7 @@ describe("SSE heartbeat frames", () => {
   });
 
   test("replays events missed after a heartbeat when the client resumes from its id", async () => {
-    const runtime = createAgentServer(
-      loadCoreConfig({ OMNI_HOST: "127.0.0.1", OMNI_PORT: "3000" }),
-    );
+    const runtime = createAgentServer(loadCoreConfig(TEST_CONFIG));
     const sessionId = "sess-heartbeat-replay";
 
     try {
@@ -53,6 +65,7 @@ describe("SSE heartbeat frames", () => {
       //    way an older client would have treated it as Last-Event-ID.
       const firstStream = await runtime.app.request(
         `http://127.0.0.1/api/v1/sessions/${sessionId}/events`,
+        { headers: requestHeaders() },
       );
       const firstReader = firstStream.body!.getReader();
       const heartbeatFrame = new TextDecoder().decode((await firstReader.read()).value);
@@ -71,7 +84,7 @@ describe("SSE heartbeat frames", () => {
       //    replay because that id was never stored in history.
       const resumed = await runtime.app.request(
         `http://127.0.0.1/api/v1/sessions/${sessionId}/events`,
-        { headers: { "Last-Event-ID": heartbeatId } },
+        { headers: requestHeaders({ "Last-Event-ID": heartbeatId }) },
       );
       const resumedReader = resumed.body!.getReader();
       const replayedFrame = new TextDecoder().decode((await resumedReader.read()).value);
