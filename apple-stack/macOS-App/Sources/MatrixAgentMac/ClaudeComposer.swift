@@ -135,7 +135,7 @@ public struct ClaudeModelPickerButton: View {
                     )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.wideHitPlain)
         .onHover { isButtonHovered = $0 }
         .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
             popoverContent
@@ -237,7 +237,7 @@ public struct ClaudeModelPickerButton: View {
                     )
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
                 .onHover { over in
                     hoveredId = over ? opt.id : (hoveredId == opt.id ? nil : hoveredId)
                 }
@@ -400,7 +400,7 @@ public struct ClaudeComposerCard: View {
                                 .strokeBorder(palette.amber.opacity(0.28), lineWidth: 0.8)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.wideHitPlain)
                     .onHover { isWsHovered = $0 }
                     .help(store.workspacePath.isEmpty ? "选择项目目录" : store.workspacePath)
                 }
@@ -445,7 +445,7 @@ public struct ClaudeComposerCard: View {
                         .frame(width: 32, height: 32)
                         .background(palette.crimson.opacity(0.16), in: RoundedRectangle(cornerRadius: 11))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
                 .help("中断生成")
             } else {
                 Button(action: onSubmit) {
@@ -460,7 +460,7 @@ public struct ClaudeComposerCard: View {
                             in: RoundedRectangle(cornerRadius: 11)
                         )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
                 .disabled(!canSend)
                 .help("发送 (Enter)")
             }

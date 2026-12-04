@@ -86,20 +86,20 @@ public struct LauncherView: View {
             } label: {
                 Image(systemName: "square.and.pencil")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.wideHitPlain)
             .help("新建对话")
 
             Button(action: onOpenMainWindow) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.wideHitPlain)
             .help("在主窗口打开")
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.wideHitPlain)
             .help("收起 (Esc)")
         }
         .padding(.horizontal, 16)
@@ -243,7 +243,7 @@ public struct LauncherView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.wideHitPlain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -270,14 +270,14 @@ public struct LauncherView: View {
                         .font(.title3)
                         .foregroundStyle(.red)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
             } else {
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title3)
                         .foregroundStyle(store.mode == .code ? palette.amber : palette.terracotta)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }

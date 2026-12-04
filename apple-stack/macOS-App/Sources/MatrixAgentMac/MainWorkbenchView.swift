@@ -143,7 +143,7 @@ public struct MainWorkbenchView: View {
                         .foregroundStyle(palette.inkDim)
                         .frame(width: 26, height: 26)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
                 .help("收起侧边栏 (⌘B)")
                 .keyboardShortcut("b", modifiers: .command)
             }
@@ -192,7 +192,7 @@ public struct MainWorkbenchView: View {
                             .strokeBorder(palette.border, lineWidth: 1)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
                 .keyboardShortcut("n", modifiers: .command)
 
                 HStack(spacing: 6) {
@@ -212,7 +212,7 @@ public struct MainWorkbenchView: View {
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(palette.inkDim)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -294,7 +294,7 @@ public struct MainWorkbenchView: View {
                         .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.wideHitPlain)
             .padding(10)
             .help("点击刷新后端运行状态")
         }
@@ -321,7 +321,7 @@ public struct MainWorkbenchView: View {
                     .strokeBorder(active ? palette.border.opacity(0.8) : Color.clear, lineWidth: 1)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.wideHitPlain)
     }
 
     private func sessionRow(_ session: OmniSession) -> some View {
@@ -329,10 +329,10 @@ public struct MainWorkbenchView: View {
         let hovered = hoveredSessionId == session.id
         let isCode = session.mode == .code
 
-        return HStack(spacing: 7) {
-            Button {
-                Task { await store.selectSession(session.id) }
-            } label: {
+        return Button {
+            Task { await store.selectSession(session.id) }
+        } label: {
+            HStack(spacing: 7) {
                 HStack(spacing: 8) {
                     Circle()
                         .fill(isCode ? palette.amber : palette.terracotta)
@@ -343,62 +343,62 @@ public struct MainWorkbenchView: View {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
 
-            // The ⋯ menu and the relative time cross-fade in a fixed slot so
-            // hovering never changes the row's height (no list jitter, same
-            // fix as the Web sidebar).
-            ZStack {
-                if active {
-                    Text(
-                        HistoryBucket.relativeTime(
-                            for: session.updatedAt.isEmpty ? session.createdAt : session.updatedAt
+                // The ⋯ menu and the relative time cross-fade in a fixed slot so
+                // hovering never changes the row's height (no list jitter, same
+                // fix as the Web sidebar).
+                ZStack {
+                    if active {
+                        Text(
+                            HistoryBucket.relativeTime(
+                                for: session.updatedAt.isEmpty ? session.createdAt : session.updatedAt
+                            )
                         )
-                    )
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(palette.inkDim)
-                    .opacity(hovered ? 0 : 1)
-                }
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(palette.inkDim)
+                        .opacity(hovered ? 0 : 1)
+                    }
 
-                Menu {
-                    Button {
-                        renamingSession = session
-                        renameText = session.title
+                    Menu {
+                        Button {
+                            renamingSession = session
+                            renameText = session.title
+                        } label: {
+                            Label("重命名", systemImage: "pencil")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            deleteTarget = session
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
                     } label: {
-                        Label("重命名", systemImage: "pencil")
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.inkMuted)
+                            .frame(width: 22, height: 22)
+                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
                     }
-                    Divider()
-                    Button(role: .destructive) {
-                        deleteTarget = session
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.inkMuted)
-                        .frame(width: 22, height: 22)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 22)
+                    .opacity(hovered ? 1 : 0)
+                    .disabled(!hovered)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 22)
-                .opacity(hovered ? 1 : 0)
-                .disabled(!hovered)
+                .frame(width: 24)
             }
-            .frame(width: 24)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(height: 40)
+            .frame(maxWidth: .infinity)
+            .background(
+                active
+                    ? palette.surfaceActive
+                    : (hovered ? palette.surfaceActive.opacity(0.75) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .frame(height: 40)
-        .background(
-            active
-                ? palette.surfaceActive
-                : (hovered ? palette.surfaceActive.opacity(0.75) : Color.clear),
-            in: RoundedRectangle(cornerRadius: 10)
-        )
+        .buttonStyle(.wideHitPlain)
         .onHover { isOver in
             hoveredSessionId = isOver ? session.id : (hoveredSessionId == session.id ? nil : hoveredSessionId)
         }
@@ -417,7 +417,7 @@ public struct MainWorkbenchView: View {
                             .foregroundStyle(palette.inkDim)
                             .frame(width: 28, height: 28)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.wideHitPlain)
                     .help("展开侧边栏 (⌘B)")
 
                     Button {
@@ -427,7 +427,7 @@ public struct MainWorkbenchView: View {
                             .foregroundStyle(palette.inkDim)
                             .frame(width: 28, height: 28)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.wideHitPlain)
                     .help("新建对话 (⌘N)")
                 }
 
@@ -475,7 +475,7 @@ public struct MainWorkbenchView: View {
                                 .foregroundStyle(active ? palette.ink : palette.inkDim)
                                 .background(active ? palette.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.wideHitPlain)
                         }
                     }
                     .padding(3)
@@ -492,7 +492,7 @@ public struct MainWorkbenchView: View {
                         .frame(width: 28, height: 28)
                         .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
                 .help(activeScheme == .dark ? "切换至亮色主题" : "切换至暗色主题")
             }
             .padding(.horizontal, 18)
@@ -574,7 +574,7 @@ public struct MainWorkbenchView: View {
                             .background(palette.surface, in: Capsule())
                             .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.wideHitPlain)
                 }
             }
 
@@ -636,7 +636,7 @@ public struct MainWorkbenchView: View {
                                 .foregroundStyle(palette.inkDim)
                             Spacer()
                             Button("取消") { editingUserIndex = nil }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.wideHitPlain)
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.inkMuted)
                                 .padding(.horizontal, 10)
@@ -647,7 +647,7 @@ public struct MainWorkbenchView: View {
                                 editingUserIndex = nil
                                 Task { await store.editAndResendMessage(at: index, newContent: text) }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.wideHitPlain)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 11)
@@ -878,7 +878,7 @@ public struct MainWorkbenchView: View {
                         )
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
 
                 if !expanded && !entry.streaming && charCount > 0 {
                     Text("\(charCount) 字")
@@ -1253,7 +1253,7 @@ public struct MainWorkbenchView: View {
                     .padding(.vertical, 9)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
 
                 if !expanded && !collapsedSummary.isEmpty {
                     Text(collapsedSummary)
@@ -1493,7 +1493,7 @@ public struct MainWorkbenchView: View {
                 .frame(width: 24, height: 24)
                 .background(palette.surfaceHover.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.wideHitPlain)
         .disabled(disabled)
         .opacity(disabled ? 0.4 : 1)
         .help(help)
@@ -1588,7 +1588,7 @@ public struct MainWorkbenchView: View {
                     .font(.caption2)
                     .foregroundStyle(palette.inkDim)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.wideHitPlain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -1784,7 +1784,7 @@ private struct QuestionFormBanner: View {
                         .padding(.vertical, 6)
                         .background(palette.surfaceHover, in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
 
                 Button {
                     submit()
@@ -1800,7 +1800,7 @@ private struct QuestionFormBanner: View {
                     .padding(.vertical, 6)
                     .background(palette.terracotta, in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.wideHitPlain)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -1987,7 +1987,7 @@ private struct QuestionFormBanner: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.wideHitPlain)
     }
 
     // MARK: Bindings

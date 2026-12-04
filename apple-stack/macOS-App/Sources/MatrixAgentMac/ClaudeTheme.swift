@@ -58,6 +58,24 @@ public struct ClaudePalette: Sendable {
     }
 }
 
+/// A plain-looking button whose entire label bounds are hit-testable.
+/// macOS' built-in `.plain` style only registers clicks on rendered content
+/// (i.e. the text glyphs), which makes touch/click targets far too small.
+/// Applying `contentShape(Rectangle())` here makes the whole component —
+/// padding, background and all — clickable, matching the Web client.
+public struct WideHitPlainButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+    }
+}
+
+public extension ButtonStyle where Self == WideHitPlainButtonStyle {
+    static var wideHitPlain: WideHitPlainButtonStyle { WideHitPlainButtonStyle() }
+}
+
 public extension Color {
     init(hex: UInt32, opacity: Double = 1.0) {
         let r = Double((hex >> 16) & 0xFF) / 255.0

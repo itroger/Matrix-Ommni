@@ -98,8 +98,10 @@ public struct MastraInspectorPanel: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 10))
                             .foregroundStyle(palette.inkDim)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.wideHitPlain)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -159,7 +161,7 @@ public struct MastraInspectorPanel: View {
                             .foregroundStyle(selected ? palette.ink : palette.inkDim)
                             .background(selected ? palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                     }
                 }
                 .padding(3)
@@ -174,7 +176,7 @@ public struct MastraInspectorPanel: View {
                     .frame(width: 26, height: 26)
                     .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.wideHitPlain)
             .help("关闭右侧面板")
         }
         .padding(.horizontal, 12)
@@ -211,7 +213,7 @@ public struct MastraInspectorPanel: View {
                                 .foregroundStyle(palette.inkMuted)
                                 .frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .help("重新加载")
 
                         Button {
@@ -224,7 +226,7 @@ public struct MastraInspectorPanel: View {
                                 .padding(.vertical, 5)
                                 .background(palette.terracotta, in: RoundedRectangle(cornerRadius: 7))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .disabled(savingMemory || loadingMemory)
                     }
 
@@ -271,7 +273,7 @@ public struct MastraInspectorPanel: View {
                                 .background(palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .disabled(searchingMemory || memoryQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
@@ -365,7 +367,7 @@ public struct MastraInspectorPanel: View {
                                         .padding(.vertical, 5)
                                         .background(palette.terracotta, in: RoundedRectangle(cornerRadius: 7))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.wideHitPlain)
                                 .disabled(runningWorkflowId != nil || resumingWorkflow)
                             }
                         }
@@ -436,7 +438,7 @@ public struct MastraInspectorPanel: View {
                                 .padding(.vertical, 6)
                                 .background(palette.terracotta, in: RoundedRectangle(cornerRadius: 7))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .disabled(resumingWorkflow)
 
                         Button {
@@ -450,7 +452,7 @@ public struct MastraInspectorPanel: View {
                                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 7))
                                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderStrong, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .disabled(resumingWorkflow)
                     }
                 }
@@ -532,7 +534,7 @@ public struct MastraInspectorPanel: View {
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(palette.inkMuted)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
 
                         Button {
                             Task { await loadRagDocuments() }
@@ -542,7 +544,7 @@ public struct MastraInspectorPanel: View {
                                 .foregroundStyle(palette.inkMuted)
                                 .frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                     }
 
                     HStack(spacing: 6) {
@@ -565,7 +567,7 @@ public struct MastraInspectorPanel: View {
                                 .background(palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .help("选择本地文件或目录")
 
                         Button {
@@ -578,7 +580,7 @@ public struct MastraInspectorPanel: View {
                                 .padding(.vertical, 6)
                                 .background(palette.terracotta, in: RoundedRectangle(cornerRadius: 8))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .disabled(ingestingRag || ragPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
@@ -612,7 +614,7 @@ public struct MastraInspectorPanel: View {
                                         .padding(.vertical, 5)
                                         .background(palette.terracotta, in: RoundedRectangle(cornerRadius: 7))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.wideHitPlain)
                                 .disabled(ingestingRag || ragNoteContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                         }
@@ -662,7 +664,7 @@ public struct MastraInspectorPanel: View {
                                 .background(palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .disabled(searchingRag || ragQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
@@ -751,7 +753,7 @@ public struct MastraInspectorPanel: View {
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(palette.inkDim)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.wideHitPlain)
                                     .help("从知识库移除")
                                 }
                                 .padding(8)
@@ -1029,7 +1031,7 @@ public struct MastraInspectorPanel: View {
                                 .padding(.vertical, 6)
                                 .background(palette.terracotta, in: RoundedRectangle(cornerRadius: 7))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                         .disabled(runningNetwork || networkTaskInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -1057,7 +1059,7 @@ public struct MastraInspectorPanel: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(palette.amber)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.wideHitPlain)
                         }
 
                         if !res.delegatedAgents.isEmpty {
@@ -1133,7 +1135,7 @@ public struct MastraInspectorPanel: View {
                                 .foregroundStyle(palette.inkMuted)
                                 .frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.wideHitPlain)
                     }
 
                     if loadingObservability && evalsSummary == nil {
