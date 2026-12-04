@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
+import { buildSafeReadOnlyInvocation } from "../security/path-guard.ts";
 
 export interface MCPToolDefinition {
   name: string;
@@ -349,8 +350,17 @@ export class MCPRegistry {
       },
       execute: async (args) => {
         const cwd = String(args.workspacePath ?? process.cwd());
-        const proc = Bun.spawn(["git", "status", "--short", "--branch"], {
+        // Never let repo config inject an external diff / pager / fsmonitor
+        // helper into this "read-only" inspection command.
+        const invocation = buildSafeReadOnlyInvocation("git status --short --branch", {
+          root: cwd,
+        });
+        if (!invocation) {
+          throw new Error("git status command was rejected by the path guard");
+        }
+        const proc = Bun.spawn(invocation.argv, {
           cwd,
+          env: { ...process.env, ...invocation.env },
           stdout: "pipe",
           stderr: "pipe",
         });

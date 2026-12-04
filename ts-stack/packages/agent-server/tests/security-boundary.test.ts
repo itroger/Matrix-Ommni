@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assertPathInsideRoots,
+  buildSafeReadOnlyInvocation,
   isPathInsideRoot,
   isSafeReadOnlyShellCommand,
   loadCoreConfig,
@@ -61,32 +62,100 @@ describe("workspace and RAG path guards", () => {
 });
 
 describe("shell command policy", () => {
+  let root: string;
+  let outside: string;
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "matrix-shell-root-"));
+    outside = mkdtempSync(join(tmpdir(), "matrix-shell-outside-"));
+    writeFileSync(join(root, "README.md"), "# Readme");
+    writeFileSync(join(root, ".env"), "SECRET=1");
+    writeFileSync(join(root, "server.pem"), "pem");
+    writeFileSync(join(root, "id_rsa"), "key");
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(outside, "secret.txt"), "top secret");
+    symlinkSync(join(outside, "secret.txt"), join(root, "leak"), "file");
+    symlinkSync(join(root, ".env"), join(root, "env-link"), "file");
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  const isSafe = (command: string) => isSafeReadOnlyShellCommand(command, { root });
+
   test("allows simple read-only commands with relative paths", () => {
-    expect(isSafeReadOnlyShellCommand("ls -la")).toBe(true);
-    expect(isSafeReadOnlyShellCommand("git status --short")).toBe(true);
-    expect(isSafeReadOnlyShellCommand("git diff --stat -- .")).toBe(true);
-    expect(isSafeReadOnlyShellCommand("git log --pretty=format:%h")).toBe(true);
-    expect(isSafeReadOnlyShellCommand("rg TODO src")).toBe(true);
-    expect(isSafeReadOnlyShellCommand("cat README.md")).toBe(true);
+    expect(isSafe("ls -la")).toBe(true);
+    expect(isSafe("git status --short")).toBe(true);
+    expect(isSafe("git diff --stat -- .")).toBe(true);
+    expect(isSafe("git log --pretty=format:%h")).toBe(true);
+    expect(isSafe("rg TODO src")).toBe(true);
+    expect(isSafe("cat README.md")).toBe(true);
   });
 
   test("requires approval for writes, composition, escapes, and absolute paths", () => {
-    expect(isSafeReadOnlyShellCommand("bun run build")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("rm -rf dist")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("ls; rm -rf /")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("cat /etc/passwd")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("cat ../../secret")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("git push --force")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("git branch -D main")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("git diff --output=patch.diff")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("rg --pre 'cat' pattern")).toBe(false);
-    expect(isSafeReadOnlyShellCommand("echo $(whoami)")).toBe(false);
+    expect(isSafe("bun run build")).toBe(false);
+    expect(isSafe("rm -rf dist")).toBe(false);
+    expect(isSafe("ls; rm -rf /")).toBe(false);
+    expect(isSafe("cat /etc/passwd")).toBe(false);
+    expect(isSafe("cat ../../secret")).toBe(false);
+    expect(isSafe("git push --force")).toBe(false);
+    expect(isSafe("git branch -D main")).toBe(false);
+    expect(isSafe("git diff --output=patch.diff")).toBe(false);
+    expect(isSafe("rg --pre 'cat' pattern")).toBe(false);
+    expect(isSafe("echo $(whoami)")).toBe(false);
+  });
+
+  test("requires approval for sensitive files, even inside the workspace", () => {
+    expect(isSafe("cat .env")).toBe(false);
+    expect(isSafe("cat .env.local")).toBe(false);
+    expect(isSafe("cat server.pem")).toBe(false);
+    expect(isSafe("cat id_rsa")).toBe(false);
+    expect(isSafe("rg SECRET .env")).toBe(false);
+    expect(isSafe("git show HEAD:.env")).toBe(false);
+  });
+
+  test("requires approval for symlinks escaping the workspace", () => {
+    expect(isSafe("cat leak")).toBe(false);
+    expect(isSafe("rg secret leak")).toBe(false);
+    expect(isSafe("ls leak")).toBe(false);
+  });
+
+  test("requires approval for in-workspace symlinks to sensitive files", () => {
+    expect(isSafe("cat env-link")).toBe(false);
+    expect(isSafe("rg SECRET env-link")).toBe(false);
+  });
+
+  test("fails closed for path arguments without a workspace root", () => {
+    expect(isSafeReadOnlyShellCommand("cat README.md")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("rg TODO src")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("ls -la")).toBe(true);
+    expect(isSafeReadOnlyShellCommand("git status --short")).toBe(true);
+  });
+
+  test("hardens git invocations against repo config escapes", () => {
+    const diff = buildSafeReadOnlyInvocation("git diff HEAD", { root });
+    expect(diff).not.toBeNull();
+    expect(diff!.argv.slice(0, 2)).toEqual(["git", "--no-pager"]);
+    expect(diff!.argv).toContain("diff.external=");
+    const diffIndex = diff!.argv.indexOf("diff");
+    expect(diff!.argv.slice(diffIndex + 1, diffIndex + 3)).toEqual([
+      "--no-ext-diff",
+      "--no-textconv",
+    ]);
+    expect(diff!.env.GIT_CONFIG_NOSYSTEM).toBe("1");
+
+    const status = buildSafeReadOnlyInvocation("git status --short", { root });
+    expect(status).not.toBeNull();
+    expect(status!.argv).toContain("core.fsmonitor=false");
+    expect(status!.argv).not.toContain("--no-ext-diff");
   });
 
   test("allows read-only branch listing flags", () => {
-    expect(isSafeReadOnlyShellCommand("git branch")).toBe(true);
-    expect(isSafeReadOnlyShellCommand("git branch -a")).toBe(true);
-    expect(isSafeReadOnlyShellCommand("git branch --show-current")).toBe(true);
+    expect(isSafe("git branch")).toBe(true);
+    expect(isSafe("git branch -a")).toBe(true);
+    expect(isSafe("git branch --show-current")).toBe(true);
   });
 });
 
