@@ -7,6 +7,8 @@
  * Change both sides together.
  */
 
+import type { TranscriptPart } from "@matrix-agent/shared-types";
+
 export type NativeTheme = "light" | "dark";
 export type StreamTarget = "content" | "reasoning";
 
@@ -26,14 +28,29 @@ export interface ChatMessage {
   toolName?: string;
   toolStatus?: "running" | "succeeded" | "failed";
   streamState: "idle" | "streaming" | "done";
+  /**
+   * Authoritative ordered parts of an assistant turn (reasoning / tools /
+   * text). When present the row renders the shared `PartsTimeline`
+   * (todo + question cards, activity folding) exactly like the Web host.
+   */
+  parts?: TranscriptPart[];
+  /** Turn duration label, e.g. "3.2s" (empty while streaming). */
+  elapsedSec?: string;
+  /** Turn-level error text shown as a failure banner. */
+  error?: string;
+  /** Turn ended without a text answer because it was interrupted. */
+  interrupted?: boolean;
+  /** A live answerable question is shown natively; hide the running card. */
+  hideRunningQuestion?: boolean;
 }
 
 /** Swift → JS command envelope. */
 export interface NativeCommand {
   v: 1;
-  type: "setMessages" | "appendChunk" | "finishStream" | "setTheme";
+  type: "setMessages" | "appendChunk" | "finishStream" | "setTheme" | "upsertMessage";
   payload: {
     messages?: ChatMessage[];
+    message?: ChatMessage;
     messageId?: string;
     delta?: string;
     target?: StreamTarget;

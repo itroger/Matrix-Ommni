@@ -15,6 +15,8 @@ import {
   type NativeBridgeHandle,
   notifyNativeReady,
   MarkdownBlock,
+  MatrixLogoIcon,
+  PartsTimeline,
   ReasoningBlock,
   ThinkingDots,
   type ToolLike,
@@ -32,6 +34,67 @@ function UsageBadge({ message }: { message: ChatMessage }) {
   const total = usage.promptTokens + usage.completionTokens;
   if (total <= 0) return null;
   return <span className="font-mono text-[11px] text-ink-dim">· {total.toLocaleString()} tok</span>;
+}
+
+function PartsTurnRow({
+  message,
+  bridge,
+}: {
+  message: ChatMessage;
+  bridge: NativeBridgeHandle;
+}) {
+  const parts = message.parts ?? [];
+  const streaming = message.streamState === "streaming";
+  const elapsedSec = message.elapsedSec ?? "";
+  const hasText = parts.some((p) => p.kind === "text" && p.text.trim().length > 0);
+  const hasVisible = parts.some(
+    (p) => p.kind === "tool" || ((p.kind === "text" || p.kind === "reasoning") && p.text.trim().length > 0),
+  );
+  const showNoTextNote = !hasText && !message.error && !streaming;
+  const copyText = parts
+    .filter((p) => p.kind === "text")
+    .map((p) => (p as { text: string }).text)
+    .join("\n\n");
+  return (
+    <div className="group flex gap-3.5">
+      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-ink">
+        <MatrixLogoIcon className="h-5 w-5" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <PartsTimeline
+          parts={parts}
+          elapsedSec={elapsedSec}
+          streaming={streaming}
+          hideRunningQuestion={message.hideRunningQuestion ?? false}
+        />
+        {streaming && !hasVisible && <ThinkingDots label="正在思考…" />}
+        {showNoTextNote && (
+          <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
+            {message.interrupted
+              ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
+              : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
+          </div>
+        )}
+        {message.error && (
+          <div className="mt-2 rounded-xl border border-crimson/35 bg-crimson/8 px-3.5 py-2.5 text-xs text-crimson">
+            <span className="min-w-0 break-words leading-relaxed">
+              <strong className="mr-1.5 font-semibold">生成失败</strong>
+              <span className="font-mono">{message.error}</span>
+            </span>
+          </div>
+        )}
+        {!streaming && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100">
+            {copyText.length > 0 && <CopyButton text={copyText} onCopy={bridge.ui.copyCode} />}
+            <span className="ml-1.5 flex items-center gap-1.5 font-mono text-[11px] text-ink-dim">
+              {elapsedSec && <span>{elapsedSec}</span>}
+              <UsageBadge message={message} />
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function MessageRow({
@@ -77,6 +140,12 @@ function MessageRow({
       result: message.content || undefined,
     };
     return <ToolCallRow tool={tool} />;
+  }
+
+  // Parts-based assistant turn: identical layout to the Web workbench
+  // (logo column + shared PartsTimeline with todo / question cards).
+  if (message.role === "assistant" && message.parts && message.parts.length > 0) {
+    return <PartsTurnRow message={message} bridge={bridge} />;
   }
 
   // assistant

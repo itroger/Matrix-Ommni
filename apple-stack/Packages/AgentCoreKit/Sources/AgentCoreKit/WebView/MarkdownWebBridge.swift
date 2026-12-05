@@ -20,9 +20,10 @@ struct BridgeCommand: Encodable {
         case appendChunk(messageId: String, delta: String, target: String)
         case finishStream(messageId: String, usage: TokenUsageWire?)
         case setTheme(theme: String, fontSize: Int)
+        case upsertMessage(ChatMessageWire)
 
         enum CodingKeys: String, CodingKey {
-            case messages, messageId, delta, target, usage, theme, fontSize
+            case messages, message, messageId, delta, target, usage, theme, fontSize
         }
 
         func encode(to encoder: Encoder) throws {
@@ -39,6 +40,8 @@ struct BridgeCommand: Encodable {
             case .setTheme(let t, let s):
                 try c.encode(t, forKey: .theme)
                 try c.encode(s, forKey: .fontSize)
+            case .upsertMessage(let m):
+                try c.encode(m, forKey: .message)
             }
         }
     }
@@ -65,11 +68,23 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     public var toolName: String?
     public var toolStatus: ToolStatus?
     public var streamState: StreamState
+    /// Authoritative ordered parts of an assistant turn. When present the
+    /// web layer renders the shared `PartsTimeline` (todo / question cards,
+    /// activity folding) exactly like the Web workbench.
+    public var parts: [TranscriptPart]?
+    public var elapsedSec: String?
+    public var error: String?
+    public var interrupted: Bool?
+    /// The answerable question is shown natively; hide the running card.
+    public var hideRunningQuestion: Bool?
 
     public init(
         id: String, role: Role, order: Int, content: String,
         reasoning: String? = nil, toolName: String? = nil,
-        toolStatus: ToolStatus? = nil, streamState: StreamState = .done
+        toolStatus: ToolStatus? = nil, streamState: StreamState = .done,
+        parts: [TranscriptPart]? = nil, elapsedSec: String? = nil,
+        error: String? = nil, interrupted: Bool? = nil,
+        hideRunningQuestion: Bool? = nil
     ) {
         self.id = id
         self.role = role
@@ -79,6 +94,11 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         self.toolName = toolName
         self.toolStatus = toolStatus
         self.streamState = streamState
+        self.parts = parts
+        self.elapsedSec = elapsedSec
+        self.error = error
+        self.interrupted = interrupted
+        self.hideRunningQuestion = hideRunningQuestion
     }
 }
 
@@ -155,6 +175,10 @@ public final class MarkdownWebBridge: NSObject {
     private var chunkBuffers: [String: ChunkBuffer] = [:]
     private let chunkFlushInterval: Duration = .milliseconds(55)
 
+    /// Coalesced per-message replacements (latest wins), flushed together.
+    private var pendingUpserts: [String: ChatMessageWire] = [:]
+    private var upsertFlushTask: Task<Void, Never>?
+
     /// Latest full snapshot for post-crash replay.
     private var latestMessages: [ChatMessageWire] = []
 
@@ -226,8 +250,37 @@ public final class MarkdownWebBridge: NSObject {
     /// Full load / session switch. Does NOT touch the WebView itself; only
     /// state flows through the bridge, keeping the single instance alive.
     public func setMessages(_ messages: [ChatMessageWire]) {
+        // A full snapshot supersedes any queued per-message upserts.
+        upsertFlushTask?.cancel()
+        upsertFlushTask = nil
+        pendingUpserts.removeAll()
         latestMessages = messages
         send(.init(type: "setMessages", payload: .setMessages(messages)))
+    }
+
+    /// Replace one message wholesale (parts-based turns). Coalesced per
+    /// message on the same ~55 ms cadence as chunks; the latest value wins.
+    public func upsertMessage(_ message: ChatMessageWire) {
+        if let idx = latestMessages.firstIndex(where: { $0.id == message.id }) {
+            latestMessages[idx] = message
+        }
+        let isNew = pendingUpserts[message.id] == nil
+        pendingUpserts[message.id] = message
+        guard isNew, upsertFlushTask == nil else { return }
+        upsertFlushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 55_000_000)
+            self?.flushUpserts()
+        }
+    }
+
+    private func flushUpserts() {
+        upsertFlushTask?.cancel()
+        upsertFlushTask = nil
+        let queued = pendingUpserts.values.sorted { $0.order < $1.order }
+        pendingUpserts.removeAll()
+        for message in queued {
+            send(.init(type: "upsertMessage", payload: .upsertMessage(message)))
+        }
     }
 
     /// Stream a delta. Coalesced on a 55 ms cadence before hitting JS so
@@ -374,6 +427,9 @@ public final class MarkdownWebBridge: NSObject {
         isWebReady = false
         pendingCommands.removeAll()
         chunkBuffers.removeAll()
+        pendingUpserts.removeAll()
+        upsertFlushTask?.cancel()
+        upsertFlushTask = nil
         // Compress the snapshot into one replayable state push, then reload.
         let snapshot = latestMessages
         pendingCommands.append(

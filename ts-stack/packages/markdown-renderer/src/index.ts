@@ -56,6 +56,19 @@ export {
 export type { ToolLike } from "./components.tsx";
 
 export {
+  extractTodos,
+  friendlyToolLabel,
+  isQuestionTool,
+  isTodoTool,
+  QuestionCard,
+  TodoCard,
+} from "./structured-parts.tsx";
+export { PartsTimeline } from "./parts-timeline.tsx";
+export { answerAtoms, resultText } from "./question-answers.ts";
+
+export {
+  ChatIcon,
+  XIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronIcon,

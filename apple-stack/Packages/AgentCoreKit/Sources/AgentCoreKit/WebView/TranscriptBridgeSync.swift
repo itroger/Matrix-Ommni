@@ -23,8 +23,12 @@ public final class TranscriptBridgeSync {
     public init() {}
 
     /// Push the current native transcript snapshot into the render WebView.
-    public func sync(_ entries: [TranscriptEntry], bridge: MarkdownWebBridge) {
-        let next = Self.wires(from: entries)
+    public func sync(
+        _ entries: [TranscriptEntry],
+        bridge: MarkdownWebBridge,
+        hideRunningQuestion: Bool = false
+    ) {
+        let next = Self.wires(from: entries, hideRunningQuestion: hideRunningQuestion)
         defer { lastWires = next }
 
         // Different message set (count or identity) → full snapshot. Also
@@ -37,8 +41,16 @@ public final class TranscriptBridgeSync {
 
         var deltas: [(id: String, target: String, delta: String)] = []
         var finished: [String] = []
+        var upserts: [ChatMessageWire] = []
 
         for (new, old) in zip(next, lastWires) {
+            // Parts-based turns are replaced wholesale (tool status/args,
+            // question answers and todo snapshots mutate in place, so
+            // append-only deltas cannot express them).
+            if new.parts != nil || old.parts != nil {
+                if new != old { upserts.append(new) }
+                continue
+            }
             // Any structural drift on an existing message falls back to a
             // full snapshot; the JS store mutates objects by identity so
             // Streamdown's per-message memo still survives.
@@ -85,7 +97,11 @@ public final class TranscriptBridgeSync {
 
         // Pure no-op sync (e.g. a re-render triggered by unrelated state):
         // keep the wire quiet.
-        guard !deltas.isEmpty || !finished.isEmpty else { return }
+        guard !deltas.isEmpty || !finished.isEmpty || !upserts.isEmpty else { return }
+
+        for message in upserts {
+            bridge.upsertMessage(message)
+        }
 
         for delta in deltas {
             bridge.appendChunk(messageId: delta.id, delta: delta.delta, target: delta.target)
@@ -101,7 +117,10 @@ public final class TranscriptBridgeSync {
 
     /// Deterministic mapping of one native transcript into wire messages.
     /// Repeated calls over the same logical state produce identical IDs.
-    public static func wires(from entries: [TranscriptEntry]) -> [ChatMessageWire] {
+    public static func wires(
+        from entries: [TranscriptEntry],
+        hideRunningQuestion: Bool = false
+    ) -> [ChatMessageWire] {
         var out: [ChatMessageWire] = []
         var order = 0
 
@@ -136,7 +155,36 @@ public final class TranscriptBridgeSync {
                 continue
             }
 
-            // Assistant turn: ordered parts are authoritative. Entries
+            // Assistant turn with authoritative parts: ONE message carrying
+            // the full ordered parts, rendered by the shared PartsTimeline
+            // (identical to the Web workbench: activity folding, todo and
+            // question cards, error / no-text notes).
+            if !entry.parts.isEmpty {
+                out.append(
+                    ChatMessageWire(
+                        id: entry.id,
+                        role: .assistant,
+                        order: order,
+                        content: "",
+                        streamState: entry.streaming ? .streaming : .done,
+                        parts: entry.parts.map(normalized),
+                        elapsedSec: "",
+                        error: (entry.error?.isEmpty == false) ? entry.error : nil,
+                        interrupted: entry.interrupted,
+                        hideRunningQuestion: hideRunningQuestion
+                    )
+                )
+                order += 1
+                for diff in entry.diffs {
+                    var block = ""
+                    if !diff.filePath.isEmpty { block += "**\(diff.filePath)**\n\n" }
+                    block += "```diff\n\(diff.unifiedDiff)\n```"
+                    push(.assistant, id: "\(entry.id):diff:\(diff.id)", content: block, streaming: entry.streaming)
+                }
+                continue
+            }
+
+            // Legacy assistant turn: ordered parts are authoritative. Entries
             // persisted before parts were tracked (and live events without
             // parts) fall back to the same legacy synthesis the store uses,
             // so IDs stay stable across the transition.
@@ -182,6 +230,28 @@ public final class TranscriptBridgeSync {
         }
 
         return out
+    }
+
+    /// The TS `TranscriptPart` union requires `text` on text/reasoning parts
+    /// and `args` / `startedAt` on tool parts; the Swift struct is flat and
+    /// tolerant, so fill the gaps before crossing the bridge.
+    private static func normalized(_ part: TranscriptPart) -> TranscriptPart {
+        switch part.kind {
+        case .text, .reasoning:
+            return TranscriptPart(kind: part.kind, partId: part.partId, text: part.text ?? "")
+        case .tool:
+            return TranscriptPart(
+                kind: .tool,
+                partId: part.partId,
+                callId: part.callId ?? part.partId,
+                toolName: part.toolName ?? "tool",
+                args: part.args ?? [:],
+                status: part.status ?? .running,
+                result: part.result,
+                startedAt: part.startedAt ?? "",
+                completedAt: part.completedAt
+            )
+        }
     }
 
     /// Mirrors `OmniSessionStore.legacyParts` so synthesized and stored

@@ -97,6 +97,21 @@ export class NativeChatStore {
     this.bump();
   }
 
+  /** Replace (or insert) one message wholesale — used for parts-based turns. */
+  upsertMessage(incoming: ChatMessage): void {
+    const idx = this._messages.findIndex((m) => m.id === incoming.id);
+    const next = this._messages.slice();
+    if (idx >= 0) {
+      // New object identity so memoized rows re-render with fresh parts.
+      next[idx] = { ...incoming };
+    } else {
+      next.push(incoming);
+      next.sort((a, b) => a.order - b.order);
+    }
+    this._messages = next;
+    this.bump();
+  }
+
   appendChunk(messageId: string, delta: string, target: StreamTarget): void {
     const msg = this.findOrSpawnStreaming(messageId);
     if (target === "reasoning") {
@@ -280,6 +295,9 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
           break;
         case "finishStream":
           if (p.messageId) store.finishStream(p.messageId, p.usage ?? null);
+          break;
+        case "upsertMessage":
+          if (p.message) store.upsertMessage(p.message);
           break;
         case "setTheme":
           store.setTheme(p.theme ?? "light", p.fontSize ?? 15);

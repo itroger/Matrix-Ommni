@@ -277,10 +277,16 @@ public struct MainWorkbenchView: View {
             // Full snapshot on (re)mount — covers session switches and the
             // hero → transcript transition. The bridge buffers until JS
             // reports `ready`, so a cold start is race-free.
-            webSync.sync(store.transcript, bridge: webBridge)
+            webSync.sync(store.transcript, bridge: webBridge,
+                         hideRunningQuestion: !store.pendingForms.isEmpty)
         }
         .onChange(of: store.transcript) { _, entries in
-            webSync.sync(entries, bridge: webBridge)
+            webSync.sync(entries, bridge: webBridge,
+                         hideRunningQuestion: !store.pendingForms.isEmpty)
+        }
+        .onChange(of: store.pendingForms.count) { _, _ in
+            webSync.sync(store.transcript, bridge: webBridge,
+                         hideRunningQuestion: !store.pendingForms.isEmpty)
         }
     }
     // MARK: - Differentiated Floating Composer
