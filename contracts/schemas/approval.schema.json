@@ -19,7 +19,7 @@
     "ApprovalRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "sessionId", "engine", "toolName", "riskLevel", "summary", "payload", "status", "createdAt"],
+      "required": ["id", "sessionId", "engine", "toolName", "riskLevel", "summary", "payload", "status", "decidedByPlatform", "reason", "expiresAt", "createdAt", "decidedAt"],
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "sessionId": { "type": "string", "format": "uuid" },
@@ -34,6 +34,16 @@
         "expiresAt": { "type": ["string", "null"], "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "decidedAt": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "ApprovalDecisionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "platform"],
+      "properties": {
+        "decision": { "$ref": "#/$defs/ApprovalDecision" },
+        "platform": { "$ref": "interaction.schema.json#/$defs/ClientPlatform" },
+        "reason": { "type": "string", "maxLength": 500 }
       }
     }
   }

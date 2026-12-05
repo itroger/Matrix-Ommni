@@ -1,0 +1,1509 @@
+// AUTO-GENERATED FILE — DO NOT EDIT.
+// Source of truth: contracts/schemas/*.json
+// Regenerate with: bun contracts/codegen/generate.ts
+//
+// Depends on the handwritten layer in Contracts.swift for:
+//   JSONValue / FormAnswerValue (tolerant JSON decoding helpers),
+//   the OmniSSEEvent enum + decoding, and pure client-side logic.
+
+import Foundation
+
+public enum ApprovalRiskLevel: String, Codable, Sendable, CaseIterable {
+    case low
+    case medium
+    case high
+    case critical
+}
+
+public enum ApprovalStatus: String, Codable, Sendable, CaseIterable {
+    case pending
+    case approved
+    case denied
+    case expired
+}
+
+public enum ApprovalDecision: String, Codable, Sendable, CaseIterable {
+    case approveOnce = "approve_once"
+    case approveSession = "approve_session"
+    case deny
+}
+
+public struct ApprovalRequest: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let sessionId: String
+    public let engine: String
+    public let toolName: String
+    public let riskLevel: ApprovalRiskLevel
+    public let summary: String
+    public let payload: [String: JSONValue]
+    public let status: ApprovalStatus
+    public let decidedByPlatform: String?
+    public let reason: String?
+    public let expiresAt: String?
+    public let createdAt: String
+    public let decidedAt: String?
+
+    public init(
+        id: String,
+        sessionId: String,
+        engine: String,
+        toolName: String,
+        riskLevel: ApprovalRiskLevel,
+        summary: String,
+        payload: [String: JSONValue],
+        status: ApprovalStatus,
+        decidedByPlatform: String? = nil,
+        reason: String? = nil,
+        expiresAt: String? = nil,
+        createdAt: String,
+        decidedAt: String? = nil
+    ) {
+        self.id = id
+        self.sessionId = sessionId
+        self.engine = engine
+        self.toolName = toolName
+        self.riskLevel = riskLevel
+        self.summary = summary
+        self.payload = payload
+        self.status = status
+        self.decidedByPlatform = decidedByPlatform
+        self.reason = reason
+        self.expiresAt = expiresAt
+        self.createdAt = createdAt
+        self.decidedAt = decidedAt
+    }
+}
+
+public struct ApprovalDecisionRequest: Codable, Sendable, Equatable {
+    public let decision: ApprovalDecision
+    public let platform: ClientPlatform
+    public let reason: String?
+
+    public init(
+        decision: ApprovalDecision,
+        platform: ClientPlatform,
+        reason: String? = nil
+    ) {
+        self.decision = decision
+        self.platform = platform
+        self.reason = reason
+    }
+}
+
+/// chat = Mastra assistant engine; code = OpenCode V2 coding engine
+public enum InteractionMode: String, Codable, Sendable, CaseIterable {
+    case chat
+    case code
+}
+
+public enum ClientPlatform: String, Codable, Sendable, CaseIterable {
+    case cli
+    case web
+    case macos
+    case ios
+}
+
+/// No "auto" tier in the live protocol; legacy DB rows storing "auto" are normalized by the model router.
+public enum ModelTier: String, Codable, Sendable, CaseIterable {
+    case local
+    case cloudFast = "cloud-fast"
+    case cloudReasoning = "cloud-reasoning"
+}
+
+public enum MessageRole: String, Codable, Sendable, CaseIterable {
+    case system
+    case user
+    case assistant
+    case tool
+}
+
+public enum EngineKind: String, Codable, Sendable, CaseIterable {
+    case mastra
+    case opencode
+}
+
+public struct Session: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let mode: InteractionMode
+    public let title: String
+    public let workspacePath: String?
+    public let mastraThreadId: String?
+    public let opencodeSessionId: String?
+    public let modelTier: ModelTier
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(
+        id: String,
+        mode: InteractionMode,
+        title: String,
+        workspacePath: String? = nil,
+        mastraThreadId: String? = nil,
+        opencodeSessionId: String? = nil,
+        modelTier: ModelTier,
+        createdAt: String,
+        updatedAt: String
+    ) {
+        self.id = id
+        self.mode = mode
+        self.title = title
+        self.workspacePath = workspacePath
+        self.mastraThreadId = mastraThreadId
+        self.opencodeSessionId = opencodeSessionId
+        self.modelTier = modelTier
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct MessageError: Codable, Sendable, Equatable {
+    public let type: String?
+    public let message: String?
+
+    public init(
+        type: String? = nil,
+        message: String? = nil
+    ) {
+        self.type = type
+        self.message = message
+    }
+}
+
+/// Open object: unknown extra keys are preserved (TS passthrough, Swift ignores extras).
+public struct MessageMetadata: Codable, Sendable, Equatable {
+    public let modelId: String?
+    public let reasoning: String?
+    public let tools: [ActiveStreamToolSnapshot]?
+    public let diffs: [CodeDiffPayload]?
+    public let parts: [TranscriptPart]?
+    public let finish: String?
+    public let interrupted: Bool?
+    public let error: MessageError?
+
+    public init(
+        modelId: String? = nil,
+        reasoning: String? = nil,
+        tools: [ActiveStreamToolSnapshot]? = nil,
+        diffs: [CodeDiffPayload]? = nil,
+        parts: [TranscriptPart]? = nil,
+        finish: String? = nil,
+        interrupted: Bool? = nil,
+        error: MessageError? = nil
+    ) {
+        self.modelId = modelId
+        self.reasoning = reasoning
+        self.tools = tools
+        self.diffs = diffs
+        self.parts = parts
+        self.finish = finish
+        self.interrupted = interrupted
+        self.error = error
+    }
+}
+
+public struct Message: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let sessionId: String
+    public let role: MessageRole
+    public let mode: InteractionMode
+    public let content: String
+    public let platform: ClientPlatform?
+    public let metadata: MessageMetadata?
+    public let createdAt: String
+
+    public init(
+        id: String,
+        sessionId: String,
+        role: MessageRole,
+        mode: InteractionMode,
+        content: String,
+        platform: ClientPlatform? = nil,
+        metadata: MessageMetadata? = nil,
+        createdAt: String
+    ) {
+        self.id = id
+        self.sessionId = sessionId
+        self.role = role
+        self.mode = mode
+        self.content = content
+        self.platform = platform
+        self.metadata = metadata
+        self.createdAt = createdAt
+    }
+}
+
+public struct PromptContext: Codable, Sendable, Equatable {
+    public let activeApp: String?
+    public let selectedText: String?
+    public let activeFilePath: String?
+    public let cursorLine: Int?
+
+    public init(
+        activeApp: String? = nil,
+        selectedText: String? = nil,
+        activeFilePath: String? = nil,
+        cursorLine: Int? = nil
+    ) {
+        self.activeApp = activeApp
+        self.selectedText = selectedText
+        self.activeFilePath = activeFilePath
+        self.cursorLine = cursorLine
+    }
+}
+
+public struct ChatAttachment: Codable, Sendable, Equatable {
+    public let name: String
+    public let mime: String
+    /// Base64 payload (no data: prefix).
+
+    public let data: String
+    public let size: Int?
+
+    public init(
+        name: String,
+        mime: String,
+        data: String,
+        size: Int? = nil
+    ) {
+        self.name = name
+        self.mime = mime
+        self.data = data
+        self.size = size
+    }
+}
+
+public struct SendMessageRequest: Codable, Sendable, Equatable {
+    public let content: String
+    public let platform: ClientPlatform
+    public let modelTier: ModelTier?
+    /// Explicit MLX model id when `modelTier` is `local` (e.g. the 26B vs E4B).
+
+    public let localModelId: String?
+    public let context: PromptContext?
+    public let attachments: [ChatAttachment]?
+
+    public init(
+        content: String,
+        platform: ClientPlatform = .cli,
+        modelTier: ModelTier? = nil,
+        localModelId: String? = nil,
+        context: PromptContext? = nil,
+        attachments: [ChatAttachment]? = nil
+    ) {
+        self.content = content
+        self.platform = platform
+        self.modelTier = modelTier
+        self.localModelId = localModelId
+        self.context = context
+        self.attachments = attachments
+    }
+}
+
+public struct CreateSessionRequest: Codable, Sendable, Equatable {
+    public let mode: InteractionMode
+    public let title: String?
+    public let workspacePath: String?
+    public let modelTier: ModelTier
+
+    public init(
+        mode: InteractionMode = .chat,
+        title: String? = nil,
+        workspacePath: String? = nil,
+        modelTier: ModelTier = .local
+    ) {
+        self.mode = mode
+        self.title = title
+        self.workspacePath = workspacePath
+        self.modelTier = modelTier
+    }
+}
+
+public struct SwitchModeRequest: Codable, Sendable, Equatable {
+    public let mode: InteractionMode
+    public let workspacePath: String?
+    public let syncMemory: Bool
+
+    public init(
+        mode: InteractionMode,
+        workspacePath: String? = nil,
+        syncMemory: Bool = true
+    ) {
+        self.mode = mode
+        self.workspacePath = workspacePath
+        self.syncMemory = syncMemory
+    }
+}
+
+public struct UpdateSessionRequest: Codable, Sendable, Equatable {
+    public let title: String?
+    public let workspacePath: String?
+
+    public init(
+        title: String? = nil,
+        workspacePath: String? = nil
+    ) {
+        self.title = title
+        self.workspacePath = workspacePath
+    }
+}
+
+public struct TruncateSessionRequest: Codable, Sendable, Equatable {
+    public let keepCount: Int
+    public let restoreFiles: Bool?
+
+    public init(
+        keepCount: Int,
+        restoreFiles: Bool? = nil
+    ) {
+        self.keepCount = keepCount
+        self.restoreFiles = restoreFiles
+    }
+}
+
+public struct FormReplyRequest: Codable, Sendable, Equatable {
+    public let answer: [String: FormAnswerValue]
+
+    public init(
+        answer: [String: FormAnswerValue]
+    ) {
+        self.answer = answer
+    }
+}
+
+public struct CancelFormRequest: Codable, Sendable, Equatable {
+    public let message: String?
+
+    public init(
+        message: String? = nil
+    ) {
+        self.message = message
+    }
+}
+
+public enum RagDocType: String, Codable, Sendable, CaseIterable {
+    case markdown
+    case text
+    case json
+    case html
+}
+
+public struct UpsertWorkingMemoryRequest: Codable, Sendable, Equatable {
+    public let content: String
+
+    public init(
+        content: String
+    ) {
+        self.content = content
+    }
+}
+
+/// Cross-field rules (path-or-content, overlap < chunkSize) are enforced by the handwritten TS wrapper on top of this generated base.
+public struct RagIngestRequest: Codable, Sendable, Equatable {
+    public let path: String?
+    public let recursive: Bool?
+    /// Cap matches the engine clamp (1..300) in MatrixRagEngine.ingestPath.
+
+    public let maxFiles: Int?
+    /// Missing/blank titles fall back to "Untitled Note" in the route.
+
+    public let title: String?
+    public let content: String?
+    public let source: String?
+    public let docType: RagDocType?
+    /// Default 700 in the engine; bounded to keep chunk counts sane.
+
+    public let chunkSize: Int?
+    public let overlap: Int?
+    public let metadata: [String: JSONValue]?
+
+    public init(
+        path: String? = nil,
+        recursive: Bool? = nil,
+        maxFiles: Int? = nil,
+        title: String? = nil,
+        content: String? = nil,
+        source: String? = nil,
+        docType: RagDocType? = nil,
+        chunkSize: Int? = nil,
+        overlap: Int? = nil,
+        metadata: [String: JSONValue]? = nil
+    ) {
+        self.path = path
+        self.recursive = recursive
+        self.maxFiles = maxFiles
+        self.title = title
+        self.content = content
+        self.source = source
+        self.docType = docType
+        self.chunkSize = chunkSize
+        self.overlap = overlap
+        self.metadata = metadata
+    }
+}
+
+public struct RagQueryRequest: Codable, Sendable, Equatable {
+    public let query: String
+    /// Cap matches the engine clamp (1..30) in searchRagChunks.
+
+    public let topK: Int?
+    public let minSimilarity: Double?
+    public let sourcePrefix: String?
+
+    public init(
+        query: String,
+        topK: Int? = nil,
+        minSimilarity: Double? = nil,
+        sourcePrefix: String? = nil
+    ) {
+        self.query = query
+        self.topK = topK
+        self.minSimilarity = minSimilarity
+        self.sourcePrefix = sourcePrefix
+    }
+}
+
+public struct NetworkRunRequest: Codable, Sendable, Equatable {
+    public let task: String
+    public let modelTier: ModelTier?
+
+    public init(
+        task: String,
+        modelTier: ModelTier? = nil
+    ) {
+        self.task = task
+        self.modelTier = modelTier
+    }
+}
+
+public struct EvalsRunRequest: Codable, Sendable, Equatable {
+    public let input: String
+    public let output: String
+    public let context: String?
+    public let modelId: String?
+
+    public init(
+        input: String,
+        output: String,
+        context: String? = nil,
+        modelId: String? = nil
+    ) {
+        self.input = input
+        self.output = output
+        self.context = context
+        self.modelId = modelId
+    }
+}
+
+public struct MemorySearchHit: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let kind: String
+    public let sourceMode: String
+    public let content: String
+    public let importance: Double
+    public let similarity: Double?
+    public let createdAt: String
+
+    public init(
+        id: String,
+        kind: String,
+        sourceMode: String,
+        content: String,
+        importance: Double,
+        similarity: Double? = nil,
+        createdAt: String
+    ) {
+        self.id = id
+        self.kind = kind
+        self.sourceMode = sourceMode
+        self.content = content
+        self.importance = importance
+        self.similarity = similarity
+        self.createdAt = createdAt
+    }
+}
+
+public struct WorkflowSummary: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let description: String
+    public let supportsSuspendResume: Bool
+
+    public init(
+        id: String,
+        name: String,
+        description: String,
+        supportsSuspendResume: Bool
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.supportsSuspendResume = supportsSuspendResume
+    }
+}
+
+public struct WorkflowSuspendPayload: Codable, Sendable, Equatable {
+    public let message: String?
+    public let suggestedTitle: String?
+    public let briefingPreview: String?
+
+    public init(
+        message: String? = nil,
+        suggestedTitle: String? = nil,
+        briefingPreview: String? = nil
+    ) {
+        self.message = message
+        self.suggestedTitle = suggestedTitle
+        self.briefingPreview = briefingPreview
+    }
+}
+
+public struct WorkflowRunOutput: Codable, Sendable, Equatable {
+    public let savedToNotes: Bool?
+    public let savedToMemory: Bool?
+    public let title: String?
+    public let briefingMarkdown: String?
+    public let reportMarkdown: String?
+
+    public init(
+        savedToNotes: Bool? = nil,
+        savedToMemory: Bool? = nil,
+        title: String? = nil,
+        briefingMarkdown: String? = nil,
+        reportMarkdown: String? = nil
+    ) {
+        self.savedToNotes = savedToNotes
+        self.savedToMemory = savedToMemory
+        self.title = title
+        self.briefingMarkdown = briefingMarkdown
+        self.reportMarkdown = reportMarkdown
+    }
+}
+
+public struct WorkflowRunResult: Codable, Sendable, Equatable {
+    public let runId: String
+    public let workflowId: String
+    public let status: String
+    public let suspendedSteps: [[String]]?
+    public let suspendPayload: WorkflowSuspendPayload?
+    public let result: WorkflowRunOutput?
+    public let error: String?
+
+    public init(
+        runId: String,
+        workflowId: String,
+        status: String,
+        suspendedSteps: [[String]]? = nil,
+        suspendPayload: WorkflowSuspendPayload? = nil,
+        result: WorkflowRunOutput? = nil,
+        error: String? = nil
+    ) {
+        self.runId = runId
+        self.workflowId = workflowId
+        self.status = status
+        self.suspendedSteps = suspendedSteps
+        self.suspendPayload = suspendPayload
+        self.result = result
+        self.error = error
+    }
+}
+
+public struct RagStats: Codable, Sendable, Equatable {
+    public let documentCount: Int
+    public let chunkCount: Int
+
+    public init(
+        documentCount: Int = 0,
+        chunkCount: Int = 0
+    ) {
+        self.documentCount = documentCount
+        self.chunkCount = chunkCount
+    }
+}
+
+public struct RagDocumentSummary: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let source: String
+    public let title: String
+    public let docType: String
+    public let contentHash: String
+    public let chunkCount: Int
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(
+        id: String,
+        source: String,
+        title: String,
+        docType: String,
+        contentHash: String,
+        chunkCount: Int,
+        createdAt: String,
+        updatedAt: String
+    ) {
+        self.id = id
+        self.source = source
+        self.title = title
+        self.docType = docType
+        self.contentHash = contentHash
+        self.chunkCount = chunkCount
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct RagSearchHit: Codable, Sendable, Equatable {
+    public let chunkId: String
+    public let documentId: String
+    public let source: String
+    public let title: String
+    public let docType: String
+    public let chunkIndex: Int
+    public let content: String
+    public let similarity: Double
+
+    public init(
+        chunkId: String,
+        documentId: String,
+        source: String,
+        title: String,
+        docType: String,
+        chunkIndex: Int,
+        content: String,
+        similarity: Double
+    ) {
+        self.chunkId = chunkId
+        self.documentId = documentId
+        self.source = source
+        self.title = title
+        self.docType = docType
+        self.chunkIndex = chunkIndex
+        self.content = content
+        self.similarity = similarity
+    }
+}
+
+public struct RagIngestPathResult: Codable, Sendable, Equatable {
+    public let targetPath: String
+    public let indexedCount: Int
+    public let skippedCount: Int
+    public let failedCount: Int
+    public let totalChunks: Int
+
+    public init(
+        targetPath: String,
+        indexedCount: Int,
+        skippedCount: Int,
+        failedCount: Int,
+        totalChunks: Int
+    ) {
+        self.targetPath = targetPath
+        self.indexedCount = indexedCount
+        self.skippedCount = skippedCount
+        self.failedCount = failedCount
+        self.totalChunks = totalChunks
+    }
+}
+
+public struct RagIngestTextResult: Codable, Sendable, Equatable {
+    public let document: RagDocumentSummary
+    public let skipped: Bool
+    public let chunkCount: Int
+
+    public init(
+        document: RagDocumentSummary,
+        skipped: Bool,
+        chunkCount: Int
+    ) {
+        self.document = document
+        self.skipped = skipped
+        self.chunkCount = chunkCount
+    }
+}
+
+public struct SpecialistAgentInfo: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let role: String
+    public let capabilities: [String]
+
+    public init(
+        id: String,
+        name: String,
+        role: String,
+        capabilities: [String]
+    ) {
+        self.id = id
+        self.name = name
+        self.role = role
+        self.capabilities = capabilities
+    }
+}
+
+public struct EvalScores: Codable, Sendable, Equatable {
+    public let relevancy: Double
+    public let completeness: Double
+    public let safety: Double
+    public let faithfulness: Double?
+    public let overall: Double
+
+    public init(
+        relevancy: Double,
+        completeness: Double,
+        safety: Double,
+        faithfulness: Double? = nil,
+        overall: Double
+    ) {
+        self.relevancy = relevancy
+        self.completeness = completeness
+        self.safety = safety
+        self.faithfulness = faithfulness
+        self.overall = overall
+    }
+}
+
+public struct EvalRunRecord: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let source: String
+    public let sessionId: String?
+    public let modelId: String?
+    public let inputPreview: String
+    public let outputPreview: String
+    public let scores: EvalScores
+    public let createdAt: String
+
+    public init(
+        id: String,
+        source: String,
+        sessionId: String? = nil,
+        modelId: String? = nil,
+        inputPreview: String,
+        outputPreview: String,
+        scores: EvalScores,
+        createdAt: String
+    ) {
+        self.id = id
+        self.source = source
+        self.sessionId = sessionId
+        self.modelId = modelId
+        self.inputPreview = inputPreview
+        self.outputPreview = outputPreview
+        self.scores = scores
+        self.createdAt = createdAt
+    }
+}
+
+public struct EvalAverages: Codable, Sendable, Equatable {
+    public let relevancy: Double
+    public let completeness: Double
+    public let safety: Double
+    public let overall: Double
+
+    public init(
+        relevancy: Double,
+        completeness: Double,
+        safety: Double,
+        overall: Double
+    ) {
+        self.relevancy = relevancy
+        self.completeness = completeness
+        self.safety = safety
+        self.overall = overall
+    }
+}
+
+public struct EvalSummary: Codable, Sendable, Equatable {
+    public let totalRuns: Int
+    public let averages: EvalAverages
+    public let recent: [EvalRunRecord]
+
+    public init(
+        totalRuns: Int,
+        averages: EvalAverages,
+        recent: [EvalRunRecord]
+    ) {
+        self.totalRuns = totalRuns
+        self.averages = averages
+        self.recent = recent
+    }
+}
+
+public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
+    public let networkName: String
+    public let traceId: String
+    public let modelId: String
+    public let durationMs: Int
+    public let finalAnswer: String
+    public let delegatedAgents: [String]
+    public let interactionSummary: String
+    public let evaluation: EvalRunRecord
+
+    public init(
+        networkName: String,
+        traceId: String,
+        modelId: String,
+        durationMs: Int,
+        finalAnswer: String,
+        delegatedAgents: [String],
+        interactionSummary: String,
+        evaluation: EvalRunRecord
+    ) {
+        self.networkName = networkName
+        self.traceId = traceId
+        self.modelId = modelId
+        self.durationMs = durationMs
+        self.finalAnswer = finalAnswer
+        self.delegatedAgents = delegatedAgents
+        self.interactionSummary = interactionSummary
+        self.evaluation = evaluation
+    }
+}
+
+public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
+    public let traceId: String
+    public let spanId: String
+    public let name: String
+    public let status: String
+    public let startTime: String
+    public let durationMs: Int
+    public let errorMessage: String?
+
+    public init(
+        traceId: String,
+        spanId: String,
+        name: String,
+        status: String,
+        startTime: String,
+        durationMs: Int,
+        errorMessage: String? = nil
+    ) {
+        self.traceId = traceId
+        self.spanId = spanId
+        self.name = name
+        self.status = status
+        self.startTime = startTime
+        self.durationMs = durationMs
+        self.errorMessage = errorMessage
+    }
+}
+
+public struct TelemetrySummary: Codable, Sendable, Equatable {
+    public let serviceName: String
+    public let otelEnabled: Bool
+    public let otlpEndpoint: String?
+    public let totalSpans: Int
+    public let errorCount: Int
+    public let avgDurationMs: Int
+
+    public init(
+        serviceName: String,
+        otelEnabled: Bool,
+        otlpEndpoint: String? = nil,
+        totalSpans: Int,
+        errorCount: Int,
+        avgDurationMs: Int
+    ) {
+        self.serviceName = serviceName
+        self.otelEnabled = otelEnabled
+        self.otlpEndpoint = otlpEndpoint
+        self.totalSpans = totalSpans
+        self.errorCount = errorCount
+        self.avgDurationMs = avgDurationMs
+    }
+}
+
+public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
+    public let callId: String
+    public let engine: EngineKind
+    public let toolName: String
+    public let status: String
+    public let startedAt: String
+    public let completedAt: String?
+
+    public init(
+        callId: String,
+        engine: EngineKind,
+        toolName: String,
+        status: String,
+        startedAt: String,
+        completedAt: String? = nil
+    ) {
+        self.callId = callId
+        self.engine = engine
+        self.toolName = toolName
+        self.status = status
+        self.startedAt = startedAt
+        self.completedAt = completedAt
+    }
+}
+
+public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let messageId: String
+    public let engine: EngineKind
+    public let modelId: String?
+    public let content: String
+    public let reasoning: String
+    public let tools: [ActiveStreamToolSnapshot]
+    public let parts: [TranscriptPart]?
+    public let diffs: [CodeDiffPayload]
+    public let startedAt: String
+    public let updatedAt: String
+
+    public init(
+        sessionId: String,
+        messageId: String,
+        engine: EngineKind,
+        modelId: String? = nil,
+        content: String,
+        reasoning: String,
+        tools: [ActiveStreamToolSnapshot],
+        parts: [TranscriptPart]? = nil,
+        diffs: [CodeDiffPayload],
+        startedAt: String,
+        updatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.messageId = messageId
+        self.engine = engine
+        self.modelId = modelId
+        self.content = content
+        self.reasoning = reasoning
+        self.tools = tools
+        self.parts = parts
+        self.diffs = diffs
+        self.startedAt = startedAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct WorkspaceDirectoryEntry: Codable, Sendable, Equatable {
+    public let name: String
+    public let path: String
+    public let isGitRepo: Bool
+
+    public init(
+        name: String,
+        path: String,
+        isGitRepo: Bool
+    ) {
+        self.name = name
+        self.path = path
+        self.isGitRepo = isGitRepo
+    }
+}
+
+public struct WorkspaceListResponse: Codable, Sendable, Equatable {
+    public let defaultWorkspace: String
+    public let currentDir: String
+    public let parentDir: String?
+    public let entries: [WorkspaceDirectoryEntry]
+
+    public init(
+        defaultWorkspace: String,
+        currentDir: String,
+        parentDir: String? = nil,
+        entries: [WorkspaceDirectoryEntry]
+    ) {
+        self.defaultWorkspace = defaultWorkspace
+        self.currentDir = currentDir
+        self.parentDir = parentDir
+        self.entries = entries
+    }
+}
+
+public struct OmniHealthStatus: Codable, Sendable, Equatable {
+    public struct ServiceFlag: Codable, Sendable, Equatable {
+        public let ok: Bool
+        public let version: String?
+        public let error: String?
+
+        public init(
+            ok: Bool,
+            version: String? = nil,
+            error: String? = nil
+        ) {
+            self.ok = ok
+            self.version = version
+            self.error = error
+        }
+    }
+    public struct CloudFlag: Codable, Sendable, Equatable {
+        public let configured: Bool
+        public let baseUrl: String
+        public let model: String
+        public let provider: String?
+
+        public init(
+            configured: Bool,
+            baseUrl: String,
+            model: String,
+            provider: String? = nil
+        ) {
+            self.configured = configured
+            self.baseUrl = baseUrl
+            self.model = model
+            self.provider = provider
+        }
+    }
+    public struct MlxModel: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let role: String
+
+        public init(
+            id: String,
+            role: String
+        ) {
+            self.id = id
+            self.role = role
+        }
+    }
+    public struct Services: Codable, Sendable, Equatable {
+        public let postgres: ServiceFlag
+        public let mlxLocal: ServiceFlag
+        public let opencodeV2: ServiceFlag
+        public let cloud: CloudFlag?
+        public let mlxModels: [MlxModel]?
+        public let mcpToolsCount: Int
+
+        public init(
+            postgres: ServiceFlag,
+            mlxLocal: ServiceFlag,
+            opencodeV2: ServiceFlag,
+            cloud: CloudFlag? = nil,
+            mlxModels: [MlxModel]? = nil,
+            mcpToolsCount: Int
+        ) {
+            self.postgres = postgres
+            self.mlxLocal = mlxLocal
+            self.opencodeV2 = opencodeV2
+            self.cloud = cloud
+            self.mlxModels = mlxModels
+            self.mcpToolsCount = mcpToolsCount
+        }
+    }
+    public let status: String
+    public let timestamp: String
+    public let services: Services
+
+    public init(
+        status: String,
+        timestamp: String,
+        services: Services
+    ) {
+        self.status = status
+        self.timestamp = timestamp
+        self.services = services
+    }
+}
+
+public enum TranscriptPartKind: String, Codable, Sendable, CaseIterable {
+    case text
+    case reasoning
+    case tool
+}
+
+public enum ToolPartStatus: String, Codable, Sendable, CaseIterable {
+    case running
+    case success
+    case error
+}
+
+/// Ordered assistant output part, mirroring OpenCode's SessionMessageAssistant.content[]. Strict discriminated union in TS; tolerant flat struct in Swift (x-swift-flat).
+public struct TranscriptPart: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable {
+        case text
+        case reasoning
+        case tool
+    }
+
+    public let kind: Kind
+    public let partId: String
+    public let text: String?
+    public let callId: String?
+    public let toolName: String?
+    public let args: [String: JSONValue]?
+    public let status: ToolPartStatus?
+    public let result: JSONValue?
+    public let startedAt: String?
+    public let completedAt: String?
+
+    public init(
+        kind: Kind,
+        partId: String,
+        text: String? = nil,
+        callId: String? = nil,
+        toolName: String? = nil,
+        args: [String: JSONValue]? = nil,
+        status: ToolPartStatus? = nil,
+        result: JSONValue? = nil,
+        startedAt: String? = nil,
+        completedAt: String? = nil
+    ) {
+        self.kind = kind
+        self.partId = partId
+        self.text = text
+        self.callId = callId
+        self.toolName = toolName
+        self.args = args
+        self.status = status
+        self.result = result
+        self.startedAt = startedAt
+        self.completedAt = completedAt
+    }
+}
+
+public struct CodeDiffPayload: Codable, Sendable, Equatable {
+    public let filePath: String
+    public let originalContent: String
+    public let modifiedContent: String
+    public let unifiedDiff: String
+    public let language: String?
+    /// OpenCode per-file stats, when available.
+
+    public let additions: Int?
+    public let deletions: Int?
+    public let status: String?
+    /// Assistant message that produced this diff (for precise Web attachment).
+
+    public let messageId: String?
+
+    public init(
+        filePath: String,
+        originalContent: String,
+        modifiedContent: String,
+        unifiedDiff: String,
+        language: String? = nil,
+        additions: Int? = nil,
+        deletions: Int? = nil,
+        status: String? = nil,
+        messageId: String? = nil
+    ) {
+        self.filePath = filePath
+        self.originalContent = originalContent
+        self.modifiedContent = modifiedContent
+        self.unifiedDiff = unifiedDiff
+        self.language = language
+        self.additions = additions
+        self.deletions = deletions
+        self.status = status
+        self.messageId = messageId
+    }
+}
+
+/// The TS wrapper clamps null/NaN/negative values to 0; the raw generated schema only validates.
+public struct TokenUsage: Codable, Sendable, Equatable {
+    public let promptTokens: Int?
+    public let completionTokens: Int?
+
+    public init(
+        promptTokens: Int? = nil,
+        completionTokens: Int? = nil
+    ) {
+        self.promptTokens = promptTokens
+        self.completionTokens = completionTokens
+    }
+}
+
+public struct FormOption: Codable, Sendable, Equatable {
+    public let value: String
+    public let label: String
+    public let description: String?
+
+    public init(
+        value: String,
+        label: String,
+        description: String? = nil
+    ) {
+        self.value = value
+        self.label = label
+        self.description = description
+    }
+}
+
+/// Open question-form field; unknown extra keys are preserved (TS passthrough).
+public struct FormField: Codable, Sendable, Equatable {
+    public let key: String
+    public let type: String
+    public let title: String?
+    public let description: String?
+    public let required: Bool?
+    public let hidden: Bool?
+    public let placeholder: String?
+    public let `default`: FormAnswerValue?
+    public let url: String?
+    public let options: [FormOption]?
+
+    private enum CodingKeys: String, CodingKey {
+        case key
+        case type
+        case title
+        case description
+        case required
+        case hidden
+        case placeholder
+        case `default` = "default"
+        case url
+        case options
+    }
+
+    public init(
+        key: String,
+        type: String,
+        title: String? = nil,
+        description: String? = nil,
+        required: Bool? = nil,
+        hidden: Bool? = nil,
+        placeholder: String? = nil,
+        `default`: FormAnswerValue? = nil,
+        url: String? = nil,
+        options: [FormOption]? = nil
+    ) {
+        self.key = key
+        self.type = type
+        self.title = title
+        self.description = description
+        self.required = required
+        self.hidden = hidden
+        self.placeholder = placeholder
+        self.`default` = `default`
+        self.url = url
+        self.options = options
+    }
+}
+
+public struct FormRequest: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let sessionId: String
+    public let title: String
+    public let fields: [FormField]
+
+    public init(
+        id: String,
+        sessionId: String,
+        title: String,
+        fields: [FormField]
+    ) {
+        self.id = id
+        self.sessionId = sessionId
+        self.title = title
+        self.fields = fields
+    }
+}
+
+public enum FormResolutionStatus: String, Codable, Sendable, CaseIterable {
+    case answered
+    case cancelled
+}
+
+public struct SessionUpdatedPayload: Codable, Sendable, Equatable {
+    public let session: Session
+
+    public init(
+        session: Session
+    ) {
+        self.session = session
+    }
+}
+
+public struct ModeSwitchedPayload: Codable, Sendable, Equatable {
+    public let from: InteractionMode
+    public let to: InteractionMode
+    public let bridgedMemoryCount: Int
+
+    public init(
+        from: InteractionMode,
+        to: InteractionMode,
+        bridgedMemoryCount: Int
+    ) {
+        self.from = from
+        self.to = to
+        self.bridgedMemoryCount = bridgedMemoryCount
+    }
+}
+
+public struct MessageStartedPayload: Codable, Sendable, Equatable {
+    public let messageId: String
+    public let engine: EngineKind
+    public let modelId: String
+
+    public init(
+        messageId: String,
+        engine: EngineKind,
+        modelId: String
+    ) {
+        self.messageId = messageId
+        self.engine = engine
+        self.modelId = modelId
+    }
+}
+
+public struct MessageCompletedPayload: Codable, Sendable, Equatable {
+    public let messageId: String
+    /// Flattened text projection for backwards compatibility.
+
+    public let content: String
+    public let engine: EngineKind
+    public let modelId: String
+    /// Authoritative ordered parts from OpenCode's final assistant message.
+
+    public let parts: [TranscriptPart]?
+    /// OpenCode assistant message finish reason (stop/length/tool-calls/error/...).
+
+    public let finish: String?
+    /// OpenCode assistant message error, if the turn ended in failure.
+
+    public let error: MessageError?
+    /// True when the turn was aborted/interrupted rather than completed normally.
+
+    public let interrupted: Bool?
+    /// Authoritative reasoning text (reconciles missed reasoning deltas).
+
+    public let reasoning: String?
+    public let usage: TokenUsage?
+
+    public init(
+        messageId: String,
+        content: String,
+        engine: EngineKind,
+        modelId: String,
+        parts: [TranscriptPart]? = nil,
+        finish: String? = nil,
+        error: MessageError? = nil,
+        interrupted: Bool? = nil,
+        reasoning: String? = nil,
+        usage: TokenUsage? = nil
+    ) {
+        self.messageId = messageId
+        self.content = content
+        self.engine = engine
+        self.modelId = modelId
+        self.parts = parts
+        self.finish = finish
+        self.error = error
+        self.interrupted = interrupted
+        self.reasoning = reasoning
+        self.usage = usage
+    }
+}
+
+public struct MessagePartPayload: Codable, Sendable, Equatable {
+    public let messageId: String
+    public let part: TranscriptPart
+
+    public init(
+        messageId: String,
+        part: TranscriptPart
+    ) {
+        self.messageId = messageId
+        self.part = part
+    }
+}
+
+public enum MessagePartDeltaKind: String, Codable, Sendable, CaseIterable {
+    case text
+    case reasoning
+}
+
+public struct MessagePartDeltaPayload: Codable, Sendable, Equatable {
+    public let messageId: String
+    public let partId: String
+    public let kind: MessagePartDeltaKind
+    public let delta: String
+
+    public init(
+        messageId: String,
+        partId: String,
+        kind: MessagePartDeltaKind,
+        delta: String
+    ) {
+        self.messageId = messageId
+        self.partId = partId
+        self.kind = kind
+        self.delta = delta
+    }
+}
+
+public struct FormRequestedPayload: Codable, Sendable, Equatable {
+    public let form: FormRequest
+
+    public init(
+        form: FormRequest
+    ) {
+        self.form = form
+    }
+}
+
+public struct FormResolvedPayload: Codable, Sendable, Equatable {
+    public let formId: String
+    public let status: FormResolutionStatus
+
+    public init(
+        formId: String,
+        status: FormResolutionStatus
+    ) {
+        self.formId = formId
+        self.status = status
+    }
+}
+
+public struct ApprovalRequestedPayload: Codable, Sendable, Equatable {
+    public let request: ApprovalRequest
+
+    public init(
+        request: ApprovalRequest
+    ) {
+        self.request = request
+    }
+}
+
+public struct ApprovalResolvedPayload: Codable, Sendable, Equatable {
+    public let request: ApprovalRequest
+
+    public init(
+        request: ApprovalRequest
+    ) {
+        self.request = request
+    }
+}
+
+public struct MemorySyncedPayload: Codable, Sendable, Equatable {
+    public let fromMode: InteractionMode
+    public let toMode: InteractionMode
+    public let entriesSynced: Int
+
+    public init(
+        fromMode: InteractionMode,
+        toMode: InteractionMode,
+        entriesSynced: Int
+    ) {
+        self.fromMode = fromMode
+        self.toMode = toMode
+        self.entriesSynced = entriesSynced
+    }
+}
+
+public struct HeartbeatPayload: Codable, Sendable, Equatable {
+    public let activeConnections: Int
+
+    public init(
+        activeConnections: Int
+    ) {
+        self.activeConnections = activeConnections
+    }
+}
+
+public struct ErrorPayload: Codable, Sendable, Equatable {
+    public let code: String
+    public let message: String
+    public let recoverable: Bool
+
+    public init(
+        code: String,
+        message: String,
+        recoverable: Bool
+    ) {
+        self.code = code
+        self.message = message
+        self.recoverable = recoverable
+    }
+}

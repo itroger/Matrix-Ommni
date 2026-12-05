@@ -19,6 +19,8 @@
     "build:webview": "bun run --cwd apps/webview build",
     "test": "bun test packages/agent-server/tests packages/shared-types/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test",
     "test:swift": "swift test --package-path ../apple-stack/Packages/AgentCoreKit",
+    "contracts:generate": "cd .. && bun contracts/codegen/generate.ts",
+    "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check",
     "typecheck": "bun run --filter '*' typecheck"
   },
   "devDependencies": {

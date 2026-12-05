@@ -1,23 +1,29 @@
 import { useRenderer } from "@opentui/solid";
 import type { SyntaxStyle } from "@opentui/core";
 import {
+  activeStreamToTranscriptEntry,
+  cliOmniReduceOptions,
   type ConnectionState,
+  dedupeDiffs,
+  finalizeRunningParts,
   type HealthStatus,
+  mapPersistedMessages,
   type MCPToolSummary,
   OmniClient,
+  type OmniStreamMetrics,
+  reduceOmniEvent,
+  type ToolCallItem,
+  type TranscriptEntry,
 } from "@matrix-agent/client-sdk";
 import type {
   ApprovalDecision,
   ApprovalRequest,
   ChatAttachment,
   CodeDiffPayload,
-  EngineKind,
   InteractionMode,
-  Message,
   ModelTier,
   OmniSSEEvent,
   Session,
-  TranscriptPart,
 } from "@matrix-agent/shared-types";
 import {
   createContext,
@@ -49,16 +55,10 @@ export interface NoticeMessage {
   text: string;
 }
 
-export interface ToolCallItem {
-  callId: string;
-  engine: EngineKind;
-  toolName: string;
-  args: Record<string, unknown>;
-  status: "running" | "success" | "error";
-  result?: unknown;
-  startedAtMs?: number;
-  completedAtMs?: number;
-}
+// Shared transcript/tool types now live in @matrix-agent/client-sdk; the
+// aliases below keep the historical import surface (`state/app-context.tsx`)
+// stable for TUI components.
+export type { ToolCallItem, TranscriptEntry };
 
 export interface ContextUsageSummary {
   usedTokens: number;
@@ -66,69 +66,6 @@ export interface ContextUsageSummary {
   outputTokens: number;
   contextLimit: number;
   percent: number;
-}
-
-export interface TranscriptEntry {
-  id: string;
-  role: "user" | "assistant" | "system";
-  mode: InteractionMode;
-  engine?: EngineKind;
-  modelId?: string;
-  content: string;
-  reasoning?: string;
-  tools: ToolCallItem[];
-  /** Authoritative ordered parts from OpenCode; rendering prefers these when complete. */
-  parts: TranscriptPart[];
-  diffs: CodeDiffPayload[];
-  streaming: boolean;
-  usage?: { promptTokens: number; completionTokens: number };
-  error?: string;
-  finish?: string;
-  interrupted?: boolean;
-  createdAt: string;
-  startedAtMs?: number;
-  completedAtMs?: number;
-}
-
-function upsertPart(parts: TranscriptPart[], part: TranscriptPart): TranscriptPart[] {
-  const index = parts.findIndex((item) => item.partId === part.partId);
-  if (index === -1) return [...parts, part];
-  const next = parts.slice();
-  next[index] = part;
-  return next;
-}
-
-function appendPartDelta(
-  parts: TranscriptPart[],
-  partId: string,
-  kind: "text" | "reasoning",
-  delta: string,
-): TranscriptPart[] {
-  const index = parts.findIndex((item) => item.partId === partId);
-  if (index === -1) return [...parts, { kind, partId, text: delta }];
-  const part = parts[index];
-  if (!part || part.kind !== kind) return parts;
-  const next = parts.slice();
-  next[index] = { ...part, text: part.text + delta };
-  return next;
-}
-
-function finalizeRunningParts(
-  parts: TranscriptPart[],
-  reason: string,
-  completedAtMs = Date.now(),
-): TranscriptPart[] {
-  const completedAt = new Date(completedAtMs).toISOString();
-  return parts.map((part) =>
-    part.kind === "tool" && part.status === "running"
-      ? {
-          ...part,
-          status: "error" as const,
-          result: part.result ?? reason,
-          completedAt,
-        }
-      : part,
-  );
 }
 
 export interface AppContextValue {
@@ -235,8 +172,7 @@ export function AppProvider(props: {
   const [health, setHealth] = createSignal<HealthStatus | null>(null);
   const [mcpTools, setMcpTools] = createSignal<MCPToolSummary[]>([]);
 
-  let streamStartMs = 0;
-  let streamCharCount = 0;
+  const streamMetrics: OmniStreamMetrics = { startMs: 0, chars: 0 };
   const snapshotCutoff = new Map<string, number>();
 
   const contextUsage = createMemo<ContextUsageSummary>(() => {
@@ -338,167 +274,71 @@ export function AppProvider(props: {
     showNotice(showToolDetails() ? "Tool details expanded" : "Tool details collapsed", "info");
   };
 
-  const toolsFromParts = (parts: TranscriptPart[]): ToolCallItem[] =>
-    parts
-      .filter(
-        (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
-      )
-      .map((part) => ({
-        callId: part.callId,
-        engine: "opencode",
-        toolName: part.toolName,
-        args: part.args,
-        status: part.status,
-        ...(part.result !== undefined ? { result: part.result } : {}),
-        startedAtMs: Date.parse(part.startedAt) || undefined,
-        completedAtMs: part.completedAt
-          ? Date.parse(part.completedAt) || undefined
-          : undefined,
-      }));
+  const applyOmniEvent = (event: OmniSSEEvent, currentSid: string | null) => {
+    const result = reduceOmniEvent(
+      {
+        transcript: transcript(),
+        sessionDiffs: sessionDiffs(),
+        pendingApprovals: pendingApprovals(),
+        pendingForms: [],
+        isRunning: isRunning(),
+        liveTps: liveTps(),
+        sessions: sessions(),
+        activeSession: activeSession(),
+        mode: mode(),
+      },
+      event,
+      {
+        currentSessionId: currentSid,
+        mode: mode(),
+        metrics: streamMetrics,
+        snapshotCutoff,
+        options: cliOmniReduceOptions,
+      },
+    );
 
-  const reasoningFromParts = (parts: TranscriptPart[]): string =>
-    parts
-      .filter(
-        (part): part is Extract<TranscriptPart, { kind: "reasoning" }> =>
-          part.kind === "reasoning",
-      )
-      .map((part) => part.text)
-      .join("\n\n");
+    const patch = result.state;
+    if (patch.transcript !== undefined) setTranscript(patch.transcript);
+    if (patch.sessionDiffs !== undefined) setSessionDiffs(patch.sessionDiffs);
+    if (patch.pendingApprovals !== undefined) setPendingApprovals(patch.pendingApprovals);
+    if (patch.isRunning !== undefined) setIsRunning(patch.isRunning);
+    if (patch.liveTps !== undefined) setLiveTps(patch.liveTps);
+    if (patch.sessions !== undefined) setSessions(patch.sessions);
+    if (patch.activeSession !== undefined) setActiveSession(patch.activeSession);
+    if (patch.mode !== undefined) setMode(patch.mode);
 
-  const partsFromLegacy = (input: {
-    id: string;
-    content: string;
-    reasoning?: string;
-    tools: ToolCallItem[];
-  }): TranscriptPart[] => {
-    const parts: TranscriptPart[] = [];
-    if (input.reasoning) {
-      parts.push({
-        kind: "reasoning",
-        partId: `${input.id}:reasoning`,
-        text: input.reasoning,
-      });
+    for (const effect of result.effects) {
+      switch (effect.kind) {
+        case "approval-requested":
+          showNotice(`Approval required: ${effect.toolName}`, "warn", "Permission Gate");
+          break;
+        case "form-requested":
+          // Forms are a Web-only feature and never reach the CLI handler.
+          break;
+        case "mode-switched":
+          showNotice(
+            `Switched ${effect.from.toUpperCase()} → ${effect.to.toUpperCase()} (${effect.bridgedMemoryCount} memories synced)`,
+            "success",
+            "Dual-Core Switch",
+          );
+          break;
+        case "stream-error":
+          showNotice(effect.message, "error", effect.code);
+          break;
+      }
     }
-    for (const tool of input.tools) {
-      parts.push({
-        kind: "tool",
-        partId: tool.callId,
-        callId: tool.callId,
-        toolName: tool.toolName,
-        args: tool.args,
-        status: tool.status,
-        ...(tool.result !== undefined ? { result: tool.result } : {}),
-        startedAt: new Date(tool.startedAtMs ?? Date.now()).toISOString(),
-        ...(tool.completedAtMs
-          ? { completedAt: new Date(tool.completedAtMs).toISOString() }
-          : {}),
-      });
+
+    if (event.type === "message.completed") {
+      renderer.requestRender();
     }
-    if (input.content) {
-      parts.push({
-        kind: "text",
-        partId: `${input.id}:content`,
-        text: input.content,
-      });
-    }
-    return parts;
   };
-
-  const mapPersistedMessages = (messages: Message[]): TranscriptEntry[] =>
-    messages.map((m) => {
-      const rawTools = Array.isArray(m.metadata?.tools)
-        ? (m.metadata.tools as Array<Record<string, unknown>>)
-        : [];
-      const mappedTools: ToolCallItem[] = rawTools.map((t) => ({
-        callId: String(t.callId ?? crypto.randomUUID()),
-        engine: (t.engine as EngineKind) ?? (m.mode === "code" ? "opencode" : "mastra"),
-        toolName: String(t.toolName ?? "tool"),
-        args: (t.args as Record<string, unknown>) ?? {},
-        status: t.status === "error" ? "error" : t.status === "running" ? "running" : "success",
-        result: t.result,
-        startedAtMs:
-          typeof t.startedAt === "string" ? Date.parse(t.startedAt) || undefined : undefined,
-        completedAtMs:
-          typeof t.completedAt === "string" ? Date.parse(t.completedAt) || undefined : undefined,
-      }));
-
-      const storedParts = Array.isArray(m.metadata?.parts)
-        ? (m.metadata.parts as TranscriptPart[])
-        : [];
-      const parts =
-        m.role === "assistant"
-          ? storedParts.length > 0
-            ? storedParts
-            : partsFromLegacy({
-                id: m.id,
-                content: m.content,
-                reasoning:
-                  typeof m.metadata?.reasoning === "string"
-                    ? m.metadata.reasoning
-                    : undefined,
-                tools: mappedTools,
-              })
-          : [];
-      const reasoning =
-        typeof m.metadata?.reasoning === "string"
-          ? m.metadata.reasoning
-          : reasoningFromParts(parts) || undefined;
-
-      const rawDiffs = Array.isArray(m.metadata?.diffs)
-        ? (m.metadata.diffs as CodeDiffPayload[])
-        : [];
-      const rawUsage = m.metadata?.usage as
-        | { promptTokens?: number; completionTokens?: number }
-        | undefined;
-      const usage =
-        rawUsage &&
-        typeof rawUsage.promptTokens === "number" &&
-        typeof rawUsage.completionTokens === "number"
-          ? {
-              promptTokens: rawUsage.promptTokens,
-              completionTokens: rawUsage.completionTokens,
-            }
-          : undefined;
-
-      return {
-        id: m.id,
-        role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
-        mode: m.mode,
-        engine:
-          (m.metadata?.engine as EngineKind | undefined) ??
-          (m.mode === "code" ? "opencode" : "mastra"),
-        modelId: m.metadata?.modelId as string | undefined,
-        content: m.content,
-        reasoning,
-        tools: storedParts.length > 0 ? toolsFromParts(parts) : mappedTools,
-        parts,
-        diffs: rawDiffs,
-        streaming: false,
-        usage,
-        ...(typeof m.metadata?.finish === "string" ? { finish: m.metadata.finish } : {}),
-        ...(m.metadata?.interrupted === true ? { interrupted: true } : {}),
-        ...(typeof m.metadata?.error === "object" && m.metadata.error
-          ? { error: String((m.metadata.error as { message?: unknown }).message ?? "") }
-          : {}),
-        createdAt: m.createdAt,
-      };
-    });
 
   const handleSSEEvent = (event: OmniSSEEvent) => {
     const currentSid = activeSessionId();
 
     // Global approval events can arrive for any session
-    if (event.type === "approval.requested") {
-      setPendingApprovals((prev) => {
-        if (prev.some((a) => a.id === event.payload.request.id)) return prev;
-        return [...prev, event.payload.request];
-      });
-      showNotice(`Approval required: ${event.payload.request.toolName}`, "warn", "Permission Gate");
-      return;
-    }
-
-    if (event.type === "approval.resolved") {
-      setPendingApprovals((prev) => prev.filter((a) => a.id !== event.payload.request.id));
+    if (event.type === "approval.requested" || event.type === "approval.resolved") {
+      applyOmniEvent(event, currentSid);
       return;
     }
 
@@ -506,351 +346,12 @@ export function AppProvider(props: {
       return;
     }
 
-    switch (event.type) {
-      case "session.updated": {
-        const updated = event.payload.session;
-        if (updated.id === currentSid) {
-          setActiveSession(updated);
-          setMode(updated.mode);
-        }
-        setSessions((prev) => {
-          const exists = prev.some((s) => s.id === updated.id);
-          return exists ? prev.map((s) => (s.id === updated.id ? updated : s)) : [updated, ...prev];
-        });
-        break;
-      }
-
-      case "mode.switched": {
-        setMode(event.payload.to);
-        const modeLabel = event.payload.to === "code" ? "Code" : "Chat";
-        setTranscript((prev) => [
-          ...prev,
-          {
-            id: `sys-mode-${event.eventId}`,
-            role: "system",
-            mode: event.payload.to,
-            content: `Mode switched to ${modeLabel} (${event.payload.bridgedMemoryCount} memories synced)`,
-            tools: [],
-            parts: [],
-            diffs: [],
-            streaming: false,
-            createdAt: event.timestamp,
-          },
-        ]);
-        showNotice(
-          `Switched ${event.payload.from.toUpperCase()} → ${event.payload.to.toUpperCase()} (${event.payload.bridgedMemoryCount} memories synced)`,
-          "success",
-          "Dual-Core Switch",
-        );
-        break;
-      }
-
-      case "message.started": {
-        setIsRunning(true);
-        streamStartMs = Date.now();
-        streamCharCount = 0;
-        setLiveTps(0);
-        const { messageId, engine, modelId } = event.payload;
-        setTranscript((prev) => {
-          if (prev.some((m) => m.id === messageId)) return prev;
-          return [
-            ...prev,
-            {
-              id: messageId,
-              role: "assistant",
-              mode: engine === "opencode" ? "code" : "chat",
-              engine,
-              modelId,
-              content: "",
-              reasoning: "",
-              tools: [],
-              parts: [],
-              diffs: [],
-              streaming: true,
-              createdAt: event.timestamp,
-              startedAtMs: streamStartMs,
-            },
-          ];
-        });
-        break;
-      }
-
-      case "message.part.started":
-      case "message.part.updated": {
-        const { messageId, part } = event.payload;
-        const cutoff = snapshotCutoff.get(messageId);
-        if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
-          break;
-        }
-        setIsRunning(true);
-        setTranscript((prev) => {
-          const existing = prev.findIndex((entry) => entry.id === messageId);
-          if (existing === -1) {
-            return [
-              ...prev,
-              {
-                id: messageId,
-                role: "assistant",
-                mode: mode(),
-                content: "",
-                reasoning: "",
-                tools: [],
-                parts: [part],
-                diffs: [],
-                streaming: true,
-                createdAt: event.timestamp,
-                startedAtMs: streamStartMs || Date.now(),
-              },
-            ];
-          }
-          return prev.map((entry, index) =>
-            index === existing
-              ? { ...entry, parts: upsertPart(entry.parts, part), streaming: true }
-              : entry,
-          );
-        });
-        break;
-      }
-
-      case "message.part.delta": {
-        const { messageId, partId, kind, delta } = event.payload;
-        const cutoff = snapshotCutoff.get(messageId);
-        if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
-          break;
-        }
-        setIsRunning(true);
-        if (streamStartMs === 0) {
-          streamStartMs = Date.now();
-        }
-        streamCharCount += delta.length;
-        const elapsedSec = Math.max(0.15, (Date.now() - streamStartMs) / 1000);
-        setLiveTps(Math.round(((streamCharCount / 4) / elapsedSec) * 10) / 10);
-        setTranscript((prev) => {
-          const existing = prev.findIndex((entry) => entry.id === messageId);
-          if (existing === -1) {
-            return [
-              ...prev,
-              {
-                id: messageId,
-                role: "assistant",
-                mode: mode(),
-                content: "",
-                reasoning: "",
-                tools: [],
-                parts: [{ kind, partId, text: delta }],
-                diffs: [],
-                streaming: true,
-                createdAt: event.timestamp,
-                startedAtMs: streamStartMs || Date.now(),
-              },
-            ];
-          }
-          return prev.map((entry, index) =>
-            index === existing
-              ? {
-                  ...entry,
-                  parts: appendPartDelta(entry.parts, partId, kind, delta),
-                  streaming: true,
-                }
-              : entry,
-          );
-        });
-        break;
-      }
-
-      case "message.completed": {
-        setIsRunning(false);
-        setLiveTps(0);
-        const completedAtMs = Date.now();
-        const {
-          messageId,
-          content,
-          engine,
-          modelId,
-          usage,
-          reasoning,
-          parts: completedParts,
-          finish,
-          error: completedError,
-          interrupted,
-        } = event.payload;
-        snapshotCutoff.delete(messageId);
-        const authoritativeParts =
-          Array.isArray(completedParts) && completedParts.length > 0
-            ? completedParts
-            : undefined;
-        const authoritativeTools = authoritativeParts
-          ? toolsFromParts(authoritativeParts)
-          : undefined;
-        const authoritativeReasoning = authoritativeParts
-          ? reasoningFromParts(authoritativeParts)
-          : undefined;
-        setTranscript((prev) => {
-          const exists = prev.some((m) => m.id === messageId);
-          if (!exists) {
-            return [
-              ...prev,
-              {
-                id: messageId,
-                role: "assistant",
-                mode: engine === "opencode" ? "code" : "chat",
-                engine,
-                modelId,
-                content,
-                reasoning: reasoning ?? authoritativeReasoning ?? "",
-                tools: authoritativeTools ?? [],
-                parts: authoritativeParts ?? [],
-                diffs: [],
-                streaming: false,
-                usage,
-                ...(completedError ? { error: completedError.message } : {}),
-                ...(finish ? { finish } : {}),
-                ...(interrupted ? { interrupted: true } : {}),
-                createdAt: event.timestamp,
-                startedAtMs: streamStartMs || completedAtMs,
-                completedAtMs,
-              },
-            ];
-          }
-          return prev.map((item) =>
-            item.id === messageId
-              ? {
-                  ...item,
-                  content,
-                  engine,
-                  modelId,
-                  reasoning: reasoning ?? authoritativeReasoning ?? item.reasoning,
-                  usage,
-                  streaming: false,
-                  completedAtMs,
-                  ...(authoritativeParts
-                    ? { parts: authoritativeParts, tools: authoritativeTools ?? [] }
-                    : {
-                        tools: item.tools.map((tool) =>
-                          tool.status === "running"
-                            ? {
-                                ...tool,
-                                status: "error" as const,
-                                result: tool.result ?? "未收到工具结果（回合已结束）",
-                                completedAtMs,
-                              }
-                            : tool,
-                        ),
-                        parts: finalizeRunningParts(
-                          item.parts,
-                          "未收到工具结果（回合已结束）",
-                          completedAtMs,
-                        ),
-                      }),
-                  ...(completedError ? { error: completedError.message } : {}),
-                  ...(finish ? { finish } : {}),
-                  ...(interrupted ? { interrupted: true } : {}),
-                }
-              : item,
-          );
-        });
-        renderer.requestRender();
-        break;
-      }
-
-      case "code.diff": {
-        const diffPayload = event.payload;
-        setSessionDiffs((prev) => {
-          const filtered = prev.filter((d) => d.filePath !== diffPayload.filePath);
-          return [diffPayload, ...filtered];
-        });
-        setTranscript((prev) => {
-          let target = diffPayload.messageId
-            ? prev.findIndex((entry) => entry.id === diffPayload.messageId)
-            : -1;
-          if (target === -1) {
-            for (let i = prev.length - 1; i >= 0; i--) {
-              if (prev[i]?.role === "assistant") {
-                target = i;
-                break;
-              }
-            }
-          }
-          if (target !== -1) {
-            return prev.map((entry, index) =>
-              index === target
-                ? {
-                    ...entry,
-                    diffs: [
-                      diffPayload,
-                      ...entry.diffs.filter((d) => d.filePath !== diffPayload.filePath),
-                    ],
-                  }
-                : entry,
-            );
-          }
-          return [
-            ...prev,
-            {
-              id: diffPayload.messageId ?? `diff-${crypto.randomUUID()}`,
-              role: "assistant",
-              mode: "code",
-              engine: "opencode",
-              content: "",
-              tools: [],
-              parts: [],
-              diffs: [diffPayload],
-              streaming: false,
-              createdAt: event.timestamp,
-            },
-          ];
-        });
-        break;
-      }
-
-      case "error": {
-        setIsRunning(false);
-        showNotice(event.payload.message, "error", event.payload.code);
-        setTranscript((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant" && last.streaming) {
-            return [
-              ...prev.slice(0, -1),
-              {
-                ...last,
-                streaming: false,
-                error: event.payload.message,
-                tools: last.tools.map((tool) =>
-                  tool.status === "running"
-                    ? {
-                        ...tool,
-                        status: "error" as const,
-                        result: tool.result ?? "工具执行未完成（回合异常结束）",
-                      }
-                    : tool,
-                ),
-                parts: finalizeRunningParts(last.parts, "工具执行未完成（回合异常结束）"),
-              },
-            ];
-          }
-          return [
-            ...prev,
-            {
-              id: `err-${crypto.randomUUID()}`,
-              role: "assistant",
-              mode: mode(),
-              engine: mode() === "code" ? "opencode" : "mastra",
-              content: "",
-              tools: [],
-              parts: [],
-              diffs: [],
-              streaming: false,
-              error: event.payload.message,
-              createdAt: event.timestamp,
-            },
-          ];
-        });
-        break;
-      }
-
-      default:
-        break;
+    // The CLI has never tracked OpenCode forms; keep ignoring them.
+    if (event.type === "form.requested" || event.type === "form.resolved") {
+      return;
     }
+
+    applyOmniEvent(event, currentSid);
   };
 
   // Subscribe to global SSE stream so all sessions, approvals, and cross-device updates flow in real time
@@ -909,45 +410,13 @@ export function AppProvider(props: {
 
       if (activeStream && !mapped.some((m) => m.id === activeStream.messageId)) {
         const startedAtMs = Date.parse(activeStream.startedAt) || Date.now();
-        streamStartMs = startedAtMs;
-        streamCharCount = activeStream.content.length + activeStream.reasoning.length;
+        streamMetrics.startMs = startedAtMs;
+        streamMetrics.chars = activeStream.content.length + activeStream.reasoning.length;
         snapshotCutoff.set(
           activeStream.messageId,
           Date.parse(activeStream.updatedAt) || Date.now(),
         );
-        const activeTools: ToolCallItem[] = activeStream.tools.map((t) => ({
-          callId: t.callId,
-          engine: t.engine,
-          toolName: t.toolName,
-          args: t.args,
-          status: t.status,
-          result: t.result,
-          startedAtMs: Date.parse(t.startedAt) || startedAtMs,
-          completedAtMs: t.completedAt ? Date.parse(t.completedAt) : undefined,
-        }));
-        mapped.push({
-          id: activeStream.messageId,
-          role: "assistant",
-          mode: activeStream.engine === "opencode" ? "code" : "chat",
-          engine: activeStream.engine,
-          modelId: activeStream.modelId,
-          content: activeStream.content,
-          reasoning: activeStream.reasoning,
-          tools: activeTools,
-          parts:
-            activeStream.parts && activeStream.parts.length > 0
-              ? activeStream.parts
-              : partsFromLegacy({
-                  id: activeStream.messageId,
-                  content: activeStream.content,
-                  reasoning: activeStream.reasoning,
-                  tools: activeTools,
-                }),
-          diffs: activeStream.diffs,
-          streaming: true,
-          createdAt: activeStream.startedAt,
-          startedAtMs,
-        });
+        mapped.push(activeStreamToTranscriptEntry(activeStream));
         setTranscript(mapped);
         setIsRunning(true);
       } else {
@@ -957,15 +426,7 @@ export function AppProvider(props: {
       }
 
       // Newest turn first so a file's latest patch wins in the sidebar.
-      const persistedDiffs = [...mapped].reverse().flatMap((entry) => entry.diffs);
-      const seen = new Set<string>();
-      const latestDiffs: CodeDiffPayload[] = [];
-      for (const diff of persistedDiffs) {
-        if (seen.has(diff.filePath)) continue;
-        seen.add(diff.filePath);
-        latestDiffs.push(diff);
-      }
-      setSessionDiffs(latestDiffs);
+      setSessionDiffs(dedupeDiffs([...mapped].reverse().flatMap((entry) => entry.diffs)));
       setRoute("session");
     } catch (err) {
       showNotice(err instanceof Error ? err.message : "Failed to load session", "error");

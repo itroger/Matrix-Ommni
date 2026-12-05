@@ -14,6 +14,11 @@ import {
   type TranscriptPart,
 } from "@matrix-agent/shared-types";
 
+// Shared pure transcript/tool logic and the framework-agnostic SSE reducer
+// used by both the Web workbench and the CLI TUI.
+export * from "./omni-transcript.ts";
+export * from "./omni-sse-reducer.ts";
+
 export interface ActiveStreamToolSnapshot {
   callId: string;
   engine: EngineKind;

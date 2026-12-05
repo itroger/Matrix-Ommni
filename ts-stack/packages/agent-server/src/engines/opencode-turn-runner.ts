@@ -1,0 +1,680 @@
+import type { OpenCodeClient } from "@opencode/client";
+import type { ApprovalRiskLevel, Session, TranscriptPart } from "@matrix-agent/shared-types";
+import type { CoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
+import type { ApprovalGate } from "../approval/gate.ts";
+import type { SSEEventBus } from "../bus/sse-bus.ts";
+import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
+import { reconcileTurn } from "./opencode-parts.ts";
+import { mapOpencodeForm } from "./opencode-forms.ts";
+
+/**
+ * Engine context shared by every OpenCode turn. Extracted from
+ * `OpenCodeV2Engine` so the streaming runner can live in its own module while
+ * the engine class keeps ownership of the client, store, bus and gate.
+ */
+export interface OpenCodeTurnContext {
+  config: CoreConfig;
+  store: PgVectorStore;
+  bus: SSEEventBus;
+  approvalGate: ApprovalGate;
+  resolveClient: () => Promise<OpenCodeClient>;
+  ensuredSessions: Map<string, { workspacePath: string; modelKey?: string }>;
+}
+
+export interface OpenCodePromptFile {
+  uri: string;
+  source: { type: "inline" };
+  name?: string;
+  description?: string;
+}
+
+export interface OpenCodeTurnResult {
+  text: string;
+  reasoning: string;
+  usage?: { promptTokens: number; completionTokens: number };
+  interrupted: boolean;
+  parts: TranscriptPart[];
+  finish?: string;
+  error?: { type: string; message: string };
+  authoritative: boolean;
+}
+
+/**
+ * Ensures the remote OpenCode session exists (creating or rehydrating it as
+ * needed), keeps it on the requested workspace, and switches it to the
+ * requested model.
+ */
+export async function ensureRemoteSession(
+  ctx: OpenCodeTurnContext,
+  client: OpenCodeClient,
+  session: Session,
+  workspacePath: string,
+  model?: { providerID: string; id: string },
+): Promise<string> {
+  const modelKey = model ? `${model.providerID}/${model.id}` : undefined;
+  let remoteId =
+    session.opencodeSessionId && session.opencodeSessionId.startsWith("ses")
+      ? session.opencodeSessionId
+      : null;
+
+  const cached = remoteId ? ctx.ensuredSessions.get(remoteId) : undefined;
+
+  if (!remoteId || !cached) {
+    let exists = false;
+    if (remoteId) {
+      try {
+        await client.session.get({ sessionID: remoteId });
+        exists = true;
+      } catch {
+        exists = false;
+      }
+    }
+
+    if (!exists) {
+      const created = await client.session.create({
+        title: session.title,
+        location: { directory: workspacePath },
+        model: model ?? undefined,
+      });
+      remoteId = created.id;
+      await ctx.store.updateOpenCodeSessionId(session.id, remoteId);
+    }
+
+    // A rehydrated remote session (e.g. after restart) must still switch to the
+    // requested model, so only trust `modelKey` for newly created sessions.
+    ctx.ensuredSessions.set(remoteId!, {
+      workspacePath,
+      modelKey: exists ? undefined : modelKey,
+    });
+  } else if (cached.workspacePath !== workspacePath) {
+    await client.session
+      .move({
+        sessionID: remoteId,
+        directory: workspacePath,
+      })
+      .catch(() => {});
+    cached.workspacePath = workspacePath;
+  }
+
+  if (model && cached?.modelKey !== modelKey) {
+    try {
+      await client.session.switchModel({
+        sessionID: remoteId!,
+        model,
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Failed to switch OpenCode session ${remoteId} to ${model.providerID}/${model.id}: ${detail}`,
+      );
+    }
+    const state = ctx.ensuredSessions.get(remoteId!);
+    if (state) state.modelKey = modelKey;
+  }
+
+  return remoteId!;
+}
+
+/**
+ * Executes a turn against OpenCode 2.x Serve using `@opencode/client`:
+ * subscribes to the V2 SSE event stream, passes workspace directory & model, submits the prompt,
+ * bridges tools/diffs/permissions, and supports `signal` interruption via `session.interrupt()`.
+ */
+export async function runOpenCodeTurn(
+  ctx: OpenCodeTurnContext,
+  session: Session,
+  workspacePath: string,
+  prompt: string,
+  assistantMessageId: string,
+  model: { providerID: string; id: string },
+  signal?: AbortSignal,
+  promptFiles?: OpenCodePromptFile[],
+): Promise<OpenCodeTurnResult> {
+  const timeoutMs = ctx.config.OPENCODE_TIMEOUT_MS;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  let timedOut = false;
+  const onTimeout = () => {
+    timedOut = true;
+  };
+  timeoutSignal.addEventListener("abort", onTimeout, { once: true });
+
+  if (combinedSignal.aborted) {
+    timeoutSignal.removeEventListener("abort", onTimeout);
+    throw new Error("OpenCode turn aborted before start");
+  }
+
+  const client = await ctx.resolveClient();
+  const opencodeSessionId = await ensureRemoteSession(ctx, client, session, workspacePath, model);
+
+  const streamController = new AbortController();
+  const onParentAbort = () => {
+    void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
+    streamController.abort();
+  };
+  combinedSignal.addEventListener("abort", onParentAbort, { once: true });
+
+  if (combinedSignal.aborted) {
+    void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
+    combinedSignal.removeEventListener("abort", onParentAbort);
+    timeoutSignal.removeEventListener("abort", onTimeout);
+    throw new Error(
+      timedOut
+        ? `OpenCode turn timed out after ${timeoutMs}ms`
+        : "OpenCode turn aborted before start",
+    );
+  }
+
+  let executionError: Error | null = null;
+  let promptError: unknown = null;
+  let interrupted = false;
+  let endTimer: ReturnType<typeof setTimeout> | undefined;
+  let usage: { promptTokens: number; completionTokens: number } | undefined;
+  const assistantMessageIds = new Set<string>();
+  let turnStartedAt = Date.now();
+  let turnUserMessageId: string | undefined;
+
+  // Give trailing durable events (text/tool .ended/.success) a moment to
+  // arrive before closing the subscription.
+  const scheduleEnd = (delayMs: number) => {
+    if (endTimer) clearTimeout(endTimer);
+    endTimer = setTimeout(() => streamController.abort(), delayMs);
+  };
+  const toolNames = new Map<string, string>();
+  const textStream = new StreamPartAccumulator();
+  const reasoningStream = new StreamPartAccumulator();
+  const startedTextParts = new Set<string>();
+  const startedReasoningParts = new Set<string>();
+  const endedTextParts = new Set<string>();
+  const endedReasoningParts = new Set<string>();
+  const liveToolParts = new Map<
+    string,
+    Extract<TranscriptPart, { kind: "tool" }>
+  >();
+
+  const emitPartStarted = (part: TranscriptPart) => {
+    ctx.bus.emit(session.id, "message.part.started", {
+      messageId: assistantMessageId,
+      part,
+    });
+  };
+
+  const emitPartUpdated = (part: TranscriptPart) => {
+    ctx.bus.emit(session.id, "message.part.updated", {
+      messageId: assistantMessageId,
+      part,
+    });
+  };
+
+  const emitPartDelta = (partId: string, kind: "text" | "reasoning", delta: string) => {
+    if (!delta) return;
+    ctx.bus.emit(session.id, "message.part.delta", {
+      messageId: assistantMessageId,
+      partId,
+      kind,
+      delta,
+    });
+  };
+
+  const partKey = (data: Record<string, unknown>): string =>
+    `${String(data.assistantMessageID ?? data.messageID ?? "message")}:${Number(
+      data.ordinal ?? 0,
+    )}`;
+
+  const resolveToolName = (data: Record<string, unknown>): string => {
+    const id = String(data.id ?? "");
+    const cached = id ? toolNames.get(id) : undefined;
+    if (cached) return cached;
+    const native = data.native as { name?: unknown } | undefined;
+    const name = data.name ?? native?.name;
+    return typeof name === "string" && name.length > 0 ? name : "tool";
+  };
+
+  // `session.tool.success` returns structured content parts; flatten text
+  // parts so clients render plain output instead of a raw JSON array.
+  const flattenToolContent = (data: Record<string, unknown>): unknown => {
+    const content = data.content;
+    if (Array.isArray(content)) {
+      const text = content
+        .map((part) => {
+          if (part && typeof part === "object" && "text" in part) {
+            const value = (part as { text?: unknown }).text;
+            return typeof value === "string" ? value : "";
+          }
+          return "";
+        })
+        .filter(Boolean)
+        .join("\n");
+      if (text) return text;
+      if (content.length === 1 && content[0] && typeof content[0] === "object") {
+        return content[0];
+      }
+    }
+    const error = data.error as { message?: unknown } | string | undefined;
+    if (typeof error === "string") return error;
+    if (error && typeof error.message === "string") return error.message;
+    return data.output ?? data.content ?? null;
+  };
+
+  const handleEvent = (evt: { type?: string; data?: Record<string, unknown> }) => {
+    const data = evt.data ?? {};
+    if (data.sessionID && data.sessionID !== opencodeSessionId) return;
+
+    const assistantMessageID =
+      typeof data.assistantMessageID === "string"
+        ? data.assistantMessageID
+        : typeof data.messageID === "string"
+          ? data.messageID
+          : undefined;
+    if (assistantMessageID) assistantMessageIds.add(assistantMessageID);
+
+    switch (evt.type) {
+      case "session.text.started": {
+        const key = partKey(data);
+        textStream.start(key);
+        if (!startedTextParts.has(key)) {
+          startedTextParts.add(key);
+          emitPartStarted({ kind: "text", partId: key, text: "" });
+        }
+        break;
+      }
+
+      case "session.text.delta": {
+        const key = partKey(data);
+        const delta = typeof data.delta === "string" ? data.delta : "";
+        textStream.delta(key, delta);
+        if (!endedTextParts.has(key)) emitPartDelta(key, "text", delta);
+        break;
+      }
+
+      case "session.text.ended": {
+        const key = partKey(data);
+        const finalText = typeof data.text === "string" ? data.text : "";
+        textStream.end(key, finalText);
+        endedTextParts.add(key);
+        if (finalText) {
+          emitPartUpdated({ kind: "text", partId: key, text: finalText });
+        }
+        break;
+      }
+
+      case "session.reasoning.started": {
+        const key = partKey(data);
+        reasoningStream.start(key);
+        if (!startedReasoningParts.has(key)) {
+          startedReasoningParts.add(key);
+          emitPartStarted({ kind: "reasoning", partId: key, text: "" });
+        }
+        break;
+      }
+
+      case "session.reasoning.delta": {
+        const key = partKey(data);
+        const delta = typeof data.delta === "string" ? data.delta : "";
+        reasoningStream.delta(key, delta);
+        if (!endedReasoningParts.has(key)) emitPartDelta(key, "reasoning", delta);
+        break;
+      }
+
+      case "session.reasoning.ended": {
+        const key = partKey(data);
+        const finalText = typeof data.text === "string" ? data.text : "";
+        reasoningStream.end(key, finalText);
+        endedReasoningParts.add(key);
+        if (finalText) {
+          emitPartUpdated({ kind: "reasoning", partId: key, text: finalText });
+        }
+        break;
+      }
+
+      case "session.tool.input.started": {
+        const id = String(data.id ?? "");
+        const name = typeof data.name === "string" ? data.name : undefined;
+        if (id && name) toolNames.set(id, name);
+        if (id) {
+          const part: Extract<TranscriptPart, { kind: "tool" }> = {
+            kind: "tool",
+            partId: id,
+            callId: id,
+            toolName: name ?? "tool",
+            args: {},
+            status: "running",
+            startedAt: new Date().toISOString(),
+          };
+          liveToolParts.set(id, part);
+          emitPartStarted(part);
+        }
+        break;
+      }
+
+      case "session.tool.called": {
+        const callId = String(data.id ?? crypto.randomUUID());
+        const previous = liveToolParts.get(callId);
+        const part: Extract<TranscriptPart, { kind: "tool" }> = {
+          kind: "tool",
+          partId: callId,
+          callId,
+          toolName: resolveToolName(data),
+          args: (data.input as Record<string, unknown>) ?? {},
+          status: "running",
+          startedAt: previous?.startedAt ?? new Date().toISOString(),
+        };
+        liveToolParts.set(callId, part);
+        emitPartUpdated(part);
+        break;
+      }
+
+      case "session.tool.success":
+      case "session.tool.failed":
+      case "session.tool.error": {
+        const callId = String(data.id ?? "");
+        const previous = liveToolParts.get(callId);
+        const result = flattenToolContent(data);
+        const part: Extract<TranscriptPart, { kind: "tool" }> = {
+          kind: "tool",
+          partId: callId,
+          callId,
+          toolName: resolveToolName(data),
+          args: previous?.args ?? {},
+          status: evt.type === "session.tool.success" ? "success" : "error",
+          ...(result !== undefined ? { result } : {}),
+          startedAt: previous?.startedAt ?? new Date().toISOString(),
+          completedAt: new Date().toISOString(),
+        };
+        liveToolParts.set(callId, part);
+        emitPartUpdated(part);
+        if (callId) toolNames.delete(callId);
+        break;
+      }
+
+      case "form.created": {
+        const form = data.form as Record<string, unknown> | undefined;
+        if (form) {
+          const mapped = mapOpencodeForm(form);
+          ctx.bus.emit(session.id, "form.requested", { form: mapped });
+        }
+        break;
+      }
+
+      case "form.replied":
+      case "form.cancelled": {
+        const formId = String(data.id ?? "");
+        if (formId) {
+          ctx.bus.emit(session.id, "form.resolved", {
+            formId,
+            status: evt.type === "form.replied" ? "answered" : "cancelled",
+          });
+        }
+        break;
+      }
+
+      case "session.usage.updated": {
+        const tokens = data.tokens as
+          | { input?: unknown; output?: unknown; reasoning?: unknown }
+          | undefined;
+        const input = Number(tokens?.input ?? 0);
+        const output = Number(tokens?.output ?? 0);
+        const reasoning = Number(tokens?.reasoning ?? 0);
+        if (Number.isFinite(input) && Number.isFinite(output)) {
+          usage = {
+            promptTokens: Math.max(0, Math.trunc(input)),
+            completionTokens: Math.max(0, Math.trunc(output + reasoning)),
+          };
+        }
+        break;
+      }
+
+      case "session.execution.succeeded": {
+        // Do not abort immediately: durable text.ended/tool.success events
+        // may still be in flight. `session.idle` normally shortens this.
+        scheduleEnd(1_500);
+        break;
+      }
+
+      case "session.execution.interrupted": {
+        interrupted = true;
+        scheduleEnd(500);
+        break;
+      }
+
+      case "permission.asked":
+      case "permission.requested": {
+        const requestID = String(data.id ?? "");
+        if (requestID) {
+          const action = String(data.action ?? "opencode.permission");
+          const resources = Array.isArray(data.resources)
+            ? data.resources.map(String).join(", ")
+            : "";
+          const riskLevel: ApprovalRiskLevel =
+            /shell|bash|exec|write|edit|patch|delete|remove/i.test(action)
+              ? "high"
+              : /read|list|grep|glob|search/i.test(action)
+                ? "low"
+                : "medium";
+          void ctx.approvalGate
+            .requireApproval({
+              sessionId: session.id,
+              engine: "opencode",
+              toolName: action,
+              riskLevel,
+              summary: String(
+                data.message ??
+                  `OpenCode permission: ${action}${
+                    resources ? ` (${resources})` : ""
+                  }`,
+              ),
+              payload: data,
+              signal: combinedSignal,
+            })
+            .then(({ approved, decision }) => {
+              if (combinedSignal.aborted) return;
+              return client.permission.reply({
+                sessionID: opencodeSessionId,
+                requestID,
+                decision: approved
+                  ? decision === "approve_session"
+                    ? "always"
+                    : "once"
+                  : "reject",
+              });
+            })
+            .catch(() => {});
+        }
+        break;
+      }
+
+      case "session.idle": {
+        // Idle is the normal end signal; keep a short drain window for any
+        // trailing durable events that arrive just after it.
+        scheduleEnd(250);
+        break;
+      }
+
+      case "session.execution.failed": {
+        const errObj = data.error as { message?: string; type?: string } | string | undefined;
+        const errMsg =
+          typeof data.message === "string"
+            ? data.message
+            : typeof errObj === "string"
+              ? errObj
+              : typeof errObj?.message === "string"
+                ? errObj.message
+                : "OpenCode V2 execution failed";
+        executionError = new Error(errMsg);
+        streamController.abort();
+        break;
+      }
+
+      default:
+        break;
+    }
+  };
+
+  const events = client.event.subscribe({ signal: streamController.signal });
+  const iterator = events[Symbol.asyncIterator]();
+
+  const reconcile = async () => {
+    try {
+      const result = await reconcileTurn({
+        client,
+        sessionID: opencodeSessionId,
+        assistantMessageIds,
+        turnStartedAt,
+      });
+      if (result.authoritative) {
+        turnUserMessageId = result.turnUserMessageId;
+      }
+      return result;
+    } catch {
+      return null;
+    }
+  };
+
+  try {
+    // The shared event subscription is lazy: it only connects on the first
+    // next(). Wait for the connection before submitting the prompt, otherwise
+    // the fastest cloud tokens/tool events are emitted before we are listening.
+    let readyTimer: ReturnType<typeof setTimeout> | undefined;
+    const readyTimeout = new Promise<never>((_, reject) => {
+      readyTimer = setTimeout(
+        () => reject(new Error("OpenCode event stream did not connect within 10s")),
+        10_000,
+      );
+    });
+    let prime: IteratorResult<{ type?: string; data?: Record<string, unknown> }>;
+    try {
+      prime = (await Promise.race([iterator.next(), readyTimeout])) as IteratorResult<{
+        type?: string;
+        data?: Record<string, unknown>;
+      }>;
+    } finally {
+      if (readyTimer) clearTimeout(readyTimer);
+    }
+    if (prime.done) {
+      throw new Error("OpenCode event stream closed before connecting");
+    }
+
+    turnStartedAt = Date.now();
+    const promptPromise = client.session.prompt({
+      sessionID: opencodeSessionId,
+      text: prompt,
+      ...(promptFiles?.length ? { files: promptFiles } : {}),
+    });
+    void promptPromise.catch((err) => {
+      promptError = err;
+      streamController.abort();
+    });
+
+    while (!streamController.signal.aborted) {
+      const next = await iterator.next();
+      if (next.done) break;
+      handleEvent(next.value as { type?: string; data?: Record<string, unknown> });
+    }
+
+    await promptPromise;
+    // Wait for OpenCode's agent loop to become idle before reading the final
+    // messages; this replaces guesswork about trailing events.
+    await client.session.wait({ sessionID: opencodeSessionId }).catch(() => {});
+    if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
+    if (executionError) throw executionError;
+
+    const reconciled = await reconcile();
+    if (reconciled?.authoritative) {
+      return {
+        text: reconciled.text,
+        reasoning: reconciled.reasoning,
+        usage: reconciled.usage ?? usage,
+        interrupted: interrupted || reconciled.interrupted,
+        parts: reconciled.parts,
+        ...(reconciled.finish ? { finish: reconciled.finish } : {}),
+        ...(reconciled.error ? { error: reconciled.error } : {}),
+        authoritative: true,
+      };
+    }
+
+    return {
+      text: textStream.finalText(),
+      reasoning: reasoningStream.finalText(),
+      usage,
+      interrupted,
+      parts: [],
+      authoritative: false,
+    };
+  } catch (err) {
+    if (executionError) throw executionError;
+    if (promptError) throw promptError;
+    if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
+    if (signal?.aborted) {
+      const reconciled = await reconcile();
+      if (reconciled?.authoritative) {
+        return {
+          text: reconciled.text,
+          reasoning: reconciled.reasoning,
+          usage: reconciled.usage ?? usage,
+          interrupted: true,
+          parts: reconciled.parts,
+          ...(reconciled.finish ? { finish: reconciled.finish } : {}),
+          ...(reconciled.error ? { error: reconciled.error } : {}),
+          authoritative: true,
+        };
+      }
+      return {
+        text: textStream.finalText(),
+        reasoning: reasoningStream.finalText(),
+        usage,
+        interrupted: true,
+        parts: [],
+        authoritative: false,
+      };
+    }
+    if (!streamController.signal.aborted) throw err;
+    const reconciled = await reconcile();
+    if (reconciled?.authoritative) {
+      return {
+        text: reconciled.text,
+        reasoning: reconciled.reasoning,
+        usage: reconciled.usage ?? usage,
+        interrupted: true,
+        parts: reconciled.parts,
+        ...(reconciled.finish ? { finish: reconciled.finish } : {}),
+        ...(reconciled.error ? { error: reconciled.error } : {}),
+        authoritative: true,
+      };
+    }
+    return {
+      text: textStream.finalText(),
+      reasoning: reasoningStream.finalText(),
+      usage,
+      interrupted: true,
+      parts: [],
+      authoritative: false,
+    };
+  } finally {
+    // Sync workspace file diffs even when the turn was aborted or failed:
+    // OpenCode may already have written files before the interruption.
+    const diffs = await client.session
+      .diff({
+        sessionID: opencodeSessionId,
+        ...(turnUserMessageId ? { from: turnUserMessageId } : {}),
+      })
+      .catch(() => []);
+    for (const fileDiff of diffs) {
+      if (!fileDiff.patch) continue;
+      ctx.bus.emit(session.id, "code.diff", {
+        filePath: fileDiff.file,
+        originalContent: "",
+        modifiedContent: "",
+        unifiedDiff: fileDiff.patch,
+        additions: fileDiff.additions,
+        deletions: fileDiff.deletions,
+        status: fileDiff.status,
+        messageId: assistantMessageId,
+      });
+    }
+
+    if (endTimer) clearTimeout(endTimer);
+    combinedSignal.removeEventListener("abort", onParentAbort);
+    timeoutSignal.removeEventListener("abort", onTimeout);
+    streamController.abort();
+  }
+}

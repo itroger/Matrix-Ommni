@@ -138,7 +138,7 @@ final class SSEContractTests: XCTestCase {
         XCTAssertEqual(messageId, "assistant-1")
         XCTAssertEqual(part.kind, .tool)
         XCTAssertEqual(part.toolName, "read_file")
-        XCTAssertEqual(part.status, "running")
+        XCTAssertEqual(part.status, .running)
     }
 
     func testMessageCompletedDecodesAuthoritativeParts() throws {

@@ -1,0 +1,364 @@
+"use client";
+
+import {
+  type ConnectionState,
+  finalizeRunningParts,
+  finalizeRunningTools,
+  type OmniClient,
+  type OmniStreamState,
+  reduceOmniEvent,
+  webOmniReduceOptions,
+} from "@matrix-agent/client-sdk";
+import type { ChatAttachment, OmniSSEEvent } from "@matrix-agent/shared-types";
+import { useCallback, useEffect, useRef } from "react";
+import {
+  omniStreamControl,
+  useOmniWorkbenchStore,
+  type OmniWorkbenchState,
+} from "../state/omni-workbench-store.ts";
+
+/** Events the Web client applies regardless of the open session. */
+const GLOBAL_OMNI_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "approval.requested",
+  "approval.resolved",
+  "form.requested",
+  "form.resolved",
+  "session.updated",
+]);
+
+function streamStateFromStore(store: OmniWorkbenchState): OmniStreamState {
+  return {
+    transcript: store.transcript,
+    sessionDiffs: store.sessionDiffs,
+    pendingApprovals: store.pendingApprovals,
+    pendingForms: store.pendingForms,
+    isRunning: store.isRunning,
+    liveTps: store.liveTps,
+    sessions: store.sessions,
+    activeSession: store.activeSession,
+    mode: store.mode,
+  };
+}
+
+export function useStream(
+  client: OmniClient,
+  deps: {
+    selectSession: (sessionId: string) => Promise<void>;
+  },
+) {
+  const isRunning = useOmniWorkbenchStore((s) => s.isRunning);
+  const liveTps = useOmniWorkbenchStore((s) => s.liveTps);
+  const connectionState = useOmniWorkbenchStore((s) => s.connectionState);
+
+  const applyOmniEvent = useCallback((event: OmniSSEEvent) => {
+    const store = useOmniWorkbenchStore.getState();
+    const result = reduceOmniEvent(streamStateFromStore(store), event, {
+      currentSessionId: store.activeSession?.id ?? null,
+      mode: store.mode,
+      metrics: omniStreamControl.metrics,
+      snapshotCutoff: omniStreamControl.snapshotCutoff,
+      options: webOmniReduceOptions,
+    });
+    const patch: Partial<OmniWorkbenchState> = result.state;
+    if (event.type === "code.diff") {
+      patch.selectedDiffPath = event.payload.filePath;
+    }
+    useOmniWorkbenchStore.setState(patch);
+    for (const effect of result.effects) {
+      switch (effect.kind) {
+        case "approval-requested":
+          store.notify(`Approval required: ${effect.toolName}`, "warn");
+          break;
+        case "form-requested":
+          store.notify(`OpenCode question: ${effect.title}`, "warn");
+          break;
+        case "stream-error":
+          store.notify(effect.message, "error");
+          break;
+        case "mode-switched":
+          // The system transcript entry above is the Web's only signal.
+          break;
+      }
+    }
+  }, []);
+
+  const handleSSEEvent = useCallback(
+    (event: OmniSSEEvent) => {
+      const currentSid = useOmniWorkbenchStore.getState().activeSession?.id ?? null;
+
+      if (GLOBAL_OMNI_EVENT_TYPES.has(event.type)) {
+        applyOmniEvent(event);
+        return;
+      }
+
+      // Strictly ignore per-session streaming events unless they match the currently open session
+      if (!currentSid || event.sessionId !== currentSid) {
+        return;
+      }
+
+      applyOmniEvent(event);
+    },
+    [applyOmniEvent],
+  );
+
+  const refreshTelemetry = useCallback(async () => {
+    const [health, tools, approvals, list] = await Promise.all([
+      client.getHealth().catch(() => null),
+      client.listMCPTools().catch(() => []),
+      client.listPendingApprovals().catch(() => []),
+      client.listSessions().catch(() => null),
+    ]);
+    const store = useOmniWorkbenchStore.getState();
+    if (health) store.setHealth(health);
+    store.setMcpTools(tools);
+    store.setPendingApprovals(approvals);
+    if (list) store.setSessions(list);
+  }, [client]);
+
+  const sendMessage = useCallback(
+    async (rawText: string, attachments?: ChatAttachment[]) => {
+      const content = rawText.trim();
+      if (!content && !attachments?.length) return;
+      let localUserId: string | null = null;
+
+      try {
+        const store = useOmniWorkbenchStore.getState();
+        let current = store.activeSession;
+        if (!current) {
+          current = await client.createSession({
+            mode: store.mode,
+            title: (content || attachments?.[0]?.name || "Attachment").slice(0, 56),
+            workspacePath:
+              store.mode === "code" && store.workspacePath ? store.workspacePath : undefined,
+            modelTier: store.modelTierByMode[store.mode],
+          });
+          const created = current;
+          const after = useOmniWorkbenchStore.getState();
+          after.setActiveSession(created);
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem("matrix-active-session-id", created.id);
+          }
+          after.upsertSession(created);
+        }
+
+        localUserId = `user-${crypto.randomUUID()}`;
+        useOmniWorkbenchStore.getState().appendTranscriptEntry({
+          id: localUserId,
+          role: "user",
+          mode: current.mode,
+          content,
+          tools: [],
+          parts: [],
+          diffs: [],
+          streaming: false,
+          createdAt: new Date().toISOString(),
+        });
+
+        const latest = useOmniWorkbenchStore.getState();
+        latest.setIsRunning(true);
+        await client.sendMessage(current.id, {
+          content,
+          platform: "web",
+          modelTier: latest.modelTierByMode[latest.mode],
+          ...(latest.modelTierByMode[latest.mode] === "local" && latest.localModelByMode[latest.mode]
+            ? { localModelId: latest.localModelByMode[latest.mode] }
+            : {}),
+          ...(attachments?.length ? { attachments } : {}),
+        });
+      } catch (err) {
+        const store = useOmniWorkbenchStore.getState();
+        store.setIsRunning(false);
+        // The server never accepted this turn (e.g. SESSION_BUSY): roll back the
+        // optimistic user bubble so the transcript matches the persisted history.
+        if (localUserId) {
+          store.removeTranscriptEntry(localUserId);
+        }
+        store.notify(err instanceof Error ? err.message : "Failed to send message", "error");
+      }
+    },
+    [client],
+  );
+
+  const abortGeneration = useCallback(async () => {
+    const store = useOmniWorkbenchStore.getState();
+    const sid = store.activeSession?.id ?? null;
+    omniStreamControl.snapshotCutoff.clear();
+    const completedAtMs = Date.now();
+    store.setIsRunning(false);
+    store.setLiveTps(0);
+    store.setTranscript(
+      store.transcript.map((m) => {
+        if (!m.streaming) return m;
+        return {
+          ...m,
+          streaming: false,
+          completedAtMs,
+          tools: finalizeRunningTools(
+            m.tools,
+            "用户已中断，未收到工具结果",
+            completedAtMs,
+          ),
+          parts: finalizeRunningParts(m.parts, "用户已中断，未收到工具结果", completedAtMs),
+        };
+      }),
+    );
+    if (sid) {
+      let request: Promise<void> | null = null;
+      request = (async (): Promise<void> => {
+        try {
+          await client.abortSession(sid);
+        } catch {
+          // A concurrent truncate may have already stopped the turn (409).
+        } finally {
+          if (request && omniStreamControl.abortInFlight === request) {
+            omniStreamControl.abortInFlight = null;
+          }
+        }
+      })();
+      omniStreamControl.abortInFlight = request;
+      await request;
+    }
+    store.notify("Generation interrupted", "warn");
+  }, [client]);
+
+  const recallMessage = useCallback(
+    async (entryIndex: number): Promise<string | null> => {
+      const store = useOmniWorkbenchStore.getState();
+      const transcript = store.transcript;
+      const target = transcript[entryIndex];
+      if (!target || target.role !== "user") return null;
+      // An in-flight "stop" must finish first, otherwise the truncate below
+      // races the server-side abort and fails with SESSION_BUSY.
+      await omniStreamControl.abortInFlight;
+
+      const sid = store.activeSession?.id ?? null;
+      const persistedBefore = transcript
+        .slice(0, entryIndex)
+        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+
+      try {
+        if (sid) {
+          await client.truncateSession(sid, persistedBefore);
+        }
+        const latest = useOmniWorkbenchStore.getState();
+        latest.setIsRunning(false);
+        latest.setLiveTps(0);
+        latest.setTranscript(latest.transcript.slice(0, entryIndex));
+        latest.notify("已撤回对话，提示词已回填至输入框", "info");
+        return target.content;
+      } catch (err) {
+        store.notify(err instanceof Error ? err.message : "撤回失败", "error");
+        return null;
+      }
+    },
+    [client],
+  );
+
+  const regenerateMessage = useCallback(
+    async (entryIndex: number): Promise<void> => {
+      const store = useOmniWorkbenchStore.getState();
+      const transcript = store.transcript;
+      const target = transcript[entryIndex];
+      if (!target || target.role !== "assistant") return;
+
+      // Find the preceding user message that triggered this assistant turn
+      let userIndex = -1;
+      for (let i = entryIndex - 1; i >= 0; i--) {
+        if (transcript[i]?.role === "user") {
+          userIndex = i;
+          break;
+        }
+      }
+      if (userIndex < 0) return;
+
+      const userPrompt = transcript[userIndex]!.content;
+      const sid = store.activeSession?.id ?? null;
+      // Wait for an in-flight "stop" so truncate does not race the abort.
+      await omniStreamControl.abortInFlight;
+      const persistedBeforeUser = transcript
+        .slice(0, userIndex)
+        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+
+      try {
+        if (sid) {
+          await client.truncateSession(sid, persistedBeforeUser);
+        }
+        const latest = useOmniWorkbenchStore.getState();
+        latest.setIsRunning(false);
+        latest.setLiveTps(0);
+        latest.setTranscript(latest.transcript.slice(0, userIndex));
+        await sendMessage(userPrompt);
+      } catch (err) {
+        store.notify(err instanceof Error ? err.message : "重做失败", "error");
+      }
+    },
+    [client, sendMessage],
+  );
+
+  const editAndResendMessage = useCallback(
+    async (entryIndex: number, rawContent: string): Promise<void> => {
+      const nextContent = rawContent.trim();
+      const store = useOmniWorkbenchStore.getState();
+      const transcript = store.transcript;
+      const target = transcript[entryIndex];
+      if (!nextContent || !target || target.role !== "user") return;
+
+      const sid = store.activeSession?.id ?? null;
+      // Wait for an in-flight "stop" so truncate does not race the abort.
+      await omniStreamControl.abortInFlight;
+      const persistedBefore = transcript
+        .slice(0, entryIndex)
+        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+
+      try {
+        if (sid) {
+          await client.truncateSession(sid, persistedBefore);
+        }
+        const latest = useOmniWorkbenchStore.getState();
+        latest.setIsRunning(false);
+        latest.setLiveTps(0);
+        latest.setTranscript(latest.transcript.slice(0, entryIndex));
+        await sendMessage(nextContent);
+      } catch (err) {
+        store.notify(err instanceof Error ? err.message : "修改重做失败", "error");
+      }
+    },
+    [client, sendMessage],
+  );
+
+  // A reconnect can miss tool/reasoning/approval events that are no longer in
+  // the SSE replay ring. Re-fetch the active session snapshot and approvals.
+  const lastConnectionStateRef = useRef<ConnectionState>("connecting");
+  useEffect(() => {
+    const previous = lastConnectionStateRef.current;
+    lastConnectionStateRef.current = connectionState;
+    if (connectionState !== "connected" || previous !== "reconnecting") return;
+
+    const store = useOmniWorkbenchStore.getState();
+    const sessionId = store.activeSession?.id ?? null;
+    if (sessionId) void deps.selectSession(sessionId);
+    void client
+      .listPendingApprovals()
+      .then((approvals) => useOmniWorkbenchStore.getState().setPendingApprovals(approvals))
+      .catch(() => {});
+    if (sessionId) {
+      void client
+        .listForms(sessionId)
+        .then((forms) => useOmniWorkbenchStore.getState().setPendingForms(forms))
+        .catch(() => {});
+    }
+  }, [client, connectionState, deps.selectSession]);
+
+  return {
+    isRunning,
+    liveTps,
+    connectionState,
+    handleSSEEvent,
+    refreshTelemetry,
+    sendMessage,
+    abortGeneration,
+    recallMessage,
+    regenerateMessage,
+    editAndResendMessage,
+  };
+}

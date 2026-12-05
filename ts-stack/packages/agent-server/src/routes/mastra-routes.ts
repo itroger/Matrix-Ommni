@@ -1,5 +1,14 @@
 import type { Hono } from "hono";
 import type { PgVectorStore } from "@matrix-agent/core-infra";
+import {
+  EvalsRunRequestSchema,
+  NetworkRunRequestSchema,
+  RagIngestRequestSchema,
+  RagQueryRequestSchema,
+  ResumeWorkflowRequestSchema,
+  RunWorkflowRequestSchema,
+  UpsertWorkingMemoryRequestSchema,
+} from "@matrix-agent/shared-types";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
@@ -44,10 +53,11 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   app.put("/api/v1/memory/working", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { content?: unknown };
-    const content = typeof body.content === "string" ? body.content.trim() : "";
-    if (!content) return c.json({ error: "Working memory content cannot be empty" }, 400);
-    const saved = await store.upsertWorkingMemory(content);
+    const parsed = UpsertWorkingMemoryRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+    const saved = await store.upsertWorkingMemory(parsed.data.content);
     return c.json({ saved: true, id: saved.id, workingMemory: saved.content, entry: saved });
   });
 
@@ -69,9 +79,12 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
 
   app.post("/api/v1/workflows/:id/run", async (c) => {
     const workflowId = c.req.param("id");
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const parsed = RunWorkflowRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
     try {
-      const outcome = await workflowEngine.startWorkflow(workflowId, body);
+      const outcome = await workflowEngine.startWorkflow(workflowId, parsed.data);
       return c.json(outcome);
     } catch (err) {
       return c.json(
@@ -84,17 +97,16 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   app.post("/api/v1/workflows/:id/runs/:runId/resume", async (c) => {
     const workflowId = c.req.param("id");
     const runId = c.req.param("runId");
-    const body = (await c.req.json().catch(() => ({}))) as {
-      stepId?: string;
-      resumeData?: Record<string, unknown>;
-    };
-    const stepId = body.stepId || "save-to-notes";
+    const parsed = ResumeWorkflowRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
     try {
       const outcome = await workflowEngine.resumeWorkflow(
         workflowId,
         runId,
-        stepId,
-        body.resumeData ?? {},
+        parsed.data.stepId,
+        parsed.data.resumeData,
       );
       return c.json(outcome);
     } catch (err) {
@@ -119,23 +131,16 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   app.post("/api/v1/rag/ingest", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      path?: string;
-      recursive?: boolean;
-      maxFiles?: number;
-      title?: string;
-      content?: string;
-      source?: string;
-      docType?: "markdown" | "text" | "json" | "html";
-      chunkSize?: number;
-      overlap?: number;
-      metadata?: Record<string, unknown>;
-    };
+    const parsed = RagIngestRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid ingest request", details: parsed.error.flatten() }, 400);
+    }
+    const body = parsed.data;
 
     try {
-      if (typeof body.path === "string" && body.path.trim().length > 0) {
+      if (body.path) {
         const result = await ragEngine.ingestPath({
-          targetPath: body.path.trim(),
+          targetPath: body.path,
           recursive: body.recursive,
           maxFiles: body.maxFiles,
           chunkSize: body.chunkSize,
@@ -144,27 +149,17 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
         return c.json(result);
       }
 
-      if (typeof body.content === "string" && body.content.trim().length > 0) {
-        const title =
-          typeof body.title === "string" && body.title.trim().length > 0
-            ? body.title.trim()
-            : "Untitled Note";
-        const result = await ragEngine.ingestText({
-          title,
-          content: body.content,
-          source: body.source,
-          docType: body.docType,
-          chunkSize: body.chunkSize,
-          overlap: body.overlap,
-          metadata: body.metadata,
-        });
-        return c.json(result);
-      }
-
-      return c.json(
-        { error: "Provide either `path` (file or directory) or `content` (raw text) to ingest." },
-        400,
-      );
+      const title = body.title || "Untitled Note";
+      const result = await ragEngine.ingestText({
+        title,
+        content: body.content!,
+        source: body.source,
+        docType: body.docType,
+        chunkSize: body.chunkSize,
+        overlap: body.overlap,
+        metadata: body.metadata,
+      });
+      return c.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const status =
@@ -176,26 +171,19 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   app.post("/api/v1/rag/query", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      query?: string;
-      topK?: number;
-      minSimilarity?: number;
-      sourcePrefix?: string;
-    };
-
-    const query = typeof body.query === "string" ? body.query.trim() : "";
-    if (!query) {
-      return c.json({ error: "Missing `query` field" }, 400);
+    const parsed = RagQueryRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
     try {
       const results = await ragEngine.query({
-        query,
-        topK: body.topK,
-        minSimilarity: body.minSimilarity,
-        sourcePrefix: body.sourcePrefix,
+        query: parsed.data.query,
+        topK: parsed.data.topK,
+        minSimilarity: parsed.data.minSimilarity,
+        sourcePrefix: parsed.data.sourcePrefix,
       });
-      return c.json({ query, count: results.length, results });
+      return c.json({ query: parsed.data.query, count: results.length, results });
     } catch (err) {
       return c.json(
         { error: err instanceof Error ? err.message : String(err) },
@@ -236,19 +224,15 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   app.post("/api/v1/network/run", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      task?: string;
-      modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
-    };
-    const task = typeof body.task === "string" ? body.task.trim() : "";
-    if (!task) {
-      return c.json({ error: "Missing `task` field" }, 400);
+    const parsed = NetworkRunRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
     try {
       const result = await networkEngine.runTask({
-        task,
-        modelTier: body.modelTier,
+        task: parsed.data.task,
+        modelTier: parsed.data.modelTier,
       });
       return c.json(result);
     } catch (err) {
@@ -269,24 +253,17 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   app.post("/api/v1/evals/run", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      input?: string;
-      output?: string;
-      context?: string;
-      modelId?: string;
-    };
-    const input = typeof body.input === "string" ? body.input.trim() : "";
-    const output = typeof body.output === "string" ? body.output.trim() : "";
-    if (!input || !output) {
-      return c.json({ error: "Both `input` and `output` are required" }, 400);
+    const parsed = EvalsRunRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
     const record = await evalsEngine.evaluateTurn({
       source: "manual",
-      input,
-      output,
-      context: typeof body.context === "string" ? body.context : undefined,
-      modelId: typeof body.modelId === "string" ? body.modelId : undefined,
+      input: parsed.data.input,
+      output: parsed.data.output,
+      context: parsed.data.context,
+      modelId: parsed.data.modelId,
     });
     return c.json({ evaluation: record });
   });

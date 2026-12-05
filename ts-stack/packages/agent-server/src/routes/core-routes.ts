@@ -4,9 +4,13 @@ import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
   ApprovalDecisionRequestSchema,
+  CancelFormRequestSchema,
   CreateSessionRequestSchema,
+  FormReplyRequestSchema,
   SendMessageRequestSchema,
   SwitchModeRequestSchema,
+  TruncateSessionRequestSchema,
+  UpdateSessionRequestSchema,
 } from "@matrix-agent/shared-types";
 import type {
   CoreConfig,
@@ -134,27 +138,22 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   app.post("/api/v1/sessions/:id/forms/:formId/reply", async (c) => {
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
-    const body = (await c.req.json().catch(() => ({}))) as { answer?: unknown };
-    if (!body.answer || typeof body.answer !== "object" || Array.isArray(body.answer)) {
-      return c.json({ error: "Invalid answer" }, 400);
+    const parsed = FormReplyRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid answer", details: parsed.error.flatten() }, 400);
     }
-    await opencodeEngine.replyForm(
-      session,
-      c.req.param("formId"),
-      body.answer as Record<string, string | number | boolean | string[]>,
-    );
+    await opencodeEngine.replyForm(session, c.req.param("formId"), parsed.data.answer);
     return c.json({ replied: true });
   });
 
   app.post("/api/v1/sessions/:id/forms/:formId/cancel", async (c) => {
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
-    const body = (await c.req.json().catch(() => ({}))) as { message?: unknown };
-    await opencodeEngine.cancelForm(
-      session,
-      c.req.param("formId"),
-      typeof body.message === "string" ? body.message : undefined,
-    );
+    const parsed = CancelFormRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+    await opencodeEngine.cancelForm(session, c.req.param("formId"), parsed.data.message);
     return c.json({ cancelled: true });
   });
 
@@ -206,23 +205,22 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
 
   app.patch("/api/v1/sessions/:id", async (c) => {
     const sessionId = c.req.param("id");
-    const body = (await c.req.json().catch(() => ({}))) as {
-      title?: unknown;
-      workspacePath?: unknown;
-    };
+    const parsed = UpdateSessionRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+    const { title, workspacePath } = parsed.data;
 
     let updated = null;
-    if (typeof body.title === "string") {
-      const title = body.title.trim().slice(0, 200);
-      if (!title) return c.json({ error: "Title cannot be empty" }, 400);
+    if (title !== undefined) {
       updated = await store.renameSession(sessionId, title);
       if (updated) {
         await opencodeEngine.syncSessionTitle(updated, title);
       }
     }
 
-    if (typeof body.workspacePath === "string" && body.workspacePath.trim()) {
-      const resolvedPath = resolveSessionWorkspace(body.workspacePath);
+    if (workspacePath !== undefined) {
+      const resolvedPath = resolveSessionWorkspace(workspacePath);
       if (!resolvedPath) {
         return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
       }
@@ -380,19 +378,12 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
 
-    const body = (await c.req.json().catch(() => ({}))) as {
-      keepCount?: unknown;
-      restoreFiles?: unknown;
-    };
-    const keepCount =
-      typeof body.keepCount === "number" && Number.isFinite(body.keepCount) && body.keepCount >= 0
-        ? Math.floor(body.keepCount)
-        : null;
-    if (keepCount === null) {
-      return c.json({ error: "Invalid keepCount" }, 400);
+    const parsed = TruncateSessionRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid keepCount", details: parsed.error.flatten() }, 400);
     }
-    const restoreFiles =
-      typeof body.restoreFiles === "boolean" ? body.restoreFiles : config.OPENCODE_REVERT_FILES;
+    const keepCount = parsed.data.keepCount;
+    const restoreFiles = parsed.data.restoreFiles ?? config.OPENCODE_REVERT_FILES;
 
     const discardsPartial = !discardPartialOnStop.has(sessionId);
     discardPartialOnStop.add(sessionId);

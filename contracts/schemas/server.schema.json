@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matrix-agent.local/contracts/server.schema.json",
+  "title": "OmniAgentServerState",
+  "description": "Agent-server REST state responses: workspace listing, health status, and the active-stream snapshot surfaced to Apple clients.",
+  "$defs": {
+    "ActiveStreamToolSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["callId", "engine", "toolName", "status", "startedAt"],
+      "properties": {
+        "callId": { "type": "string" },
+        "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
+        "toolName": { "type": "string" },
+        "status": { "type": "string" },
+        "startedAt": { "type": "string" },
+        "completedAt": { "type": "string" }
+      }
+    },
+    "ActiveStreamSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessionId", "messageId", "engine", "content", "reasoning", "tools", "diffs", "startedAt", "updatedAt"],
+      "properties": {
+        "sessionId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
+        "modelId": { "type": "string" },
+        "content": { "type": "string" },
+        "reasoning": { "type": "string" },
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/ActiveStreamToolSnapshot" } },
+        "parts": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/TranscriptPart" } },
+        "diffs": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/CodeDiffPayload" } },
+        "startedAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "WorkspaceDirectoryEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "isGitRepo"],
+      "properties": {
+        "name": { "type": "string" },
+        "path": { "type": "string" },
+        "isGitRepo": { "type": "boolean" }
+      }
+    },
+    "WorkspaceListResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["defaultWorkspace", "currentDir", "entries"],
+      "properties": {
+        "defaultWorkspace": { "type": "string" },
+        "currentDir": { "type": "string" },
+        "parentDir": { "type": "string" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/WorkspaceDirectoryEntry" } }
+      }
+    },
+    "OmniHealthServiceFlag": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "ServiceFlag",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "version": { "type": "string" },
+        "error": { "type": "string" }
+      }
+    },
+    "OmniHealthCloudFlag": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "CloudFlag",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["configured", "baseUrl", "model"],
+      "properties": {
+        "configured": { "type": "boolean" },
+        "baseUrl": { "type": "string" },
+        "model": { "type": "string" },
+        "provider": { "type": "string" }
+      }
+    },
+    "OmniHealthMlxModel": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "MlxModel",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role"],
+      "properties": {
+        "id": { "type": "string" },
+        "role": { "type": "string" }
+      }
+    },
+    "OmniHealthServices": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "Services",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["postgres", "mlxLocal", "opencodeV2", "mcpToolsCount"],
+      "properties": {
+        "postgres": { "$ref": "#/$defs/OmniHealthServiceFlag" },
+        "mlxLocal": { "$ref": "#/$defs/OmniHealthServiceFlag" },
+        "opencodeV2": { "$ref": "#/$defs/OmniHealthServiceFlag" },
+        "cloud": { "$ref": "#/$defs/OmniHealthCloudFlag" },
+        "mlxModels": { "type": "array", "items": { "$ref": "#/$defs/OmniHealthMlxModel" } },
+        "mcpToolsCount": { "type": "integer" }
+      }
+    },
+    "OmniHealthStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "timestamp", "services"],
+      "properties": {
+        "status": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "services": { "$ref": "#/$defs/OmniHealthServices" }
+      }
+    }
+  }
+}

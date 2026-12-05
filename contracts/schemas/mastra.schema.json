@@ -1,0 +1,289 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matrix-agent.local/contracts/mastra.schema.json",
+  "title": "OmniAgentMastraCapabilities",
+  "description": "Mastra native capability routes: memory, workflows, RAG, agent network, evals, telemetry. Request bounds mirror the engine-side clamps so a runaway client cannot exhaust local resources.",
+  "$defs": {
+    "RagDocType": {
+      "type": "string",
+      "enum": ["markdown", "text", "json", "html"]
+    },
+    "UpsertWorkingMemoryRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content"],
+      "properties": {
+        "content": { "type": "string", "minLength": 1, "maxLength": 50000, "x-ts-trim": true }
+      }
+    },
+    "RagIngestRequest": {
+      "description": "Cross-field rules (path-or-content, overlap < chunkSize) are enforced by the handwritten TS wrapper on top of this generated base.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096, "x-ts-trim": true },
+        "recursive": { "type": "boolean" },
+        "maxFiles": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Cap matches the engine clamp (1..300) in MatrixRagEngine.ingestPath." },
+        "title": { "type": "string", "maxLength": 255, "x-ts-trim": true, "description": "Missing/blank titles fall back to \"Untitled Note\" in the route." },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000000 },
+        "source": { "type": "string", "minLength": 1, "maxLength": 4096, "x-ts-trim": true },
+        "docType": { "$ref": "#/$defs/RagDocType" },
+        "chunkSize": { "type": "integer", "minimum": 100, "maximum": 4000, "description": "Default 700 in the engine; bounded to keep chunk counts sane." },
+        "overlap": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "metadata": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "RagQueryRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query"],
+      "properties": {
+        "query": { "type": "string", "minLength": 1, "maxLength": 4000, "x-ts-trim": true },
+        "topK": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Cap matches the engine clamp (1..30) in searchRagChunks." },
+        "minSimilarity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "sourcePrefix": { "type": "string", "minLength": 1, "maxLength": 1024, "x-ts-trim": true }
+      }
+    },
+    "NetworkRunRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task"],
+      "properties": {
+        "task": { "type": "string", "minLength": 1, "maxLength": 10000, "x-ts-trim": true },
+        "modelTier": { "$ref": "interaction.schema.json#/$defs/ModelTier" }
+      }
+    },
+    "EvalsRunRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output"],
+      "properties": {
+        "input": { "type": "string", "minLength": 1, "maxLength": 20000, "x-ts-trim": true },
+        "output": { "type": "string", "minLength": 1, "maxLength": 20000, "x-ts-trim": true },
+        "context": { "type": "string", "maxLength": 100000 },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 200, "x-ts-trim": true }
+      }
+    },
+    "MemorySearchHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "sourceMode", "content", "importance", "createdAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string" },
+        "sourceMode": { "type": "string" },
+        "content": { "type": "string" },
+        "importance": { "type": "number" },
+        "similarity": { "type": "number" },
+        "createdAt": { "type": "string" }
+      }
+    },
+    "WorkflowSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "supportsSuspendResume"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "supportsSuspendResume": { "type": "boolean" }
+      }
+    },
+    "WorkflowSuspendPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message": { "type": "string" },
+        "suggestedTitle": { "type": "string" },
+        "briefingPreview": { "type": "string" }
+      }
+    },
+    "WorkflowRunOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "savedToNotes": { "type": "boolean" },
+        "savedToMemory": { "type": "boolean" },
+        "title": { "type": "string" },
+        "briefingMarkdown": { "type": "string" },
+        "reportMarkdown": { "type": "string" }
+      }
+    },
+    "WorkflowRunResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "workflowId", "status"],
+      "properties": {
+        "runId": { "type": "string" },
+        "workflowId": { "type": "string" },
+        "status": { "type": "string" },
+        "suspendedSteps": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
+        "suspendPayload": { "$ref": "#/$defs/WorkflowSuspendPayload" },
+        "result": { "$ref": "#/$defs/WorkflowRunOutput" },
+        "error": { "type": "string" }
+      }
+    },
+    "RagStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["documentCount", "chunkCount"],
+      "properties": {
+        "documentCount": { "type": "integer", "default": 0 },
+        "chunkCount": { "type": "integer", "default": 0 }
+      }
+    },
+    "RagDocumentSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "title", "docType", "contentHash", "chunkCount", "createdAt", "updatedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "source": { "type": "string" },
+        "title": { "type": "string" },
+        "docType": { "type": "string" },
+        "contentHash": { "type": "string" },
+        "chunkCount": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "RagSearchHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chunkId", "documentId", "source", "title", "docType", "chunkIndex", "content", "similarity"],
+      "properties": {
+        "chunkId": { "type": "string" },
+        "documentId": { "type": "string" },
+        "source": { "type": "string" },
+        "title": { "type": "string" },
+        "docType": { "type": "string" },
+        "chunkIndex": { "type": "integer" },
+        "content": { "type": "string" },
+        "similarity": { "type": "number" }
+      }
+    },
+    "RagIngestPathResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["targetPath", "indexedCount", "skippedCount", "failedCount", "totalChunks"],
+      "properties": {
+        "targetPath": { "type": "string" },
+        "indexedCount": { "type": "integer" },
+        "skippedCount": { "type": "integer" },
+        "failedCount": { "type": "integer" },
+        "totalChunks": { "type": "integer" }
+      }
+    },
+    "RagIngestTextResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document", "skipped", "chunkCount"],
+      "properties": {
+        "document": { "$ref": "#/$defs/RagDocumentSummary" },
+        "skipped": { "type": "boolean" },
+        "chunkCount": { "type": "integer" }
+      }
+    },
+    "SpecialistAgentInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "role", "capabilities"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "capabilities": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "EvalScores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relevancy", "completeness", "safety", "overall"],
+      "properties": {
+        "relevancy": { "type": "number" },
+        "completeness": { "type": "number" },
+        "safety": { "type": "number" },
+        "faithfulness": { "type": "number" },
+        "overall": { "type": "number" }
+      }
+    },
+    "EvalRunRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "inputPreview", "outputPreview", "scores", "createdAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "source": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "inputPreview": { "type": "string" },
+        "outputPreview": { "type": "string" },
+        "scores": { "$ref": "#/$defs/EvalScores" },
+        "createdAt": { "type": "string" }
+      }
+    },
+    "EvalAverages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relevancy", "completeness", "safety", "overall"],
+      "properties": {
+        "relevancy": { "type": "number" },
+        "completeness": { "type": "number" },
+        "safety": { "type": "number" },
+        "overall": { "type": "number" }
+      }
+    },
+    "EvalSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["totalRuns", "averages", "recent"],
+      "properties": {
+        "totalRuns": { "type": "integer" },
+        "averages": { "$ref": "#/$defs/EvalAverages" },
+        "recent": { "type": "array", "items": { "$ref": "#/$defs/EvalRunRecord" } }
+      }
+    },
+    "AgentNetworkRunResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["networkName", "traceId", "modelId", "durationMs", "finalAnswer", "delegatedAgents", "interactionSummary", "evaluation"],
+      "properties": {
+        "networkName": { "type": "string" },
+        "traceId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "durationMs": { "type": "integer" },
+        "finalAnswer": { "type": "string" },
+        "delegatedAgents": { "type": "array", "items": { "type": "string" } },
+        "interactionSummary": { "type": "string" },
+        "evaluation": { "$ref": "#/$defs/EvalRunRecord" }
+      }
+    },
+    "TelemetrySpanRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["traceId", "spanId", "name", "status", "startTime", "durationMs"],
+      "properties": {
+        "traceId": { "type": "string" },
+        "spanId": { "type": "string" },
+        "name": { "type": "string" },
+        "status": { "type": "string" },
+        "startTime": { "type": "string" },
+        "durationMs": { "type": "integer" },
+        "errorMessage": { "type": "string" }
+      }
+    },
+    "TelemetrySummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceName", "otelEnabled", "totalSpans", "errorCount", "avgDurationMs"],
+      "properties": {
+        "serviceName": { "type": "string" },
+        "otelEnabled": { "type": "boolean" },
+        "otlpEndpoint": { "type": "string" },
+        "totalSpans": { "type": "integer" },
+        "errorCount": { "type": "integer" },
+        "avgDurationMs": { "type": "integer" }
+      }
+    }
+  }
+}

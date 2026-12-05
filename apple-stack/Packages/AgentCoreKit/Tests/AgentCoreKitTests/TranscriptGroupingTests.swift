@@ -8,7 +8,7 @@ final class TranscriptGroupingTests: XCTestCase {
 
     private func tool(
         _ id: String,
-        status: String,
+        status: ToolPartStatus,
         completedAt: String? = nil
     ) -> TranscriptPart {
         TranscriptPart(
@@ -30,7 +30,7 @@ final class TranscriptGroupingTests: XCTestCase {
     func testFoldsReasoningAndToolsButKeepsTextVisible() {
         let groups = TranscriptGrouping.groups([
             reasoning("r1", "inspect"),
-            tool("t1", status: "success"),
+            tool("t1", status: .success),
             text("x1", "final answer"),
         ])
 
@@ -49,7 +49,7 @@ final class TranscriptGroupingTests: XCTestCase {
     func testKeepsTextBeforeToolsOutsideTheFold() {
         let groups = TranscriptGrouping.groups([
             text("x1", "plan"),
-            tool("t1", status: "success"),
+            tool("t1", status: .success),
             text("x2", "done"),
         ])
 
@@ -63,9 +63,9 @@ final class TranscriptGroupingTests: XCTestCase {
         let groups = TranscriptGrouping.groups([
             reasoning("r1", "first"),
             reasoning("r2", "second"),
-            tool("t1", status: "success"),
+            tool("t1", status: .success),
             text("x1", "answer"),
-            tool("t2", status: "success"),
+            tool("t2", status: .success),
         ])
 
         XCTAssertEqual(groups.count, 3)
@@ -82,8 +82,8 @@ final class TranscriptGroupingTests: XCTestCase {
     func testSummaryReportsCountsStatusAndDuration() {
         let summary = TranscriptGrouping.summarize([
             reasoning("r1", "plan"),
-            tool("t1", status: "success", completedAt: "2026-12-04T10:00:01.000Z"),
-            tool("t2", status: "error", completedAt: "2026-12-04T10:00:03.500Z"),
+            tool("t1", status: .success, completedAt: "2026-12-04T10:00:01.000Z"),
+            tool("t2", status: .error, completedAt: "2026-12-04T10:00:03.500Z"),
         ])
 
         XCTAssertEqual(summary.toolCount, 2)

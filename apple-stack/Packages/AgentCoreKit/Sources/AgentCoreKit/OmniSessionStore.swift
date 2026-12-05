@@ -457,10 +457,10 @@ public final class OmniSessionStore {
                   let toolName = part.toolName else { return nil }
             let status: TranscriptToolItem.ToolStatus
             switch part.status {
-            case "error": status = .error
-            case "running": status = .running
-            case "success": status = .success
-            default: status = part.completedAt == nil ? .running : .success
+            case .error: status = .error
+            case .running: status = .running
+            case .success: status = .success
+            case .none: status = part.completedAt == nil ? .running : .success
             }
             return TranscriptToolItem(callId: callId, toolName: toolName, status: status)
         }
@@ -485,7 +485,7 @@ public final class OmniSessionStore {
                     partId: tool.callId,
                     callId: tool.callId,
                     toolName: tool.toolName,
-                    status: tool.status.rawValue
+                    status: ToolPartStatus(rawValue: tool.status.rawValue) ?? .running
                 )
             )
         }
@@ -568,7 +568,7 @@ public final class OmniSessionStore {
     ) -> [TranscriptPart] {
         let completedAt = ISO8601DateFormatter().string(from: Date())
         return parts.map { part in
-            guard part.kind == .tool, part.status == "running" else { return part }
+            guard part.kind == .tool, part.status == .running else { return part }
             return TranscriptPart(
                 kind: part.kind,
                 partId: part.partId,
@@ -576,7 +576,7 @@ public final class OmniSessionStore {
                 callId: part.callId,
                 toolName: part.toolName,
                 args: part.args,
-                status: "error",
+                status: .error,
                 result: part.result ?? .string(reason),
                 startedAt: part.startedAt,
                 completedAt: completedAt

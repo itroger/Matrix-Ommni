@@ -152,8 +152,8 @@ public final class TranscriptBridgeSync {
                         .tool,
                         id: id,
                         toolName: part.toolName ?? part.callId ?? "tool",
-                        toolStatus: wireToolStatus(part.status, completedAt: part.completedAt),
-                        streaming: entry.streaming && part.status == "running"
+                        toolStatus: wireToolStatus(part.status?.rawValue, completedAt: part.completedAt),
+                        streaming: entry.streaming && part.status == .running
                     )
                 case .text:
                     push(.assistant, id: id, content: part.text ?? "", streaming: entry.streaming)
@@ -200,7 +200,7 @@ public final class TranscriptBridgeSync {
                     partId: tool.callId,
                     callId: tool.callId,
                     toolName: tool.toolName,
-                    status: tool.status.rawValue
+                    status: ToolPartStatus(rawValue: tool.status.rawValue) ?? .running
                 )
             )
         }

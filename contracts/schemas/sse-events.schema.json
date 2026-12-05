@@ -2,33 +2,452 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://matrix-agent.local/contracts/sse-events.schema.json",
   "title": "OmniAgentSSEEvents",
-  "description": "Unified SSE event envelope broadcast from Hono agent-server to CLI, Web, macOS, and iOS clients.",
-  "type": "object",
-  "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
-  "properties": {
-    "eventId": { "type": "string" },
-    "sessionId": { "type": "string" },
-    "timestamp": { "type": "string", "format": "date-time" },
-    "type": {
+  "description": "Unified SSE event bus envelope, per-event payloads, and the full typed event union broadcast from the Hono agent-server to CLI, Web, macOS and iOS clients.",
+  "$ref": "#/$defs/OmniSSEEvent",
+  "$defs": {
+    "TranscriptPartKind": {
       "type": "string",
-      "enum": [
-        "session.updated",
-        "mode.switched",
-        "message.started",
-        "message.completed",
-        "message.part.started",
-        "message.part.delta",
-        "message.part.updated",
-        "code.diff",
-        "form.requested",
-        "form.resolved",
-        "approval.requested",
-        "approval.resolved",
-        "memory.synced",
-        "heartbeat",
-        "error"
+      "enum": ["text", "reasoning", "tool"]
+    },
+    "ToolPartStatus": {
+      "type": "string",
+      "enum": ["running", "success", "error"]
+    },
+    "TranscriptPart": {
+      "description": "Ordered assistant output part, mirroring OpenCode's SessionMessageAssistant.content[]. Strict discriminated union in TS; tolerant flat struct in Swift (x-swift-flat).",
+      "x-swift-flat": true,
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "partId", "text"],
+          "properties": {
+            "kind": { "const": "text" },
+            "partId": { "type": "string" },
+            "text": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "partId", "text"],
+          "properties": {
+            "kind": { "const": "reasoning" },
+            "partId": { "type": "string" },
+            "text": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "partId", "callId", "toolName", "args", "status", "startedAt"],
+          "properties": {
+            "kind": { "const": "tool" },
+            "partId": { "type": "string" },
+            "callId": { "type": "string" },
+            "toolName": { "type": "string" },
+            "args": { "type": "object", "additionalProperties": true },
+            "status": { "$ref": "#/$defs/ToolPartStatus" },
+            "result": { "$ref": "interaction.schema.json#/$defs/AnyJSON" },
+            "startedAt": { "type": "string" },
+            "completedAt": { "type": "string" }
+          }
+        }
       ]
     },
-    "payload": { "type": "object" }
+    "CodeDiffPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filePath", "originalContent", "modifiedContent", "unifiedDiff"],
+      "properties": {
+        "filePath": { "type": "string" },
+        "originalContent": { "type": "string" },
+        "modifiedContent": { "type": "string" },
+        "unifiedDiff": { "type": "string" },
+        "language": { "type": "string" },
+        "additions": { "type": "integer", "minimum": 0, "description": "OpenCode per-file stats, when available." },
+        "deletions": { "type": "integer", "minimum": 0 },
+        "status": {
+          "type": "string",
+          "enum": ["added", "deleted", "modified"]
+        },
+        "messageId": { "type": "string", "description": "Assistant message that produced this diff (for precise Web attachment)." }
+      }
+    },
+    "TokenUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "promptTokens": { "type": ["integer", "null"] },
+        "completionTokens": { "type": ["integer", "null"] }
+      },
+      "description": "The TS wrapper clamps null/NaN/negative values to 0; the raw generated schema only validates."
+    },
+    "FormOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "label"],
+      "properties": {
+        "value": { "type": "string" },
+        "label": { "type": "string" },
+        "description": { "type": "string" }
+      }
+    },
+    "FormField": {
+      "type": "object",
+      "description": "Open question-form field; unknown extra keys are preserved (TS passthrough).",
+      "additionalProperties": true,
+      "required": ["key", "type"],
+      "properties": {
+        "key": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "required": { "type": "boolean" },
+        "hidden": { "type": "boolean" },
+        "placeholder": { "type": "string" },
+        "default": { "$ref": "interaction.schema.json#/$defs/AnyJSON", "x-swift-type": "FormAnswerValue?" },
+        "url": { "type": "string" },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/FormOption" } }
+      }
+    },
+    "FormRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sessionId", "title", "fields"],
+      "properties": {
+        "id": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "title": { "type": "string" },
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/FormField" } }
+      }
+    },
+    "FormResolutionStatus": {
+      "type": "string",
+      "enum": ["answered", "cancelled"]
+    },
+    "SessionUpdatedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session"],
+      "properties": {
+        "session": { "$ref": "interaction.schema.json#/$defs/Session" }
+      }
+    },
+    "ModeSwitchedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "bridgedMemoryCount"],
+      "properties": {
+        "from": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
+        "to": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
+        "bridgedMemoryCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "MessageStartedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageId", "engine", "modelId"],
+      "properties": {
+        "messageId": { "type": "string" },
+        "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
+        "modelId": { "type": "string" }
+      }
+    },
+    "MessageCompletedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageId", "content", "engine", "modelId"],
+      "properties": {
+        "messageId": { "type": "string" },
+        "content": { "type": "string", "description": "Flattened text projection for backwards compatibility." },
+        "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
+        "modelId": { "type": "string" },
+        "parts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TranscriptPart" },
+          "description": "Authoritative ordered parts from OpenCode's final assistant message."
+        },
+        "finish": { "type": "string", "description": "OpenCode assistant message finish reason (stop/length/tool-calls/error/...)." },
+        "error": {
+          "$ref": "interaction.schema.json#/$defs/MessageError",
+          "description": "OpenCode assistant message error, if the turn ended in failure."
+        },
+        "interrupted": { "type": "boolean", "description": "True when the turn was aborted/interrupted rather than completed normally." },
+        "reasoning": { "type": "string", "description": "Authoritative reasoning text (reconciles missed reasoning deltas)." },
+        "usage": { "$ref": "#/$defs/TokenUsage" }
+      }
+    },
+    "MessagePartPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageId", "part"],
+      "properties": {
+        "messageId": { "type": "string" },
+        "part": { "$ref": "#/$defs/TranscriptPart" }
+      }
+    },
+    "MessagePartDeltaKind": {
+      "type": "string",
+      "enum": ["text", "reasoning"]
+    },
+    "MessagePartDeltaPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageId", "partId", "kind", "delta"],
+      "properties": {
+        "messageId": { "type": "string" },
+        "partId": { "type": "string" },
+        "kind": { "$ref": "#/$defs/MessagePartDeltaKind" },
+        "delta": { "type": "string" }
+      }
+    },
+    "FormRequestedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["form"],
+      "properties": {
+        "form": { "$ref": "#/$defs/FormRequest" }
+      }
+    },
+    "FormResolvedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["formId", "status"],
+      "properties": {
+        "formId": { "type": "string" },
+        "status": { "$ref": "#/$defs/FormResolutionStatus" }
+      }
+    },
+    "ApprovalRequestedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request"],
+      "properties": {
+        "request": { "$ref": "approval.schema.json#/$defs/ApprovalRequest" }
+      }
+    },
+    "ApprovalResolvedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request"],
+      "properties": {
+        "request": { "$ref": "approval.schema.json#/$defs/ApprovalRequest" }
+      }
+    },
+    "MemorySyncedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fromMode", "toMode", "entriesSynced"],
+      "properties": {
+        "fromMode": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
+        "toMode": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
+        "entriesSynced": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "HeartbeatPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["activeConnections"],
+      "properties": {
+        "activeConnections": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ErrorPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "recoverable"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "recoverable": { "type": "boolean" }
+      }
+    },
+    "OmniSSEEvent": {
+      "description": "Typed SSE event union. TS emits a strict z.discriminatedUnion on `type`; Swift keeps a handwritten tolerant OmniSSEEvent enum (see Contracts.swift) built from these payloads.",
+      "x-swift-ignore": true,
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "session.updated" },
+            "payload": { "$ref": "#/$defs/SessionUpdatedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "mode.switched" },
+            "payload": { "$ref": "#/$defs/ModeSwitchedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "message.started" },
+            "payload": { "$ref": "#/$defs/MessageStartedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "message.completed" },
+            "payload": { "$ref": "#/$defs/MessageCompletedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "message.part.started" },
+            "payload": { "$ref": "#/$defs/MessagePartPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "message.part.updated" },
+            "payload": { "$ref": "#/$defs/MessagePartPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "message.part.delta" },
+            "payload": { "$ref": "#/$defs/MessagePartDeltaPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "code.diff" },
+            "payload": { "$ref": "#/$defs/CodeDiffPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "form.requested" },
+            "payload": { "$ref": "#/$defs/FormRequestedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "form.resolved" },
+            "payload": { "$ref": "#/$defs/FormResolvedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "approval.requested" },
+            "payload": { "$ref": "#/$defs/ApprovalRequestedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "approval.resolved" },
+            "payload": { "$ref": "#/$defs/ApprovalResolvedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "memory.synced" },
+            "payload": { "$ref": "#/$defs/MemorySyncedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "heartbeat" },
+            "payload": { "$ref": "#/$defs/HeartbeatPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "error" },
+            "payload": { "$ref": "#/$defs/ErrorPayload" }
+          }
+        }
+      ]
+    }
   }
 }

@@ -10,6 +10,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  contracts:
+    name: Contract codegen drift check
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Regenerate TS & Swift from contracts/schemas and compare
+        run: bun contracts/codegen/generate.ts --check
+
   ts-stack:
     name: Bun tests & typecheck
     runs-on: macos-14

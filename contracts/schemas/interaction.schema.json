@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://matrix-agent.local/contracts/interaction.schema.json",
   "title": "OmniAgentInteraction",
-  "description": "Cross-platform interaction modes, sessions, and message contracts shared by TS (CLI/Web/Server) and Swift 6 (macOS/iOS).",
+  "description": "Cross-platform interaction modes, sessions, messages and REST request bodies shared by TS (CLI/Web/Server) and Swift 6 (macOS/iOS).",
   "$defs": {
     "InteractionMode": {
       "type": "string",
@@ -15,11 +15,20 @@
     },
     "ModelTier": {
       "type": "string",
-      "enum": ["auto", "local", "cloud-fast", "cloud-reasoning"]
+      "enum": ["local", "cloud-fast", "cloud-reasoning"],
+      "description": "No \"auto\" tier in the live protocol; legacy DB rows storing \"auto\" are normalized by the model router."
     },
     "MessageRole": {
       "type": "string",
       "enum": ["system", "user", "assistant", "tool"]
+    },
+    "EngineKind": {
+      "type": "string",
+      "enum": ["mastra", "opencode"]
+    },
+    "AnyJSON": {
+      "description": "Arbitrary JSON value (TS: unknown; Swift: JSONValue).",
+      "x-any": true
     },
     "Session": {
       "type": "object",
@@ -37,6 +46,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       }
     },
+    "MessageError": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "MessageMetadata": {
+      "type": "object",
+      "description": "Open object: unknown extra keys are preserved (TS passthrough, Swift ignores extras).",
+      "additionalProperties": true,
+      "properties": {
+        "modelId": { "type": "string" },
+        "reasoning": { "type": "string" },
+        "tools": { "type": "array", "items": { "$ref": "server.schema.json#/$defs/ActiveStreamToolSnapshot" } },
+        "diffs": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/CodeDiffPayload" } },
+        "parts": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/TranscriptPart" } },
+        "finish": { "type": "string" },
+        "interrupted": { "type": "boolean" },
+        "error": { "$ref": "#/$defs/MessageError" }
+      }
+    },
     "Message": {
       "type": "object",
       "additionalProperties": false,
@@ -48,8 +80,109 @@
         "mode": { "$ref": "#/$defs/InteractionMode" },
         "content": { "type": "string" },
         "platform": { "$ref": "#/$defs/ClientPlatform" },
-        "metadata": { "type": "object" },
+        "metadata": { "$ref": "#/$defs/MessageMetadata", "default": {} },
         "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "PromptContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "activeApp": { "type": "string" },
+        "selectedText": { "type": "string" },
+        "activeFilePath": { "type": "string" },
+        "cursorLine": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ChatAttachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "mime", "data"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "mime": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "data": { "type": "string", "minLength": 1, "description": "Base64 payload (no data: prefix)." },
+        "size": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SendMessageRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content"],
+      "properties": {
+        "content": { "type": "string", "minLength": 1 },
+        "platform": { "$ref": "#/$defs/ClientPlatform", "default": "cli" },
+        "modelTier": { "$ref": "#/$defs/ModelTier" },
+        "localModelId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Explicit MLX model id when `modelTier` is `local` (e.g. the 26B vs E4B)."
+        },
+        "context": { "$ref": "#/$defs/PromptContext" },
+        "attachments": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/ChatAttachment" } }
+      }
+    },
+    "CreateSessionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "$ref": "#/$defs/InteractionMode", "default": "chat" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "workspacePath": { "type": "string" },
+        "modelTier": { "$ref": "#/$defs/ModelTier", "default": "local" }
+      }
+    },
+    "SwitchModeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "$ref": "#/$defs/InteractionMode" },
+        "workspacePath": { "type": "string" },
+        "syncMemory": { "type": "boolean", "default": true }
+      }
+    },
+    "UpdateSessionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200, "x-ts-trim": true },
+        "workspacePath": { "type": "string", "minLength": 1, "x-ts-trim": true }
+      }
+    },
+    "TruncateSessionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keepCount"],
+      "properties": {
+        "keepCount": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "restoreFiles": { "type": "boolean" }
+      }
+    },
+    "FormReplyRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer"],
+      "properties": {
+        "answer": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string" },
+              { "type": "number" },
+              { "type": "boolean" },
+              { "type": "array", "items": { "type": "string" } }
+            ]
+          },
+          "x-swift-type": "[String: FormAnswerValue]"
+        }
+      }
+    },
+    "CancelFormRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message": { "type": "string", "maxLength": 2000 }
       }
     }
   }
