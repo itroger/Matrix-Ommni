@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// Borderless, translucent Spotlight-style `NSPanel` for instant Matrix Agent invocation.
@@ -24,7 +25,7 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
             existing.contentView = makeVibrancyContainer(wrapping: hostingView)
         } else {
             let created = KeyablePanel(
-                contentRect: NSRect(x: 0, y: 0, width: 700, height: 520),
+                contentRect: NSRect(x: 0, y: 0, width: 720, height: 560),
                 styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
@@ -41,9 +42,18 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
             targetPanel = created
         }
 
-        centerOnActiveScreen(targetPanel)
+        if targetPanel.frame.origin == .zero || !isVisibleOnAnyScreen(targetPanel) {
+            centerOnActiveScreen(targetPanel)
+        }
+
+        targetPanel.alphaValue = 0
         targetPanel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            targetPanel.animator().alphaValue = 1
+        }
     }
 
     public func hide() {
@@ -60,7 +70,7 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 18
+        effect.layer?.cornerRadius = 20
         effect.layer?.masksToBounds = true
         effect.addSubview(child)
         NSLayoutConstraint.activate([
@@ -70,6 +80,10 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
             child.bottomAnchor.constraint(equalTo: effect.bottomAnchor)
         ])
         return effect
+    }
+
+    private func isVisibleOnAnyScreen(_ window: NSWindow) -> Bool {
+        NSScreen.screens.contains { $0.visibleFrame.intersects(window.frame) }
     }
 
     private func centerOnActiveScreen(_ window: NSWindow) {
