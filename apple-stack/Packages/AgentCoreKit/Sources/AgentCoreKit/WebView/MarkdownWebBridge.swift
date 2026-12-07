@@ -172,6 +172,11 @@ public final class MarkdownWebBridge: NSObject {
         public var fontSize: Int = 15
         public var schemeHost: String = "local"
         public var rootSubdirectory: String = "WebAssets"
+        /// Translucent-host mode (macOS floating launcher): injects
+        /// `data-translucent="true"` on the document root at documentStart
+        /// so the render bundle's page background turns transparent and
+        /// the WKWebView blends into the vibrancy panel behind it.
+        public var translucentBackground: Bool = false
         public init() {}
     }
 
@@ -224,9 +229,13 @@ public final class MarkdownWebBridge: NSObject {
         let userContentController = WKUserContentController()
         // Initial CSS variables at documentStart — beats first paint, so the
         // web layer never flashes the wrong theme on cold boot.
+        // Translucent hosts additionally mark the document root so the page
+        // background (theme.css `html, body { background-color: var(--cl-canvas) }`)
+        // is overridden to transparent before the first paint.
         let themeBootstrap = """
         (() => {
           document.documentElement.dataset.bridgeTheme = "\(configuration.theme)";
+          \(configuration.translucentBackground ? #"document.documentElement.dataset.translucent = "true";"# : "")
           document.documentElement.style.setProperty('--native-font-size', "\(configuration.fontSize)px");
         })();
         """

@@ -86,7 +86,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var config = MarkdownWebBridge.Configuration()
         config.theme = preferredTheme == "light" ? "light" : "dark"
         webBridge = MarkdownWebBridge(configuration: config)
-        floatingWebBridge = MarkdownWebBridge(configuration: config)
+        // Floating launcher only: the vibrancy NSPanel shows through the
+        // webview (transparent page background via `data-translucent`), so
+        // the transcript area shares the composer strip's surface instead
+        // of sitting on an opaque `--cl-canvas` rectangle.
+        var floatingConfig = config
+        floatingConfig.translucentBackground = true
+        floatingWebBridge = MarkdownWebBridge(configuration: floatingConfig)
         super.init()
     }
 

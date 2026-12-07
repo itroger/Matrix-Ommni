@@ -102,13 +102,13 @@ public struct LauncherView: View {
                 composerSection
             }
         }
-        .background(
-            LinearGradient(
-                colors: [palette.canvas.opacity(0.18), Color.clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+        // One continuous surface for the whole panel interior — the same
+        // `canvas` tint the composer strip uses, applied flat across the
+        // entire content area. The webview page background is transparent
+        // (bridge `translucentBackground`), so the streaming transcript
+        // sits on this exact color and reads seamless with the composer
+        // below it — no divider, no gradient step.
+        .background(palette.canvas.opacity(0.18))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(
@@ -421,12 +421,9 @@ public struct LauncherView: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 11)
-        .background(palette.canvas.opacity(0.18))
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(palette.border.opacity(0.65))
-                .frame(height: 1)
-        }
+        // No divider and no extra background here: the panel interior is
+        // one flat `canvas` surface (see the body background), so the
+        // composer blends into the (transparent) transcript area above.
     }
 
     /// Both modes mount the exact same full composer card as the main

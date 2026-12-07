@@ -155,6 +155,17 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Translucent host mode (macOS floating launcher): the Swift bridge marks
+   the document root with data-translucent="true" at documentStart. The
+   page background goes fully transparent so the WKWebView blends into the
+   vibrancy NSPanel and the transcript area reads as one continuous surface
+   with the native composer strip below it. Opaque hosts (main window /
+   Web workbench) are unaffected — they never set the attribute. */
+html[data-translucent="true"],
+html[data-translucent="true"] body {
+  background-color: transparent;
+}
+
 /* Warm subtle scrollbars matching Claude Code */
 * {
   scrollbar-width: thin;
