@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  type HealthStatus,
-  normalizeAuthToken,
-  OmniClient,
-} from "@matrix-agent/client-sdk";
+import { type HealthStatus, OmniClient } from "@matrix-agent/client-sdk";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApprovals } from "./use-approvals.ts";
@@ -26,15 +22,13 @@ export type { TranscriptEntry as WebTranscriptEntry } from "@matrix-agent/client
 const DEFAULT_SERVER_URL =
   process.env.NEXT_PUBLIC_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
 
-const BUILT_IN_AUTH_TOKEN = normalizeAuthToken(process.env.NEXT_PUBLIC_OMNI_AUTH_TOKEN);
-
 /**
  * Thin facade composing the focused workbench hooks (sessions, stream,
  * approvals, workspace) on top of the shared zustand store. The returned
  * object shape is the public contract consumed by Workbench.tsx.
  */
 export function useOmniWorkbench() {
-  const [authToken, setAuthToken] = useState<string | undefined>(BUILT_IN_AUTH_TOKEN);
+  const [authToken, setAuthToken] = useState<string | undefined>(undefined);
   const client = useMemo(
     () =>
       new OmniClient({
@@ -58,10 +52,11 @@ export function useOmniWorkbench() {
   const localModelByMode = useOmniWorkbenchStore((s) => s.localModelByMode);
   const setSelectedDiffPath = useOmniWorkbenchStore((s) => s.setSelectedDiffPath);
 
-  // The agent server generates a per-machine token on first start. When the
-  // Next build did not inline one, ask the same-origin web route for it.
+  // The agent server generates a per-machine token on first start and stores
+  // it in the macOS Keychain. The browser bundle must never inline it
+  // (NEXT_PUBLIC_* would expose it to the LAN), so fetch it from the
+  // same-origin web route, which is restricted to loopback hosts.
   useEffect(() => {
-    if (BUILT_IN_AUTH_TOKEN) return;
     let cancelled = false;
     void fetch("/api/local-token")
       .then((res) => (res.ok ? (res.json() as Promise<{ token?: string | null }>) : null))

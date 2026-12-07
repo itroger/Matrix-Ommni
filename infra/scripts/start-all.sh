@@ -170,7 +170,9 @@ if [ -n "${OMNI_AUTH_TOKEN:-}" ] && [ "${OMNI_AUTH_TOKEN}" != "change-me-in-tail
   printf 'add-generic-password -U -s %s -a %s -w %s\n' \
     "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$OMNI_AUTH_TOKEN" \
     | security -i -q >/dev/null 2>&1 || true
-  export NEXT_PUBLIC_OMNI_AUTH_TOKEN="${OMNI_AUTH_TOKEN}"
+  # NOTE: never export this as NEXT_PUBLIC_* — Next.js inlines those into the
+  # unauthenticated browser bundle. The web UI fetches it server-side via the
+  # loopback-only /api/local-token route instead.
 else
   OMNI_AUTH_TOKEN="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '[:space:]' || true)"
   if [ -z "$OMNI_AUTH_TOKEN" ] && [ -f "$LOG_DIR/auth-token" ]; then
@@ -184,7 +186,6 @@ else
   fi
   if [ -n "$OMNI_AUTH_TOKEN" ]; then
     export OMNI_AUTH_TOKEN
-    export NEXT_PUBLIC_OMNI_AUTH_TOKEN="${OMNI_AUTH_TOKEN}"
   fi
 fi
 
@@ -195,7 +196,9 @@ elif curl -sf "http://127.0.0.1:${WEB_PORT}" >/dev/null 2>&1; then
   echo "  [4/6] Web workbench already running on :${WEB_PORT}"
 else
   echo "  [4/6] Starting web workbench on :${WEB_PORT}..."
-  nohup bun run --cwd "$ROOT_DIR/ts-stack/apps/web" dev -- --port "$WEB_PORT" \
+  # Bind to loopback only: binding 0.0.0.0 would expose the workbench (and any
+  # token it holds) to every device on the LAN.
+  nohup bun run --cwd "$ROOT_DIR/ts-stack/apps/web" dev -- --port "$WEB_PORT" --hostname 127.0.0.1 \
     >"$LOG_DIR/web.log" 2>&1 &
   echo $! >"$LOG_DIR/web.pid"
   echo "$WEB_PORT" >"$LOG_DIR/web.port"
