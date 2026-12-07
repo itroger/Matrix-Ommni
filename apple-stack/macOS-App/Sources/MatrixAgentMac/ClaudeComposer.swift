@@ -47,8 +47,6 @@ public struct ClaudeModelPickerButton: View {
         let title: String
         let modelId: String
         let source: String
-        let description: String
-        let icon: String
         let tint: Color
         let ready: Bool
     }
@@ -67,10 +65,6 @@ public struct ClaudeModelPickerButton: View {
                 title: ModelDisplayName.local(model.id),
                 modelId: model.id,
                 source: "MLX",
-                description: model.role == "primary"
-                    ? "本地大模型 · 推理更慢、占用更多统一内存"
-                    : "Apple Silicon 本地统一内存推理 · 隐私零外发",
-                icon: "cpu",
                 tint: palette.sage,
                 ready: mlxReady
             )
@@ -83,8 +77,6 @@ public struct ClaudeModelPickerButton: View {
                 title: ModelDisplayName.cloud(cloudModelId),
                 modelId: cloudModelId,
                 source: "DeepSeek",
-                description: cloudReady ? "DeepSeek 官方直连已就绪" : "需配置 DEEPSEEK_API_KEY（当前回退 MLX）",
-                icon: "globe",
                 tint: palette.amber,
                 ready: cloudReady
             )
@@ -96,9 +88,12 @@ public struct ClaudeModelPickerButton: View {
             isPopoverPresented.toggle()
         } label: {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(currentDisplay.isCloud ? palette.amber : palette.sage)
-                    .frame(width: 6, height: 6)
+                // Web parity: official brand logo instead of the tinted dot.
+                if currentDisplay.isCloud {
+                    DeepSeekLogoView(size: 14)
+                } else {
+                    GemmaLogoView(size: 14)
+                }
 
                 Text(currentDisplay.shortName)
                     .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
@@ -174,12 +169,16 @@ public struct ClaudeModelPickerButton: View {
                     isPopoverPresented = false
                 } label: {
                     HStack(alignment: .top, spacing: 6) {
-                        // Web parity: inline h-3.5 source icon before the title
-                        // (no tinted 28pt tile).
-                        Image(systemName: opt.icon)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(opt.tint)
-                            .padding(.top, 1.5)
+                        // Web parity: official brand logo before the title
+                        // (Gemma for local MLX, DeepSeek for cloud).
+                        Group {
+                            if opt.source == "MLX" {
+                                GemmaLogoView(size: 14)
+                            } else {
+                                DeepSeekLogoView(size: 14)
+                            }
+                        }
+                        .padding(.top, 1)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
@@ -199,16 +198,6 @@ public struct ClaudeModelPickerButton: View {
                                 .padding(.vertical, 1.5)
                                 .background(opt.tint.opacity(0.12), in: Capsule())
                             }
-
-                            Text(opt.modelId)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(palette.inkMuted)
-                                .lineLimit(1)
-
-                            Text(opt.description)
-                                .font(.system(size: 11))
-                                .foregroundStyle(palette.inkDim)
-                                .lineLimit(2)
                         }
 
                         Spacer(minLength: 4)

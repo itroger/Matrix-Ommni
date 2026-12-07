@@ -20,9 +20,9 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronIcon,
-  CpuIcon,
+  DeepSeekIcon,
   FolderIcon,
-  GlobeIcon,
+  GemmaIcon,
   LockIcon,
   PlusIcon,
   SparkIcon,
@@ -468,6 +468,11 @@ export const Composer = memo(function Composer({
               : `${modelDisplay.fullModel} (${modelDisplay.source})`
           }
         >
+          {modelDisplay.source === "MLX" ? (
+            <GemmaIcon className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <DeepSeekIcon className="h-3.5 w-3.5 shrink-0" />
+          )}
           <span className="font-medium text-ink">{modelDisplay.shortName}</span>
           <span className="rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
             {modelDisplay.source}
@@ -510,16 +515,16 @@ export const Composer = memo(function Composer({
                       setPickerOpen(false);
                     }}
                     className={cn(
-                      "flex w-full items-start justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
+                      "flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
                       selected ? "bg-surface-hover" : "hover:bg-surface-active/70",
                     )}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         {opt.source === "MLX" ? (
-                          <CpuIcon className="h-3.5 w-3.5 shrink-0 text-sage" />
+                          <GemmaIcon className="h-3.5 w-3.5 shrink-0" />
                         ) : (
-                          <GlobeIcon className="h-3.5 w-3.5 shrink-0 text-amber" />
+                          <DeepSeekIcon className="h-3.5 w-3.5 shrink-0" />
                         )}
                         <span className="truncate text-xs font-semibold text-ink">
                           {opt.title}
@@ -541,15 +546,9 @@ export const Composer = memo(function Composer({
                           {opt.source}
                         </span>
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">
-                        {opt.modelId}
-                      </div>
-                      <div className="mt-0.5 text-[11px] leading-snug text-ink-dim">
-                        {opt.desc}
-                      </div>
                     </div>
 
-                    <div className="pt-0.5">
+                    <div>
                       {selected && (
                         <CheckIcon className="h-4 w-4 shrink-0 text-terracotta" />
                       )}
