@@ -52,6 +52,8 @@ export {
   RagStatsSchema,
   RagDocumentSummarySchema,
   RagSearchHitSchema,
+  RagIngestFileStatusSchema,
+  RagIngestFileEntrySchema,
   RagIngestPathResultSchema,
   RagIngestTextResultSchema,
   SpecialistAgentInfoSchema,
@@ -59,8 +61,10 @@ export {
   EvalRunRecordSchema,
   EvalAveragesSchema,
   EvalSummarySchema,
+  NetworkInteractionEntrySchema,
   AgentNetworkRunResultSchema,
   TelemetrySpanRecordSchema,
+  TelemetryOperationStatsSchema,
   TelemetrySummarySchema,
 } from "./generated/contracts.ts";
 
@@ -78,6 +82,8 @@ export type {
   RagStats,
   RagDocumentSummary,
   RagSearchHit,
+  RagIngestFileStatus,
+  RagIngestFileEntry,
   RagIngestPathResult,
   RagIngestTextResult,
   SpecialistAgentInfo,
@@ -85,7 +91,9 @@ export type {
   EvalRunRecord,
   EvalAverages,
   EvalSummary,
+  NetworkInteractionEntry,
   AgentNetworkRunResult,
   TelemetrySpanRecord,
+  TelemetryOperationStats,
   TelemetrySummary,
 } from "./generated/contracts.ts";

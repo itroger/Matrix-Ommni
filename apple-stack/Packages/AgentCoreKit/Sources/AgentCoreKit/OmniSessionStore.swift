@@ -236,7 +236,7 @@ public final class OmniSessionStore {
                     TranscriptToolItem(
                         callId: $0.callId,
                         toolName: $0.toolName,
-                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .success
+                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .success
                     )
                 }
                 let storedParts = message.metadata?.parts ?? []
@@ -273,7 +273,7 @@ public final class OmniSessionStore {
                     TranscriptToolItem(
                         callId: $0.callId,
                         toolName: $0.toolName,
-                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status) ?? .running
+                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .running
                     )
                 }
                 mapped.append(
@@ -285,14 +285,14 @@ public final class OmniSessionStore {
                         content: live.content,
                         reasoning: live.reasoning,
                         tools: liveTools,
-                        parts: (live.parts?.isEmpty == false)
-                            ? (live.parts ?? [])
-                            : self.legacyParts(
+                        parts: live.parts.isEmpty
+                            ? self.legacyParts(
                                 id: live.messageId,
                                 content: live.content,
                                 reasoning: live.reasoning,
                                 tools: liveTools
-                            ),
+                            )
+                            : live.parts,
                         diffs: live.diffs,
                         streaming: true,
                         error: nil,

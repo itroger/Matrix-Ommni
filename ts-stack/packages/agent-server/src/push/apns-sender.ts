@@ -383,7 +383,7 @@ export class ApnsPushService {
               authorization: `bearer ${this.providerToken()}`,
               "apns-topic": this.topic,
               "apns-push-type": "liveactivity",
-              "apns-priority": 10,
+              "apns-priority": "10",
               "content-type": "application/json",
             },
             body,

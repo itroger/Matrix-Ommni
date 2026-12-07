@@ -77,11 +77,16 @@ export const MessageErrorSchema = z.object({
 });
 export type MessageError = z.infer<typeof MessageErrorSchema>;
 
+export const ToolPartStatusSchema = z.enum(["running", "success", "error"]);
+export type ToolPartStatus = z.infer<typeof ToolPartStatusSchema>;
+
 export const ActiveStreamToolSnapshotSchema = z.object({
   "callId": z.string(),
   "engine": EngineKindSchema,
   "toolName": z.string(),
-  "status": z.string(),
+  "args": z.record(z.string(), z.unknown()),
+  "status": ToolPartStatusSchema,
+  "result": z.unknown().optional(),
   "startedAt": z.string(),
   "completedAt": z.string().optional()
 });
@@ -99,9 +104,6 @@ export const CodeDiffPayloadSchema = z.object({
   "messageId": z.string().optional()
 });
 export type CodeDiffPayload = z.infer<typeof CodeDiffPayloadSchema>;
-
-export const ToolPartStatusSchema = z.enum(["running", "success", "error"]);
-export type ToolPartStatus = z.infer<typeof ToolPartStatusSchema>;
 
 /** Ordered assistant output part, mirroring OpenCode's SessionMessageAssistant.content[]. Strict discriminated union in TS; tolerant flat struct in Swift (x-swift-flat). */
 export const TranscriptPartSchema = z.discriminatedUnion("kind", [
@@ -327,6 +329,7 @@ export const RagDocumentSummarySchema = z.object({
   "docType": z.string(),
   "contentHash": z.string(),
   "chunkCount": z.number().int(),
+  "metadata": z.record(z.string(), z.unknown()),
   "createdAt": z.string(),
   "updatedAt": z.string()
 });
@@ -340,16 +343,30 @@ export const RagSearchHitSchema = z.object({
   "docType": z.string(),
   "chunkIndex": z.number().int(),
   "content": z.string(),
-  "similarity": z.number()
+  "similarity": z.number(),
+  "metadata": z.record(z.string(), z.unknown())
 });
 export type RagSearchHit = z.infer<typeof RagSearchHitSchema>;
+
+export const RagIngestFileStatusSchema = z.enum(["indexed", "skipped", "failed"]);
+export type RagIngestFileStatus = z.infer<typeof RagIngestFileStatusSchema>;
+
+export const RagIngestFileEntrySchema = z.object({
+  "source": z.string(),
+  "title": z.string(),
+  "status": RagIngestFileStatusSchema,
+  "chunkCount": z.number().int().min(0).optional(),
+  "error": z.string().optional()
+});
+export type RagIngestFileEntry = z.infer<typeof RagIngestFileEntrySchema>;
 
 export const RagIngestPathResultSchema = z.object({
   "targetPath": z.string(),
   "indexedCount": z.number().int(),
   "skippedCount": z.number().int(),
   "failedCount": z.number().int(),
-  "totalChunks": z.number().int()
+  "totalChunks": z.number().int(),
+  "files": z.array(RagIngestFileEntrySchema)
 });
 export type RagIngestPathResult = z.infer<typeof RagIngestPathResultSchema>;
 
@@ -404,6 +421,13 @@ export const EvalSummarySchema = z.object({
 });
 export type EvalSummary = z.infer<typeof EvalSummarySchema>;
 
+export const NetworkInteractionEntrySchema = z.object({
+  "input": z.string(),
+  "output": z.string(),
+  "timestamp": z.string()
+});
+export type NetworkInteractionEntry = z.infer<typeof NetworkInteractionEntrySchema>;
+
 export const AgentNetworkRunResultSchema = z.object({
   "networkName": z.string(),
   "traceId": z.string(),
@@ -411,6 +435,7 @@ export const AgentNetworkRunResultSchema = z.object({
   "durationMs": z.number().int(),
   "finalAnswer": z.string(),
   "delegatedAgents": z.array(z.string()),
+  "interactionHistory": z.record(z.string(), z.array(NetworkInteractionEntrySchema)),
   "interactionSummary": z.string(),
   "evaluation": EvalRunRecordSchema
 });
@@ -423,17 +448,26 @@ export const TelemetrySpanRecordSchema = z.object({
   "status": z.string(),
   "startTime": z.string(),
   "durationMs": z.number().int(),
+  "attributes": z.record(z.string(), z.unknown()),
   "errorMessage": z.string().optional()
 });
 export type TelemetrySpanRecord = z.infer<typeof TelemetrySpanRecordSchema>;
 
+export const TelemetryOperationStatsSchema = z.object({
+  "count": z.number().int().min(0),
+  "avgDurationMs": z.number().int().min(0),
+  "errorCount": z.number().int().min(0)
+});
+export type TelemetryOperationStats = z.infer<typeof TelemetryOperationStatsSchema>;
+
 export const TelemetrySummarySchema = z.object({
   "serviceName": z.string(),
   "otelEnabled": z.boolean(),
-  "otlpEndpoint": z.string().optional(),
+  "otlpEndpoint": z.string().nullable(),
   "totalSpans": z.number().int(),
   "errorCount": z.number().int(),
-  "avgDurationMs": z.number().int()
+  "avgDurationMs": z.number().int(),
+  "byOperation": z.record(z.string(), TelemetryOperationStatsSchema)
 });
 export type TelemetrySummary = z.infer<typeof TelemetrySummarySchema>;
 
@@ -452,7 +486,7 @@ export const ActiveStreamSnapshotSchema = z.object({
   "content": z.string(),
   "reasoning": z.string(),
   "tools": z.array(ActiveStreamToolSnapshotSchema),
-  "parts": z.array(TranscriptPartSchema).optional(),
+  "parts": z.array(TranscriptPartSchema),
   "diffs": z.array(CodeDiffPayloadSchema),
   "startedAt": z.string(),
   "updatedAt": z.string()
@@ -478,7 +512,7 @@ export type WorkspaceDirectoryEntry = z.infer<typeof WorkspaceDirectoryEntrySche
 export const WorkspaceListResponseSchema = z.object({
   "defaultWorkspace": z.string(),
   "currentDir": z.string(),
-  "parentDir": z.string().optional(),
+  "parentDir": z.string().nullable(),
   "entries": z.array(WorkspaceDirectoryEntrySchema)
 });
 export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;

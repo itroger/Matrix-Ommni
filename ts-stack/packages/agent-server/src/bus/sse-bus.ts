@@ -1,9 +1,11 @@
 import type {
-  CodeDiffPayload,
-  EngineKind,
+  ActiveStreamSnapshot,
+  ActiveStreamToolSnapshot,
   OmniSSEEvent,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
+
+export type { ActiveStreamSnapshot, ActiveStreamToolSnapshot };
 
 export type SSEListener = (event: OmniSSEEvent) => void;
 
@@ -20,31 +22,9 @@ function eventSequence(eventId: string): number | null {
   return Number.isSafeInteger(sequence) ? sequence : null;
 }
 
-export interface ActiveStreamToolSnapshot {
-  callId: string;
-  engine: EngineKind;
-  toolName: string;
-  args: Record<string, unknown>;
-  status: "running" | "success" | "error";
-  result?: unknown;
-  startedAt: string;
-  completedAt?: string;
-}
-
-export interface ActiveStreamSnapshot {
-  sessionId: string;
-  messageId: string;
-  engine: EngineKind;
-  modelId?: string;
-  content: string;
-  reasoning: string;
-  tools: ActiveStreamToolSnapshot[];
-  /** Live ordered parts built from `message.part.*` events. */
-  parts: TranscriptPart[];
-  diffs: CodeDiffPayload[];
-  startedAt: string;
-  updatedAt: string;
-}
+// ActiveStreamToolSnapshot / ActiveStreamSnapshot come from the generated
+// contract (contracts/schemas/server.schema.json) so the wire shape cannot
+// drift from what clients decode.
 
 interface Subscriber {
   id: string;

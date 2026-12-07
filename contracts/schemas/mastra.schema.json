@@ -135,7 +135,7 @@
     "RagDocumentSummary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "source", "title", "docType", "contentHash", "chunkCount", "createdAt", "updatedAt"],
+      "required": ["id", "source", "title", "docType", "contentHash", "chunkCount", "metadata", "createdAt", "updatedAt"],
       "properties": {
         "id": { "type": "string" },
         "source": { "type": "string" },
@@ -143,6 +143,7 @@
         "docType": { "type": "string" },
         "contentHash": { "type": "string" },
         "chunkCount": { "type": "integer" },
+        "metadata": { "type": "object", "additionalProperties": true },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       }
@@ -150,7 +151,7 @@
     "RagSearchHit": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["chunkId", "documentId", "source", "title", "docType", "chunkIndex", "content", "similarity"],
+      "required": ["chunkId", "documentId", "source", "title", "docType", "chunkIndex", "content", "similarity", "metadata"],
       "properties": {
         "chunkId": { "type": "string" },
         "documentId": { "type": "string" },
@@ -159,19 +160,37 @@
         "docType": { "type": "string" },
         "chunkIndex": { "type": "integer" },
         "content": { "type": "string" },
-        "similarity": { "type": "number" }
+        "similarity": { "type": "number" },
+        "metadata": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "RagIngestFileStatus": {
+      "type": "string",
+      "enum": ["indexed", "skipped", "failed"]
+    },
+    "RagIngestFileEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "title", "status"],
+      "properties": {
+        "source": { "type": "string" },
+        "title": { "type": "string" },
+        "status": { "$ref": "#/$defs/RagIngestFileStatus" },
+        "chunkCount": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string" }
       }
     },
     "RagIngestPathResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["targetPath", "indexedCount", "skippedCount", "failedCount", "totalChunks"],
+      "required": ["targetPath", "indexedCount", "skippedCount", "failedCount", "totalChunks", "files"],
       "properties": {
         "targetPath": { "type": "string" },
         "indexedCount": { "type": "integer" },
         "skippedCount": { "type": "integer" },
         "failedCount": { "type": "integer" },
-        "totalChunks": { "type": "integer" }
+        "totalChunks": { "type": "integer" },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/RagIngestFileEntry" } }
       }
     },
     "RagIngestTextResult": {
@@ -243,10 +262,20 @@
         "recent": { "type": "array", "items": { "$ref": "#/$defs/EvalRunRecord" } }
       }
     },
+    "NetworkInteractionEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output", "timestamp"],
+      "properties": {
+        "input": { "type": "string" },
+        "output": { "type": "string" },
+        "timestamp": { "type": "string" }
+      }
+    },
     "AgentNetworkRunResult": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["networkName", "traceId", "modelId", "durationMs", "finalAnswer", "delegatedAgents", "interactionSummary", "evaluation"],
+      "required": ["networkName", "traceId", "modelId", "durationMs", "finalAnswer", "delegatedAgents", "interactionHistory", "interactionSummary", "evaluation"],
       "properties": {
         "networkName": { "type": "string" },
         "traceId": { "type": "string" },
@@ -254,6 +283,10 @@
         "durationMs": { "type": "integer" },
         "finalAnswer": { "type": "string" },
         "delegatedAgents": { "type": "array", "items": { "type": "string" } },
+        "interactionHistory": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/NetworkInteractionEntry" } }
+        },
         "interactionSummary": { "type": "string" },
         "evaluation": { "$ref": "#/$defs/EvalRunRecord" }
       }
@@ -261,7 +294,7 @@
     "TelemetrySpanRecord": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["traceId", "spanId", "name", "status", "startTime", "durationMs"],
+      "required": ["traceId", "spanId", "name", "status", "startTime", "durationMs", "attributes"],
       "properties": {
         "traceId": { "type": "string" },
         "spanId": { "type": "string" },
@@ -269,20 +302,35 @@
         "status": { "type": "string" },
         "startTime": { "type": "string" },
         "durationMs": { "type": "integer" },
+        "attributes": { "type": "object", "additionalProperties": true },
         "errorMessage": { "type": "string" }
+      }
+    },
+    "TelemetryOperationStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "avgDurationMs", "errorCount"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "avgDurationMs": { "type": "integer", "minimum": 0 },
+        "errorCount": { "type": "integer", "minimum": 0 }
       }
     },
     "TelemetrySummary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["serviceName", "otelEnabled", "totalSpans", "errorCount", "avgDurationMs"],
+      "required": ["serviceName", "otelEnabled", "otlpEndpoint", "totalSpans", "errorCount", "avgDurationMs", "byOperation"],
       "properties": {
         "serviceName": { "type": "string" },
         "otelEnabled": { "type": "boolean" },
-        "otlpEndpoint": { "type": "string" },
+        "otlpEndpoint": { "type": ["string", "null"], "description": "Null when OTEL_EXPORTER_OTLP_ENDPOINT is unset (spans stay local)." },
         "totalSpans": { "type": "integer" },
         "errorCount": { "type": "integer" },
-        "avgDurationMs": { "type": "integer" }
+        "avgDurationMs": { "type": "integer" },
+        "byOperation": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/TelemetryOperationStats" }
+        }
       }
     }
   }

@@ -1,17 +1,31 @@
 import {
+  type ActiveStreamSnapshot,
+  type AgentNetworkRunResult,
   type ApprovalDecisionRequest,
   type ApprovalRequest,
-  type CodeDiffPayload,
   type CreateSessionRequest,
   type EngineKind,
+  type EvalSummary,
   type FormRequest,
+  type MemorySearchHit,
   type Message,
   type OmniSSEEvent,
   OmniSSEEventSchema,
+  type QueuedTurnSnapshot,
+  type RagDocumentSummary,
+  type RagIngestPathResult,
+  type RagIngestTextResult,
+  type RagSearchHit,
+  type RagStats,
   type SendMessageRequest,
   type Session,
+  type SpecialistAgentInfo,
   type SwitchModeRequest,
-  type TranscriptPart,
+  type TelemetrySpanRecord,
+  type TelemetrySummary,
+  type WorkflowSummary,
+  type WorkflowRunResult,
+  type WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
 
 // Shared pure transcript/tool logic and the framework-agnostic SSE reducer
@@ -19,44 +33,37 @@ import {
 export * from "./omni-transcript.ts";
 export * from "./omni-sse-reducer.ts";
 
-export interface ActiveStreamToolSnapshot {
-  callId: string;
-  engine: EngineKind;
-  toolName: string;
-  args: Record<string, unknown>;
-  status: "running" | "success" | "error";
-  result?: unknown;
-  startedAt: string;
-  completedAt?: string;
-}
-
-export interface ActiveStreamSnapshot {
-  sessionId: string;
-  messageId: string;
-  engine: EngineKind;
-  modelId?: string;
-  content: string;
-  reasoning: string;
-  tools: ActiveStreamToolSnapshot[];
-  parts?: TranscriptPart[];
-  diffs: CodeDiffPayload[];
-  startedAt: string;
-  updatedAt: string;
-}
+/**
+ * Wire types for REST/SSE payloads are GENERATED from contracts/schemas/*.json
+ * (bun contracts/codegen/generate.ts) and re-exported here so existing client
+ * import paths keep working. Do NOT hand-copy them: hand copies drift from the
+ * server contract (that is how byOperation / interactionHistory / files /
+ * args / result went missing before).
+ */
+export type {
+  ActiveStreamToolSnapshot,
+  ActiveStreamSnapshot,
+  QueuedTurnSnapshot,
+  WorkspaceDirectoryEntry,
+  WorkspaceListResponse,
+  MemorySearchHit,
+  WorkflowSummary,
+  WorkflowRunResult,
+  RagStats,
+  RagDocumentSummary,
+  RagSearchHit,
+  RagIngestPathResult,
+  RagIngestTextResult,
+  SpecialistAgentInfo,
+  EvalScores,
+  EvalRunRecord,
+  EvalSummary,
+  AgentNetworkRunResult,
+  TelemetrySpanRecord,
+  TelemetrySummary,
+} from "@matrix-agent/shared-types";
 
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
-
-/**
- * A turn accepted via HTTP 202 but still queued behind the session's active
- * turn (mirrors `contracts/schemas/server.schema.json#/$defs/QueuedTurnSnapshot`).
- * Its user message is not persisted yet.
- */
-export interface QueuedTurnSnapshot {
-  messageId: string;
-  content: string;
-  platform: "cli" | "web" | "macos" | "ios";
-  enqueuedAt: string;
-}
 
 export interface HealthStatus {
   status: "ok" | "degraded";
@@ -78,19 +85,6 @@ export interface HealthStatus {
   };
 }
 
-export interface WorkspaceDirectoryEntry {
-  name: string;
-  path: string;
-  isGitRepo: boolean;
-}
-
-export interface WorkspaceListResponse {
-  defaultWorkspace: string;
-  currentDir: string;
-  parentDir: string | null;
-  entries: WorkspaceDirectoryEntry[];
-}
-
 export interface MCPToolSummary {
   name: string;
   serverId: string;
@@ -103,161 +97,6 @@ export interface OpenCodeMCPServer {
   name: string;
   title?: string;
   status: string;
-}
-
-export interface MemorySearchHit {
-  id: string;
-  kind: string;
-  sourceMode: string;
-  content: string;
-  importance: number;
-  similarity?: number;
-  createdAt: string;
-}
-
-export interface WorkflowSummary {
-  id: string;
-  name: string;
-  description: string;
-  supportsSuspendResume: boolean;
-}
-
-export interface WorkflowRunResult {
-  runId: string;
-  workflowId: string;
-  status: "success" | "suspended" | "failed";
-  suspendedSteps?: string[][];
-  suspendPayload?: {
-    message?: string;
-    suggestedTitle?: string;
-    briefingPreview?: string;
-    [key: string]: unknown;
-  };
-  result?: Record<string, unknown>;
-  error?: string;
-}
-
-export interface RagStats {
-  documentCount: number;
-  chunkCount: number;
-}
-
-export interface RagDocumentSummary {
-  id: string;
-  source: string;
-  title: string;
-  docType: string;
-  contentHash: string;
-  chunkCount: number;
-  metadata: Record<string, unknown>;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface RagSearchHit {
-  chunkId: string;
-  documentId: string;
-  source: string;
-  title: string;
-  docType: string;
-  chunkIndex: number;
-  content: string;
-  similarity: number;
-  metadata: Record<string, unknown>;
-}
-
-export interface RagIngestPathResult {
-  targetPath: string;
-  indexedCount: number;
-  skippedCount: number;
-  failedCount: number;
-  totalChunks: number;
-  files: Array<{
-    source: string;
-    title: string;
-    status: "indexed" | "skipped" | "failed";
-    chunkCount?: number;
-    error?: string;
-  }>;
-}
-
-export interface RagIngestTextResult {
-  document: RagDocumentSummary;
-  skipped: boolean;
-  chunkCount: number;
-}
-
-export interface SpecialistAgentInfo {
-  id: string;
-  name: string;
-  role: string;
-  capabilities: string[];
-}
-
-export interface EvalScores {
-  relevancy: number;
-  completeness: number;
-  safety: number;
-  faithfulness?: number;
-  overall: number;
-}
-
-export interface EvalRunRecord {
-  id: string;
-  source: "chat" | "network" | "manual";
-  sessionId?: string;
-  modelId?: string;
-  inputPreview: string;
-  outputPreview: string;
-  scores: EvalScores;
-  createdAt: string;
-}
-
-export interface EvalSummary {
-  totalRuns: number;
-  averages: {
-    relevancy: number;
-    completeness: number;
-    safety: number;
-    overall: number;
-  };
-  recent: EvalRunRecord[];
-}
-
-export interface AgentNetworkRunResult {
-  networkName: string;
-  traceId: string;
-  modelId: string;
-  durationMs: number;
-  finalAnswer: string;
-  delegatedAgents: string[];
-  interactionHistory: Record<
-    string,
-    Array<{ input: string; output: string; timestamp: string }>
-  >;
-  interactionSummary: string;
-  evaluation: EvalRunRecord;
-}
-
-export interface TelemetrySpanRecord {
-  traceId: string;
-  spanId: string;
-  name: string;
-  status: "ok" | "error";
-  startTime: string;
-  durationMs: number;
-  attributes: Record<string, string | number | boolean>;
-  errorMessage?: string;
-}
-
-export interface TelemetrySummary {
-  serviceName: string;
-  otelEnabled: boolean;
-  otlpEndpoint: string | null;
-  totalSpans: number;
-  errorCount: number;
-  avgDurationMs: number;
-  byOperation: Record<string, { count: number; avgDurationMs: number; errorCount: number }>;
 }
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

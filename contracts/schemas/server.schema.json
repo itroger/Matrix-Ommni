@@ -7,12 +7,14 @@
     "ActiveStreamToolSnapshot": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["callId", "engine", "toolName", "status", "startedAt"],
+      "required": ["callId", "engine", "toolName", "args", "status", "startedAt"],
       "properties": {
         "callId": { "type": "string" },
         "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
         "toolName": { "type": "string" },
-        "status": { "type": "string" },
+        "args": { "type": "object", "additionalProperties": true },
+        "status": { "$ref": "sse-events.schema.json#/$defs/ToolPartStatus" },
+        "result": { "x-any": true, "description": "Raw tool result payload; omitted until the tool call finishes (or fails before producing output)." },
         "startedAt": { "type": "string" },
         "completedAt": { "type": "string" }
       }
@@ -20,7 +22,7 @@
     "ActiveStreamSnapshot": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sessionId", "messageId", "engine", "content", "reasoning", "tools", "diffs", "startedAt", "updatedAt"],
+      "required": ["sessionId", "messageId", "engine", "content", "reasoning", "tools", "parts", "diffs", "startedAt", "updatedAt"],
       "properties": {
         "sessionId": { "type": "string" },
         "messageId": { "type": "string" },
@@ -60,11 +62,11 @@
     "WorkspaceListResponse": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["defaultWorkspace", "currentDir", "entries"],
+      "required": ["defaultWorkspace", "currentDir", "parentDir", "entries"],
       "properties": {
         "defaultWorkspace": { "type": "string" },
         "currentDir": { "type": "string" },
-        "parentDir": { "type": "string" },
+        "parentDir": { "type": ["string", "null"], "description": "Null when the current directory is an allowed root (no parent inside the allowed roots)." },
         "entries": { "type": "array", "items": { "$ref": "#/$defs/WorkspaceDirectoryEntry" } }
       }
     },

@@ -630,6 +630,7 @@ public struct RagDocumentSummary: Codable, Sendable, Equatable, Identifiable {
     public let docType: String
     public let contentHash: String
     public let chunkCount: Int
+    public let metadata: [String: JSONValue]
     public let createdAt: String
     public let updatedAt: String
 
@@ -640,6 +641,7 @@ public struct RagDocumentSummary: Codable, Sendable, Equatable, Identifiable {
         docType: String,
         contentHash: String,
         chunkCount: Int,
+        metadata: [String: JSONValue],
         createdAt: String,
         updatedAt: String
     ) {
@@ -649,6 +651,7 @@ public struct RagDocumentSummary: Codable, Sendable, Equatable, Identifiable {
         self.docType = docType
         self.contentHash = contentHash
         self.chunkCount = chunkCount
+        self.metadata = metadata
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -663,6 +666,7 @@ public struct RagSearchHit: Codable, Sendable, Equatable {
     public let chunkIndex: Int
     public let content: String
     public let similarity: Double
+    public let metadata: [String: JSONValue]
 
     public init(
         chunkId: String,
@@ -672,7 +676,8 @@ public struct RagSearchHit: Codable, Sendable, Equatable {
         docType: String,
         chunkIndex: Int,
         content: String,
-        similarity: Double
+        similarity: Double,
+        metadata: [String: JSONValue]
     ) {
         self.chunkId = chunkId
         self.documentId = documentId
@@ -682,6 +687,35 @@ public struct RagSearchHit: Codable, Sendable, Equatable {
         self.chunkIndex = chunkIndex
         self.content = content
         self.similarity = similarity
+        self.metadata = metadata
+    }
+}
+
+public enum RagIngestFileStatus: String, Codable, Sendable, CaseIterable {
+    case indexed
+    case skipped
+    case failed
+}
+
+public struct RagIngestFileEntry: Codable, Sendable, Equatable {
+    public let source: String
+    public let title: String
+    public let status: RagIngestFileStatus
+    public let chunkCount: Int?
+    public let error: String?
+
+    public init(
+        source: String,
+        title: String,
+        status: RagIngestFileStatus,
+        chunkCount: Int? = nil,
+        error: String? = nil
+    ) {
+        self.source = source
+        self.title = title
+        self.status = status
+        self.chunkCount = chunkCount
+        self.error = error
     }
 }
 
@@ -691,19 +725,22 @@ public struct RagIngestPathResult: Codable, Sendable, Equatable {
     public let skippedCount: Int
     public let failedCount: Int
     public let totalChunks: Int
+    public let files: [RagIngestFileEntry]
 
     public init(
         targetPath: String,
         indexedCount: Int,
         skippedCount: Int,
         failedCount: Int,
-        totalChunks: Int
+        totalChunks: Int,
+        files: [RagIngestFileEntry]
     ) {
         self.targetPath = targetPath
         self.indexedCount = indexedCount
         self.skippedCount = skippedCount
         self.failedCount = failedCount
         self.totalChunks = totalChunks
+        self.files = files
     }
 }
 
@@ -830,6 +867,22 @@ public struct EvalSummary: Codable, Sendable, Equatable {
     }
 }
 
+public struct NetworkInteractionEntry: Codable, Sendable, Equatable {
+    public let input: String
+    public let output: String
+    public let timestamp: String
+
+    public init(
+        input: String,
+        output: String,
+        timestamp: String
+    ) {
+        self.input = input
+        self.output = output
+        self.timestamp = timestamp
+    }
+}
+
 public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
     public let networkName: String
     public let traceId: String
@@ -837,6 +890,7 @@ public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
     public let durationMs: Int
     public let finalAnswer: String
     public let delegatedAgents: [String]
+    public let interactionHistory: [String: JSONValue]
     public let interactionSummary: String
     public let evaluation: EvalRunRecord
 
@@ -847,6 +901,7 @@ public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
         durationMs: Int,
         finalAnswer: String,
         delegatedAgents: [String],
+        interactionHistory: [String: JSONValue],
         interactionSummary: String,
         evaluation: EvalRunRecord
     ) {
@@ -856,6 +911,7 @@ public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
         self.durationMs = durationMs
         self.finalAnswer = finalAnswer
         self.delegatedAgents = delegatedAgents
+        self.interactionHistory = interactionHistory
         self.interactionSummary = interactionSummary
         self.evaluation = evaluation
     }
@@ -868,6 +924,7 @@ public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
     public let status: String
     public let startTime: String
     public let durationMs: Int
+    public let attributes: [String: JSONValue]
     public let errorMessage: String?
 
     public init(
@@ -877,6 +934,7 @@ public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
         status: String,
         startTime: String,
         durationMs: Int,
+        attributes: [String: JSONValue],
         errorMessage: String? = nil
     ) {
         self.traceId = traceId
@@ -885,17 +943,37 @@ public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
         self.status = status
         self.startTime = startTime
         self.durationMs = durationMs
+        self.attributes = attributes
         self.errorMessage = errorMessage
+    }
+}
+
+public struct TelemetryOperationStats: Codable, Sendable, Equatable {
+    public let count: Int
+    public let avgDurationMs: Int
+    public let errorCount: Int
+
+    public init(
+        count: Int,
+        avgDurationMs: Int,
+        errorCount: Int
+    ) {
+        self.count = count
+        self.avgDurationMs = avgDurationMs
+        self.errorCount = errorCount
     }
 }
 
 public struct TelemetrySummary: Codable, Sendable, Equatable {
     public let serviceName: String
     public let otelEnabled: Bool
+    /// Null when OTEL_EXPORTER_OTLP_ENDPOINT is unset (spans stay local).
+
     public let otlpEndpoint: String?
     public let totalSpans: Int
     public let errorCount: Int
     public let avgDurationMs: Int
+    public let byOperation: [String: JSONValue]
 
     public init(
         serviceName: String,
@@ -903,7 +981,8 @@ public struct TelemetrySummary: Codable, Sendable, Equatable {
         otlpEndpoint: String? = nil,
         totalSpans: Int,
         errorCount: Int,
-        avgDurationMs: Int
+        avgDurationMs: Int,
+        byOperation: [String: JSONValue]
     ) {
         self.serviceName = serviceName
         self.otelEnabled = otelEnabled
@@ -911,6 +990,7 @@ public struct TelemetrySummary: Codable, Sendable, Equatable {
         self.totalSpans = totalSpans
         self.errorCount = errorCount
         self.avgDurationMs = avgDurationMs
+        self.byOperation = byOperation
     }
 }
 
@@ -938,7 +1018,11 @@ public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
     public let callId: String
     public let engine: EngineKind
     public let toolName: String
-    public let status: String
+    public let args: [String: JSONValue]
+    public let status: ToolPartStatus
+    /// Raw tool result payload; omitted until the tool call finishes (or fails before producing output).
+
+    public let result: JSONValue?
     public let startedAt: String
     public let completedAt: String?
 
@@ -946,14 +1030,18 @@ public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
         callId: String,
         engine: EngineKind,
         toolName: String,
-        status: String,
+        args: [String: JSONValue],
+        status: ToolPartStatus,
+        result: JSONValue? = nil,
         startedAt: String,
         completedAt: String? = nil
     ) {
         self.callId = callId
         self.engine = engine
         self.toolName = toolName
+        self.args = args
         self.status = status
+        self.result = result
         self.startedAt = startedAt
         self.completedAt = completedAt
     }
@@ -967,7 +1055,7 @@ public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
     public let content: String
     public let reasoning: String
     public let tools: [ActiveStreamToolSnapshot]
-    public let parts: [TranscriptPart]?
+    public let parts: [TranscriptPart]
     public let diffs: [CodeDiffPayload]
     public let startedAt: String
     public let updatedAt: String
@@ -980,7 +1068,7 @@ public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
         content: String,
         reasoning: String,
         tools: [ActiveStreamToolSnapshot],
-        parts: [TranscriptPart]? = nil,
+        parts: [TranscriptPart],
         diffs: [CodeDiffPayload],
         startedAt: String,
         updatedAt: String
@@ -1040,6 +1128,8 @@ public struct WorkspaceDirectoryEntry: Codable, Sendable, Equatable {
 public struct WorkspaceListResponse: Codable, Sendable, Equatable {
     public let defaultWorkspace: String
     public let currentDir: String
+    /// Null when the current directory is an allowed root (no parent inside the allowed roots).
+
     public let parentDir: String?
     public let entries: [WorkspaceDirectoryEntry]
 
