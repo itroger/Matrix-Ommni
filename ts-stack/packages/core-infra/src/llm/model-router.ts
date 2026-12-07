@@ -2,7 +2,6 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV1 } from "ai";
 import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
-import { fetchCloudChatModelCatalog } from "./cloud-catalog.ts";
 import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
 
 /**
@@ -73,31 +72,14 @@ export function sanitizeConversationHistory(
 }
 
 export interface ResolvedModel {
-  provider: "mlx" | "opencode-zen" | "deepseek";
+  provider: "mlx" | "deepseek";
   modelId: string;
   isLocal: boolean;
   model: LanguageModelV1;
 }
 
-/** The active cloud source: OpenCode Go when configured, DeepSeek otherwise. */
-export type CloudSource = "opencode-zen" | "deepseek";
-
-/** A catalog chat model offered for explicit cloud selection. */
-export interface CloudSelectableModel {
-  modelId: string;
-  name?: string;
-  contextWindow?: number;
-  maxOutputTokens?: number;
-  inputModalities?: string[];
-  supportsTools?: boolean;
-  /** True for the `.env`-configured default model. */
-  default: boolean;
-  source: "OpenCode Go" | "DeepSeek";
-  provider: CloudSource;
-}
-
-/** Catalog cache lifetime: the Zen list is large and rarely changes. */
-const CLOUD_CATALOG_TTL_MS = 5 * 60_000;
+/** The active cloud source: DeepSeek (the only supported cloud provider). */
+export type CloudSource = "deepseek";
 
 export class ModelRouter {
   private readonly config: CoreConfig;
@@ -111,12 +93,6 @@ export class ModelRouter {
   private readonly cloudBaseUrl: string;
   private readonly cloudApiKey: string;
 
-  /** Cached `/models` chat catalog (null = not fetched yet). */
-  private cloudCatalog: CloudSelectableModel[] | null = null;
-  private cloudCatalogIds: Set<string> | null = null;
-  private cloudCatalogAt = 0;
-  private cloudCatalogInFlight: Promise<void> | null = null;
-
   constructor(config: CoreConfig, mlxQueue = new MLXSerialQueue()) {
     this.config = config;
     this.mlxQueue = mlxQueue;
@@ -128,24 +104,12 @@ export class ModelRouter {
       fetch: mlxCompatFetch,
     });
 
-    // Cloud routing priority: OpenCode Go (opencode.ai Zen) first, then the
-    // direct DeepSeek API. Both are OpenAI-compatible, so the standard AI SDK
-    // provider reaches either. `mlxCompatFetch` is intentionally not applied
-    // here: both endpoints already stream `reasoning_content`, and rewriting
-    // `"reasoning":` could corrupt legitimate JSON in code/text deltas.
-    const zenKey = config.OPENCODE_ZEN_API_KEY?.trim();
+    // Cloud routing: DeepSeek direct API only (OpenAI-compatible, so the
+    // standard AI SDK provider reaches it). `mlxCompatFetch` is intentionally
+    // not applied here: the endpoint already streams `reasoning_content`, and
+    // rewriting `"reasoning":` could corrupt legitimate JSON in code/text deltas.
     const deepseekKey = config.DEEPSEEK_API_KEY?.trim();
-    if (zenKey) {
-      this.cloudSource = "opencode-zen";
-      this.cloudModelId = config.OPENCODE_ZEN_MODEL;
-      this.cloudBaseUrl = config.OPENCODE_ZEN_BASE_URL;
-      this.cloudApiKey = zenKey;
-      this.cloudProvider = createOpenAICompatible({
-        name: "opencode-zen",
-        baseURL: config.OPENCODE_ZEN_BASE_URL,
-        apiKey: zenKey,
-      });
-    } else if (deepseekKey) {
+    if (deepseekKey) {
       this.cloudSource = "deepseek";
       this.cloudModelId = config.DEEPSEEK_MODEL;
       this.cloudBaseUrl = config.DEEPSEEK_BASE_URL;
@@ -190,70 +154,6 @@ export class ModelRouter {
   }
 
   /**
-   * Lists every chat model the active cloud provider's `/models` catalog
-   * offers (OpenCode Go exposes the full multi-vendor Zen list). The
-   * configured default is guaranteed first and marked `default: true`.
-   * Falls back to just the default when the catalog is unreachable.
-   * Cached in memory for 5 minutes; concurrent callers share one fetch.
-   */
-  async listCloudCatalogModels(): Promise<CloudSelectableModel[]> {
-    if (!this.cloudProvider || !this.cloudSource) return [];
-
-    if (
-      this.cloudCatalog &&
-      Date.now() - this.cloudCatalogAt < CLOUD_CATALOG_TTL_MS
-    ) {
-      return this.cloudCatalog;
-    }
-    if (!this.cloudCatalogInFlight) {
-      this.cloudCatalogInFlight = (async () => {
-        const fetched = await fetchCloudChatModelCatalog(
-          this.cloudBaseUrl,
-          this.cloudApiKey,
-        );
-        if (fetched) {
-          const byId = new Map(fetched.map((m) => [m.modelId, m]));
-          // The configured default stays first even if the catalog omits it.
-          const source = this.cloudSource;
-          if (!source) return;
-          const ordered: CloudSelectableModel[] = [];
-          const add = (modelId: string) => {
-            const meta = byId.get(modelId);
-            ordered.push({
-              ...(meta ?? { modelId }),
-              modelId,
-              default: modelId === this.cloudModelId,
-              source: source === "opencode-zen" ? "OpenCode Go" : "DeepSeek",
-              provider: source,
-            });
-          };
-          add(this.cloudModelId);
-          for (const m of fetched) {
-            if (m.modelId !== this.cloudModelId) add(m.modelId);
-          }
-          this.cloudCatalog = ordered;
-          this.cloudCatalogIds = new Set(ordered.map((m) => m.modelId));
-          this.cloudCatalogAt = Date.now();
-        }
-      })().finally(() => {
-        this.cloudCatalogInFlight = null;
-      });
-    }
-    await this.cloudCatalogInFlight;
-
-    if (this.cloudCatalog) return this.cloudCatalog;
-    // Catalog unreachable: offer only the configured default.
-    return [
-      {
-        modelId: this.cloudModelId,
-        default: true,
-        source: this.cloudSource === "opencode-zen" ? "OpenCode Go" : "DeepSeek",
-        provider: this.cloudSource,
-      },
-    ];
-  }
-
-  /**
    * Lists explicitly selectable models across local MLX and the direct DeepSeek API (no "auto" tier).
    *
    * All configured MLX models are exposed (not just the current mode's default) so
@@ -262,8 +162,8 @@ export class ModelRouter {
    */
   listSelectableModels(mode: InteractionMode): Array<{
     tier: "local" | "cloud-fast";
-    provider: "mlx" | "opencode-zen" | "deepseek";
-    source: "MLX" | "OpenCode Go" | "DeepSeek";
+    provider: "mlx" | "deepseek";
+    source: "MLX" | "DeepSeek";
     modelId: string;
     configured: boolean;
     role?: "primary" | "fast";
@@ -283,8 +183,8 @@ export class ModelRouter {
       })),
       {
         tier: "cloud-fast" as const,
-        provider: this.cloudSource ?? "deepseek",
-        source: this.cloudSource === "opencode-zen" ? ("OpenCode Go" as const) : ("DeepSeek" as const),
+        provider: "deepseek" as const,
+        source: "DeepSeek" as const,
         modelId: this.cloudModelId,
         configured: Boolean(this.cloudProvider),
       },
@@ -308,15 +208,13 @@ export class ModelRouter {
   /**
    * Resolves a Vercel AI SDK LanguageModelV1 for the requested tier and interaction mode.
    * When `overrideModelId` matches a configured MLX model, routes directly to it under the MLX serial queue.
-   * `cloudOverrideModelId` selects a specific catalog model (OpenCode Go Zen
-   * exposes the full multi-vendor list); unknown ids fall back to the
-   * configured default.
+   * Cloud turns always use the configured default DeepSeek model
+   * (`DEEPSEEK_MODEL`); per-message cloud model selection has been removed.
    */
   resolve(
     tier: ModelTier,
     mode: InteractionMode,
     overrideModelId?: string,
-    cloudOverrideModelId?: string,
   ): ResolvedModel {
     if (overrideModelId && this.config.MLX_MODELS.includes(overrideModelId)) {
       return this.localModel(overrideModelId);
@@ -324,12 +222,11 @@ export class ModelRouter {
 
     const effectiveTier = this.normalizeTier(tier, mode);
     if (effectiveTier === "cloud-fast" && this.cloudProvider && this.cloudSource) {
-      const modelId = this.resolveCloudModelId(cloudOverrideModelId);
       return {
         provider: this.cloudSource,
-        modelId,
+        modelId: this.cloudModelId,
         isLocal: false,
-        model: this.cloudProvider(modelId),
+        model: this.cloudProvider(this.cloudModelId),
       };
     }
 
@@ -345,25 +242,6 @@ export class ModelRouter {
       isLocal: true,
       model: this.mlxProvider(modelId),
     };
-  }
-
-  /**
-   * Validates a client-requested cloud model id against the catalog.
-   * DeepSeek only serves the configured model; the Zen catalog is checked
-   * against the cached id set (unknown ids fall back to the default so a
-   * stale client cannot 404 the turn). Before the first catalog fetch the
-   * id is trusted as-is.
-   */
-  private resolveCloudModelId(cloudOverrideModelId?: string): string {
-    const requested = cloudOverrideModelId?.trim();
-    if (!requested) return this.cloudModelId;
-    if (this.cloudSource === "deepseek") {
-      return requested === this.config.DEEPSEEK_MODEL ? requested : this.cloudModelId;
-    }
-    if (this.cloudCatalogIds && !this.cloudCatalogIds.has(requested)) {
-      return this.cloudModelId;
-    }
-    return requested;
   }
 
   /**

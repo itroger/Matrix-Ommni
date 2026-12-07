@@ -48,7 +48,7 @@ export function extractModelMetadata(
   const architecture = asRecord(entry.architecture);
   const modalities = asRecord(architecture?.modalities) ?? asRecord(entry.modalities);
   const capabilities = asRecord(entry.capabilities);
-  // Zen-style catalogs nest limits under `limit: { context, output }`.
+  // Some catalogs nest limits under `limit: { context, output }`.
   const limit = asRecord(entry.limit);
 
   const inputModalities =

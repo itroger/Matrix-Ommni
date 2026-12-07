@@ -338,10 +338,9 @@ export function GlmIcon(props: IconProps) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Model → brand icon resolution. Every model in the picker (MLX locals plus the
-// full OpenCode Go Zen catalog: GLM / Claude / GPT / Gemini / Grok / Qwen / Kimi /
-// MiniMax / …) maps to its vendor's official mark; unknown IDs fall back to the
-// source default (OpenCode mark for Zen, DeepSeek for the DeepSeek gateway).
+// Model → brand icon resolution. Every model in the picker (MLX locals plus
+// the DeepSeek cloud tier) maps to its vendor's official mark; unknown IDs
+// fall back to the source default (Gemma for MLX, DeepSeek for the cloud).
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type ModelBrandIcon =
@@ -373,18 +372,18 @@ const MODEL_BRAND_RULES: ReadonlyArray<{ re: RegExp; Icon: ModelBrandIcon }> = [
 
 /**
  * Resolve the official brand icon for a model. `source` is the picker's source
- * label ("MLX" | "OpenCode Go" | "DeepSeek") and only drives the fallback when
+ * label ("MLX" | "DeepSeek") and only drives the fallback when
  * the model ID itself matches no vendor.
  */
 export function modelBrandIcon(
-  source: "MLX" | "OpenCode Go" | "DeepSeek",
+  source: "MLX" | "DeepSeek",
   modelId?: string | null,
 ): ModelBrandIcon {
   const id = modelId ?? "";
   for (const rule of MODEL_BRAND_RULES) {
     if (rule.re.test(id)) return rule.Icon;
   }
-  return source === "MLX" ? GemmaIcon : source === "OpenCode Go" ? OpenCodeIcon : DeepSeekIcon;
+  return source === "MLX" ? GemmaIcon : DeepSeekIcon;
 }
 
 export function XIcon(props: IconProps) {

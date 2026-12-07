@@ -85,18 +85,6 @@ export interface HealthStatus {
   };
 }
 
-export interface CloudCatalogModel {
-  modelId: string;
-  name?: string;
-  contextWindow?: number;
-  maxOutputTokens?: number;
-  inputModalities?: string[];
-  supportsTools?: boolean;
-  default: boolean;
-  source: "OpenCode Go" | "DeepSeek";
-  provider: "opencode-zen" | "deepseek";
-}
-
 export interface ModelsCatalog {
   mode: "chat" | "code";
   models: Array<{
@@ -108,7 +96,6 @@ export interface ModelsCatalog {
     role?: "primary" | "fast";
     default?: boolean;
   }>;
-  cloudModels: CloudCatalogModel[];
 }
 
 export interface MCPToolSummary {
@@ -169,9 +156,9 @@ export class OmniClient {
   }
 
   /**
-   * Selectable models for a mode: local MLX entries plus the full cloud chat
-   * catalog (`cloudModels`) when the active provider (OpenCode Go / DeepSeek)
-   * exposes a `/models` listing.
+   * Selectable models for a mode: local MLX entries plus the configured
+   * default cloud model. Cloud turns always run the provider default
+   * (DeepSeek `DEEPSEEK_MODEL`).
    */
   async getModels(mode: "chat" | "code"): Promise<ModelsCatalog> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/models?mode=${mode}`, {

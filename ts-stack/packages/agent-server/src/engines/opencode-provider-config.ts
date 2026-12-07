@@ -33,8 +33,7 @@ export function writeOpencodeProvider(
 
     providers[providerId] = providerConfig;
     const nextConfig = { ...existing, providers };
-    // The file may embed provider API keys (e.g. OPENCODE_ZEN_API_KEY,
-    // DEEPSEEK_API_KEY), so it is
+    // The file may embed provider API keys (e.g. DEEPSEEK_API_KEY), so it is
     // written with owner-only permissions — never a default 0644.
     writeFileSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n", {
       encoding: "utf8",
@@ -136,70 +135,6 @@ async function ensureOpenAICompatibleCloudProvider(options: {
         },
       },
     },
-  });
-}
-
-/**
- * Registers the OpenCode Go (opencode.ai Zen API) OpenAI-compatible provider
- * (`opencode-zen`). Takes precedence over DeepSeek when
- * `OPENCODE_ZEN_API_KEY` is configured. Every chat model in the Zen catalog
- * (GLM, Claude, GPT, Gemini, Grok, Qwen, ...) is registered so Code mode can
- * execute whichever catalog model the user selects; the configured
- * `OPENCODE_ZEN_MODEL` limits are used as fallbacks when the catalog omits
- * them.
- */
-export async function ensureOpenCodeZenProviderConfig(config: CoreConfig): Promise<boolean> {
-  const apiKey = config.OPENCODE_ZEN_API_KEY?.trim();
-  if (!apiKey) return false;
-
-  const baseUrl = config.OPENCODE_ZEN_BASE_URL;
-  const defaultModelId = config.OPENCODE_ZEN_MODEL;
-  const catalog = await fetchProviderModelCatalog(baseUrl, apiKey);
-  const data = Array.isArray((catalog as { data?: unknown[] } | null)?.data)
-    ? ((catalog as { data: unknown[] }).data
-        .map((item) =>
-          item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string"
-            ? (item as Record<string, unknown>)
-            : null,
-        )
-        .filter((entry) => {
-          if (!entry) return false;
-          // Zen entries declare their kind; only chat models may register.
-          const type = entry.type;
-          return typeof type !== "string" || type === "chat";
-        }) as Array<Record<string, unknown>>)
-    : [];
-
-  // The configured default always stays registered even if the catalog is
-  // unreachable or omits it.
-  const modelsRecord: Record<string, unknown> = {};
-  const registerModel = (modelId: string, name?: string) => {
-    const metadata = catalog ? extractModelMetadata(catalog, modelId) : null;
-    modelsRecord[modelId] = {
-      name: name ?? modelId,
-      capabilities: toOpencodeCapabilities(metadata),
-      limit: {
-        context: metadata?.contextWindow ?? config.OPENCODE_ZEN_CONTEXT_WINDOW,
-        output: metadata?.maxOutputTokens ?? config.OPENCODE_ZEN_MAX_OUTPUT_TOKENS,
-      },
-    };
-  };
-  const entryName = (entry: Record<string, unknown>) =>
-    typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : undefined;
-  registerModel(defaultModelId);
-  for (const entry of data) {
-    const modelId = entry.id as string;
-    if (modelId !== defaultModelId) registerModel(modelId, entryName(entry));
-  }
-
-  return writeOpencodeProvider("opencode-zen", {
-    name: "OpenCode Go (Zen)",
-    package: "@opencode/ai/providers/openai-compatible",
-    settings: {
-      baseURL: baseUrl.replace(/\/+$/, ""),
-      apiKey,
-    },
-    models: modelsRecord,
   });
 }
 

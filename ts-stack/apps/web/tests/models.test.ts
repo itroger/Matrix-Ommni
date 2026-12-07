@@ -27,11 +27,11 @@ describe("web model labels", () => {
     });
 
     expect(
-      resolveModelDisplay("chat", "cloud-fast", true, "glm-5.3", "opencode-zen"),
+      resolveModelDisplay("chat", "cloud-fast", true, "deepseek-v4-pro", "deepseek"),
     ).toEqual({
-      shortName: "GLM-5.3",
-      fullModel: "glm-5.3",
-      source: "OpenCode Go",
+      shortName: "DeepSeek V4 Pro",
+      fullModel: "deepseek-v4-pro",
+      source: "DeepSeek",
     });
   });
 });

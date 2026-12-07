@@ -279,7 +279,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     /// Explicit MLX model id when `modelTier` is `local` (e.g. the 26B vs E4B).
 
     public let localModelId: String?
-    /// Explicit cloud model id (OpenCode Go / DeepSeek catalog) when `modelTier` is `cloud-fast` or `cloud-reasoning`. Falls back to the configured default when omitted or unknown.
+    /// Explicit cloud model id (DeepSeek catalog) when `modelTier` is `cloud-fast` or `cloud-reasoning`. Falls back to the configured default when omitted or unknown.
 
     public let cloudModelId: String?
     public let context: PromptContext?

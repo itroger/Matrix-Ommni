@@ -48,16 +48,6 @@ const EnvSchema = z.object({
   MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),
   MLX_MAX_TOKENS: z.coerce.number().int().positive().default(8192),
 
-  // OpenCode Go (opencode.ai Zen API) direct connection (OpenAI-compatible).
-  // Takes precedence over DeepSeek when OPENCODE_ZEN_API_KEY is set.
-  OPENCODE_ZEN_BASE_URL: z.string().url().default("https://opencode.ai/zen/v1"),
-  OPENCODE_ZEN_API_KEY: z.string().optional(),
-  OPENCODE_ZEN_MODEL: z.string().default("glm-5.3"),
-  // Fallbacks used only when the Zen `/models` metadata is unavailable.
-  // glm-5.3 reports 1M context in the live catalog.
-  OPENCODE_ZEN_CONTEXT_WINDOW: z.coerce.number().int().positive().default(1_000_000),
-  OPENCODE_ZEN_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(65_536),
-
   // DeepSeek direct connection (OpenAI-compatible, no gateway in between).
   DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com/v1"),
   DEEPSEEK_API_KEY: z.string().optional(),

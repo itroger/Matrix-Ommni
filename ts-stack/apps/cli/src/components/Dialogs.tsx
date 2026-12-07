@@ -188,41 +188,21 @@ function ModelTierDialog() {
     const locals = configured.length > 0 ? configured : fallback;
     const effectiveLocalId = app.localModelId() ?? locals[0]!.id;
 
-    // Full cloud chat catalog (OpenCode Go Zen list) — falls back to a single
-    // default entry while the catalog has not loaded yet.
-    const cloudProviderLabel =
-      app.health()?.services.cloud?.provider === "opencode-zen" ? "OpenCode Go" : "DeepSeek";
-    const cloudEntries = app.cloudModels();
-    const effectiveCloudId =
-      app.cloudModelId() ??
-      app.health()?.services.cloud?.model ??
-      (cloudProviderLabel === "OpenCode Go" ? "glm-5.3" : "deepseek-flash");
-    const cloudOptions: DialogSelectOption<ModelChoice>[] =
-      cloudEntries.length > 0
-        ? cloudEntries.map((model) => ({
-            id: `cloud:${model.modelId}`,
-            title:
-              model.name?.trim() ||
-              formatModelDisplayName(model.modelId.split("/").pop() ?? model.modelId),
-            subtitle: `${cloudProviderLabel}${model.contextWindow ? ` · ${Math.round(model.contextWindow / 1000)}k ctx` : ""}${model.default ? " · 默认" : ""}`,
-            rightBadge: cloudProviderLabel,
-            current:
-              (app.modelTier() === "cloud-fast" || app.modelTier() === "cloud-reasoning") &&
-              effectiveCloudId === model.modelId,
-            value: { tier: "cloud-fast" as ModelTier, modelId: model.modelId },
-            keywords: `${model.modelId} ${model.name ?? ""}`,
-          }))
-        : [
-            {
-              id: "cloud-fast",
-              title: `${cloudProviderLabel} 直连`,
-              subtitle: formatModelDisplayName(effectiveCloudId),
-              rightBadge: cloudProviderLabel,
-              current:
-                app.modelTier() === "cloud-fast" || app.modelTier() === "cloud-reasoning",
-              value: { tier: "cloud-fast" as ModelTier },
-            },
-          ];
+    // Cloud tier always runs the provider-configured default model
+    // (DeepSeek DEEPSEEK_MODEL).
+    const cloudProviderLabel = "DeepSeek";
+    const effectiveCloudId = app.health()?.services.cloud?.model ?? "deepseek-flash";
+    const cloudOptions: DialogSelectOption<ModelChoice>[] = [
+      {
+        id: "cloud-fast",
+        title: `${cloudProviderLabel} 直连`,
+        subtitle: formatModelDisplayName(effectiveCloudId),
+        rightBadge: cloudProviderLabel,
+        current:
+          app.modelTier() === "cloud-fast" || app.modelTier() === "cloud-reasoning",
+        value: { tier: "cloud-fast" as ModelTier },
+      },
+    ];
 
     return [
       ...locals.map((model) => ({

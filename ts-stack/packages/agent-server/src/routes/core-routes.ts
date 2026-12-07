@@ -111,16 +111,10 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   app.get("/api/v1/models", async (c) => {
     const rawMode = c.req.query("mode");
     const mode = rawMode === "code" ? "code" : "chat";
-    const [models, cloudModels] = await Promise.all([
-      Promise.resolve(modelRouter.listSelectableModels(mode)),
-      modelRouter.listCloudCatalogModels(),
-    ]);
+    const models = modelRouter.listSelectableModels(mode);
     return c.json({
       mode,
       models,
-      // Full cloud chat catalog (OpenCode Go Zen exposes the multi-vendor
-      // list); clients use this to offer explicit per-turn cloud selection.
-      cloudModels,
     });
   });
 

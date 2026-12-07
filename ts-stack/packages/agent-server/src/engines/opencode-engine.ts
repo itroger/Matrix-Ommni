@@ -18,7 +18,6 @@ import type { LocalMlxModelManager } from "../mlx/model-manager.ts";
 import {
   ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
   ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
-  ensureOpenCodeZenProviderConfig as ensureOpenCodeZenProvider,
 } from "./opencode-provider-config.ts";
 import {
   cancelOpencodeForm,
@@ -140,15 +139,12 @@ export class OpenCodeV2Engine {
   }
 
   /**
-   * Ensures the active cloud provider entry (OpenCode Go first, DeepSeek as
-   * fallback) is registered in OpenCode's config. Cached after the first
-   * successful write.
+   * Ensures the direct DeepSeek cloud provider entry is registered in
+   * OpenCode's config. Cached after the first successful write.
    */
   private async ensureDirectCloudProviderConfig(): Promise<boolean> {
     if (this.cloudProviderSynced) return true;
-    const ok = this.deps.config.OPENCODE_ZEN_API_KEY?.trim()
-      ? await ensureOpenCodeZenProvider(this.deps.config)
-      : await ensureDirectDeepSeekProvider(this.deps.config);
+    const ok = await ensureDirectDeepSeekProvider(this.deps.config);
     if (ok) this.cloudProviderSynced = true;
     return ok;
   }
@@ -184,7 +180,6 @@ export class OpenCodeV2Engine {
       tier,
       "code",
       input.localModelId,
-      input.cloudModelId,
     );
 
     // Matrix memory/editor context is delivered as an OpenCode synthetic
@@ -234,9 +229,7 @@ export class OpenCodeV2Engine {
 
     const openCodeModel = resolved.isLocal
       ? { providerID: "mlx-local", id: resolved.modelId }
-      : resolved.provider === "opencode-zen"
-        ? { providerID: "opencode-zen", id: resolved.modelId }
-        : { providerID: "deepseek-direct", id: resolved.modelId };
+      : { providerID: "deepseek-direct", id: resolved.modelId };
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,

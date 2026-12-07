@@ -97,7 +97,6 @@ export class MastraChatEngine {
       tier,
       "chat",
       input.localModelId,
-      input.cloudModelId,
     );
 
     // 1. Load Working Memory (persistent user profile), pgvector Semantic Recall, and recent session history

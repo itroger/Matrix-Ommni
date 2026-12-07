@@ -48,15 +48,6 @@ export interface ComposerProps {
   cloudConfigured?: boolean;
   cloudModel?: string;
   cloudProvider?: string;
-  /** Full cloud chat catalog (OpenCode Go Zen) for per-turn selection. */
-  cloudModels?: Array<{
-    modelId: string;
-    name?: string;
-    contextWindow?: number;
-    default?: boolean;
-  }>;
-  /** Explicitly selected cloud model id (undefined → provider default). */
-  cloudModelId?: string;
   mlxReady?: boolean;
   isRunning: boolean;
   disabled?: boolean;
@@ -95,8 +86,6 @@ export const Composer = memo(function Composer({
   cloudConfigured = false,
   cloudModel,
   cloudProvider,
-  cloudModels = [],
-  cloudModelId,
   mlxReady = false,
   isRunning,
   disabled,
@@ -466,65 +455,50 @@ export const Composer = memo(function Composer({
       : [{ id: "mlx-community/gemma-4-e4b-it-OptiQ-4bit", role: "fast" }];
   const availableLocalModels = localModels.length > 0 ? localModels : fallbackLocalModels;
   const effectiveLocalModelId = localModelId ?? availableLocalModels[0]!.id;
-  const isZenCloud = cloudProvider === "opencode-zen";
-  const cloudSourceLabel = isZenCloud ? "OpenCode Go" : "DeepSeek";
-  const cloudFallbackModel = isZenCloud ? "glm-5.3" : "deepseek-flash";
+  const cloudSourceLabel = "DeepSeek";
+  const cloudFallbackModel = "deepseek-flash";
   const modelDisplay = resolveModelDisplay(
     mode,
     modelTier,
     cloudConfigured,
-    cloudModelId ?? cloudModel,
+    cloudModel,
     cloudProvider,
     effectiveLocalModelId,
   );
   const canSend = (draft.trim().length > 0 || attachments.length > 0) && !disabled;
 
-  // Effective cloud selection: explicit per-mode choice, else the provider
-  // default reported by /health.
+  // Cloud tier always runs the provider-configured default model
+  // (DeepSeek DEEPSEEK_MODEL).
   const defaultCloudModelId = cloudModel?.trim() || cloudFallbackModel;
-  const effectiveCloudModelId = cloudModelId ?? defaultCloudModelId;
 
   const cloudOptions: Array<{
     key: string;
     tier: ModelTier;
     title: string;
     modelId: string;
-    source: "OpenCode Go" | "DeepSeek";
+    source: "DeepSeek";
     desc: string;
     ready: boolean;
-  }> =
-    cloudModels.length > 0
-      ? cloudModels.map((model) => ({
-          key: `cloud:${model.modelId}`,
-          tier: "cloud-fast" as const,
-          title: model.name?.trim() || formatModelDisplayName(model.modelId),
-          modelId: model.modelId,
-          source: cloudSourceLabel,
-          desc: model.default
-            ? `${cloudSourceLabel} 默认模型`
-            : `${cloudSourceLabel} 目录模型${model.contextWindow ? ` · ${Math.round(model.contextWindow / 1000)}k ctx` : ""}`,
-          ready: cloudConfigured,
-        }))
-      : [
-          {
-            key: "cloud-fast",
-            tier: "cloud-fast" as const,
-            title: formatModelDisplayName(defaultCloudModelId),
-            modelId: defaultCloudModelId,
-            source: cloudSourceLabel,
-            desc: cloudConfigured
-              ? `${cloudSourceLabel} 官方直连已就绪`
-              : `需在 .env 配置 ${isZenCloud ? "OPENCODE_ZEN_API_KEY" : "DEEPSEEK_API_KEY"}（当前回退 MLX）`,
-            ready: cloudConfigured,
-          },
-        ];
+  }> = [
+    {
+      key: "cloud-fast",
+      tier: "cloud-fast" as const,
+      title: formatModelDisplayName(defaultCloudModelId),
+      modelId: defaultCloudModelId,
+      source: cloudSourceLabel,
+      desc: cloudConfigured
+        ? `${cloudSourceLabel} 官方直连已就绪`
+        : `需在 .env 配置 DEEPSEEK_API_KEY（当前回退 MLX）`,
+      ready: cloudConfigured,
+    },
+  ];
 
   const modelOptions: Array<{
     key: string;
     tier: ModelTier;
     title: string;
     modelId: string;
-    source: "MLX" | "OpenCode Go" | "DeepSeek";
+    source: "MLX" | "DeepSeek";
     desc: string;
     ready: boolean;
   }> = [
@@ -619,7 +593,7 @@ export const Composer = memo(function Composer({
                   opt.tier === "local"
                     ? modelTier === "local" && opt.modelId === effectiveLocalModelId
                     : (modelTier === "cloud-fast" || modelTier === "cloud-reasoning") &&
-                      opt.modelId === effectiveCloudModelId;
+                      opt.modelId === defaultCloudModelId;
                 return (
                   <button
                     key={opt.key}
