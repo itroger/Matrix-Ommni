@@ -48,7 +48,11 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
 
         targetPanel.alphaValue = 0
         targetPanel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        // Intentionally NOT calling NSApp.activate: the panel is a
+        // `.nonactivatingPanel`, so it becomes key and receives keyboard
+        // input without activating the app. Activating here would pull the
+        // whole main window to the front and make ActiveAppContextReader
+        // misreport "Matrix Agent" as the user's current app.
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)

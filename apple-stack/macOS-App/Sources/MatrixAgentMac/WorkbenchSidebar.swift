@@ -40,7 +40,6 @@ extension MainWorkbenchView {
                 }
                 .buttonStyle(.wideHitPlain)
                 .help("收起侧边栏 (⌘B)")
-                .keyboardShortcut("b", modifiers: .command)
             }
             .padding(.horizontal, 14)
             .frame(height: 50)
@@ -88,7 +87,6 @@ extension MainWorkbenchView {
                     )
                 }
                 .buttonStyle(.wideHitPlain)
-                .keyboardShortcut("n", modifiers: .command)
 
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")

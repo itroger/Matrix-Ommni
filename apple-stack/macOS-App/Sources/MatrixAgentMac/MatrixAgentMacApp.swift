@@ -56,6 +56,13 @@ struct MatrixAgentMacApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = OmniSessionStore(configuration: .localDefault, platform: .macos)
 
+    /// Fully isolated store for the floating launcher. The launcher must
+    /// never touch the main window's session state: sharing one store meant
+    /// ⌥Space ran `switchMode` → `startNewSession()` and silently wiped
+    /// whatever Code session the workbench had in progress. The launcher
+    /// owns its own SSE stream, session list and transcript.
+    let launcherStore = OmniSessionStore(configuration: .localDefault, platform: .macos)
+
     /// Resident WKWebView bridge for the main workbench transcript. Seeded
     /// with the persisted appearance so the first paint already matches
     /// (Swift also injects a documentStart bootstrap for the same reason).
@@ -77,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Dual-mode desktop app: appears in Dock with full main window AND lives in Menu Bar with global hotkeys
         NSApp.setActivationPolicy(.regular)
         store.start()
+        launcherStore.start()
 
         hotKeyManager.register { [weak self] trigger in
             self?.openLauncher(mode: trigger == .code ? .code : .chat)
@@ -86,16 +94,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyManager.unregister()
         store.stop()
+        launcherStore.stop()
     }
 
     func openLauncher(mode: InteractionMode) {
+        // Capture the real frontmost app BEFORE any panel traffic. The panel
+        // is non-activating (see FloatingPanelController), so "Matrix Agent"
+        // can never become the frontmost app here and pollute the context.
         let context = ActiveAppContextReader.capture()
-        if store.mode != mode {
-            store.switchMode(mode)
+        if launcherStore.mode != mode {
+            launcherStore.switchMode(mode)
         }
         panelController.toggle {
             LauncherView(
-                store: store,
+                store: launcherStore,
                 capturedContext: context,
                 onOpenMainWindow: { [weak self] in
                     self?.panelController.hide()

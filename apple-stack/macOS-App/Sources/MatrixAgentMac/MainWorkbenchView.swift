@@ -16,6 +16,8 @@ public struct MainWorkbenchView: View {
     @State var sidebarVisible = true
     @State private var inspectorVisible = false
     @State private var inspectorTab: MastraInspectorTab = .memory
+    @State private var codeInspectorVisible = false
+    @State private var codeInspectorTab: CodeInspectorTab = .diffs
     @State var searchQuery = ""
     @State var draft = ""
     @State var hoveredSessionId: String?
@@ -73,8 +75,25 @@ public struct MainWorkbenchView: View {
                 )
                 .frame(width: 390)
             }
+
+            if store.mode == .code && codeInspectorVisible {
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(width: 1)
+                CodeInspectorPanel(
+                    store: store,
+                    activeTab: $codeInspectorTab,
+                    palette: palette,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.16)) { codeInspectorVisible = false }
+                    }
+                )
+                .frame(width: 440)
+            }
         }
         .background(palette.canvas)
+        // ⌘B / ⌘N must survive sidebar collapse; see `shortcutCarriers`.
+        .background(shortcutCarriers)
         .foregroundStyle(palette.ink)
         .preferredColorScheme(activeScheme)
         .frame(minWidth: 940, minHeight: 640)
@@ -100,10 +119,38 @@ public struct MainWorkbenchView: View {
         }
         .onAppear { inputFocused = true }
         .onChange(of: store.mode) { _, newMode in
-            if newMode != .chat && inspectorVisible {
+            if newMode != .chat, inspectorVisible {
                 withAnimation(.easeInOut(duration: 0.16)) { inspectorVisible = false }
             }
+            if newMode != .code, codeInspectorVisible {
+                withAnimation(.easeInOut(duration: 0.16)) { codeInspectorVisible = false }
+            }
         }
+    }
+
+    // MARK: - Persistent Keyboard Shortcuts
+
+    /// ⌘B / ⌘N used to be bound to buttons inside the conditionally rendered
+    /// `sidebarRail`, so collapsing the sidebar unmounted them and killed
+    /// the shortcuts. These zero-size, invisible carriers stay mounted for
+    /// the whole window lifetime and own the shortcuts in every sidebar
+    /// state.
+    private var shortcutCarriers: some View {
+        HStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { sidebarVisible.toggle() }
+            } label: { EmptyView() }
+            .keyboardShortcut("b", modifiers: .command)
+
+            Button {
+                store.startNewSession()
+                inputFocused = true
+            } label: { EmptyView() }
+            .keyboardShortcut("n", modifiers: .command)
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
     }
     // MARK: - Main Conversation Stage
 
@@ -162,6 +209,40 @@ public struct MainWorkbenchView: View {
                                     } else {
                                         inspectorTab = tab
                                         inspectorVisible = true
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: tab.iconName)
+                                        .font(.system(size: 10.5))
+                                    Text(tab.rawValue)
+                                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(active ? palette.ink : palette.inkDim)
+                                .background(active ? palette.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.wideHitPlain)
+                        }
+                    }
+                    .padding(3)
+                    .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
+                }
+
+                // Code Diff / MCP Inspector Quick Access (Code Mode only)
+                if store.mode == .code {
+                    HStack(spacing: 2) {
+                        ForEach(CodeInspectorTab.allCases) { tab in
+                            let active = codeInspectorVisible && codeInspectorTab == tab
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    if codeInspectorVisible && codeInspectorTab == tab {
+                                        codeInspectorVisible = false
+                                    } else {
+                                        codeInspectorTab = tab
+                                        codeInspectorVisible = true
                                     }
                                 }
                             } label: {
