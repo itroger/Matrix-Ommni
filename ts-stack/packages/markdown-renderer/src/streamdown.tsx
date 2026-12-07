@@ -21,10 +21,55 @@ export const STREAMDOWN_CONTROLS: NonNullable<ComponentProps<typeof Streamdown>[
   mermaid: false,
 };
 
+// ---------------------------------------------------------------------------
+// Markdown image policy — external images must never auto-load
+// ---------------------------------------------------------------------------
+//
+// Markdown from model output / RAG documents can embed arbitrary remote
+// image URLs. Auto-fetching them would leak the reader's IP to third
+// parties and enables tracking pixels, so only local sources render as
+// <img>: data: URIs, blob: URIs, the WKWebView's app://local asset scheme
+// and same-origin relative/absolute paths. Everything else (http/https and
+// unknown schemes) degrades to a plain link the user must click on
+// deliberately. The Web app additionally enforces this via a CSP
+// img-src header (apps/web/next.config.ts) and the WKWebView bundle via a
+// CSP meta tag (apps/webview/index.html).
+
+const IMAGE_SCHEME_ALLOWLIST = /^(data:image\/|blob:|app:\/\/local\/)/i;
+
+/** True when a markdown image src may be fetched and rendered inline. */
+export function isSafeImageSrc(src: string): boolean {
+  const trimmed = src.trim();
+  if (!trimmed) return false;
+  if (IMAGE_SCHEME_ALLOWLIST.test(trimmed)) return true;
+  // Relative (./img.png, ../img.png) and site-absolute (/img.png) URLs are
+  // same-origin. Anything with a scheme (https:, http:, javascript:, …) or a
+  // protocol-relative URL (//host/img.png) is NOT.
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("//")) return false;
+  return !trimmed.startsWith("#");
+}
+
 export const STREAMDOWN_COMPONENTS: NonNullable<ComponentProps<typeof Streamdown>["components"]> = {
   // Override default Streamdown image wrapper (which puts <div> inside <p> and triggers React 19 DOM nesting errors)
   img: ({ src, alt }) => {
     if (!src || typeof src !== "string") return null;
+    if (!isSafeImageSrc(src)) {
+      // External image: never fetch. Offer the URL as an explicit link so
+      // the reference stays visible without a network request.
+      const label = typeof alt === "string" && alt.trim() ? alt.trim() : "External image (not loaded automatically)";
+      return (
+        <a
+          href={src}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="my-1 inline-flex max-w-full items-center gap-1 truncate rounded-lg border border-border px-2 py-0.5 text-xs text-ink-muted underline decoration-dotted"
+          title={src}
+        >
+          <span aria-hidden>🖼</span>
+          <span className="truncate">{label}</span>
+        </a>
+      );
+    }
     return (
       <img
         src={src}

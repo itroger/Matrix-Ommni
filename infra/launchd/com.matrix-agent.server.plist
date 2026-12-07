@@ -1,16 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template with portable placeholders — do NOT edit the placeholders by hand.
+     Rendered into ~/Library/LaunchAgents by infra/scripts/install-launchd.sh:
+       __REPO_ROOT__  → this machine's Matrix-AI checkout path
+       __BUN_BIN__    → resolved `bun` executable path
+       __HOME__       → the installing user's home directory -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
     <string>com.matrix-agent.server</string>
 
     <key>WorkingDirectory</key>
-    <string>/Users/itroger/Documents/GitHub/Matrix-AI/ts-stack</string>
+    <string>__REPO_ROOT__/ts-stack</string>
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/itroger/.bun/bin/bun</string>
+        <string>__BUN_BIN__</string>
         <string>run</string>
         <string>--filter</string>
         <string>@matrix-agent/agent-server</string>
@@ -27,14 +32,14 @@
     </dict>
 
     <key>StandardOutPath</key>
-    <string>/Users/itroger/Library/Logs/matrix-agent/agent-server.stdout.log</string>
+    <string>__HOME__/Library/Logs/matrix-agent/agent-server.stdout.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/itroger/Library/Logs/matrix-agent/agent-server.stderr.log</string>
+    <string>__HOME__/Library/Logs/matrix-agent/agent-server.stderr.log</string>
 
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
-        <string>/Users/itroger/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <string>__HOME__/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
         <key>OMNI_PORT</key>
         <string>3000</string>
     </dict>

@@ -17,7 +17,7 @@
     "build:web": "bun run --cwd apps/web build",
     "dev:webview": "bun run --cwd apps/webview dev",
     "build:webview": "bun run --cwd apps/webview build",
-    "test": "bun test packages/agent-server/tests packages/shared-types/tests packages/client-sdk/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test",
+    "test": "bun test packages/agent-server/tests packages/shared-types/tests packages/client-sdk/tests packages/markdown-renderer/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test",
     "test:swift": "swift test --package-path ../apple-stack/Packages/AgentCoreKit",
     "contracts:generate": "cd .. && bun contracts/codegen/generate.ts",
     "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check",

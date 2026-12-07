@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <!-- Block markdown-embedded external images from auto-loading (IP leak /
+         tracking pixels). Same-origin covers the app://local WKWebView asset
+         scheme; the renderer itself also degrades external images to links. -->
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:" />
     <title>Matrix Agent</title>
   </head>
   <body>

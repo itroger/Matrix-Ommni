@@ -24,7 +24,7 @@ jobs:
         run: bun contracts/codegen/generate.ts --check
 
   ts-stack:
-    name: Bun tests & typecheck
+    name: Bun tests, typecheck & builds
     runs-on: macos-14
     defaults:
       run:
@@ -40,14 +40,78 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run tests
-        run: bun test packages/agent-server/tests packages/shared-types/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test
+        run: bun test packages/agent-server/tests packages/shared-types/tests packages/client-sdk/tests packages/markdown-renderer/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test
 
       - name: Typecheck all workspaces
         run: bun run typecheck
 
+      - name: Build CLI
+        run: bun run build:cli
+
+      - name: Build Web (Next.js)
+        run: bun run build:web
+
+      - name: Build WebView (Vite render bundle)
+        run: bun run build:webview
+
+  postgres-integration:
+    name: PostgreSQL 16 + pgvector integration tests
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: ts-stack
+    env:
+      PG_BIN_DIR: /opt/homebrew/opt/postgresql@16/bin
+      PG_DATABASE: omni_agent_ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install PostgreSQL 16 + pgvector
+        run: brew install postgresql@16 pgvector
+
+      # The Homebrew pgvector bottle may target a newer PostgreSQL than 16.
+      # Build it from source against postgresql@16 when the control file is
+      # missing (mirrors infra/scripts/bootstrap-macos.sh).
+      - name: Build pgvector for PostgreSQL 16 (fallback)
+        run: |
+          EXT_DIR="/opt/homebrew/opt/postgresql@16/share/postgresql@16/extension"
+          if [ ! -f "$EXT_DIR/vector.control" ]; then
+            git clone --depth 1 --branch v0.8.0 https://github.com/pgvector/pgvector.git /tmp/pgvector-build
+            make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@16/bin/pg_config
+            make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@16/bin/pg_config install
+          fi
+
+      - name: Start PostgreSQL
+        run: |
+          export PATH="$PG_BIN_DIR:$PATH"
+          brew services start postgresql@16
+          for i in $(seq 1 30); do
+            pg_isready -q && break
+            sleep 1
+          done
+          pg_isready
+
+      - name: Create database and apply schema
+        run: |
+          export PATH="$PG_BIN_DIR:$PATH"
+          createdb "$PG_DATABASE"
+          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/001_init.sql
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run live-database integration tests
+        run: |
+          export OMNI_PG_INTEGRATION_URL="postgres://127.0.0.1:5432/$PG_DATABASE"
+          bun test packages/agent-server/tests/pgvector-integration.test.ts
+
   swift:
     name: Swift tests
-    runs-on: macos-14
+    runs-on: macos-15
     defaults:
       run:
         working-directory: apple-stack/Packages/AgentCoreKit
@@ -56,3 +120,23 @@ jobs:
 
       - name: Run swift tests
         run: swift test
+
+  macos-app:
+    name: macOS App build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # Rebuild the WKWebView render bundle from source so the packaged app
+      # is always verified against current webview code (also validates
+      # infra/scripts/build-webview-bundle.sh end to end).
+      - name: Build WebView render bundle
+        run: ./infra/scripts/build-webview-bundle.sh
+
+      - name: Build macOS App (SwiftPM)
+        working-directory: apple-stack/macOS-App
+        run: swift build

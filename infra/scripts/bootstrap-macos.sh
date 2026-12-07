@@ -70,7 +70,5 @@ else
 fi
 
 echo "=== Bootstrap complete ==="
-echo "To register launchd daemons:"
-echo "  cp infra/launchd/com.matrix-agent.*.plist ~/Library/LaunchAgents/"
-echo "  launchctl load ~/Library/LaunchAgents/com.matrix-agent.mlx-lm.plist"
-echo "  launchctl load ~/Library/LaunchAgents/com.matrix-agent.server.plist"
+echo "To register launchd daemons (renders path templates for this machine):"
+echo "  ./infra/scripts/install-launchd.sh"

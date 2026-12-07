@@ -30,7 +30,7 @@ async function runSmokeTest() {
     id: sessionId,
     mode: "chat",
     title: "Implement OpenTUI CLI",
-    workspacePath: "/Users/itroger/Documents/GitHub/Matrix-AI",
+    workspacePath: "/tmp/matrix-agent-smoke-workspace",
     mastraThreadId: "mastra-001",
     opencodeSessionId: "opencode-001",
     modelTier: "local",
@@ -270,7 +270,7 @@ async function runSmokeTest() {
     fetch: mockFetch,
   });
 
-  const options = parseCliArgs(["--dir", "/Users/itroger/Documents/GitHub/Matrix-AI"]);
+  const options = parseCliArgs(["--dir", "/tmp/matrix-agent-smoke-workspace"]);
 
   const setup = await testRender(() => <App client={client} options={options} />, {
     width: 132,
