@@ -57,6 +57,7 @@ export function PromptComposer(props: PromptComposerProps) {
       !props.disabled &&
       app.activeModal() === "none" &&
       app.pendingApprovals().length === 0 &&
+      app.pendingForms().length === 0 &&
       !app.leaderActive(),
   );
 

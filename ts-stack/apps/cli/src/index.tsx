@@ -27,9 +27,14 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
 
   await new Promise<void>((resolve, reject) => {
     let wroteDelta = false;
+    // The SSE client reconnects automatically; "connected" fires again on
+    // every reconnect. Without a single-shot guard the whole prompt would be
+    // re-sent (and re-queued server-side) once per reconnect cycle.
+    let promptSent = false;
     const stop = client.subscribeEvents(session.id, {
       onStateChange(state) {
-        if (state === "connected") {
+        if (state === "connected" && !promptSent) {
+          promptSent = true;
           void client
             .sendMessage(session.id, {
               content: prompt,

@@ -21,6 +21,7 @@ import type {
   ApprovalRequest,
   ChatAttachment,
   CodeDiffPayload,
+  FormRequest,
   InteractionMode,
   ModelTier,
   OmniSSEEvent,
@@ -108,6 +109,13 @@ export interface AppContextValue {
   sessionDiffs: () => CodeDiffPayload[];
   pendingApprovals: () => ApprovalRequest[];
   replyApproval: (approvalId: string, decision: ApprovalDecision, reason?: string) => Promise<void>;
+  /** OpenCode question forms awaiting an answer in the active session. */
+  pendingForms: () => FormRequest[];
+  replyForm: (
+    formId: string,
+    answer: Record<string, string | number | boolean | string[]>,
+  ) => Promise<void>;
+  cancelForm: (formId: string, message?: string) => Promise<void>;
 
   isRunning: () => boolean;
   connectionState: () => ConnectionState;
@@ -166,6 +174,7 @@ export function AppProvider(props: {
   const [transcript, setTranscript] = createSignal<TranscriptEntry[]>([]);
   const [sessionDiffs, setSessionDiffs] = createSignal<CodeDiffPayload[]>([]);
   const [pendingApprovals, setPendingApprovals] = createSignal<ApprovalRequest[]>([]);
+  const [pendingForms, setPendingForms] = createSignal<FormRequest[]>([]);
 
   const [isRunning, setIsRunning] = createSignal(false);
   const [pendingTurns, setPendingTurns] = createSignal(0);
@@ -282,7 +291,7 @@ export function AppProvider(props: {
         transcript: transcript(),
         sessionDiffs: sessionDiffs(),
         pendingApprovals: pendingApprovals(),
-        pendingForms: [],
+        pendingForms: pendingForms(),
         isRunning: isRunning(),
         pendingTurns: pendingTurns(),
         liveTps: liveTps(),
@@ -304,6 +313,7 @@ export function AppProvider(props: {
     if (patch.transcript !== undefined) setTranscript(patch.transcript);
     if (patch.sessionDiffs !== undefined) setSessionDiffs(patch.sessionDiffs);
     if (patch.pendingApprovals !== undefined) setPendingApprovals(patch.pendingApprovals);
+    if (patch.pendingForms !== undefined) setPendingForms(patch.pendingForms);
     if (patch.isRunning !== undefined) setIsRunning(patch.isRunning);
     if (patch.pendingTurns !== undefined) setPendingTurns(patch.pendingTurns);
     if (patch.liveTps !== undefined) setLiveTps(patch.liveTps);
@@ -317,7 +327,9 @@ export function AppProvider(props: {
           showNotice(`Approval required: ${effect.toolName}`, "warn", "Permission Gate");
           break;
         case "form-requested":
-          // Forms are a Web-only feature and never reach the CLI handler.
+          // The FormPrompt component takes over the composer area until the
+          // question is answered or cancelled; the notice draws attention to it.
+          showNotice(`OpenCode question: ${effect.title}`, "warn", "Question");
           break;
         case "mode-switched":
           showNotice(
@@ -337,21 +349,32 @@ export function AppProvider(props: {
     }
   };
 
+  /**
+   * Events the CLI applies regardless of the open session, mirroring the Web
+   * client's `GLOBAL_OMNI_EVENT_TYPES`. Approval requests are answered by id
+   * through a session-independent API, and `session.updated` keeps the sidebar
+   * session list fresh for every session (the reducer only patches
+   * `activeSession` when the ids match). Forms are NOT included: a question
+   * belongs to the session that requested it.
+   */
+  const GLOBAL_OMNI_EVENT_TYPES: ReadonlySet<string> = new Set([
+    "approval.requested",
+    "approval.resolved",
+    "session.updated",
+  ]);
+
   const handleSSEEvent = (event: OmniSSEEvent) => {
     const currentSid = activeSessionId();
 
-    // Global approval events can arrive for any session
-    if (event.type === "approval.requested" || event.type === "approval.resolved") {
+    if (GLOBAL_OMNI_EVENT_TYPES.has(event.type)) {
       applyOmniEvent(event, currentSid);
       return;
     }
 
-    if (currentSid && event.sessionId !== currentSid && event.sessionId !== "global") {
-      return;
-    }
-
-    // The CLI has never tracked OpenCode forms; keep ignoring them.
-    if (event.type === "form.requested" || event.type === "form.resolved") {
+    // Strictly ignore per-session streaming events unless they belong to the
+    // currently open session. When currentSid is null (home / fresh state)
+    // events from other clients (Web, macOS) must not leak into the CLI.
+    if (!currentSid || event.sessionId !== currentSid) {
       return;
     }
 
@@ -406,6 +429,11 @@ export function AppProvider(props: {
   const selectSession = async (sessionId: string) => {
     try {
       const { session, messages, activeStream, queuedTurns } = await props.client.getSession(sessionId);
+      // A pending OpenCode question can outlive a CLI restart or an SSE
+      // reconnect; re-fetch it so the FormPrompt resurfaces instead of the
+      // turn hanging forever waiting for an answer nobody can give.
+      const forms = await props.client.listForms(sessionId).catch(() => [] as FormRequest[]);
+      setPendingForms(forms);
       setActiveSession(session);
       setMode(session.mode);
       setModelTierByMode((prev) => ({ ...prev, [session.mode]: session.modelTier }));
@@ -447,6 +475,7 @@ export function AppProvider(props: {
     setActiveSession(null);
     setTranscript([]);
     setSessionDiffs([]);
+    setPendingForms([]);
     setIsRunning(false);
     setRoute("home");
     if (title) {
@@ -461,6 +490,7 @@ export function AppProvider(props: {
     setActiveSession(null);
     setTranscript([]);
     setSessionDiffs([]);
+    setPendingForms([]);
     setIsRunning(false);
     setRoute("home");
     showNotice(
@@ -492,6 +522,34 @@ export function AppProvider(props: {
     } catch (err) {
       showNotice(err instanceof Error ? err.message : "Failed to submit decision", "error");
     }
+  };
+
+  const replyForm = async (
+    formId: string,
+    answer: Record<string, string | number | boolean | string[]>,
+  ) => {
+    const form = pendingForms().find((f) => f.id === formId);
+    if (!form) return;
+    try {
+      await props.client.replyForm(form.sessionId, formId, answer);
+      setPendingForms((prev) => prev.filter((f) => f.id !== formId));
+      showNotice("Question answered", "success");
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Failed to submit answer", "error");
+    }
+  };
+
+  const cancelForm = async (formId: string, message?: string) => {
+    const form = pendingForms().find((f) => f.id === formId);
+    if (!form) return;
+    try {
+      // The form may already have been resolved server-side; the local
+      // removal below is authoritative for the CLI either way.
+      await props.client.cancelForm(form.sessionId, formId, message).catch(() => {});
+    } finally {
+      setPendingForms((prev) => prev.filter((f) => f.id !== formId));
+    }
+    showNotice("Question cancelled", "warn");
   };
 
   const handleSlashCommand = async (raw: string): Promise<boolean> => {
@@ -780,6 +838,9 @@ export function AppProvider(props: {
     sessionDiffs,
     pendingApprovals,
     replyApproval,
+    pendingForms,
+    replyForm,
+    cancelForm,
     isRunning,
     connectionState,
     health,

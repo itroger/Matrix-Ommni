@@ -1,6 +1,7 @@
 import { useTerminalDimensions } from "@opentui/solid";
 import { createMemo, Show } from "solid-js";
 import { ApprovalPrompt } from "../../components/ApprovalPrompt.tsx";
+import { FormPrompt } from "../../components/FormPrompt.tsx";
 import { PromptComposer } from "../../components/PromptComposer.tsx";
 import { useApp } from "../../state/app-context.tsx";
 import { Layout } from "../../ui/layout.ts";
@@ -33,6 +34,12 @@ export function SessionRoute() {
               request={app.pendingApprovals()[0]!}
               queueCount={app.pendingApprovals().length}
             />
+          </box>
+        </Show>
+
+        <Show when={app.pendingApprovals().length === 0 && app.pendingForms().length > 0}>
+          <box width="100%" paddingX={2} paddingBottom={1}>
+            <FormPrompt form={app.pendingForms()[0]!} queueCount={app.pendingForms().length} />
           </box>
         </Show>
 

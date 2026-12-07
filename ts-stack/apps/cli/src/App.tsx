@@ -35,6 +35,13 @@ function OmniShell() {
       return true;
     }
 
+    if (app.pendingForms().length > 0) {
+      const first = app.pendingForms()[0];
+      if (first) void app.cancelForm(first.id, "Cancelled via Esc from CLI");
+      renderer.requestRender();
+      return true;
+    }
+
     if (
       app.route() === "session" &&
       app.sidebarOpen() &&
