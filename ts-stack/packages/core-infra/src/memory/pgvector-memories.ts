@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type {
   ApprovalRequest,
   ApprovalRiskLevel,
@@ -48,8 +48,13 @@ export function mapApprovalRow(row: Record<string, unknown>): ApprovalRequest {
 // Shared pgvector Memory
 // ---------------------------------------------------------------------------
 
+/**
+ * Anything that can run SQL queries: a `Pool` or a transaction-scoped `PoolClient`.
+ */
+type Queryable = Pick<Pool, "query">;
+
 export async function saveMemory(
-  pool: Pool,
+  pool: Queryable,
   embedder: EmbeddingProvider,
   input: UpsertMemoryInput,
 ): Promise<MemoryEntry> {
@@ -89,6 +94,10 @@ export async function getWorkingMemory(pool: Pool): Promise<string> {
 
 /**
  * Upserts the persistent Mastra Working Memory user profile (replaces previous profile snapshot).
+ *
+ * The embedding is computed BEFORE any rows are touched, and the delete+insert
+ * pair runs inside a single transaction. If the embedding call fails or the
+ * process dies mid-upsert, the previous profile snapshot is left intact.
  */
 export async function upsertWorkingMemory(
   pool: Pool,
@@ -97,17 +106,42 @@ export async function upsertWorkingMemory(
   sessionId?: string,
 ): Promise<MemoryEntry> {
   const cleaned = profileMarkdown.trim();
-  await pool.query(
-    `DELETE FROM memory_entries WHERE kind = 'preference' AND metadata->>'workingMemory' = 'true'`,
-  );
-  return saveMemory(pool, embedder, {
-    sessionId: sessionId ?? null,
-    sourceMode: "chat",
-    kind: "preference",
-    content: cleaned,
-    importance: 1.0,
-    metadata: { workingMemory: true, updatedAt: new Date().toISOString() },
-  });
+  // Compute the embedding first: a timeout/failure here must not have deleted
+  // the existing profile yet.
+  const embedding = (await embedder.embed(cleaned, { input: "passage" })).vector;
+
+  const client: PoolClient = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const entry = await saveMemory(client, embedder, {
+      sessionId: sessionId ?? null,
+      sourceMode: "chat",
+      kind: "preference",
+      content: cleaned,
+      importance: 1.0,
+      embedding,
+      metadata: { workingMemory: true, updatedAt: new Date().toISOString() },
+    });
+    // Only after the new snapshot is safely inserted do we drop the old ones.
+    await client.query(
+      `DELETE FROM memory_entries
+       WHERE kind = 'preference'
+         AND metadata->>'workingMemory' = 'true'
+         AND id <> $1`,
+      [entry.id],
+    );
+    await client.query("COMMIT");
+    return entry;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Connection already broken; nothing to roll back.
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /**
