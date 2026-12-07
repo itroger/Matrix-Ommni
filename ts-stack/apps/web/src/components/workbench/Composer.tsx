@@ -833,9 +833,9 @@ export const Composer = memo(function Composer({
         </div>
       )}
 
-      {/* Subtle Bottom Status Strip */}
-      <div className="mt-2 flex h-4 items-center justify-between px-2 font-mono text-[11px] text-ink-dim">
-        {isRunning ? (
+      {/* Subtle Bottom Status Strip (only while generating) */}
+      {isRunning && (
+        <div className="mt-2 flex h-4 items-center justify-between px-2 font-mono text-[11px] text-ink-dim">
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1" aria-label="Generating">
               {[0, 1, 2, 3, 4].map((idx) => (
@@ -854,12 +854,8 @@ export const Composer = memo(function Composer({
               <LiveTpsText />
             </span>
           </div>
-        ) : variant === "docked" ? (
-          <span>Enter 发送 · Shift+Enter 换行 · 支持粘贴/拖入附件 · 空输入按 Tab 切换模式</span>
-        ) : (
-          <span />
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 });

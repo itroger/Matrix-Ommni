@@ -833,15 +833,6 @@ public struct ClaudeComposerCard: View {
                         .foregroundStyle(palette.inkMuted)
                     LiveTpsText(store: store, palette: palette)
                 }
-            } else if !isHero {
-                Text("Enter 发送 · Shift+Enter 换行 · 支持粘贴/拖入附件 · 空输入按 Tab 切换模式")
-            }
-            Spacer()
-            if store.mode == .code && !store.workspacePath.isEmpty {
-                Text(store.workspacePath)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 320, alignment: .trailing)
             }
         }
         .font(.system(size: 10.5, design: .monospaced))
