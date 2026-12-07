@@ -101,6 +101,12 @@ export class MatrixTelemetry {
         });
         throw err;
       } finally {
+        // Re-apply attributes so callers that mutate the attributes object
+        // while `fn` runs (e.g. recording output length after a turn) still
+        // get the final values onto the exported OTel span.
+        for (const [k, v] of Object.entries(attributes)) {
+          span.setAttribute(k, v);
+        }
         span.end();
       }
     });

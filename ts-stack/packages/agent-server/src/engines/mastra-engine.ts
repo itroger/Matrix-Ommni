@@ -133,10 +133,19 @@ export class MastraChatEngine {
 
     let fullText = "";
 
-    await this.deps.modelRouter.executeWithGuard(
-      resolved,
-      `mastra:chat:${session.id}`,
-      async () => {
+    // The OTel span must wrap the actual turn so it records real duration and
+    // captures exceptions thrown by the stream/generation lifecycle.
+    const spanAttributes: Record<string, string | number | boolean> = {
+      sessionId: session.id,
+      modelId: resolved.modelId,
+      provider: resolved.provider,
+    };
+
+    const runTurn = async () => {
+      await this.deps.modelRouter.executeWithGuard(
+        resolved,
+        `mastra:chat:${session.id}`,
+        async () => {
         // The server hosts one MLX model at a time; swap weights while holding
         // the queue lock so a concurrent turn cannot change it mid-generation.
         if (resolved.isLocal) {
@@ -304,20 +313,19 @@ export class MastraChatEngine {
             .catch(() => {});
         }
       },
-      { priority: "normal" },
-    );
+        { priority: "normal" },
+      );
+    };
 
     if (this.deps.telemetry) {
-      await this.deps.telemetry.withSpan(
-        "mastra.chat.turn",
-        {
-          sessionId: session.id,
-          modelId: resolved.modelId,
-          provider: resolved.provider,
-          outputChars: fullText.length,
-        },
-        async () => {},
-      );
+      // `withSpan` records the attributes object by reference once the wrapped
+      // fn resolves, so mutating it here persists `outputChars` into the span.
+      await this.deps.telemetry.withSpan("mastra.chat.turn", spanAttributes, async () => {
+        await runTurn();
+        spanAttributes.outputChars = fullText.length;
+      });
+    } else {
+      await runTurn();
     }
   }
 

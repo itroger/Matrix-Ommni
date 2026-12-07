@@ -288,13 +288,15 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     }
 
     if (existing.mode !== parsed.data.mode) {
-      const existingMessages = await store.countMessages(sessionId);
+      // Reject only while a turn is in flight: the MemoryBridge exists precisely
+      // to digest the existing conversation when switching modes mid-session,
+      // so prior messages must not block the switch.
       const hasPendingTurns = turns.hasPendingTurns(sessionId) || turns.isStopping(sessionId);
-      if (existingMessages > 0 || hasPendingTurns) {
+      if (hasPendingTurns) {
         return c.json(
           {
-            error:
-              "Cannot switch mode on a conversation that has already started. Please start a new session.",
+            error: "Cannot switch mode while a turn is in flight. Wait for it to finish or stop it first.",
+            code: "SESSION_BUSY",
           },
           409,
         );

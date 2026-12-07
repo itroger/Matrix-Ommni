@@ -1,5 +1,9 @@
 import { Metric, type MetricResult } from "@mastra/core/eval";
-import { computeLocalEmbedding, type PgVectorStore } from "@matrix-agent/core-infra";
+import {
+  computeLocalEmbedding,
+  type EmbeddingProvider,
+  type PgVectorStore,
+} from "@matrix-agent/core-infra";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 function cosineSimilarity(a: number[], b: number[]): number {
@@ -9,6 +13,24 @@ function cosineSimilarity(a: number[], b: number[]): number {
     dot += (a[i] ?? 0) * (b[i] ?? 0);
   }
   return Math.max(0, Math.min(1, dot));
+}
+
+/**
+ * Embeds text for similarity comparison via the active `EmbeddingProvider`
+ * (neural endpoint when configured, automatic local-hash fallback otherwise),
+ * so eval scores match the same embeddings used for memory/RAG retrieval.
+ */
+async function embedForSimilarity(
+  text: string,
+  embedder?: EmbeddingProvider,
+): Promise<number[]> {
+  if (!embedder) return computeLocalEmbedding(text);
+  try {
+    const { vector } = await embedder.embed(text, { input: "query" });
+    return vector;
+  } catch {
+    return computeLocalEmbedding(text);
+  }
 }
 
 function tokenizeKeywords(text: string): Set<string> {
@@ -31,6 +53,13 @@ function tokenizeKeywords(text: string): Set<string> {
  * Mastra Metric: measures semantic + lexical relevancy between user input and agent output.
  */
 export class AnswerRelevancyMetric extends Metric {
+  private readonly embedder?: EmbeddingProvider;
+
+  constructor(embedder?: EmbeddingProvider) {
+    super();
+    this.embedder = embedder;
+  }
+
   async measure(input: string, output: string): Promise<MetricResult> {
     const trimmedIn = input.trim();
     const trimmedOut = output.trim();
@@ -38,8 +67,10 @@ export class AnswerRelevancyMetric extends Metric {
       return { score: 0, info: { reason: "Empty input or output" } };
     }
 
-    const vecIn = computeLocalEmbedding(trimmedIn);
-    const vecOut = computeLocalEmbedding(trimmedOut);
+    const [vecIn, vecOut] = await Promise.all([
+      embedForSimilarity(trimmedIn, this.embedder),
+      embedForSimilarity(trimmedOut, this.embedder),
+    ]);
     const semanticSim = cosineSimilarity(vecIn, vecOut);
 
     const inTokens = tokenizeKeywords(trimmedIn);
@@ -67,10 +98,12 @@ export class AnswerRelevancyMetric extends Metric {
  */
 export class FaithfulnessMetric extends Metric {
   private readonly context: string;
+  private readonly embedder?: EmbeddingProvider;
 
-  constructor(context: string) {
+  constructor(context: string, embedder?: EmbeddingProvider) {
     super();
     this.context = context;
+    this.embedder = embedder;
   }
 
   async measure(_input: string, output: string): Promise<MetricResult> {
@@ -83,8 +116,10 @@ export class FaithfulnessMetric extends Metric {
       return { score: 0, info: { reason: "Empty output" } };
     }
 
-    const vecCtx = computeLocalEmbedding(trimmedCtx);
-    const vecOut = computeLocalEmbedding(trimmedOut);
+    const [vecCtx, vecOut] = await Promise.all([
+      embedForSimilarity(trimmedCtx, this.embedder),
+      embedForSimilarity(trimmedOut, this.embedder),
+    ]);
     const sim = cosineSimilarity(vecCtx, vecOut);
     const score = Number(Math.min(1, sim * 1.15 + 0.1).toFixed(3));
     return {
@@ -184,14 +219,19 @@ const MAX_EVAL_RECORDS = 100;
 export class MatrixEvalsEngine {
   private readonly store?: PgVectorStore;
   private readonly telemetry?: MatrixTelemetry;
+  private readonly embedder?: EmbeddingProvider;
   private readonly records: EvalRunRecord[] = [];
-  private readonly relevancyMetric = new AnswerRelevancyMetric();
+  private readonly relevancyMetric: AnswerRelevancyMetric;
   private readonly completenessMetric = new CompletenessMetric();
   private readonly safetyMetric = new SafetyToneMetric();
 
-  constructor(store?: PgVectorStore, telemetry?: MatrixTelemetry) {
+  constructor(store?: PgVectorStore, telemetry?: MatrixTelemetry, embedder?: EmbeddingProvider) {
     this.store = store;
     this.telemetry = telemetry;
+    // Prefer an explicit embedder, then the store's active EmbeddingProvider,
+    // and finally fall back to the built-in local hash embedder inside metrics.
+    this.embedder = embedder ?? store?.embedder;
+    this.relevancyMetric = new AnswerRelevancyMetric(this.embedder);
   }
 
   async evaluateTurn(params: {
@@ -208,7 +248,7 @@ export class MatrixEvalsEngine {
         this.completenessMetric.measure(params.input, params.output),
         this.safetyMetric.measure(params.input, params.output),
         params.context
-          ? new FaithfulnessMetric(params.context).measure(params.input, params.output)
+          ? new FaithfulnessMetric(params.context, this.embedder).measure(params.input, params.output)
           : Promise.resolve(null),
       ]);
 
