@@ -3,11 +3,22 @@ import AppKit
 import SwiftUI
 
 /// Translucent vibrancy Spotlight-style floating launcher (`⌥Space` Chat / `⌥⇧Space` Code).
+///
+/// The transcript surface reuses the SAME WKWebView rendering component as
+/// the main workbench (`MarkdownSessionWebView` + the shared markdown
+/// kernel), but mounted on its own independent `MarkdownWebBridge` instance
+/// injected via the SwiftUI environment — a separate WebContent process
+/// and JS context, so the launcher transcript stays fully isolated.
 public struct LauncherView: View {
     @Bindable var store: OmniSessionStore
     let capturedContext: PromptContext?
     let onOpenMainWindow: () -> Void
     let onDismiss: () -> Void
+
+    /// Floating-panel bridge (injected by `AppDelegate.openLauncher`).
+    /// Independent instance: own WKWebView, own scheme handler, own JS store.
+    @Environment(MarkdownWebBridge.self) private var webBridge
+    @State private var webSync = TranscriptBridgeSync()
 
     @AppStorage("matrix-mac-theme") private var preferredTheme: String = "dark"
     @State private var draft: String = ""
@@ -45,6 +56,31 @@ public struct LauncherView: View {
             headerBar
             transcriptArea
 
+            if let form = store.pendingForms.first {
+                // Mirrors the main workbench: while a question form is
+                // pending the web layer hides its running-question card
+                // (see the `hideRunningQuestion` sync below), so the
+                // answerable form must live natively beside the transcript.
+                QuestionFormBanner(
+                    form: form,
+                    palette: palette,
+                    onReply: { formId, answer in
+                        Task {
+                            do {
+                                try await store.replyForm(formId, answer: answer)
+                            } catch {
+                                store.lastError = "提交回答失败：\(error.localizedDescription)"
+                            }
+                        }
+                    },
+                    onCancel: { formId in
+                        Task { await store.cancelForm(formId) }
+                    }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let approval = store.pendingApprovals.first {
                 approvalBanner(approval)
                     .padding(.horizontal, 16)
@@ -85,6 +121,7 @@ public struct LauncherView: View {
         .preferredColorScheme(activeScheme)
         .frame(width: 720, height: 560)
         .animation(.easeOut(duration: 0.18), value: store.pendingApprovals.count)
+        .animation(.easeOut(duration: 0.18), value: store.pendingForms.count)
         .animation(.easeOut(duration: 0.18), value: store.lastError)
         .animation(.easeInOut(duration: 0.18), value: store.mode)
     }
@@ -167,43 +204,61 @@ public struct LauncherView: View {
         .accessibilityLabel(help)
     }
 
+    /// Conversation surface — the SAME WKWebView rendering component the
+    /// main workbench uses, driven by the launcher's independent bridge.
+    /// Scrolling and sticky-bottom live inside the web layer
+    /// (`SmartScroller`); the native side only feeds transcript snapshots
+    /// through `TranscriptBridgeSync` and answers its intent events.
     private var transcriptArea: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                if store.transcript.isEmpty {
+        Group {
+            if store.transcript.isEmpty {
+                ScrollView {
                     emptyState
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 28)
                         .padding(.top, 34)
                         .padding(.bottom, 24)
-                        .transition(.opacity)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(store.transcript) { entry in
-                            entryRow(entry)
-                        }
-                        if store.isRunning {
-                            HStack(spacing: 7) {
-                                PulsingDots(color: accent)
-                                Text("正在思考")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(palette.inkDim)
-                            }
-                            .padding(.leading, 4)
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 18)
                 }
-            }
-            .scrollIndicators(.automatic)
-            .onChange(of: store.transcript.last?.content) { _, _ in
-                proxy.scrollTo("bottom", anchor: .bottom)
-            }
-            .onChange(of: store.transcript.count) { _, _ in
-                withAnimation(.easeOut(duration: 0.18)) {
-                    proxy.scrollTo("bottom", anchor: .bottom)
+            } else {
+                MarkdownSessionWebView(
+                    onOpenLink: { url in
+                        // Same guard as the main workbench: only http(s)
+                        // ever reaches the system browser.
+                        if let url = WebIntentGuard.browserSafeURL(url) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    },
+                    onFileAction: { action, filePath, _ in
+                        guard let url = WebIntentGuard.safeguardedFileURL(
+                            filePath,
+                            workspaceRoot: store.workspacePath,
+                            forOpenInEditor: action == "openInEditor"
+                        ) else {
+                            return
+                        }
+                        if action == "openInEditor" {
+                            NSWorkspace.shared.open(url)
+                        } else {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear {
+                    // Full snapshot on (re)mount — covers new sessions and
+                    // the empty → transcript transition. The bridge buffers
+                    // until JS reports `ready`, so a cold start (first ⌥Space
+                    // press) is race-free.
+                    webSync.sync(store.transcript, bridge: webBridge,
+                                 hideRunningQuestion: !store.pendingForms.isEmpty)
+                }
+                .onChange(of: store.transcript) { _, entries in
+                    webSync.sync(entries, bridge: webBridge,
+                                 hideRunningQuestion: !store.pendingForms.isEmpty)
+                }
+                .onChange(of: store.pendingForms.count) { _, _ in
+                    webSync.sync(store.transcript, bridge: webBridge,
+                                 hideRunningQuestion: !store.pendingForms.isEmpty)
                 }
             }
         }
@@ -270,80 +325,6 @@ public struct LauncherView: View {
     }
 
     @ViewBuilder
-    private func entryRow(_ entry: TranscriptEntry) -> some View {
-        if entry.role == .user {
-            HStack {
-                Spacer(minLength: 72)
-                Text(entry.content)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(palette.ink)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(accent.opacity(0.13), lineWidth: 1)
-                    )
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                if !entry.tools.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(entry.tools) { tool in
-                            HStack(spacing: 7) {
-                                Image(
-                                    systemName: tool.status == .running
-                                        ? "gearshape.2"
-                                        : (tool.status == .success ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                )
-                                .font(.system(size: 11))
-                                .foregroundStyle(tool.status == .error ? palette.crimson : (tool.status == .success ? palette.sage : palette.inkDim))
-                                Text(tool.toolName)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(palette.inkMuted)
-                                if tool.status == .running {
-                                    PulsingDots(color: accent)
-                                }
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(palette.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
-                        }
-                    }
-                }
-                if !entry.content.isEmpty {
-                    MarkdownStreamView(
-                        rawMarkdown: entry.content,
-                        isStreaming: entry.streaming,
-                        theme: MarkdownTheme(
-                            baseFontSize: 14,
-                            accentColor: accent,
-                            inlineCodeColor: accent,
-                            inlineCodeBackground: palette.sidebar.opacity(0.8),
-                            tableStripeBackground: palette.sidebar.opacity(0.55),
-                            blockBorderColor: palette.border,
-                            mutedColor: palette.inkDim
-                        )
-                    )
-                } else if entry.streaming && entry.tools.isEmpty {
-                    HStack(spacing: 6) {
-                        PulsingDots(color: accent)
-                        Text("正在生成…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                }
-                if let error = entry.error {
-                    Label(error, systemImage: "exclamationmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.crimson)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
     private func approvalBanner(_ request: ApprovalRequest) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.shield.fill")

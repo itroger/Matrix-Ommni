@@ -347,10 +347,9 @@ public struct MainWorkbenchView: View {
                 // Only hand web-originated URLs to the system; anything the
                 // page produced must stay on http(s) so a crafted href can't
                 // invoke file:, applewebdata:, or custom app schemes.
-                guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-                    return
+                if let url = WebIntentGuard.browserSafeURL(url) {
+                    NSWorkspace.shared.open(url)
                 }
-                NSWorkspace.shared.open(url)
             },
             onFileAction: { action, filePath, _ in
                 guard let url = safeguardedFileURL(filePath, forOpenInEditor: action == "openInEditor") else {
@@ -383,46 +382,15 @@ public struct MainWorkbenchView: View {
 
     // MARK: - Web bridge intent hardening
 
-    /// Suffixes `NSWorkspace.open` would treat as *launchables* rather than
-    /// documents. An injected `openInEditor` must never be able to start
-    /// arbitrary apps or shell scripts from inside the WebView.
-    private static let blockedFileExtensions: Set<String> = [
-        "app", "bundle", "command", "pkg", "dmg", "jar", "exec",
-        "sh", "zsh", "bash", "fish", "scpt", "scptd", "osa",
-        "workflow", "action", "bat", "cmd", "term", "webloc"
-    ]
-
-    /// Validate a WebView-originated path before touching `NSWorkspace`:
-    /// - reject empty/traversal paths and known launchable suffixes;
-    /// - resolve symlinks so a path can't smuggle outside its root;
-    /// - once a workspace is chosen, require the file to live inside it;
-    /// - `openInEditor` additionally requires a plain regular file
-    ///   (no directories, no app packages).
+    /// Shared guard (see `WebIntentGuard`) — identical policy for the main
+    /// workbench and the floating launcher, so both WKWebView surfaces
+    /// accept exactly the same intents.
     private func safeguardedFileURL(_ rawPath: String, forOpenInEditor requiresRegularFile: Bool) -> URL? {
-        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("..") else { return nil }
-
-        let url = URL(fileURLWithPath: trimmed).standardizedFileURL
-        guard !Self.blockedFileExtensions.contains(url.pathExtension.lowercased()) else { return nil }
-
-        let resolved = url.resolvingSymlinksInPath()
-        let path = resolved.path
-
-        // Confine to the user-selected workspace when one is active.
-        let workspace = store.workspacePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !workspace.isEmpty {
-            let root = URL(fileURLWithPath: workspace).standardizedFileURL.resolvingSymlinksInPath().path
-            guard path.hasPrefix(root + "/") else { return nil }
-        }
-
-        guard FileManager.default.fileExists(atPath: path) else { return nil }
-        if requiresRegularFile {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.isReadableFile(atPath: path),
-                  !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue
-            else { return nil }
-        }
-        return resolved
+        WebIntentGuard.safeguardedFileURL(
+            rawPath,
+            workspaceRoot: store.workspacePath,
+            forOpenInEditor: requiresRegularFile
+        )
     }
 
     // MARK: - Differentiated Floating Composer

@@ -68,6 +68,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (Swift also injects a documentStart bootstrap for the same reason).
     let webBridge: MarkdownWebBridge
 
+    /// Second, fully independent bridge for the floating launcher. Same
+    /// rendering bundle (`app://local/index.html`) and the same bridge
+    /// class, but its own WKWebView, WebContent process, scheme handler
+    /// and JS context — the launcher's transcript never shares state with
+    /// the main window's webview, mirroring the launcher/store isolation.
+    /// Owned by the app delegate so the WebContent process survives panel
+    /// re-creation (show/hide remounts, not reloads).
+    let floatingWebBridge: MarkdownWebBridge
+
     private let panelController = FloatingPanelController()
     private let hotKeyManager = GlobalHotKeyManager()
     var onRequestOpenMainWindow: (() -> Void)?
@@ -77,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var config = MarkdownWebBridge.Configuration()
         config.theme = preferredTheme == "light" ? "light" : "dark"
         webBridge = MarkdownWebBridge(configuration: config)
+        floatingWebBridge = MarkdownWebBridge(configuration: config)
         super.init()
     }
 
@@ -115,6 +125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 onDismiss: { [weak self] in self?.panelController.hide() }
             )
+            // The launcher hosts the SAME rendering component as the main
+            // workbench (`MarkdownSessionWebView` reads the bridge from the
+            // SwiftUI environment), but a separate, isolated instance.
+            .environment(self.floatingWebBridge)
         }
     }
 }
