@@ -189,11 +189,12 @@ export function PromptComposer(props: PromptComposerProps) {
   const modelSummary = createMemo(() => {
     const tier = app.modelTier();
     if (tier === "cloud-reasoning" || tier === "cloud-fast") {
+      const cloud = app.health()?.services.cloud;
+      // Explicit per-mode selection wins; otherwise the provider default.
+      const modelId = app.cloudModelId() ?? cloud?.model ?? "deepseek-flash";
       return {
-        model: formatModelDisplayName(
-          app.health()?.services.cloud?.model ?? "deepseek-flash",
-        ),
-        provider: "DeepSeek",
+        model: formatModelDisplayName(modelId.split("/").pop() ?? modelId),
+        provider: cloud?.provider === "opencode-zen" ? "OpenCode Go" : "DeepSeek",
       };
     }
     if (app.mode() === "code") {

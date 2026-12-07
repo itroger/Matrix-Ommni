@@ -48,6 +48,8 @@ export function extractModelMetadata(
   const architecture = asRecord(entry.architecture);
   const modalities = asRecord(architecture?.modalities) ?? asRecord(entry.modalities);
   const capabilities = asRecord(entry.capabilities);
+  // Zen-style catalogs nest limits under `limit: { context, output }`.
+  const limit = asRecord(entry.limit);
 
   const inputModalities =
     toStringArray(entry.input_modalities) ?? toStringArray(modalities?.input);
@@ -59,11 +61,13 @@ export function extractModelMetadata(
       toPositiveInt(entry.context_window) ??
       toPositiveInt(entry.context_length) ??
       toPositiveInt(entry.max_context_length) ??
-      toPositiveInt(entry.max_input_tokens),
+      toPositiveInt(entry.max_input_tokens) ??
+      toPositiveInt(limit?.context),
     maxOutputTokens:
       toPositiveInt(entry.max_output_tokens) ??
       toPositiveInt(entry.max_completion_tokens) ??
-      toPositiveInt(entry.output_tokens),
+      toPositiveInt(entry.output_tokens) ??
+      toPositiveInt(limit?.output),
     ...(inputModalities ? { inputModalities } : {}),
     ...(outputModalities ? { outputModalities } : {}),
     ...(typeof capabilities?.tools === "boolean"

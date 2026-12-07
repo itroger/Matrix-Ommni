@@ -192,6 +192,11 @@ export function useStream(
           ...(latest.modelTierByMode[latest.mode] === "local" && latest.localModelByMode[latest.mode]
             ? { localModelId: latest.localModelByMode[latest.mode] }
             : {}),
+          ...((latest.modelTierByMode[latest.mode] === "cloud-fast" ||
+            latest.modelTierByMode[latest.mode] === "cloud-reasoning") &&
+          latest.cloudModelByMode[latest.mode]
+            ? { cloudModelId: latest.cloudModelByMode[latest.mode] }
+            : {}),
           ...(attachments?.length ? { attachments } : {}),
         });
         // Tag the optimistic bubble with the turn's reserved id so SSE

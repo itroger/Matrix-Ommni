@@ -93,7 +93,12 @@ export class MastraChatEngine {
     signal?: AbortSignal,
   ): Promise<void> {
     const tier = input.modelTier ?? session.modelTier;
-    const resolved = this.deps.modelRouter.resolve(tier, "chat", input.localModelId);
+    const resolved = this.deps.modelRouter.resolve(
+      tier,
+      "chat",
+      input.localModelId,
+      input.cloudModelId,
+    );
 
     // 1. Load Working Memory (persistent user profile), pgvector Semantic Recall, and recent session history
     const [workingMemory, recalledMemories, bridgeContext, history] = await Promise.all([

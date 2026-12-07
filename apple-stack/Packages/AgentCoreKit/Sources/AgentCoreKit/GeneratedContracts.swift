@@ -279,6 +279,9 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     /// Explicit MLX model id when `modelTier` is `local` (e.g. the 26B vs E4B).
 
     public let localModelId: String?
+    /// Explicit cloud model id (OpenCode Go / DeepSeek catalog) when `modelTier` is `cloud-fast` or `cloud-reasoning`. Falls back to the configured default when omitted or unknown.
+
+    public let cloudModelId: String?
     public let context: PromptContext?
     public let attachments: [ChatAttachment]?
 
@@ -287,6 +290,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         platform: ClientPlatform = .cli,
         modelTier: ModelTier? = nil,
         localModelId: String? = nil,
+        cloudModelId: String? = nil,
         context: PromptContext? = nil,
         attachments: [ChatAttachment]? = nil
     ) {
@@ -294,6 +298,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         self.platform = platform
         self.modelTier = modelTier
         self.localModelId = localModelId
+        self.cloudModelId = cloudModelId
         self.context = context
         self.attachments = attachments
     }

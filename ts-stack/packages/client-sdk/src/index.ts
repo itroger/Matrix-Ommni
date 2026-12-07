@@ -85,6 +85,32 @@ export interface HealthStatus {
   };
 }
 
+export interface CloudCatalogModel {
+  modelId: string;
+  name?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  inputModalities?: string[];
+  supportsTools?: boolean;
+  default: boolean;
+  source: "OpenCode Go" | "DeepSeek";
+  provider: "opencode-zen" | "deepseek";
+}
+
+export interface ModelsCatalog {
+  mode: "chat" | "code";
+  models: Array<{
+    tier: "local" | "cloud-fast";
+    provider: string;
+    source: string;
+    modelId: string;
+    configured: boolean;
+    role?: "primary" | "fast";
+    default?: boolean;
+  }>;
+  cloudModels: CloudCatalogModel[];
+}
+
 export interface MCPToolSummary {
   name: string;
   serverId: string;
@@ -140,6 +166,19 @@ export class OmniClient {
     });
     if (!res.ok) throw new Error(`getHealth failed: ${res.status}`);
     return (await res.json()) as HealthStatus;
+  }
+
+  /**
+   * Selectable models for a mode: local MLX entries plus the full cloud chat
+   * catalog (`cloudModels`) when the active provider (OpenCode Go / DeepSeek)
+   * exposes a `/models` listing.
+   */
+  async getModels(mode: "chat" | "code"): Promise<ModelsCatalog> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/models?mode=${mode}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getModels failed: ${res.status}`);
+    return (await res.json()) as ModelsCatalog;
   }
 
   async listMCPTools(): Promise<MCPToolSummary[]> {

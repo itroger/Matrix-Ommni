@@ -9,6 +9,10 @@ const CLOUD_MODEL_LABELS: Readonly<Record<string, string>> = {
   "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash 1017",
   "deepseek-chat": "DeepSeek Chat",
   "deepseek-reasoner": "DeepSeek Reasoner",
+  "glm-5.3": "GLM-5.3",
+  "glm-5.3-air": "GLM-5.3 Air",
+  "glm-4.6": "GLM-4.6",
+  "glm-4.5": "GLM-4.5",
 };
 
 /**
@@ -28,6 +32,7 @@ export function formatModelDisplayName(modelId?: string | null): string {
     .filter(Boolean)
     .map((part) => {
       if (part.toLowerCase() === "deepseek") return "DeepSeek";
+      if (part.toLowerCase() === "glm") return "GLM";
       if (part.length <= 3 && /\d/.test(part)) return part.toUpperCase();
       return part.charAt(0).toUpperCase() + part.slice(1);
     })

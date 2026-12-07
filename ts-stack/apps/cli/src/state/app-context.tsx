@@ -3,6 +3,7 @@ import type { SyntaxStyle } from "@opentui/core";
 import {
   activeStreamToTranscriptEntry,
   cliOmniReduceOptions,
+  type CloudCatalogModel,
   type ConnectionState,
   dedupeDiffs,
   finalizeRunningParts,
@@ -94,6 +95,10 @@ export interface AppContextValue {
   setModelTier: (tier: ModelTier) => void;
   localModels: () => Array<{ id: string; role: "primary" | "fast" }>;
   localModelId: () => string | undefined;
+  /** Full cloud chat catalog (OpenCode Go Zen) for explicit selection. */
+  cloudModels: () => CloudCatalogModel[];
+  /** Explicitly selected cloud model id (undefined → provider default). */
+  cloudModelId: () => string | undefined;
   setModelSelection: (tier: ModelTier, modelId?: string) => void;
 
   sessions: () => Session[];
@@ -168,6 +173,10 @@ export function AppProvider(props: {
   const [localModelByMode, setLocalModelByMode] = createSignal<
     Record<InteractionMode, string | undefined>
   >({ chat: undefined, code: undefined });
+  const [cloudModelByMode, setCloudModelByMode] = createSignal<
+    Record<InteractionMode, string | undefined>
+  >({ chat: undefined, code: undefined });
+  const [cloudModels, setCloudModels] = createSignal<CloudCatalogModel[]>([]);
 
   const [sessions, setSessions] = createSignal<Session[]>([]);
   const [activeSession, setActiveSession] = createSignal<Session | null>(null);
@@ -261,6 +270,7 @@ export function AppProvider(props: {
   const localModelId = createMemo(
     () => localModelByMode()[mode()] ?? defaultLocalModelId(),
   );
+  const cloudModelId = createMemo(() => cloudModelByMode()[mode()] ?? undefined);
 
   const setModelSelection = (tier: ModelTier, modelId?: string) => {
     const targetMode = mode();
@@ -268,8 +278,11 @@ export function AppProvider(props: {
     if (tier === "local" && modelId) {
       setLocalModelByMode((prev) => ({ ...prev, [targetMode]: modelId }));
     }
+    if ((tier === "cloud-fast" || tier === "cloud-reasoning") && modelId) {
+      setCloudModelByMode((prev) => ({ ...prev, [targetMode]: modelId }));
+    }
     showNotice(
-      tier === "local" && modelId ? `Model set to ${modelId}` : `Model tier set to ${tier}`,
+      modelId ? `Model set to ${modelId}` : `Model tier set to ${tier}`,
       "info",
     );
   };
@@ -394,7 +407,7 @@ export function AppProvider(props: {
   };
 
   const refreshStatus = async () => {
-    const [h, tools, approvals] = await Promise.all([
+    const [h, tools, approvals, models] = await Promise.all([
       props.client.getHealth().catch(() => null),
       mode() === "code"
         ? props.client
@@ -411,10 +424,15 @@ export function AppProvider(props: {
             .catch(() => [])
         : props.client.listMCPTools().catch(() => []),
       props.client.listPendingApprovals().catch(() => []),
+      props.client
+        .getModels(mode())
+        .then((catalog) => catalog.cloudModels ?? [])
+        .catch(() => null),
     ]);
     if (h) setHealth(h);
     setMcpTools(tools);
     setPendingApprovals(approvals);
+    if (models) setCloudModels(models);
   };
 
   const refreshSessions = async () => {
@@ -692,6 +710,10 @@ export function AppProvider(props: {
         platform: "cli",
         modelTier: modelTier(),
         ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
+        ...((modelTier() === "cloud-fast" || modelTier() === "cloud-reasoning") &&
+        cloudModelId()
+          ? { cloudModelId: cloudModelId() }
+          : {}),
         ...(attachments?.length ? { attachments } : {}),
       });
       // Tag the optimistic bubble with the turn's reserved id so SSE
@@ -825,6 +847,8 @@ export function AppProvider(props: {
     setModelTier,
     localModels,
     localModelId,
+    cloudModels,
+    cloudModelId,
     setModelSelection,
     sessions,
     activeSession,

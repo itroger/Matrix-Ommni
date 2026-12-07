@@ -177,6 +177,7 @@ export const SendMessageRequestSchema = z.object({
   "platform": ClientPlatformSchema.default("cli"),
   "modelTier": ModelTierSchema.optional(),
   "localModelId": z.string().min(1).optional(),
+  "cloudModelId": z.string().min(1).optional(),
   "context": PromptContextSchema.optional(),
   "attachments": z.array(ChatAttachmentSchema).max(10).optional()
 });

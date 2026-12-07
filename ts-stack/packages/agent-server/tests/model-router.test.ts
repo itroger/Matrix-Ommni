@@ -10,7 +10,7 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(ModelTierSchema.safeParse("auto").success).toBe(false);
   });
 
-  test("ModelRouter lists only explicit MLX and DeepSeek models", () => {
+  test("ModelRouter lists only explicit MLX and cloud models", () => {
     const config = loadCoreConfig({
       DEEPSEEK_API_KEY: "test-deepseek-key",
     });
@@ -41,6 +41,95 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(cloud.isLocal).toBe(false);
     expect(cloud.provider).toBe("deepseek");
     expect(cloud.modelId).toBe(config.DEEPSEEK_MODEL);
+  });
+
+  test("OpenCode Zen takes precedence over DeepSeek when configured", () => {
+    const config = loadCoreConfig({
+      OPENCODE_ZEN_API_KEY: "test-zen-key",
+      OPENCODE_ZEN_MODEL: "glm-5.3",
+      DEEPSEEK_API_KEY: "test-deepseek-key",
+    });
+    const router = new ModelRouter(config);
+
+    const status = router.getCloudStatus();
+    expect(status.configured).toBe(true);
+    expect(status.provider).toBe("opencode-zen");
+    expect(status.model).toBe("glm-5.3");
+    expect(status.baseUrl).toBe("https://opencode.ai/zen/v1");
+
+    const cloud = router.resolve("cloud-fast", "code");
+    expect(cloud.isLocal).toBe(false);
+    expect(cloud.provider).toBe("opencode-zen");
+    expect(cloud.modelId).toBe("glm-5.3");
+
+    const selectable = router.listSelectableModels("code");
+    const cloudEntry = selectable.find((m) => m.tier === "cloud-fast");
+    expect(cloudEntry?.source).toBe("OpenCode Go");
+    expect(cloudEntry?.configured).toBe(true);
+  });
+
+  test("Zen catalog lists all chat models and validates per-turn cloud selection", async () => {
+    const originalFetch = globalThis.fetch;
+    const catalog = {
+      data: [
+        {
+          id: "glm-5.3",
+          type: "chat",
+          name: "GLM-5.3",
+          limit: { context: 1_000_000, output: 65_536 },
+          modalities: { input: ["text"] },
+          capabilities: { tools: true },
+        },
+        { id: "claude-sonnet-5", type: "chat", name: "Claude Sonnet 5", limit: { context: 1_000_000 } },
+        { id: "text-embedding-3-small", type: "embedding" },
+        { id: "grok-imagine-video-1.5", type: "video" },
+      ],
+    };
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(catalog), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+    try {
+      const config = loadCoreConfig({
+        OPENCODE_ZEN_API_KEY: "test-zen-key",
+        OPENCODE_ZEN_MODEL: "glm-5.3",
+      });
+      const router = new ModelRouter(config);
+
+      const cloudModels = await router.listCloudCatalogModels();
+      // Non-chat kinds (embedding / video) are filtered out; the configured
+      // default stays first and flagged.
+      expect(cloudModels.map((m) => m.modelId)).toEqual(["glm-5.3", "claude-sonnet-5"]);
+      expect(cloudModels[0]?.default).toBe(true);
+      expect(cloudModels[0]?.contextWindow).toBe(1_000_000);
+      expect(cloudModels[0]?.supportsTools).toBe(true);
+      expect(cloudModels[1]?.default).toBe(false);
+
+      // Per-turn selection: a catalog id is honored...
+      const picked = router.resolve("cloud-fast", "code", undefined, "claude-sonnet-5");
+      expect(picked.provider).toBe("opencode-zen");
+      expect(picked.modelId).toBe("claude-sonnet-5");
+      // ...unknown ids fall back to the configured default.
+      const unknown = router.resolve("cloud-fast", "code", undefined, "no-such-model");
+      expect(unknown.modelId).toBe("glm-5.3");
+      // Omitting the override keeps the default.
+      const implicit = router.resolve("cloud-fast", "code");
+      expect(implicit.modelId).toBe("glm-5.3");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("DeepSeek ignores non-default cloud overrides", () => {
+    const config = loadCoreConfig({ DEEPSEEK_API_KEY: "test-deepseek-key" });
+    const router = new ModelRouter(config);
+    expect(router.resolve("cloud-fast", "code", undefined, "deepseek-chat").modelId).toBe(
+      config.DEEPSEEK_MODEL,
+    );
+    expect(router.resolve("cloud-fast", "code", undefined, config.DEEPSEEK_MODEL).modelId).toBe(
+      config.DEEPSEEK_MODEL,
+    );
   });
 
   test("MLXSerialQueue executes concurrent local jobs strictly one at a time", async () => {

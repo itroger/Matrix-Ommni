@@ -1,6 +1,6 @@
 "use client";
 
-import { type HealthStatus, OmniClient } from "@matrix-agent/client-sdk";
+import { type CloudCatalogModel, type HealthStatus, OmniClient } from "@matrix-agent/client-sdk";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApprovals } from "./use-approvals.ts";
@@ -60,6 +60,7 @@ export function useOmniWorkbench() {
   const toast = useOmniWorkbenchStore((s) => s.toast);
   const modelTierByMode = useOmniWorkbenchStore((s) => s.modelTierByMode);
   const localModelByMode = useOmniWorkbenchStore((s) => s.localModelByMode);
+  const cloudModelByMode = useOmniWorkbenchStore((s) => s.cloudModelByMode);
   const setSelectedDiffPath = useOmniWorkbenchStore((s) => s.setSelectedDiffPath);
 
   // The agent server generates a per-machine token on first start and stores
@@ -151,6 +152,26 @@ export function useOmniWorkbench() {
 
   const modelTier: ModelTier = modelTierByMode[mode];
 
+  const cloudConfigured = health?.services.cloud?.configured ?? false;
+
+  // Full cloud chat catalog (OpenCode Go exposes the multi-vendor Zen list)
+  // for the cloud model picker. Refreshed when the mode changes or when cloud
+  // availability flips; failures leave the previous list in place.
+  const [cloudModels, setCloudModels] = useState<CloudCatalogModel[]>([]);
+  useEffect(() => {
+    if (!authSettled) return;
+    let cancelled = false;
+    void client
+      .getModels(mode)
+      .then((catalog) => {
+        if (!cancelled) setCloudModels(catalog.cloudModels ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authSettled, client, mode, cloudConfigured]);
+
   const localModels = useMemo(
     () => health?.services.mlxModels ?? [],
     [health?.services.mlxModels],
@@ -161,12 +182,17 @@ export function useOmniWorkbench() {
     return (mode === "code" ? (primary ?? fast) : (fast ?? primary)) ?? localModels[0]?.id;
   }, [localModels, mode]);
   const localModelId = localModelByMode[mode] ?? defaultLocalModelId;
+  // Explicit per-mode cloud model selection; undefined → provider default.
+  const cloudModelId = cloudModelByMode[mode] ?? undefined;
 
   const setModelSelection = useCallback((nextTier: ModelTier, modelId?: string) => {
     const store = useOmniWorkbenchStore.getState();
     store.setModelTierForMode(store.mode, nextTier);
     if (nextTier === "local" && modelId) {
       store.setLocalModelForMode(store.mode, modelId);
+    }
+    if ((nextTier === "cloud-fast" || nextTier === "cloud-reasoning") && modelId) {
+      store.setCloudModelForMode(store.mode, modelId);
     }
   }, []);
 
@@ -188,6 +214,8 @@ export function useOmniWorkbench() {
     modelTier,
     localModels,
     localModelId,
+    cloudModels,
+    cloudModelId,
     setModelSelection,
     setModelTier,
     sessionDiffs: workspaceApi.sessionDiffs,

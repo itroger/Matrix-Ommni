@@ -16,8 +16,9 @@ import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { LocalMlxModelManager } from "../mlx/model-manager.ts";
 import {
-  ensureDirectCloudProviderConfig as ensureDirectCloudProvider,
+  ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
   ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
+  ensureOpenCodeZenProviderConfig as ensureOpenCodeZenProvider,
 } from "./opencode-provider-config.ts";
 import {
   cancelOpencodeForm,
@@ -139,12 +140,15 @@ export class OpenCodeV2Engine {
   }
 
   /**
-   * Ensures the direct DeepSeek provider entry is registered in OpenCode's config.
-   * Cached after the first successful write.
+   * Ensures the active cloud provider entry (OpenCode Go first, DeepSeek as
+   * fallback) is registered in OpenCode's config. Cached after the first
+   * successful write.
    */
   private async ensureDirectCloudProviderConfig(): Promise<boolean> {
     if (this.cloudProviderSynced) return true;
-    const ok = await ensureDirectCloudProvider(this.deps.config);
+    const ok = this.deps.config.OPENCODE_ZEN_API_KEY?.trim()
+      ? await ensureOpenCodeZenProvider(this.deps.config)
+      : await ensureDirectDeepSeekProvider(this.deps.config);
     if (ok) this.cloudProviderSynced = true;
     return ok;
   }
@@ -176,7 +180,12 @@ export class OpenCodeV2Engine {
   ): Promise<void> {
     const workspacePath = session.workspacePath ?? this.deps.config.OPENCODE_DEFAULT_WORKSPACE;
     const tier = input.modelTier ?? session.modelTier;
-    const resolved = this.deps.modelRouter.resolve(tier, "code", input.localModelId);
+    const resolved = this.deps.modelRouter.resolve(
+      tier,
+      "code",
+      input.localModelId,
+      input.cloudModelId,
+    );
 
     // Matrix memory/editor context is delivered as an OpenCode synthetic
     // message so it never pollutes the user's prompt/history.
@@ -223,10 +232,11 @@ export class OpenCodeV2Engine {
       await this.ensureDirectCloudProviderConfig();
     }
 
-    const openCodeModel =
-      resolved.provider === "deepseek"
-        ? { providerID: "deepseek-direct", id: resolved.modelId }
-        : { providerID: "mlx-local", id: resolved.modelId };
+    const openCodeModel = resolved.isLocal
+      ? { providerID: "mlx-local", id: resolved.modelId }
+      : resolved.provider === "opencode-zen"
+        ? { providerID: "opencode-zen", id: resolved.modelId }
+        : { providerID: "deepseek-direct", id: resolved.modelId };
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,

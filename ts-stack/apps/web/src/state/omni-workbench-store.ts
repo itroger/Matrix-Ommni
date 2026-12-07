@@ -45,6 +45,7 @@ export interface OmniWorkbenchState {
   workspacePath: string;
   modelTierByMode: Record<InteractionMode, ModelTier>;
   localModelByMode: Record<InteractionMode, string | undefined>;
+  cloudModelByMode: Record<InteractionMode, string | undefined>;
   transcript: TranscriptEntry[];
   sessionDiffs: CodeDiffPayload[];
   selectedDiffPath: string | null;
@@ -67,6 +68,7 @@ export interface OmniWorkbenchState {
   setWorkspacePath: (path: string) => void;
   setModelTierForMode: (mode: InteractionMode, tier: ModelTier) => void;
   setLocalModelForMode: (mode: InteractionMode, modelId: string | undefined) => void;
+  setCloudModelForMode: (mode: InteractionMode, modelId: string | undefined) => void;
   setTranscript: (transcript: TranscriptEntry[]) => void;
   appendTranscriptEntry: (entry: TranscriptEntry) => void;
   removeTranscriptEntry: (entryId: string) => void;
@@ -98,6 +100,7 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   workspacePath: "",
   modelTierByMode: { chat: "local", code: "cloud-fast" },
   localModelByMode: { chat: undefined, code: undefined },
+  cloudModelByMode: { chat: undefined, code: undefined },
   transcript: [],
   sessionDiffs: [],
   selectedDiffPath: null,
@@ -138,6 +141,8 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
     set((s) => ({ modelTierByMode: { ...s.modelTierByMode, [mode]: tier } })),
   setLocalModelForMode: (mode, modelId) =>
     set((s) => ({ localModelByMode: { ...s.localModelByMode, [mode]: modelId } })),
+  setCloudModelForMode: (mode, modelId) =>
+    set((s) => ({ cloudModelByMode: { ...s.cloudModelByMode, [mode]: modelId } })),
   setTranscript: (transcript) => set({ transcript }),
   appendTranscriptEntry: (entry) => set((s) => ({ transcript: [...s.transcript, entry] })),
   removeTranscriptEntry: (entryId) =>

@@ -20,10 +20,15 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronIcon,
-  DeepSeekIcon,
   FolderIcon,
-  GemmaIcon,
+  GlmIcon,
+  GrokIcon,
+  KimiIcon,
   LockIcon,
+  MiniMaxIcon,
+  modelBrandIcon,
+  OpenAIIcon,
+  OpenCodeIcon,
   PlusIcon,
   SparkIcon,
   StopIcon,
@@ -40,13 +45,23 @@ export interface ComposerProps {
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   cloudModel?: string;
+  cloudProvider?: string;
+  /** Full cloud chat catalog (OpenCode Go Zen) for per-turn selection. */
+  cloudModels?: Array<{
+    modelId: string;
+    name?: string;
+    contextWindow?: number;
+    default?: boolean;
+  }>;
+  /** Explicitly selected cloud model id (undefined → provider default). */
+  cloudModelId?: string;
   mlxReady?: boolean;
   isRunning: boolean;
   disabled?: boolean;
   externalDraft?: { text: string; seq: number } | null;
   onSend: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
   onAbort: () => Promise<void>;
-  onSelectModel: (tier: ModelTier, localModelId?: string) => void;
+  onSelectModel: (tier: ModelTier, modelId?: string) => void;
   onSelectWorkspace?: (path: string) => Promise<void>;
   onListWorkspaces?: (dir?: string) => Promise<WorkspaceListResponse>;
   onPickWorkspace?: () => Promise<{ path: string | null; cancelled: boolean }>;
@@ -77,6 +92,9 @@ export const Composer = memo(function Composer({
   modelLocked = false,
   cloudConfigured = false,
   cloudModel,
+  cloudProvider,
+  cloudModels = [],
+  cloudModelId,
   mlxReady = false,
   isRunning,
   disabled,
@@ -404,21 +422,65 @@ export const Composer = memo(function Composer({
       : [{ id: "mlx-community/gemma-4-e4b-it-OptiQ-4bit", role: "fast" }];
   const availableLocalModels = localModels.length > 0 ? localModels : fallbackLocalModels;
   const effectiveLocalModelId = localModelId ?? availableLocalModels[0]!.id;
+  const isZenCloud = cloudProvider === "opencode-zen";
+  const cloudSourceLabel = isZenCloud ? "OpenCode Go" : "DeepSeek";
+  const cloudFallbackModel = isZenCloud ? "glm-5.3" : "deepseek-flash";
   const modelDisplay = resolveModelDisplay(
     mode,
     modelTier,
     cloudConfigured,
-    cloudModel,
+    cloudModelId ?? cloudModel,
+    cloudProvider,
     effectiveLocalModelId,
   );
   const canSend = (draft.trim().length > 0 || attachments.length > 0) && !disabled;
+
+  // Effective cloud selection: explicit per-mode choice, else the provider
+  // default reported by /health.
+  const defaultCloudModelId = cloudModel?.trim() || cloudFallbackModel;
+  const effectiveCloudModelId = cloudModelId ?? defaultCloudModelId;
+
+  const cloudOptions: Array<{
+    key: string;
+    tier: ModelTier;
+    title: string;
+    modelId: string;
+    source: "OpenCode Go" | "DeepSeek";
+    desc: string;
+    ready: boolean;
+  }> =
+    cloudModels.length > 0
+      ? cloudModels.map((model) => ({
+          key: `cloud:${model.modelId}`,
+          tier: "cloud-fast" as const,
+          title: model.name?.trim() || formatModelDisplayName(model.modelId),
+          modelId: model.modelId,
+          source: cloudSourceLabel,
+          desc: model.default
+            ? `${cloudSourceLabel} 默认模型`
+            : `${cloudSourceLabel} 目录模型${model.contextWindow ? ` · ${Math.round(model.contextWindow / 1000)}k ctx` : ""}`,
+          ready: cloudConfigured,
+        }))
+      : [
+          {
+            key: "cloud-fast",
+            tier: "cloud-fast" as const,
+            title: formatModelDisplayName(defaultCloudModelId),
+            modelId: defaultCloudModelId,
+            source: cloudSourceLabel,
+            desc: cloudConfigured
+              ? `${cloudSourceLabel} 官方直连已就绪`
+              : `需在 .env 配置 ${isZenCloud ? "OPENCODE_ZEN_API_KEY" : "DEEPSEEK_API_KEY"}（当前回退 MLX）`,
+            ready: cloudConfigured,
+          },
+        ];
 
   const modelOptions: Array<{
     key: string;
     tier: ModelTier;
     title: string;
     modelId: string;
-    source: "MLX" | "DeepSeek";
+    source: "MLX" | "OpenCode Go" | "DeepSeek";
     desc: string;
     ready: boolean;
   }> = [
@@ -434,15 +496,7 @@ export const Composer = memo(function Composer({
           : "Apple Silicon 本地统一内存推理 · 隐私零外发",
       ready: mlxReady,
     })),
-    {
-      key: "cloud-fast",
-      tier: "cloud-fast",
-      title: formatModelDisplayName(cloudModel?.trim() || "deepseek-flash"),
-      modelId: cloudModel?.trim() || "deepseek-flash",
-      source: "DeepSeek",
-      desc: cloudConfigured ? "DeepSeek 官方直连已就绪" : "需在 .env 配置 DEEPSEEK_API_KEY（当前回退 MLX）",
-      ready: cloudConfigured,
-    },
+    ...cloudOptions,
   ];
 
   const rightControls = (
@@ -468,11 +522,23 @@ export const Composer = memo(function Composer({
               : `${modelDisplay.fullModel} (${modelDisplay.source})`
           }
         >
-          {modelDisplay.source === "MLX" ? (
-            <GemmaIcon className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <DeepSeekIcon className="h-3.5 w-3.5 shrink-0" />
-          )}
+          {(() => {
+            const BrandIcon = modelBrandIcon(modelDisplay.source, modelDisplay.fullModel);
+            return (
+              <BrandIcon
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0",
+                  (BrandIcon === OpenCodeIcon ||
+                    BrandIcon === OpenAIIcon ||
+                    BrandIcon === GrokIcon ||
+                    BrandIcon === KimiIcon ||
+                    BrandIcon === MiniMaxIcon ||
+                    BrandIcon === GlmIcon) &&
+                    "text-ink",
+                )}
+              />
+            );
+          })()}
           <span className="max-w-14 truncate font-medium text-ink min-[380px]:max-w-28 sm:max-w-none">
             {modelDisplay.shortName}
           </span>
@@ -507,13 +573,14 @@ export const Composer = memo(function Composer({
                 const selected =
                   opt.tier === "local"
                     ? modelTier === "local" && opt.modelId === effectiveLocalModelId
-                    : modelTier === "cloud-fast" || modelTier === "cloud-reasoning";
+                    : (modelTier === "cloud-fast" || modelTier === "cloud-reasoning") &&
+                      opt.modelId === effectiveCloudModelId;
                 return (
                   <button
                     key={opt.key}
                     type="button"
                     onClick={() => {
-                      onSelectModel(opt.tier, opt.tier === "local" ? opt.modelId : undefined);
+                      onSelectModel(opt.tier, opt.modelId);
                       setPickerOpen(false);
                     }}
                     className={cn(
@@ -523,11 +590,23 @@ export const Composer = memo(function Composer({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        {opt.source === "MLX" ? (
-                          <GemmaIcon className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <DeepSeekIcon className="h-3.5 w-3.5 shrink-0" />
-                        )}
+                        {(() => {
+                          const BrandIcon = modelBrandIcon(opt.source, opt.modelId);
+                          return (
+                            <BrandIcon
+                              className={cn(
+                                "h-3.5 w-3.5 shrink-0",
+                                (BrandIcon === OpenCodeIcon ||
+                                  BrandIcon === OpenAIIcon ||
+                                  BrandIcon === GrokIcon ||
+                                  BrandIcon === KimiIcon ||
+                                  BrandIcon === MiniMaxIcon ||
+                                  BrandIcon === GlmIcon) &&
+                                  "text-ink",
+                              )}
+                            />
+                          );
+                        })()}
                         <span className="truncate text-xs font-semibold text-ink">
                           {opt.title}
                         </span>

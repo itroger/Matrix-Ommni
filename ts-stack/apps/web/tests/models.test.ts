@@ -13,7 +13,7 @@ describe("web model labels", () => {
 
   test("resolves local and cloud display metadata", () => {
     expect(
-      resolveModelDisplay("chat", "local", true, "deepseek-flash", "mlx/gemma-4-e4b"),
+      resolveModelDisplay("chat", "local", true, "deepseek-flash", undefined, "mlx/gemma-4-e4b"),
     ).toEqual({
       shortName: "Gemma 4 E4B OptiQ",
       fullModel: "mlx/gemma-4-e4b",
@@ -24,6 +24,14 @@ describe("web model labels", () => {
       shortName: "DeepSeek V4.1 Flash",
       fullModel: "deepseek-flash",
       source: "DeepSeek",
+    });
+
+    expect(
+      resolveModelDisplay("chat", "cloud-fast", true, "glm-5.3", "opencode-zen"),
+    ).toEqual({
+      shortName: "GLM-5.3",
+      fullModel: "glm-5.3",
+      source: "OpenCode Go",
     });
   });
 });
