@@ -388,11 +388,14 @@ public struct ClaudeComposerCard: View {
 
             chatTextField
 
-            HStack(spacing: 0) {
+            // Web parity: left group `gap-1` (4px), right group `gap-1.5` (6px).
+            HStack(spacing: 4) {
                 attachButton
                 Spacer()
-                ClaudeModelPickerButton(store: store, palette: palette, compact: false)
-                sendOrStopButton
+                HStack(spacing: 6) {
+                    ClaudeModelPickerButton(store: store, palette: palette, compact: false)
+                    sendOrStopButton
+                }
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 10)
@@ -451,7 +454,8 @@ public struct ClaudeComposerCard: View {
                 .fill(palette.border.opacity(0.6))
                 .frame(height: 1)
 
-            HStack(spacing: 0) {
+            // Web parity: left group `gap-1` (4px), right group `gap-1.5` (6px).
+            HStack(spacing: 4) {
                 attachButton
 
                 if let onPickWorkspace {
@@ -493,8 +497,11 @@ public struct ClaudeComposerCard: View {
 
                 Spacer()
 
-                ClaudeModelPickerButton(store: store, palette: palette, compact: false)
-                sendOrStopButton
+                // Web parity: the right-hand controls group uses `gap-1.5`.
+                HStack(spacing: 6) {
+                    ClaudeModelPickerButton(store: store, palette: palette, compact: false)
+                    sendOrStopButton
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
