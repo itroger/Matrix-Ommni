@@ -291,7 +291,7 @@ export const Composer = memo(function Composer({
           return (
             <div
               key={`${attachment.name}-${index}`}
-              className="group/att relative flex h-12 max-w-[220px] items-center gap-2 rounded-xl border border-border bg-sidebar/70 pr-3 pl-1 text-ink-muted"
+              className="group/att relative flex h-12 min-w-0 max-w-full items-center gap-2 rounded-xl border border-border bg-sidebar/70 pr-3 pl-1 text-ink-muted sm:max-w-[220px]"
               title={attachment.name}
             >
               {isImage ? (
@@ -314,7 +314,7 @@ export const Composer = memo(function Composer({
               <button
                 type="button"
                 onClick={() => removeAttachment(index)}
-                className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface text-ink-dim opacity-0 shadow-sm transition-opacity group-hover/att:opacity-100 focus:opacity-100 hover:text-crimson cursor-pointer"
+                className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface text-ink-dim opacity-100 shadow-sm transition-opacity md:opacity-0 md:group-hover/att:opacity-100 focus:opacity-100 hover:text-crimson cursor-pointer"
                 aria-label={`移除附件 ${attachment.name}`}
               >
                 <XIcon className="h-3 w-3" />
@@ -446,7 +446,7 @@ export const Composer = memo(function Composer({
   ];
 
   const rightControls = (
-    <div className="flex shrink-0 items-center gap-1.5">
+    <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
       {/* Right-Aligned Bespoke Model Selector Popover */}
       <div ref={pickerRef} className="relative">
         <button
@@ -456,7 +456,7 @@ export const Composer = memo(function Composer({
             if (!modelLocked) setPickerOpen((v) => !v);
           }}
           className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs transition-colors",
+            "inline-flex h-8 min-w-0 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors sm:gap-1.5 sm:px-2.5",
             modelLocked
               ? "cursor-not-allowed text-ink-muted opacity-85"
               : "cursor-pointer text-ink-muted hover:bg-surface-hover hover:text-ink",
@@ -473,8 +473,10 @@ export const Composer = memo(function Composer({
           ) : (
             <DeepSeekIcon className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="font-medium text-ink">{modelDisplay.shortName}</span>
-          <span className="rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
+          <span className="max-w-14 truncate font-medium text-ink min-[380px]:max-w-28 sm:max-w-none">
+            {modelDisplay.shortName}
+          </span>
+          <span className="hidden rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim sm:inline">
             {modelDisplay.source}
           </span>
           {modelLocked ? (
@@ -493,7 +495,7 @@ export const Composer = memo(function Composer({
         {pickerOpen && !modelLocked && (
           <div
             className={cn(
-              "absolute right-0 z-50 w-80 rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
+              "absolute right-0 z-50 max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
               variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
             )}
           >
@@ -595,8 +597,13 @@ export const Composer = memo(function Composer({
     <div
       className={cn(
         "mx-auto w-full",
-        variant === "hero" ? "max-w-2xl" : "max-w-3xl px-4 pb-4 pt-1",
+        variant === "hero" ? "max-w-2xl" : "max-w-3xl px-3 pb-4 pt-1 sm:px-4",
       )}
+      style={
+        variant === "docked"
+          ? { paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }
+          : undefined
+      }
     >
       {mode === "chat" ? (
         /* Chat Mode: Stacked card — roomy textarea on top, toolbar below */
@@ -627,7 +634,7 @@ export const Composer = memo(function Composer({
                 : "有什么可以帮你的？可粘贴或拖入图片/文件"
             }
             className={cn(
-              "block max-h-60 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-6 text-ink placeholder:text-ink-dim focus:outline-none",
+              "block max-h-60 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-1 text-base leading-6 sm:px-4 sm:text-[15px] text-ink placeholder:text-ink-dim focus:outline-none",
               variant === "hero" && "min-h-[64px]",
             )}
           />
@@ -665,7 +672,7 @@ export const Composer = memo(function Composer({
                 : "描述编码任务、审查工作区代码或执行终端命令..."
             }
             className={cn(
-              "max-h-56 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 font-mono text-[13.5px] leading-relaxed text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
+              "max-h-56 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-2 font-mono text-base leading-relaxed sm:px-4 sm:text-[13.5px] text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
               variant === "hero" && "min-h-[84px]",
             )}
           />
@@ -679,7 +686,7 @@ export const Composer = memo(function Composer({
                 onClick={toggleWorkspacePicker}
                 title={workspacePath || "点击选择 Code 模式项目目录"}
                 className={cn(
-                  "inline-flex h-8 max-w-[240px] items-center gap-1.5 rounded-xl px-2.5 text-xs transition-colors cursor-pointer",
+                  "inline-flex h-8 min-w-0 max-w-20 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors cursor-pointer min-[380px]:max-w-[144px] sm:max-w-[240px] sm:gap-1.5 sm:px-2.5",
                   "text-amber hover:bg-surface-hover",
                   wsOpen && "bg-surface-hover",
                 )}
@@ -697,7 +704,7 @@ export const Composer = memo(function Composer({
               {wsOpen && (
                 <div
                   className={cn(
-                    "absolute left-0 z-50 w-96 max-w-[85vw] rounded-2xl border border-border-strong/80 bg-surface p-2 shadow-2xl",
+                    "absolute left-0 z-50 max-h-[70dvh] w-96 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-2 shadow-2xl",
                     variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
                   )}
                 >

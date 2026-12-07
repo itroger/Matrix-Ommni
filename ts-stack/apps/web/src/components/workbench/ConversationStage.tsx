@@ -81,7 +81,7 @@ export function ConversationStage({
 
       {/* High-Risk Permission Approval Gate */}
       {pendingApprovals.length > 0 && (
-        <div className="px-4">
+        <div className="px-3 sm:px-4">
           <ApprovalBanner
             request={pendingApprovals[0]!}
             queueCount={pendingApprovals.length}

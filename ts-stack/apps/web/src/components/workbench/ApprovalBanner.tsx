@@ -33,8 +33,8 @@ export const ApprovalBanner = memo(function ApprovalBanner({
 
   return (
     <div className="mx-auto mb-3 w-full max-w-3xl rounded-xl border border-terracotta/45 bg-surface px-4 py-3 shadow-lg">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant={riskVariant}>{request.riskLevel.toUpperCase()}</Badge>
           <span className="text-xs font-semibold text-ink">Approval required</span>
           <span className="font-mono text-xs text-ink-dim">· {request.toolName}</span>

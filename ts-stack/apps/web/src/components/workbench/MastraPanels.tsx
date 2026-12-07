@@ -991,7 +991,7 @@ export function ObservabilityPanel({ client }: { client: OmniClient }) {
           <div className="py-4 text-center font-mono text-xs text-ink-dim">加载中...</div>
         ) : (
           <>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {[
                 { label: "综合", value: fmtPct(evals?.averages.overall ?? 0) },
                 { label: "相关性", value: fmtPct(evals?.averages.relevancy ?? 0) },

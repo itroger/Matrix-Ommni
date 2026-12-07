@@ -173,9 +173,9 @@ export function Sidebar({
         : "bg-ink-dim";
 
   return (
-    <aside className="flex h-full w-[272px] shrink-0 flex-col border-r border-border bg-sidebar select-none">
+    <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-[min(85vw,272px)] shrink-0 flex-col border-r border-border bg-sidebar shadow-2xl select-none md:static md:z-auto md:w-[272px] md:shadow-none">
       {/* Top Brand Bar */}
-      <div className="flex h-13 items-center justify-between px-3.5">
+      <div className="flex min-h-13 shrink-0 items-center justify-between px-3.5 pt-[env(safe-area-inset-top)]">
         <div className="flex items-center gap-2">
           <MatrixLogoIcon className="h-5 w-5 shrink-0 text-ink" />
           <span className="font-mono text-xs font-semibold tracking-[0.2em] text-ink">
@@ -351,7 +351,7 @@ export function Sidebar({
                             on hover — opacity swap keeps the layout static. */}
                         <span
                           className={cn(
-                            "shrink-0 font-mono text-[10px] transition-opacity",
+                            "shrink-0 font-mono text-[10px] transition-opacity max-md:hidden",
                             isMenuOpen
                               ? "opacity-0"
                               : active
@@ -389,7 +389,7 @@ export function Sidebar({
                             // hover; toggling display would resize the row.
                             isMenuOpen
                               ? "bg-surface text-ink"
-                              : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto",
+                              : "opacity-100 pointer-events-auto md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto",
                           )}
                         >
                           <MoreHorizontalIcon className="h-3.5 w-3.5" />
@@ -405,7 +405,10 @@ export function Sidebar({
       </div>
 
       {/* Bottom Compact Runtime Telemetry Pill */}
-      <div className="border-t border-border/80 p-2.5">
+      <div
+        className="shrink-0 border-t border-border/80 p-2.5"
+        style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}
+      >
         <button
           type="button"
           onClick={onRefresh}

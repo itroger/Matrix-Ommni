@@ -233,6 +233,15 @@ export function DiffInspector({
 }: DiffInspectorProps) {
   const [sideBySide, setSideBySide] = useState(true);
 
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const syncDiffLayout = (matches: boolean) => setSideBySide(matches);
+    syncDiffLayout(desktop.matches);
+    const onChange = (event: MediaQueryListEvent) => syncDiffLayout(event.matches);
+    desktop.addEventListener("change", onChange);
+    return () => desktop.removeEventListener("change", onChange);
+  }, []);
+
   const activeDiff = useMemo(
     () => diffs.find((d) => d.filePath === selectedPath) ?? diffs[0] ?? null,
     [diffs, selectedPath],
@@ -258,9 +267,9 @@ export function DiffInspector({
         ];
 
   return (
-    <section className="flex h-full w-[44%] min-w-[400px] max-w-[760px] shrink-0 flex-col border-l border-border bg-sidebar">
+    <section className="fixed inset-0 z-50 flex h-full w-full min-w-0 shrink-0 flex-col border-l border-border bg-sidebar pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:h-full md:w-[44%] md:min-w-[400px] md:max-w-[760px]">
       {/* Inspector Header */}
-      <div className="flex h-13 items-center justify-between gap-2 border-b border-border px-3">
+      <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-3 pt-[env(safe-area-inset-top)]">
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-canvas p-0.5">
           {tabItems.map((item) => (
             <button

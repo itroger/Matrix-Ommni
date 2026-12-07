@@ -14,7 +14,7 @@ import { Sidebar } from "./Sidebar.tsx";
 export function Workbench() {
   const wb = useOmniWorkbench();
   const { startNewSession } = wb;
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
   const [themeMode, setThemeMode] = useState<"light" | "dark">("dark");
@@ -25,6 +25,24 @@ export function Workbench() {
     const initial: "light" | "dark" = saved === "light" ? "light" : "dark";
     setThemeMode(initial);
     document.documentElement.classList.toggle("dark", initial === "dark");
+  }, []);
+
+  // Desktop keeps the persistent rail; mobile starts with an unobstructed
+  // conversation and presents both auxiliary panels as overlays.
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const syncLayout = (matches: boolean) => {
+      setSidebarOpen(matches);
+      if (!matches) setInspectorOpen(false);
+    };
+    syncLayout(desktop.matches);
+    const onChange = (event: MediaQueryListEvent) => syncLayout(event.matches);
+    desktop.addEventListener("change", onChange);
+    return () => desktop.removeEventListener("change", onChange);
+  }, []);
+
+  const closeSidebarOnMobile = useCallback(() => {
+    if (!window.matchMedia("(min-width: 768px)").matches) setSidebarOpen(false);
   }, []);
 
   const toggleTheme = () => {
@@ -85,7 +103,10 @@ export function Workbench() {
   // the listener would be re-bound on every workbench re-render.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+      if (e.key === "Escape") {
+        if (inspectorOpen) setInspectorOpen(false);
+        else if (!window.matchMedia("(min-width: 768px)").matches) setSidebarOpen(false);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
@@ -98,7 +119,7 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [startNewSession]);
+  }, [inspectorOpen, startNewSession]);
 
   const handleQuickPrompt = useCallback(
     async (prompt: string, targetMode?: InteractionMode) => {
@@ -223,7 +244,17 @@ export function Workbench() {
   );
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-canvas text-ink">
+    <div className="workbench-shell relative flex w-full overflow-hidden bg-canvas text-ink">
+      {/* Mobile scrim: tapping outside dismisses the history drawer. */}
+      {sidebarOpen && (
+        <button
+          type="button"
+          aria-label="关闭侧边栏"
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] md:hidden"
+        />
+      )}
+
       {/* Left Claude-Style History Rail */}
       {sidebarOpen && (
         <Sidebar
@@ -233,9 +264,18 @@ export function Workbench() {
           connectionState={wb.connectionState}
           health={wb.health}
           mcpCount={wb.mcpTools.length}
-          onSwitchMode={(m) => void wb.switchMode(m)}
-          onNewSession={wb.startNewSession}
-          onSelectSession={(id) => void wb.selectSession(id)}
+          onSwitchMode={(m) => {
+            void wb.switchMode(m);
+            closeSidebarOnMobile();
+          }}
+          onNewSession={() => {
+            wb.startNewSession();
+            closeSidebarOnMobile();
+          }}
+          onSelectSession={(id) => {
+            void wb.selectSession(id);
+            closeSidebarOnMobile();
+          }}
           onRenameSession={wb.renameSession}
           onDeleteSession={wb.deleteSession}
           onCloseSidebar={() => setSidebarOpen(false)}
@@ -244,9 +284,9 @@ export function Workbench() {
       )}
 
       {/* Center Conversation Stage */}
-      <main className="flex min-w-0 flex-1 flex-col bg-canvas">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
         {/* Clean Minimalist Claude Top Header */}
-        <header className="flex h-13 shrink-0 items-center justify-between px-4">
+        <header className="flex min-h-13 shrink-0 items-center justify-between gap-2 px-2.5 pt-[env(safe-area-inset-top)] sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
               <>
@@ -388,7 +428,7 @@ export function Workbench() {
       {wb.toast && (
         <div
           className={cn(
-            "pointer-events-none fixed right-5 top-15 z-50 rounded-xl border border-l-[3px] bg-surface px-3.5 py-2 text-xs text-ink shadow-xl",
+            "pointer-events-none fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] z-[60] max-w-md rounded-xl border border-l-[3px] bg-surface px-3.5 py-2 text-xs text-ink shadow-xl sm:inset-x-auto sm:right-5 sm:top-15 sm:w-auto",
             wb.toast.tone === "error" && "border-crimson/40 border-l-crimson",
             wb.toast.tone === "warn" && "border-amber/40 border-l-amber",
             wb.toast.tone === "success" && "border-sage/40 border-l-sage",

@@ -174,10 +174,10 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                 </span>
               </div>
               {field.description && (
-                <p className="pl-7 text-xs leading-5 text-ink-dim">{field.description}</p>
+                <p className="pl-0 text-xs leading-5 text-ink-dim sm:pl-7">{field.description}</p>
               )}
 
-              <div className="pl-7">
+              <div className="pl-0 sm:pl-7">
                 {field.type === "boolean" ? (
                   <button
                     type="button"
@@ -287,7 +287,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between gap-3 border-t border-border/60 bg-sidebar/40 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-sidebar/40 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-4">
         <div className="min-w-0 text-[11px] leading-5">
           {error ? (
             <span className="text-crimson">{error}</span>
