@@ -132,47 +132,58 @@ export class SSEEventBus {
       case "message.part.started":
       case "message.part.updated": {
         const snap = this.activeStreams.get(sessionId);
-        if (snap) {
-          const incoming = event.payload.part;
-          const index = snap.parts.findIndex((part) => part.partId === incoming.partId);
-          if (index === -1) {
-            snap.parts.push(incoming);
-          } else {
-            snap.parts[index] = incoming;
-          }
-          snap.updatedAt = event.timestamp;
+        // Identity guard: after the queue's abort grace expires, a superseded
+        // turn may still emit late events for the same session. Those must
+        // not touch the newer turn's stream state.
+        if (!snap || event.payload.messageId !== snap.messageId) break;
+        const incoming = event.payload.part;
+        const index = snap.parts.findIndex((part) => part.partId === incoming.partId);
+        if (index === -1) {
+          snap.parts.push(incoming);
+        } else {
+          snap.parts[index] = incoming;
         }
+        snap.updatedAt = event.timestamp;
         break;
       }
       case "message.part.delta": {
         const snap = this.activeStreams.get(sessionId);
-        if (snap) {
-          const part = snap.parts.find((item) => item.partId === event.payload.partId);
-          if (part && (part.kind === "text" || part.kind === "reasoning")) {
-            part.text += event.payload.delta;
-          } else if (!part) {
-            snap.parts.push({
-              kind: event.payload.kind,
-              partId: event.payload.partId,
-              text: event.payload.delta,
-            });
-          }
-          snap.updatedAt = event.timestamp;
+        if (!snap || event.payload.messageId !== snap.messageId) break;
+        const part = snap.parts.find((item) => item.partId === event.payload.partId);
+        if (part && (part.kind === "text" || part.kind === "reasoning")) {
+          part.text += event.payload.delta;
+        } else if (!part) {
+          snap.parts.push({
+            kind: event.payload.kind,
+            partId: event.payload.partId,
+            text: event.payload.delta,
+          });
         }
+        snap.updatedAt = event.timestamp;
         break;
       }
       case "code.diff": {
         const snap = this.activeStreams.get(sessionId);
-        if (snap) {
-          snap.diffs = [
-            event.payload,
-            ...snap.diffs.filter((d) => d.filePath !== event.payload.filePath),
-          ];
-          snap.updatedAt = event.timestamp;
-        }
+        if (!snap) break;
+        // `code.diff` payloads may omit `messageId`; only reject clearly
+        // foreign ones so legacy emitters keep working.
+        if (event.payload.messageId && event.payload.messageId !== snap.messageId) break;
+        snap.diffs = [
+          event.payload,
+          ...snap.diffs.filter((d) => d.filePath !== event.payload.filePath),
+        ];
+        snap.updatedAt = event.timestamp;
         break;
       }
-      case "message.completed":
+      case "message.completed": {
+        // A late `message.completed` from a superseded turn must not clear
+        // the newer turn's live snapshot. (`error` payloads carry no
+        // messageId, so they still clear unconditionally.)
+        const snap = this.activeStreams.get(sessionId);
+        if (snap && event.payload.messageId !== snap.messageId) break;
+        this.activeStreams.delete(sessionId);
+        break;
+      }
       case "error": {
         this.activeStreams.delete(sessionId);
         break;

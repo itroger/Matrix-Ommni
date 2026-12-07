@@ -250,6 +250,16 @@ export class OpenCodeV2Engine {
         )
       : await runOpenCode();
 
+    // `runOpenCodeTurn` resolves (instead of throwing) after an interrupt, so
+    // an aborted turn still reaches this point with a half-finished result.
+    // The stop path already owns finalization: `finalize-stopped-turn`
+    // persists the live snapshot (skipping entirely for truncate/delete,
+    // which set `discardPartialOnStop`) and emits the single
+    // `message.completed { interrupted: true }`. Persisting or emitting here
+    // too would resurrect discarded output after truncate/delete and send a
+    // duplicate `message.completed` — so an aborted turn returns silently.
+    if (signal?.aborted) return;
+
     const liveSnap = this.deps.bus.getActiveStream(session.id);
     const parts = result.parts ?? [];
     const authoritative = result.authoritative;

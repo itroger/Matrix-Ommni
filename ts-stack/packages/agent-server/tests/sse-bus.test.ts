@@ -199,4 +199,83 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     expect(replayed).toEqual(["sess-a"]);
     unsubscribe();
   });
+
+  test("ignores late events from a superseded turn (abort grace expired)", () => {
+    const bus = new SSEEventBus();
+    const sid = "sess-race";
+
+    // Old turn starts streaming, then a stop races it: the queue abandons the
+    // wait after abortGraceMs and a new turn starts on the same session.
+    bus.emit(sid, "message.started", {
+      messageId: "m-old",
+      engine: "opencode",
+      modelId: "deepseek-chat",
+    });
+    bus.emit(sid, "message.part.started", {
+      messageId: "m-old",
+      part: { kind: "text", partId: "m-old:0", text: "" },
+    });
+    bus.emit(sid, "message.part.delta", {
+      messageId: "m-old",
+      partId: "m-old:0",
+      kind: "text",
+      delta: "stale ",
+    });
+
+    bus.emit(sid, "message.started", {
+      messageId: "m-new",
+      engine: "opencode",
+      modelId: "deepseek-chat",
+    });
+    bus.emit(sid, "message.part.started", {
+      messageId: "m-new",
+      part: { kind: "text", partId: "m-new:0", text: "" },
+    });
+    bus.emit(sid, "message.part.delta", {
+      messageId: "m-new",
+      partId: "m-new:0",
+      kind: "text",
+      delta: "fresh",
+    });
+
+    // Old turn's late events arrive after the new turn began: they must not
+    // pollute parts, diffs, or the live snapshot...
+    bus.emit(sid, "message.part.delta", {
+      messageId: "m-old",
+      partId: "m-old:0",
+      kind: "text",
+      delta: "stale tokens",
+    });
+    bus.emit(sid, "code.diff", {
+      messageId: "m-old",
+      filePath: "src/stale.ts",
+      language: "typescript",
+      originalContent: "",
+      modifiedContent: "",
+      unifiedDiff: "",
+    });
+
+    const snap = bus.getActiveStream(sid);
+    expect(snap?.messageId).toBe("m-new");
+    expect(snap?.content).toBe("fresh");
+    expect(snap?.diffs.length).toBe(0);
+
+    // ...and a late completed from the old turn must not clear the new turn.
+    bus.emit(sid, "message.completed", {
+      messageId: "m-old",
+      content: "stale tokens",
+      engine: "opencode",
+      modelId: "deepseek-chat",
+    });
+    expect(bus.getActiveStream(sid)?.messageId).toBe("m-new");
+
+    // The new turn's own completed still clears normally.
+    bus.emit(sid, "message.completed", {
+      messageId: "m-new",
+      content: "fresh",
+      engine: "opencode",
+      modelId: "deepseek-chat",
+    });
+    expect(bus.getActiveStream(sid)).toBeNull();
+  });
 });
