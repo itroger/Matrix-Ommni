@@ -73,7 +73,7 @@
         "@mastra/rag": "^0.10.0",
         "@matrix-agent/core-infra": "workspace:*",
         "@matrix-agent/shared-types": "workspace:*",
-        "@opencode/client": "2.4.4",
+        "@opencode/client": "2.4.5",
         "ai": "^4.3.16",
         "hono": "^4.7.10",
         "pg": "^8.16.0",
@@ -395,11 +395,11 @@
 
     "@noble/hashes": ["@noble/hashes@1.8.0", "https://registry.npmmirror.com/@noble/hashes/-/hashes-1.8.0.tgz", {}, "sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A=="],
 
-    "@opencode/client": ["@opencode/client@2.4.4", "https://registry.npmmirror.com/@opencode/client/-/client-2.4.4.tgz", { "dependencies": { "@opencode/protocol": "2.4.4", "@opencode/schema": "2.4.4" }, "peerDependencies": { "effect": "4.1.0", "solid-js": ">=1.9.0" }, "optionalPeers": ["effect", "solid-js"] }, "sha512-e52ZchFrPBfdCWhAK8IvdxTxksRTrQJbvnH/JYMBxGQXHeWF39W71/BARPsIUJBhh0hANrMzUoHfFY4MLAqlgA=="],
+    "@opencode/client": ["@opencode/client@2.4.5", "https://registry.npmmirror.com/@opencode/client/-/client-2.4.5.tgz", { "dependencies": { "@opencode/protocol": "2.4.5", "@opencode/schema": "2.4.5" }, "peerDependencies": { "effect": "4.1.0", "solid-js": ">=1.9.0" }, "optionalPeers": ["effect", "solid-js"] }, "sha512-RSWFOP5I2EvG2FkIUp8n4Qu2sjG1pt8kb6HaAMU/KgWVWrsxjP/Xx6tzrdxKx5oGJG9go087ug4LwxdWuoXqEw=="],
 
-    "@opencode/protocol": ["@opencode/protocol@2.4.4", "https://registry.npmmirror.com/@opencode/protocol/-/protocol-2.4.4.tgz", { "dependencies": { "@opencode/schema": "2.4.4", "effect": "4.1.0" } }, "sha512-ZGICmCCL3Ad8tBWOLa5flpd/u09Qvo96JUee8NDt1UR4XzHRD+jCZus37wWNDkZgISpF3QZvbKChNQgSxKjLxQ=="],
+    "@opencode/protocol": ["@opencode/protocol@2.4.5", "https://registry.npmmirror.com/@opencode/protocol/-/protocol-2.4.5.tgz", { "dependencies": { "@opencode/schema": "2.4.5", "effect": "4.1.0" } }, "sha512-3/RERxIP5cK001eJu69ydQG6G0wljILNgabcM47wSpsZ8eZSt50Px/HODQCkzdS0oYgccb8WlodyxBksU/8Gag=="],
 
-    "@opencode/schema": ["@opencode/schema@2.4.4", "https://registry.npmmirror.com/@opencode/schema/-/schema-2.4.4.tgz", { "dependencies": { "@standard-schema/spec": "1.1.0", "effect": "4.1.0" } }, "sha512-2+Y6jR58lu4hHA9kXZqRrBlJmnTUPGqagQ1T5PBfIHreDAUrkuKv/aPQ3Lgx9Bpdp2YZJUO4N50KbFZL9Zo+bQ=="],
+    "@opencode/schema": ["@opencode/schema@2.4.5", "https://registry.npmmirror.com/@opencode/schema/-/schema-2.4.5.tgz", { "dependencies": { "@standard-schema/spec": "1.1.0", "effect": "4.1.0" } }, "sha512-NdBSz9TDD7SdBYnCkESqCu9s8KC21CGDBsE1rYvwW6rfAEc10OGcHseHg9niWttSeiTMihujE8mtkwgv00o/3Q=="],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.9.0", "https://registry.npmmirror.com/@opentelemetry/api/-/api-1.9.0.tgz", {}, "sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg=="],
 

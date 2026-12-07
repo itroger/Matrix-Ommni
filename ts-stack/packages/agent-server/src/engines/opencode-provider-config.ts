@@ -72,7 +72,7 @@ export async function fetchProviderModelCatalog(
 
 /**
  * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
- * provider (`mlx-local`) so OpenCode 2.4.4 can execute local Apple Silicon models natively.
+ * provider (`mlx-local`) so OpenCode 2.4.5 can execute local Apple Silicon models natively.
  */
 export async function ensureLocalMLXProviderConfig(config: CoreConfig): Promise<boolean> {
   const catalog = await fetchProviderModelCatalog(config.MLX_BASE_URL, "local");

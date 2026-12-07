@@ -38,7 +38,7 @@ SKIP_MACOS="${MATRIX_SKIP_MACOS:-0}"
 OPEN_WEB="${MATRIX_OPEN_WEB:-1}"
 MACOS_REBUILD="${MATRIX_MACOS_REBUILD:-0}"
 
-# OpenCode 2.4.4 requires auth, so a running server may answer 401 instead of 200.
+# OpenCode 2.4.5 requires auth, so a running server may answer 401 instead of 200.
 opencode_ready() {
   local status
   status="$(curl -s -o /dev/null -w '%{http_code}' \
