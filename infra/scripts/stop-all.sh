@@ -3,6 +3,16 @@ set -euo pipefail
 
 LOG_DIR="$HOME/Library/Logs/matrix-agent"
 
+# Boot out launchd services first: both plists use KeepAlive, so killing the
+# processes directly would make launchd respawn them immediately.
+for label in com.matrix-agent.server com.matrix-agent.mlx-lm; do
+  service="gui/$(id -u)/${label}"
+  if launchctl print "$service" >/dev/null 2>&1; then
+    echo "Stopping launchd service ${label}..."
+    launchctl bootout "$service" 2>/dev/null || true
+  fi
+done
+
 stop_pid_file() {
   local name="$1"
   local file="$LOG_DIR/$2"
@@ -24,8 +34,9 @@ stop_pid_file "mlx-embeddings" "mlx-embeddings.pid"
 stop_pid_file "mlx_lm.server" "mlx-lm.pid"
 
 # The web dev server runs through bun/next; clear any lingering listener too.
+# `-sTCP:LISTEN` avoids killing browsers/apps holding client connections.
 WEB_PORT="$(cat "$LOG_DIR/web.port" 2>/dev/null || echo "${WEB_PORT:-3001}")"
-lsof -ti "tcp:${WEB_PORT}" 2>/dev/null | xargs kill 2>/dev/null || true
+lsof -ti "tcp:${WEB_PORT}" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
 rm -f "$LOG_DIR/web.port"
 
 # Quit the macOS app launched by start-all.sh (graceful, with TERM fallback).

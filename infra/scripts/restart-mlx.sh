@@ -28,6 +28,24 @@ PROMPT_CACHE_SIZE="${MLX_PROMPT_CACHE_SIZE:-4}"
 PROMPT_CONCURRENCY="${MLX_PROMPT_CONCURRENCY:-1}"
 PID_FILE="$LOG_DIR/mlx-lm.pid"
 LOG_FILE="$LOG_DIR/mlx-lm.log"
+LABEL="com.matrix-agent.mlx-lm"
+LAUNCHD_SERVICE="gui/$(id -u)/${LABEL}"
+PLIST_FILE="$HOME/Library/LaunchAgents/${LABEL}.plist"
+
+# Only kill processes LISTENing on the port. Without `-sTCP:LISTEN`,
+# `lsof -ti tcp:PORT` also matches clients holding established connections
+# (Chrome/Safari tabs with SSE streams, MatrixAgentMac, curl, etc.).
+listeners_on_port() {
+  lsof -ti "tcp:${PORT}" -sTCP:LISTEN 2>/dev/null || true
+}
+
+# If launchd owns the mlx service (KeepAlive), a plain `kill` makes launchd
+# respawn the old boot model immediately, which then races the new server
+# for :PORT and doubles unified-memory usage. Boot the service out first.
+if launchctl print "$LAUNCHD_SERVICE" >/dev/null 2>&1; then
+  echo "Stopping launchd service ${LABEL} (KeepAlive would respawn it)..."
+  launchctl bootout "$LAUNCHD_SERVICE" 2>/dev/null || true
+fi
 
 echo "Stopping existing mlx_lm.server on :${PORT}..."
 if [ -f "$PID_FILE" ]; then
@@ -36,12 +54,12 @@ if [ -f "$PID_FILE" ]; then
     kill "$OLD_PID" 2>/dev/null || true
   fi
 fi
-# Also clear anything else holding the port (e.g. a manually started server).
-for pid in $(lsof -ti "tcp:${PORT}" 2>/dev/null || true); do
+# Also clear anything else LISTENing on the port (e.g. a manually started server).
+for pid in $(listeners_on_port); do
   kill "$pid" 2>/dev/null || true
 done
 for _ in $(seq 1 15); do
-  if ! lsof -ti "tcp:${PORT}" >/dev/null 2>&1; then
+  if [ -z "$(listeners_on_port)" ]; then
     break
   fi
   sleep 1
@@ -104,3 +122,7 @@ if [ -z "$RESP" ] || [[ "$RESP" == *"generation thread died"* ]]; then
 fi
 echo " ✓"
 echo "✓ mlx_lm.server ready on http://127.0.0.1:${PORT}"
+if [ -f "$PLIST_FILE" ]; then
+  echo "ℹ launchd service ${LABEL} was booted out for this manual run."
+  echo "  To hand control back to launchd: launchctl bootstrap \"$(id -u)\" \"$PLIST_FILE\""
+fi

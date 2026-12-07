@@ -16,8 +16,19 @@ if [ -f "$LOG_DIR/agent-server.pid" ]; then
   fi
 fi
 
-# Also clear any manual port 3000 listener if still up
-lsof -ti tcp:3000 | xargs kill 2>/dev/null || true
+# If launchd owns the agent-server (KeepAlive), killing it would trigger an
+# immediate respawn that fights the new process for port 3000. Boot it out.
+AGENT_LABEL="com.matrix-agent.server"
+AGENT_SERVICE="gui/$(id -u)/${AGENT_LABEL}"
+if launchctl print "$AGENT_SERVICE" >/dev/null 2>&1; then
+  launchctl bootout "$AGENT_SERVICE" 2>/dev/null || true
+fi
+
+# Also clear any manual port 3000 listener if still up.
+# `-sTCP:LISTEN` restricts the match to the listener itself; without it,
+# `lsof -ti tcp:3000` also kills clients holding SSE/HTTP connections
+# (Chrome, Safari, MatrixAgentMac, etc.).
+lsof -ti tcp:3000 -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 0.3
 
 nohup bun run --cwd "$ROOT_DIR/ts-stack/packages/agent-server" start \
