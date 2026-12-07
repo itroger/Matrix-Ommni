@@ -263,6 +263,37 @@
         "recoverable": { "type": "boolean" }
       }
     },
+    "TurnQueuedPayload": {
+      "type": "object",
+      "description": "A prompt was accepted (HTTP 202) but is queued behind the session's active turn. The user message is persisted only when the queued turn starts executing, so clients must keep their optimistic bubble until turn.started/turn.queue.cleared reconciles it.",
+      "additionalProperties": false,
+      "required": ["messageId", "content", "platform", "position"],
+      "properties": {
+        "messageId": { "type": "string", "description": "Assistant message id reserved for the queued turn (from the 202 response)." },
+        "content": { "type": "string", "description": "Raw prompt text, so non-sending clients can render the queued question." },
+        "platform": { "$ref": "interaction.schema.json#/$defs/ClientPlatform" },
+        "position": { "type": "integer", "minimum": 1, "description": "Queue depth after this enqueue (1-based)." }
+      }
+    },
+    "TurnStartedPayload": {
+      "type": "object",
+      "description": "A queued turn left the queue and started executing; its user message is now persisted.",
+      "additionalProperties": false,
+      "required": ["messageId", "remaining"],
+      "properties": {
+        "messageId": { "type": "string", "description": "Assistant message id reserved for the turn that is starting." },
+        "remaining": { "type": "integer", "minimum": 0, "description": "Turns still queued behind the one that just started." }
+      }
+    },
+    "TurnQueueClearedPayload": {
+      "type": "object",
+      "description": "A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles.",
+      "additionalProperties": false,
+      "required": ["droppedCount"],
+      "properties": {
+        "droppedCount": { "type": "integer", "minimum": 0, "description": "Number of queued turns dropped from the tail of the queue." }
+      }
+    },
     "OmniSSEEvent": {
       "description": "Typed SSE event union. TS emits a strict z.discriminatedUnion on `type`; Swift keeps a handwritten tolerant OmniSSEEvent enum (see Contracts.swift) built from these payloads.",
       "x-swift-ignore": true,
@@ -433,6 +464,42 @@
             "timestamp": { "type": "string", "format": "date-time" },
             "type": { "const": "heartbeat" },
             "payload": { "$ref": "#/$defs/HeartbeatPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "turn.queued" },
+            "payload": { "$ref": "#/$defs/TurnQueuedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "turn.started" },
+            "payload": { "$ref": "#/$defs/TurnStartedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "turn.queue.cleared" },
+            "payload": { "$ref": "#/$defs/TurnQueueClearedPayload" }
           }
         },
         {

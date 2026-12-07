@@ -34,6 +34,7 @@ function streamStateFromStore(store: OmniWorkbenchState): OmniStreamState {
     pendingApprovals: store.pendingApprovals,
     pendingForms: store.pendingForms,
     isRunning: store.isRunning,
+    pendingTurns: store.pendingTurns,
     liveTps: store.liveTps,
     sessions: store.sessions,
     activeSession: store.activeSession,
@@ -152,12 +153,15 @@ export function useStream(
           parts: [],
           diffs: [],
           streaming: false,
+          // No DB row yet: the server persists the user message only when the
+          // turn actually starts executing (it may be queued, HTTP 202).
+          pending: true,
           createdAt: new Date().toISOString(),
         });
 
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(true);
-        await client.sendMessage(current.id, {
+        const { messageId } = await client.sendMessage(current.id, {
           content,
           platform: "web",
           modelTier: latest.modelTierByMode[latest.mode],
@@ -166,6 +170,25 @@ export function useStream(
             : {}),
           ...(attachments?.length ? { attachments } : {}),
         });
+        // Tag the optimistic bubble with the turn's reserved id so SSE
+        // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
+        // If the queued echo already arrived over SSE (it raced the 202
+        // response), drop the local duplicate instead.
+        const afterSend = useOmniWorkbenchStore.getState();
+        const echoedQueued = afterSend.transcript.some(
+          (entry) => entry.id === `queued-${messageId}`,
+        );
+        if (echoedQueued) {
+          afterSend.removeTranscriptEntry(localUserId);
+        } else {
+          afterSend.setTranscript(
+            afterSend.transcript.map((entry) =>
+              entry.id === localUserId
+                ? { ...entry, turnMessageId: messageId, pending: true }
+                : entry,
+            ),
+          );
+        }
       } catch (err) {
         const store = useOmniWorkbenchStore.getState();
         store.setIsRunning(false);
@@ -186,9 +209,16 @@ export function useStream(
     omniStreamControl.snapshotCutoff.clear();
     const completedAtMs = Date.now();
     store.setIsRunning(false);
+    store.setPendingTurns(0);
     store.setLiveTps(0);
+    // Queued turns are dropped server-side by the abort and their user
+    // messages are never persisted: remove their optimistic bubbles now (the
+    // follow-up turn.queue.cleared SSE event is the authoritative cleanup and
+    // no-ops when the tail is already clean).
     store.setTranscript(
-      store.transcript.map((m) => {
+      store.transcript
+        .filter((entry) => !(entry.role === "user" && entry.pending))
+        .map((m) => {
         if (!m.streaming) return m;
         return {
           ...m,

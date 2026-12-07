@@ -165,6 +165,27 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       });
     },
     onSessionIdle: (sessionId) => finalizeStoppedTurn(sessionId),
+    // Queue lifecycle: the user message of a queued turn is persisted only
+    // when the turn starts executing, so clients need explicit events to keep
+    // their optimistic bubble, stay "running" between turns, and clean up
+    // bubbles whose turns were dropped by a stop.
+    onTurnQueued: (sessionId, info) => {
+      bus.emit(sessionId, "turn.queued", {
+        messageId: info.messageId,
+        content: info.content,
+        platform: info.platform,
+        position: info.position,
+      });
+    },
+    onTurnStarted: (sessionId, info) => {
+      bus.emit(sessionId, "turn.started", {
+        messageId: info.messageId,
+        remaining: info.remaining,
+      });
+    },
+    onQueueCleared: (sessionId, droppedCount) => {
+      bus.emit(sessionId, "turn.queue.cleared", { droppedCount });
+    },
   });
 
   // ---------------------------------------------------------------------------

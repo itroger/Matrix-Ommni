@@ -452,6 +452,15 @@ export const ActiveStreamSnapshotSchema = z.object({
 });
 export type ActiveStreamSnapshot = z.infer<typeof ActiveStreamSnapshotSchema>;
 
+/** A turn accepted via HTTP 202 but still queued behind the session's active turn. Its user message is not persisted yet, so session snapshots surface these for client-side restore (refresh / SSE reconnect). */
+export const QueuedTurnSnapshotSchema = z.object({
+  "messageId": z.string(),
+  "content": z.string(),
+  "platform": ClientPlatformSchema,
+  "enqueuedAt": z.string().datetime()
+});
+export type QueuedTurnSnapshot = z.infer<typeof QueuedTurnSnapshotSchema>;
+
 export const WorkspaceDirectoryEntrySchema = z.object({
   "name": z.string(),
   "path": z.string(),
@@ -638,6 +647,28 @@ export const ErrorPayloadSchema = z.object({
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
+/** A prompt was accepted (HTTP 202) but is queued behind the session's active turn. The user message is persisted only when the queued turn starts executing, so clients must keep their optimistic bubble until turn.started/turn.queue.cleared reconciles it. */
+export const TurnQueuedPayloadSchema = z.object({
+  "messageId": z.string(),
+  "content": z.string(),
+  "platform": ClientPlatformSchema,
+  "position": z.number().int().min(1)
+});
+export type TurnQueuedPayload = z.infer<typeof TurnQueuedPayloadSchema>;
+
+/** A queued turn left the queue and started executing; its user message is now persisted. */
+export const TurnStartedPayloadSchema = z.object({
+  "messageId": z.string(),
+  "remaining": z.number().int().min(0)
+});
+export type TurnStartedPayload = z.infer<typeof TurnStartedPayloadSchema>;
+
+/** A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles. */
+export const TurnQueueClearedPayloadSchema = z.object({
+  "droppedCount": z.number().int().min(0)
+});
+export type TurnQueueClearedPayload = z.infer<typeof TurnQueueClearedPayloadSchema>;
+
 // ---------------------------------------------------------------------------
 // SSE event envelope branches (from sse-events.schema.json $defs/OmniSSEEvent)
 // ---------------------------------------------------------------------------
@@ -768,6 +799,33 @@ export const HeartbeatEventSchema = z.object({
 });
 export type HeartbeatEvent = z.infer<typeof HeartbeatEventSchema>;
 
+export const TurnQueuedEventSchema = z.object({
+  "eventId": z.string(),
+  "sessionId": z.string(),
+  "timestamp": z.string().datetime(),
+  "type": z.literal("turn.queued"),
+  "payload": TurnQueuedPayloadSchema
+});
+export type TurnQueuedEvent = z.infer<typeof TurnQueuedEventSchema>;
+
+export const TurnStartedEventSchema = z.object({
+  "eventId": z.string(),
+  "sessionId": z.string(),
+  "timestamp": z.string().datetime(),
+  "type": z.literal("turn.started"),
+  "payload": TurnStartedPayloadSchema
+});
+export type TurnStartedEvent = z.infer<typeof TurnStartedEventSchema>;
+
+export const TurnQueueClearedEventSchema = z.object({
+  "eventId": z.string(),
+  "sessionId": z.string(),
+  "timestamp": z.string().datetime(),
+  "type": z.literal("turn.queue.cleared"),
+  "payload": TurnQueueClearedPayloadSchema
+});
+export type TurnQueueClearedEvent = z.infer<typeof TurnQueueClearedEventSchema>;
+
 export const ErrorEventSchema = z.object({
   "eventId": z.string(),
   "sessionId": z.string(),
@@ -793,6 +851,9 @@ export const OMNI_SSE_EVENT_BRANCH_SCHEMAS = [
   ApprovalResolvedEventSchema,
   MemorySyncedEventSchema,
   HeartbeatEventSchema,
+  TurnQueuedEventSchema,
+  TurnStartedEventSchema,
+  TurnQueueClearedEventSchema,
   ErrorEventSchema,
 ] as const;
 
@@ -812,6 +873,9 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
   ApprovalResolvedEventSchema,
   MemorySyncedEventSchema,
   HeartbeatEventSchema,
+  TurnQueuedEventSchema,
+  TurnStartedEventSchema,
+  TurnQueueClearedEventSchema,
   ErrorEventSchema,
 ]);
 export type OmniSSEEvent = z.infer<typeof OmniSSEEventSchema>;

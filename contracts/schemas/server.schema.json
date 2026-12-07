@@ -35,6 +35,18 @@
         "updatedAt": { "type": "string" }
       }
     },
+    "QueuedTurnSnapshot": {
+      "type": "object",
+      "description": "A turn accepted via HTTP 202 but still queued behind the session's active turn. Its user message is not persisted yet, so session snapshots surface these for client-side restore (refresh / SSE reconnect).",
+      "additionalProperties": false,
+      "required": ["messageId", "content", "platform", "enqueuedAt"],
+      "properties": {
+        "messageId": { "type": "string", "description": "Assistant message id reserved for the queued turn." },
+        "content": { "type": "string" },
+        "platform": { "$ref": "interaction.schema.json#/$defs/ClientPlatform" },
+        "enqueuedAt": { "type": "string", "format": "date-time" }
+      }
+    },
     "WorkspaceDirectoryEntry": {
       "type": "object",
       "additionalProperties": false,

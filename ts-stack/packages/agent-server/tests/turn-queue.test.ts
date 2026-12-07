@@ -96,6 +96,15 @@ function setup(
     onSessionIdle: (sessionId) => {
       events.push(`idle:${sessionId}`);
     },
+    onTurnQueued: (sessionId, info) => {
+      events.push(`queued:${sessionId}:${info.messageId}:${info.content}:${info.position}`);
+    },
+    onTurnStarted: (sessionId, info) => {
+      events.push(`turnStarted:${sessionId}:${info.messageId}:${info.remaining}`);
+    },
+    onQueueCleared: (sessionId, droppedCount) => {
+      events.push(`cleared:${sessionId}:${droppedCount}`);
+    },
   };
 
   return { queue: new SessionTurnQueue(deps, options.queueOptions), events, gates };
@@ -307,5 +316,67 @@ describe("SessionTurnQueue", () => {
     expect(events).not.toContain("user:ghost");
     expect(events).not.toContain("start:ghost");
     expect(queue.hasPendingTurns("missing-session")).toBe(false);
+  });
+
+  test("emits turn lifecycle events for prompts queued behind the active turn", async () => {
+    const { queue, events, gates } = setup();
+    // First turn executes immediately: never reported as queued.
+    expect(queue.enqueue("sess-1", request("a"), "m-a")).toBe(true);
+    await tick();
+    expect(events).not.toContain("queued:sess-1:m-b:b:1");
+
+    // Second prompt queues behind the active turn.
+    expect(queue.enqueue("sess-1", request("b"), "m-b")).toBe(true);
+    expect(events).toContain("queued:sess-1:m-b:b:1");
+    expect(queue.queuedSnapshot("sess-1")).toEqual([
+      {
+        messageId: "m-b",
+        content: "b",
+        platform: "web",
+        enqueuedAt: expect.any(String),
+      },
+    ]);
+
+    // Third prompt extends the queue; positions are authoritative.
+    expect(queue.enqueue("sess-1", request("c"), "m-c")).toBe(true);
+    expect(events).toContain("queued:sess-1:m-c:c:2");
+    expect(queue.queuedSnapshot("sess-1").map((t) => t.messageId)).toEqual(["m-b", "m-c"]);
+
+    // The first queued turn starts once the active one finishes; the second
+    // stays queued with an updated remaining count.
+    gates.get("a")?.resolve();
+    await tick();
+    expect(events).toContain("turnStarted:sess-1:m-b:1");
+    expect(queue.queuedSnapshot("sess-1").map((t) => t.messageId)).toEqual(["m-c"]);
+
+    gates.get("b")?.resolve();
+    await tick();
+    expect(events).toContain("turnStarted:sess-1:m-c:0");
+    gates.get("c")?.resolve();
+  });
+
+  test("emits one cleared event with the dropped count when a stop drains the queue", async () => {
+    const { queue, events } = setup();
+    queue.enqueue("sess-1", request("a"), "m-a");
+    queue.enqueue("sess-1", request("b"), "m-b");
+    queue.enqueue("sess-1", request("c"), "m-c");
+    await tick();
+
+    await expect(queue.abort("sess-1")).resolves.toBe(true);
+
+    expect(events).toContain("cleared:sess-1:2");
+    expect(events.filter((e) => e.startsWith("cleared:")).length).toBe(1);
+    expect(queue.queuedSnapshot("sess-1")).toEqual([]);
+  });
+
+  test("does not emit a cleared event when stopping a session with an empty queue", async () => {
+    const { queue, events, gates } = setup();
+    queue.enqueue("sess-1", request("solo"), "m-solo");
+    await tick();
+
+    await expect(queue.abort("sess-1")).resolves.toBe(true);
+    expect(events).not.toContain("cleared:sess-1:1");
+    expect(events.filter((e) => e.startsWith("cleared:")).length).toBe(0);
+    gates.get("solo")?.resolve();
   });
 });

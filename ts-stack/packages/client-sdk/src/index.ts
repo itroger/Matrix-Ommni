@@ -46,6 +46,18 @@ export interface ActiveStreamSnapshot {
 
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
 
+/**
+ * A turn accepted via HTTP 202 but still queued behind the session's active
+ * turn (mirrors `contracts/schemas/server.schema.json#/$defs/QueuedTurnSnapshot`).
+ * Its user message is not persisted yet.
+ */
+export interface QueuedTurnSnapshot {
+  messageId: string;
+  content: string;
+  platform: "cli" | "web" | "macos" | "ios";
+  enqueuedAt: string;
+}
+
 export interface HealthStatus {
   status: "ok" | "degraded";
   timestamp: string;
@@ -372,6 +384,8 @@ export class OmniClient {
     session: Session;
     messages: Message[];
     activeStream?: ActiveStreamSnapshot | null;
+    /** Turns accepted (202) but still queued; not persisted yet. */
+    queuedTurns?: QueuedTurnSnapshot[];
   }> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
       headers: this.headers(),
@@ -381,6 +395,7 @@ export class OmniClient {
       session: Session;
       messages: Message[];
       activeStream?: ActiveStreamSnapshot | null;
+      queuedTurns?: QueuedTurnSnapshot[];
     };
   }
 

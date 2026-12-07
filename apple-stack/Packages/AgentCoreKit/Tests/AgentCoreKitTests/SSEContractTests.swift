@@ -254,4 +254,63 @@ final class SSEContractTests: XCTestCase {
         XCTAssertEqual(formId, "form-1")
         XCTAssertEqual(status, "answered")
     }
+
+    func testTurnQueueEventsDecode() throws {
+        let queuedJSON = """
+        {
+          "eventId": "e-11",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "turn.queued",
+          "payload": {
+            "messageId": "assistant-9",
+            "content": "queued question",
+            "platform": "ios",
+            "position": 2
+          }
+        }
+        """
+
+        guard case .turnQueued(_, let messageId, let content, let platform, let position)? =
+            OmniSSEStream.decodeEvent(from: queuedJSON) else {
+            return XCTFail("turn.queued should decode to .turnQueued")
+        }
+        XCTAssertEqual(messageId, "assistant-9")
+        XCTAssertEqual(content, "queued question")
+        XCTAssertEqual(platform, "ios")
+        XCTAssertEqual(position, 2)
+
+        let startedJSON = """
+        {
+          "eventId": "e-12",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "turn.started",
+          "payload": {"messageId": "assistant-9", "remaining": 1}
+        }
+        """
+
+        guard case .turnStarted(_, let startedId, let remaining)? =
+            OmniSSEStream.decodeEvent(from: startedJSON) else {
+            return XCTFail("turn.started should decode to .turnStarted")
+        }
+        XCTAssertEqual(startedId, "assistant-9")
+        XCTAssertEqual(remaining, 1)
+
+        let clearedJSON = """
+        {
+          "eventId": "e-13",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "turn.queue.cleared",
+          "payload": {"droppedCount": 2}
+        }
+        """
+
+        guard case .turnQueueCleared(_, let droppedCount)? =
+            OmniSSEStream.decodeEvent(from: clearedJSON) else {
+            return XCTFail("turn.queue.cleared should decode to .turnQueueCleared")
+        }
+        XCTAssertEqual(droppedCount, 2)
+    }
 }

@@ -11,6 +11,7 @@ import {
   type MCPToolSummary,
   OmniClient,
   type OmniStreamMetrics,
+  queuedTurnsToTranscriptEntries,
   reduceOmniEvent,
   type ToolCallItem,
   type TranscriptEntry,
@@ -167,6 +168,7 @@ export function AppProvider(props: {
   const [pendingApprovals, setPendingApprovals] = createSignal<ApprovalRequest[]>([]);
 
   const [isRunning, setIsRunning] = createSignal(false);
+  const [pendingTurns, setPendingTurns] = createSignal(0);
   const [liveTps, setLiveTps] = createSignal(0);
   const [connectionState, setConnectionState] = createSignal<ConnectionState>("idle");
   const [health, setHealth] = createSignal<HealthStatus | null>(null);
@@ -282,6 +284,7 @@ export function AppProvider(props: {
         pendingApprovals: pendingApprovals(),
         pendingForms: [],
         isRunning: isRunning(),
+        pendingTurns: pendingTurns(),
         liveTps: liveTps(),
         sessions: sessions(),
         activeSession: activeSession(),
@@ -302,6 +305,7 @@ export function AppProvider(props: {
     if (patch.sessionDiffs !== undefined) setSessionDiffs(patch.sessionDiffs);
     if (patch.pendingApprovals !== undefined) setPendingApprovals(patch.pendingApprovals);
     if (patch.isRunning !== undefined) setIsRunning(patch.isRunning);
+    if (patch.pendingTurns !== undefined) setPendingTurns(patch.pendingTurns);
     if (patch.liveTps !== undefined) setLiveTps(patch.liveTps);
     if (patch.sessions !== undefined) setSessions(patch.sessions);
     if (patch.activeSession !== undefined) setActiveSession(patch.activeSession);
@@ -401,12 +405,16 @@ export function AppProvider(props: {
 
   const selectSession = async (sessionId: string) => {
     try {
-      const { session, messages, activeStream } = await props.client.getSession(sessionId);
+      const { session, messages, activeStream, queuedTurns } = await props.client.getSession(sessionId);
       setActiveSession(session);
       setMode(session.mode);
       setModelTierByMode((prev) => ({ ...prev, [session.mode]: session.modelTier }));
       snapshotCutoff.clear();
       const mapped = mapPersistedMessages(messages);
+      // Turns still queued behind the active one have no DB row yet: rebuild
+      // their optimistic bubbles so a reconnect does not swallow the prompt.
+      const queuedEntries = queuedTurnsToTranscriptEntries(queuedTurns ?? [], session.mode);
+      setPendingTurns(queuedEntries.length);
 
       if (activeStream && !mapped.some((m) => m.id === activeStream.messageId)) {
         const startedAtMs = Date.parse(activeStream.startedAt) || Date.now();
@@ -417,11 +425,13 @@ export function AppProvider(props: {
           Date.parse(activeStream.updatedAt) || Date.now(),
         );
         mapped.push(activeStreamToTranscriptEntry(activeStream));
+        mapped.push(...queuedEntries);
         setTranscript(mapped);
         setIsRunning(true);
       } else {
+        mapped.push(...queuedEntries);
         setTranscript(mapped);
-        setIsRunning(false);
+        setIsRunning(queuedEntries.length > 0);
         setLiveTps(0);
       }
 
@@ -599,29 +609,47 @@ export function AppProvider(props: {
 
       setRoute("session");
 
+      const localUserId = `user-${crypto.randomUUID()}`;
       setTranscript((prev) => [
         ...prev,
         {
-          id: `user-${crypto.randomUUID()}`,
-          role: "user",
+          id: localUserId,
+          role: "user" as const,
           mode: current!.mode,
           content: text || "请查看附件。",
           tools: [],
           parts: [],
           diffs: [],
           streaming: false,
+          // No DB row yet: the server persists the user message only when the
+          // turn actually starts executing (it may be queued, HTTP 202).
+          pending: true,
           createdAt: new Date().toISOString(),
         },
       ]);
 
       setIsRunning(true);
-      await props.client.sendMessage(current.id, {
+      const { messageId } = await props.client.sendMessage(current.id, {
         content: text || "请查看附件。",
         platform: "cli",
         modelTier: modelTier(),
         ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
         ...(attachments?.length ? { attachments } : {}),
       });
+      // Tag the optimistic bubble with the turn's reserved id so SSE
+      // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
+      // If the queued echo already arrived over SSE (it raced the 202
+      // response), drop the local duplicate instead.
+      const echoedQueued = transcript().some((entry) => entry.id === `queued-${messageId}`);
+      setTranscript((prev) =>
+        echoedQueued
+          ? prev.filter((entry) => entry.id !== localUserId)
+          : prev.map((entry) =>
+              entry.id === localUserId
+                ? { ...entry, turnMessageId: messageId, pending: true }
+                : entry,
+            ),
+      );
     } catch (err) {
       setIsRunning(false);
       showNotice(err instanceof Error ? err.message : "Failed to send message", "error");
@@ -631,34 +659,40 @@ export function AppProvider(props: {
   const interruptActiveSession = async () => {
     const sid = activeSessionId();
     setIsRunning(false);
+    setPendingTurns(0);
     setLiveTps(0);
     const completedAtMs = Date.now();
+    // Queued turns are dropped server-side by the abort and their user
+    // messages are never persisted: remove their optimistic bubbles now (the
+    // follow-up turn.queue.cleared SSE event is the authoritative cleanup).
     setTranscript((prev) =>
-      prev.map((m) =>
-        m.streaming
-          ? {
-              ...m,
-              streaming: false,
-              interrupted: true,
-              completedAtMs,
-              tools: m.tools.map((tool) =>
-                tool.status === "running"
-                  ? {
-                      ...tool,
-                      status: "error" as const,
-                      result: tool.result ?? "用户已中断，未收到工具结果",
-                      completedAtMs,
-                    }
-                  : tool,
-              ),
-              parts: finalizeRunningParts(
-                m.parts,
-                "用户已中断，未收到工具结果",
+      prev
+        .filter((entry) => !(entry.role === "user" && entry.pending))
+        .map((m) =>
+          m.streaming
+            ? {
+                ...m,
+                streaming: false,
+                interrupted: true,
                 completedAtMs,
-              ),
-            }
-          : m,
-      ),
+                tools: m.tools.map((tool) =>
+                  tool.status === "running"
+                    ? {
+                        ...tool,
+                        status: "error" as const,
+                        result: tool.result ?? "用户已中断，未收到工具结果",
+                        completedAtMs,
+                      }
+                    : tool,
+                ),
+                parts: finalizeRunningParts(
+                  m.parts,
+                  "用户已中断，未收到工具结果",
+                  completedAtMs,
+                ),
+              }
+            : m,
+        ),
     );
     if (sid) {
       await props.client.abortSession(sid).catch(() => {});

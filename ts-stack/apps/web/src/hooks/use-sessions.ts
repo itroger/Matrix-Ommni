@@ -5,6 +5,7 @@ import {
   activeStreamToTranscriptEntry,
   dedupeDiffs,
   mapPersistedMessages,
+  queuedTurnsToTranscriptEntries,
 } from "@matrix-agent/client-sdk";
 import type { InteractionMode, Session } from "@matrix-agent/shared-types";
 import { useCallback } from "react";
@@ -19,7 +20,7 @@ export function useSessions(client: OmniClient) {
     async (sessionId: string) => {
       const seq = ++omniStreamControl.selectSeq;
       try {
-        const { session, messages, activeStream } = await client.getSession(sessionId);
+        const { session, messages, activeStream, queuedTurns } = await client.getSession(sessionId);
         if (seq !== omniStreamControl.selectSeq) return;
 
         const store = useOmniWorkbenchStore.getState();
@@ -49,6 +50,12 @@ export function useSessions(client: OmniClient) {
         const activeDiffs = activeStream?.diffs ?? [];
         const availableDiffs = dedupeDiffs([...activeDiffs, ...persistedDiffs]);
 
+        // Turns still queued behind the active one have no DB row yet: rebuild
+        // their optimistic bubbles so a refresh/reconnect does not swallow the
+        // user's question, and keep the workbench in its running state.
+        const queuedEntries = queuedTurnsToTranscriptEntries(queuedTurns ?? [], session.mode);
+        store.setPendingTurns(queuedEntries.length);
+
         if (activeStream && !mapped.some((m) => m.id === activeStream.messageId)) {
           const startedAtMs = Date.parse(activeStream.startedAt) || Date.now();
           omniStreamControl.metrics.startMs = startedAtMs;
@@ -59,11 +66,13 @@ export function useSessions(client: OmniClient) {
             Date.parse(activeStream.updatedAt) || Date.now(),
           );
           mapped.push(activeStreamToTranscriptEntry(activeStream));
+          mapped.push(...queuedEntries);
           store.setTranscript(mapped);
           store.setIsRunning(true);
         } else {
+          mapped.push(...queuedEntries);
           store.setTranscript(mapped);
-          store.setIsRunning(false);
+          store.setIsRunning(queuedEntries.length > 0);
           store.setLiveTps(0);
         }
 

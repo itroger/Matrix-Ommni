@@ -69,11 +69,17 @@ public actor OmniAPIClient {
 
     public func getSession(
         sessionId: String
-    ) async throws -> (session: OmniSession, messages: [OmniMessage], activeStream: ActiveStreamSnapshot?) {
+    ) async throws -> (
+        session: OmniSession,
+        messages: [OmniMessage],
+        activeStream: ActiveStreamSnapshot?,
+        queuedTurns: [QueuedTurnSnapshot]?
+    ) {
         struct Response: Decodable {
             let session: OmniSession
             let messages: [OmniMessage]
             let activeStream: ActiveStreamSnapshot?
+            let queuedTurns: [QueuedTurnSnapshot]?
         }
         let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)")
         var request = URLRequest(url: url)
@@ -82,7 +88,7 @@ public actor OmniAPIClient {
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response)
         let decoded = try decoder.decode(Response.self, from: data)
-        return (decoded.session, decoded.messages, decoded.activeStream)
+        return (decoded.session, decoded.messages, decoded.activeStream, decoded.queuedTurns)
     }
 
     public func createSession(

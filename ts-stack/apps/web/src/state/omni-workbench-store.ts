@@ -51,6 +51,8 @@ export interface OmniWorkbenchState {
   pendingApprovals: ApprovalRequest[];
   pendingForms: FormRequest[];
   isRunning: boolean;
+  /** Turns accepted (202) but still queued behind the active turn. */
+  pendingTurns: number;
   liveTps: number;
   connectionState: ConnectionState;
   health: HealthStatus | null;
@@ -76,6 +78,7 @@ export interface OmniWorkbenchState {
   setPendingForms: (forms: FormRequest[]) => void;
   removePendingForm: (formId: string) => void;
   setIsRunning: (running: boolean) => void;
+  setPendingTurns: (count: number) => void;
   setLiveTps: (tps: number) => void;
   setConnectionState: (state: ConnectionState) => void;
   setHealth: (health: HealthStatus | null) => void;
@@ -101,6 +104,7 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   pendingApprovals: [],
   pendingForms: [],
   isRunning: false,
+  pendingTurns: 0,
   liveTps: 0,
   connectionState: "connecting",
   health: null,
@@ -138,6 +142,7 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   removePendingForm: (formId) =>
     set((s) => ({ pendingForms: s.pendingForms.filter((form) => form.id !== formId) })),
   setIsRunning: (isRunning) => set({ isRunning }),
+  setPendingTurns: (pendingTurns) => set({ pendingTurns }),
   setLiveTps: (liveTps) => set({ liveTps }),
   setConnectionState: (connectionState) => set({ connectionState }),
   setHealth: (health) => set({ health }),
@@ -154,6 +159,7 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
       sessionDiffs: [],
       selectedDiffPath: null,
       isRunning: false,
+      pendingTurns: 0,
       liveTps: 0,
     }),
 }));

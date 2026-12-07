@@ -21,6 +21,35 @@ export interface TurnQueueDeps {
    * a partial answer, so the queue awaits it before letting maintenance run.
    */
   onSessionIdle: (sessionId: string) => void | Promise<void>;
+  /**
+   * Fired when a prompt is accepted but queued behind the active turn. The
+   * user message is NOT persisted yet, so clients must keep (or create) an
+   * optimistic bubble until `onTurnStarted`/`onQueueCleared` reconciles it.
+   */
+  onTurnQueued?: (
+    sessionId: string,
+    info: {
+      messageId: string;
+      content: string;
+      platform: SendMessageRequest["platform"];
+      position: number;
+    },
+  ) => void;
+  /**
+   * Fired when a queued turn leaves the queue and starts executing. Its user
+   * message is persisted (or about to be) by this point. `remaining` is the
+   * authoritative queue depth behind the started turn.
+   */
+  onTurnStarted?: (
+    sessionId: string,
+    info: { messageId: string; remaining: number },
+  ) => void;
+  /**
+   * Fired when a stop (abort/truncate/delete) drops queued turns. Those user
+   * messages were never persisted, so clients must drop the matching
+   * optimistic bubbles instead of leaving stale entries behind.
+   */
+  onQueueCleared?: (sessionId: string, droppedCount: number) => void;
 }
 
 interface QueuedTurn {
@@ -28,6 +57,10 @@ interface QueuedTurn {
   input: SendMessageRequest;
   assistantMessageId: string;
   abortController: AbortController;
+  /** Epoch ms when the HTTP layer accepted the turn. */
+  enqueuedAtMs: number;
+  /** True when the turn waited behind an active/queued turn before executing. */
+  wasQueued: boolean;
 }
 
 interface ActiveTurn {
@@ -121,15 +154,44 @@ export class SessionTurnQueue {
     if (this.stopping.has(sessionId)) return false;
 
     const queue = this.queued.get(sessionId) ?? [];
+    // Queued behind an active turn (or an earlier queued one): the user message
+    // is persisted only when this turn starts, so tell clients to keep their
+    // optimistic bubble and stay in the "running" state.
+    const wasQueued = this.active.has(sessionId) || queue.length > 0;
     queue.push({
       sessionId,
       input,
       assistantMessageId,
       abortController: new AbortController(),
+      enqueuedAtMs: Date.now(),
+      wasQueued,
     });
     this.queued.set(sessionId, queue);
+    if (wasQueued) {
+      this.deps.onTurnQueued?.(sessionId, {
+        messageId: assistantMessageId,
+        content: input.content,
+        platform: input.platform,
+        position: queue.length,
+      });
+    }
     this.startNext(sessionId);
     return true;
+  }
+
+  /** Snapshot of turns accepted but not yet executing, for session restore. */
+  queuedSnapshot(sessionId: string): Array<{
+    messageId: string;
+    content: string;
+    platform: SendMessageRequest["platform"];
+    enqueuedAt: string;
+  }> {
+    return (this.queued.get(sessionId) ?? []).map((turn) => ({
+      messageId: turn.assistantMessageId,
+      content: turn.input.content,
+      platform: turn.input.platform,
+      enqueuedAt: new Date(turn.enqueuedAtMs).toISOString(),
+    }));
   }
 
   /** Stops the active turn (if any) and drops all queued follow-ups. */
@@ -173,8 +235,14 @@ export class SessionTurnQueue {
   private async stopActive(sessionId: string): Promise<boolean> {
     // Drop pending follow-ups first so the active turn's completion handler
     // cannot immediately start another turn while we are stopping.
-    const droppedQueuedTurns = (this.queued.get(sessionId)?.length ?? 0) > 0;
-    this.queued.delete(sessionId);
+    const dropped = this.queued.get(sessionId) ?? [];
+    const droppedQueuedTurns = dropped.length > 0;
+    if (droppedQueuedTurns) {
+      this.queued.delete(sessionId);
+      // Their user messages were never persisted; clients must remove the
+      // matching optimistic bubbles.
+      this.deps.onQueueCleared?.(sessionId, dropped.length);
+    }
 
     const active = this.active.get(sessionId);
     if (!active) return droppedQueuedTurns;
@@ -213,6 +281,16 @@ export class SessionTurnQueue {
     if (next.abortController.signal.aborted) {
       this.startNext(sessionId);
       return;
+    }
+
+    // A turn that waited in the queue is now executing: its user message is
+    // persisted right below, so clients can stop treating its bubble as
+    // optimistic-only. `remaining` is the authoritative queue depth behind it.
+    if (next.wasQueued) {
+      this.deps.onTurnStarted?.(sessionId, {
+        messageId: next.assistantMessageId,
+        remaining: this.queued.get(sessionId)?.length ?? 0,
+      });
     }
 
     const completion = (async () => {

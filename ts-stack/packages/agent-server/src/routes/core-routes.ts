@@ -207,7 +207,10 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messages = await store.listMessages(session.id, 100);
     const activeStream = bus.getActiveStream(session.id);
-    return c.json({ session, messages, activeStream });
+    // Queued prompts are not persisted yet; clients re-create their optimistic
+    // bubbles from this snapshot after a refresh or SSE reconnect.
+    const queuedTurns = turns.queuedSnapshot(session.id);
+    return c.json({ session, messages, activeStream, queuedTurns });
   });
 
   app.patch("/api/v1/sessions/:id", async (c) => {

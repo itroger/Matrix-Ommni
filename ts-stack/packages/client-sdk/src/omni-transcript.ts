@@ -40,6 +40,14 @@ export interface TranscriptEntry {
   parts: TranscriptPart[];
   diffs: CodeDiffPayload[];
   streaming: boolean;
+  /**
+   * True while the entry has no backing DB row yet (optimistic user bubble for
+   * a turn accepted via HTTP 202 but still queued behind the active turn).
+   * Excluded from truncate `deleteCount` and removed on `turn.queue.cleared`.
+   */
+  pending?: boolean;
+  /** Assistant-message id reserved for this turn (echoed by the 202 response). */
+  turnMessageId?: string;
   usage?: { promptTokens: number; completionTokens: number };
   error?: string;
   finish?: string;
@@ -244,10 +252,40 @@ export function finalizeRunningParts(
 export function countPersistedMessageRows(entries: TranscriptEntry[]): number {
   return entries.filter((entry) => {
     if (entry.streaming) return false;
+    if (entry.pending) return false;
     if (entry.role !== "user" && entry.role !== "assistant") return false;
     if (entry.id.startsWith("err-") || entry.id.startsWith("diff-")) return false;
     return true;
   }).length;
+}
+
+/**
+ * Rebuilds optimistic user bubbles for turns that were accepted (HTTP 202) but
+ * are still queued behind the active turn, from a session snapshot's
+ * `queuedTurns`. Their user messages are not persisted yet, so the entries are
+ * marked `pending` and reconciled by `turn.started` / `turn.queue.cleared`.
+ */
+export function queuedTurnsToTranscriptEntries(
+  queuedTurns: Array<{
+    messageId: string;
+    content: string;
+    enqueuedAt: string;
+  }>,
+  mode: InteractionMode,
+): TranscriptEntry[] {
+  return queuedTurns.map((turn) => ({
+    id: `queued-${turn.messageId}`,
+    role: "user" as const,
+    mode,
+    content: turn.content,
+    tools: [],
+    parts: [],
+    diffs: [],
+    streaming: false,
+    pending: true,
+    turnMessageId: turn.messageId,
+    createdAt: turn.enqueuedAt,
+  }));
 }
 
 /**

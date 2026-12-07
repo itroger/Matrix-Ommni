@@ -979,6 +979,28 @@ public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
     }
 }
 
+/// A turn accepted via HTTP 202 but still queued behind the session's active turn. Its user message is not persisted yet, so session snapshots surface these for client-side restore (refresh / SSE reconnect).
+public struct QueuedTurnSnapshot: Codable, Sendable, Equatable {
+    /// Assistant message id reserved for the queued turn.
+
+    public let messageId: String
+    public let content: String
+    public let platform: ClientPlatform
+    public let enqueuedAt: String
+
+    public init(
+        messageId: String,
+        content: String,
+        platform: ClientPlatform,
+        enqueuedAt: String
+    ) {
+        self.messageId = messageId
+        self.content = content
+        self.platform = platform
+        self.enqueuedAt = enqueuedAt
+    }
+}
+
 public struct WorkspaceDirectoryEntry: Codable, Sendable, Equatable {
     public let name: String
     public let path: String
@@ -1508,5 +1530,62 @@ public struct ErrorPayload: Codable, Sendable, Equatable {
         self.code = code
         self.message = message
         self.recoverable = recoverable
+    }
+}
+
+/// A prompt was accepted (HTTP 202) but is queued behind the session's active turn. The user message is persisted only when the queued turn starts executing, so clients must keep their optimistic bubble until turn.started/turn.queue.cleared reconciles it.
+public struct TurnQueuedPayload: Codable, Sendable, Equatable {
+    /// Assistant message id reserved for the queued turn (from the 202 response).
+
+    public let messageId: String
+    /// Raw prompt text, so non-sending clients can render the queued question.
+
+    public let content: String
+    public let platform: ClientPlatform
+    /// Queue depth after this enqueue (1-based).
+
+    public let position: Int
+
+    public init(
+        messageId: String,
+        content: String,
+        platform: ClientPlatform,
+        position: Int
+    ) {
+        self.messageId = messageId
+        self.content = content
+        self.platform = platform
+        self.position = position
+    }
+}
+
+/// A queued turn left the queue and started executing; its user message is now persisted.
+public struct TurnStartedPayload: Codable, Sendable, Equatable {
+    /// Assistant message id reserved for the turn that is starting.
+
+    public let messageId: String
+    /// Turns still queued behind the one that just started.
+
+    public let remaining: Int
+
+    public init(
+        messageId: String,
+        remaining: Int
+    ) {
+        self.messageId = messageId
+        self.remaining = remaining
+    }
+}
+
+/// A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles.
+public struct TurnQueueClearedPayload: Codable, Sendable, Equatable {
+    /// Number of queued turns dropped from the tail of the queue.
+
+    public let droppedCount: Int
+
+    public init(
+        droppedCount: Int
+    ) {
+        self.droppedCount = droppedCount
     }
 }

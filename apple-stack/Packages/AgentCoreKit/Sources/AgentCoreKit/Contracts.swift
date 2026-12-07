@@ -539,6 +539,9 @@ public enum OmniSSEEvent: Sendable {
     case approvalResolved(sessionId: String, approvalId: String, status: ApprovalStatus)
     case formRequested(sessionId: String, form: FormRequest)
     case formResolved(sessionId: String, formId: String, status: String)
+    case turnQueued(sessionId: String, messageId: String, content: String, platform: String, position: Int)
+    case turnStarted(sessionId: String, messageId: String, remaining: Int)
+    case turnQueueCleared(sessionId: String, droppedCount: Int)
     case error(sessionId: String, code: String, message: String, recoverable: Bool)
     case unknown(type: String)
 }

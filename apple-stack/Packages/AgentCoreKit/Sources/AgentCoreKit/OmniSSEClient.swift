@@ -267,6 +267,34 @@ public struct OmniSSEStream: Sendable {
                 status: parsed.payload.status
             )
 
+        case "turn.queued":
+            struct P: Decodable { let payload: TurnQueuedPayload }
+            guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
+            return .turnQueued(
+                sessionId: env.sessionId,
+                messageId: parsed.payload.messageId,
+                content: parsed.payload.content,
+                platform: parsed.payload.platform.rawValue,
+                position: parsed.payload.position
+            )
+
+        case "turn.started":
+            struct P: Decodable { let payload: TurnStartedPayload }
+            guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
+            return .turnStarted(
+                sessionId: env.sessionId,
+                messageId: parsed.payload.messageId,
+                remaining: parsed.payload.remaining
+            )
+
+        case "turn.queue.cleared":
+            struct P: Decodable { let payload: TurnQueueClearedPayload }
+            guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
+            return .turnQueueCleared(
+                sessionId: env.sessionId,
+                droppedCount: parsed.payload.droppedCount
+            )
+
         case "error":
             struct P: Decodable {
                 struct Body: Decodable { let code: String; let message: String; let recoverable: Bool }

@@ -29,6 +29,13 @@ export interface OmniStreamState {
   pendingApprovals: ApprovalRequest[];
   pendingForms: FormRequest[];
   isRunning: boolean;
+  /**
+   * Turns accepted (HTTP 202) but still queued behind the active turn. While
+   * this is > 0 the session is still busy: `message.completed` of the active
+   * turn must not flip `isRunning` off, or the UI drops out of its running
+   * state while queued prompts are still waiting to execute.
+   */
+  pendingTurns: number;
   liveTps: number;
   sessions: Session[];
   activeSession: Session | null;
@@ -264,6 +271,14 @@ export function reduceOmniEvent(
           },
         ];
       }
+      // The active turn's user message was persisted just before the engine
+      // turn started; its optimistic bubble is no longer pending-only.
+      if (patch.transcript === undefined) patch.transcript = state.transcript;
+      patch.transcript = patch.transcript.map((entry) =>
+        entry.turnMessageId === messageId && entry.pending
+          ? { ...entry, pending: false }
+          : entry,
+      );
       break;
     }
 
@@ -349,7 +364,8 @@ export function reduceOmniEvent(
     }
 
     case "message.completed": {
-      patch.isRunning = false;
+      // A queued follow-up may already be waiting: the session is still busy.
+      patch.isRunning = state.pendingTurns > 0;
       patch.liveTps = 0;
       const completedAtMs = Date.now();
       const {
@@ -430,6 +446,67 @@ export function reduceOmniEvent(
       break;
     }
 
+    case "turn.queued": {
+      const { messageId, content, position } = event.payload;
+      patch.pendingTurns = position;
+      patch.isRunning = true;
+      // The sending client already has an optimistic bubble tagged with the
+      // turn id from its 202 response; only other clients need one appended.
+      if (!state.transcript.some((entry) => entry.turnMessageId === messageId)) {
+        patch.transcript = [
+          ...state.transcript,
+          {
+            id: `queued-${messageId}`,
+            role: "user",
+            mode: ctx.mode,
+            content,
+            tools: [],
+            parts: [],
+            diffs: [],
+            streaming: false,
+            pending: true,
+            turnMessageId: messageId,
+            createdAt: event.timestamp,
+          },
+        ];
+      }
+      break;
+    }
+
+    case "turn.started": {
+      const { messageId, remaining } = event.payload;
+      patch.pendingTurns = remaining;
+      // The queued turn is executing now (its user message was just persisted),
+      // so the session stays busy even though the previous turn completed.
+      patch.isRunning = true;
+      if (state.transcript.some((entry) => entry.turnMessageId === messageId)) {
+        patch.transcript = state.transcript.map((entry) =>
+          entry.turnMessageId === messageId && entry.pending
+            ? { ...entry, pending: false }
+            : entry,
+        );
+      }
+      break;
+    }
+
+    case "turn.queue.cleared": {
+      const { droppedCount } = event.payload;
+      patch.pendingTurns = 0;
+      // Drop the queued turns' optimistic bubbles from the tail: their user
+      // messages were never persisted, so leaving them would strand stale
+      // entries that no server snapshot can ever reconcile.
+      let toDrop = droppedCount;
+      let transcript = state.transcript;
+      while (toDrop > 0) {
+        const last = transcript[transcript.length - 1];
+        if (!last || last.role !== "user" || !last.pending) break;
+        transcript = transcript.slice(0, -1);
+        toDrop -= 1;
+      }
+      patch.transcript = transcript;
+      break;
+    }
+
     case "code.diff": {
       const diff = event.payload;
       patch.sessionDiffs = dedupeDiffs([diff, ...state.sessionDiffs]);
@@ -465,7 +542,9 @@ export function reduceOmniEvent(
     }
 
     case "error": {
-      patch.isRunning = false;
+      // The queue keeps draining after an engine failure, so queued follow-ups
+      // must keep the session in its running state.
+      patch.isRunning = state.pendingTurns > 0;
       if (options.resetLiveTpsOnError) patch.liveTps = 0;
       effects.push({ kind: "stream-error", code: event.payload.code, message: event.payload.message });
       const completedAtMs = Date.now();

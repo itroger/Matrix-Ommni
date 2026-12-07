@@ -37,6 +37,13 @@ public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     public var streaming: Bool
     public var error: String?
     public let createdAt: String
+    /// True while the user message has no DB row yet (a queued turn whose
+    /// prompt was only optimistically echoed); excluded from persisted-row
+    /// counting and removed/reconciled by turn lifecycle events.
+    public var pending: Bool = false
+    /// Reserved assistant-turn id this optimistic bubble belongs to; SSE
+    /// `turn.queued`/`turn.started` reconcile the bubble via this tag.
+    public var turnMessageId: String? = nil
 }
 
 /// Shared `@Observable @MainActor` state machine powering both macOS and iOS apps.
@@ -59,6 +66,9 @@ public final class OmniSessionStore {
     public private(set) var health: OmniHealthStatus?
     public private(set) var connectionState: ConnectionState = .idle
     public private(set) var isRunning: Bool = false
+    /// Turns accepted (HTTP 202) but still queued behind the active turn.
+    /// While non-zero, `message.completed` must not clear `isRunning`.
+    public private(set) var pendingTurns: Int = 0
     public var lastError: String?
 
     public var currentModelTier: ModelTier {
@@ -161,6 +171,7 @@ public final class OmniSessionStore {
         activeSession = nil
         transcript = []
         isRunning = false
+        pendingTurns = 0
         lastError = nil
     }
 
@@ -168,7 +179,7 @@ public final class OmniSessionStore {
         selectSeq += 1
         let currentSeq = selectSeq
         do {
-            let (session, messages, activeStream) = try await client.getSession(sessionId: sessionId)
+            let (session, messages, activeStream, queuedTurns) = try await client.getSession(sessionId: sessionId)
             guard currentSeq == selectSeq else { return }
             activeSession = session
             mode = session.mode
@@ -244,12 +255,33 @@ public final class OmniSessionStore {
                         createdAt: live.startedAt
                     )
                 )
-                transcript = mapped
-                isRunning = true
-            } else {
-                transcript = mapped
-                isRunning = false
             }
+            // Turns still queued behind the active one have no DB row yet:
+            // rebuild their optimistic bubbles so a refresh/reconnect does not
+            // swallow the user's question, and keep the session running.
+            let queued = queuedTurns ?? []
+            for turn in queued {
+                mapped.append(
+                    TranscriptEntry(
+                        id: "queued-\(turn.messageId)",
+                        role: .user,
+                        mode: session.mode,
+                        modelId: nil,
+                        content: turn.content,
+                        reasoning: "",
+                        tools: [],
+                        diffs: [],
+                        streaming: false,
+                        error: nil,
+                        createdAt: turn.enqueuedAt,
+                        pending: true,
+                        turnMessageId: turn.messageId
+                    )
+                )
+            }
+            transcript = mapped
+            pendingTurns = queued.count
+            isRunning = activeStream != nil || !queued.isEmpty
             // Reconnection can miss `form.requested` events that are no longer
             // in the SSE replay ring; pull the authoritative pending list.
             if let forms = try? await client.listForms(sessionId: sessionId),
@@ -266,6 +298,7 @@ public final class OmniSessionStore {
         let content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty else { return }
         lastError = nil
+        let optimisticId = "user-\(UUID().uuidString)"
 
         do {
             let session: OmniSession
@@ -285,7 +318,7 @@ public final class OmniSessionStore {
 
             transcript.append(
                 TranscriptEntry(
-                    id: "user-\(UUID().uuidString)",
+                    id: optimisticId,
                     role: .user,
                     mode: session.mode,
                     modelId: nil,
@@ -295,12 +328,13 @@ public final class OmniSessionStore {
                     diffs: [],
                     streaming: false,
                     error: nil,
-                    createdAt: ISO8601DateFormatter().string(from: Date())
+                    createdAt: ISO8601DateFormatter().string(from: Date()),
+                    pending: true
                 )
             )
 
             isRunning = true
-            _ = try await client.sendMessage(
+            let messageId = try await client.sendMessage(
                 sessionId: session.id,
                 content: content,
                 platform: platform,
@@ -308,7 +342,19 @@ public final class OmniSessionStore {
                 localModelId: currentModelTier == .local ? currentLocalModelId : nil,
                 context: context
             )
+            // Tag the optimistic bubble with the turn's reserved id so SSE
+            // turn.queued/turn.started/turn.queue.cleared events can reconcile
+            // it. If the queued echo already raced the HTTP response, drop the
+            // local duplicate instead.
+            if transcript.contains(where: { $0.id == "queued-\(messageId)" }) {
+                transcript.removeAll { $0.id == optimisticId }
+            } else if let idx = transcript.firstIndex(where: { $0.id == optimisticId }) {
+                transcript[idx].turnMessageId = messageId
+            }
         } catch {
+            // The server never accepted this turn; roll back the optimistic
+            // bubble so the transcript matches the persisted history.
+            transcript.removeAll { $0.id == optimisticId }
             isRunning = false
             lastError = error.localizedDescription
         }
@@ -316,6 +362,9 @@ public final class OmniSessionStore {
 
     public func abortGeneration() async {
         isRunning = false
+        // A stop also drops every queued turn server-side; turn.queue.cleared
+        // removes their optimistic bubbles.
+        pendingTurns = 0
         for idx in transcript.indices where transcript[idx].streaming {
             transcript[idx].streaming = false
             transcript[idx].interrupted = true
@@ -398,7 +447,7 @@ public final class OmniSessionStore {
         guard transcript.indices.contains(index), transcript[index].role == .user else { return nil }
         let recalled = transcript[index].content
         let persistedBefore = transcript.prefix(index).filter {
-            $0.role == .user || ($0.role == .assistant && $0.error == nil)
+            ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
@@ -418,7 +467,7 @@ public final class OmniSessionStore {
         guard let userIndex = transcript.prefix(index).lastIndex(where: { $0.role == .user }) else { return }
         let prompt = transcript[userIndex].content
         let persistedBefore = transcript.prefix(userIndex).filter {
-            $0.role == .user || ($0.role == .assistant && $0.error == nil)
+            ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
@@ -436,7 +485,7 @@ public final class OmniSessionStore {
         let trimmed = newContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, transcript.indices.contains(index), transcript[index].role == .user else { return }
         let persistedBefore = transcript.prefix(index).filter {
-            $0.role == .user || ($0.role == .assistant && $0.error == nil)
+            ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
@@ -607,7 +656,16 @@ public final class OmniSessionStore {
         }
     }
 
-    private func handle(_ event: OmniSSEEvent) {
+    /// Adopts `session` as the active session without a server round-trip
+    /// (SwiftUI previews and tests).
+    public func adoptSession(_ session: OmniSession) {
+        activeSession = session
+        mode = session.mode
+    }
+
+    /// Applies a decoded SSE event to the store. Internal so the package's
+    /// tests can drive the reducer deterministically without a live stream.
+    func handle(_ event: OmniSSEEvent) {
         switch event {
         case .sessionUpdated(let session):
             upsertSession(session)
@@ -652,6 +710,12 @@ public final class OmniSessionStore {
                     )
                 )
             }
+            // The active turn's user message was persisted just before the
+            // engine turn started; its optimistic bubble is no longer pending.
+            for idx in transcript.indices
+            where transcript[idx].turnMessageId == messageId && transcript[idx].pending {
+                transcript[idx].pending = false
+            }
 
         case .messagePartStarted(let sessionId, let messageId, let part),
              .messagePartUpdated(let sessionId, let messageId, let part):
@@ -693,7 +757,9 @@ public final class OmniSessionStore {
             interrupted
         ):
             guard sessionId == activeSession?.id else { return }
-            isRunning = false
+            // Queued turns may still be waiting behind this one; only the
+            // last turn clears the running state.
+            isRunning = pendingTurns > 0
             let authoritativeTools = parts.map { self.tools(from: $0) }
             let authoritativeReasoning = parts?
                 .compactMap { $0.kind == .reasoning ? $0.text : nil }
@@ -752,9 +818,61 @@ public final class OmniSessionStore {
                 }
             }
 
+        case .turnQueued(let sessionId, let messageId, let content, _, let position):
+            guard sessionId == activeSession?.id else { return }
+            pendingTurns = position
+            isRunning = true
+            // The sending client already tagged its optimistic bubble with the
+            // turn id from the 202 response; only other clients need one.
+            if transcript.contains(where: { $0.turnMessageId == messageId }) { return }
+            transcript.append(
+                TranscriptEntry(
+                    id: "queued-\(messageId)",
+                    role: .user,
+                    mode: mode,
+                    modelId: nil,
+                    content: content,
+                    reasoning: "",
+                    tools: [],
+                    diffs: [],
+                    streaming: false,
+                    error: nil,
+                    createdAt: ISO8601DateFormatter().string(from: Date()),
+                    pending: true,
+                    turnMessageId: messageId
+                )
+            )
+
+        case .turnStarted(let sessionId, let messageId, let remaining):
+            guard sessionId == activeSession?.id else { return }
+            pendingTurns = remaining
+            // The queued turn is executing now (its user message was just
+            // persisted), so the session stays busy even though the previous
+            // turn completed.
+            isRunning = true
+            for idx in transcript.indices
+            where transcript[idx].turnMessageId == messageId && transcript[idx].pending {
+                transcript[idx].pending = false
+            }
+
+        case .turnQueueCleared(let sessionId, let droppedCount):
+            guard sessionId == activeSession?.id else { return }
+            pendingTurns = 0
+            // Drop the queued turns' optimistic bubbles from the tail: their
+            // user messages were never persisted, so no server snapshot can
+            // ever reconcile them.
+            var dropped = 0
+            while dropped < droppedCount,
+                  let last = transcript.last,
+                  last.role == .user,
+                  last.pending {
+                transcript.removeLast()
+                dropped += 1
+            }
+
         case .error(let sessionId, _, let message, _):
             guard sessionId == activeSession?.id else { return }
-            isRunning = false
+            isRunning = pendingTurns > 0
             lastError = message
             if let idx = lastAssistantIndex(), transcript[idx].streaming {
                 transcript[idx].streaming = false
