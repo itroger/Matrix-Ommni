@@ -425,7 +425,6 @@ public struct LauncherView: View {
     private var composerSection: some View {
         VStack(spacing: 7) {
             composerCard
-            launcherHintRow
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -455,22 +454,6 @@ public struct LauncherView: View {
             onPickWorkspace: pickWorkspace,
             onModalReveal: onPanelReveal
         )
-    }
-
-    private var launcherHintRow: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(store.isRunning ? accent : palette.sage)
-                .frame(width: 5, height: 5)
-            Text(store.isRunning ? "正在生成 · Esc 中断 · 可随时停止" : (store.mode == .code ? "OpenCode 工作区" : "本地与云端模型"))
-            Spacer()
-            // Send / newline hints live in the composer's status strip;
-            // only the panel-level escape affordance stays here.
-            Text("esc 收起")
-        }
-        .font(.system(size: 10))
-        .foregroundStyle(palette.inkDim)
-        .padding(.horizontal, 5)
     }
 
     /// Same directory picker as the main workbench: NSOpenPanel updates
