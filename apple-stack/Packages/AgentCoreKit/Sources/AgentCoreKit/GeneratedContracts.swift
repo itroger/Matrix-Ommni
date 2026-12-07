@@ -348,14 +348,17 @@ public struct UpdateSessionRequest: Codable, Sendable, Equatable {
 }
 
 public struct TruncateSessionRequest: Codable, Sendable, Equatable {
-    public let keepCount: Int
+    public let keepCount: Int?
+    public let deleteCount: Int?
     public let restoreFiles: Bool?
 
     public init(
-        keepCount: Int,
+        keepCount: Int? = nil,
+        deleteCount: Int? = nil,
         restoreFiles: Bool? = nil
     ) {
         self.keepCount = keepCount
+        self.deleteCount = deleteCount
         self.restoreFiles = restoreFiles
     }
 }

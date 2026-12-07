@@ -463,10 +463,18 @@ export class OmniClient {
     return (await res.json()) as { aborted: boolean };
   }
 
+  /**
+   * Truncates a session's persisted history.
+   *
+   * Provide exactly one cut anchor:
+   * - `keepCount`: keep the OLDEST N rows (absolute cut).
+   * - `deleteCount`: remove the NEWEST N rows. Clients rendering only the
+   *   latest history window must use this, since an absolute `keepCount`
+   *   derived from a windowed view shifts the cut and can destroy history.
+   */
   async truncateSession(
     sessionId: string,
-    keepCount: number,
-    restoreFiles?: boolean,
+    input: { keepCount?: number; deleteCount?: number; restoreFiles?: boolean },
   ): Promise<{
     deletedCount: number;
     remainingCount: number;
@@ -476,8 +484,9 @@ export class OmniClient {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({
-        keepCount,
-        ...(restoreFiles === undefined ? {} : { restoreFiles }),
+        ...(input.keepCount === undefined ? {} : { keepCount: input.keepCount }),
+        ...(input.deleteCount === undefined ? {} : { deleteCount: input.deleteCount }),
+        ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
       }),
     });
     if (!res.ok) throw new Error(`truncateSession failed: ${res.status} ${await res.text()}`);

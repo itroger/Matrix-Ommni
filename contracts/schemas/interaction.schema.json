@@ -153,9 +153,9 @@
     "TruncateSessionRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["keepCount"],
       "properties": {
         "keepCount": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "deleteCount": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "restoreFiles": { "type": "boolean" }
       }
     },

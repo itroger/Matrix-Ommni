@@ -104,10 +104,21 @@ export async function listSessions(
   return rows.map((row) => mapSessionRow(row));
 }
 
-export async function countMessages(pool: Pool, sessionId: string): Promise<number> {
+/**
+ * Counts persisted rows for a session, optionally restricted to one role.
+ * Used by the truncate route to resolve a client-side `deleteCount` into an
+ * absolute cut without trusting the client's (possibly windowed) view.
+ */
+export async function countMessages(
+  pool: Pool,
+  sessionId: string,
+  role?: MessageRole,
+): Promise<number> {
   const { rows } = await pool.query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM messages WHERE session_id = $1`,
-    [sessionId],
+    role
+      ? `SELECT COUNT(*)::text AS count FROM messages WHERE session_id = $1 AND role = $2`
+      : `SELECT COUNT(*)::text AS count FROM messages WHERE session_id = $1`,
+    role ? [sessionId, role] : [sessionId],
   );
   return Number(rows[0]?.count ?? 0);
 }

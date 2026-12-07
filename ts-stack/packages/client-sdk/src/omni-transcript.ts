@@ -231,6 +231,26 @@ export function finalizeRunningParts(
 }
 
 /**
+ * Counts the persisted DB message rows represented by a slice of transcript
+ * entries, for computing a truncate `deleteCount` (rows removed from the end).
+ *
+ * Rows the server persists are exactly one `user` row per accepted prompt and
+ * one `assistant` row per finalized turn (error rounds included). The following
+ * transcript entries have NO backing row and must not be counted:
+ * - entries still `streaming` (the truncate-owned stop discards partial output),
+ * - locally synthesized placeholders (`err-*`, `diff-*`),
+ * - `system` notices (mode-switch banners are client-only).
+ */
+export function countPersistedMessageRows(entries: TranscriptEntry[]): number {
+  return entries.filter((entry) => {
+    if (entry.streaming) return false;
+    if (entry.role !== "user" && entry.role !== "assistant") return false;
+    if (entry.id.startsWith("err-") || entry.id.startsWith("diff-")) return false;
+    return true;
+  }).length;
+}
+
+/**
  * Maps persisted server messages into renderable transcript entries,
  * preferring authoritative `metadata.parts` over the flattened projection.
  */

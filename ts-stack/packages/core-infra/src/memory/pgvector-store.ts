@@ -137,8 +137,8 @@ export class PgVectorStore {
     return listSessionRows(this.pool, limit, mode);
   }
 
-  async countMessages(sessionId: string): Promise<number> {
-    return countMessageRows(this.pool, sessionId);
+  async countMessages(sessionId: string, role?: MessageRole): Promise<number> {
+    return countMessageRows(this.pool, sessionId, role);
   }
 
   async updateSessionMode(

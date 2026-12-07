@@ -380,20 +380,43 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
 
     const parsed = TruncateSessionRequestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
-      return c.json({ error: "Invalid keepCount", details: parsed.error.flatten() }, 400);
+      return c.json({ error: "Invalid truncate request", details: parsed.error.flatten() }, 400);
     }
-    const keepCount = parsed.data.keepCount;
+    const { keepCount: requestedKeepCount, deleteCount } = parsed.data;
+    // Exactly one cut anchor: `keepCount` keeps the OLDEST N rows, while
+    // `deleteCount` removes the NEWEST N rows. Clients that only see the
+    // latest history window (GET /sessions/:id caps at 100 messages) must
+    // use `deleteCount`, because an absolute `keepCount` derived from a
+    // windowed view silently shifts the cut and destroys kept history.
+    if ((requestedKeepCount === undefined) === (deleteCount === undefined)) {
+      return c.json({ error: "Provide exactly one of keepCount or deleteCount" }, 400);
+    }
     const restoreFiles = parsed.data.restoreFiles ?? config.OPENCODE_REVERT_FILES;
 
     const discardsPartial = !discardPartialOnStop.has(sessionId);
     discardPartialOnStop.add(sessionId);
     try {
       const { value } = await turns.runExclusive(sessionId, async () => {
+        // Resolve the cut server-side so the client's partial view of the
+        // history can never shift what gets deleted.
+        const total = await store.countMessages(sessionId);
+        const keepCount =
+          requestedKeepCount !== undefined
+            ? Math.min(requestedKeepCount, total)
+            : Math.max(0, total - (deleteCount ?? 0));
+        const removedCount = Math.max(0, total - keepCount);
+
         // Keep OpenCode's remote conversation in sync with the Matrix history:
         // a withdrawn user turn must disappear from the model's context too.
-        const all = await store.listMessages(sessionId, 1000);
-        const kept = all.slice(0, keepCount);
-        const keepUserTurns = kept.filter((message) => message.role === "user").length;
+        // The newest `removedCount` rows are exactly the set deleted below,
+        // so counting user turns inside it stays correct for any history size.
+        const removed =
+          removedCount > 0 ? await store.listMessages(sessionId, removedCount) : [];
+        const totalUserTurns = await store.countMessages(sessionId, "user");
+        const keepUserTurns = Math.max(
+          0,
+          totalUserTurns - removed.filter((message) => message.role === "user").length,
+        );
         const remoteRevert =
           session.mode === "code"
             ? await opencodeEngine.revertRemoteToUserTurnCount(

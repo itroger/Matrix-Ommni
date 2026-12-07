@@ -202,7 +202,8 @@ export const UpdateSessionRequestSchema = z.object({
 export type UpdateSessionRequest = z.infer<typeof UpdateSessionRequestSchema>;
 
 export const TruncateSessionRequestSchema = z.object({
-  "keepCount": z.number().int().min(0).max(10000),
+  "keepCount": z.number().int().min(0).max(10000).optional(),
+  "deleteCount": z.number().int().min(0).max(10000).optional(),
   "restoreFiles": z.boolean().optional()
 });
 export type TruncateSessionRequest = z.infer<typeof TruncateSessionRequestSchema>;

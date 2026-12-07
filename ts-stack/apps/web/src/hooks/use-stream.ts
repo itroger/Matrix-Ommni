@@ -2,6 +2,7 @@
 
 import {
   type ConnectionState,
+  countPersistedMessageRows,
   finalizeRunningParts,
   finalizeRunningTools,
   type OmniClient,
@@ -232,13 +233,15 @@ export function useStream(
       await omniStreamControl.abortInFlight;
 
       const sid = store.activeSession?.id ?? null;
-      const persistedBefore = transcript
-        .slice(0, entryIndex)
-        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+      // deleteCount = persisted rows removed from the END of the history. The
+      // server resolves the absolute cut itself, so a session longer than the
+      // 100-message window returned by GET /sessions/:id can no longer shift
+      // the truncate position and destroy kept messages.
+      const deleteCount = countPersistedMessageRows(transcript.slice(entryIndex));
 
       try {
         if (sid) {
-          await client.truncateSession(sid, persistedBefore);
+          await client.truncateSession(sid, { deleteCount });
         }
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(false);
@@ -275,13 +278,11 @@ export function useStream(
       const sid = store.activeSession?.id ?? null;
       // Wait for an in-flight "stop" so truncate does not race the abort.
       await omniStreamControl.abortInFlight;
-      const persistedBeforeUser = transcript
-        .slice(0, userIndex)
-        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+      const deleteCount = countPersistedMessageRows(transcript.slice(userIndex));
 
       try {
         if (sid) {
-          await client.truncateSession(sid, persistedBeforeUser);
+          await client.truncateSession(sid, { deleteCount });
         }
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(false);
@@ -306,13 +307,11 @@ export function useStream(
       const sid = store.activeSession?.id ?? null;
       // Wait for an in-flight "stop" so truncate does not race the abort.
       await omniStreamControl.abortInFlight;
-      const persistedBefore = transcript
-        .slice(0, entryIndex)
-        .filter((m) => m.role === "user" || (m.role === "assistant" && !m.error)).length;
+      const deleteCount = countPersistedMessageRows(transcript.slice(entryIndex));
 
       try {
         if (sid) {
-          await client.truncateSession(sid, persistedBefore);
+          await client.truncateSession(sid, { deleteCount });
         }
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(false);
