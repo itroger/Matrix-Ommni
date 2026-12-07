@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
-import { buildSafeReadOnlyInvocation } from "../security/path-guard.ts";
+import { assertPathInsideRoots, buildSafeReadOnlyInvocation } from "../security/path-guard.ts";
 
 export interface MCPToolDefinition {
   name: string;
@@ -86,8 +86,18 @@ async function runAppleScript(script: string): Promise<string> {
 export class MCPRegistry {
   private readonly tools = new Map<string, MCPToolDefinition>();
   private readonly externalClients = new Map<string, Client>();
+  private readonly allowedWorkspaceRoots: string[] | undefined;
 
-  constructor(options?: { enableAppleScripts?: boolean }) {
+  constructor(options?: {
+    enableAppleScripts?: boolean;
+    /**
+     * Roots (OMNI_WORKSPACE_ROOTS) that filesystem-touching builtin tools like
+     * git.status may operate on. When omitted the tools fail closed instead of
+     * silently gaining access to the whole filesystem.
+     */
+    allowedWorkspaceRoots?: string[];
+  }) {
+    this.allowedWorkspaceRoots = options?.allowedWorkspaceRoots;
     if (options?.enableAppleScripts ?? true) {
       this.registerBuiltInMacOSTools();
     }
@@ -366,7 +376,20 @@ export class MCPRegistry {
         },
       },
       execute: async (args) => {
-        const cwd = String(args.workspacePath ?? process.cwd());
+        // Callers historically passed either `workspacePath` or `cwd`.
+        const requested =
+          args.workspacePath !== undefined ? args.workspacePath : args.cwd;
+        // Fail closed: without configured roots there is no safe way to know
+        // which directories this "read-only" tool may inspect.
+        if (!this.allowedWorkspaceRoots || this.allowedWorkspaceRoots.length === 0) {
+          throw new Error(
+            "git.status is disabled: no allowed workspace roots configured (OMNI_WORKSPACE_ROOTS)",
+          );
+        }
+        const cwd = assertPathInsideRoots(
+          this.allowedWorkspaceRoots,
+          String(requested ?? process.cwd()),
+        );
         // Never let repo config inject an external diff / pager / fsmonitor
         // helper into this "read-only" inspection command.
         const invocation = buildSafeReadOnlyInvocation("git status --short --branch", {

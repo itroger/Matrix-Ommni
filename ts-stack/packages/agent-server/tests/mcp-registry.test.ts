@@ -51,13 +51,41 @@ describe("MCPRegistry built-in tools", () => {
       await run(["git", "commit", "-qm", "init"], repo);
       writeFileSync(join(repo, "untracked.txt"), "new\n");
 
-      const registry = new MCPRegistry({ enableAppleScripts: false });
+      const registry = new MCPRegistry({
+        enableAppleScripts: false,
+        allowedWorkspaceRoots: [repo],
+      });
       const result = (await registry.invokeTool("git.status", {
         workspacePath: repo,
       })) as { status: string };
 
       expect(result.status).toContain("untracked.txt");
       expect(result.status).toContain("## ");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("git.status fails closed without configured roots and rejects paths outside them", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "matrix-mcp-git-"));
+    try {
+      // No allowedWorkspaceRoots -> fail closed instead of inspecting anywhere.
+      const unscoped = new MCPRegistry({ enableAppleScripts: false });
+      await expect(
+        unscoped.invokeTool("git.status", { workspacePath: repo }),
+      ).rejects.toThrow(/no allowed workspace roots/);
+
+      const registry = new MCPRegistry({
+        enableAppleScripts: false,
+        allowedWorkspaceRoots: [repo],
+      });
+      // Escape attempts via .. and absolute paths outside the roots are rejected.
+      await expect(
+        registry.invokeTool("git.status", { workspacePath: join(repo, "..") }),
+      ).rejects.toThrow(/outside allowed roots/);
+      await expect(
+        registry.invokeTool("git.status", { cwd: "/etc" }),
+      ).rejects.toThrow(/outside allowed roots/);
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

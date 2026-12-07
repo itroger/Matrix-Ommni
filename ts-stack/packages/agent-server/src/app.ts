@@ -61,7 +61,13 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const store = new PgVectorStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
   const localModels = new LocalMlxModelManager();
-  const mcpRegistry = new MCPRegistry({ enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS });
+  const mcpRegistry = new MCPRegistry({
+    enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS,
+    // Builtin filesystem tools (git.status) share the same OMNI_WORKSPACE_ROOTS
+    // boundary as the workspace browser and RAG ingestion; omitting this would
+    // let the model inspect repositories anywhere on disk.
+    allowedWorkspaceRoots: getAllowedWorkspaceRoots(config),
+  });
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
   const memoryBridge = new MemoryBridge(store, bus);

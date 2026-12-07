@@ -10,6 +10,10 @@ import type {
   ModelRouter,
   PgVectorStore,
 } from "@matrix-agent/core-infra";
+import {
+  getAllowedWorkspaceRoots,
+  resolveWorkspacePathInsideRoots,
+} from "@matrix-agent/core-infra";
 import type { ModelTier } from "@matrix-agent/shared-types";
 
 export interface WorkflowDeps {
@@ -211,6 +215,25 @@ export class MatrixWorkflowEngine {
   // Workflow 1: Daily Briefing (Parallel Gather -> Draft -> Suspend/Resume Save)
   // ---------------------------------------------------------------------------
 
+  /**
+   * Resolves a workflow `workspacePath` against OMNI_WORKSPACE_ROOTS. Workflows
+   * read directory listings / READMEs / git state, so an unvalidated path would
+   * bypass the same boundary the workspace browser and RAG ingestion enforce.
+   * An explicitly supplied path outside the roots fails the run; the configured
+   * default workspace falls back to the first allowed root when it lives
+   * outside (mirroring core-routes.ts behaviour).
+   */
+  private resolveWorkflowWorkspace(rawPath: string | undefined): string {
+    const allowedRoots = getAllowedWorkspaceRoots(this.deps.config);
+    const resolved = resolveWorkspacePathInsideRoots(
+      allowedRoots,
+      (rawPath ?? "").trim() || this.deps.config.OPENCODE_DEFAULT_WORKSPACE,
+    );
+    if (resolved) return resolved;
+    if (!rawPath?.trim()) return allowedRoots[0]!;
+    throw new Error(`Workspace path is outside allowed workspace roots: ${rawPath}`);
+  }
+
   private createDailyBriefingWorkflow() {
     const gatherContextStep = createStep({
       id: "gather-context",
@@ -229,7 +252,7 @@ export class MatrixWorkflowEngine {
         gitSummary: z.string(),
       }),
       execute: async ({ inputData }) => {
-        const ws = inputData.workspacePath || this.deps.config.OPENCODE_DEFAULT_WORKSPACE;
+        const ws = this.resolveWorkflowWorkspace(inputData.workspacePath);
         const [calRes, notesRes, workingMemory, gitRes] = await Promise.all([
           this.deps.mcpRegistry.invokeTool("apple.calendar.today", {}).catch((e) => ({ error: String(e) })),
           this.deps.mcpRegistry.invokeTool("apple.notes.list", { limit: 6 }).catch((e) => ({ error: String(e) })),
@@ -421,7 +444,7 @@ export class MatrixWorkflowEngine {
         readmeExcerpt: z.string(),
       }),
       execute: async ({ inputData }) => {
-        const ws = resolve(inputData.workspacePath || this.deps.config.OPENCODE_DEFAULT_WORKSPACE);
+        const ws = this.resolveWorkflowWorkspace(inputData.workspacePath);
         const topLevelEntries = existsSync(ws)
           ? readdirSync(ws).filter((n) => !n.startsWith(".") && n !== "node_modules").slice(0, 40)
           : [];

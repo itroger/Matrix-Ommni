@@ -120,7 +120,14 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // OpenCode-native MCP servers (Code mode). The Matrix MCP registry below is
   // intentionally Chat-only; Code mode tools live inside OpenCode.
   app.get("/api/v1/opencode/mcp", async (c) => {
-    const workspace = c.req.query("workspace")?.trim() || undefined;
+    const rawWorkspace = c.req.query("workspace")?.trim();
+    // Without this check the endpoint would load OpenCode config for arbitrary
+    // directories (e.g. /etc), letting a client probe paths outside the roots
+    // and potentially mounting MCP servers defined there.
+    const workspace =
+      rawWorkspace ? (resolveSessionWorkspace(rawWorkspace) ?? undefined) : undefined;    if (rawWorkspace && !workspace) {
+      return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
+    }
     const servers = await opencodeEngine.listMcpServers(workspace);
     return c.json({ servers });
   });

@@ -382,4 +382,66 @@ describe("session workspace allowlist", () => {
       rmSync(outside, { recursive: true, force: true });
     }
   });
+
+  test("GET /api/v1/opencode/mcp rejects workspaces outside the roots", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-mcp-api-root-"));
+    const outside = mkdtempSync(join(tmpdir(), "matrix-mcp-api-outside-"));
+
+    try {
+      const app = new Hono();
+      const config = loadCoreConfig({
+        OPENCODE_DEFAULT_WORKSPACE: root,
+        OMNI_WORKSPACE_ROOTS: root,
+      });
+
+      const listedWorkspaces: Array<string | undefined> = [];
+      const deps = {
+        config,
+        embedder: {},
+        store: {},
+        modelRouter: {},
+        mcpRegistry: { listTools: () => [] },
+        bus: { emit: () => {}, activeConnectionCount: () => 0 },
+        opencodeEngine: {
+          listMcpServers: async (workspacePath?: string) => {
+            listedWorkspaces.push(workspacePath);
+            return [];
+          },
+        },
+        memoryBridge: {},
+        approvalGate: {},
+        turns: {},
+        discardPartialOnStop: new Set<string>(),
+      };
+
+      registerCoreRoutes(app, deps as never);
+
+      // No workspace query -> OpenCode default location, never an attacker path.
+      const noArg = await app.request("/api/v1/opencode/mcp");
+      expect(noArg.status).toBe(200);
+      expect(listedWorkspaces.at(-1)).toBeUndefined();
+
+      // Allowed workspace is forwarded.
+      const ok = await app.request(
+        `/api/v1/opencode/mcp?workspace=${encodeURIComponent(root)}`,
+      );
+      expect(ok.status).toBe(200);
+      expect(listedWorkspaces.at(-1)).toBe(root);
+
+      // Outside directories (and traversal like /etc) are rejected 403 and
+      // never reach the OpenCode client.
+      const denied = await app.request(
+        `/api/v1/opencode/mcp?workspace=${encodeURIComponent(outside)}`,
+      );
+      expect(denied.status).toBe(403);
+      const deniedEtc = await app.request(
+        `/api/v1/opencode/mcp?workspace=${encodeURIComponent("/etc")}`,
+      );
+      expect(deniedEtc.status).toBe(403);
+      expect(listedWorkspaces).toHaveLength(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
 });
