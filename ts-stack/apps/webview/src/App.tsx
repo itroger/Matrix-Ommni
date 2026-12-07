@@ -18,13 +18,15 @@ import {
   MarkdownBlock,
   MatrixLogoIcon,
   PartsTimeline,
+  PencilIcon,
   ReasoningBlock,
   RefreshIcon,
   ThinkingDots,
   type ToolLike,
   ToolCallRow,
+  UndoIcon,
 } from "@matrix-agent/markdown-renderer";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // Same quiet metadata formatting as the Web workbench (TranscriptView).
 
@@ -132,23 +134,162 @@ function PartsTurnRow({
   );
 }
 
+// ---------------------------------------------------------------------------
+// User turn — identical to the Web workbench UserRow: soft rounded bubble,
+// hover-revealed action bar (编辑 / 复制 / 撤回) and the inline edit card.
+// ---------------------------------------------------------------------------
+
+interface UserRowProps {
+  message: ChatMessage;
+  bridge: NativeBridgeHandle;
+  isRunning: boolean;
+  isEditing: boolean;
+  editingText: string;
+  onStartEdit: (message: ChatMessage) => void;
+  onCancelEdit: () => void;
+  onEditingTextChange: (text: string) => void;
+  onCommitEdit: (message: ChatMessage) => void;
+}
+
+function UserRow({
+  message,
+  bridge,
+  isRunning,
+  isEditing,
+  editingText,
+  onStartEdit,
+  onCancelEdit,
+  onEditingTextChange,
+  onCommitEdit,
+}: UserRowProps) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+    el.setSelectionRange(editingText.length, editingText.length);
+    // Fire once when the edit card mounts — NOT on every keystroke
+    // (editingText changes would reset the caret on each keypress).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditing, message.id]);
+
+  if (isEditing) {
+    return (
+      <div className="flex justify-end">
+        <div className="w-full max-w-[85%] rounded-2xl border border-terracotta/50 bg-surface p-3 shadow-sm ring-2 ring-terracotta/15">
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            value={editingText}
+            onChange={(e) => {
+              onEditingTextChange(e.target.value);
+              e.target.style.height = "auto";
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 260)}px`;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                onCancelEdit();
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                onCommitEdit(message);
+              }
+            }}
+            className="max-h-64 w-full resize-none bg-transparent text-[15px] leading-relaxed text-ink focus:outline-none"
+          />
+          <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 pt-1.5">
+            <span className="text-[11px] text-ink-dim">修改后将重新生成此条及之后的回复</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onCancelEdit}
+                className="cursor-pointer rounded-lg border border-border px-2.5 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={!editingText.trim()}
+                onClick={() => onCommitEdit(message)}
+                className={
+                  editingText.trim()
+                    ? "cursor-pointer rounded-lg bg-terracotta px-3 py-1 text-xs font-medium text-terracotta-fg transition-colors hover:bg-terracotta-hover"
+                    : "cursor-not-allowed rounded-lg bg-surface-hover px-3 py-1 text-xs font-medium text-ink-dim opacity-50"
+                }
+              >
+                保存并发送
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="group flex flex-col items-end gap-1">
+      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
+        <CollapsibleUserText text={message.content} />
+      </div>
+      <div className="flex items-center gap-0.5 pr-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+        <IconActionButton
+          label="编辑"
+          disabled={isRunning}
+          onClick={() => onStartEdit(message)}
+        >
+          <PencilIcon className="h-3.5 w-3.5" />
+        </IconActionButton>
+        <CopyButton text={message.content} onCopy={bridge.ui.copyCode} />
+        <IconActionButton label="撤回" onClick={() => bridge.ui.recallMessage(message.id)}>
+          <UndoIcon className="h-3.5 w-3.5" />
+        </IconActionButton>
+      </div>
+    </div>
+  );
+}
+
 function MessageRow({
   message,
   bridge,
+  isRunning,
+  editingId,
+  editingText,
+  onStartEdit,
+  onCancelEdit,
+  onEditingTextChange,
+  onCommitEdit,
 }: {
   message: ChatMessage;
   bridge: NativeBridgeHandle;
+  isRunning: boolean;
+  editingId: string | null;
+  editingText: string;
+  onStartEdit: (message: ChatMessage) => void;
+  onCancelEdit: () => void;
+  onEditingTextChange: (text: string) => void;
+  onCommitEdit: (message: ChatMessage) => void;
 }) {
   const streaming = message.streamState === "streaming";
 
   if (message.role === "user") {
     return (
-      <div className="flex flex-col items-end gap-1">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
-          <CollapsibleUserText text={message.content} />
-        </div>
-        <CopyButton text={message.content} onCopy={bridge.ui.copyCode} />
-      </div>
+      <UserRow
+        message={message}
+        bridge={bridge}
+        isRunning={isRunning}
+        isEditing={editingId === message.id}
+        editingText={editingText}
+        onStartEdit={onStartEdit}
+        onCancelEdit={onCancelEdit}
+        onEditingTextChange={onEditingTextChange}
+        onCommitEdit={onCommitEdit}
+      />
     );
   }
 
@@ -238,6 +379,32 @@ function MessageRow({
 export function App({ bridge }: { bridge: NativeBridgeHandle }) {
   const { store, scroller } = bridge;
   const messages = useSyncExternalStore(store.subscribe, () => store.messages);
+  // Mirrors the Web workbench's `isRunning`: the user-prompt 编辑 affordance
+  // is disabled while any turn is generating.
+  const isRunning = messages.some((m) => m.streamState === "streaming");
+
+  // Inline edit state for the user-prompt action bar (编辑), scoped to the
+  // single row being edited — same contract as TranscriptView.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+
+  const startEdit = (message: ChatMessage) => {
+    setEditingId(message.id);
+    setEditingText(message.content);
+  };
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditingText("");
+  };
+  const commitEdit = (message: ChatMessage) => {
+    const trimmed = editingText.trim();
+    if (!trimmed) return;
+    setEditingId(null);
+    setEditingText("");
+    // Same semantics as the Web workbench's 保存并发送: truncate after this
+    // turn and resend the edited prompt.
+    bridge.ui.editMessage(message.id, trimmed);
+  };
 
   // Live theme sync (Swift `setTheme` command) — the store already toggles
   // the `dark` class; mirror the resolved theme onto the bootstrap dataset.
@@ -288,7 +455,18 @@ export function App({ bridge }: { bridge: NativeBridgeHandle }) {
         </div>
       )}
       {messages.map((message) => (
-        <MessageRow key={message.id} message={message} bridge={bridge} />
+        <MessageRow
+          key={message.id}
+          message={message}
+          bridge={bridge}
+          isRunning={isRunning}
+          editingId={editingId}
+          editingText={editingText}
+          onStartEdit={startEdit}
+          onCancelEdit={cancelEdit}
+          onEditingTextChange={setEditingText}
+          onCommitEdit={commitEdit}
+        />
       ))}
     </div>
   );

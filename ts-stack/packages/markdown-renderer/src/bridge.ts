@@ -289,6 +289,8 @@ export interface NativeBridgeHandle {
     openLink(url: string): void;
     fileAction(action: "preview" | "openInEditor", filePath: string, line?: number): void;
     regenerate(messageId: string): void;
+    recallMessage(messageId: string): void;
+    editMessage(messageId: string, content: string): void;
   };
 }
 
@@ -368,6 +370,12 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
       },
       regenerate(messageId) {
         postEvent("regenerate", { messageId });
+      },
+      recallMessage(messageId) {
+        postEvent("recallMessage", { messageId });
+      },
+      editMessage(messageId, content) {
+        postEvent("editMessage", { messageId, content });
       },
     },
   };

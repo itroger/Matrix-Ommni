@@ -142,6 +142,10 @@ public enum NativeEvent: Sendable {
     case openLink(url: String)
     case fileAction(action: String, filePath: String, line: Int?)
     case regenerate(messageId: String)
+    /// User-prompt action bar: recall (truncate + refill the composer).
+    case recallMessage(messageId: String)
+    /// User-prompt action bar: edit-and-resend (content already edited inline).
+    case editMessage(messageId: String, content: String)
     case contentHeightChanged(height: Double)
     case scrollBottomChanged(isAtBottom: Bool)
     case error(message: String)
@@ -182,6 +186,11 @@ public final class MarkdownWebBridge: NSObject {
     public var onFileAction: ((String, String, Int?) -> Void)?
     /// Per-message regenerate request (`turnId` of the assistant entry).
     public var onRegenerate: ((String) -> Void)?
+    /// User-prompt recall request (entry id of the user message). The host
+    /// truncates the transcript after it and refills the composer.
+    public var onRecallMessage: ((String) -> Void)?
+    /// User-prompt edit-and-resend request (entry id + edited content).
+    public var onEditMessage: ((String, String) -> Void)?
 
     public let webView: WKWebView
     private(set) var config: Configuration
@@ -426,6 +435,12 @@ public final class MarkdownWebBridge: NSObject {
         case .regenerate(let messageId):
             onRegenerate?(messageId)
 
+        case .recallMessage(let messageId):
+            onRecallMessage?(messageId)
+
+        case .editMessage(let messageId, let content):
+            onEditMessage?(messageId, content)
+
         case .contentHeightChanged(let height):
             #if DEBUG
             print("[MarkdownWebBridge] contentHeightChanged \(height)")
@@ -570,6 +585,13 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler, 
         case "regenerate":
             guard let messageId = dict["messageId"] as? String else { break }
             return .regenerate(messageId: messageId)
+        case "recallMessage":
+            guard let messageId = dict["messageId"] as? String else { break }
+            return .recallMessage(messageId: messageId)
+        case "editMessage":
+            guard let messageId = dict["messageId"] as? String,
+                  let content = dict["content"] as? String else { break }
+            return .editMessage(messageId: messageId, content: content)
         case "contentHeightChanged":
             guard let height = (dict["height"] as? NSNumber)?.doubleValue else { break }
             return .contentHeightChanged(height: height)

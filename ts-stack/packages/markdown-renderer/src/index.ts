@@ -74,7 +74,9 @@ export {
   ChevronIcon,
   CopyIcon,
   MatrixLogoIcon,
+  PencilIcon,
   RefreshIcon,
+  UndoIcon,
   SparkIcon,
   TerminalIcon,
 } from "./icons.tsx";

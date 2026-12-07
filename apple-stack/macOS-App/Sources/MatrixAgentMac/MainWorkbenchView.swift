@@ -353,6 +353,25 @@ public struct MainWorkbenchView: View {
                       let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
                       store.transcript[idx].role == .assistant else { return }
                 Task { await store.regenerateMessage(at: idx) }
+            },
+            onRecallMessage: { messageId in
+                // Same contract as the Web workbench's 撤回: truncate after
+                // the recalled prompt and refill it into the composer.
+                guard let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
+                      store.transcript[idx].role == .user else { return }
+                Task {
+                    if let recalled = await store.recallMessage(at: idx) {
+                        draft = recalled
+                        inputFocused = true
+                    }
+                }
+            },
+            onEditMessage: { messageId, newContent in
+                // Same contract as the Web workbench's 保存并发送.
+                guard !store.isRunning,
+                      let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
+                      store.transcript[idx].role == .user else { return }
+                Task { await store.editAndResendMessage(at: idx, newContent: newContent) }
             }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)

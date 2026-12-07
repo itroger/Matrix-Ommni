@@ -83,6 +83,10 @@ export type NativeEventMap = {
     line?: number;
   };
   regenerate: { messageId: string };
+  /** User-prompt action bar: edit-and-resend (content already edited inline). */
+  editMessage: { messageId: string; content: string };
+  /** User-prompt action bar: recall (truncate + refill native composer). */
+  recallMessage: { messageId: string };
   contentHeightChanged: { height: number };
   scrollBottomChanged: { isAtBottom: boolean };
   error: { message: string };
