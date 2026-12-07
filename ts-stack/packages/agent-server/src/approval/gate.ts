@@ -17,6 +17,14 @@ interface PendingGate {
   scope?: string;
 }
 
+/**
+ * A session-level "approve for the rest of the session" grant must not leak
+ * forever: entries expire (server long outlives a client session) and the
+ * allowlist is FIFO-capped so a long-running process cannot grow it unboundedly.
+ */
+const SESSION_GRANT_TTL_MS = 24 * 60 * 60_000;
+const SESSION_GRANT_LIMIT = 512;
+
 export interface RequestApprovalInput {
   sessionId: string;
   engine: EngineKind;
@@ -44,7 +52,7 @@ export class ApprovalGate {
   private readonly store: PgVectorStore;
   private readonly bus: SSEEventBus;
   private readonly pending = new Map<string, PendingGate>();
-  private readonly sessionAllowlist = new Set<string>();
+  private readonly sessionAllowlist = new Map<string, number>();
 
   constructor(store: PgVectorStore, bus: SSEEventBus) {
     this.store = store;
@@ -53,6 +61,30 @@ export class ApprovalGate {
 
   private allowlistKey(sessionId: string, toolName: string, scope?: string): string {
     return scope ? `${sessionId}::${toolName}::${scope}` : `${sessionId}::${toolName}`;
+  }
+
+  private hasSessionGrant(key: string): boolean {
+    const expiresAt = this.sessionAllowlist.get(key);
+    if (expiresAt === undefined) return false;
+    if (expiresAt < Date.now()) {
+      this.sessionAllowlist.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  /** Adds a session grant, expiring stale entries first and FIFO-evicting at the cap. */
+  private addSessionGrant(key: string): void {
+    const now = Date.now();
+    for (const [k, expiresAt] of this.sessionAllowlist) {
+      if (expiresAt < now) this.sessionAllowlist.delete(k);
+    }
+    while (this.sessionAllowlist.size >= SESSION_GRANT_LIMIT) {
+      const oldest = this.sessionAllowlist.keys().next().value;
+      if (oldest === undefined) break;
+      this.sessionAllowlist.delete(oldest);
+    }
+    this.sessionAllowlist.set(key, now + SESSION_GRANT_TTL_MS);
   }
 
   async requireApproval(input: RequestApprovalInput): Promise<{
@@ -64,7 +96,7 @@ export class ApprovalGate {
       return { approved: true };
     }
 
-    if (this.sessionAllowlist.has(this.allowlistKey(input.sessionId, input.toolName, input.scope))) {
+    if (this.hasSessionGrant(this.allowlistKey(input.sessionId, input.toolName, input.scope))) {
       return { approved: true, decision: "approve_session" };
     }
 
@@ -208,7 +240,7 @@ export class ApprovalGate {
     }
 
     if (decision === "approve_session") {
-      this.sessionAllowlist.add(
+      this.addSessionGrant(
         this.allowlistKey(gate.request.sessionId, gate.request.toolName, gate.scope),
       );
     }
@@ -224,7 +256,7 @@ export class ApprovalGate {
   /** Drops pending waits and session-scoped permission grants on session delete. */
   forgetSession(sessionId: string): void {
     const prefix = `${sessionId}::`;
-    for (const key of Array.from(this.sessionAllowlist)) {
+    for (const key of Array.from(this.sessionAllowlist.keys())) {
       if (key.startsWith(prefix)) this.sessionAllowlist.delete(key);
     }
 

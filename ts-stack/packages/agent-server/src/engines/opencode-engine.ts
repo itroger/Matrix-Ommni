@@ -56,6 +56,9 @@ export interface OpenCodeEngineDeps {
  * session lifecycle (`opencode-session-sync.ts`), and the SSE turn runner
  * (`opencode-turn-runner.ts`). This class stays the public facade.
  */
+/** Max remote OpenCode sessions tracked in the engine's ensured-session cache. */
+const ENSURED_SESSIONS_LIMIT = 256;
+
 export class OpenCodeV2Engine {
   private readonly deps: OpenCodeEngineDeps;
   private readonly configuredClient: OpenCodeClient;
@@ -65,6 +68,21 @@ export class OpenCodeV2Engine {
   private cloudProviderSynced = false;
   private mlxProviderSynced = false;
   private readonly ensuredSessions = new Map<string, { workspacePath: string; modelKey?: string }>();
+
+  /**
+   * LRU touch for the remote-session cache: re-insertion moves the key to the
+   * back, and the oldest entry is evicted at the cap so a long-running server
+   * cannot accumulate one entry per remote session ever created.
+   */
+  private touchEnsuredSession(remoteId: string, state: { workspacePath: string; modelKey?: string }): void {
+    this.ensuredSessions.delete(remoteId);
+    this.ensuredSessions.set(remoteId, state);
+    while (this.ensuredSessions.size > ENSURED_SESSIONS_LIMIT) {
+      const oldest = this.ensuredSessions.keys().next().value;
+      if (oldest === undefined) break;
+      this.ensuredSessions.delete(oldest);
+    }
+  }
 
   constructor(deps: OpenCodeEngineDeps) {
     this.deps = deps;
@@ -229,7 +247,10 @@ export class OpenCodeV2Engine {
           bus: this.deps.bus,
           approvalGate: this.deps.approvalGate,
           resolveClient: () => this.resolveClient(),
-          ensuredSessions: this.ensuredSessions,
+          ensuredSessions: {
+            get: (remoteId) => this.ensuredSessions.get(remoteId),
+            set: (remoteId, state) => this.touchEnsuredSession(remoteId, state),
+          },
         },
         session,
         workspacePath,

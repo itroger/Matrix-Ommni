@@ -34,6 +34,11 @@ export interface WorkflowSummary {
  * PostgreSQL-backed Mastra workflow snapshot storage enabling durable `suspend()` / `resume()`
  * across `agent-server` restarts without requiring an external storage adapter package.
  */
+/** Max snapshots kept in the in-memory write-through cache (LRU evicted). */
+const SNAPSHOT_CACHE_LIMIT = 128;
+/** A suspended run entry older than this is evicted from `activeRuns`. */
+const ACTIVE_RUN_TTL_MS = 24 * 60 * 60_000;
+
 class PostgresWorkflowStorage {
   private readonly store: PgVectorStore;
   private readonly cache = new Map<string, unknown>();
@@ -53,12 +58,23 @@ class PostgresWorkflowStorage {
     return `${workflowName}:${runId}`;
   }
 
+  /** LRU touch: re-insert moves the key to the back (most-recent) position. */
+  private touchCache(key: string, value: unknown): void {
+    this.cache.delete(key);
+    this.cache.set(key, value);
+    while (this.cache.size > SNAPSHOT_CACHE_LIMIT) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
+  }
+
   async persistWorkflowSnapshot(params: {
     workflowName: string;
     runId: string;
     snapshot: unknown;
   }): Promise<void> {
-    this.cache.set(this.key(params.workflowName, params.runId), params.snapshot);
+    this.touchCache(this.key(params.workflowName, params.runId), params.snapshot);
     await this.store.upsertWorkflowSnapshot(params.workflowName, params.runId, params.snapshot);
   }
 
@@ -66,11 +82,15 @@ class PostgresWorkflowStorage {
     workflowName: string;
     runId: string;
   }): Promise<unknown | null> {
-    const cached = this.cache.get(this.key(params.workflowName, params.runId));
-    if (cached !== undefined) return cached;
+    const key = this.key(params.workflowName, params.runId);
+    const cached = this.cache.get(key);
+    if (cached !== undefined) {
+      this.touchCache(key, cached);
+      return cached;
+    }
     const persisted = await this.store.loadWorkflowSnapshot(params.workflowName, params.runId);
     if (persisted !== null) {
-      this.cache.set(this.key(params.workflowName, params.runId), persisted);
+      this.touchCache(key, persisted);
     }
     return persisted;
   }
@@ -85,8 +105,20 @@ export class MatrixWorkflowEngine {
   private readonly mastra: Mastra;
   private readonly activeRuns = new Map<
     string,
-    { workflowId: string; run: Run; createdAt: string }
+    { workflowId: string; run: Run; createdAt: string; lastActiveAt: number }
   >();
+
+  /**
+   * Evicts entries that finished, or stayed suspended without any resume, past
+   * the TTL. Suspended runs can always be rehydrated from the PostgreSQL
+   * snapshot via `resumeWorkflow`, so dropping the in-memory handle is safe.
+   */
+  private sweepStaleActiveRuns(): void {
+    const cutoff = Date.now() - ACTIVE_RUN_TTL_MS;
+    for (const [runId, entry] of Array.from(this.activeRuns)) {
+      if (entry.lastActiveAt < cutoff) this.activeRuns.delete(runId);
+    }
+  }
 
   constructor(deps: WorkflowDeps) {
     this.deps = deps;
@@ -136,11 +168,13 @@ export class MatrixWorkflowEngine {
     suspendPayload?: unknown;
   }> {
     const wf = this.mastra.getWorkflow(workflowId as "daily-briefing" | "workspace-audit");
+    this.sweepStaleActiveRuns();
     const run = wf.createRun();
     this.activeRuns.set(run.runId, {
       workflowId,
       run,
       createdAt: new Date().toISOString(),
+      lastActiveAt: Date.now(),
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -177,6 +211,7 @@ export class MatrixWorkflowEngine {
     status: string;
     result?: unknown;
   }> {
+    this.sweepStaleActiveRuns();
     let run = this.activeRuns.get(runId)?.run;
     if (!run) {
       // Rehydrate suspended workflow run from PostgreSQL snapshot after server restart
@@ -190,7 +225,11 @@ export class MatrixWorkflowEngine {
         workflowId,
         run,
         createdAt: new Date().toISOString(),
+        lastActiveAt: Date.now(),
       });
+    } else {
+      const entry = this.activeRuns.get(runId)!;
+      entry.lastActiveAt = Date.now();
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

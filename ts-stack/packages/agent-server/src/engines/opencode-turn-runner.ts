@@ -21,7 +21,15 @@ export interface OpenCodeTurnContext {
   bus: SSEEventBus;
   approvalGate: ApprovalGate;
   resolveClient: () => Promise<OpenCodeClient>;
-  ensuredSessions: Map<string, { workspacePath: string; modelKey?: string }>;
+  /**
+   * Bounded LRU cache of remote sessions already ensured on the OpenCode
+   * server. `set` inserts as most-recent and evicts the oldest entry at the
+   * engine's cap; evicted sessions are simply re-checked on their next turn.
+   */
+  ensuredSessions: {
+    get(remoteId: string): { workspacePath: string; modelKey?: string } | undefined;
+    set(remoteId: string, state: { workspacePath: string; modelKey?: string }): void;
+  };
 }
 
 export interface OpenCodePromptFile {

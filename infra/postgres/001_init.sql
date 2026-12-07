@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS memory_entries (
 
 CREATE INDEX IF NOT EXISTS idx_memory_entries_source_kind ON memory_entries (source_mode, kind);
 CREATE INDEX IF NOT EXISTS idx_memory_entries_embedding_hnsw
-    ON memory_entries USING hnsw (embedding vector_cosine_ops);
+    ON memory_entries USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
 
 -- 4. High-risk tool approval suspension & audit log
 CREATE TABLE IF NOT EXISTS approval_requests (
@@ -70,6 +71,87 @@ CREATE TABLE IF NOT EXISTS approval_requests (
 );
 
 CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests (status, created_at DESC);
+-- FK lookup index: approval audit history per session (cascade delete path).
+CREATE INDEX IF NOT EXISTS idx_approval_requests_session_id ON approval_requests (session_id);
+-- FK lookup index for memory entries scoped to a session.
+CREATE INDEX IF NOT EXISTS idx_memory_entries_session_id ON memory_entries (session_id);
+
+-- 5. RAG knowledge base (documents + chunked embeddings), mirrors `ensureRagSchema()`
+--    in core-infra/pgvector-rag.ts.
+CREATE TABLE IF NOT EXISTS rag_documents (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source        TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    doc_type      TEXT NOT NULL DEFAULT 'text',
+    content_hash  TEXT NOT NULL,
+    chunk_count   INTEGER NOT NULL DEFAULT 0,
+    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS rag_chunks (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    document_id  UUID NOT NULL REFERENCES rag_documents(id) ON DELETE CASCADE,
+    chunk_index  INTEGER NOT NULL,
+    content      TEXT NOT NULL,
+    embedding    vector(1536) NOT NULL,
+    metadata     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_id ON rag_chunks (document_id);
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw
+    ON rag_chunks USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
+
+-- 6. APNs push-device registry, mirrors `ensurePushSchema()`.
+CREATE TABLE IF NOT EXISTS push_devices (
+    platform              TEXT NOT NULL CHECK (platform IN ('cli', 'web', 'macos', 'ios')),
+    device_token          TEXT NOT NULL,
+    live_activity_token   TEXT,
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (platform, device_token)
+);
+
+-- 7. Mastra operational persistence, mirrors `ensureOpsSchema()`.
+CREATE TABLE IF NOT EXISTS workflow_snapshots (
+    workflow_name  TEXT NOT NULL,
+    run_id         TEXT NOT NULL,
+    snapshot       JSONB NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (workflow_name, run_id)
+);
+
+CREATE TABLE IF NOT EXISTS eval_runs (
+    id             UUID PRIMARY KEY,
+    source         TEXT NOT NULL,
+    session_id     UUID,
+    model_id       TEXT,
+    input_preview  TEXT NOT NULL,
+    output_preview TEXT NOT NULL,
+    scores         JSONB NOT NULL,
+    details        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_runs_created_at ON eval_runs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_eval_runs_session_id ON eval_runs (session_id);
+
+CREATE TABLE IF NOT EXISTS telemetry_spans (
+    trace_id      TEXT NOT NULL,
+    span_id       TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    start_time    TIMESTAMPTZ NOT NULL,
+    duration_ms   INTEGER NOT NULL,
+    attributes    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    error_message TEXT,
+    PRIMARY KEY (trace_id, span_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_telemetry_spans_start_time ON telemetry_spans (start_time DESC);
 
 -- Auto-update updated_at trigger on sessions
 CREATE OR REPLACE FUNCTION set_updated_at()
