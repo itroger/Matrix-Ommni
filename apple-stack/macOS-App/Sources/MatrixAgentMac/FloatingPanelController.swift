@@ -11,6 +11,11 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
 
     private var panel: NSPanel?
 
+    /// Esc policy, aligned with the Web composer: return `true` when the
+    /// key press was consumed (e.g. abort a running generation); returning
+    /// `false` falls back to the panel's default hide.
+    public var escapeHandler: (() -> Bool)?
+
     public func toggle<Content: View>(@ViewBuilder content: () -> Content) {
         if let panel, panel.isVisible {
             hide()
@@ -41,6 +46,7 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
             created.backgroundColor = .clear
             created.hasShadow = true
             created.delegate = self
+            created.escapeAction = { [weak self] in self?.handlePanelEscape() }
             created.contentView = makeVibrancyContainer(wrapping: hostingView)
             self.panel = created
             targetPanel = created
@@ -62,6 +68,14 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             targetPanel.animator().alphaValue = 1
         }
+    }
+
+    /// Esc first consults `escapeHandler` (abort a running generation);
+    /// only when it declines does the panel collapse — the same priority
+    /// the Web composer gives Esc while streaming.
+    private func handlePanelEscape() {
+        if escapeHandler?() == true { return }
+        hide()
     }
 
     public func hide() {
@@ -153,7 +167,9 @@ private final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    var escapeAction: (() -> Void)?
+
     override func cancelOperation(_ sender: Any?) {
-        orderOut(nil)
+        escapeAction?()
     }
 }

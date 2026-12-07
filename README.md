@@ -27,7 +27,7 @@
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
 - **四端原生客户端**
-  - **Web 工作台（`ts-stack/apps/web`）**：Next.js 15 + Tailwind CSS v4 + **Streamdown**（内置 `@streamdown/code` Shiki 亮/暗双主题代码高亮）+ **Monaco DiffEditor**。参考 Claude Code 打造暖羊皮纸浅色 / 暖黑曜石深色双主题，支持左侧栏模式切换与按时间分组检索历史（`⋯` 菜单重命名/弹窗确认删除）、Chat 单行 vs Code 多行差异化输入框、Code 模式项目目录浏览器（支持原生 macOS Finder 选择）、用户提示词复制/撤回/原地编辑重做、模型回答复制/重做；右侧抽屉按模式隔离展示（**Chat 模式**：`记忆 / 工作流 / 知识库 / 协作 / 观测 / MCP`；**Code 模式**：`Diff / MCP`）。消息渲染默认折叠思考过程与执行步骤，正文使用 Streamdown 排版，提问以卡片呈现（选项单选/多选、开关、必填校验、答案精确高亮）。
+  - **Web 工作台（`ts-stack/apps/web`）**：Next.js 15 + Tailwind CSS v4 + **Streamdown**（内置 `@streamdown/code` Shiki 亮/暗双主题代码高亮）+ **Monaco DiffEditor**。参考 Claude Code 打造暖羊皮纸浅色 / 暖黑曜石深色双主题，支持左侧栏模式切换与按时间分组检索历史（`⋯` 菜单重命名/弹窗确认删除）、Chat 堆叠卡片（附件粘贴/拖入 + 工具行）vs Code 多行差异化输入框、Code 模式项目目录浏览器（支持原生 macOS Finder 选择）、用户提示词复制/撤回/原地编辑重做、模型回答复制/重做；右侧抽屉按模式隔离展示（**Chat 模式**：`记忆 / 工作流 / 知识库 / 协作 / 观测 / MCP`；**Code 模式**：`Diff / MCP`）。消息渲染默认折叠思考过程与执行步骤，正文使用 Streamdown 排版，提问以卡片呈现（选项单选/多选、开关、必填校验、答案精确高亮）。
   - **终端 CLI（`ts-stack/apps/cli`）**：OpenTUI（`@opentui/solid`）原生终端界面，可编译为单文件独立二进制 `dist/matrix-agent`。
   - **macOS 桌面端（`apple-stack/macOS-App`）**：Swift 6 Strict Concurrency + SwiftUI + AppKit，**主窗口 + 全局悬浮窗双形态**（Dock 完整工作台 + 菜单栏常驻 + `⌥Space` / `⌥⇧Space` 随时呼出毛玻璃 `NSPanel` 悬浮窗 + `AXUIElement` 捕获前台应用与选中文本），Chat 模式内置原生 `记忆 / 工作流 / 知识库（含 NSOpenPanel 目录选择）/ 协作 / 观测` 右侧抽屉，配套一键 `.app` 打包脚本。
   - **iOS 18 移动端（`apple-stack/iOS-App`）**：Swift 6 + SwiftUI + 端侧语音输入（`Speech`）+ 锁屏可交互审批通知（`UserNotifications`）+ 灵动岛与锁屏实时活动（`ActivityKit`）。

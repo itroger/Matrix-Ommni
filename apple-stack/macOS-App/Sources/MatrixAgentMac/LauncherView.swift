@@ -165,12 +165,8 @@ public struct LauncherView: View {
             }
 
             Spacer(minLength: 8)
-            // Code mode shows the full model picker inside the composer
-            // card (matching the main workbench), so the header keeps the
-            // compact picker only for the chat pill.
-            if store.mode == .chat {
-                ClaudeModelPickerButton(store: store, palette: palette, compact: true)
-            }
+            // Both modes keep their model selector inside the composer card
+            // (matching the Web workbench); the header stays free of it.
 
             HStack(spacing: 2) {
                 headerButton("square.and.pencil", help: "新建对话") {
@@ -417,9 +413,9 @@ public struct LauncherView: View {
         }
     }
 
-    /// Code mode mounts the exact same full composer card as the main
-    /// workbench (workspace picker + model picker + status strip); chat
-    /// keeps the compact pill whose model picker lives in the header.
+    /// Both modes mount the exact same full composer card as the main
+    /// workbench (chat: stacked card with attachments + model picker +
+    /// status strip; code: workspace picker + model picker + status strip).
     private var composerCard: some View {
         let pickWorkspace: (() -> Void)? = store.mode == .code
             ? { pickWorkspaceDirectory() }
@@ -430,9 +426,9 @@ public struct LauncherView: View {
             palette: palette,
             isDark: activeScheme == .dark,
             isHero: store.transcript.isEmpty,
-            compact: store.mode == .chat,
             onSubmit: submit,
-            onPickWorkspace: pickWorkspace
+            onPickWorkspace: pickWorkspace,
+            onModalReveal: onPanelReveal
         )
     }
 
@@ -441,17 +437,10 @@ public struct LauncherView: View {
             Circle()
                 .fill(store.isRunning ? accent : palette.sage)
                 .frame(width: 5, height: 5)
-            Text(store.isRunning ? "正在生成 · 可随时中断" : (store.mode == .code ? "OpenCode 工作区" : "本地与云端模型"))
+            Text(store.isRunning ? "正在生成 · Esc 中断 · 可随时停止" : (store.mode == .code ? "OpenCode 工作区" : "本地与云端模型"))
             Spacer()
-            // Send / newline hints move into the composer's status strip
-            // once Code mode shows the full card — keep them here only for
-            // the compact chat pill.
-            if store.mode == .chat {
-                Text("↵ 发送")
-                Text("·")
-                Text("⇧↵ 换行")
-                Text("·")
-            }
+            // Send / newline hints live in the composer's status strip;
+            // only the panel-level escape affordance stays here.
             Text("esc 收起")
         }
         .font(.system(size: 10))
@@ -486,12 +475,10 @@ public struct LauncherView: View {
         onPanelReveal()
     }
 
-    private func submit() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
+    private func submit(text: String, attachments: [ChatAttachment]) {
+        guard !text.isEmpty || !attachments.isEmpty else { return }
         Task {
-            await store.sendPrompt(text, context: capturedContext)
+            await store.sendPrompt(text, context: capturedContext, attachments: attachments.isEmpty ? nil : attachments)
         }
     }
 }

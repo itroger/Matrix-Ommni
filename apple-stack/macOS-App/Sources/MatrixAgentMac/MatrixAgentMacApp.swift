@@ -96,6 +96,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.start()
         launcherStore.start()
 
+        // Web-aligned Esc policy for the floating panel: while the launcher
+        // is streaming, Esc aborts generation instead of collapsing.
+        panelController.escapeHandler = { [weak self] in
+            guard let self, self.launcherStore.isRunning else { return false }
+            Task { await self.launcherStore.abortGeneration() }
+            return true
+        }
+
         hotKeyManager.register { [weak self] trigger in
             self?.openLauncher(mode: trigger == .code ? .code : .chat)
         }

@@ -69,7 +69,14 @@ public final class OmniSessionStore {
     /// Turns accepted (HTTP 202) but still queued behind the active turn.
     /// While non-zero, `message.completed` must not clear `isRunning`.
     public private(set) var pendingTurns: Int = 0
+    /// Live generation speed in tok/s while streaming (chars/4 heuristic,
+    /// identical to the Web workbench's SSE reducer); 0 when idle.
+    public private(set) var liveTps: Double = 0
     public var lastError: String?
+
+    /// Streaming metrics backing `liveTps` (mirrors `omniStreamControl.metrics`).
+    private var tpsStartMs: Double = 0
+    private var tpsChars: Int = 0
 
     public var currentModelTier: ModelTier {
         get { modelTierByMode[mode] ?? (mode == .code ? .cloudFast : .local) }
@@ -338,9 +345,19 @@ public final class OmniSessionStore {
         }
     }
 
-    public func sendPrompt(_ rawText: String, context: PromptContext? = nil) async {
-        let content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return }
+    public func sendPrompt(
+        _ rawText: String,
+        context: PromptContext? = nil,
+        attachments: [ChatAttachment]? = nil
+    ) async {
+        var content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let outgoingAttachments = (attachments ?? []).isEmpty ? nil : attachments
+        guard !content.isEmpty || outgoingAttachments != nil else { return }
+        if content.isEmpty, outgoingAttachments != nil {
+            // Same contract as the Web composer: an attachment-only turn still
+            // needs a textual prompt for the transcript.
+            content = "请查看附件。"
+        }
         lastError = nil
         let optimisticId = "user-\(UUID().uuidString)"
 
@@ -384,7 +401,8 @@ public final class OmniSessionStore {
                 platform: platform,
                 modelTier: currentModelTier,
                 localModelId: currentModelTier == .local ? currentLocalModelId : nil,
-                context: context
+                context: context,
+                attachments: outgoingAttachments
             )
             // Tag the optimistic bubble with the turn's reserved id so SSE
             // turn.queued/turn.started/turn.queue.cleared events can reconcile
@@ -406,6 +424,9 @@ public final class OmniSessionStore {
 
     public func abortGeneration() async {
         isRunning = false
+        liveTps = 0
+        tpsStartMs = 0
+        tpsChars = 0
         // A stop also drops every queued turn server-side; turn.queue.cleared
         // removes their optimistic bubbles.
         pendingTurns = 0
@@ -719,6 +740,19 @@ public final class OmniSessionStore {
         mode = session.mode
     }
 
+    /// Live tok/s heuristic — identical to the Web's `omni-sse-reducer`:
+    /// accumulate streamed UTF-16 chars, estimate 4 chars/token, keep a
+    /// floor of 0.15s so the first delta doesn't spike to infinity.
+    private func updateLiveTps(delta: String) {
+        let nowMs = Date.now.timeIntervalSince1970 * 1000
+        if tpsStartMs == 0 {
+            tpsStartMs = nowMs
+        }
+        tpsChars += delta.utf16.count
+        let elapsedSeconds = max(0.15, (nowMs - tpsStartMs) / 1000)
+        liveTps = ((Double(tpsChars) / 4 / elapsedSeconds) * 10).rounded() / 10
+    }
+
     /// Applies a decoded SSE event to the store. Internal so the package's
     /// tests can drive the reducer deterministically without a live stream.
     func handle(_ event: OmniSSEEvent) {
@@ -749,6 +783,9 @@ public final class OmniSessionStore {
         case .messageStarted(let sessionId, let messageId, _, let modelId):
             guard sessionId == activeSession?.id else { return }
             isRunning = true
+            tpsStartMs = 0
+            tpsChars = 0
+            liveTps = 0
             if !transcript.contains(where: { $0.id == messageId }) {
                 transcript.append(
                     TranscriptEntry(
@@ -798,6 +835,7 @@ public final class OmniSessionStore {
             )
             transcript[idx].content = streamingContent(from: transcript[idx].parts)
             transcript[idx].streaming = true
+            updateLiveTps(delta: delta)
 
         case let .messageCompleted(
             sessionId,
@@ -816,6 +854,9 @@ public final class OmniSessionStore {
             // Queued turns may still be waiting behind this one; only the
             // last turn clears the running state.
             isRunning = pendingTurns > 0
+            liveTps = 0
+            tpsStartMs = 0
+            tpsChars = 0
             let authoritativeTools = parts.map { self.tools(from: $0) }
             let authoritativeReasoning = parts?
                 .compactMap { $0.kind == .reasoning ? $0.text : nil }

@@ -193,7 +193,8 @@ public actor OmniAPIClient {
         platform: ClientPlatform,
         modelTier: ModelTier? = nil,
         localModelId: String? = nil,
-        context: PromptContext? = nil
+        context: PromptContext? = nil,
+        attachments: [ChatAttachment]? = nil
     ) async throws -> String {
         struct Payload: Encodable {
             let content: String
@@ -201,6 +202,7 @@ public actor OmniAPIClient {
             let modelTier: ModelTier?
             let localModelId: String?
             let context: PromptContext?
+            let attachments: [ChatAttachment]?
         }
         struct Response: Decodable {
             let accepted: Bool
@@ -218,7 +220,8 @@ public actor OmniAPIClient {
                 platform: platform,
                 modelTier: modelTier,
                 localModelId: localModelId,
-                context: context
+                context: context,
+                attachments: attachments
             )
         )
 

@@ -1,6 +1,7 @@
 import AgentCoreKit
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Bespoke Claude Desktop / Claude Code floating model selector popover
 /// (replaces plain macOS system Menu with rich cards, icons, live status dots, and MLX / DeepSeek badges).
@@ -249,21 +250,43 @@ public struct ClaudeModelPickerButton: View {
     }
 }
 
-/// Bespoke Claude Desktop / Claude Code floating composer card:
-/// - Chat mode: sleek single-row floating pill with right-aligned model selector + terracotta send button
-/// - Code mode: rich multi-line engineering card with warm amber border, workspace folder picker on left, model selector on right
+/// A staged attachment: the wire payload plus a decoded image thumbnail
+/// (image mimes only) so chips can preview without re-decoding base64.
+private struct ComposerAttachment: Identifiable {
+    let id: String
+    let payload: ChatAttachment
+    let thumbnail: NSImage?
+
+    var isImage: Bool { payload.mime.hasPrefix("image/") }
+}
+
+/// Bespoke Claude Desktop / Claude Code floating composer card, aligned
+/// with the Web workbench `Composer.tsx`:
+/// - Chat mode: stacked card — attachment chips + auto-growing textarea on
+///   top, toolbar row below (attach button left; model selector + send/stop
+///   right), status strip with 5-dot streaming animation and live tok/s
+/// - Code mode: rich multi-line engineering card with warm amber border,
+///   workspace folder picker on left, model selector on right
+/// Shared by the main workbench window and the floating launcher.
 public struct ClaudeComposerCard: View {
     @Bindable var store: OmniSessionStore
     @Binding var draft: String
     let palette: ClaudePalette
     let isDark: Bool
     let isHero: Bool
-    let compact: Bool
-    let onSubmit: () -> Void
+    let onSubmit: (_ text: String, _ attachments: [ChatAttachment]) -> Void
     let onPickWorkspace: (() -> Void)?
+    /// Floating launcher only: re-fronts the NSPanel after a modal picker
+    /// (workspace / attachment NSOpenPanel) closes, so typing resumes without
+    /// a click. See `FloatingPanelController.windowDidResignKey`.
+    let onModalReveal: (() -> Void)?
 
     @FocusState private var isFocused: Bool
     @State private var isWsHovered = false
+    @State private var attachments: [ComposerAttachment] = []
+    @State private var attachmentError: String?
+    @State private var dragActive = false
+    @State private var hoveredAttachmentId: String?
 
     public init(
         store: OmniSessionStore,
@@ -271,22 +294,22 @@ public struct ClaudeComposerCard: View {
         palette: ClaudePalette,
         isDark: Bool,
         isHero: Bool = false,
-        compact: Bool = false,
-        onSubmit: @escaping () -> Void,
-        onPickWorkspace: (() -> Void)? = nil
+        onSubmit: @escaping (_ text: String, _ attachments: [ChatAttachment]) -> Void,
+        onPickWorkspace: (() -> Void)? = nil,
+        onModalReveal: (() -> Void)? = nil
     ) {
         self.store = store
         self._draft = draft
         self.palette = palette
         self.isDark = isDark
         self.isHero = isHero
-        self.compact = compact
         self.onSubmit = onSubmit
         self.onPickWorkspace = onPickWorkspace
+        self.onModalReveal = onModalReveal
     }
 
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
     private var workspaceDisplayName: String {
@@ -297,65 +320,115 @@ public struct ClaudeComposerCard: View {
     public var body: some View {
         VStack(spacing: 6) {
             if store.mode == .chat {
-                chatSingleRowCard
+                chatStackedCard
             } else {
                 codeWorkspaceCard
             }
 
-            if !compact {
-                statusStrip
-            }
+            statusStrip
         }
         .onAppear { isFocused = true }
     }
 
-    private var chatSingleRowCard: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(
-                store.isRunning ? "输入追问内容，或按中断停止..." : "有什么可以帮你的？",
-                text: $draft,
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: compact ? 14 : 15))
-            .foregroundStyle(palette.ink)
-            .lineLimit(1...6)
-            .focused($isFocused)
-            .onSubmit(onSubmit)
-            .padding(.vertical, compact ? 6 : 8)
-            .padding(.leading, 8)
+    // MARK: - Chat Mode (Web-aligned stacked card)
 
-            HStack(spacing: 6) {
-                if !compact {
-                    ClaudeModelPickerButton(store: store, palette: palette, compact: false)
-                }
+    /// Esc while streaming aborts generation (Web `handleKeyDown` parity).
+    private func handleEscapePress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down, store.isRunning else { return .ignored }
+        Task { await store.abortGeneration() }
+        return .handled
+    }
+
+    /// Tab with an empty composer toggles Chat ⇄ Code, mirroring the Web
+    /// hint "空输入按 Tab 切换模式".
+    private func handleTabPress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down,
+              draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              attachments.isEmpty,
+              !store.isRunning
+        else { return .ignored }
+        store.switchMode(store.mode == .chat ? .code : .chat)
+        return .handled
+    }
+
+    /// ⌘V with files (or a raw image) on the pasteboard attaches them.
+    /// `onKeyPress(_:phases:action:)` has no modifiers parameter — the
+    /// modifier state arrives on the `KeyPress` itself.
+    private func handlePastePress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down, press.modifiers == .command else { return .ignored }
+        return ingestPasteboard() ? .handled : .ignored
+    }
+
+    private var chatPlaceholder: String {
+        store.isRunning
+            ? "输入追问内容，或按 Esc 中断当前生成..."
+            : "有什么可以帮你的？可粘贴或拖入图片/文件"
+    }
+
+    private var chatTextField: some View {
+        TextField(chatPlaceholder, text: $draft, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.system(size: 15))
+            .foregroundStyle(palette.ink)
+            .lineLimit(isHero ? 2...10 : 1...10)
+            .focused($isFocused)
+            .onSubmit(submitDraft)
+            .onKeyPress(.escape, phases: .down, action: handleEscapePress)
+            .onKeyPress(.tab, phases: .down, action: handleTabPress)
+            .onKeyPress("v", phases: .down, action: handlePastePress)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+    }
+
+    private var chatStackedCard: some View {
+        VStack(spacing: 0) {
+            attachmentBar
+
+            chatTextField
+
+            HStack(spacing: 8) {
+                attachButton
+                Spacer()
+                ClaudeModelPickerButton(store: store, palette: palette, compact: false)
                 sendOrStopButton
             }
-            .padding(.bottom, 1)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, compact ? 7 : 9)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 20)
+            RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(
                     isFocused ? palette.borderStrong : palette.border,
                     lineWidth: isFocused ? 1.25 : 1
                 )
         )
+        .overlay(
+            // Subtle terracotta focus tint, matching the Web's
+            // `focus-within:ring-terracotta/8`.
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(palette.terracotta.opacity(isFocused ? 0.35 : 0), lineWidth: 2)
+        )
+        .overlay(dropOverlay)
         .shadow(
             color: .black.opacity(isDark ? (isFocused ? 0.48 : 0.32) : (isFocused ? 0.12 : 0.06)),
             radius: isFocused ? 22 : 14,
             y: isFocused ? 8 : 4
         )
         .animation(.easeOut(duration: 0.15), value: isFocused)
+        .dropDestination(for: URL.self, action: handleDroppedURLs, isTargeted: handleDropTargeted)
     }
+
+    // MARK: - Code Mode
 
     private var codeWorkspaceCard: some View {
         VStack(spacing: 0) {
+            attachmentBar
+
             TextField(
                 store.isRunning
-                    ? "输入追问内容，或点击停止中断..."
+                    ? "输入追问内容，或按 Esc 中断当前生成..."
                     : "描述编码任务、审查工作区代码或执行终端命令...",
                 text: $draft,
                 axis: .vertical
@@ -363,9 +436,11 @@ public struct ClaudeComposerCard: View {
             .textFieldStyle(.plain)
             .font(.system(size: 13.5, design: .monospaced))
             .foregroundStyle(palette.ink)
-            .lineLimit(isHero ? 3...8 : 2...8)
+            .lineLimit(isHero ? 3...10 : 2...10)
             .focused($isFocused)
-            .onSubmit(onSubmit)
+            .onSubmit(submitDraft)
+            .onKeyPress(.escape, phases: .down, action: handleEscapePress)
+            .onKeyPress("v", phases: .down, action: handlePastePress)
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, 12)
@@ -375,6 +450,8 @@ public struct ClaudeComposerCard: View {
                 .frame(height: 1)
 
             HStack(spacing: 8) {
+                attachButton
+
                 if let onPickWorkspace {
                     Button(action: onPickWorkspace) {
                         HStack(spacing: 6) {
@@ -407,30 +484,308 @@ public struct ClaudeComposerCard: View {
 
                 Spacer()
 
-                if !compact {
-                    ClaudeModelPickerButton(store: store, palette: palette, compact: false)
-                }
+                ClaudeModelPickerButton(store: store, palette: palette, compact: false)
                 sendOrStopButton
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(palette.sidebar.opacity(0.55))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 20)
+            RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(
                     isFocused ? palette.amber.opacity(0.7) : palette.amber.opacity(0.35),
                     lineWidth: isFocused ? 1.3 : 1
                 )
         )
+        .overlay(dropOverlay)
         .shadow(
             color: .black.opacity(isDark ? (isFocused ? 0.5 : 0.35) : (isFocused ? 0.14 : 0.08)),
             radius: isFocused ? 24 : 16,
             y: isFocused ? 9 : 5
         )
         .animation(.easeOut(duration: 0.15), value: isFocused)
+        .dropDestination(for: URL.self, action: handleDroppedURLs, isTargeted: handleDropTargeted)
+    }
+
+    // MARK: - Attachments
+
+    /// Drag-and-drop ingestion (Web `dropHandlers` parity).
+    private func handleDroppedURLs(_ urls: [URL], _ location: CGPoint) -> Bool {
+        ingest(fileURLs: urls)
+        return true
+    }
+
+    private func handleDropTargeted(_ targeted: Bool) {
+        dragActive = targeted
+    }
+
+    private var attachButton: some View {
+        Button(action: pickAttachmentFiles) {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(palette.inkDim)
+                .frame(width: 32, height: 32)
+                .background(Color.clear, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(ComposerIconButtonStyle(palette: palette))
+        .help("添加文件/图片附件")
+    }
+
+    @ViewBuilder
+    private var attachmentBar: some View {
+        if !attachments.isEmpty || attachmentError != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 170), spacing: 8)],
+                    alignment: .leading,
+                    spacing: 8
+                ) {
+                    ForEach(attachments) { attachment in
+                        attachmentChip(attachment)
+                    }
+                }
+                if let attachmentError {
+                    Text(attachmentError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.crimson)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+        }
+    }
+
+    private func attachmentChip(_ attachment: ComposerAttachment) -> some View {
+        HStack(spacing: 8) {
+            ZStack {
+                if attachment.isImage, let thumbnail = attachment.thumbnail {
+                    Image(nsImage: thumbnail)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else {
+                    Text(attachmentExtension(attachment.payload.name))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.inkDim)
+                        .frame(width: 40, height: 40)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(attachment.payload.name)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                Text(formatSize(attachment.payload.size))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.inkDim)
+            }
+        }
+        .frame(height: 48)
+        .frame(maxWidth: 220, alignment: .leading)
+        .padding(.leading, 4)
+        .padding(.trailing, 12)
+        .background(palette.sidebar.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(palette.border, lineWidth: 1)
+        )
+        .overlay(alignment: .topTrailing) {
+            if hoveredAttachmentId == attachment.id {
+                Button {
+                    removeAttachment(attachment.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(palette.inkDim)
+                        .frame(width: 20, height: 20)
+                        .background(palette.surface, in: Circle())
+                        .overlay(Circle().strokeBorder(palette.border, lineWidth: 0.8))
+                }
+                .buttonStyle(.wideHitPlain)
+                .help("移除附件 \(attachment.payload.name)")
+            }
+        }
+        .onHover { hovering in
+            hoveredAttachmentId = hovering
+                ? attachment.id
+                : (hoveredAttachmentId == attachment.id ? nil : hoveredAttachmentId)
+        }
+        .help(attachment.payload.name)
+    }
+
+    @ViewBuilder
+    private var dropOverlay: some View {
+        if dragActive {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(palette.surface.opacity(0.85))
+                .strokeBorder(palette.terracotta.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                .overlay(
+                    Text("松开以添加附件")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(palette.terracotta)
+                )
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func attachmentExtension(_ name: String) -> String {
+        let ext = name.split(separator: ".").last.map(String.init) ?? "file"
+        return String(ext.prefix(4)).uppercased()
+    }
+
+    /// Mirrors the Web composer's `formatSize`.
+    private func formatSize(_ bytes: Int?) -> String {
+        let value = bytes ?? 0
+        if value >= 1024 * 1024 {
+            return String(format: "%.1f MB", Double(value) / 1024 / 1024)
+        }
+        return "\(max(1, Int(round(Double(value) / 1024)))) KB"
+    }
+
+    private func mime(for url: URL) -> String {
+        UTType(filenameExtension: url.pathExtension.lowercased())?
+            .preferredMIMEType ?? "application/octet-stream"
+    }
+
+    /// NSOpenPanel picker — the native counterpart of the Web's hidden
+    /// `<input type="file" multiple>`.
+    private func pickAttachmentFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "添加附件"
+        panel.message = "选择要附加的文件（最多 10 个，单个不超过 10MB）"
+        if panel.runModal() == .OK {
+            ingest(fileURLs: panel.urls)
+        }
+        // The modal session stole key focus from the floating panel (which
+        // stays on screen); hand control back so typing resumes.
+        onModalReveal?()
+    }
+
+    /// ⌘V interception: when the pasteboard carries files (or a raw image)
+    /// instead of text, turn them into attachments — the same rule the Web
+    /// `handlePaste` applies. Plain-text pastes fall through untouched.
+    private func ingestPasteboard() -> Bool {
+        let pasteboard = NSPasteboard.general
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL]) ?? []
+        let fileURLs = urls.filter(\.isFileURL)
+        if !fileURLs.isEmpty {
+            ingest(fileURLs: fileURLs)
+            return true
+        }
+        if let image = pasteboardImage() {
+            ingest(data: image.data, name: image.name, mime: "image/png")
+            return true
+        }
+        return false
+    }
+
+    /// Raw clipboard image (screenshot, copied bitmap) → PNG bytes.
+    private func pasteboardImage() -> (data: Data, name: String)? {
+        let pasteboard = NSPasteboard.general
+        if let data = pasteboard.data(forType: .png) {
+            return (data, "剪贴板图片.png")
+        }
+        guard let tiff = pasteboard.data(forType: .tiff),
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:])
+        else { return nil }
+        return (png, "剪贴板图片.png")
+    }
+
+    /// Drag-and-drop + NSOpenPanel ingestion with the Web's limits:
+    /// max 10 files, 10 MB per file, 25 MB total.
+    private func ingest(fileURLs: [URL]) {
+        guard !fileURLs.isEmpty else { return }
+        attachmentError = nil
+        var accepted: [ComposerAttachment] = []
+        var totalBytes = attachments.reduce(0) { $0 + ($1.payload.size ?? 0) }
+        for url in fileURLs {
+            if attachments.count + accepted.count >= 10 {
+                attachmentError = "最多附加 10 个文件"
+                break
+            }
+            guard let data = try? Data(contentsOf: url) else { continue }
+            let name = url.lastPathComponent
+            if data.count > 10 * 1024 * 1024 {
+                attachmentError = "\(name) 超过 10MB"
+                continue
+            }
+            totalBytes += data.count
+            if totalBytes > 25 * 1024 * 1024 {
+                attachmentError = "附件总大小不能超过 25MB"
+                break
+            }
+            let mime = mime(for: url)
+            accepted.append(
+                ComposerAttachment(
+                    id: UUID().uuidString,
+                    payload: ChatAttachment(
+                        name: name,
+                        mime: mime,
+                        data: data.base64EncodedString(),
+                        size: data.count
+                    ),
+                    thumbnail: mime.hasPrefix("image/") ? NSImage(data: data) : nil
+                )
+            )
+        }
+        guard !accepted.isEmpty else { return }
+        attachments.append(contentsOf: accepted)
+    }
+
+    private func ingest(data: Data, name: String, mime: String) {
+        if attachments.count >= 10 {
+            attachmentError = "最多附加 10 个文件"
+            return
+        }
+        if data.count > 10 * 1024 * 1024 {
+            attachmentError = "\(name) 超过 10MB"
+            return
+        }
+        let totalBytes = attachments.reduce(0) { $0 + ($1.payload.size ?? 0) } + data.count
+        if totalBytes > 25 * 1024 * 1024 {
+            attachmentError = "附件总大小不能超过 25MB"
+            return
+        }
+        attachmentError = nil
+        attachments.append(
+            ComposerAttachment(
+                id: UUID().uuidString,
+                payload: ChatAttachment(
+                    name: name,
+                    mime: mime,
+                    data: data.base64EncodedString(),
+                    size: data.count
+                ),
+                thumbnail: NSImage(data: data)
+            )
+        )
+    }
+
+    private func removeAttachment(_ id: String) {
+        attachments.removeAll { $0.id == id }
+        if attachments.isEmpty { attachmentError = nil }
+    }
+
+    // MARK: - Send / Stop
+
+    private func submitDraft() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSend else { return }
+        let outgoing = attachments.map(\.payload)
+        draft = ""
+        attachments = []
+        attachmentError = nil
+        onSubmit(text, outgoing)
     }
 
     private var sendOrStopButton: some View {
@@ -446,9 +801,9 @@ public struct ClaudeComposerCard: View {
                         .background(palette.crimson.opacity(0.16), in: RoundedRectangle(cornerRadius: 11))
                 }
                 .buttonStyle(.wideHitPlain)
-                .help("中断生成")
+                .help("中断生成 (Esc)")
             } else {
-                Button(action: onSubmit) {
+                Button(action: submitDraft) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(canSend ? .white : palette.inkDim)
@@ -467,18 +822,19 @@ public struct ClaudeComposerCard: View {
         }
     }
 
+    // MARK: - Status Strip
+
     private var statusStrip: some View {
         HStack {
             if store.isRunning {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(store.mode == .code ? palette.amber : palette.terracotta)
-                        .frame(width: 6, height: 6)
-                    Text("正在生成回复...")
+                    StreamingDots(tint: store.mode == .code ? palette.amber : palette.terracotta)
+                    Text("esc interrupt")
                         .foregroundStyle(palette.inkMuted)
+                    LiveTpsText(store: store, palette: palette)
                 }
-            } else {
-                Text("↵ 发送 · ⇧↵ 换行")
+            } else if !isHero {
+                Text("Enter 发送 · Shift+Enter 换行 · 支持粘贴/拖入附件 · 空输入按 Tab 切换模式")
             }
             Spacer()
             if store.mode == .code && !store.workspacePath.isEmpty {
@@ -491,5 +847,68 @@ public struct ClaudeComposerCard: View {
         .font(.system(size: 10.5, design: .monospaced))
         .foregroundStyle(palette.inkDim)
         .padding(.horizontal, 8)
+    }
+}
+
+/// Live tok/s readout. Reads `store.liveTps` in its own leaf so per-token
+/// updates re-render only this tiny view, never the whole composer card
+/// (same isolation strategy as the Web's `LiveTpsText`).
+private struct LiveTpsText: View {
+    @Bindable var store: OmniSessionStore
+    let palette: ClaudePalette
+
+    var body: some View {
+        if store.liveTps > 0 {
+            Text(" · \(String(format: "%.1f", store.liveTps)) tok/s")
+                .foregroundStyle(palette.inkMuted)
+        }
+    }
+}
+
+/// Five-dot streaming pulse — the native counterpart of the Web's
+/// `claude-dot` keyframe animation (0.9s cycle, 120ms stagger).
+private struct StreamingDots: View {
+    let tint: Color
+
+    private let cycle: TimeInterval = 0.9
+    private let stagger: TimeInterval = 0.12
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 4) {
+                ForEach(0..<5, id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(tint)
+                        .frame(width: 5, height: 5)
+                        .opacity(opacity(at: t, index: idx))
+                }
+            }
+        }
+    }
+
+    private func opacity(at t: TimeInterval, index: Int) -> Double {
+        let phase = ((t - stagger * Double(index)) / cycle)
+            .truncatingRemainder(dividingBy: 1)
+        let clamped = phase < 0 ? phase + 1 : phase
+        return 0.25 + 0.75 * sin(.pi * clamped)
+    }
+}
+
+/// Quiet icon button that lights up its rounded tile on hover — used by the
+/// composer's `+` attachment button (Web: `hover:bg-surface-hover`).
+private struct ComposerIconButtonStyle: ButtonStyle {
+    let palette: ClaudePalette
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                (isHovered && !configuration.isPressed) ? palette.surfaceHover : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .foregroundStyle(isHovered ? palette.ink : palette.inkDim)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }

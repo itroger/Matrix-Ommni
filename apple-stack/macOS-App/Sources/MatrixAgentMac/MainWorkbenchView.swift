@@ -8,7 +8,8 @@ import SwiftUI
 /// - Center stage: Centered hero + floating composer when empty; streaming transcript when active
 /// - User prompt: Copy / Recall / Inline Edit & Resend
 /// - Assistant turn: Collapsible reasoning, tool status pills, metadata above bottom-left Copy / Regenerate
-/// - Differentiated Composer: Chat single-row pill vs Code multi-line workspace + NSOpenPanel directory picker
+/// - Differentiated Composer: Web-aligned stacked Chat card (attachments + toolbar)
+///   vs Code multi-line workspace + NSOpenPanel directory picker
 public struct MainWorkbenchView: View {
     @Bindable var store: OmniSessionStore
 
@@ -402,7 +403,6 @@ public struct MainWorkbenchView: View {
             palette: palette,
             isDark: activeScheme == .dark,
             isHero: isHero,
-            compact: false,
             onSubmit: submit,
             onPickWorkspace: pickWorkspaceDirectory
         )
@@ -432,11 +432,11 @@ public struct MainWorkbenchView: View {
         }
     }
 
-    private func submit() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        Task { await store.sendPrompt(text) }
+    private func submit(text: String, attachments: [ChatAttachment]) {
+        guard !text.isEmpty || !attachments.isEmpty else { return }
+        Task {
+            await store.sendPrompt(text, attachments: attachments.isEmpty ? nil : attachments)
+        }
     }
     private func renameDialog(_ session: OmniSession) -> some View {
         VStack(alignment: .leading, spacing: 14) {
