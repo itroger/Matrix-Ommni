@@ -827,10 +827,15 @@ public struct ClaudeComposerCard: View {
     private var statusStrip: some View {
         HStack {
             if store.isRunning {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     StreamingDots(tint: store.mode == .code ? palette.amber : palette.terracotta)
-                    Text("esc interrupt")
-                        .foregroundStyle(palette.inkMuted)
+                    (
+                        Text("esc")
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.ink)
+                        + Text(" interrupt")
+                            .foregroundStyle(palette.inkMuted)
+                    )
                     LiveTpsText(store: store, palette: palette)
                 }
             }
@@ -838,6 +843,7 @@ public struct ClaudeComposerCard: View {
         .font(.system(size: 10.5, design: .monospaced))
         .foregroundStyle(palette.inkDim)
         .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
