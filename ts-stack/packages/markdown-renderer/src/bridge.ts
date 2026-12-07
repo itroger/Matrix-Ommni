@@ -205,7 +205,29 @@ export class SmartScroller {
     // Content growth (streaming chunks) and view resizing both re-pin.
     const observer = new ResizeObserver(() => this.scheduleStabilize());
     observer.observe(container);
-    if (container.firstElementChild) observer.observe(container.firstElementChild);
+    this.observeContentChild(observer);
+  }
+
+  /**
+   * React mounts the streamed list as this container's first child only
+   * AFTER `createRoot(container).render(...)` — at bridge-install time
+   * `firstElementChild` is still null. The outer container has a fixed
+   * viewport height, so without watching the actual content element a
+   * growing stream never fires a resize and auto-scroll silently dies.
+   * A MutationObserver bridges the mount race (and React root swaps).
+   */
+  private observeContentChild(observer: ResizeObserver): void {
+    let observed: Element | null = null;
+    const sync = (): void => {
+      const child = this.container.firstElementChild;
+      if (child && child !== observed) {
+        observed = child;
+        observer.observe(child);
+      }
+    };
+    sync();
+    const mutations = new MutationObserver(sync);
+    mutations.observe(this.container, { childList: true });
   }
 
   /** The scroll container this scroller is bound to (React mounts inside it). */

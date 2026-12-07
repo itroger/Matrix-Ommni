@@ -262,9 +262,19 @@ public struct MainWorkbenchView: View {
     /// answers its intent events (open link / reveal file).
     private var transcriptScrollView: some View {
         MarkdownSessionWebView(
-            onOpenLink: { url in NSWorkspace.shared.open(url) },
+            onOpenLink: { url in
+                // Only hand web-originated URLs to the system; anything the
+                // page produced must stay on http(s) so a crafted href can't
+                // invoke file:, applewebdata:, or custom app schemes.
+                guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                    return
+                }
+                NSWorkspace.shared.open(url)
+            },
             onFileAction: { action, filePath, _ in
-                let url = URL(fileURLWithPath: filePath)
+                guard let url = safeguardedFileURL(filePath, forOpenInEditor: action == "openInEditor") else {
+                    return
+                }
                 if action == "openInEditor" {
                     NSWorkspace.shared.open(url)
                 } else {
@@ -289,6 +299,51 @@ public struct MainWorkbenchView: View {
                          hideRunningQuestion: !store.pendingForms.isEmpty)
         }
     }
+
+    // MARK: - Web bridge intent hardening
+
+    /// Suffixes `NSWorkspace.open` would treat as *launchables* rather than
+    /// documents. An injected `openInEditor` must never be able to start
+    /// arbitrary apps or shell scripts from inside the WebView.
+    private static let blockedFileExtensions: Set<String> = [
+        "app", "bundle", "command", "pkg", "dmg", "jar", "exec",
+        "sh", "zsh", "bash", "fish", "scpt", "scptd", "osa",
+        "workflow", "action", "bat", "cmd", "term", "webloc"
+    ]
+
+    /// Validate a WebView-originated path before touching `NSWorkspace`:
+    /// - reject empty/traversal paths and known launchable suffixes;
+    /// - resolve symlinks so a path can't smuggle outside its root;
+    /// - once a workspace is chosen, require the file to live inside it;
+    /// - `openInEditor` additionally requires a plain regular file
+    ///   (no directories, no app packages).
+    private func safeguardedFileURL(_ rawPath: String, forOpenInEditor requiresRegularFile: Bool) -> URL? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("..") else { return nil }
+
+        let url = URL(fileURLWithPath: trimmed).standardizedFileURL
+        guard !Self.blockedFileExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+
+        let resolved = url.resolvingSymlinksInPath()
+        let path = resolved.path
+
+        // Confine to the user-selected workspace when one is active.
+        let workspace = store.workspacePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !workspace.isEmpty {
+            let root = URL(fileURLWithPath: workspace).standardizedFileURL.resolvingSymlinksInPath().path
+            guard path.hasPrefix(root + "/") else { return nil }
+        }
+
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        if requiresRegularFile {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.isReadableFile(atPath: path),
+                  !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue
+            else { return nil }
+        }
+        return resolved
+    }
+
     // MARK: - Differentiated Floating Composer
 
     func composerCard(isHero: Bool) -> some View {

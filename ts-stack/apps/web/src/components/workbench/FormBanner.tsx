@@ -24,6 +24,21 @@ function initialValue(field: FormField): AnswerValue | undefined {
 const inputClass =
   "h-9 w-full rounded-xl border border-border bg-canvas px-3 text-[13px] text-ink placeholder:text-ink-dim/70 transition-colors focus:border-terracotta/60 focus:outline-none focus:ring-2 focus:ring-terracotta/15";
 
+/**
+ * The `external` field's url comes from the agent/transport, so it is
+ * untrusted input: only absolute http(s) URLs may become an href —
+ * anything else (javascript:, file:, custom schemes) renders inert.
+ */
+function safeExternalHref(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw === "") return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function OptionRow({
   selected,
   multiple,
@@ -145,6 +160,8 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
           const label = field.title ?? field.key;
           const value = values[field.key];
           const options = field.options ?? [];
+          const externalHref =
+            field.type === "external" ? safeExternalHref((field as { url?: string }).url) : null;
           return (
             <div key={field.key} className="flex flex-col gap-1.5">
               <div className="flex items-baseline gap-1.5 text-[13px] text-ink">
@@ -234,14 +251,20 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                     className={cn(inputClass, "font-mono")}
                   />
                 ) : field.type === "external" ? (
-                  <a
-                    href={String((field as { url?: string }).url ?? "")}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-[13px] text-amber underline underline-offset-4"
-                  >
-                    打开外部表单
-                  </a>
+                  externalHref ? (
+                    <a
+                      href={externalHref}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center gap-1.5 text-[13px] text-amber underline underline-offset-4"
+                    >
+                      打开外部表单
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-dim">
+                      外部表单链接无效（仅支持 http/https）
+                    </span>
+                  )
                 ) : (
                   <input
                     type="text"
