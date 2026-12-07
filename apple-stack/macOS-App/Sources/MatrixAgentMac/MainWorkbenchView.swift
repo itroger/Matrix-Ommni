@@ -311,24 +311,9 @@ public struct MainWorkbenchView: View {
                 if let errorText = store.lastError, !errorText.isEmpty {
                     errorBanner(errorText)
                 }
-                // The web transcript has no native hover actions, so the
-                // per-message regenerate affordance lives here instead.
-                if !store.isRunning, let last = store.transcript.last, last.role == .assistant {
-                    HStack {
-                        Spacer()
-                        Button {
-                            Task { await store.regenerateMessage(at: store.transcript.count - 1) }
-                        } label: {
-                            Label("重新生成", systemImage: "arrow.counterclockwise")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(palette.inkMuted)
-                        }
-                        .buttonStyle(.wideHitPlain)
-                        .help("重新生成上一条回复")
-                    }
-                    .frame(maxWidth: 780)
-                    .padding(.horizontal, 24)
-                }
+                // The per-message regenerate affordance lives inside the web
+                // transcript action row (identical to the Web workbench), so
+                // no native fallback button is needed here.
                 composerCard(isHero: false)
                     .frame(maxWidth: 780)
                     .padding(.horizontal, 24)
@@ -361,6 +346,13 @@ public struct MainWorkbenchView: View {
                 } else {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
+            },
+            onRegenerate: { messageId in
+                // Same contract as the Web workbench's per-message 重做.
+                guard !store.isRunning,
+                      let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
+                      store.transcript[idx].role == .assistant else { return }
+                Task { await store.regenerateMessage(at: idx) }
             }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)

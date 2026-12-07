@@ -36,6 +36,16 @@ export interface ChatMessage {
   parts?: TranscriptPart[];
   /** Turn duration label, e.g. "3.2s" (empty while streaming). */
   elapsedSec?: string;
+  /** Interaction mode of the turn, mirrored from the Web workbench metadata. */
+  mode?: "chat" | "code";
+  /** Full model id of the turn (rendered shortened, e.g. "glm-4.6"). */
+  modelId?: string;
+  /** Turn creation time (ISO), shown as a quiet clock label. */
+  createdAt?: string;
+  /** Turn completion time (ISO); the clock label prefers this when present. */
+  completedAt?: string;
+  /** Owning transcript entry id — the target for intents like regenerate. */
+  turnId?: string;
   /** Turn-level error text shown as a failure banner. */
   error?: string;
   /** Turn ended without a text answer because it was interrupted. */
@@ -70,6 +80,7 @@ export type NativeEventMap = {
     filePath: string;
     line?: number;
   };
+  regenerate: { messageId: string };
   contentHeightChanged: { height: number };
   scrollBottomChanged: { isAtBottom: boolean };
   error: { message: string };

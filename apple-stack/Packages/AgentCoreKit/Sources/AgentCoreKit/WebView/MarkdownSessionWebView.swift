@@ -23,15 +23,19 @@ public struct MarkdownSessionWebView: View {
     var onCopyCode: ((String, String?) -> Void)? = nil
     var onOpenLink: ((URL) -> Void)? = nil
     var onFileAction: ((String, String, Int?) -> Void)? = nil
+    /// Per-message regenerate request from the web action row.
+    var onRegenerate: ((String) -> Void)? = nil
 
     public init(
         onCopyCode: ((String, String?) -> Void)? = nil,
         onOpenLink: ((URL) -> Void)? = nil,
-        onFileAction: ((String, String, Int?) -> Void)? = nil
+        onFileAction: ((String, String, Int?) -> Void)? = nil,
+        onRegenerate: ((String) -> Void)? = nil
     ) {
         self.onCopyCode = onCopyCode
         self.onOpenLink = onOpenLink
         self.onFileAction = onFileAction
+        self.onRegenerate = onRegenerate
     }
 
     public var body: some View {
@@ -52,6 +56,7 @@ public struct MarkdownSessionWebView: View {
                 bridge.onCopyCode = onCopyCode
                 bridge.onOpenLink = onOpenLink
                 bridge.onFileAction = onFileAction
+                bridge.onRegenerate = onRegenerate
                 // Push the *current* appearance in case the system switched
                 // while another surface was on screen.
                 bridge.setTheme(colorScheme == .dark ? "dark" : "light",

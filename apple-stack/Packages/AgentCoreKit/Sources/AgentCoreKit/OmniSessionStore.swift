@@ -37,6 +37,8 @@ public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     public var streaming: Bool
     public var error: String?
     public let createdAt: String
+    /// Completion timestamp (ISO); set when the turn finishes streaming.
+    public var completedAt: String? = nil
     /// True while the user message has no DB row yet (a queued turn whose
     /// prompt was only optimistically echoed); excluded from persisted-row
     /// counting and removed/reconciled by turn lifecycle events.
@@ -540,6 +542,9 @@ public final class OmniSessionStore {
     }
 
     public func regenerateMessage(at index: Int) async {
+        // Mirrors the Web workbench: the affordance is disabled while a
+        // turn is generating (the WebView keeps the button visible).
+        guard !isRunning else { return }
         guard transcript.indices.contains(index), transcript[index].role == .assistant else { return }
         guard let userIndex = transcript.prefix(index).lastIndex(where: { $0.role == .user }) else { return }
         let prompt = transcript[userIndex].content
@@ -876,6 +881,7 @@ public final class OmniSessionStore {
                 transcript[idx].streaming = false
                 transcript[idx].finish = finish
                 transcript[idx].interrupted = interrupted ?? false
+                transcript[idx].completedAt = ISO8601DateFormatter().string(from: Date())
                 if let errorMessage { transcript[idx].error = errorMessage }
             } else {
                 transcript.append(
@@ -899,7 +905,8 @@ public final class OmniSessionStore {
                         diffs: [],
                         streaming: false,
                         error: errorMessage,
-                        createdAt: ISO8601DateFormatter().string(from: Date())
+                        createdAt: ISO8601DateFormatter().string(from: Date()),
+                        completedAt: ISO8601DateFormatter().string(from: Date())
                     )
                 )
             }

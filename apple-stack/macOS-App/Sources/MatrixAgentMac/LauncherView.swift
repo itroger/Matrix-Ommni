@@ -258,6 +258,13 @@ public struct LauncherView: View {
                         } else {
                             NSWorkspace.shared.activateFileViewerSelecting([url])
                         }
+                    },
+                    onRegenerate: { messageId in
+                        // Same contract as the main workbench's 重做.
+                        guard !store.isRunning,
+                              let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
+                              store.transcript[idx].role == .assistant else { return }
+                        Task { await store.regenerateMessage(at: idx) }
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

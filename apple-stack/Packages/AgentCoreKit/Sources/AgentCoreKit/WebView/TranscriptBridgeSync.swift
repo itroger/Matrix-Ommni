@@ -131,7 +131,12 @@ public final class TranscriptBridgeSync {
             reasoning: String? = nil,
             toolName: String? = nil,
             toolStatus: ChatMessageWire.ToolStatus? = nil,
-            streaming: Bool = false
+            streaming: Bool = false,
+            turnId: String? = nil,
+            mode: String? = nil,
+            modelId: String? = nil,
+            createdAt: String? = nil,
+            completedAt: String? = nil
         ) {
             out.append(
                 ChatMessageWire(
@@ -142,7 +147,13 @@ public final class TranscriptBridgeSync {
                     reasoning: reasoning,
                     toolName: toolName,
                     toolStatus: toolStatus,
-                    streamState: streaming ? .streaming : .done
+                    streamState: streaming ? .streaming : .done,
+                    elapsedSec: Self.elapsedLabel(createdAt: createdAt, completedAt: completedAt),
+                    mode: mode,
+                    modelId: modelId,
+                    createdAt: createdAt,
+                    completedAt: completedAt,
+                    turnId: turnId
                 )
             )
             order += 1
@@ -168,7 +179,12 @@ public final class TranscriptBridgeSync {
                         content: "",
                         streamState: entry.streaming ? .streaming : .done,
                         parts: entry.parts.map(normalized),
-                        elapsedSec: "",
+                        elapsedSec: Self.elapsedLabel(createdAt: entry.createdAt, completedAt: entry.completedAt),
+                        mode: entry.mode.rawValue,
+                        modelId: entry.modelId,
+                        createdAt: entry.createdAt,
+                        completedAt: entry.completedAt,
+                        turnId: entry.id,
                         error: (entry.error?.isEmpty == false) ? entry.error : nil,
                         interrupted: entry.interrupted,
                         hideRunningQuestion: hideRunningQuestion
@@ -204,7 +220,19 @@ public final class TranscriptBridgeSync {
                         streaming: entry.streaming && part.status == .running
                     )
                 case .text:
-                    push(.assistant, id: id, content: part.text ?? "", streaming: entry.streaming)
+                    // The closing text part carries the turn-level action
+                    // metadata (复制 / 重做 / mode / model / time row).
+                    push(
+                        .assistant,
+                        id: id,
+                        content: part.text ?? "",
+                        streaming: entry.streaming,
+                        turnId: entry.id,
+                        mode: entry.mode.rawValue,
+                        modelId: entry.modelId,
+                        createdAt: entry.createdAt,
+                        completedAt: entry.completedAt
+                    )
                 }
             }
 
@@ -231,6 +259,29 @@ public final class TranscriptBridgeSync {
 
         return out
     }
+
+    /// Mirrors the Web workbench's elapsed computation: "3.2s" once the
+    /// turn has both a start and a completion timestamp, empty otherwise.
+    private static func elapsedLabel(createdAt: String?, completedAt: String?) -> String? {
+        guard let createdAt, let completedAt,
+              let start = parseISO(createdAt),
+              let end = parseISO(completedAt) else { return nil }
+        let seconds = max(0.1, end.timeIntervalSince(start))
+        return String(format: "%.1fs", seconds)
+    }
+
+    private static func parseISO(_ raw: String) -> Date? {
+        if let date = isoFractional.date(from: raw) { return date }
+        return isoPlain.date(from: raw)
+    }
+
+    private static let isoFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private static let isoPlain = ISO8601DateFormatter()
 
     /// The TS `TranscriptPart` union requires `text` on text/reasoning parts
     /// and `args` / `startedAt` on tool parts; the Swift struct is flat and

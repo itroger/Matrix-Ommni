@@ -11,6 +11,7 @@ import {
   type ChatMessage,
   CollapsibleUserText,
   CopyButton,
+  IconActionButton,
   isNativeHosted,
   type NativeBridgeHandle,
   notifyNativeReady,
@@ -18,11 +19,26 @@ import {
   MatrixLogoIcon,
   PartsTimeline,
   ReasoningBlock,
+  RefreshIcon,
   ThinkingDots,
   type ToolLike,
   ToolCallRow,
 } from "@matrix-agent/markdown-renderer";
 import { useEffect, useSyncExternalStore } from "react";
+
+// Same quiet metadata formatting as the Web workbench (TranscriptView).
+
+function formatClock(iso?: string, fallbackIso?: string): string {
+  const date = iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function shortModel(modelId?: string): string {
+  if (!modelId) return "";
+  const parts = modelId.split("/");
+  return parts[parts.length - 1] ?? modelId;
+}
 
 function UsageBadge({ message }: { message: ChatMessage }) {
   const usage = (
@@ -84,12 +100,31 @@ function PartsTurnRow({
           </div>
         )}
         {!streaming && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100">
-            {copyText.length > 0 && <CopyButton text={copyText} onCopy={bridge.ui.copyCode} />}
-            <span className="ml-1.5 flex items-center gap-1.5 font-mono text-[11px] text-ink-dim">
-              {elapsedSec && <span>{elapsedSec}</span>}
-              <UsageBadge message={message} />
-            </span>
+          <div className="mt-2.5 flex flex-col gap-1.5">
+            {/* Actions first (most used), then quiet metadata — identical to
+                the Web workbench row (复制 / 重做 / mode / model / time). */}
+            <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+              {copyText.length > 0 && <CopyButton text={copyText} onCopy={bridge.ui.copyCode} />}
+              <IconActionButton
+                label="重做"
+                onClick={() => bridge.ui.regenerate(message.turnId ?? message.id)}
+              >
+                <RefreshIcon className="h-3.5 w-3.5" />
+              </IconActionButton>
+              <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
+                {message.mode && (
+                  <span className={message.mode === "code" ? "text-amber" : "text-terracotta"}>
+                    {message.mode === "code" ? "Code" : "Chat"}
+                  </span>
+                )}
+                {message.modelId && <span>· {shortModel(message.modelId)}</span>}
+                {elapsedSec && <span>· {elapsedSec}</span>}
+                <UsageBadge message={message} />
+                {formatClock(message.completedAt ?? message.createdAt) && (
+                  <span>· {formatClock(message.completedAt ?? message.createdAt)}</span>
+                )}
+              </span>
+            </div>
           </div>
         )}
       </div>
@@ -150,6 +185,7 @@ function MessageRow({
 
   // assistant
   const reasoning = message.reasoning ?? "";
+  const elapsedSec = message.elapsedSec ?? "";
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       {reasoning.trim().length > 0 && (
@@ -166,7 +202,35 @@ function MessageRow({
       {message.content.length > 0 && (
         <MarkdownBlock text={message.content} streaming={streaming} className="mb-1" />
       )}
-      {!streaming && <UsageBadge message={message} />}
+      {!streaming && message.content.length > 0 && (
+        <div className="mt-2.5 flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <CopyButton text={message.content} onCopy={bridge.ui.copyCode} />
+            {message.turnId && (
+              <IconActionButton
+                label="重做"
+                onClick={() => bridge.ui.regenerate(message.turnId as string)}
+              >
+                <RefreshIcon className="h-3.5 w-3.5" />
+              </IconActionButton>
+            )}
+            <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
+              {message.mode && (
+                <span className={message.mode === "code" ? "text-amber" : "text-terracotta"}>
+                  {message.mode === "code" ? "Code" : "Chat"}
+                </span>
+              )}
+              {message.modelId && <span>· {shortModel(message.modelId)}</span>}
+              {elapsedSec && <span>· {elapsedSec}</span>}
+              <UsageBadge message={message} />
+              {formatClock(message.completedAt ?? message.createdAt) && (
+                <span>· {formatClock(message.completedAt ?? message.createdAt)}</span>
+              )}
+            </span>
+          </div>
+        </div>
+      )}
+      {!streaming && message.content.length === 0 && <UsageBadge message={message} />}
     </div>
   );
 }

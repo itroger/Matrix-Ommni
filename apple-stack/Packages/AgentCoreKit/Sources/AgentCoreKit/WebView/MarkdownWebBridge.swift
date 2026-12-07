@@ -73,6 +73,16 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     /// activity folding) exactly like the Web workbench.
     public var parts: [TranscriptPart]?
     public var elapsedSec: String?
+    /// Turn interaction mode ("chat" / "code") for the metadata row.
+    public var mode: String?
+    /// Full model id; the web layer renders the shortened form.
+    public var modelId: String?
+    /// Turn creation time (ISO) for the quiet clock label.
+    public var createdAt: String?
+    /// Turn completion time (ISO); the clock label prefers this.
+    public var completedAt: String?
+    /// Owning transcript entry id — the target for the regenerate intent.
+    public var turnId: String?
     public var error: String?
     public var interrupted: Bool?
     /// The answerable question is shown natively; hide the running card.
@@ -83,6 +93,9 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         reasoning: String? = nil, toolName: String? = nil,
         toolStatus: ToolStatus? = nil, streamState: StreamState = .done,
         parts: [TranscriptPart]? = nil, elapsedSec: String? = nil,
+        mode: String? = nil, modelId: String? = nil,
+        createdAt: String? = nil, completedAt: String? = nil,
+        turnId: String? = nil,
         error: String? = nil, interrupted: Bool? = nil,
         hideRunningQuestion: Bool? = nil
     ) {
@@ -96,6 +109,11 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         self.streamState = streamState
         self.parts = parts
         self.elapsedSec = elapsedSec
+        self.mode = mode
+        self.modelId = modelId
+        self.createdAt = createdAt
+        self.completedAt = completedAt
+        self.turnId = turnId
         self.error = error
         self.interrupted = interrupted
         self.hideRunningQuestion = hideRunningQuestion
@@ -120,6 +138,7 @@ public enum NativeEvent: Sendable {
     case copyCode(code: String, language: String?)
     case openLink(url: String)
     case fileAction(action: String, filePath: String, line: Int?)
+    case regenerate(messageId: String)
     case contentHeightChanged(height: Double)
     case scrollBottomChanged(isAtBottom: Bool)
     case error(message: String)
@@ -158,6 +177,8 @@ public final class MarkdownWebBridge: NSObject {
     public var onCopyCode: ((String, String?) -> Void)?
     public var onOpenLink: ((URL) -> Void)?
     public var onFileAction: ((String, String, Int?) -> Void)?
+    /// Per-message regenerate request (`turnId` of the assistant entry).
+    public var onRegenerate: ((String) -> Void)?
 
     public let webView: WKWebView
     private(set) var config: Configuration
@@ -399,6 +420,9 @@ public final class MarkdownWebBridge: NSObject {
         case .fileAction(let action, let path, let line):
             onFileAction?(action, path, line)
 
+        case .regenerate(let messageId):
+            onRegenerate?(messageId)
+
         case .contentHeightChanged(let height):
             #if DEBUG
             print("[MarkdownWebBridge] contentHeightChanged \(height)")
@@ -540,6 +564,9 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler, 
                   let filePath = dict["filePath"] as? String else { break }
             let line = dict["line"] as? Int
             return .fileAction(action: action, filePath: filePath, line: line)
+        case "regenerate":
+            guard let messageId = dict["messageId"] as? String else { break }
+            return .regenerate(messageId: messageId)
         case "contentHeightChanged":
             guard let height = (dict["height"] as? NSNumber)?.doubleValue else { break }
             return .contentHeightChanged(height: height)

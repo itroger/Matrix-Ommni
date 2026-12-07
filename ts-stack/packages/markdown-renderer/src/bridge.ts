@@ -288,6 +288,7 @@ export interface NativeBridgeHandle {
     copyCode(code: string, language?: string): void;
     openLink(url: string): void;
     fileAction(action: "preview" | "openInEditor", filePath: string, line?: number): void;
+    regenerate(messageId: string): void;
   };
 }
 
@@ -364,6 +365,9 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
       },
       fileAction(action, filePath, line) {
         postEvent("fileAction", { action, filePath, line });
+      },
+      regenerate(messageId) {
+        postEvent("regenerate", { messageId });
       },
     },
   };
