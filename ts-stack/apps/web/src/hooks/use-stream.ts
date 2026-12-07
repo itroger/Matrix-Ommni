@@ -172,6 +172,7 @@ export function useStream(
           role: "user",
           mode: current.mode,
           content,
+          ...(attachments?.length ? { attachments } : {}),
           tools: [],
           parts: [],
           diffs: [],
@@ -328,6 +329,7 @@ export function useStream(
       if (userIndex < 0) return;
 
       const userPrompt = transcript[userIndex]!.content;
+      const userAttachments = transcript[userIndex]!.attachments;
       const sid = store.activeSession?.id ?? null;
       // Wait for an in-flight "stop" so truncate does not race the abort.
       await omniStreamControl.abortInFlight;
@@ -341,7 +343,7 @@ export function useStream(
         latest.setIsRunning(false);
         latest.setLiveTps(0);
         latest.setTranscript(latest.transcript.slice(0, userIndex));
-        await sendMessage(userPrompt);
+        await sendMessage(userPrompt, userAttachments);
       } catch (err) {
         store.notify(err instanceof Error ? err.message : "重做失败", "error");
       }

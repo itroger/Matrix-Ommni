@@ -152,7 +152,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         mode: session.mode,
         platform: input.platform,
         content: input.content,
-        metadata: input.context ? { context: input.context } : {},
+        // Attachments ride inside metadata so history snapshots can render
+        // them in the transcript and later turns keep the full user input.
+        metadata: {
+          ...(input.context ? { context: input.context } : {}),
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        },
       });
     },
     runTurn: (session, input, assistantMessageId, signal) =>

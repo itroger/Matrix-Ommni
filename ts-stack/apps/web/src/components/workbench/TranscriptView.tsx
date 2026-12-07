@@ -11,6 +11,7 @@ import {
   ToolCallRow,
 } from "@matrix-agent/markdown-renderer";
 import type {
+  ChatAttachment,
   CodeDiffPayload,
   FormRequest,
   InteractionMode,
@@ -41,6 +42,64 @@ function formatClock(iso?: string, ms?: number): string {
   const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function formatAttachmentSize(bytes = 0): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/**
+ * Inline rendering of attachments uploaded with a user message: images show
+ * as thumbnails, everything else as a file chip. Mirrors the Composer's
+ * attachment bar styling.
+ */
+function UserAttachmentList({
+  attachments,
+  entryId,
+}: {
+  attachments: ChatAttachment[];
+  entryId: string;
+}) {
+  return (
+    <div className="flex max-w-[92%] flex-wrap justify-end gap-2 sm:max-w-[85%]">
+      {attachments.map((attachment, index) =>
+        attachment.mime.startsWith("image/") ? (
+          <a
+            key={`${entryId}-att-${index}`}
+            href={`data:${attachment.mime};base64,${attachment.data}`}
+            target="_blank"
+            rel="noreferrer"
+            title={attachment.name}
+            className="block overflow-hidden rounded-xl border border-border transition-opacity hover:opacity-90"
+          >
+            <img
+              src={`data:${attachment.mime};base64,${attachment.data}`}
+              alt={attachment.name}
+              className="max-h-44 max-w-[220px] object-cover"
+            />
+          </a>
+        ) : (
+          <div
+            key={`${entryId}-att-${index}`}
+            title={attachment.name}
+            className="flex h-11 max-w-full items-center gap-2 rounded-xl border border-border bg-sidebar/70 px-3 py-1.5 text-ink-muted sm:max-w-[220px]"
+          >
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface font-mono text-[9px] font-semibold uppercase text-ink-dim">
+              {attachment.name.split(".").pop()?.slice(0, 4) || "file"}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs text-ink">{attachment.name}</span>
+              <span className="block font-mono text-[10px] text-ink-dim">
+                {formatAttachmentSize(attachment.size)}
+              </span>
+            </span>
+          </div>
+        ),
+      )}
+    </div>
+  );
 }
 
 function DiffChips({
@@ -100,11 +159,17 @@ const UserRow = memo(function UserRow({
   onStartEdit,
   onRecallMessage,
 }: UserRowProps & { idx: number }) {
+  const attachments = entry.attachments ?? [];
   return (
     <div className="group flex flex-col items-end gap-1">
-      <div className="max-w-[92%] rounded-2xl sm:max-w-[85%] rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
-        <CollapsibleUserText text={entry.content} />
-      </div>
+      {entry.content.trim().length > 0 && (
+        <div className="max-w-[92%] rounded-2xl sm:max-w-[85%] rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
+          <CollapsibleUserText text={entry.content} />
+        </div>
+      )}
+      {attachments.length > 0 && (
+        <UserAttachmentList attachments={attachments} entryId={entry.id} />
+      )}
       <div className="flex items-center gap-0.5 pr-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100">
         <IconActionButton label="编辑" disabled={isRunning} onClick={() => onStartEdit(idx, entry.content)}>
           <PencilIcon className="h-3.5 w-3.5" />

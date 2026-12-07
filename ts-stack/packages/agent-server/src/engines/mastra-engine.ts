@@ -1,7 +1,7 @@
 import { Mastra } from "@mastra/core";
 import { Agent, type ToolsetsInput } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
-import { jsonSchema, tool, type CoreTool } from "ai";
+import { jsonSchema, tool, type CoreTool, type UserContent } from "ai";
 import { z } from "zod";
 import type {
   ModelTier,
@@ -50,6 +50,31 @@ export interface MastraEngineDeps {
  * - Built-in Mastra Memory tools (`memory_update_working_memory`, `memory_save_fact`, `memory_recall`)
  * - All registered MCP tools (macOS AppleScript Browser / Apps / Notes / Calendar / Git)
  */
+
+/** Hard cap on decoded textual attachment content injected into a prompt. */
+const ATTACHMENT_TEXT_LIMIT = 48_000;
+
+/** OpenAI-compatible providers routed by ModelRouter that cannot accept image parts. */
+const VISION_UNSUPPORTED_PROVIDERS: ReadonlySet<string> = new Set(["mlx", "deepseek"]);
+
+/** MIME patterns whose payloads can be safely decoded and inlined as prompt text. */
+const TEXTUAL_MIME_PATTERNS: RegExp[] = [
+  /^text\//,
+  /^application\/(json|xml|javascript|typescript|x-yaml|x-sh|toml)$/,
+  /^\w+\/(json|xml|yaml|csv)$/,
+];
+
+function isTextualMime(mime: string): boolean {
+  const normalized = mime.toLowerCase();
+  return TEXTUAL_MIME_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+function formatAttachmentBytes(bytes = 0): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / 1024 / 1024).toFixed(1)}MB`
+    : `${Math.max(1, Math.round(bytes / 1024))}KB`;
+}
+
 export class MastraChatEngine {
   private readonly deps: MastraEngineDeps;
   private readonly mastraToolParts = new Map<
@@ -155,6 +180,25 @@ export class MastraChatEngine {
         const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
         const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
         const sanitizedMessages = sanitizeConversationHistory(history);
+
+        // Rebuild the current turn's user message with attachment parts so the
+        // model actually receives uploaded files/images (chat mode previously
+        // dropped `input.attachments` entirely). The turn queue persists the
+        // user row right before runTurn, so the last sanitized message is
+        // always the current prompt.
+        const outgoingMessages: Array<
+          { role: "user"; content: string | UserContent } | { role: "assistant"; content: string }
+        > = sanitizedMessages.map((m) => ({ role: m.role, content: m.content }));
+        const attachmentContent = this.buildUserContentWithAttachments(input, resolved.provider);
+        if (attachmentContent) {
+          const last = outgoingMessages[outgoingMessages.length - 1];
+          if (last && last.role === "user") {
+            last.content = attachmentContent;
+          } else {
+            outgoingMessages.push({ role: "user", content: attachmentContent });
+          }
+        }
+
         const maxTokens = resolved.isLocal
           ? this.deps.config.MLX_MAX_TOKENS
           : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
@@ -163,7 +207,7 @@ export class MastraChatEngine {
           Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
 
         // Stream natively through Mastra's `Agent.stream()` lifecycle
-        const result = await managedAgent.stream(sanitizedMessages, {
+        const result = await managedAgent.stream(outgoingMessages, {
           instructions,
           toolsets,
           maxSteps: 6,
@@ -327,6 +371,68 @@ export class MastraChatEngine {
     } else {
       await runTurn();
     }
+  }
+
+  /**
+   * Builds the multimodal user content (text + image/file parts) for the
+   * current turn. Returns null when the turn carries no attachments, in which
+   * case the plain sanitized text message is used unchanged.
+   *
+   * - Textual attachments are decoded and inlined so the model can read them.
+   * - Images are sent as native image parts when the resolved provider's
+   *   OpenAI-compatible channel supports them; otherwise they degrade to an
+   *   explicit placeholder instead of hard-failing the whole request.
+   */
+  private buildUserContentWithAttachments(
+    input: SendMessageRequest,
+    provider: string,
+  ): UserContent | null {
+    const attachments = input.attachments ?? [];
+    if (attachments.length === 0) return null;
+
+    const supportsVision = !VISION_UNSUPPORTED_PROVIDERS.has(provider);
+    const parts: UserContent = [];
+    const text = input.content.trim();
+    if (text) {
+      parts.push({ type: "text", text });
+    }
+
+    for (const attachment of attachments) {
+      const mime = attachment.mime.toLowerCase();
+      const isImage = mime.startsWith("image/");
+
+      if (isImage && supportsVision) {
+        parts.push({
+          type: "image",
+          image: new Uint8Array(Buffer.from(attachment.data, "base64")),
+          ...(mime ? { mimeType: mime } : {}),
+        });
+        continue;
+      }
+
+      if (isTextualMime(attachment.mime)) {
+        const decoded = Buffer.from(attachment.data, "base64").toString("utf8");
+        parts.push({
+          type: "text",
+          text:
+            `[用户附件 ${attachment.name}（${attachment.mime}，${formatAttachmentBytes(attachment.size)}）]\n` +
+            "```\n" +
+            decoded.slice(0, ATTACHMENT_TEXT_LIMIT) +
+            (decoded.length > ATTACHMENT_TEXT_LIMIT ? "\n…（内容过长已截断）" : "") +
+            "\n```",
+        });
+        continue;
+      }
+
+      parts.push({
+        type: "text",
+        text: isImage
+          ? `[图片附件 ${attachment.name}（${attachment.mime}，${formatAttachmentBytes(attachment.size)}）— 当前模型通道不支持图片输入，无法查看图片内容]`
+          : `[二进制附件 ${attachment.name}（${attachment.mime}，${formatAttachmentBytes(attachment.size)}）— 无法解码为文本，模型无法读取其内容]`,
+      });
+    }
+
+    return parts;
   }
 
   private emitMastraToolStarted(

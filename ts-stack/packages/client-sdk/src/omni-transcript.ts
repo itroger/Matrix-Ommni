@@ -1,4 +1,5 @@
 import type {
+  ChatAttachment,
   CodeDiffPayload,
   EngineKind,
   InteractionMode,
@@ -35,6 +36,8 @@ export interface TranscriptEntry {
   modelId?: string;
   content: string;
   reasoning?: string;
+  /** Attachments uploaded with a user message (images render inline). */
+  attachments?: ChatAttachment[];
   tools: ToolCallItem[];
   /** Authoritative ordered parts from OpenCode; rendering prefers these once complete. */
   parts: TranscriptPart[];
@@ -330,6 +333,15 @@ export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
     const storedParts = Array.isArray(m.metadata?.parts)
       ? (m.metadata.parts as TranscriptPart[])
       : [];
+
+    // User-message attachments persisted by the turn queue (passthrough
+    // metadata key); surfaced so the transcript can render them after a
+    // refresh or reconnect.
+    const metadataRecord = m.metadata as Record<string, unknown> | undefined;
+    const rawAttachments = Array.isArray(metadataRecord?.attachments)
+      ? (metadataRecord.attachments as ChatAttachment[])
+      : [];
+
     const parts =
       m.role === "assistant"
         ? storedParts.length > 0
@@ -355,6 +367,7 @@ export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
       modelId: m.metadata?.modelId as string | undefined,
       content: m.content,
       reasoning,
+      ...(rawAttachments.length > 0 ? { attachments: rawAttachments } : {}),
       tools: storedParts.length > 0 ? toolsFromParts(parts) : mappedTools,
       parts,
       diffs: rawDiffs,
