@@ -31,10 +31,12 @@ export function useApprovals(client: OmniClient) {
 
   const replyForm = useCallback(
     async (formId: string, answer: Record<string, string | number | boolean | string[]>) => {
-      const sid = useOmniWorkbenchStore.getState().activeSession?.id;
-      if (!sid) return;
+      // The form carries the session it belongs to: submitting against the
+      // currently open session would answer another session's question.
+      const form = useOmniWorkbenchStore.getState().pendingForms.find((f) => f.id === formId);
+      if (!form) return;
       try {
-        await client.replyForm(sid, formId, answer);
+        await client.replyForm(form.sessionId, formId, answer);
         useOmniWorkbenchStore.getState().removePendingForm(formId);
         notify("已回答 OpenCode 问题", "success");
       } catch (err) {
@@ -46,10 +48,10 @@ export function useApprovals(client: OmniClient) {
 
   const cancelForm = useCallback(
     async (formId: string) => {
-      const sid = useOmniWorkbenchStore.getState().activeSession?.id;
-      if (!sid) return;
+      const form = useOmniWorkbenchStore.getState().pendingForms.find((f) => f.id === formId);
+      if (!form) return;
       try {
-        await client.cancelForm(sid, formId);
+        await client.cancelForm(form.sessionId, formId);
         useOmniWorkbenchStore.getState().removePendingForm(formId);
         notify("已取消 OpenCode 问题", "info");
       } catch (err) {

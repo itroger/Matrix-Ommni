@@ -18,12 +18,16 @@ import {
   type OmniWorkbenchState,
 } from "../state/omni-workbench-store.ts";
 
-/** Events the Web client applies regardless of the open session. */
+/**
+ * Events the Web client applies regardless of the open session. Forms are NOT
+ * included: a form belongs to the session that requested it (event.sessionId /
+ * form.sessionId), so a question from a background session must not surface in
+ * the currently open one. Approval requests are answered by id through a
+ * session-independent API, so they remain global.
+ */
 const GLOBAL_OMNI_EVENT_TYPES: ReadonlySet<string> = new Set([
   "approval.requested",
   "approval.resolved",
-  "form.requested",
-  "form.resolved",
   "session.updated",
 ]);
 

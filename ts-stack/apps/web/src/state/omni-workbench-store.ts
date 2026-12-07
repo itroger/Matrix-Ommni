@@ -120,7 +120,18 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
     })),
   removeSession: (sessionId) =>
     set((s) => ({ sessions: s.sessions.filter((item) => item.id !== sessionId) })),
-  setActiveSession: (activeSession) => set({ activeSession }),
+  // pendingForms belong to the active session only. Clear them whenever the
+  // active session identity changes (switch, new session, delete → null) so a
+  // background session's question never leaks into the newly opened one.
+  // selectSession refetches them via listForms right after switching.
+  setActiveSession: (activeSession) =>
+    set((s) => ({
+      activeSession,
+      pendingForms:
+        activeSession && s.activeSession && activeSession.id === s.activeSession.id
+          ? s.pendingForms
+          : [],
+    })),
   setMode: (mode) => set({ mode }),
   setWorkspacePath: (workspacePath) => set({ workspacePath }),
   setModelTierForMode: (mode, tier) =>
