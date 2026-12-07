@@ -45,9 +45,12 @@ export function postEvent<K extends keyof NativeEventMap>(
 type Listener = () => void;
 
 /**
- * Minimal observable store. `ChatMessage.content` / `.reasoning` are mutated
- * in place during streaming, and `bump()` triggers re-render; Streamdown
- * memoizes per-message, so a bump only re-renders the touched message.
+ * Minimal observable store. React 19 subscribes via
+ * `useSyncExternalStore(store.subscribe, () => store.messages)`, which skips
+ * re-render whenever `Object.is(prev, next)` holds — so EVERY mutation must
+ * install a fresh array reference, and the touched row gets a fresh object
+ * identity. Sibling rows keep theirs, so per-message memoization still means
+ * a bump only re-renders the touched message.
  */
 export class NativeChatStore {
   private _messages: ChatMessage[] = [];
@@ -113,26 +116,32 @@ export class NativeChatStore {
   }
 
   appendChunk(messageId: string, delta: string, target: StreamTarget): void {
-    const msg = this.findOrSpawnStreaming(messageId);
+    const { msg, next } = this.findOrSpawnStreaming(messageId);
     if (target === "reasoning") {
       msg.reasoning = (msg.reasoning ?? "") + delta;
     } else {
       msg.content += delta;
     }
     msg.streamState = "streaming";
+    // New array reference — required for useSyncExternalStore to see the
+    // change (Object.is on the old array would swallow the update).
+    this._messages = next;
     this.bump();
   }
 
   finishStream(messageId: string, usage: TokenUsage | null | undefined): void {
-    const msg = this._messages.find((m) => m.id === messageId);
-    if (msg) {
-      msg.streamState = "done";
-      if (usage) {
-        // Surface usage in the footer; the component layer reads it.
-        (msg as ChatMessage & { usage?: TokenUsage }).usage = usage;
-      }
-      this.bump();
+    const idx = this._messages.findIndex((m) => m.id === messageId);
+    if (idx < 0) return;
+    const prev = this._messages[idx]!;
+    const msg: ChatMessage = { ...prev, streamState: "done" };
+    if (usage) {
+      // Surface usage in the footer; the component layer reads it.
+      (msg as ChatMessage & { usage?: TokenUsage }).usage = usage;
     }
+    const next = this._messages.slice();
+    next[idx] = msg;
+    this._messages = next;
+    this.bump();
   }
 
   setTheme(theme: NativeTheme, fontSize: number): void {
@@ -152,9 +161,15 @@ export class NativeChatStore {
     this.bump();
   }
 
-  private findOrSpawnStreaming(messageId: string): ChatMessage {
-    const existing = this._messages.find((m) => m.id === messageId);
-    if (existing) return existing;
+  /** Locate a streaming row, cloning it (and the array) so the mutation is
+   *  visible to `useSyncExternalStore`; other rows keep their identities. */
+  private findOrSpawnStreaming(messageId: string): { msg: ChatMessage; next: ChatMessage[] } {
+    const idx = this._messages.findIndex((m) => m.id === messageId);
+    if (idx >= 0) {
+      const next = this._messages.slice();
+      next[idx] = { ...this._messages[idx]! };
+      return { msg: next[idx]!, next };
+    }
     const spawned: ChatMessage = {
       id: messageId,
       role: "assistant",
@@ -162,8 +177,7 @@ export class NativeChatStore {
       content: "",
       streamState: "streaming",
     };
-    this._messages.push(spawned);
-    return spawned;
+    return { msg: spawned, next: [...this._messages, spawned] };
   }
 }
 

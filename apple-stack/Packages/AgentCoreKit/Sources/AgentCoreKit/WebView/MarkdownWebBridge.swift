@@ -330,9 +330,20 @@ public final class MarkdownWebBridge: NSObject {
         buffer.delta = ""
         chunkBuffers[key] = buffer
 
-        let parts = key.split(separator: ":", maxSplits: 1)
-        let messageId = String(parts[0])
-        let target = parts.count > 1 ? String(parts[1]) : "content"
+        // Message IDs themselves contain ':' (e.g. "entryId:partId:diff:x"),
+        // while the target is a fixed leaf token ("content"/"reasoning"),
+        // so the key must be split from the RIGHT — a left split would
+        // truncate the ID and corrupt the target.
+        let messageId: String
+        let target: String
+        if let sep = key.lastIndex(of: ":") {
+            messageId = String(key[key.startIndex..<sep])
+            let tail = String(key[key.index(after: sep)...])
+            target = tail.isEmpty ? "content" : tail
+        } else {
+            messageId = key
+            target = "content"
+        }
         send(.init(type: "appendChunk", payload: .appendChunk(messageId: messageId, delta: delta, target: target)))
     }
 
