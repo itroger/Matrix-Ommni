@@ -40,7 +40,7 @@ public final class TranscriptBridgeSync {
         }
 
         var deltas: [(id: String, target: String, delta: String)] = []
-        var finished: [String] = []
+        var finished: [(id: String, usage: TokenUsageWire?)] = []
         var upserts: [ChatMessageWire] = []
 
         for (new, old) in zip(next, lastWires) {
@@ -63,7 +63,7 @@ public final class TranscriptBridgeSync {
 
             switch (old.streamState, new.streamState) {
             case (.streaming, .done):
-                finished.append(new.id)
+                finished.append((new.id, new.usage))
             case (.streaming, .streaming), (.done, .done), (.idle, .idle):
                 break
             default:
@@ -108,8 +108,8 @@ public final class TranscriptBridgeSync {
         }
         // finishStream flushes any in-flight chunk first, so it must come
         // after the deltas above.
-        for id in finished {
-            bridge.finishStream(messageId: id)
+        for item in finished {
+            bridge.finishStream(messageId: item.id, usage: item.usage)
         }
     }
 
@@ -136,7 +136,8 @@ public final class TranscriptBridgeSync {
             mode: String? = nil,
             modelId: String? = nil,
             createdAt: String? = nil,
-            completedAt: String? = nil
+            completedAt: String? = nil,
+            usage: TokenUsageWire? = nil
         ) {
             out.append(
                 ChatMessageWire(
@@ -153,7 +154,8 @@ public final class TranscriptBridgeSync {
                     modelId: modelId,
                     createdAt: createdAt,
                     completedAt: completedAt,
-                    turnId: turnId
+                    turnId: turnId,
+                    usage: usage
                 )
             )
             order += 1
@@ -185,6 +187,7 @@ public final class TranscriptBridgeSync {
                         createdAt: entry.createdAt,
                         completedAt: entry.completedAt,
                         turnId: entry.id,
+                        usage: Self.usageWire(entry.usage),
                         error: (entry.error?.isEmpty == false) ? entry.error : nil,
                         interrupted: entry.interrupted,
                         hideRunningQuestion: hideRunningQuestion
@@ -231,7 +234,8 @@ public final class TranscriptBridgeSync {
                         mode: entry.mode.rawValue,
                         modelId: entry.modelId,
                         createdAt: entry.createdAt,
-                        completedAt: entry.completedAt
+                        completedAt: entry.completedAt,
+                        usage: Self.usageWire(entry.usage)
                     )
                 }
             }
@@ -258,6 +262,15 @@ public final class TranscriptBridgeSync {
         }
 
         return out
+    }
+
+    /// `TokenUsage` (optional ints) → wire usage; nil when unreported.
+    private static func usageWire(_ usage: TokenUsage?) -> TokenUsageWire? {
+        guard let usage else { return nil }
+        let prompt = max(0, usage.promptTokens ?? 0)
+        let completion = max(0, usage.completionTokens ?? 0)
+        guard prompt + completion > 0 else { return nil }
+        return TokenUsageWire(promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion)
     }
 
     /// Mirrors the Web workbench's elapsed computation: "3.2s" once the

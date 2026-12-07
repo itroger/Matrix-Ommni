@@ -46,6 +46,8 @@ export interface ChatMessage {
   completedAt?: string;
   /** Owning transcript entry id — the target for intents like regenerate. */
   turnId?: string;
+  /** Token usage reported when the turn completed (cloud models). */
+  usage?: TokenUsage;
   /** Turn-level error text shown as a failure banner. */
   error?: string;
   /** Turn ended without a text answer because it was interrupted. */

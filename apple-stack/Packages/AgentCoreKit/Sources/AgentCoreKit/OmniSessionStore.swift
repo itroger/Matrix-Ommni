@@ -39,6 +39,8 @@ public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     public let createdAt: String
     /// Completion timestamp (ISO); set when the turn finishes streaming.
     public var completedAt: String? = nil
+    /// Token usage reported by `message.completed` (cloud models).
+    public var usage: TokenUsage? = nil
     /// True while the user message has no DB row yet (a queued turn whose
     /// prompt was only optimistically echoed); excluded from persisted-row
     /// counting and removed/reconciled by turn lifecycle events.
@@ -848,7 +850,7 @@ public final class OmniSessionStore {
             content,
             _,
             modelId,
-            _,
+            usage,
             reasoning,
             parts,
             finish,
@@ -882,6 +884,7 @@ public final class OmniSessionStore {
                 transcript[idx].finish = finish
                 transcript[idx].interrupted = interrupted ?? false
                 transcript[idx].completedAt = ISO8601DateFormatter().string(from: Date())
+                transcript[idx].usage = usage
                 if let errorMessage { transcript[idx].error = errorMessage }
             } else {
                 transcript.append(
@@ -906,7 +909,8 @@ public final class OmniSessionStore {
                         streaming: false,
                         error: errorMessage,
                         createdAt: ISO8601DateFormatter().string(from: Date()),
-                        completedAt: ISO8601DateFormatter().string(from: Date())
+                        completedAt: ISO8601DateFormatter().string(from: Date()),
+                        usage: usage
                     )
                 )
             }

@@ -83,6 +83,8 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     public var completedAt: String?
     /// Owning transcript entry id — the target for the regenerate intent.
     public var turnId: String?
+    /// Token usage reported when the turn completed (cloud models).
+    public var usage: TokenUsageWire?
     public var error: String?
     public var interrupted: Bool?
     /// The answerable question is shown natively; hide the running card.
@@ -95,7 +97,7 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         parts: [TranscriptPart]? = nil, elapsedSec: String? = nil,
         mode: String? = nil, modelId: String? = nil,
         createdAt: String? = nil, completedAt: String? = nil,
-        turnId: String? = nil,
+        turnId: String? = nil, usage: TokenUsageWire? = nil,
         error: String? = nil, interrupted: Bool? = nil,
         hideRunningQuestion: Bool? = nil
     ) {
@@ -114,13 +116,14 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         self.createdAt = createdAt
         self.completedAt = completedAt
         self.turnId = turnId
+        self.usage = usage
         self.error = error
         self.interrupted = interrupted
         self.hideRunningQuestion = hideRunningQuestion
     }
 }
 
-public struct TokenUsageWire: Codable, Sendable {
+public struct TokenUsageWire: Codable, Sendable, Equatable {
     public var promptTokens: Int
     public var completionTokens: Int
     public var totalTokens: Int
