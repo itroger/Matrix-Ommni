@@ -57,22 +57,7 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
         activeTasks.insert(ObjectIdentifier(task))
         lock.unlock()
 
-        let request = task.request
-        let url = request.url ?? URL(string: "app://local/index.html")!
-
-        let response = HTTPURLResponse(
-            url: url,
-            statusCode: 200,
-            httpVersion: "HTTP/1.1",
-            headerFields: [
-                "Content-Type": Self.mime(for: url),
-                "Cache-Control": "no-store",
-                "Access-Control-Allow-Origin": "*",   // ES module / fetch friendliness
-            ]
-        )!
-
-        guard isTaskActive(task) else { return }
-        task.didReceive(response)
+        let url = task.request.url ?? URL(string: "app://local/index.html")!
 
         // Resolve `app://local/<path>` → `<bundle>/WebAssets/<path>`.
         // Empty path (the bare origin) maps to index.html so the SPA router
@@ -81,6 +66,10 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
         subpath.removeFirstIfSlash()
 
         // Probe the production bundle first, then SPM staging bundles.
+        // Resolution happens BEFORE any response is constructed: the status
+        // code must reflect whether the resource actually exists, and a
+        // failing read must surface as didFailWithError without WebKit ever
+        // having seen a 200 for this task.
         var fileURL: URL?
         for candidate in candidateBundles {
             fileURL = candidate.url(
@@ -100,22 +89,39 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
                 url: url, statusCode: 404, httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": "text/plain"]
             )!
-            guard isTaskActive(task) else { return }
-            task.didReceive(notFound)
-            task.didReceive(Data("Not found: \(subpath)".utf8))
-            finishTask(task)
+            // Terminal sequence: response + data + finish in one locked
+            // section so `stop` cannot interleave.
+            performWhileActive(task) {
+                task.didReceive(notFound)
+                task.didReceive(Data("Not found: \(subpath)".utf8))
+                task.didFinish()
+            }
             return
         }
 
         do {
             let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
-            guard isTaskActive(task) else { return }
-            task.didReceive(data)
-            finishTask(task)
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": Self.mime(for: url),
+                    "Cache-Control": "no-store",
+                    "Access-Control-Allow-Origin": "*",   // ES module / fetch friendliness
+                ]
+            )!
+            performWhileActive(task) {
+                task.didReceive(response)
+                task.didReceive(data)
+                task.didFinish()
+            }
         } catch {
-            guard isTaskActive(task) else { return }
-            task.didFailWithError(error)
-            finishTask(task)
+            // Terminal failure. Report via didFailWithError ONLY — calling
+            // didFinish() afterwards (or on a task WebKit already stopped)
+            // throws an uncatchable NSInternalInconsistencyException and
+            // crashes the process.
+            failTask(task, error)
         }
     }
 
@@ -130,17 +136,33 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
 
     // MARK: - Internals
 
-    private func isTaskActive(_ task: WKURLSchemeTask) -> Bool {
+    /// Runs `body` while holding the state lock, only if `task` is still
+    /// active, and removes the task beforehand so the sequence is terminal.
+    ///
+    /// Performing the `did*` callbacks INSIDE the lock closes the race
+    /// where `webView(_:stop:)` cancels the task between the membership
+    /// check and the callback: `stop` blocks on the same lock until the
+    /// terminal sequence has fully completed. Calling `did*` on a task
+    /// WebKit already cancelled throws an uncatchable Objective-C
+    /// exception, so membership and callback must be one critical section.
+    private func performWhileActive(
+        _ task: WKURLSchemeTask,
+        _ body: () -> Void
+    ) {
         lock.lock()
         defer { lock.unlock() }
-        return activeTasks.contains(ObjectIdentifier(task))
+        guard activeTasks.remove(ObjectIdentifier(task)) != nil else { return }
+        body()
     }
 
-    private func finishTask(_ task: WKURLSchemeTask) {
+    /// Terminal failure path: `didFailWithError` only, never followed by
+    /// `didFinish` — WebKit treats that as a state-machine violation and
+    /// throws NSInternalInconsistencyException.
+    private func failTask(_ task: WKURLSchemeTask, _ error: Error) {
         lock.lock()
-        activeTasks.remove(ObjectIdentifier(task))
-        lock.unlock()
-        task.didFinish()
+        defer { lock.unlock() }
+        guard activeTasks.remove(ObjectIdentifier(task)) != nil else { return }
+        task.didFailWithError(error)
     }
 
     /// Common MIME types for the Vite render bundle plus Shiki/KaTeX assets.
