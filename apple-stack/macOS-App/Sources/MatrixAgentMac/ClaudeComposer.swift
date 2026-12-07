@@ -445,8 +445,9 @@ public struct ClaudeComposerCard: View {
             .padding(.top, 14)
             .padding(.bottom, 12)
 
+            // Web parity: `border-t border-border/60`.
             Rectangle()
-                .fill(palette.border.opacity(0.8))
+                .fill(palette.border.opacity(0.6))
                 .frame(height: 1)
 
             HStack(spacing: 8) {
@@ -489,10 +490,23 @@ public struct ClaudeComposerCard: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(palette.sidebar.opacity(0.55))
+            // Web parity: `rounded-b-2xl bg-sidebar/40` — the card-level
+            // `clipShape` below supplies the bottom rounding.
+            .background(palette.sidebar.opacity(0.4))
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+        // NOTE: use the closure form, NOT `.background(_:in:)`.
+        // `.background(palette.surface, in: RoundedRectangle(...))` carries
+        // a SwiftUI/macOS compositing defect: the `in:`-shape also clips the
+        // card's inner semi-transparent layers (the toolbar strip tint) by
+        // their own rounded corners, so the strip renders with rounded TOP
+        // corners instead of Web `rounded-b-2xl` parity (square top, rounded
+        // bottom). Verified via offscreen NSWindow renders — the closure
+        // form below draws the identical rounded surface with no such
+        // clipping side effect.
+        .background {
+            RoundedRectangle(cornerRadius: 16).fill(palette.surface)
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(
