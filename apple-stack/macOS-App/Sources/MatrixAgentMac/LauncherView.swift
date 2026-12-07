@@ -326,6 +326,13 @@ public struct LauncherView: View {
                             mutedColor: palette.inkDim
                         )
                     )
+                } else if entry.streaming && entry.tools.isEmpty {
+                    HStack(spacing: 6) {
+                        PulsingDots(color: accent)
+                        Text("正在生成…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.inkMuted)
+                    }
                 }
                 if let error = entry.error {
                     Label(error, systemImage: "exclamationmark.circle.fill")

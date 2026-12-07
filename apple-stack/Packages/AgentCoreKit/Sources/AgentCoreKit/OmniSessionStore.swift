@@ -450,6 +450,17 @@ public final class OmniSessionStore {
         }
     }
 
+    /// Flattened text shown by content-only views (e.g. macOS LauncherView) while a
+    /// message is still streaming. `message.completed` later replaces this with the
+    /// authoritative content.
+    private func streamingContent(from parts: [TranscriptPart]) -> String {
+        parts.compactMap { part -> String? in
+            guard part.kind == .text, let text = part.text, !text.isEmpty else { return nil }
+            return text
+        }
+        .joined(separator: "\n\n")
+    }
+
     private func tools(from parts: [TranscriptPart]) -> [TranscriptToolItem] {
         parts.compactMap { part in
             guard part.kind == .tool,
@@ -650,6 +661,8 @@ public final class OmniSessionStore {
             transcript[idx].parts = upsertPart(transcript[idx].parts, part: part)
             if part.kind == .tool {
                 transcript[idx].tools = tools(from: transcript[idx].parts)
+            } else {
+                transcript[idx].content = streamingContent(from: transcript[idx].parts)
             }
             transcript[idx].streaming = true
 
@@ -663,6 +676,7 @@ public final class OmniSessionStore {
                 kind: kind,
                 delta: delta
             )
+            transcript[idx].content = streamingContent(from: transcript[idx].parts)
             transcript[idx].streaming = true
 
         case let .messageCompleted(
