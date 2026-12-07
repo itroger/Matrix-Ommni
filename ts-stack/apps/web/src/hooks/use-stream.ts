@@ -5,6 +5,7 @@ import {
   countPersistedMessageRows,
   finalizeRunningParts,
   finalizeRunningTools,
+  type MCPToolSummary,
   type OmniClient,
   type OmniStreamState,
   reduceOmniEvent,
@@ -110,17 +111,33 @@ export function useStream(
   );
 
   const refreshTelemetry = useCallback(async () => {
+    const store = useOmniWorkbenchStore.getState();
     const [health, tools, approvals, list] = await Promise.all([
       client.getHealth().catch(() => null),
-      client.listMCPTools().catch(() => []),
+      // Code mode must mirror OpenCode's mcp.list (what CodeMcpPanel renders),
+      // not the Matrix Chat registry — same branch as the CLI's refreshStatus.
+      store.mode === "code"
+        ? client
+            .listOpenCodeMCP(store.workspacePath || undefined)
+            .then((servers): MCPToolSummary[] =>
+              servers.map((server) => ({
+                name: server.title || server.name,
+                serverId: server.name,
+                description: `OpenCode MCP · ${server.status}`,
+                riskLevel: "low",
+                inputSchema: {},
+              })),
+            )
+            .catch(() => [] as MCPToolSummary[])
+        : client.listMCPTools().catch(() => [] as MCPToolSummary[]),
       client.listPendingApprovals().catch(() => []),
       client.listSessions().catch(() => null),
     ]);
-    const store = useOmniWorkbenchStore.getState();
-    if (health) store.setHealth(health);
-    store.setMcpTools(tools);
-    store.setPendingApprovals(approvals);
-    if (list) store.setSessions(list);
+    const latest = useOmniWorkbenchStore.getState();
+    if (health) latest.setHealth(health);
+    latest.setMcpTools(tools);
+    latest.setPendingApprovals(approvals);
+    if (list) latest.setSessions(list);
   }, [client]);
 
   const sendMessage = useCallback(

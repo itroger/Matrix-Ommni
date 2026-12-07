@@ -85,11 +85,10 @@ export function useOmniWorkbench() {
     };
   }, []);
 
-  // All network initialization (telemetry, SSE, health/approval polling,
-  // session restore) runs only after the token probe has settled.
+  // All network initialization (SSE, health/approval polling, session
+  // restore) runs only after the token probe has settled.
   useEffect(() => {
     if (!authSettled) return;
-    void streamApi.refreshTelemetry();
     const savedWs =
       typeof window !== "undefined" ? window.localStorage.getItem("matrix-code-workspace") : null;
     if (savedWs) {
@@ -128,7 +127,17 @@ export function useOmniWorkbench() {
       clearInterval(approvalsInterval);
       clearToastTimer();
     };
-  }, [authSettled, client, streamApi.handleSSEEvent, streamApi.refreshTelemetry]);
+  }, [authSettled, client, streamApi.handleSSEEvent]);
+
+  // The MCP list must follow the active engine: Code mode reads OpenCode's
+  // mcp.list (scoped to the selected workspace), Chat mode reads the Matrix
+  // Chat registry. Re-fetch whenever the mode or workspace changes so the
+  // Inspector tab badge and Sidebar count never go stale after a switch.
+  const workspacePath = useOmniWorkbenchStore((s) => s.workspacePath);
+  useEffect(() => {
+    if (!authSettled) return;
+    void streamApi.refreshTelemetry();
+  }, [authSettled, client, mode, workspacePath, streamApi.refreshTelemetry]);
 
   // Restore last active session on page refresh so in-flight streams resume seamlessly
   useEffect(() => {
