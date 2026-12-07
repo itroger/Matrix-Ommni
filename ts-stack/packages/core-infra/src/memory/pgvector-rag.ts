@@ -90,8 +90,12 @@ export async function upsertRagDocument(
     chunks: RagChunkInput[];
   },
 ): Promise<RagDocument> {
-  // Batch-embed all chunks before opening the DB transaction
-  const batch = await embedder.embedBatch(input.chunks.map((c) => c.content));
+  // Batch-embed all chunks before opening the DB transaction.
+  // Chunks are stored passages → E5 "passage: " prefix.
+  const batch = await embedder.embedBatch(
+    input.chunks.map((c) => c.content),
+    { input: "passage" },
+  );
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -151,7 +155,17 @@ export async function upsertRagDocument(
 
 /**
  * Re-embeds all existing `rag_chunks` and `memory_entries` using the active EmbeddingProvider
- * (e.g. upgrading from local feature-hash vectors to neural `openai/text-embedding-3-small`).
+ * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/multilingual-e5-small-mlx`).
+ *
+ * Safety guarantees:
+ * - Refuses to run when a neural endpoint is configured but currently unreachable
+ *   (provider in `local-fallback` mode). Overwriting neural vectors with
+ *   feature-hash vectors would silently corrupt the entire index, since the two
+ *   embeddings live in completely unrelated vector spaces.
+ * - Embeds everything BEFORE writing and verifies no batch silently degraded to
+ *   the local fallback mid-flight.
+ * - Applies all row updates inside a single transaction, so a mid-reindex
+ *   failure cannot leave the corpus half-migrated between vector spaces.
  */
 export async function reindexAllEmbeddings(
   pool: Pool,
@@ -162,6 +176,21 @@ export async function reindexAllEmbeddings(
   ragChunksUpdated: number;
   memoriesUpdated: number;
 }> {
+  const info = embedder.getInfo();
+
+  if (info.endpoint) {
+    // Probe the provider first: a transient :8081 timeout must abort the
+    // reindex instead of overwriting the whole index with hash vectors.
+    const probe = await embedder.embed("reindex probe", { input: "passage" });
+    if (probe.provider === "local-fallback") {
+      throw new Error(
+        "Refusing to reindex: embedding endpoint is configured but currently unreachable " +
+          "(provider fell back to local feature-hash vectors). Overwriting neural vectors " +
+          "with hash vectors would corrupt the index. Retry once the embedding server is healthy.",
+      );
+    }
+  }
+
   const { rows: chunkRows } = await pool.query<{ id: string; content: string }>(
     `SELECT id, content FROM rag_chunks ORDER BY created_at ASC`,
   );
@@ -169,26 +198,53 @@ export async function reindexAllEmbeddings(
     `SELECT id, content FROM memory_entries ORDER BY created_at ASC`,
   );
 
-  const chunkBatch = await embedder.embedBatch(chunkRows.map((r) => r.content));
-  for (let i = 0; i < chunkRows.length; i++) {
-    await pool.query(`UPDATE rag_chunks SET embedding = $2::vector WHERE id = $1`, [
-      chunkRows[i]!.id,
-      formatVectorLiteral(chunkBatch.vectors[i]!),
-    ]);
+  const chunkBatch = await embedder.embedBatch(
+    chunkRows.map((r) => r.content),
+    { input: "passage" },
+  );
+  const memBatch = await embedder.embedBatch(memRows.map((r) => r.content), {
+    input: "passage",
+  });
+
+  if (info.endpoint) {
+    for (const batch of [chunkBatch, memBatch]) {
+      if (batch.provider === "local-fallback") {
+        throw new Error(
+          "Refusing to reindex: embedding degraded to local-fallback mid-flight; " +
+            "no rows were written.",
+        );
+      }
+    }
   }
 
-  const memBatch = await embedder.embedBatch(memRows.map((r) => r.content));
-  for (let i = 0; i < memRows.length; i++) {
-    await pool.query(`UPDATE memory_entries SET embedding = $2::vector WHERE id = $1`, [
-      memRows[i]!.id,
-      formatVectorLiteral(memBatch.vectors[i]!),
-    ]);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (let i = 0; i < chunkRows.length; i++) {
+      await client.query(`UPDATE rag_chunks SET embedding = $2::vector WHERE id = $1`, [
+        chunkRows[i]!.id,
+        formatVectorLiteral(chunkBatch.vectors[i]!),
+      ]);
+    }
+    for (let i = 0; i < memRows.length; i++) {
+      await client.query(`UPDATE memory_entries SET embedding = $2::vector WHERE id = $1`, [
+        memRows[i]!.id,
+        formatVectorLiteral(memBatch.vectors[i]!),
+      ]);
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
   }
 
-  const info = embedder.getInfo();
   return {
-    provider: info.provider,
-    model: info.model,
+    // Report the provider/model that actually produced the vectors, not the
+    // possibly-stale live info.
+    provider: chunkBatch.provider,
+    model: chunkBatch.model,
     ragChunksUpdated: chunkRows.length,
     memoriesUpdated: memRows.length,
   };
@@ -209,7 +265,8 @@ export async function searchRagChunks(
 
   const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
   const minSimilarity = options.minSimilarity ?? 0.08;
-  const { vector } = await embedder.embed(query);
+  // Retrieval query → E5 "query: " prefix (stored chunks use "passage: ").
+  const { vector } = await embedder.embed(query, { input: "query" });
   const vectorLiteral = formatVectorLiteral(vector);
 
   // Extract up to 6 meaningful keywords for hybrid lexical boost alongside pgvector cosine similarity

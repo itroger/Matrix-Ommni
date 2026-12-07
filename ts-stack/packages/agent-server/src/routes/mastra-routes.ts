@@ -206,10 +206,11 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
       const result = await store.reindexAllEmbeddings();
       return c.json(result);
     } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      // The store refuses to reindex while the embedding endpoint is down;
+      // surface that as 503 instead of a generic 500.
+      const status = message.includes("Refusing to reindex") ? 503 : 500;
+      return c.json({ error: message }, status);
     }
   });
 

@@ -53,7 +53,9 @@ export async function saveMemory(
   embedder: EmbeddingProvider,
   input: UpsertMemoryInput,
 ): Promise<MemoryEntry> {
-  const embedding = input.embedding ?? (await embedder.embed(input.content)).vector;
+  // Stored memory content is a passage → E5 "passage: " prefix.
+  const embedding =
+    input.embedding ?? (await embedder.embed(input.content, { input: "passage" })).vector;
   const vectorLiteral = formatVectorLiteral(embedding);
   const { rows } = await pool.query(
     `INSERT INTO memory_entries (session_id, source_mode, kind, content, embedding, importance, metadata)
@@ -119,7 +121,8 @@ export async function semanticRecall(
 ): Promise<MemoryEntry[]> {
   const limit = options?.limit ?? 6;
   const minSimilarity = options?.minSimilarity ?? 0.12;
-  const { vector } = await embedder.embed(query);
+  // Retrieval query → E5 "query: " prefix (stored memories use "passage: ").
+  const { vector } = await embedder.embed(query, { input: "query" });
   const vectorLiteral = formatVectorLiteral(vector);
 
   const { rows } = await pool.query(

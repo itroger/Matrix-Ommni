@@ -10,6 +10,19 @@ export interface EmbeddingInfo {
   endpoint: string | null;
 }
 
+/**
+ * E5-family models (e.g. `multilingual-e5-small`) are trained with an
+ * instruction prefix and require `"query: "` for retrieval queries and
+ * `"passage: "` for stored documents/memories. Mixing prefixed and
+ * unprefixed inputs silently degrades retrieval quality.
+ */
+export type EmbeddingInputKind = "query" | "passage";
+
+export interface EmbeddingOptions {
+  /** Defaults to `"passage"` (storage). Retrieval callers must pass `"query"`. */
+  input?: EmbeddingInputKind;
+}
+
 export interface EmbeddingResult {
   vector: number[];
   provider: string;
@@ -90,6 +103,20 @@ export class EmbeddingProvider {
       this.model = "local-feature-hash-1536";
       this.providerName = "local-fallback";
     }
+    // E5 models need "query: " / "passage: " prefixes (see EmbeddingInputKind).
+    this.usesE5Prefix = /(^|[^a-z0-9])e5([^a-z0-9]|$)/i.test(this.model);
+  }
+
+  private readonly usesE5Prefix: boolean;
+
+  /**
+   * Prepends the E5 instruction prefix when the active model requires it.
+   * Idempotent: texts that already carry a prefix are left untouched.
+   */
+  private applyE5Prefix(text: string, kind: EmbeddingInputKind): string {
+    if (!this.usesE5Prefix) return text;
+    if (text.startsWith("query: ") || text.startsWith("passage: ")) return text;
+    return `${kind === "query" ? "query: " : "passage: "}${text}`;
   }
 
   getInfo(): EmbeddingInfo {
@@ -115,8 +142,8 @@ export class EmbeddingProvider {
     }
   }
 
-  async embed(text: string): Promise<EmbeddingResult> {
-    const res = await this.embedBatch([text]);
+  async embed(text: string, options?: EmbeddingOptions): Promise<EmbeddingResult> {
+    const res = await this.embedBatch([text], options);
     return {
       vector: res.vectors[0] ?? computeLocalEmbedding(text),
       provider: res.provider,
@@ -124,7 +151,11 @@ export class EmbeddingProvider {
     };
   }
 
-  async embedBatch(texts: string[]): Promise<BatchEmbeddingResult> {
+  async embedBatch(
+    texts: string[],
+    options?: EmbeddingOptions,
+  ): Promise<BatchEmbeddingResult> {
+    const kind: EmbeddingInputKind = options?.input ?? "passage";
     if (texts.length === 0) {
       const info = this.getInfo();
       return { vectors: [], provider: info.provider, model: info.model };
@@ -147,13 +178,16 @@ export class EmbeddingProvider {
 
     for (let i = 0; i < texts.length; i++) {
       const text = (texts[i] ?? "").slice(0, 8000);
-      const key = this.cacheKey(text);
+      // The E5 prefix is part of the remote input (and therefore of the cache
+      // key), so "query:" and "passage:" variants never collide.
+      const inputText = this.applyE5Prefix(text, kind);
+      const key = this.cacheKey(inputText);
       const cached = this.cache.get(key);
       if (cached) {
         results[i] = cached;
       } else {
         missingIndices.push(i);
-        missingTexts.push(text || " ");
+        missingTexts.push(inputText || " ");
       }
     }
 
