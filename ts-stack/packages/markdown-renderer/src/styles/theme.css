@@ -141,6 +141,33 @@
   --font-serif: "Tiempos Text", "Source Serif 4", "New York", "Songti SC", "STSong", "Noto Serif SC", Georgia, Cambria, "Times New Roman", serif;
   --font-sans: "Styrene B", "Anthropic Sans", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
   --font-mono: "Berkeley Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  /* Resting opacity of the per-turn quiet action/metadata rows (copy /
+     redo icons + mode/model/clock labels). Raised for translucent hosts
+     below so the bars stay readable on the vibrancy panel material. */
+  --action-row-rest-opacity: 0.6;
+}
+
+/* Translucent-host contrast boost (macOS floating launcher).
+   The panel's page background is transparent (see the
+   `html[data-translucent="true"]` background rule below), so the muted
+   ink tokens that were tuned against an OPAQUE canvas sit directly on
+   the vibrancy material — the post-answer / post-prompt action bars
+   (`text-ink-dim` icons and metadata rows at 60% wrapper opacity) turned
+   near-invisible in BOTH themes. In this host only, lift the dim/muted
+   tokens toward the foreground ink so quiet affordances stay readable.
+   Specificity: `html[data-translucent="true"]` (0,1,1) overrides the
+   `.dark` (0,1,0) block, and the `.dark` combination (0,2,1) wins over
+   the light one — deterministic in both themes. */
+html[data-translucent="true"] {
+  --cl-ink-dim: #5c574f;
+  --cl-ink-muted: #46413a;
+  --action-row-rest-opacity: 0.85;
+}
+html[data-translucent="true"].dark {
+  --cl-ink-dim: #a8a095;
+  --cl-ink-muted: #beb6ab;
+  --action-row-rest-opacity: 0.8;
 }
 
 html,

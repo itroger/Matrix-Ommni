@@ -105,7 +105,7 @@ function PartsTurnRow({
           <div className="mt-2.5 flex flex-col gap-1.5">
             {/* Actions first (most used), then quiet metadata — identical to
                 the Web workbench row (复制 / 重做 / mode / model / time). */}
-            <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <div className="flex flex-wrap items-center gap-1 opacity-(--action-row-rest-opacity) transition-opacity group-hover:opacity-100 focus-within:opacity-100">
               {copyText.length > 0 && <CopyButton text={copyText} onCopy={bridge.ui.copyCode} />}
               <IconActionButton
                 label="重做"
@@ -345,7 +345,7 @@ function MessageRow({
       )}
       {!streaming && message.content.length > 0 && (
         <div className="mt-2.5 flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <div className="flex flex-wrap items-center gap-1 opacity-(--action-row-rest-opacity) transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             <CopyButton text={message.content} onCopy={bridge.ui.copyCode} />
             {message.turnId && (
               <IconActionButton
