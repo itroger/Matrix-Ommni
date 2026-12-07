@@ -13,6 +13,8 @@ interface PendingGate {
   timer: ReturnType<typeof setTimeout>;
   resolve: (approved: boolean, decision?: ApprovalDecision) => void;
   detachAbort?: () => void;
+  /** Resource scope the session grant is pinned to (e.g. the exact shell command). */
+  scope?: string;
 }
 
 export interface RequestApprovalInput {
@@ -25,6 +27,13 @@ export interface RequestApprovalInput {
   timeoutMs?: number;
   /** Cancels the wait when the owning turn is aborted. */
   signal?: AbortSignal;
+  /**
+   * Narrows a session-level grant to one resource scope (e.g. the exact shell
+   * command, URL, or path). Without a scope the grant covers every call of the
+   * same tool for the rest of the session — never pass a bare action like
+   * `shell` for operations whose arguments can vary in risk.
+   */
+  scope?: string;
 }
 
 /**
@@ -42,8 +51,8 @@ export class ApprovalGate {
     this.bus = bus;
   }
 
-  private allowlistKey(sessionId: string, toolName: string): string {
-    return `${sessionId}::${toolName}`;
+  private allowlistKey(sessionId: string, toolName: string, scope?: string): string {
+    return scope ? `${sessionId}::${toolName}::${scope}` : `${sessionId}::${toolName}`;
   }
 
   async requireApproval(input: RequestApprovalInput): Promise<{
@@ -55,7 +64,7 @@ export class ApprovalGate {
       return { approved: true };
     }
 
-    if (this.sessionAllowlist.has(this.allowlistKey(input.sessionId, input.toolName))) {
+    if (this.sessionAllowlist.has(this.allowlistKey(input.sessionId, input.toolName, input.scope))) {
       return { approved: true, decision: "approve_session" };
     }
 
@@ -151,7 +160,7 @@ export class ApprovalGate {
       };
 
       detachAbort = () => input.signal?.removeEventListener("abort", onAbort);
-      this.pending.set(request.id, { request, timer, resolve: finish, detachAbort });
+      this.pending.set(request.id, { request, timer, resolve: finish, detachAbort, scope: input.scope });
 
       if (input.signal?.aborted) {
         void onAbort();
@@ -199,7 +208,9 @@ export class ApprovalGate {
     }
 
     if (decision === "approve_session") {
-      this.sessionAllowlist.add(this.allowlistKey(gate.request.sessionId, gate.request.toolName));
+      this.sessionAllowlist.add(
+        this.allowlistKey(gate.request.sessionId, gate.request.toolName, gate.scope),
+      );
     }
     gate.resolve(decision !== "deny", decision);
 

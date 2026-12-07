@@ -201,4 +201,51 @@ describe("ApprovalGate abort handling", () => {
     expect(late).toBeNull();
     await expect(pending).resolves.toMatchObject({ approved: false });
   });
+
+  test("approve_session is pinned to the resource scope, not the bare action", async () => {
+    const { store, requests } = createFakeStore();
+    const gate = new ApprovalGate(store as unknown as PgVectorStore, new SSEEventBus());
+
+    const pending = gate.requireApproval({
+      sessionId: SESSION_ID,
+      engine: "opencode",
+      toolName: "shell",
+      riskLevel: "high",
+      summary: "git status",
+      payload: {},
+      scope: "git status",
+    });
+    await tick();
+    await gate.submitDecision(requests[0]!.id, "approve_session", "web");
+    await expect(pending).resolves.toMatchObject({ approved: true });
+
+    // The exact approved scope is allowlisted for the session…
+    await expect(
+      gate.requireApproval({
+        sessionId: SESSION_ID,
+        engine: "opencode",
+        toolName: "shell",
+        riskLevel: "high",
+        summary: "git status again",
+        payload: {},
+        scope: "git status",
+      }),
+    ).resolves.toMatchObject({ approved: true });
+    expect(requests.length).toBe(1);
+
+    // …but any other command must still ask.
+    const other = gate.requireApproval({
+      sessionId: SESSION_ID,
+      engine: "opencode",
+      toolName: "shell",
+      riskLevel: "high",
+      summary: "rm -rf build",
+      payload: {},
+      scope: "rm -rf build",
+    });
+    await tick();
+    expect(requests.length).toBe(2);
+    await gate.submitDecision(requests[1]!.id, "deny", "web");
+    await expect(other).resolves.toMatchObject({ approved: false });
+  });
 });
