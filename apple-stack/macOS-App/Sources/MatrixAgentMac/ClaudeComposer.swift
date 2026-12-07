@@ -123,21 +123,15 @@ public struct ClaudeModelPickerButton: View {
                     .animation(.easeInOut(duration: 0.15), value: isPopoverPresented)
             }
             .padding(.horizontal, compact ? 8 : 10)
-            .padding(.vertical, compact ? 5 : 6)
+            .frame(height: 32)
             .background(
-                (isPopoverPresented || isButtonHovered) ? palette.surfaceHover : Color.clear,
-                in: RoundedRectangle(cornerRadius: 10)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(
-                        isPopoverPresented ? palette.borderStrong : Color.clear,
-                        lineWidth: 1
-                    )
+                (isPopoverPresented || isButtonHovered) ? palette.surfaceActive : Color.clear,
+                in: RoundedRectangle(cornerRadius: 12)
             )
         }
         .buttonStyle(.wideHitPlain)
         .onHover { isButtonHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isButtonHovered)
         .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
             popoverContent
         }
@@ -147,7 +141,7 @@ public struct ClaudeModelPickerButton: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("选择模型与推理源")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(palette.inkDim)
                 Spacer()
                 Text(store.mode.displayName)
@@ -171,6 +165,7 @@ public struct ClaudeModelPickerButton: View {
                     : (effectiveTier == .cloudFast || effectiveTier == .cloudReasoning)
                 let isHovered = hoveredId == opt.id
 
+                // Web parity: `selected ? bg-surface-hover : hover:bg-surface-active/70`.
                 Button {
                     store.setModelSelection(
                         opt.tier,
@@ -178,21 +173,18 @@ public struct ClaudeModelPickerButton: View {
                     )
                     isPopoverPresented = false
                 } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9)
-                                .fill(opt.tint.opacity(0.14))
-                                .frame(width: 28, height: 28)
-                            Image(systemName: opt.icon)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(opt.tint)
-                        }
-                        .padding(.top, 2)
+                    HStack(alignment: .top, spacing: 6) {
+                        // Web parity: inline h-3.5 source icon before the title
+                        // (no tinted 28pt tile).
+                        Image(systemName: opt.icon)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(opt.tint)
+                            .padding(.top, 1.5)
 
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(opt.title)
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(palette.ink)
 
                                 HStack(spacing: 4) {
@@ -225,28 +217,35 @@ public struct ClaudeModelPickerButton: View {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(palette.terracotta)
-                                .padding(.top, 4)
+                                .padding(.top, 2)
                         }
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 8)
                     .background(
                         isSelected
-                            ? palette.surfaceActive
-                            : (isHovered ? palette.surfaceHover : Color.clear),
+                            ? palette.surfaceHover
+                            : (isHovered ? palette.surfaceActive : Color.clear),
                         in: RoundedRectangle(cornerRadius: 12)
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.wideHitPlain)
                 .onHover { over in
-                    hoveredId = over ? opt.id : (hoveredId == opt.id ? nil : hoveredId)
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        hoveredId = over ? opt.id : (hoveredId == opt.id ? nil : hoveredId)
+                    }
                 }
             }
         }
-        .padding(8)
-        .frame(width: 356)
+        .padding(6)
+        .frame(width: 320)
         .background(palette.surface)
+        .overlay(
+            // Web parity: `border border-border-strong/80`.
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(palette.borderStrong.opacity(0.8), lineWidth: 1)
+        )
     }
 }
 
@@ -283,6 +282,8 @@ public struct ClaudeComposerCard: View {
 
     @FocusState private var isFocused: Bool
     @State private var isWsHovered = false
+    @State private var isSendHovered = false
+    @State private var isStopHovered = false
     @State private var attachments: [ComposerAttachment] = []
     @State private var attachmentError: String?
     @State private var dragActive = false
@@ -387,7 +388,7 @@ public struct ClaudeComposerCard: View {
 
             chatTextField
 
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 attachButton
                 Spacer()
                 ClaudeModelPickerButton(store: store, palette: palette, compact: false)
@@ -450,36 +451,43 @@ public struct ClaudeComposerCard: View {
                 .fill(palette.border.opacity(0.6))
                 .frame(height: 1)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 attachButton
 
                 if let onPickWorkspace {
+                    // Web parity: `inline-flex h-8 rounded-xl px-2.5 text-xs
+                    // text-amber hover:bg-surface-hover` — a plain amber pill
+                    // (no persistent border / tinted background).
                     Button(action: onPickWorkspace) {
                         HStack(spacing: 6) {
-                            Image(systemName: "folder.fill")
-                                .font(.system(size: 12))
+                            Image(systemName: "folder")
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(palette.amber)
                             Text(workspaceDisplayName)
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .font(.system(size: 12, weight: .medium, design: .monospaced))
                                 .foregroundStyle(palette.amber)
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(palette.amber.opacity(0.75))
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5.5)
+                        .padding(.leading, 4)
+                        .padding(.trailing, 10)
+                        .frame(height: 32)
                         .background(
-                            isWsHovered ? palette.surfaceHover : palette.surface.opacity(0.7),
-                            in: RoundedRectangle(cornerRadius: 10)
+                            isWsHovered ? palette.surfaceActive : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 12)
                         )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .strokeBorder(palette.amber.opacity(0.28), lineWidth: 0.8)
-                        )
+                        // `alignment: .leading` is essential: a bare
+                        // `frame(maxWidth:)` is flexible, so the outer HStack
+                        // feeds it spare width and CENTERS the pill inside —
+                        // producing a phantom ~20pt gap between "+" and the
+                        // folder icon.
+                        .frame(maxWidth: 160, alignment: .leading)
                     }
                     .buttonStyle(.wideHitPlain)
                     .onHover { isWsHovered = $0 }
+                    .animation(.easeOut(duration: 0.12), value: isWsHovered)
                     .help(store.workspacePath.isEmpty ? "选择项目目录" : store.workspacePath)
                 }
 
@@ -510,9 +518,16 @@ public struct ClaudeComposerCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(
-                    isFocused ? palette.amber.opacity(0.7) : palette.amber.opacity(0.35),
+                    isFocused ? palette.amber.opacity(0.65) : palette.amber.opacity(0.35),
                     lineWidth: isFocused ? 1.3 : 1
                 )
+        )
+        .overlay(
+            // Web parity: `focus-within:ring-4 focus-within:ring-amber/8` —
+            // subtle amber focus tint (same strategy as the chat card's
+            // terracotta ring).
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(palette.amber.opacity(isFocused ? 0.35 : 0), lineWidth: 2)
         )
         .overlay(dropOverlay)
         .shadow(
@@ -541,8 +556,8 @@ public struct ClaudeComposerCard: View {
             Image(systemName: "plus")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(palette.inkDim)
-                .frame(width: 32, height: 32)
-                .background(Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                .frame(width: 28, height: 28)
+                .background(Color.clear, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(ComposerIconButtonStyle(palette: palette))
         .help("添加文件/图片附件")
@@ -805,6 +820,7 @@ public struct ClaudeComposerCard: View {
     private var sendOrStopButton: some View {
         Group {
             if store.isRunning {
+                // Web parity: `bg-crimson/15 hover:bg-crimson/25 rounded-xl`.
                 Button {
                     Task { await store.abortGeneration() }
                 } label: {
@@ -812,25 +828,48 @@ public struct ClaudeComposerCard: View {
                         .font(.system(size: 11))
                         .foregroundStyle(palette.crimson)
                         .frame(width: 32, height: 32)
-                        .background(palette.crimson.opacity(0.16), in: RoundedRectangle(cornerRadius: 11))
-                }
-                .buttonStyle(.wideHitPlain)
-                .help("中断生成 (Esc)")
-            } else {
-                Button(action: submitDraft) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(canSend ? .white : palette.inkDim)
-                        .frame(width: 32, height: 32)
                         .background(
-                            canSend
-                                ? (store.mode == .code ? palette.amber : palette.terracotta)
-                                : palette.surfaceHover,
-                            in: RoundedRectangle(cornerRadius: 11)
+                            palette.crimson.opacity(isStopHovered ? 0.25 : 0.15),
+                            in: RoundedRectangle(cornerRadius: 12)
                         )
                 }
                 .buttonStyle(.wideHitPlain)
+                .onHover { isStopHovered = $0 }
+                .animation(.easeOut(duration: 0.12), value: isStopHovered)
+                .help("中断生成 (Esc)")
+            } else {
+                // Web parity:
+                // - code: `bg-amber text-terracotta-fg hover:opacity-90 shadow-xs`
+                // - chat: `bg-terracotta hover:bg-terracotta-hover shadow-xs`
+                // - disabled: `bg-surface-hover text-ink-dim opacity-50`.
+                Button(action: submitDraft) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(canSend ? palette.terracottaFg : palette.inkDim)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            canSend
+                                ? (store.mode == .code
+                                    ? palette.amber
+                                    : (isSendHovered ? palette.terracottaHover : palette.terracotta))
+                                : palette.surfaceHover,
+                            in: RoundedRectangle(cornerRadius: 12)
+                        )
+                        .opacity(
+                            canSend
+                                ? ((isSendHovered && store.mode == .code) ? 0.9 : 1.0)
+                                : 0.5
+                        )
+                        .shadow(
+                            color: .black.opacity(canSend ? 0.15 : 0),
+                            radius: 1.5,
+                            y: 1
+                        )
+                }
+                .buttonStyle(.wideHitPlain)
+                .onHover { isSendHovered = $0 }
                 .disabled(!canSend)
+                .animation(.easeOut(duration: 0.12), value: isSendHovered)
                 .help("发送 (Enter)")
             }
         }
@@ -915,8 +954,8 @@ private struct ComposerIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                (isHovered && !configuration.isPressed) ? palette.surfaceHover : Color.clear,
-                in: RoundedRectangle(cornerRadius: 10)
+                (isHovered && !configuration.isPressed) ? palette.surfaceActive : Color.clear,
+                in: RoundedRectangle(cornerRadius: 12)
             )
             .foregroundStyle(isHovered ? palette.ink : palette.inkDim)
             .onHover { isHovered = $0 }

@@ -15,6 +15,10 @@ public struct ClaudePalette: Sendable {
     public let inkDim: Color
 
     public let terracotta: Color
+    public let terracottaHover: Color
+    /// Web `terracotta-fg`: foreground paired with terracotta/amber fills —
+    /// white in light scheme, near-black in dark scheme.
+    public let terracottaFg: Color
     public let amber: Color
     public let sage: Color
     public let crimson: Color
@@ -31,6 +35,8 @@ public struct ClaudePalette: Sendable {
         inkMuted: Color(hex: 0x5C574F),
         inkDim: Color(hex: 0x8B847A),
         terracotta: Color(hex: 0xC86242),
+        terracottaHover: Color(hex: 0xB85637),
+        terracottaFg: .white,
         amber: Color(hex: 0xB87B28),
         sage: Color(hex: 0x3D8B52),
         crimson: Color(hex: 0xC44848)
@@ -48,6 +54,8 @@ public struct ClaudePalette: Sendable {
         inkMuted: Color(hex: 0xA8A095),
         inkDim: Color(hex: 0x766F66),
         terracotta: Color(hex: 0xD97757),
+        terracottaHover: Color(hex: 0xE28769),
+        terracottaFg: Color(hex: 0x141311),
         amber: Color(hex: 0xE0A458),
         sage: Color(hex: 0x6FAF7B),
         crimson: Color(hex: 0xD96B6B)
