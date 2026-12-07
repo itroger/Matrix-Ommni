@@ -240,12 +240,11 @@ public struct ClaudeModelPickerButton: View {
         }
         .padding(6)
         .frame(width: 320)
+        // Keep a single background: the opaque surface fill gets clipped to
+        // the system NSPopover window's own corner radius. Drawing an extra
+        // stroke with a different radius (16pt) on top made two rounded
+        // rectangles with mismatched corners visible at the popover edges.
         .background(palette.surface)
-        .overlay(
-            // Web parity: `border border-border-strong/80`.
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(palette.borderStrong.opacity(0.8), lineWidth: 1)
-        )
     }
 }
 
