@@ -14,6 +14,10 @@ public struct LauncherView: View {
     let capturedContext: PromptContext?
     let onOpenMainWindow: () -> Void
     let onDismiss: () -> Void
+    /// Restores the floating panel after a modal dialog (workspace
+    /// NSOpenPanel) closes — the panel stays keyable but not key while a
+    /// modal runs, so it must be re-fronted without rebuilding content.
+    let onPanelReveal: () -> Void
 
     /// Floating-panel bridge (injected by `AppDelegate.openLauncher`).
     /// Independent instance: own WKWebView, own scheme handler, own JS store.
@@ -118,6 +122,13 @@ public struct LauncherView: View {
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        // The launcher is an `NSHostingView` inside a borderless `NSPanel` —
+        // not a SwiftUI window presentation — so `.preferredColorScheme` is a
+        // no-op here. Force the scheme into the environment instead, so the
+        // transcript `MarkdownSessionWebView` picks it up and pushes
+        // `setTheme` to its bridge, keeping the WKWebView's markdown theme in
+        // lockstep with `matrix-mac-theme` (and the native palette above).
+        .environment(\.colorScheme, activeScheme)
         .preferredColorScheme(activeScheme)
         .frame(width: 720, height: 560)
         .animation(.easeOut(duration: 0.18), value: store.pendingApprovals.count)
@@ -154,7 +165,12 @@ public struct LauncherView: View {
             }
 
             Spacer(minLength: 8)
-            ClaudeModelPickerButton(store: store, palette: palette, compact: true)
+            // Code mode shows the full model picker inside the composer
+            // card (matching the main workbench), so the header keeps the
+            // compact picker only for the chat pill.
+            if store.mode == .chat {
+                ClaudeModelPickerButton(store: store, palette: palette, compact: true)
+            }
 
             HStack(spacing: 2) {
                 headerButton("square.and.pencil", help: "新建对话") {
@@ -387,30 +403,8 @@ public struct LauncherView: View {
 
     private var composerSection: some View {
         VStack(spacing: 7) {
-            ClaudeComposerCard(
-                store: store,
-                draft: $draft,
-                palette: palette,
-                isDark: activeScheme == .dark,
-                compact: true,
-                onSubmit: submit
-            )
-
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(store.isRunning ? accent : palette.sage)
-                    .frame(width: 5, height: 5)
-                Text(store.isRunning ? "正在生成 · 可随时中断" : (store.mode == .code ? "OpenCode 工作区" : "本地与云端模型"))
-                Spacer()
-                Text("↵ 发送")
-                Text("·")
-                Text("⇧↵ 换行")
-                Text("·")
-                Text("esc 收起")
-            }
-            .font(.system(size: 10))
-            .foregroundStyle(palette.inkDim)
-            .padding(.horizontal, 5)
+            composerCard
+            launcherHintRow
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -421,6 +415,75 @@ public struct LauncherView: View {
                 .fill(palette.border.opacity(0.65))
                 .frame(height: 1)
         }
+    }
+
+    /// Code mode mounts the exact same full composer card as the main
+    /// workbench (workspace picker + model picker + status strip); chat
+    /// keeps the compact pill whose model picker lives in the header.
+    private var composerCard: some View {
+        let pickWorkspace: (() -> Void)? = store.mode == .code
+            ? { pickWorkspaceDirectory() }
+            : nil
+        return ClaudeComposerCard(
+            store: store,
+            draft: $draft,
+            palette: palette,
+            isDark: activeScheme == .dark,
+            isHero: store.transcript.isEmpty,
+            compact: store.mode == .chat,
+            onSubmit: submit,
+            onPickWorkspace: pickWorkspace
+        )
+    }
+
+    private var launcherHintRow: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(store.isRunning ? accent : palette.sage)
+                .frame(width: 5, height: 5)
+            Text(store.isRunning ? "正在生成 · 可随时中断" : (store.mode == .code ? "OpenCode 工作区" : "本地与云端模型"))
+            Spacer()
+            // Send / newline hints move into the composer's status strip
+            // once Code mode shows the full card — keep them here only for
+            // the compact chat pill.
+            if store.mode == .chat {
+                Text("↵ 发送")
+                Text("·")
+                Text("⇧↵ 换行")
+                Text("·")
+            }
+            Text("esc 收起")
+        }
+        .font(.system(size: 10))
+        .foregroundStyle(palette.inkDim)
+        .padding(.horizontal, 5)
+    }
+
+    /// Same directory picker as the main workbench: NSOpenPanel updates
+    /// the store and persists the workspace onto the active code session,
+    /// so the floating launcher stays in lockstep with the workbench.
+    private func pickWorkspaceDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "选择项目目录"
+        if !store.workspacePath.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: store.workspacePath)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            let path = url.path
+            store.workspacePath = path
+            if let active = store.activeSession, active.mode == .code {
+                Task {
+                    _ = try? await store.client.updateSessionWorkspace(sessionId: active.id, workspacePath: path)
+                }
+            }
+        }
+        // The modal session stole key focus from the panel (which stayed
+        // on screen); bring the launcher back to key so typing resumes
+        // without a click.
+        onPanelReveal()
     }
 
     private func submit() {

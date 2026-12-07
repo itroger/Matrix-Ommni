@@ -123,7 +123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.panelController.hide()
                     self?.onRequestOpenMainWindow?()
                 },
-                onDismiss: { [weak self] in self?.panelController.hide() }
+                onDismiss: { [weak self] in self?.panelController.hide() },
+                onPanelReveal: { [weak self] in self?.panelController.reveal() }
             )
             // The launcher hosts the SAME rendering component as the main
             // workbench (`MarkdownSessionWebView` reads the bridge from the

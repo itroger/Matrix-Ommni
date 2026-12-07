@@ -68,7 +68,21 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
+    /// Restores the panel WITHOUT rebuilding its content view — used after
+    /// a modal session (e.g. the workspace `NSOpenPanel`) ends and key
+    /// focus must return to the launcher. Bypassing `show(content:)`
+    /// keeps the mounted SwiftUI tree alive, so draft text, scroll
+    /// position and web bridge state survive the round-trip.
+    public func reveal() {
+        guard let panel, !panel.isKeyWindow else { return }
+        panel.makeKeyAndOrderFront(nil)
+    }
+
     public func windowDidResignKey(_ notification: Notification) {
+        // A modal session (workspace NSOpenPanel) legitimately steals key
+        // focus from the launcher; keep the panel on screen while the
+        // modal runs and let the caller `reveal()` it afterwards.
+        guard NSApp.modalWindow == nil else { return }
         hide()
     }
 
