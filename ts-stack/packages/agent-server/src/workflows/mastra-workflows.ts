@@ -241,11 +241,9 @@ export class MatrixWorkflowEngine {
       inputSchema: z.object({
         modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("local"),
         workspacePath: z.string().optional(),
-        autoSave: z.boolean().default(false),
       }),
       outputSchema: z.object({
         modelTier: z.string(),
-        autoSave: z.boolean(),
         calendarSummary: z.string(),
         notesSummary: z.string(),
         workingMemory: z.string(),
@@ -262,7 +260,6 @@ export class MatrixWorkflowEngine {
 
         return {
           modelTier: inputData.modelTier,
-          autoSave: inputData.autoSave,
           calendarSummary: JSON.stringify(calRes).slice(0, 2000),
           notesSummary: JSON.stringify(notesRes).slice(0, 2000),
           workingMemory: workingMemory.slice(0, 2000),
@@ -276,14 +273,12 @@ export class MatrixWorkflowEngine {
       description: "Synthesize structured Markdown daily briefing with configured LLM",
       inputSchema: z.object({
         modelTier: z.string(),
-        autoSave: z.boolean(),
         calendarSummary: z.string(),
         notesSummary: z.string(),
         workingMemory: z.string(),
         gitSummary: z.string(),
       }),
       outputSchema: z.object({
-        autoSave: z.boolean(),
         suggestedTitle: z.string(),
         briefingMarkdown: z.string(),
       }),
@@ -319,7 +314,6 @@ export class MatrixWorkflowEngine {
         );
 
         return {
-          autoSave: inputData.autoSave,
           suggestedTitle,
           briefingMarkdown: text || `# ${suggestedTitle}\n\n暂无待办事项。`,
         };
@@ -330,7 +324,6 @@ export class MatrixWorkflowEngine {
       id: "save-to-notes",
       description: "Suspend for human approval before saving briefing to Apple Notes & pgvector",
       inputSchema: z.object({
-        autoSave: z.boolean(),
         suggestedTitle: z.string(),
         briefingMarkdown: z.string(),
       }),
@@ -350,7 +343,7 @@ export class MatrixWorkflowEngine {
         customTitle: z.string().optional(),
       }),
       execute: async ({ inputData, resumeData, suspend }) => {
-        if (!inputData.autoSave && resumeData === undefined) {
+        if (resumeData === undefined) {
           await suspend({
             message: "晨报已生成，是否确认写入 Apple Notes 并归档到长期记忆？",
             suggestedTitle: inputData.suggestedTitle,
@@ -364,7 +357,7 @@ export class MatrixWorkflowEngine {
           };
         }
 
-        const approved = inputData.autoSave || Boolean(resumeData?.approved);
+        const approved = Boolean(resumeData?.approved);
         const finalTitle = resumeData?.customTitle?.trim() || inputData.suggestedTitle;
         let savedToNotes = false;
         let savedToMemory = false;
@@ -409,7 +402,6 @@ export class MatrixWorkflowEngine {
       inputSchema: z.object({
         modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("local"),
         workspacePath: z.string().optional(),
-        autoSave: z.boolean().default(false),
       }),
       outputSchema: z.object({
         savedToNotes: z.boolean(),

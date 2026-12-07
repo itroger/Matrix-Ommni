@@ -91,9 +91,10 @@ const MAX_FILE_BYTES = 512 * 1024; // 512 KB per file
 
 /**
  * True when `filePath` — or the file a symlink ultimately points at — matches
- * the shared sensitive-file rules (`.env*`, `*.pem`, `id_*`). Such files must
- * never be chunked into embeddings, otherwise their contents would leak back
- * out through `/rag/query`.
+ * the shared sensitive-file rules (`.env*`, `*.pem`, `*.key`, `id_*`,
+ * `~/.aws/credentials`, `~/.config/opencode/opencode.json`, …). Such files
+ * must never be chunked into embeddings, otherwise their contents would leak
+ * back out through `/rag/query`.
  */
 function isSensitiveIngestTarget(filePath: string): boolean {
   if (isSensitiveFilePath(filePath)) return true;

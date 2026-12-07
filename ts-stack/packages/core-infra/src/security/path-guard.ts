@@ -48,7 +48,26 @@ const GIT_DIFF_SUBCOMMANDS = new Set(["diff", "log", "show"]);
 const SENSITIVE_FILE_PATTERNS: RegExp[] = [
   /^\.env(\..*)?$/i, // .env, .env.local, .env.production
   /\.pem$/i, // TLS / SSH PEM material
+  /\.key$/i, // private keys (server.key, *.key)
+  /\.p12$/i, // PKCS#12 bundles
+  /\.pfx$/i, // PFX bundles
   /^id_[^/\\]*$/i, // id_rsa, id_ed25519, id_ecdsa…
+  /^\.npmrc(\..*)?$/i, // npm tokens (_authToken)
+  /^\.netrc$/i, // netrc credentials
+  /^credentials$/i, // ~/.aws/credentials & friends
+  /^opencode\.json$/i, // ~/.config/opencode/opencode.json (provider API keys)
+];
+
+/**
+ * Path suffixes (compared case-insensitively against `/`-normalized paths)
+ * of well-known credential stores whose basenames are too generic to match
+ * a filename pattern (e.g. `~/.kube/config`, `~/.docker/config.json`).
+ */
+const SENSITIVE_PATH_SUFFIXES: string[] = [
+  ".aws/credentials",
+  ".kube/config",
+  ".config/opencode/opencode.json",
+  ".docker/config.json",
 ];
 
 /**
@@ -155,7 +174,9 @@ export function assertPathInsideRoots(roots: string[], targetPath: string): stri
 /** True when a path looks like a secret and therefore always needs approval. */
 export function isSensitiveFilePath(path: string): boolean {
   const base = path.split(/[\\/]/).pop() ?? path;
-  return SENSITIVE_FILE_PATTERNS.some((pattern) => pattern.test(base));
+  if (SENSITIVE_FILE_PATTERNS.some((pattern) => pattern.test(base))) return true;
+  const normalized = path.split(/[\\/]/).join("/").toLowerCase();
+  return SENSITIVE_PATH_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
 }
 
 /** Strips a `rev:path` prefix so `git show HEAD:.env` is still caught. */
@@ -166,7 +187,8 @@ function gitPathPart(token: string): string {
 
 /**
  * Validates every path-like positional token:
- * - sensitive files (`.env*`, `*.pem`, `id_*`) always require approval;
+ * - sensitive files (`.env*`, `*.pem`, `*.key`, `id_*`, `~/.aws/credentials`,
+ *   `~/.config/opencode/opencode.json`, …) always require approval;
  * - symlinks are resolved through `resolveInsideRoot` so they cannot escape;
  * - fails closed when a path is present but no workspace root is supplied.
  */

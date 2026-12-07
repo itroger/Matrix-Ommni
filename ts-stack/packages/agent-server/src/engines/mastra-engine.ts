@@ -482,12 +482,10 @@ export class MastraChatEngine {
       workflow_run_daily_briefing: createTool({
         id: "workflow_run_daily_briefing",
         description:
-          "Run the Mastra Daily Briefing workflow (gathers Calendar, Notes, Working Memory & Git, drafts briefing, and suspends for confirmation before saving to Apple Notes).",
-        inputSchema: z.object({
-          autoSave: z.boolean().default(false),
-        }),
-        execute: async ({ context }) => {
-          const callId = emitCall("workflow.daily-briefing", { autoSave: context.autoSave });
+          "Run the Mastra Daily Briefing workflow (gathers Calendar, Notes, Working Memory & Git, drafts briefing, and suspends for confirmation before saving to Apple Notes). Saving always requires explicit user approval via workflow_resume_daily_briefing.",
+        inputSchema: z.object({}),
+        execute: async () => {
+          const callId = emitCall("workflow.daily-briefing", {});
           if (!this.deps.workflowEngine) {
             const out = { error: "Workflow engine not initialized" };
             emitResult(callId, "workflow.daily-briefing", false, out);
@@ -496,7 +494,6 @@ export class MastraChatEngine {
           try {
             const res = await this.deps.workflowEngine.startWorkflow("daily-briefing", {
               modelTier,
-              autoSave: context.autoSave,
             });
             emitResult(callId, "workflow.daily-briefing", true, res);
             return res;

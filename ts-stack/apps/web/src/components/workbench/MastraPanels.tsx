@@ -243,9 +243,7 @@ export function WorkflowsPanel({
       const input: Record<string, unknown> = {
         modelTier,
       };
-      if (wf.id === "daily-briefing") {
-        input.autoSave = false;
-      } else if (wf.id === "workspace-audit" && workspacePath) {
+      if (wf.id === "workspace-audit" && workspacePath) {
         input.workspacePath = workspacePath;
       }
       const res = await client.runWorkflow(wf.id, input);

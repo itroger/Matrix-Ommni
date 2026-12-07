@@ -372,12 +372,10 @@ public actor OmniAPIClient {
     public func runWorkflow(
         id: String,
         modelTier: ModelTier,
-        autoSave: Bool? = nil,
         workspacePath: String? = nil
     ) async throws -> WorkflowRunResult {
         struct Payload: Encodable {
             let modelTier: ModelTier
-            let autoSave: Bool?
             let workspacePath: String?
         }
         let url = config.baseURL.appendingPathComponent("api/v1/workflows/\(id)/run")
@@ -386,7 +384,7 @@ public actor OmniAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(&request)
         request.httpBody = try encoder.encode(
-            Payload(modelTier: modelTier, autoSave: autoSave, workspacePath: workspacePath)
+            Payload(modelTier: modelTier, workspacePath: workspacePath)
         )
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response)

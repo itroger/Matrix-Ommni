@@ -205,7 +205,6 @@ extension MastraInspectorPanel {
             let res = try await store.client.runWorkflow(
                 id: wf.id,
                 modelTier: store.currentModelTier,
-                autoSave: wf.id == "daily-briefing" ? false : nil,
                 workspacePath: wf.id == "workspace-audit" && !store.workspacePath.isEmpty ? store.workspacePath : nil
             )
             lastWorkflowRun = res

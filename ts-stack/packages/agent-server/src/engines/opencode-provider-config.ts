@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CoreConfig } from "@matrix-agent/core-infra";
@@ -33,7 +33,15 @@ export function writeOpencodeProvider(
 
     providers[providerId] = providerConfig;
     const nextConfig = { ...existing, providers };
-    writeFileSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n", "utf8");
+    // The file may embed provider API keys (e.g. DEEPSEEK_API_KEY), so it is
+    // written with owner-only permissions — never a default 0644.
+    writeFileSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n", {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    // `mode` only applies at creation; re-tighten in case the file already
+    // existed with looser permissions.
+    chmodSync(configPath, 0o600);
     return true;
   } catch {
     // Non-fatal: OpenCode may already have the provider configured externally.
@@ -96,7 +104,9 @@ export async function ensureLocalMLXProviderConfig(config: CoreConfig): Promise<
  * Registers the direct DeepSeek OpenAI-compatible provider (`deepseek-direct`)
  * so Code mode reaches `https://api.deepseek.com/v1` without the Vercel AI
  * Gateway. OpenCode performs the outbound request, so the API key is stored in
- * its config file; keep `~/.config/opencode/opencode.json` private.
+ * its config file, which is written with 0600 permissions and additionally
+ * blocked from auto-approved reads and RAG ingestion by the sensitive-file
+ * path guard.
  */
 export async function ensureDirectCloudProviderConfig(config: CoreConfig): Promise<boolean> {
   const apiKey = config.DEEPSEEK_API_KEY?.trim();

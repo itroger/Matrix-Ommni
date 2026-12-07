@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { PgVectorStore } from "@matrix-agent/core-infra";
@@ -52,13 +52,44 @@ describe("RAG ingest path guard", () => {
       });
 
       // Directly-targeted secrets must be rejected before anything is read.
-      for (const name of [".env", ".env.local", "id_ed25519", "server.pem"]) {
+      for (const name of [
+        ".env",
+        ".env.local",
+        "id_ed25519",
+        "server.pem",
+        "server.key",
+        ".npmrc",
+      ]) {
         const secretPath = join(allowed, name);
         writeFileSync(secretPath, "super-secret-material");
         await expect(engine.ingestPath({ targetPath: secretPath })).rejects.toThrow(
           /sensitive file/,
         );
       }
+
+      // Generic-named credential stores are caught by path-suffix rules even
+      // though their basenames ("config", "opencode.json", "credentials")
+      // look benign.
+      mkdirSync(join(allowed, ".kube"), { recursive: true });
+      writeFileSync(join(allowed, ".kube", "config"), "kube-token");
+      await expect(
+        engine.ingestPath({ targetPath: join(allowed, ".kube", "config") }),
+      ).rejects.toThrow(/sensitive file/);
+
+      mkdirSync(join(allowed, ".config", "opencode"), { recursive: true });
+      writeFileSync(
+        join(allowed, ".config", "opencode", "opencode.json"),
+        '{"providers":{"deepseek-direct":{"settings":{"apiKey":"sk-leak"}}}}',
+      );
+      await expect(
+        engine.ingestPath({ targetPath: join(allowed, ".config", "opencode", "opencode.json") }),
+      ).rejects.toThrow(/sensitive file/);
+
+      mkdirSync(join(allowed, ".aws"), { recursive: true });
+      writeFileSync(join(allowed, ".aws", "credentials"), "[default]\naws_access_key_id=x");
+      await expect(
+        engine.ingestPath({ targetPath: join(allowed, ".aws", "credentials") }),
+      ).rejects.toThrow(/sensitive file/);
 
       // A benign-named symlink inside the roots that points at a secret is
       // still blocked (realpath is checked, not just the link name).
