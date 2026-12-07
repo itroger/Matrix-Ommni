@@ -19,6 +19,9 @@ __pycache__/
 .env.local
 .env.*.local
 
+# Xcode project generated from apple-stack/iOS-App/project.yml (XcodeGen)
+apple-stack/iOS-App/MatrixAgentIOS.xcodeproj/
+
 # Apple / Xcode / SwiftPM
 .build/
 .swiftpm/

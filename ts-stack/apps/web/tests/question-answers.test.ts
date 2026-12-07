@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { answerAtoms, resultText } from "../src/lib/question-answers.ts";
+import { answerAtoms, resultText } from "@matrix-agent/markdown-renderer";
 
 describe("answerAtoms", () => {
   test("splits comma/newline separated answers and trims whitespace", () => {
