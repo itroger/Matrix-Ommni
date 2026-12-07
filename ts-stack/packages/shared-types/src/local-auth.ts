@@ -36,11 +36,20 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
+/**
+ * Wall-clock budget for `security` CLI calls. Without this, a locked/hung
+ * keychain prompt could freeze the caller indefinitely — these are
+ * synchronous (execFileSync) calls on the startup path.
+ */
+const SECURITY_TIMEOUT_MS = 10_000;
+
 function runSecurityInteractive(command: string): void {
   execFileSync("security", ["-i", "-q"], {
     input: `${command}\n`,
     encoding: "utf8",
     stdio: ["pipe", "ignore", "pipe"],
+    timeout: SECURITY_TIMEOUT_MS,
+    killSignal: "SIGKILL",
   });
 }
 
@@ -57,7 +66,12 @@ export function readLocalAuthTokenFromKeychain(): string | null {
         LOCAL_AUTH_KEYCHAIN_ACCOUNT,
         "-w",
       ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: SECURITY_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+      },
     );
     const token = out.trim();
     return token || null;

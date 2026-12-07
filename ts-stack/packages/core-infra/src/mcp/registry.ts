@@ -29,6 +29,59 @@ function escapeAppleScriptString(value: string): string {
 }
 
 /**
+ * AppleScript joins returned lists with ", ", but macOS date strings already
+ * contain commas (e.g. "December 7, 2026 at 10:00:00 AM"), which would shred
+ * each event when split on ", " in TypeScript. Instead the scripts below join
+ * list items with the ASCII unit separator (AppleScript `string id 31`,
+ * "\x1f"), a control character that never appears in summaries, titles or
+ * localized date strings.
+ */
+const APPLESCRIPT_LIST_SEPARATOR = "\x1f";
+
+/** Default wall-clock budget for a single osascript invocation. */
+const APPLESCRIPT_TIMEOUT_MS = 15_000;
+
+interface SpawnResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  timedOut: boolean;
+}
+
+/**
+ * Spawns a subprocess and kills it after `timeoutMs`, so a hung osascript /
+ * `open` call cannot block the agent forever. Bun.spawn has no built-in
+ * timeout, hence the manual timer + kill race.
+ */
+async function spawnWithTimeout(
+  argv: string[],
+  timeoutMs: number,
+  options?: { cwd?: string; env?: Record<string, string> },
+): Promise<SpawnResult> {
+  const proc = Bun.spawn(argv, {
+    stdout: "pipe",
+    stderr: "pipe",
+    cwd: options?.cwd,
+    env: options?.env ? { ...process.env, ...options.env } : undefined,
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill();
+  }, timeoutMs);
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { stdout, stderr, exitCode, timedOut };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Allowlisted macOS browser app names accepted by `open -a`.
  * `open -a <name>` launches any installed app by name, so an unvalidated
  * `browser` argument would let the model start arbitrary applications.
@@ -55,27 +108,33 @@ function resolveBrowserApp(input: unknown): string | undefined {
 /** Opens a URL in the given browser, falling back to the default browser. */
 async function openUrlInBrowser(browser: string | undefined, url: string): Promise<void> {
   const argv = browser ? ["open", "-a", browser, url] : ["open", url];
-  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
-  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+  const { stderr, exitCode, timedOut } = await spawnWithTimeout(argv, 10_000);
+  if (timedOut) throw new Error("Timed out opening browser after 10s");
   if (exitCode !== 0) {
     throw new Error(`Failed to open browser: ${stderr.trim()}`);
   }
 }
 
 async function runAppleScript(script: string): Promise<string> {
-  const proc = Bun.spawn(["osascript", "-e", script], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const { stdout, stderr, exitCode, timedOut } = await spawnWithTimeout(
+    ["osascript", "-e", script],
+    APPLESCRIPT_TIMEOUT_MS,
+  );
+  if (timedOut) {
+    throw new Error(`AppleScript timed out after ${APPLESCRIPT_TIMEOUT_MS / 1000}s`);
+  }
   if (exitCode !== 0) {
     throw new Error(`AppleScript failed (${exitCode}): ${stderr.trim()}`);
   }
   return stdout.trim();
+}
+
+/** Splits AppleScript list output joined with the unit separator. */
+function splitAppleScriptList(output: string): string[] {
+  return output
+    .split(APPLESCRIPT_LIST_SEPARATOR)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 /**
@@ -189,19 +248,20 @@ export class MCPRegistry {
       execute: async (args) => {
         const limit = Math.min(Math.max(Number(args.limit ?? 10), 1), 50);
         const script = `
+          set noteTitles to {}
           tell application "Notes"
-            set noteTitles to {}
             set allNotes to notes
             set maxCount to ${limit}
             if (count of allNotes) < maxCount then set maxCount to (count of allNotes)
             repeat with i from 1 to maxCount
               set end of noteTitles to name of item i of allNotes
             end repeat
-            return noteTitles
           end tell
+          set AppleScript's text item delimiters to string id 31
+          return noteTitles as string
         `;
         const output = await runAppleScript(script);
-        return { titles: output ? output.split(", ") : [] };
+        return { titles: splitAppleScriptList(output) };
       },
     });
 
@@ -216,19 +276,20 @@ export class MCPRegistry {
           set todayStart to current date
           set time of todayStart to 0
           set todayEnd to todayStart + (1 * days)
+          set results to {}
           tell application "Calendar"
-            set results to {}
             repeat with cal in calendars
               set evts to (every event of cal whose start date >= todayStart and start date < todayEnd)
               repeat with e in evts
                 set end of results to (summary of e & " @ " & (start date of e as string))
               end repeat
             end repeat
-            return results
           end tell
+          set AppleScript's text item delimiters to string id 31
+          return results as string
         `;
         const output = await runAppleScript(script);
-        return { events: output ? output.split(", ") : [] };
+        return { events: splitAppleScriptList(output) };
       },
     });
 
@@ -346,14 +407,8 @@ export class MCPRegistry {
       execute: async (args) => {
         const appName = String(args.appName ?? "").trim();
         if (!appName) throw new Error("appName is required");
-        const proc = Bun.spawn(["open", "-a", appName], {
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [stderr, exitCode] = await Promise.all([
-          new Response(proc.stderr).text(),
-          proc.exited,
-        ]);
+        const { stderr, exitCode, timedOut } = await spawnWithTimeout(["open", "-a", appName], 10_000);
+        if (timedOut) throw new Error(`Timed out opening app "${appName}" after 10s`);
         if (exitCode !== 0) {
           throw new Error(`Failed to open app "${appName}": ${stderr.trim()}`);
         }
@@ -398,17 +453,12 @@ export class MCPRegistry {
         if (!invocation) {
           throw new Error("git status command was rejected by the path guard");
         }
-        const proc = Bun.spawn(invocation.argv, {
-          cwd,
-          env: { ...process.env, ...invocation.env },
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [stdout, stderr, exitCode] = await Promise.all([
-          new Response(proc.stdout).text(),
-          new Response(proc.stderr).text(),
-          proc.exited,
-        ]);
+        const { stdout, stderr, exitCode, timedOut } = await spawnWithTimeout(
+          invocation.argv,
+          15_000,
+          { cwd, env: invocation.env },
+        );
+        if (timedOut) throw new Error("git status timed out after 15s");
         if (exitCode !== 0) {
           throw new Error(`git status failed: ${stderr.trim()}`);
         }

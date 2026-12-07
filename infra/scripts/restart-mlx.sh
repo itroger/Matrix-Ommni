@@ -105,8 +105,14 @@ done
 echo ""
 
 if [ "$READY" -ne 1 ]; then
-  echo "⚠ mlx_lm.server is still loading weights in the background ($LOG_FILE)"
-  exit 0
+  echo ""
+  echo "✗ mlx_lm.server did not become ready within 120s (still loading weights?)."
+  echo "  Log: $LOG_FILE"
+  tail -n 20 "$LOG_FILE" || true
+  # Exit non-zero so start-all.sh / CI does not treat an unready server as
+  # success. Model loading beyond 120s is possible, but the operator should
+  # decide whether to keep waiting, not have the script silently pass.
+  exit 2
 fi
 
 # `GET /v1/models` succeeds even when generation is dead, so probe an actual

@@ -10,6 +10,12 @@ Environment variables:
   MLX_EMBEDDING_PORT        bind port (default: 8081)
   MLX_EMBEDDING_MAX_LENGTH  token truncation length (default: 512)
   MLX_EMBEDDING_DIMENSIONS  optional fixed output size (pad/truncate to match)
+  MLX_EMBEDDING_ALLOWED_HOSTS
+                            comma-separated extra Host header values to accept
+                            (loopback hosts are always accepted)
+  MLX_EMBEDDING_MAX_BODY_BYTES
+                            request body size cap (default: 2 MiB)
+  MLX_EMBEDDING_MAX_INPUTS  max texts per request (default: 64)
 """
 
 from __future__ import annotations
@@ -19,14 +25,30 @@ import threading
 from typing import List, Union
 
 import numpy as np
-from fastapi import FastAPI
-from pydantic import BaseModel
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, field_validator
 
 MODEL_ID = os.environ.get("MLX_EMBEDDING_MODEL", "mlx-community/multilingual-e5-small-mlx")
 HOST = os.environ.get("MLX_EMBEDDING_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MLX_EMBEDDING_PORT", "8081"))
 MAX_LENGTH = int(os.environ.get("MLX_EMBEDDING_MAX_LENGTH", "512"))
 TARGET_DIMENSIONS = os.environ.get("MLX_EMBEDDING_DIMENSIONS")
+
+# This server binds to loopback by default and has no auth; DNS rebinding or a
+# misconfigured proxy could otherwise route external traffic to it. Only
+# requests whose Host header is a loopback address (or explicitly allowlisted)
+# are accepted.
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+_EXTRA_ALLOWED_HOSTS = {
+    h.strip().lower()
+    for h in os.environ.get("MLX_EMBEDDING_ALLOWED_HOSTS", "").split(",")
+    if h.strip()
+}
+ALLOWED_HOSTS = _LOOPBACK_HOSTS | _EXTRA_ALLOWED_HOSTS
+MAX_BODY_BYTES = int(os.environ.get("MLX_EMBEDDING_MAX_BODY_BYTES", str(2 * 1024 * 1024)))
+MAX_INPUTS = int(os.environ.get("MLX_EMBEDDING_MAX_INPUTS", "64"))
+MAX_TEXT_CHARS = 200_000
 
 app = FastAPI(title="Matrix MLX Embeddings", version="1.0.0")
 
@@ -64,6 +86,43 @@ def _startup_preload() -> None:
     # `/health` answers immediately and `start-all.sh` does not block.
     if os.environ.get("MLX_EMBEDDING_PRELOAD", "1") != "0":
         threading.Thread(target=_preload_model, name="mlx-embedding-preload", daemon=True).start()
+
+
+def _host_without_port(host: str) -> str:
+    """Strips `:port` from a Host header, keeping IPv6 brackets intact."""
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host.split("]", 1)[0] + "]"
+    return host.rsplit(":", 1)[0] if ":" in host else host
+
+
+@app.middleware("http")
+async def guard_request(request: Request, call_next):
+    # Host check: reject DNS-rebinding / non-loopback origins. This server is
+    # unauthenticated and should never be reachable via a public hostname.
+    host = _host_without_port(request.headers.get("host") or "")
+    if host not in ALLOWED_HOSTS:
+        return JSONResponse(
+            status_code=421,
+            content={"error": f"host {host!r} is not allowed"},
+        )
+
+    # Body size check: reject declared oversized bodies up front so a rogue
+    # client cannot exhaust memory before validation runs. Chunked requests
+    # without Content-Length are additionally capped by the input validators.
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length)
+        except ValueError:
+            return JSONResponse(status_code=400, content={"error": "invalid content-length"})
+        if declared > MAX_BODY_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
+            )
+
+    return await call_next(request)
 
 
 def _fit_dimensions(vec: np.ndarray, target: int) -> np.ndarray:
@@ -118,6 +177,21 @@ class EmbeddingRequest(BaseModel):
     model: str | None = None
     dimensions: int | None = None
     encoding_format: str | None = None
+
+    @field_validator("input")
+    @classmethod
+    def validate_input(cls, value):
+        # Backstop for chunked bodies that skipped the Content-Length check:
+        # cap both the number of texts and their total size.
+        texts = [value] if isinstance(value, str) else value
+        if len(texts) > MAX_INPUTS:
+            raise ValueError(f"too many inputs: {len(texts)} > {MAX_INPUTS}")
+        total_chars = sum(len(t) if isinstance(t, str) else 0 for t in texts)
+        if total_chars > MAX_INPUTS * MAX_TEXT_CHARS:
+            raise ValueError("input texts exceed the total size limit")
+        if any(not isinstance(t, str) for t in texts):
+            raise ValueError("every input item must be a string")
+        return value
 
 
 @app.get("/health")
