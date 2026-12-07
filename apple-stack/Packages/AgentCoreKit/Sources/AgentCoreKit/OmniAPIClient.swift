@@ -9,10 +9,17 @@ public struct OmniServerConfiguration: Sendable, Equatable {
         self.authToken = authToken
     }
 
-    public static let localDefault = OmniServerConfiguration(
-        baseURL: URL(string: "http://127.0.0.1:3000")!,
-        authToken: localAuthToken()
-    )
+    /// Computed on purpose: the macOS app can launch before the agent
+    /// server has generated its Keychain token on first run. A `static let`
+    /// would freeze `authToken` as `nil` for the whole process lifetime;
+    /// a computed property re-reads the Keychain every time a client is
+    /// constructed or reconfigured.
+    public static var localDefault: OmniServerConfiguration {
+        OmniServerConfiguration(
+            baseURL: URL(string: "http://127.0.0.1:3000")!,
+            authToken: localAuthToken()
+        )
+    }
 
     /// The agent server persists its generated token in the macOS Keychain
     /// (`LocalAuthTokenStore`). Native apps read it directly so local auth
@@ -22,8 +29,28 @@ public struct OmniServerConfiguration: Sendable, Equatable {
     }
 }
 
+/// Carries the HTTP status code and a snippet of the server's error body so
+/// callers can surface actionable diagnostics (and distinguish 401 from other
+/// failures) instead of a generic "bad server response".
+public struct OmniAPIError: LocalizedError, Sendable, Equatable {
+    public let statusCode: Int
+    /// Truncated UTF-8 body of the non-2xx response, when one was available.
+    public let body: String?
+
+    public init(statusCode: Int, body: String? = nil) {
+        self.statusCode = statusCode
+        self.body = body
+    }
+
+    public var errorDescription: String? {
+        let base = "服务器错误 (HTTP \(statusCode))"
+        guard let body, !body.isEmpty else { return base }
+        return "\(base)：\(body)"
+    }
+}
+
 public actor OmniAPIClient {
-    private let config: OmniServerConfiguration
+    public nonisolated let config: OmniServerConfiguration
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
@@ -45,7 +72,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(OmniHealthStatus.self, from: data)
     }
 
@@ -63,7 +90,7 @@ public actor OmniAPIClient {
         applyAuth(&request)
 
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).sessions
     }
 
@@ -86,7 +113,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         let decoded = try decoder.decode(Response.self, from: data)
         return (decoded.session, decoded.messages, decoded.activeStream, decoded.queuedTurns)
     }
@@ -115,7 +142,7 @@ public actor OmniAPIClient {
         )
 
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).session
     }
 
@@ -131,7 +158,7 @@ public actor OmniAPIClient {
         request.httpBody = try encoder.encode(Payload(title: title))
 
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).session
     }
 
@@ -147,7 +174,7 @@ public actor OmniAPIClient {
         request.httpBody = try encoder.encode(Payload(workspacePath: workspacePath))
 
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).session
     }
 
@@ -156,8 +183,8 @@ public actor OmniAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         applyAuth(&request)
-        let (_, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
     }
 
     public func sendMessage(
@@ -196,7 +223,7 @@ public actor OmniAPIClient {
         )
 
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).messageId
     }
 
@@ -205,8 +232,8 @@ public actor OmniAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         applyAuth(&request)
-        let (_, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
     }
 
     public func truncateSession(sessionId: String, keepCount: Int) async throws {
@@ -217,8 +244,8 @@ public actor OmniAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(&request)
         request.httpBody = try encoder.encode(Payload(keepCount: keepCount))
-        let (_, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
     }
 
     public func listWorkspaces(dir: String? = nil) async throws -> WorkspaceListResponse {
@@ -233,7 +260,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(WorkspaceListResponse.self, from: data)
     }
 
@@ -244,7 +271,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).approvals
     }
 
@@ -271,7 +298,7 @@ public actor OmniAPIClient {
         )
 
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).approval
     }
 
@@ -284,7 +311,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).forms
     }
 
@@ -302,8 +329,8 @@ public actor OmniAPIClient {
         applyAuth(&request)
         request.httpBody = try encoder.encode(Payload(answer: answer))
 
-        let (_, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
     }
 
     public func cancelForm(sessionId: String, formId: String) async throws {
@@ -315,8 +342,8 @@ public actor OmniAPIClient {
         applyAuth(&request)
         request.httpBody = Data("{}".utf8)
 
-        let (_, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
     }
 
     // MARK: - Mastra Memory (Working Memory + pgvector Semantic Recall)
@@ -328,7 +355,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).content ?? ""
     }
 
@@ -340,8 +367,8 @@ public actor OmniAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(&request)
         request.httpBody = try encoder.encode(Payload(content: content))
-        let (_, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
     }
 
     public func searchMemories(query: String, limit: Int = 8) async throws -> [MemorySearchHit] {
@@ -358,7 +385,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).memories ?? []
     }
 
@@ -371,7 +398,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).workflows ?? []
     }
 
@@ -393,7 +420,7 @@ public actor OmniAPIClient {
             Payload(modelTier: modelTier, workspacePath: workspacePath)
         )
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(WorkflowRunResult.self, from: data)
     }
 
@@ -421,7 +448,7 @@ public actor OmniAPIClient {
             Payload(stepId: stepId, resumeData: ResumeData(approved: approved, customTitle: customTitle))
         )
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(WorkflowRunResult.self, from: data)
     }
 
@@ -441,7 +468,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         let decoded = try decoder.decode(Response.self, from: data)
         return (decoded.stats, decoded.documents)
     }
@@ -459,7 +486,7 @@ public actor OmniAPIClient {
         applyAuth(&request)
         request.httpBody = try encoder.encode(Payload(path: path, recursive: recursive, maxFiles: maxFiles))
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(RagIngestPathResult.self, from: data)
     }
 
@@ -476,7 +503,7 @@ public actor OmniAPIClient {
         applyAuth(&request)
         request.httpBody = try encoder.encode(Payload(title: title, content: content, docType: docType))
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(RagIngestTextResult.self, from: data)
     }
 
@@ -495,18 +522,32 @@ public actor OmniAPIClient {
         applyAuth(&request)
         request.httpBody = try encoder.encode(Payload(query: query, topK: topK))
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).results
     }
 
     public func deleteRagDocument(id: String) async throws {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        let url = config.baseURL.appendingPathComponent("api/v1/rag/documents/\(encoded)")
+        // Document ids may contain `/` or `%` (e.g. path-like ids). Build the
+        // URL through `percentEncodedPath` so the id is encoded exactly once:
+        // `appendingPathComponent` would re-encode `%` (double encoding) and
+        // split `/` into path segments, making the delete 404 every time.
+        var components = URLComponents(
+            url: config.baseURL,
+            resolvingAgainstBaseURL: false
+        )!
+        let pathAllowedExcludingSlash = CharacterSet.urlPathAllowed.subtracting(
+            CharacterSet(charactersIn: "/")
+        )
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: pathAllowedExcludingSlash) ?? id
+        components.percentEncodedPath = "/api/v1/rag/documents/\(encoded)"
+        guard let url = components.url else {
+            throw URLError(.badURL)
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         applyAuth(&request)
-        let (_, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
     }
 
     // MARK: - Mastra Agent Network, Evals & OTel Telemetry
@@ -518,7 +559,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(Response.self, from: data).agents
     }
 
@@ -534,7 +575,7 @@ public actor OmniAPIClient {
         applyAuth(&request)
         request.httpBody = try encoder.encode(Payload(task: task, modelTier: modelTier))
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(AgentNetworkRunResult.self, from: data)
     }
 
@@ -548,7 +589,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         return try decoder.decode(EvalSummary.self, from: data)
     }
 
@@ -566,7 +607,7 @@ public actor OmniAPIClient {
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
-        try validateHTTP(response)
+        try validateHTTP(response, data: data)
         let decoded = try decoder.decode(Response.self, from: data)
         return (decoded.summary, decoded.spans)
     }
@@ -577,9 +618,19 @@ public actor OmniAPIClient {
         }
     }
 
-    private func validateHTTP(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+    /// Throws `OmniAPIError` carrying the status code and (when available) the
+    /// response body snippet for non-2xx responses, so callers can show the
+    /// server's own error details instead of a generic connection error.
+    private func validateHTTP(_ response: URLResponse, data: Data? = nil) throws {
+        guard let http = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            var body: String?
+            if let data, !data.isEmpty, let text = String(data: data, encoding: .utf8) {
+                body = String(text.prefix(512))
+            }
+            throw OmniAPIError(statusCode: http.statusCode, body: body)
         }
     }
 }

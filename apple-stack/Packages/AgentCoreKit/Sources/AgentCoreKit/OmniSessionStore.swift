@@ -105,6 +105,9 @@ public final class OmniSessionStore {
 
     private var sseTask: Task<Void, Never>?
     private var selectSeq: Int = 0
+    /// Whether the SSE stream has already connected once in this `start()`
+    /// cycle; used to distinguish a fresh connect from a reconnect.
+    private var hasConnectedOnce = false
 
     public init(configuration: OmniServerConfiguration = .localDefault, platform: ClientPlatform) {
         self.platform = platform
@@ -113,6 +116,7 @@ public final class OmniSessionStore {
 
     public func reconfigure(_ configuration: OmniServerConfiguration) {
         sseTask?.cancel()
+        hasConnectedOnce = false
         self.client = OmniAPIClient(config: configuration)
         start()
     }
@@ -123,7 +127,7 @@ public final class OmniSessionStore {
 
         let stream = client.sseStream().subscribe(sessionId: nil) { [weak self] state in
             Task { @MainActor in
-                self?.connectionState = state
+                self?.handleConnectionState(state)
             }
         }
 
@@ -135,6 +139,31 @@ public final class OmniSessionStore {
             } catch {
                 self?.connectionState = .disconnected
             }
+        }
+    }
+
+    private func handleConnectionState(_ state: ConnectionState) {
+        connectionState = state
+        guard state == .connected else { return }
+        if hasConnectedOnce {
+            // Reconnected after a drop: the SSE replay may be incomplete (or
+            // empty, if the backend restarted and reset its event sequence).
+            // Re-pull authoritative state so `isRunning`, approvals, forms and
+            // the active transcript never wedge on stale client-side data.
+            Task { await resyncAfterReconnect() }
+        } else {
+            hasConnectedOnce = true
+            // First connect after launch: cheap health/session refresh, and a
+            // chance to pick up a local auth token generated after launch.
+            Task { await refreshAll() }
+        }
+    }
+
+    /// Authoritative re-sync performed on every SSE reconnect.
+    private func resyncAfterReconnect() async {
+        await refreshAll()
+        if let sid = activeSession?.id {
+            await selectSession(sid)
         }
     }
 
@@ -156,7 +185,22 @@ public final class OmniSessionStore {
             }
         } catch {
             lastError = error.localizedDescription
+            tryRecoverLocalAuth(after: error)
         }
+    }
+
+    /// Cold-start recovery: if the app launched before the agent server
+    /// generated its Keychain token, the client was built with `authToken ==
+    /// nil` and every request 401s for the whole process lifetime. When a 401
+    /// arrives and the Keychain now has a token, rebuild the client (and the
+    /// SSE stream) with it. No-op while the token is still missing, so this
+    /// cannot loop.
+    private func tryRecoverLocalAuth(after error: Error) {
+        guard let apiError = error as? OmniAPIError, apiError.statusCode == 401 else { return }
+        let currentToken = client.config.authToken
+        guard currentToken == nil || currentToken?.isEmpty == true else { return }
+        guard let freshToken = LocalAuthTokenStore.read(), !freshToken.isEmpty else { return }
+        reconfigure(OmniServerConfiguration(baseURL: client.config.baseURL, authToken: freshToken))
     }
 
     /// Strict Chat / Code isolation: switching mode always opens a clean new session in target mode.

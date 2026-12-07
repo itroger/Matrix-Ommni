@@ -21,8 +21,20 @@ public struct OmniSSEStream: Sendable {
             let task = Task {
                 var lastEventId: String?
                 var retryDelaySeconds: Double = 1.0
+                var lastAttemptFailed = false
 
                 while !Task.isCancelled {
+                    // A failed connection attempt means the server was
+                    // unreachable — it may have restarted and reset its event
+                    // sequence. Continuing to send the old (large)
+                    // Last-Event-ID would make the replay come back empty and
+                    // silently skip everything the server re-emits, so drop
+                    // the cursor and let the store re-sync via HTTP instead.
+                    if lastAttemptFailed {
+                        lastEventId = nil
+                        lastAttemptFailed = false
+                    }
+
                     onStateChange?(lastEventId == nil ? .connecting : .reconnecting)
 
                     let path = sessionId.map { "api/v1/sessions/\($0)/events" } ?? "api/v1/events"
@@ -42,6 +54,7 @@ public struct OmniSSEStream: Sendable {
                     do {
                         let (bytes, response) = try await session.bytes(for: request)
                         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                            lastAttemptFailed = true
                             throw URLError(.badServerResponse)
                         }
 
@@ -89,6 +102,7 @@ public struct OmniSSEStream: Sendable {
                         }
                     } catch {
                         if Task.isCancelled { break }
+                        lastAttemptFailed = true
                     }
 
                     onStateChange?(.reconnecting)
