@@ -191,6 +191,12 @@ describe("local API host allowlist", () => {
     expect(wildcard.has("127.0.0.1")).toBe(true);
   });
 
+  test("OMNI_ALLOWED_HOSTS unlocks Tailscale IP access for 0.0.0.0 binds", () => {
+    const allowed = buildAllowedHostnames("0.0.0.0", ["100.64.12.7"]);
+    expect(allowed.has("100.64.12.7")).toBe(true);
+    expect(allowed.has("evil.example")).toBe(false);
+  });
+
   test("prefers an explicit auth token over the on-disk one", () => {
     expect(resolveLocalAuthToken("explicit-token")).toEqual({
       token: "explicit-token",

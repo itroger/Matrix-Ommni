@@ -1,5 +1,8 @@
 #if os(iOS)
 import AgentCoreKit
+#if canImport(MatrixActivityShared)
+import MatrixActivityShared
+#endif
 import SwiftUI
 
 public struct MatrixIOSWorkbenchView: View {
@@ -10,7 +13,7 @@ public struct MatrixIOSWorkbenchView: View {
     @State private var speech = SpeechInputController()
     @State private var showHistory = false
     @State private var showSettings = false
-    @State private var serverURLText = "http://127.0.0.1:3000"
+    @State private var serverURLText = ""
     @State private var authTokenText = ""
     @State private var expandedActivityIds: Set<String> = []
 
@@ -23,6 +26,13 @@ public struct MatrixIOSWorkbenchView: View {
             }
             .navigationTitle(store.mode == .code ? "Matrix · Code" : "Matrix · Chat")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                if serverURLText.isEmpty {
+                    serverURLText = ServerConnectionSettings.savedConfiguration?.baseURL.absoluteString
+                        ?? "http://127.0.0.1:3000"
+                    authTokenText = ServerConnectionSettings.savedConfiguration?.authToken ?? ""
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -278,7 +288,7 @@ public struct MatrixIOSWorkbenchView: View {
             )
         ) {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(parts) { part in
+                ForEach(parts, id: \.partId) { part in
                     switch part.kind {
                     case .reasoning:
                         if let text = part.text, !text.isEmpty {
@@ -324,15 +334,15 @@ public struct MatrixIOSWorkbenchView: View {
 
     @ViewBuilder
     private func toolLabel(_ part: TranscriptPart) -> some View {
-        let status = part.status ?? ""
+        let status = part.status
         Label(
             part.toolName ?? "tool",
-            systemImage: status == "error"
+            systemImage: status == .error
                 ? "xmark.circle"
-                : (status == "running" ? "gearshape.2" : "checkmark.circle")
+                : (status == .running ? "gearshape.2" : "checkmark.circle")
         )
         .font(.caption.monospaced())
-        .foregroundStyle(status == "error" ? .red : .secondary)
+        .foregroundStyle(status == .error ? .red : .secondary)
     }
 
     private var inputBar: some View {
@@ -419,11 +429,17 @@ public struct MatrixIOSWorkbenchView: View {
     private var settingsSheet: some View {
         NavigationStack {
             Form {
-                Section("Tailscale / 局域网后端地址") {
+                Section {
                     TextField("http://100.x.x.x:3000", text: $serverURLText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .keyboardType(.URL)
                     SecureField("Bearer Token（可选）", text: $authTokenText)
+                } header: {
+                    Text("Tailscale / 局域网后端地址")
+                } footer: {
+                    Text("地址与令牌会持久保存，重启 App 后自动连接。留空 Token 时本地回环仍可免鉴权访问。")
+                        .font(.caption2)
                 }
             }
             .navigationTitle("连接设置")
@@ -434,12 +450,12 @@ public struct MatrixIOSWorkbenchView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
                         if let url = URL(string: serverURLText.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                            store.reconfigure(
-                                OmniServerConfiguration(
-                                    baseURL: url,
-                                    authToken: authTokenText.isEmpty ? nil : authTokenText
-                                )
+                            let configuration = OmniServerConfiguration(
+                                baseURL: url,
+                                authToken: authTokenText.isEmpty ? nil : authTokenText
                             )
+                            ServerConnectionSettings.savedConfiguration = configuration
+                            store.reconfigure(configuration)
                         }
                         showSettings = false
                     }

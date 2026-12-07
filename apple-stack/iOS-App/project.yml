@@ -1,0 +1,61 @@
+# XcodeGen project spec for Matrix Agent iOS.
+# Generates the .xcodeproj (which cannot be committed meaningfully) with the
+# app target plus the Widget Extension target required for Dynamic Island:
+#
+#   brew install xcodegen && cd apple-stack/iOS-App && xcodegen generate
+#
+# Local SPM dependencies are resolved from Packages/AgentCoreKit.
+name: MatrixAgentIOS
+options:
+  bundleIdPrefix: com.matrix-agent
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+packages:
+  AgentCoreKit:
+    path: ../Packages/AgentCoreKit
+settings:
+  SWIFT_VERSION: "6.0"
+  SWIFT_STRICT_CONCURRENCY: complete
+targets:
+  MatrixAgentIOS:
+    type: application
+    platform: iOS
+    sources:
+      - Sources/MatrixAgentIOS
+      - Sources/MatrixActivityShared
+    dependencies:
+      - package: AgentCoreKit
+        product: AgentCoreKit
+      - target: MatrixLiveActivityWidget
+        embed: true
+    info:
+      path: Resources/Info.plist
+      properties: {}
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.matrix-agent.ios
+      INFOPLIST_FILE: Resources/Info.plist
+      GENERATE_INFOPLIST_FILE: false
+  MatrixLiveActivityWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Sources/MatrixLiveActivityWidget
+      - Sources/MatrixActivityShared
+    dependencies:
+      - package: AgentCoreKit
+        product: AgentCoreKit
+    info:
+      path: Resources/WidgetExtensionInfo.plist
+      properties: {}
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.matrix-agent.ios.widget
+      INFOPLIST_FILE: Resources/WidgetExtensionInfo.plist
+      GENERATE_INFOPLIST_FILE: false
+schemes:
+  MatrixAgentIOS:
+    build:
+      targets:
+        MatrixAgentIOS: all
+    run:
+      config: Debug

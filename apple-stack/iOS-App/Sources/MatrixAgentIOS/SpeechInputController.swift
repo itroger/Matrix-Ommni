@@ -17,6 +17,29 @@ public final class SpeechInputController {
     private var recognitionTask: SFSpeechRecognitionTask?
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
 
+    /// `SFSpeechAudioBufferRecognitionRequest` is not `Sendable`, but the
+    /// AVAudioEngine tap closure is `@Sendable` and runs on the realtime
+    /// audio thread. Boxing the request keeps Swift 6 concurrency checking
+    /// sound while appending buffers from the audio thread is exactly the
+    /// API's intended (thread-safe) usage.
+    private final class SendableRecognitionRequestBox: @unchecked Sendable {
+        private let request: SFSpeechAudioBufferRecognitionRequest
+
+        init(_ request: SFSpeechAudioBufferRecognitionRequest) {
+            self.request = request
+        }
+
+        func append(_ buffer: AVAudioPCMBuffer) {
+            request.append(buffer)
+        }
+
+        func endAudio() {
+            request.endAudio()
+        }
+    }
+
+    private var recognitionRequestBox: SendableRecognitionRequestBox?
+
     public init() {}
 
     public func toggleRecording(onTextUpdate: @escaping @MainActor (String) -> Void) {
@@ -44,9 +67,10 @@ public final class SpeechInputController {
     public func stopRecording() {
         audioEngine.stop()
         audioEngine.inputNode.removeTap(onBus: 0)
-        recognitionRequest?.endAudio()
+        recognitionRequestBox?.endAudio()
         recognitionTask?.cancel()
         recognitionRequest = nil
+        recognitionRequestBox = nil
         recognitionTask = nil
         isRecording = false
     }
@@ -62,11 +86,13 @@ public final class SpeechInputController {
             request.shouldReportPartialResults = true
             request.requiresOnDeviceRecognition = true
             recognitionRequest = request
+            let requestBox = SendableRecognitionRequestBox(request)
+            recognitionRequestBox = requestBox
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                request.append(buffer)
+                requestBox.append(buffer)
             }
 
             audioEngine.prepare()

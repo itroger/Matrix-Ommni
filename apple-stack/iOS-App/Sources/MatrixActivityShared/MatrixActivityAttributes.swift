@@ -55,7 +55,11 @@ public final class MatrixLiveActivityManager {
         )
 
         if let activity = currentActivity {
-            await activity.update(ActivityContent(state: state, staleDate: nil))
+            // `Activity.update` is `@concurrent`; the stored activity value
+            // is only ever touched from the main actor, so opt out of the
+            // region-isolation transfer check explicitly.
+            nonisolated(unsafe) let unsafeActivity = activity
+            await unsafeActivity.update(ActivityContent(state: state, staleDate: nil))
         } else {
             let attributes = MatrixActivityAttributes(sessionTitle: sessionTitle)
             currentActivity = try? Activity.request(
@@ -74,7 +78,9 @@ public final class MatrixLiveActivityManager {
             requiresApproval: false,
             mode: "Matrix"
         )
-        await activity.end(
+        // Same `@concurrent` opt-out as in `startOrUpdate`.
+        nonisolated(unsafe) let unsafeActivity = activity
+        await unsafeActivity.end(
             ActivityContent(state: finalState, staleDate: nil),
             dismissalPolicy: .after(.now.addingTimeInterval(10))
         )

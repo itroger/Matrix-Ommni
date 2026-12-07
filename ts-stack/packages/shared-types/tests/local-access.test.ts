@@ -39,4 +39,23 @@ describe("buildAllowedHostnames", () => {
       expect(buildAllowedHostnames(wildcard).has("0.0.0.0")).toBe(false);
     }
   });
+
+  test("accepts explicitly trusted extra hosts (Tailscale/LAN)", () => {
+    const allowed = buildAllowedHostnames("0.0.0.0", [
+      "100.64.12.7:3000",
+      "mac-mini.tailnet-name.ts.net",
+    ]);
+    expect(allowed.has("100.64.12.7")).toBe(true);
+    expect(allowed.has("mac-mini.tailnet-name.ts.net")).toBe(true);
+    expect(allowed.has("evil.example")).toBe(false);
+  });
+
+  test("never turns extra hosts into a wildcard allowlist", () => {
+    for (const wildcard of WILDCARD_BIND_HOSTS) {
+      expect(buildAllowedHostnames("0.0.0.0", [wildcard]).has("evil.example")).toBe(false);
+      // Wildcard entries are simply dropped from the allowlist.
+      expect([...WILDCARD_BIND_HOSTS].every((w) => !buildAllowedHostnames("0.0.0.0", [w]).has(w)))
+        .toBe(true);
+    }
+  });
 });

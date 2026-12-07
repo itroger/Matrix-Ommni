@@ -39,6 +39,11 @@ public enum LocalAuthTokenStore {
     }
 
     static func readLegacyFile() -> String? {
+        // The legacy log-file fallback only exists on macOS (the agent-server
+        // imports and removes it there). iOS has no access to the macOS home
+        // directory — and `homeDirectoryForCurrentUser` is not available on
+        // iOS — so the Keychain path above is the only source.
+        #if os(macOS)
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/matrix-agent/auth-token")
         guard let raw = try? String(contentsOf: url, encoding: .utf8) else {
@@ -46,5 +51,8 @@ public enum LocalAuthTokenStore {
         }
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty ? nil : token
+        #else
+        return nil
+        #endif
     }
 }

@@ -2,6 +2,21 @@ import { z } from "zod";
 
 const EnvSchema = z.object({
   OMNI_HOST: z.string().default("127.0.0.1"),
+  // Extra Host-header values accepted by the DNS-rebinding guard, on top of
+  // loopback + OMNI_HOST. Needed when binding 0.0.0.0 for Tailscale/LAN
+  // access: the phone reaches the server as http://100.x.x.x:3000, whose
+  // `Host: 100.x.x.x:3000` would otherwise be rejected with 403.
+  // Wildcards are intentionally NOT accepted here — list concrete
+  // hostnames/IPs (comma-separated), e.g. "100.64.12.7,tailscale-hostname".
+  OMNI_ALLOWED_HOSTS: z
+    .string()
+    .default("")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
   OMNI_PORT: z.coerce.number().int().positive().default(3000),
   OMNI_AUTH_TOKEN: z.string().optional(),
   OMNI_ALLOWED_ORIGINS: z

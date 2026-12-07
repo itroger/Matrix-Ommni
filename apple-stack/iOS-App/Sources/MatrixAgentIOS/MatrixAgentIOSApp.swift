@@ -1,10 +1,16 @@
 #if os(iOS)
 import AgentCoreKit
+#if canImport(MatrixActivityShared)
+import MatrixActivityShared
+#endif
 import SwiftUI
 
 @main
 struct MatrixAgentIOSApp: App {
-    @State private var store = OmniSessionStore(configuration: .localDefault, platform: .ios)
+    @State private var store = OmniSessionStore(
+        configuration: ServerConnectionSettings.launchConfiguration,
+        platform: .ios
+    )
     @State private var liveActivity = MatrixLiveActivityManager()
     @State private var notifications = ApprovalNotificationManager()
 

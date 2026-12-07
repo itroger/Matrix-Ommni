@@ -31,13 +31,27 @@ export function normalizeHostHeader(hostHeader: string | undefined | null): stri
   return firstColon === -1 ? raw : raw.slice(0, firstColon);
 }
 
-/** Loopback hostnames plus the non-wildcard configured bind host. */
-export function buildAllowedHostnames(configuredHost: string): Set<string> {
+/**
+ * Loopback hostnames plus the non-wildcard configured bind host and any
+ * explicitly trusted extra hosts (`OMNI_ALLOWED_HOSTS`, e.g. the server's
+ * Tailscale IP). Extra hosts must be concrete hostnames/IP literals — a
+ * wildcard here would undo the DNS-rebinding protection entirely.
+ */
+export function buildAllowedHostnames(
+  configuredHost: string,
+  extraHosts: readonly string[] = [],
+): Set<string> {
   const allowed = new Set(LOOPBACK_HOSTNAMES);
   const bindHost = configuredHost.trim().toLowerCase();
   const hostname = normalizeHostHeader(bindHost);
   if (hostname && !WILDCARD_BIND_HOSTS.has(bindHost)) {
     allowed.add(hostname);
+  }
+  for (const extra of extraHosts) {
+    const normalized = normalizeHostHeader(extra);
+    if (normalized && !WILDCARD_BIND_HOSTS.has(normalized)) {
+      allowed.add(normalized);
+    }
   }
   return allowed;
 }

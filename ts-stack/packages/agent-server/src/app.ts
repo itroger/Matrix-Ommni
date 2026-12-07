@@ -190,9 +190,13 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   }
 
   // DNS-rebinding defence: a malicious page resolving evil.com to 127.0.0.1
-  // still sends `Host: evil.com`, so reject anything that is not loopback (or
-  // the explicitly configured bind host).
-  const allowedHostnames = buildAllowedHostnames(config.OMNI_HOST);
+  // still sends `Host: evil.com`, so reject anything that is not loopback
+  // (or the explicitly configured bind host / OMNI_ALLOWED_HOSTS entries —
+  // the latter is how 0.0.0.0 + Tailscale IP access is unlocked).
+  const allowedHostnames = buildAllowedHostnames(
+    config.OMNI_HOST,
+    config.OMNI_ALLOWED_HOSTS,
+  );
 
   const allowedOrigins = new Set(config.OMNI_ALLOWED_ORIGINS);
 
