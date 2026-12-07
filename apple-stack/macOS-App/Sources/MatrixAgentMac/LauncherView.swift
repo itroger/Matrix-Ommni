@@ -166,7 +166,12 @@ public struct LauncherView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 54)
-        .background(palette.canvas.opacity(0.12))
+        // The header doubles as the drag handle for the borderless panel.
+        // The SwiftUI hosting tree swallows mouse events, so
+        // `isMovableByWindowBackground` never sees a "background" click —
+        // instead route empty-header clicks to a native drag surface.
+        .background(palette.canvas.opacity(0.12).allowsHitTesting(false))
+        .background(WindowDragSurface())
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(palette.border.opacity(0.7))
@@ -442,4 +447,23 @@ private struct LauncherHeaderButtonStyle: ButtonStyle {
             .onHover { isHovered = $0 }
             .animation(.easeOut(duration: 0.12), value: isHovered)
     }
+}
+
+/// Invisible native drag surface for the borderless launcher panel.
+///
+/// `FloatingPanelController` sets `isMovableByWindowBackground = true`, but
+/// the panel's entire frame is covered by the `NSHostingView` SwiftUI tree,
+/// which consumes every mouse event — so the window never receives a
+/// "background" click to act on. A click on this plain `NSView` instead
+/// starts an AppKit drag session (`performDrag(with:)`), which moves the
+/// panel for as long as the button is held.
+private struct WindowDragSurface: NSViewRepresentable {
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
