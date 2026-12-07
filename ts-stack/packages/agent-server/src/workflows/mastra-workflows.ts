@@ -255,7 +255,7 @@ export class MatrixWorkflowEngine {
           this.deps.mcpRegistry.invokeTool("apple.calendar.today", {}).catch((e) => ({ error: String(e) })),
           this.deps.mcpRegistry.invokeTool("apple.notes.list", { limit: 6 }).catch((e) => ({ error: String(e) })),
           this.deps.store.getWorkingMemory().catch(() => ""),
-          this.deps.mcpRegistry.invokeTool("git.status", { cwd: ws }).catch((e) => ({ error: String(e) })),
+          this.deps.mcpRegistry.invokeTool("git.status", { workspacePath: ws }).catch((e) => ({ error: String(e) })),
         ]);
 
         return {
@@ -445,7 +445,7 @@ export class MatrixWorkflowEngine {
           ? readFileSync(readmePath, "utf8").slice(0, 3000)
           : "";
         const gitRes = await this.deps.mcpRegistry
-          .invokeTool("git.status", { cwd: ws })
+          .invokeTool("git.status", { workspacePath: ws })
           .catch((e) => ({ error: String(e) }));
 
         return {

@@ -167,11 +167,14 @@ export class MatrixAgentNetworkEngine {
               id: "get_git_status",
               description: "Inspect Git branch and working tree status for the repository.",
               inputSchema: z.object({
-                cwd: z.string().optional(),
+                workspacePath: z.string().optional(),
               }),
               execute: async ({ context }) => {
                 return this.deps.mcpRegistry
-                  .invokeTool("git.status", context.cwd ? { cwd: context.cwd } : {})
+                  .invokeTool(
+                    "git.status",
+                    context.workspacePath ? { workspacePath: context.workspacePath } : {},
+                  )
                   .catch((err: unknown) => ({ ok: false, error: String(err) }));
               },
             }),
