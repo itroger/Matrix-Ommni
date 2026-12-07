@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "streamdown/styles.css";
+/* KaTeX styles for $$...$$ math rendering (@streamdown/math) */
+@import "katex/dist/katex.min.css";
 @import "@matrix-agent/markdown-renderer/theme.css";
 @source "../../node_modules/streamdown/dist/*.js";
 /* Shared transcript components live in the workspace package; scan their

@@ -1,9 +1,64 @@
 import { createCodePlugin } from "@streamdown/code";
+import { createMathPlugin } from "@streamdown/math";
+import type { MermaidConfig, MermaidInstance } from "@streamdown/mermaid";
 import { Component, type ComponentProps, type ReactNode } from "react";
 import { Streamdown } from "streamdown";
 
 // ---------------------------------------------------------------------------
-// Shared Streamdown configuration (Shiki dual theme, img override, mermaid)
+// Lazy Mermaid plugin
+// ---------------------------------------------------------------------------
+//
+// Streamdown calls plugin.getMermaid(config) synchronously and then awaits
+// instance.render(id, source). We therefore return a shell instance whose
+// render() awaits the dynamic import before delegating to the real mermaid
+// instance. The module-level promise memoizes the runtime across every
+// Streamdown surface (Web transcript + WKWebView bundle).
+
+const MERMAID_DEFAULT_CONFIG: MermaidConfig = {
+  securityLevel: "strict",
+  theme: "neutral",
+};
+
+let mermaidInstance: Promise<MermaidInstance> | null = null;
+let mermaidAppliedConfig: MermaidConfig | null = null;
+
+export const STREAMDOWN_MERMAID_PLUGIN: NonNullable<
+  ComponentProps<typeof Streamdown>["plugins"]
+>["mermaid"] = {
+  language: "mermaid",
+  name: "mermaid",
+  type: "diagram",
+  getMermaid: (config?: MermaidConfig) => {
+    if (!mermaidInstance) {
+      mermaidInstance = import("@streamdown/mermaid").then((mod) =>
+        mod
+          .createMermaidPlugin({ config: { ...MERMAID_DEFAULT_CONFIG, ...(config ?? {}) } })
+          .getMermaid(),
+      );
+      mermaidAppliedConfig = { ...MERMAID_DEFAULT_CONFIG, ...(config ?? {}) };
+    }
+    return {
+      // Config changes after load are applied on the next render().
+      initialize: () => {},
+      render: (id: string, source: string) => {
+        const merged: MermaidConfig = { ...MERMAID_DEFAULT_CONFIG, ...(config ?? {}) };
+        const instancePromise = mermaidInstance;
+        if (!instancePromise) throw new Error("mermaid instance missing");
+        return instancePromise.then((instance) => {
+          const applied = mermaidAppliedConfig ?? MERMAID_DEFAULT_CONFIG;
+          if (JSON.stringify(applied) !== JSON.stringify(merged)) {
+            instance.initialize(merged);
+            mermaidAppliedConfig = merged;
+          }
+          return instance.render(id, source);
+        });
+      },
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Shared Streamdown configuration
 // ---------------------------------------------------------------------------
 
 export const STREAMDOWN_SHIKI_THEME: ["github-light", "github-dark"] = [
@@ -15,10 +70,18 @@ export const STREAMDOWN_PLUGINS: NonNullable<ComponentProps<typeof Streamdown>["
   code: createCodePlugin({
     themes: STREAMDOWN_SHIKI_THEME,
   }),
+  // KaTeX math rendering. Single-dollar inline math is ON because model
+  // output routinely uses $x$ delimiters; currency amounts like "$20" stay
+  // literal as long as they are not wrapped in a matching pair of dollars.
+  math: createMathPlugin({ singleDollarTextMath: true }),
+  // Mermaid diagram rendering (```mermaid code fences). Lazy: the mermaid
+  // runtime (~2MB minified) is only fetched when a diagram is actually
+  // rendered, keeping it out of the main JS bundle.
+  mermaid: STREAMDOWN_MERMAID_PLUGIN,
 };
 
 export const STREAMDOWN_CONTROLS: NonNullable<ComponentProps<typeof Streamdown>["controls"]> = {
-  mermaid: false,
+  mermaid: true,
 };
 
 // ---------------------------------------------------------------------------

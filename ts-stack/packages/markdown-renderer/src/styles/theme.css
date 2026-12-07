@@ -493,3 +493,12 @@ html[data-translucent="true"] body {
     animation: none;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Mermaid diagrams — the neutral theme renders light-friendly SVG. On the
+ * obsidian dark theme, invert luminance (plus a hue rotation to keep accent
+ * hues) so node text and edges stay readable without a second mermaid build.
+ * --------------------------------------------------------------------------- */
+.dark .mermaid-block svg {
+  filter: invert(0.92) hue-rotate(180deg);
+}

@@ -18,6 +18,8 @@ const nextConfig: NextConfig = {
     "@matrix-agent/shared-types",
     "streamdown",
     "@streamdown/code",
+    "@streamdown/math",
+    "@streamdown/mermaid",
   ],
   async headers() {
     return [
