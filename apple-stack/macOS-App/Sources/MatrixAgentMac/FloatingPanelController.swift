@@ -5,6 +5,10 @@ import SwiftUI
 /// Borderless, translucent Spotlight-style `NSPanel` for instant Matrix Agent invocation.
 @MainActor
 public final class FloatingPanelController: NSObject, NSWindowDelegate {
+    /// Corner radius shared with the SwiftUI launcher surface
+    /// (`LauncherView` clips its content with the same 20pt radius).
+    private static let cornerRadius: CGFloat = 20
+
     private var panel: NSPanel?
 
     public func toggle<Content: View>(@ViewBuilder content: () -> Content) {
@@ -68,14 +72,12 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
         hide()
     }
 
-    private func makeVibrancyContainer(wrapping child: NSView) -> NSVisualEffectView {
-        let effect = NSVisualEffectView()
+    private func makeVibrancyContainer(wrapping child: NSView) -> RoundedVibrancyView {
+        let effect = RoundedVibrancyView()
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 20
-        effect.layer?.masksToBounds = true
+        effect.cornerRadius = Self.cornerRadius
         effect.addSubview(child)
         NSLayoutConstraint.activate([
             child.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
@@ -97,6 +99,39 @@ public final class FloatingPanelController: NSObject, NSWindowDelegate {
         let x = visible.midX - window.frame.width / 2
         let y = visible.midY - window.frame.height / 2 + 60
         window.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+}
+
+/// Vibrancy material shaped to the panel's rounded corners.
+///
+/// On recent macOS `NSVisualEffectView` ignores `layer.cornerRadius` /
+/// `masksToBounds` and always paints a square backdrop, which shows up as a
+/// square color block outside the rounded SwiftUI content. Apple's
+/// supported mechanism for shaping the material itself is `maskImage`, so
+/// the mask is (re)generated whenever the view geometry changes.
+private final class RoundedVibrancyView: NSVisualEffectView {
+    var cornerRadius: CGFloat = 20 {
+        didSet { maskSize = .zero }
+    }
+
+    private var maskSize: NSSize = .zero
+
+    override func layout() {
+        super.layout()
+        refreshCornerMask()
+    }
+
+    private func refreshCornerMask() {
+        guard bounds.width > 0, bounds.height > 0, bounds.size != maskSize else { return }
+        maskSize = bounds.size
+        let radius = cornerRadius
+        // The drawing handler must not capture `self` (the image would then
+        // retain the view through the closure), so copy the radius out.
+        maskImage = NSImage(size: bounds.size, flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        window?.invalidateShadow()
     }
 }
 
