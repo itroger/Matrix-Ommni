@@ -1,6 +1,7 @@
 "use client";
 
 import type { ApprovalDecision, ApprovalRequest } from "@matrix-agent/shared-types";
+import { memo } from "react";
 import { CheckIcon, XIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
@@ -11,7 +12,12 @@ export interface ApprovalBannerProps {
   onDecision: (approvalId: string, decision: ApprovalDecision) => void;
 }
 
-export function ApprovalBanner({ request, queueCount, onDecision }: ApprovalBannerProps) {
+/** Memoized: keeps the banner out of ConversationStage's per-token renders. */
+export const ApprovalBanner = memo(function ApprovalBanner({
+  request,
+  queueCount,
+  onDecision,
+}: ApprovalBannerProps) {
   const command = Array.isArray(request.payload?.command)
     ? `$ ${(request.payload.command as string[]).join(" ")}`
     : typeof request.payload?.filePath === "string"
@@ -72,4 +78,4 @@ export function ApprovalBanner({ request, queueCount, onDecision }: ApprovalBann
       </div>
     </div>
   );
-}
+});

@@ -29,6 +29,11 @@ const DEFAULT_SERVER_URL =
  */
 export function useOmniWorkbench() {
   const [authToken, setAuthToken] = useState<string | undefined>(undefined);
+  // False until the /api/local-token probe has settled (token, no token, or
+  // failure). All network initialization is gated on this flag so the app
+  // never fires requests (and triggers a wall of 401 toasts) before the
+  // per-machine token is available.
+  const [authSettled, setAuthSettled] = useState(false);
   const client = useMemo(
     () =>
       new OmniClient({
@@ -44,7 +49,12 @@ export function useOmniWorkbench() {
   const workspaceApi = useWorkspace(client);
 
   const mode = useOmniWorkbenchStore((s) => s.mode);
-  const transcript = useOmniWorkbenchStore((s) => s.transcript);
+  // NOTE: `transcript` / `liveTps` / `isRunning` are intentionally NOT
+  // subscribed here. This hook is consumed at the Workbench root; subscribing
+  // to per-token stream state here would re-render the entire workbench
+  // (sidebar, header, diff inspector, every message row) on every SSE delta.
+  // High-frequency stream state is subscribed inside ConversationStage /
+  // TranscriptView instead.
   const health = useOmniWorkbenchStore((s) => s.health);
   const mcpTools = useOmniWorkbenchStore((s) => s.mcpTools);
   const toast = useOmniWorkbenchStore((s) => s.toast);
@@ -61,15 +71,24 @@ export function useOmniWorkbench() {
     void fetch("/api/local-token")
       .then((res) => (res.ok ? (res.json() as Promise<{ token?: string | null }>) : null))
       .then((data) => {
-        if (!cancelled && data?.token) setAuthToken(data.token);
+        if (cancelled) return;
+        if (data?.token) setAuthToken(data.token);
+        // Settle even without a token so the app still connects (the agent
+        // server may run auth-less); what matters is that we no longer race.
+        setAuthSettled(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setAuthSettled(true);
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // All network initialization (telemetry, SSE, health/approval polling,
+  // session restore) runs only after the token probe has settled.
   useEffect(() => {
+    if (!authSettled) return;
     void streamApi.refreshTelemetry();
     const savedWs =
       typeof window !== "undefined" ? window.localStorage.getItem("matrix-code-workspace") : null;
@@ -109,16 +128,17 @@ export function useOmniWorkbench() {
       clearInterval(approvalsInterval);
       clearToastTimer();
     };
-  }, [client, streamApi.handleSSEEvent, streamApi.refreshTelemetry]);
+  }, [authSettled, client, streamApi.handleSSEEvent, streamApi.refreshTelemetry]);
 
   // Restore last active session on page refresh so in-flight streams resume seamlessly
   useEffect(() => {
+    if (!authSettled) return;
     if (typeof window === "undefined") return;
     const savedSessionId = window.sessionStorage.getItem("matrix-active-session-id");
     if (savedSessionId) {
       void sessionsApi.selectSession(savedSessionId);
     }
-  }, [sessionsApi.selectSession]);
+  }, [authSettled, sessionsApi.selectSession]);
 
   const modelTier: ModelTier = modelTierByMode[mode];
 
@@ -161,15 +181,12 @@ export function useOmniWorkbench() {
     localModelId,
     setModelSelection,
     setModelTier,
-    transcript,
     sessionDiffs: workspaceApi.sessionDiffs,
     selectedDiffPath: workspaceApi.selectedDiffPath,
     setSelectedDiffPath,
     inspectDiff: workspaceApi.inspectDiff,
     pendingApprovals: approvalsApi.pendingApprovals,
     pendingForms: approvalsApi.pendingForms,
-    isRunning: streamApi.isRunning,
-    liveTps: streamApi.liveTps,
     connectionState: streamApi.connectionState,
     health,
     mcpTools,

@@ -1,20 +1,19 @@
 "use client";
 
-import type { InteractionMode } from "@matrix-agent/shared-types";
-import { useEffect, useState } from "react";
+import type { ApprovalDecision, CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
 import { MoonIcon, PanelRightIcon, PlusIcon, SidebarIcon, SunIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
-import { ApprovalBanner } from "./ApprovalBanner.tsx";
-import { Composer } from "./Composer.tsx";
+import { ConversationStage } from "./ConversationStage.tsx";
 import { DiffInspector, type InspectorTab } from "./DiffInspector.tsx";
 import { Sidebar } from "./Sidebar.tsx";
-import { TranscriptView } from "./TranscriptView.tsx";
 
 export function Workbench() {
   const wb = useOmniWorkbench();
+  const { startNewSession } = wb;
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
@@ -81,7 +80,9 @@ export function Workbench() {
     }
   };
 
-  // Global keyboard shortcuts (⌘B sidebar, ⌘N new chat, ⌘⇧D diff inspector)
+  // Global keyboard shortcuts (⌘B sidebar, ⌘N new chat, ⌘⇧D diff inspector).
+  // Deps are the stable action references — never the whole `wb` object, or
+  // the listener would be re-bound on every workbench re-render.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
@@ -89,7 +90,7 @@ export function Workbench() {
         setSidebarOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        wb.startNewSession();
+        startNewSession();
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "d") {
         e.preventDefault();
         setInspectorOpen((v) => !v);
@@ -97,49 +98,128 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [wb]);
+  }, [startNewSession]);
 
-  const handleQuickPrompt = async (prompt: string, targetMode?: InteractionMode) => {
-    if (targetMode && targetMode !== wb.mode) {
-      await wb.switchMode(targetMode);
-    }
-    await wb.sendMessage(prompt);
-  };
+  const handleQuickPrompt = useCallback(
+    async (prompt: string, targetMode?: InteractionMode) => {
+      if (targetMode && targetMode !== wb.mode) {
+        await wb.switchMode(targetMode);
+      }
+      await wb.sendMessage(prompt);
+    },
+    [wb.mode, wb.switchMode, wb.sendMessage],
+  );
 
-  const isEmpty = wb.transcript.length === 0;
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
   const cloudModel = wb.health?.services.cloud?.model;
   const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
 
-  const handleRecall = async (index: number) => {
-    const recalledText = await wb.recallMessage(index);
-    if (recalledText !== null) {
-      setExternalDraft({ text: recalledText, seq: Date.now() });
-    }
-  };
+  const handleRecall = useCallback(
+    async (index: number) => {
+      const recalledText = await wb.recallMessage(index);
+      if (recalledText !== null) {
+        setExternalDraft({ text: recalledText, seq: Date.now() });
+      }
+    },
+    [wb.recallMessage],
+  );
 
-  const renderComposer = (variant: "hero" | "docked") => (
-    <Composer
-      variant={variant}
-      mode={wb.mode}
-      modelTier={wb.modelTier}
-      localModels={wb.localModels}
-      localModelId={wb.localModelId}
-      workspacePath={wb.workspacePath}
-      cloudConfigured={cloudConfigured}
-      cloudModel={cloudModel}
-      mlxReady={mlxReady}
-      isRunning={wb.isRunning}
-      liveTps={wb.liveTps}
-      disabled={wb.pendingApprovals.length > 0 || wb.pendingForms.length > 0}
-      externalDraft={externalDraft}
-      onSend={wb.sendMessage}
-      onAbort={wb.abortGeneration}
-      onSelectModel={wb.setModelSelection}
-      onSelectWorkspace={wb.selectWorkspace}
-      onListWorkspaces={wb.listWorkspaces}
-      onPickWorkspace={wb.pickWorkspaceFolder}
-    />
+  // Stable composer configuration + conversation callbacks. These flow into
+  // ConversationStage → memo(Composer) / memo(rows), so their identities must
+  // only change on real user-level events, never per streamed token.
+  const composerProps = useMemo(
+    () => ({
+      mode: wb.mode,
+      modelTier: wb.modelTier,
+      localModels: wb.localModels,
+      localModelId: wb.localModelId,
+      workspacePath: wb.workspacePath,
+      cloudConfigured,
+      cloudModel,
+      mlxReady,
+      externalDraft,
+      onSend: wb.sendMessage,
+      onAbort: wb.abortGeneration,
+      onSelectModel: wb.setModelSelection,
+      onSelectWorkspace: wb.selectWorkspace,
+      onListWorkspaces: wb.listWorkspaces,
+      onPickWorkspace: wb.pickWorkspaceFolder,
+    }),
+    [
+      wb.mode,
+      wb.modelTier,
+      wb.localModels,
+      wb.localModelId,
+      wb.workspacePath,
+      cloudConfigured,
+      cloudModel,
+      mlxReady,
+      externalDraft,
+      wb.sendMessage,
+      wb.abortGeneration,
+      wb.setModelSelection,
+      wb.selectWorkspace,
+      wb.listWorkspaces,
+      wb.pickWorkspaceFolder,
+    ],
+  );
+
+  const handleInspectDiff = useCallback(
+    (diff: CodeDiffPayload) => {
+      wb.inspectDiff(diff);
+      setInspectorTab("diff");
+      setInspectorOpen(true);
+    },
+    [wb.inspectDiff],
+  );
+
+  const handleReplyForm = useCallback(
+    (formId: string, answer: Record<string, string | number | boolean | string[]>) => {
+      void wb.replyForm(formId, answer);
+    },
+    [wb.replyForm],
+  );
+
+  const handleCancelForm = useCallback(
+    (formId: string) => {
+      void wb.cancelForm(formId);
+    },
+    [wb.cancelForm],
+  );
+
+  const handleQuickPromptCb = useCallback(
+    (prompt: string, targetMode?: InteractionMode) => {
+      void handleQuickPrompt(prompt, targetMode);
+    },
+    [handleQuickPrompt],
+  );
+
+  const handleRecallMessage = useCallback(
+    (idx: number) => {
+      void handleRecall(idx);
+    },
+    [handleRecall],
+  );
+
+  const handleRegenerateMessage = useCallback(
+    (idx: number) => {
+      void wb.regenerateMessage(idx);
+    },
+    [wb.regenerateMessage],
+  );
+
+  const handleEditAndResend = useCallback(
+    (idx: number, text: string) => {
+      void wb.editAndResendMessage(idx, text);
+    },
+    [wb.editAndResendMessage],
+  );
+
+  const handleApprovalDecision = useCallback(
+    (approvalId: string, decision: ApprovalDecision) => {
+      void wb.replyApproval(approvalId, decision);
+    },
+    [wb.replyApproval],
   );
 
   return (
@@ -269,39 +349,20 @@ export function Workbench() {
           </div>
         </header>
 
-        {/* Streaming Transcript (with centered Hero Composer when empty) */}
-        <TranscriptView
-          entries={wb.transcript}
+        {/* Conversation column: the only subtree subscribing to per-token
+            stream state (transcript / isRunning / approvals / forms). */}
+        <ConversationStage
           mode={wb.mode}
-          isRunning={wb.isRunning}
-          heroComposer={isEmpty ? renderComposer("hero") : undefined}
-          pendingForm={wb.pendingForms[0] ?? null}
-          onReplyForm={(formId, answer) => void wb.replyForm(formId, answer)}
-          onCancelForm={(formId) => void wb.cancelForm(formId)}
-          onQuickPrompt={(prompt, targetMode) => void handleQuickPrompt(prompt, targetMode)}
-          onInspectDiff={(diff) => {
-            wb.inspectDiff(diff);
-            setInspectorTab("diff");
-            setInspectorOpen(true);
-          }}
-          onRecallMessage={(idx) => void handleRecall(idx)}
-          onRegenerateMessage={(idx) => void wb.regenerateMessage(idx)}
-          onEditAndResend={(idx, text) => void wb.editAndResendMessage(idx, text)}
+          composerProps={composerProps}
+          onReplyForm={handleReplyForm}
+          onCancelForm={handleCancelForm}
+          onQuickPrompt={handleQuickPromptCb}
+          onInspectDiff={handleInspectDiff}
+          onRecallMessage={handleRecallMessage}
+          onRegenerateMessage={handleRegenerateMessage}
+          onEditAndResend={handleEditAndResend}
+          onApprovalDecision={handleApprovalDecision}
         />
-
-        {/* High-Risk Permission Approval Gate */}
-        {wb.pendingApprovals.length > 0 && (
-          <div className="px-4">
-            <ApprovalBanner
-              request={wb.pendingApprovals[0]!}
-              queueCount={wb.pendingApprovals.length}
-              onDecision={(id, decision) => void wb.replyApproval(id, decision)}
-            />
-          </div>
-        )}
-
-        {/* Docked Bottom Composer (shown once conversation has started) */}
-        {!isEmpty && renderComposer("docked")}
       </main>
 
       {/* Right Mastra (Chat Mode) or Monaco DiffEditor / MCP (Code Mode) Inspector */}

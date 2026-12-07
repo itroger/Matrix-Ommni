@@ -52,8 +52,10 @@ export function useStream(
     selectSession: (sessionId: string) => Promise<void>;
   },
 ) {
+  // `liveTps` is deliberately NOT subscribed here: it mutates on every SSE
+  // token delta, and this hook runs at the Workbench root. The Composer reads
+  // it through a tiny store-subscribed leaf component instead.
   const isRunning = useOmniWorkbenchStore((s) => s.isRunning);
-  const liveTps = useOmniWorkbenchStore((s) => s.liveTps);
   const connectionState = useOmniWorkbenchStore((s) => s.connectionState);
 
   const applyOmniEvent = useCallback((event: OmniSSEEvent) => {
@@ -384,7 +386,6 @@ export function useStream(
 
   return {
     isRunning,
-    liveTps,
     connectionState,
     handleSSEEvent,
     refreshTelemetry,

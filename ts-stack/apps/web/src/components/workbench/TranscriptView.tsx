@@ -16,7 +16,7 @@ import type {
   InteractionMode,
 } from "@matrix-agent/shared-types";
 import { groupTranscriptForRender } from "@matrix-agent/shared-types";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
 import {
@@ -75,6 +75,216 @@ function DiffChips({
     </div>
   );
 }
+
+/**
+ * Memoized transcript rows. The SSE reducer only recreates the entry object
+ * that is currently streaming (all other rows keep referential identity), so
+ * a token delta re-renders exactly one row instead of the whole history.
+ * Parents must keep the callback props referentially stable for this to hold.
+ */
+const SystemRow = memo(function SystemRow({ entry }: { entry: WebTranscriptEntry }) {
+  return (
+    <div className="flex items-center justify-center gap-3 py-1 font-mono text-[11px] text-ink-dim">
+      <span className="h-px flex-1 bg-border/60" />
+      <span>{entry.content}</span>
+      <span className="h-px flex-1 bg-border/60" />
+    </div>
+  );
+});
+
+interface UserRowProps {
+  entry: WebTranscriptEntry;
+  isRunning: boolean;
+  onStartEdit: (idx: number, content: string) => void;
+  onRecallMessage: (idx: number) => void;
+}
+
+const UserRow = memo(function UserRow({
+  entry,
+  idx,
+  isRunning,
+  onStartEdit,
+  onRecallMessage,
+}: UserRowProps & { idx: number }) {
+  return (
+    <div className="group flex flex-col items-end gap-1">
+      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
+        <CollapsibleUserText text={entry.content} />
+      </div>
+      <div className="flex items-center gap-0.5 pr-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+        <IconActionButton label="编辑" disabled={isRunning} onClick={() => onStartEdit(idx, entry.content)}>
+          <PencilIcon className="h-3.5 w-3.5" />
+        </IconActionButton>
+        <CopyButton text={entry.content} />
+        <IconActionButton label="撤回" onClick={() => onRecallMessage(idx)}>
+          <UndoIcon className="h-3.5 w-3.5" />
+        </IconActionButton>
+      </div>
+    </div>
+  );
+});
+
+interface AssistantRowProps {
+  entry: WebTranscriptEntry;
+  idx: number;
+  isRunning: boolean;
+  pendingForm: FormRequest | null;
+  onInspectDiff: (diff: CodeDiffPayload) => void;
+  onRegenerateMessage: (idx: number) => void;
+}
+
+const AssistantRow = memo(function AssistantRow({
+  entry,
+  idx,
+  isRunning,
+  pendingForm,
+  onInspectDiff,
+  onRegenerateMessage,
+}: AssistantRowProps) {
+  const elapsedSec =
+    entry.startedAtMs && entry.completedAtMs
+      ? `${Math.max(0.1, (entry.completedAtMs - entry.startedAtMs) / 1000).toFixed(1)}s`
+      : "";
+  const hasAuthoritativeParts = entry.parts.length > 0;
+  const hasTextPart = entry.parts.some(
+    (part) => part.kind === "text" && part.text.trim().length > 0,
+  );
+  const showNoTextNote =
+    hasAuthoritativeParts && !hasTextPart && !entry.error && !entry.streaming;
+  const copyText =
+    entry.content ||
+    entry.parts
+      .filter((part) => part.kind === "text")
+      .map((part) => (part as { text: string }).text)
+      .join("\n\n");
+
+  // Claude-Style Editorial Assistant Turn
+  return (
+    <div className="group flex gap-3.5">
+      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-ink">
+        <MatrixLogoIcon className="h-5 w-5" />
+      </div>
+
+      <div className="min-w-0 flex-1">
+        {hasAuthoritativeParts ? (
+          <>
+            <PartsTimeline
+              parts={entry.parts}
+              elapsedSec={elapsedSec}
+              streaming={entry.streaming}
+              hideRunningQuestion={Boolean(pendingForm)}
+            />
+            {entry.streaming &&
+              !entry.parts.some(
+                (part) =>
+                  (part.kind === "text" || part.kind === "reasoning") &&
+                  part.text.trim().length > 0,
+              ) &&
+              !entry.parts.some((part) => part.kind === "tool") && (
+                <ThinkingDots label="正在思考…" />
+              )}
+            <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
+            {showNoTextNote && (
+              <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
+                {entry.interrupted
+                  ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
+                  : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {entry.reasoning && entry.reasoning.trim().length > 0 && (
+              <ReasoningBlock
+                text={entry.reasoning}
+                streaming={
+                  entry.streaming &&
+                  entry.content.length === 0 &&
+                  entry.tools.length === 0 &&
+                  entry.diffs.length === 0
+                }
+                elapsedSec={elapsedSec}
+              />
+            )}
+
+            {entry.tools.map((tool) =>
+              isTodoTool(tool.toolName) ? (
+                <TodoCard key={tool.callId} part={tool} />
+              ) : isQuestionTool(tool.toolName) ? (
+                pendingForm && tool.status === "running" ? null : (
+                  <QuestionCard key={tool.callId} part={tool} />
+                )
+              ) : (
+                <ToolCallRow key={tool.callId} tool={tool} toolLabel={friendlyToolLabel} />
+              ),
+            )}
+
+            <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
+
+            {entry.streaming &&
+              entry.content.length === 0 &&
+              !(entry.reasoning && entry.reasoning.trim().length > 0) &&
+              entry.tools.length === 0 &&
+              entry.diffs.length === 0 && <ThinkingDots label="正在思考…" />}
+
+            {entry.content.length > 0 && (
+              <MarkdownBlock text={entry.content} streaming={entry.streaming} />
+            )}
+          </>
+        )}
+
+        {entry.error && (
+          <div className="mt-2 flex items-start justify-between gap-3 rounded-xl border border-crimson/35 bg-crimson/8 px-3.5 py-2.5 text-xs text-crimson">
+            <span className="min-w-0 break-words leading-relaxed">
+              <strong className="mr-1.5 font-semibold">生成失败</strong>
+              <span className="font-mono">{entry.error}</span>
+            </span>
+            {!isRunning && (
+              <button
+                type="button"
+                onClick={() => onRegenerateMessage(idx)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-crimson/35 px-2 py-0.5 font-medium hover:bg-crimson/12 cursor-pointer"
+              >
+                <RefreshIcon className="h-3 w-3" />
+                重试
+              </button>
+            )}
+          </div>
+        )}
+
+        {!entry.streaming && (
+          <div className="mt-2.5 flex flex-col gap-1.5">
+            {/* Actions first (most used), then quiet metadata */}
+            <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+              {copyText.length > 0 && <CopyButton text={copyText} />}
+              <IconActionButton
+                label="重做"
+                disabled={isRunning}
+                onClick={() => onRegenerateMessage(idx)}
+              >
+                <RefreshIcon className="h-3.5 w-3.5" />
+              </IconActionButton>
+              <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
+                <span className={entry.mode === "code" ? "text-amber" : "text-terracotta"}>
+                  {entry.mode === "code" ? "Code" : "Chat"}
+                </span>
+                {entry.modelId && <span>· {shortModel(entry.modelId)}</span>}
+                {elapsedSec && <span>· {elapsedSec}</span>}
+                {entry.usage &&
+                  entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
+                    <span>
+                      · {(entry.usage.promptTokens + entry.usage.completionTokens).toLocaleString()} tok
+                    </span>
+                  )}
+                <span>· {formatClock(entry.createdAt, entry.completedAtMs)}</span>
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
 
 export interface TranscriptViewProps {
   entries: WebTranscriptEntry[];
@@ -143,7 +353,9 @@ export function TranscriptView({
   const [editingText, setEditingText] = useState("");
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const startEdit = (idx: number, content: string) => {
+  // Stable identities: these are passed into memoized rows, so they must not
+  // change on every TranscriptView render (which happens per SSE token).
+  const startEdit = useCallback((idx: number, content: string) => {
     setEditingIndex(idx);
     setEditingText(content);
     requestAnimationFrame(() => {
@@ -154,15 +366,18 @@ export function TranscriptView({
       el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
       el.setSelectionRange(content.length, content.length);
     });
-  };
+  }, []);
 
-  const commitEdit = (idx: number) => {
-    const trimmed = editingText.trim();
-    if (!trimmed) return;
-    setEditingIndex(null);
-    setEditingText("");
-    onEditAndResend(idx, trimmed);
-  };
+  const commitEdit = useCallback(
+    (idx: number) => {
+      const trimmed = editingText.trim();
+      if (!trimmed) return;
+      setEditingIndex(null);
+      setEditingText("");
+      onEditAndResend(idx, trimmed);
+    },
+    [editingText, onEditAndResend],
+  );
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -242,16 +457,7 @@ export function TranscriptView({
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
         {entries.map((entry, idx) => {
           if (entry.role === "system") {
-            return (
-              <div
-                key={entry.id}
-                className="flex items-center justify-center gap-3 py-1 font-mono text-[11px] text-ink-dim"
-              >
-                <span className="h-px flex-1 bg-border/60" />
-                <span>{entry.content}</span>
-                <span className="h-px flex-1 bg-border/60" />
-              </div>
-            );
+            return <SystemRow key={entry.id} entry={entry} />;
           }
 
           // Claude-Style Soft Warm Rounded User Message Card with Edit, Copy & Recall
@@ -316,177 +522,27 @@ export function TranscriptView({
             }
 
             return (
-              <div key={entry.id} className="group flex flex-col items-end gap-1">
-                <div className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
-                  <CollapsibleUserText text={entry.content} />
-                </div>
-                <div className="flex items-center gap-0.5 pr-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                  <IconActionButton
-                    label="编辑"
-                    disabled={isRunning}
-                    onClick={() => startEdit(idx, entry.content)}
-                  >
-                    <PencilIcon className="h-3.5 w-3.5" />
-                  </IconActionButton>
-                  <CopyButton text={entry.content} />
-                  <IconActionButton label="撤回" onClick={() => onRecallMessage(idx)}>
-                    <UndoIcon className="h-3.5 w-3.5" />
-                  </IconActionButton>
-                </div>
-              </div>
+              <UserRow
+                key={entry.id}
+                entry={entry}
+                idx={idx}
+                isRunning={isRunning}
+                onStartEdit={startEdit}
+                onRecallMessage={onRecallMessage}
+              />
             );
           }
 
-          const elapsedSec =
-            entry.startedAtMs && entry.completedAtMs
-              ? `${Math.max(0.1, (entry.completedAtMs - entry.startedAtMs) / 1000).toFixed(1)}s`
-              : "";
-          const hasAuthoritativeParts = entry.parts.length > 0;
-          const hasTextPart = entry.parts.some(
-            (part) => part.kind === "text" && part.text.trim().length > 0,
-          );
-          const showNoTextNote =
-            hasAuthoritativeParts && !hasTextPart && !entry.error && !entry.streaming;
-          const copyText =
-            entry.content ||
-            entry.parts
-              .filter((part) => part.kind === "text")
-              .map((part) => (part as { text: string }).text)
-              .join("\n\n");
-
-          // Claude-Style Editorial Assistant Turn
           return (
-            <div key={entry.id} className="group flex gap-3.5">
-              <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-ink">
-                <MatrixLogoIcon className="h-5 w-5" />
-              </div>
-
-              <div className="min-w-0 flex-1">
-                {hasAuthoritativeParts ? (
-                  <>
-                    <PartsTimeline
-                      parts={entry.parts}
-                      elapsedSec={elapsedSec}
-                      streaming={entry.streaming}
-                      hideRunningQuestion={Boolean(pendingForm)}
-                    />
-                    {entry.streaming &&
-                      !entry.parts.some(
-                        (part) =>
-                          (part.kind === "text" || part.kind === "reasoning") &&
-                          part.text.trim().length > 0,
-                      ) &&
-                      !entry.parts.some((part) => part.kind === "tool") && (
-                        <ThinkingDots label="正在思考…" />
-                      )}
-                    <DiffChips
-                      diffs={entry.diffs}
-                      entryId={entry.id}
-                      onInspectDiff={onInspectDiff}
-                    />
-                    {showNoTextNote && (
-                      <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
-                        {entry.interrupted
-                          ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
-                          : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {entry.reasoning && entry.reasoning.trim().length > 0 && (
-                      <ReasoningBlock
-                        text={entry.reasoning}
-                        streaming={
-                          entry.streaming &&
-                          entry.content.length === 0 &&
-                          entry.tools.length === 0 &&
-                          entry.diffs.length === 0
-                        }
-                        elapsedSec={elapsedSec}
-                      />
-                    )}
-
-                    {entry.tools.map((tool) =>
-                      isTodoTool(tool.toolName) ? (
-                        <TodoCard key={tool.callId} part={tool} />
-                      ) : isQuestionTool(tool.toolName) ? (
-                        pendingForm && tool.status === "running" ? null : (
-                          <QuestionCard key={tool.callId} part={tool} />
-                        )
-                      ) : (
-                        <ToolCallRow key={tool.callId} tool={tool} toolLabel={friendlyToolLabel} />
-                      ),
-                    )}
-
-                    <DiffChips
-                      diffs={entry.diffs}
-                      entryId={entry.id}
-                      onInspectDiff={onInspectDiff}
-                    />
-
-                    {entry.streaming &&
-                      entry.content.length === 0 &&
-                      !(entry.reasoning && entry.reasoning.trim().length > 0) &&
-                      entry.tools.length === 0 &&
-                      entry.diffs.length === 0 && <ThinkingDots label="正在思考…" />}
-
-                    {entry.content.length > 0 && (
-                      <MarkdownBlock text={entry.content} streaming={entry.streaming} />
-                    )}
-                  </>
-                )}
-
-                {entry.error && (
-                  <div className="mt-2 flex items-start justify-between gap-3 rounded-xl border border-crimson/35 bg-crimson/8 px-3.5 py-2.5 text-xs text-crimson">
-                    <span className="min-w-0 break-words leading-relaxed">
-                      <strong className="mr-1.5 font-semibold">生成失败</strong>
-                      <span className="font-mono">{entry.error}</span>
-                    </span>
-                    {!isRunning && (
-                      <button
-                        type="button"
-                        onClick={() => onRegenerateMessage(idx)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-crimson/35 px-2 py-0.5 font-medium hover:bg-crimson/12 cursor-pointer"
-                      >
-                        <RefreshIcon className="h-3 w-3" />
-                        重试
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {!entry.streaming && (
-                  <div className="mt-2.5 flex flex-col gap-1.5">
-                    {/* Actions first (most used), then quiet metadata */}
-                    <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                      {copyText.length > 0 && <CopyButton text={copyText} />}
-                      <IconActionButton
-                        label="重做"
-                        disabled={isRunning}
-                        onClick={() => onRegenerateMessage(idx)}
-                      >
-                        <RefreshIcon className="h-3.5 w-3.5" />
-                      </IconActionButton>
-                      <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
-                        <span className={entry.mode === "code" ? "text-amber" : "text-terracotta"}>
-                          {entry.mode === "code" ? "Code" : "Chat"}
-                        </span>
-                        {entry.modelId && <span>· {shortModel(entry.modelId)}</span>}
-                        {elapsedSec && <span>· {elapsedSec}</span>}
-                        {entry.usage &&
-                          entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
-                            <span>
-                              · {(entry.usage.promptTokens + entry.usage.completionTokens).toLocaleString()} tok
-                            </span>
-                          )}
-                        <span>· {formatClock(entry.createdAt, entry.completedAtMs)}</span>
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+            <AssistantRow
+              key={entry.id}
+              entry={entry}
+              idx={idx}
+              isRunning={isRunning}
+              pendingForm={pendingForm ?? null}
+              onInspectDiff={onInspectDiff}
+              onRegenerateMessage={onRegenerateMessage}
+            />
           );
         })}
 

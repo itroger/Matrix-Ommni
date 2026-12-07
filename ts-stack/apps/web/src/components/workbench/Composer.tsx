@@ -7,10 +7,12 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  memo,
   useEffect,
   useRef,
   useState,
 } from "react";
+import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
 import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import {
@@ -40,7 +42,6 @@ export interface ComposerProps {
   cloudModel?: string;
   mlxReady?: boolean;
   isRunning: boolean;
-  liveTps: number;
   disabled?: boolean;
   externalDraft?: { text: string; seq: number } | null;
   onSend: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
@@ -51,7 +52,22 @@ export interface ComposerProps {
   onPickWorkspace?: () => Promise<{ path: string | null; cancelled: boolean }>;
 }
 
-export function Composer({
+/**
+ * Live tok/s readout. Subscribes the store directly so per-token `liveTps`
+ * updates re-render only this tiny leaf, never the Composer itself.
+ */
+const LiveTpsText = memo(function LiveTpsText() {
+  const liveTps = useOmniWorkbenchStore((s) => s.liveTps);
+  if (liveTps <= 0) return null;
+  return <>{` · ${liveTps.toFixed(1)} tok/s`}</>;
+});
+
+/**
+ * Memoized so the per-token re-renders of ConversationStage (driven by the
+ * transcript subscription) skip the composer entirely: its props only change
+ * on real user-level events (mode, model tier, running state...).
+ */
+export const Composer = memo(function Composer({
   variant = "docked",
   mode,
   modelTier,
@@ -63,7 +79,6 @@ export function Composer({
   cloudModel,
   mlxReady = false,
   isRunning,
-  liveTps,
   disabled,
   externalDraft,
   onSend,
@@ -836,7 +851,7 @@ export function Composer({
             </span>
             <span className="text-ink-muted">
               <strong className="font-medium text-ink">esc</strong> interrupt
-              {liveTps > 0 ? ` · ${liveTps.toFixed(1)} tok/s` : ""}
+              <LiveTpsText />
             </span>
           </div>
         ) : variant === "docked" ? (
@@ -847,4 +862,4 @@ export function Composer({
       </div>
     </div>
   );
-}
+});
