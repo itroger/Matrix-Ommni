@@ -26,7 +26,6 @@ public struct LauncherView: View {
 
     @AppStorage("matrix-mac-theme") private var preferredTheme: String = "dark"
     @State private var draft: String = ""
-    @State private var hoveredPrompt: String?
 
     private var activeScheme: ColorScheme {
         preferredTheme == "light" ? .light : .dark
@@ -40,20 +39,16 @@ public struct LauncherView: View {
         store.mode == .code ? palette.amber : palette.terracotta
     }
 
-    private var suggestions: [(icon: String, title: String, prompt: String)] {
-        if store.mode == .code {
-            return [
-                ("magnifyingglass", "理解项目", "分析当前项目的结构，并说明主要模块如何协作"),
-                ("ladybug", "排查问题", "检查当前项目中的潜在问题，并给出修复建议"),
-                ("sparkles", "改进代码", "审查当前项目的代码质量，提出最值得优先做的改进")
-            ]
-        }
-        return [
-            ("lightbulb", "头脑风暴", "帮我就一个想法进行头脑风暴，并提出三个不同方向"),
-            ("text.alignleft", "整理文字", "帮我整理一段文字，让表达更清晰、简洁、有重点"),
-            ("checklist", "制定计划", "帮我制定一份可执行的计划，并拆解成清晰的步骤")
-        ]
-    }
+    /// Same home-page quick prompts as the main workbench
+    /// (`MainWorkbenchView.quickPrompts`) so the launcher's empty state
+    /// stays consistent with the main window, including the click
+    /// behavior: they send immediately instead of prefilling the draft.
+    private let quickPrompts: [(label: String, prompt: String, mode: InteractionMode)] = [
+        ("今日日程与备忘", "帮我查看今天的日历日程，并整理需要优先处理的事项", .chat),
+        ("打开 Chrome 搜索", "打开 Chrome 搜索 OpenCode 2.0 最新特性", .chat),
+        ("分析当前项目", "分析当前项目", .code),
+        ("检查 Git 变更", "检查当前工作区的 Git 状态与最近提交", .code)
+    ]
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -98,7 +93,14 @@ public struct LauncherView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            composerSection
+            // Mirrors the main workbench: while the transcript is empty the
+            // composer lives centered inside the hero home page
+            // (`emptyState`), so no bottom composer strip is mounted — it
+            // only appears once a session has messages, matching
+            // `MainWorkbenchView.mainStage`.
+            if !store.transcript.isEmpty {
+                composerSection
+            }
         }
         .background(
             LinearGradient(
@@ -229,13 +231,8 @@ public struct LauncherView: View {
     private var transcriptArea: some View {
         Group {
             if store.transcript.isEmpty {
-                ScrollView {
-                    emptyState
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 28)
-                        .padding(.top, 34)
-                        .padding(.bottom, 24)
-                }
+                emptyState
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 MarkdownSessionWebView(
                     onOpenLink: { url in
@@ -307,63 +304,58 @@ public struct LauncherView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Home page — mirrors the main workbench's `centeredHeroView`
+    /// (`WorkbenchHeroView`) so the floating launcher's code/chat empty
+    /// state stays visually identical to the main window: flat logo +
+    /// serif title row, mode subtitle, centered hero composer, and the
+    /// same quick-prompt capsules (click = send immediately, not
+    /// prefill). Quick prompts still route through `submit` so the
+    /// launcher keeps its captured front-app context.
     private var emptyState: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Circle()
-                    .fill(accent.opacity(0.09))
-                    .frame(width: 58, height: 58)
-                MatrixLogoView(size: 30, ink: palette.ink, accent: accent)
-            }
-            .padding(.bottom, 13)
+        VStack(spacing: 22) {
+            Spacer()
 
-            Text(store.mode == .code ? "接下来，构建什么？" : "今天想聊点什么？")
-                .font(.system(size: 24, weight: .medium, design: .serif))
-                .foregroundStyle(palette.ink)
-
-            Text(store.mode == .code ? "从当前工作区出发，分析、编写并改进代码" : "随时提问，或从一个灵感开始")
-                .font(.system(size: 12.5))
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    MatrixLogoView(size: 34, ink: palette.ink, accent: palette.terracotta)
+                    Text(store.mode == .code ? "准备好开始编码了吗？" : "今天想聊点什么？")
+                        .font(.system(size: 30, weight: .regular, design: .serif))
+                        .foregroundStyle(palette.ink)
+                }
+                Text(
+                    store.mode == .code
+                        ? "Code 模式 · OpenCode 2.x 与本地工作区工具链"
+                        : "Chat 模式 · Apple Silicon MLX 与 DeepSeek 直连统一路由"
+                )
+                .font(.system(size: 13))
                 .foregroundStyle(palette.inkDim)
-                .padding(.top, 6)
+            }
+
+            composerCard
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 24)
 
             HStack(spacing: 8) {
-                ForEach(suggestions, id: \.title) { suggestion in
+                ForEach(quickPrompts.filter { $0.mode == store.mode }, id: \.label) { item in
                     Button {
-                        draft = suggestion.prompt
+                        submit(text: item.prompt, attachments: [])
                     } label: {
-                        VStack(alignment: .leading, spacing: 9) {
-                            Image(systemName: suggestion.icon)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(accent)
-                            Text(suggestion.title)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(palette.inkMuted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 11)
-                        .background(
-                            hoveredPrompt == suggestion.title ? palette.surfaceHover : palette.surface.opacity(0.55),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(
-                                    hoveredPrompt == suggestion.title ? accent.opacity(0.35) : palette.border.opacity(0.8),
-                                    lineWidth: 1
-                                )
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 12))
+                        Text(item.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.inkMuted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(palette.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
                     }
                     .buttonStyle(.wideHitPlain)
-                    .onHover { hovering in
-                        hoveredPrompt = hovering ? suggestion.title : (hoveredPrompt == suggestion.title ? nil : hoveredPrompt)
-                    }
-                    .help(suggestion.prompt)
                 }
             }
-            .padding(.top, 26)
+
+            Spacer()
+            Spacer()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
