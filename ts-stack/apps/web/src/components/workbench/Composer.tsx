@@ -5,10 +5,12 @@ import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import type { ChatAttachment, InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import {
   type ClipboardEvent,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
   memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -118,11 +120,53 @@ export const Composer = memo(function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const pickerAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const [pickerPos, setPickerPos] = useState<CSSProperties | null>(null);
   const wsPickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (modelLocked && pickerOpen) setPickerOpen(false);
   }, [modelLocked, pickerOpen]);
+
+  // Viewport-aware placement for the model popover: render it `fixed` and
+  // clamp its height to the space actually available around the anchor, so a
+  // long model list never spills past the viewport and creates page scrollbars.
+  useLayoutEffect(() => {
+    if (!pickerOpen || modelLocked) return;
+    const GAP = 8;
+    const MIN_USABLE = 180;
+    const compute = () => {
+      const anchor = pickerAnchorRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const availBelow = window.innerHeight - rect.bottom - GAP;
+      const availAbove = rect.top - GAP;
+      // Keep the original side preference (hero opens below, docked opens
+      // above) but flip when that side cannot fit a usable list.
+      let below: boolean;
+      if (variant === "hero") below = availBelow >= MIN_USABLE || availBelow >= availAbove;
+      else below = availAbove < MIN_USABLE && availBelow > availAbove;
+      const avail = below ? availBelow : availAbove;
+      const maxHeight = Math.max(
+        Math.min(avail, Math.round(window.innerHeight * 0.4)),
+        MIN_USABLE,
+      );
+      setPickerPos({
+        right: Math.max(window.innerWidth - rect.right, GAP),
+        ...(below
+          ? { top: rect.bottom + GAP, bottom: "auto" }
+          : { bottom: window.innerHeight - rect.top + GAP, top: "auto" }),
+        maxHeight,
+      });
+    };
+    compute();
+    window.addEventListener("resize", compute);
+    window.addEventListener("scroll", compute, true);
+    return () => {
+      window.removeEventListener("resize", compute);
+      window.removeEventListener("scroll", compute, true);
+    };
+  }, [pickerOpen, modelLocked, variant]);
 
   useEffect(() => {
     if (!wsOpen) return;
@@ -504,6 +548,7 @@ export const Composer = memo(function Composer({
       {/* Right-Aligned Bespoke Model Selector Popover */}
       <div ref={pickerRef} className="relative">
         <button
+          ref={pickerAnchorRef}
           type="button"
           disabled={modelLocked}
           onClick={() => {
@@ -557,12 +602,12 @@ export const Composer = memo(function Composer({
           )}
         </button>
 
-        {/* Claude-Style Floating Model Popover (Anchored Right) */}
-        {pickerOpen && !modelLocked && (
+        {/* Claude-Style Floating Model Popover (fixed + viewport-clamped) */}
+        {pickerOpen && !modelLocked && pickerPos && (
           <div
+            style={pickerPos}
             className={cn(
-              "absolute right-0 z-50 max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
-              variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
+              "fixed z-50 w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
             )}
           >
             <div className="px-2.5 py-1.5 text-[11px] font-medium text-ink-dim">
