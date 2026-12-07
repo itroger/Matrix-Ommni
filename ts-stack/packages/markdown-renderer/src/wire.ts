@@ -38,7 +38,7 @@ export interface ChatMessage {
   elapsedSec?: string;
   /** Interaction mode of the turn, mirrored from the Web workbench metadata. */
   mode?: "chat" | "code";
-  /** Full model id of the turn (rendered shortened, e.g. "glm-4.6"). */
+  /** Full model id of the turn (rendered as a friendly label, e.g. "DeepSeek V4.1 Flash"). */
   modelId?: string;
   /** Turn creation time (ISO), shown as a quiet clock label. */
   createdAt?: string;

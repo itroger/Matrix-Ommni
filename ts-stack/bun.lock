@@ -49,6 +49,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@matrix-agent/markdown-renderer": "workspace:*",
+        "@matrix-agent/shared-types": "workspace:*",
         "katex": "^0.16.27",
         "react": "^19.1.0",
         "react-dom": "^19.1.0",

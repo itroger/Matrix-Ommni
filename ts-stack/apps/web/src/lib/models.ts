@@ -1,12 +1,8 @@
-import { formatModelDisplayName } from "@matrix-agent/shared-types";
+import { displayModelLabel, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 
 export function localModelLabel(modelId?: string): string {
-  if (!modelId) return "Local MLX";
-  const lower = modelId.toLowerCase();
-  if (lower.includes("26b")) return "Gemma 4 26B A4B";
-  if (lower.includes("e4b")) return "Gemma 4 E4B OptiQ";
-  return formatModelDisplayName(modelId.split("/").pop() ?? modelId);
+  return displayModelLabel(modelId) || "Local MLX";
 }
 
 export function resolveModelDisplay(

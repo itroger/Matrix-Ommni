@@ -15,7 +15,7 @@ import type {
   FormRequest,
   InteractionMode,
 } from "@matrix-agent/shared-types";
-import { groupTranscriptForRender } from "@matrix-agent/shared-types";
+import { displayModelLabel, groupTranscriptForRender } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
@@ -41,12 +41,6 @@ function formatClock(iso?: string, ms?: number): string {
   const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function shortModel(modelId?: string): string {
-  if (!modelId) return "";
-  const parts = modelId.split("/");
-  return parts[parts.length - 1] ?? modelId;
 }
 
 function DiffChips({
@@ -268,7 +262,7 @@ const AssistantRow = memo(function AssistantRow({
                 <span className={entry.mode === "code" ? "text-amber" : "text-terracotta"}>
                   {entry.mode === "code" ? "Code" : "Chat"}
                 </span>
-                {entry.modelId && <span>· {shortModel(entry.modelId)}</span>}
+                {entry.modelId && <span>· {displayModelLabel(entry.modelId)}</span>}
                 {elapsedSec && <span>· {elapsedSec}</span>}
                 {entry.usage &&
                   entry.usage.promptTokens + entry.usage.completionTokens > 0 && (

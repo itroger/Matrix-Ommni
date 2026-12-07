@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
 import type { CodeDiffPayload, TranscriptPart } from "@matrix-agent/shared-types";
 import {
+  displayModelLabel,
   groupTranscriptForRender,
   summarizeActivity,
   type ActivityPart,
@@ -14,12 +15,6 @@ function formatClock(iso?: string, ms?: number): string {
   const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function shortModelName(modelId?: string): string {
-  if (!modelId) return "";
-  const parts = modelId.split("/");
-  return parts[parts.length - 1] ?? modelId;
 }
 
 /**
@@ -345,7 +340,7 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
             <Tone fg={accent()}>▣ </Tone>
             <Tone fg={t().textMuted}>{engineLabel()}</Tone>
             <Tone fg={t().textDim}>
-              {props.entry.modelId ? ` · ${shortModelName(props.entry.modelId)}` : ""}
+              {props.entry.modelId ? ` · ${displayModelLabel(props.entry.modelId)}` : ""}
               {durationSec().length > 0 ? ` · ${durationSec()}` : ""}
               {props.entry.usage
                 ? ` · ${props.entry.usage.promptTokens + props.entry.usage.completionTokens} tok`

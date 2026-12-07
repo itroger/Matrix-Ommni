@@ -26,6 +26,7 @@ import {
   ToolCallRow,
   UndoIcon,
 } from "@matrix-agent/markdown-renderer";
+import { displayModelLabel } from "@matrix-agent/shared-types";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // Same quiet metadata formatting as the Web workbench (TranscriptView).
@@ -34,12 +35,6 @@ function formatClock(iso?: string, fallbackIso?: string): string {
   const date = iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function shortModel(modelId?: string): string {
-  if (!modelId) return "";
-  const parts = modelId.split("/");
-  return parts[parts.length - 1] ?? modelId;
 }
 
 function UsageBadge({ message }: { message: ChatMessage }) {
@@ -119,7 +114,7 @@ function PartsTurnRow({
                     {message.mode === "code" ? "Code" : "Chat"}
                   </span>
                 )}
-                {message.modelId && <span>· {shortModel(message.modelId)}</span>}
+                {message.modelId && <span>· {displayModelLabel(message.modelId)}</span>}
                 {elapsedSec && <span>· {elapsedSec}</span>}
                 <UsageBadge message={message} />
                 {formatClock(message.completedAt ?? message.createdAt) && (
@@ -361,7 +356,7 @@ function MessageRow({
                   {message.mode === "code" ? "Code" : "Chat"}
                 </span>
               )}
-              {message.modelId && <span>· {shortModel(message.modelId)}</span>}
+              {message.modelId && <span>· {displayModelLabel(message.modelId)}</span>}
               {elapsedSec && <span>· {elapsedSec}</span>}
               <UsageBadge message={message} />
               {formatClock(message.completedAt ?? message.createdAt) && (

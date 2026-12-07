@@ -35,3 +35,19 @@ export function formatModelDisplayName(modelId?: string | null): string {
 
   return name || "DeepSeek";
 }
+
+/**
+ * Unified label for transcript action rows: strips the provider prefix
+ * (`mlx-community/gemma-…` → last segment), applies the known MLX friendly
+ * names, then falls back to `formatModelDisplayName` so cloud aliases also
+ * render human-readable (e.g. `deepseek-flash` → "DeepSeek V4.1 Flash").
+ * Returns "" for empty input — callers decide their own placeholder.
+ */
+export function displayModelLabel(modelId?: string | null): string {
+  const id = modelId?.trim();
+  if (!id) return "";
+  const lower = id.toLowerCase();
+  if (lower.includes("26b")) return "Gemma 4 26B A4B";
+  if (lower.includes("e4b")) return "Gemma 4 E4B OptiQ";
+  return formatModelDisplayName(id.split("/").pop() ?? id);
+}
