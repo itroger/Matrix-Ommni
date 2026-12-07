@@ -432,15 +432,27 @@ public final class OmniSessionStore {
 
     public func replyApproval(_ approvalId: String, decision: ApprovalDecision) async {
         do {
-            _ = try await client.submitApproval(
-                approvalId: approvalId,
-                decision: decision,
-                platform: platform
-            )
-            pendingApprovals.removeAll { $0.id == approvalId }
+            _ = try await replyApprovalChecked(approvalId, decision: decision)
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    /// Throwing variant used by callers that must observe success/failure —
+    /// notably the iOS notification action handler, which retries and keeps
+    /// an outbox entry until the server actually records the decision.
+    @discardableResult
+    public func replyApprovalChecked(
+        _ approvalId: String,
+        decision: ApprovalDecision
+    ) async throws -> ApprovalRequest? {
+        let approval = try await client.submitApproval(
+            approvalId: approvalId,
+            decision: decision,
+            platform: platform
+        )
+        pendingApprovals.removeAll { $0.id == approvalId }
+        return approval
     }
 
     /// Submits answers to an OpenCode question form. A throw leaves the form

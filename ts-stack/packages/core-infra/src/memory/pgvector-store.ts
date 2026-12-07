@@ -60,6 +60,13 @@ import {
   upsertRagDocument as upsertRagDocumentRow,
 } from "./pgvector-rag.ts";
 import {
+  ensurePushSchema as ensurePushSchemaRows,
+  listPushDevices as listPushDeviceRows,
+  upsertPushDevice as upsertPushDeviceRow,
+  type PushDevice,
+  type UpsertPushDeviceInput,
+} from "./pgvector-push.ts";
+import {
   ensureOpsSchema as ensureOpsSchemaRows,
   getPersistedEvalSummary as getPersistedEvalSummaryRows,
   getPersistedTelemetryStats as getPersistedTelemetryStatsRows,
@@ -72,6 +79,7 @@ import {
 
 // Public types stay importable from this module (and from the package root).
 export * from "./pgvector-types.ts";
+export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
 
 /**
  * PostgreSQL-backed persistence for Matrix sessions, messages, pgvector
@@ -87,6 +95,7 @@ export class PgVectorStore {
   public readonly embedder: EmbeddingProvider;
   private ragSchemaReady = false;
   private opsSchemaReady = false;
+  private pushSchemaReady = false;
 
   constructor(databaseUrl: string, embedder = new EmbeddingProvider(), pool?: Pool) {
     this.embedder = embedder;
@@ -266,6 +275,26 @@ export class PgVectorStore {
 
   async listPendingApprovals(): Promise<ApprovalRequest[]> {
     return listPendingApprovalRows(this.pool);
+  }
+
+  // ---------------------------------------------------------------------------
+  // APNs Push Devices
+  // ---------------------------------------------------------------------------
+
+  async ensurePushSchema(): Promise<void> {
+    if (this.pushSchemaReady) return;
+    await ensurePushSchemaRows(this.pool);
+    this.pushSchemaReady = true;
+  }
+
+  async upsertPushDevice(input: UpsertPushDeviceInput): Promise<PushDevice> {
+    await this.ensurePushSchema();
+    return upsertPushDeviceRow(this.pool, input);
+  }
+
+  async listPushDevices(): Promise<PushDevice[]> {
+    await this.ensurePushSchema();
+    return listPushDeviceRows(this.pool);
   }
 
   // ---------------------------------------------------------------------------

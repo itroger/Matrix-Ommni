@@ -96,6 +96,7 @@ cd ts-stack && bun install
 - Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/v1/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
 - 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/v1/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `rag_chunks` 与 `memory_entries` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。
 - Code 模式的文件/shell 工具由 OpenCode Serve 在会话项目目录内执行；OpenCode 的 `permission.asked` 事件会桥接到 `ApprovalGate`，由任一端审批。
+- **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/v1/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。
 - Code 模式（含本地 MLX）必须通过 OpenCode 2.x Serve 执行；OpenCode 不可用时不会回退到内置引擎。
 

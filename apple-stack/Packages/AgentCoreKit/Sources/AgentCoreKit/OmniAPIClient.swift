@@ -302,6 +302,41 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).approval
     }
 
+    // MARK: - APNs Push Registration
+
+    /// Registers / refreshes this device's APNs tokens with the agent server so
+    /// approval events can be delivered while the iOS app is suspended (SSE is
+    /// only alive in the foreground). `deviceToken` is the plain APNs token
+    /// (hex-encoded here); `liveActivityToken` (optional) enables Dynamic
+    /// Island / Lock Screen live-activity updates over push. Matches the
+    /// generated `PushDeviceTokenRequest` contract (`push.schema.json`).
+    public func registerPushTokens(
+        deviceToken: Data,
+        liveActivityToken: Data? = nil,
+        platform: ClientPlatform = .ios
+    ) async throws {
+        struct Payload: Encodable {
+            let platform: ClientPlatform
+            let deviceToken: String
+            let liveActivityToken: String?
+        }
+        let url = config.baseURL.appendingPathComponent("api/v1/push/device-token")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(
+            Payload(
+                platform: platform,
+                deviceToken: deviceToken.map { String(format: "%02x", $0) }.joined(),
+                liveActivityToken: liveActivityToken.map { $0.map { String(format: "%02x", $0) }.joined() }
+            )
+        )
+
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+    }
+
     // MARK: - OpenCode Question Forms
 
     public func listForms(sessionId: String) async throws -> [FormRequest] {

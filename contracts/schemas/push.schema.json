@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matrix-agent.local/contracts/push.schema.json",
+  "title": "OmniAgentPush",
+  "description": "APNs device-token registration contract: lets iOS clients receive approval notifications and Dynamic Island live-activity updates while suspended (SSE only lives in the foreground).",
+  "$defs": {
+    "PushDeviceTokenRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "deviceToken"],
+      "properties": {
+        "platform": { "$ref": "interaction.schema.json#/$defs/ClientPlatform" },
+        "deviceToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 200,
+          "description": "APNs device token, lowercase hex."
+        },
+        "liveActivityToken": {
+          "type": ["string", "null"],
+          "minLength": 32,
+          "maxLength": 200,
+          "description": "ActivityKit push token for the running Live Activity, lowercase hex. Null clears a previously registered token."
+        }
+      }
+    }
+  }
+}

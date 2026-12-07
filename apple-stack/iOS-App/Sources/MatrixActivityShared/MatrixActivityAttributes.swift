@@ -36,6 +36,11 @@ public struct MatrixActivityAttributes: ActivityAttributes {
 public final class MatrixLiveActivityManager {
     private var currentActivity: Activity<MatrixActivityAttributes>?
 
+    /// Live-activity APNs token handed to the agent server so Dynamic Island /
+    /// lock-screen updates can be delivered while the app is suspended
+    /// (the SSE stream only lives in the foreground).
+    public var onPushTokenAvailable: ((Data) -> Void)?
+
     public init() {}
 
     public func startOrUpdate(
@@ -65,8 +70,14 @@ public final class MatrixLiveActivityManager {
             currentActivity = try? Activity.request(
                 attributes: attributes,
                 content: ActivityContent(state: state, staleDate: nil),
-                pushType: nil
+                // Push-backed activity: the token below lets the agent server
+                // update the Dynamic Island over APNs while the app is
+                // suspended; foreground SSE still drives local updates.
+                pushType: PushType.token
             )
+            if let token = currentActivity?.pushToken {
+                onPushTokenAvailable?(token)
+            }
         }
     }
 

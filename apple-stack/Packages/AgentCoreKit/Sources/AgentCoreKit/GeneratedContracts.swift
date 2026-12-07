@@ -914,6 +914,26 @@ public struct TelemetrySummary: Codable, Sendable, Equatable {
     }
 }
 
+public struct PushDeviceTokenRequest: Codable, Sendable, Equatable {
+    public let platform: ClientPlatform
+    /// APNs device token, lowercase hex.
+
+    public let deviceToken: String
+    /// ActivityKit push token for the running Live Activity, lowercase hex. Null clears a previously registered token.
+
+    public let liveActivityToken: String?
+
+    public init(
+        platform: ClientPlatform,
+        deviceToken: String,
+        liveActivityToken: String? = nil
+    ) {
+        self.platform = platform
+        self.deviceToken = deviceToken
+        self.liveActivityToken = liveActivityToken
+    }
+}
+
 public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
     public let callId: String
     public let engine: EngineKind

@@ -18,9 +18,11 @@ import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { LocalMlxModelManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
+import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
+import { registerPushRoutes } from "./routes/push-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
 import {
   LOCAL_AUTH_KEYCHAIN_ACCOUNT,
@@ -291,6 +293,32 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     turns,
     discardPartialOnStop,
   });
+  registerPushRoutes(app, { store });
+
+  // ---------------------------------------------------------------------------
+  // APNs push bridge
+  //
+  // iOS clients register their APNs device / live-activity tokens through
+  // POST /api/v1/push/device-token. While the app is foreground the SSE bus
+  // drives its state directly; while suspended, this global subscriber
+  // mirrors approval.requested / approval.resolved over APNs so lock-screen
+  // actionable notifications and the Dynamic Island keep working.
+  // ---------------------------------------------------------------------------
+  const apnsPush = new ApnsPushService(config, {
+    devices: () => store.listPushDevices(),
+  });
+  if (apnsPush.enabled) {
+    bus.subscribe(null, (event) => {
+      if (event.type === "approval.requested") {
+        void apnsPush.notifyApprovalRequested(event.payload.request);
+      } else if (event.type === "approval.resolved") {
+        void apnsPush.notifyApprovalResolved(event.payload.request);
+      }
+    });
+    console.info(
+      `[Matrix Agent] APNs push bridge enabled (topic: ${config.OMNI_APNS_TOPIC}, env: ${config.OMNI_APNS_ENVIRONMENT}).`,
+    );
+  }
 
   return { app, config, store, mcpRegistry, bus };
 }

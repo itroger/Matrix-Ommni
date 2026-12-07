@@ -437,6 +437,13 @@ export const TelemetrySummarySchema = z.object({
 });
 export type TelemetrySummary = z.infer<typeof TelemetrySummarySchema>;
 
+export const PushDeviceTokenRequestSchema = z.object({
+  "platform": ClientPlatformSchema,
+  "deviceToken": z.string().min(32).max(200),
+  "liveActivityToken": z.string().min(32).max(200).nullable().optional()
+});
+export type PushDeviceTokenRequest = z.infer<typeof PushDeviceTokenRequestSchema>;
+
 export const ActiveStreamSnapshotSchema = z.object({
   "sessionId": z.string(),
   "messageId": z.string(),

@@ -95,6 +95,17 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v !== "false"),
+
+  // APNs (token-based .p8) credentials so the agent server can deliver
+  // approval notifications and live-activity updates to suspended iOS
+  // clients. All four OMNI_APNS_* values must be set together; when unset,
+  // push delivery is disabled and approvals surface only over SSE.
+  // OMNI_APNS_TOPIC is the app's bundle id (e.g. com.matrixagent.ios).
+  OMNI_APNS_KEY_PATH: z.string().optional(),
+  OMNI_APNS_KEY_ID: z.string().optional(),
+  OMNI_APNS_TEAM_ID: z.string().optional(),
+  OMNI_APNS_TOPIC: z.string().optional(),
+  OMNI_APNS_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
 });
 
 export type CoreConfig = z.infer<typeof EnvSchema>;

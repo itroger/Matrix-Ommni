@@ -3,16 +3,22 @@
 基于 Swift 6 + SwiftUI + `AgentCoreKit` 的 iPhone 客户端：
 
 - 端侧语音输入（设备端识别，`SpeechInputController`）与流式对话
-- `ActivityKit` 灵动岛 / 锁屏实时活动（`MatrixLiveActivityWidget` Widget Extension）
-- APNs 锁屏高危工具审批通知扩展（Notification Content / Actionable Notification，规划中）
+- `ActivityKit` 灵动岛 / 锁屏实时活动（`MatrixLiveActivityWidget` Widget Extension，push-token 模式：App 挂起后由 agent-server 通过 APNs 更新）
+- APNs 锁屏高危工具审批（`ApprovalNotificationManager`：前台 SSE 镜像本地通知 + 后台 APNs 远程通知，动作回执带磁盘 outbox 重试）
 - Tailscale / 局域网远端访问 `agent-server`
+
+### 锁屏审批的送达与可靠性模型
+
+- **前台**：SSE `approval.requested` → `postApprovalNotification` 发本地通知；`willPresent` 显式放行横幅（实现 delegate 后系统默认会静默前台通知）。审批被任一端解决后 `clearDeliveredNotifications` 撤回横幅。
+- **挂起后**：SSE 已断，横幅来自 agent-server 的 APNs 推送桥（`ts-stack/packages/agent-server/src/push/apns-sender.ts`，需配置 `OMNI_APNS_*` 环境变量；未配置时锁屏收不到新审批是已知限制，README 有说明）。
+- **动作回执**：`didReceive` 中先写 `ApprovalDecisionOutbox`（Application Support 下的 JSON 文件），随后在同一 async handler 内 `await store.replyApprovalChecked(...)` 并重试（404/409 视为已确认）；未确认的决策在下次回前台 / 启动时由 `drainOutbox` 补发，不会再被进程挂起吞掉。
 
 ## 工程结构
 
 | 路径 | 作用 |
 | --- | --- |
 | `Package.swift` | SPM 编译描述（`swift build` 用于 CI 类型检查；SPM 无法产出 .app/.appex） |
-| `project.yml` | XcodeGen 工程描述：App target + **Widget Extension target**（灵动岛必需） |
+| `project.yml` | XcodeGen 工程描述：App target（含 `aps-environment` entitlement）+ **Widget Extension target**（灵动岛必需） |
 | `Resources/Info.plist` | App 权限文案、`NSSupportsLiveActivities`、ATS 明文 HTTP 例外（Tailscale 100.x） |
 | `Resources/WidgetExtensionInfo.plist` | `com.apple.widgetkit-extension` 扩展点声明 |
 | `Sources/MatrixAgentIOS` | App 本体 |
