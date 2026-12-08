@@ -57,6 +57,21 @@ export interface MastraEngineDeps {
 const ATTACHMENT_TEXT_LIMIT = 48_000;
 
 /**
+ * Instructions for PUP auto-image turns (MLX_VLM_MODEL explicitly selected in
+ * the picker): the model acts as the FLUX 3 Klein prompt upsampler instead of
+ * a general chat assistant, so its reply is the finished caption the image
+ * model consumes. Mirrors the role `mlx_vlm.models.flux3.upsampler
+ * .Flux3PromptUpsampler` plays inside `infra/mlx-imagegen/server.py`.
+ */
+const PUP_AUTO_IMAGE_INSTRUCTIONS = [
+  "You are the FLUX 3 Klein prompt upsampler for a local text-to-image pipeline.",
+  "Turn the user's request into ONE detailed English scene caption for image generation.",
+  "Output ONLY the caption as flowing prose — no preamble, no explanations, no questions, no markdown.",
+  "Describe the subject, setting, lighting, composition, camera angle, style, and mood concretely.",
+  "If the user references or revises an earlier caption, rewrite the caption accordingly.",
+].join(" ");
+
+/**
  * OpenAI-compatible providers routed by ModelRouter that cannot accept image parts.
  * `"mlx-vlm"` is intentionally absent: it is the local vision channel.
  */
@@ -122,6 +137,15 @@ export class MastraChatEngine {
       }
     }
 
+    // PUP auto-image mode: the user explicitly picked MLX_VLM_MODEL (the
+    // FLUX 3 Klein PUP) in the picker, so the turn is a prompt-upsampling
+    // session — PUP's reply is fed straight into image.generate below. The
+    // attachment-based vision reroute above must NOT trigger this: there the
+    // user picked a text model and PUP only stands in to see the media.
+    const pupAutoImage =
+      this.deps.config.MLX_VLM_AUTO_IMAGE &&
+      input.localModelId === this.deps.config.MLX_VLM_MODEL;
+
     // 1. Load Working Memory (persistent user profile), pgvector Semantic Recall, and recent session history
     const [workingMemory, recalledMemories, bridgeContext, history] = await Promise.all([
       this.deps.store.getWorkingMemory().catch(() => ""),
@@ -141,28 +165,34 @@ export class MastraChatEngine {
             .join("\n")}`
         : "";
 
-    const instructions = [
-      "You are Matrix Agent in Chat Mode (powered by Mastra).",
-      "Be concise, helpful, and directly invoke the available macOS/MCP tools whenever the user asks to open Chrome, search the web, open an app, check Calendar, manage Notes, or inspect Git status.",
-      "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
-      "Use `memory_update_working_memory` to maintain an accurate persistent profile of the user, `memory_save_fact` to store important facts/decisions, and `memory_recall` to search older conversations.",
-      "Use `rag_search_knowledge` to search the local @mastra/rag pgvector knowledge base, `rag_ingest_path` to index local files or folders into the knowledge base, and `rag_list_documents` to inspect indexed documents.",
-      "For complex multi-domain tasks that require combining knowledge base research, live workspace/calendar inspection, and structured report writing, invoke `network_collaborate` to delegate across the Mastra Agent Network.",
-      workingMemorySection,
-      recallSection,
-      bridgeContext,
-      input.context?.activeApp
-        ? `[Active macOS Context] App: ${input.context.activeApp}${
-            input.context.selectedText ? `\nSelected Text:\n${input.context.selectedText}` : ""
-          }`
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    // In PUP auto-image mode the model is a captioner, not an assistant: skip
+    // the agent persona, working memory, recall, and tools so its entire
+    // reply is the scene caption the image model consumes.
+    const instructions = pupAutoImage
+      ? PUP_AUTO_IMAGE_INSTRUCTIONS
+      : [
+          "You are Matrix Agent in Chat Mode (powered by Mastra).",
+          "Be concise, helpful, and directly invoke the available macOS/MCP tools whenever the user asks to open Chrome, search the web, open an app, check Calendar, manage Notes, or inspect Git status.",
+          "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
+          "Use `memory_update_working_memory` to maintain an accurate persistent profile of the user, `memory_save_fact` to store important facts/decisions, and `memory_recall` to search older conversations.",
+          "Use `rag_search_knowledge` to search the local @mastra/rag pgvector knowledge base, `rag_ingest_path` to index local files or folders into the knowledge base, and `rag_list_documents` to inspect indexed documents.",
+          "For complex multi-domain tasks that require combining knowledge base research, live workspace/calendar inspection, and structured report writing, invoke `network_collaborate` to delegate across the Mastra Agent Network.",
+          workingMemorySection,
+          recallSection,
+          bridgeContext,
+          input.context?.activeApp
+            ? `[Active macOS Context] App: ${input.context.activeApp}${
+                input.context.selectedText ? `\nSelected Text:\n${input.context.selectedText}` : ""
+              }`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
 
-    // 2. Build native Mastra Memory tools + MCP tools
-    const memoryTools = this.buildMastraMemoryTools(session.id, tier);
-    const mcpTools = this.buildMCPCoreTools(session.id, signal);
+    // 2. Build native Mastra Memory tools + MCP tools (skipped in PUP
+    // auto-image mode: the captioner turn carries no tools).
+    const memoryTools = pupAutoImage ? {} : this.buildMastraMemoryTools(session.id, tier);
+    const mcpTools = pupAutoImage ? {} : this.buildMCPCoreTools(session.id, signal);
 
     // 3. Instantiate a real Mastra runtime with the Chat Agent bound to the resolved model
     const chatAgent = new Agent({
@@ -319,6 +349,26 @@ export class MastraChatEngine {
 
         if (streamError && !signal?.aborted) {
           throw streamError instanceof Error ? streamError : new Error(String(streamError));
+        }
+
+        // PUP auto-image: the model's reply IS the expanded caption, so feed
+        // it straight into the image model (upsample=false — no second PUP
+        // pass inside mlx-imagegen). The emitted image.generate tool part
+        // rides the same assistant message: it streams to clients live, is
+        // persisted with the parts snapshot below, and renders inline. A
+        // generation failure must not fail the turn — the caption is already
+        // delivered as text and the tool part carries the error status.
+        if (!signal?.aborted && pupAutoImage && fullText.trim().length > 0) {
+          try {
+            await this.executeMCPTool(
+              session.id,
+              "image.generate",
+              { prompt: fullText.trim(), upsample: false },
+              signal,
+            );
+          } catch {
+            // already surfaced as an error tool part
+          }
         }
 
         // `result.usage` may stay pending forever after an abort; never await

@@ -53,6 +53,16 @@ const EnvSchema = z.object({
   // this channel instead of degrading media to placeholders.
   MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
   MLX_VLM_MODEL: z.string().default("mlx-community/flux-3-image-klein-pup-4bit"),
+  // When the user explicitly selects MLX_VLM_MODEL (the FLUX 3 Klein PUP) in
+  // the model picker, the chat turn runs as a prompt-upsampling session:
+  // PUP's reply — the expanded scene caption — is fed straight into the
+  // local image-generation service (image.generate with upsample=false,
+  // since the caption is already expanded) and the PNG lands inline in the
+  // transcript. Set false/0 to chat with PUP without auto-generating.
+  MLX_VLM_AUTO_IMAGE: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   // Fallbacks used only when the local `/models` endpoint does not report limits.
   MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),
