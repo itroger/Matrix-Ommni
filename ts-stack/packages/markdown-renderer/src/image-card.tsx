@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { cn, extractImageResult, formatDuration, formatToolResult, type ToolLike } from "./components.tsx";
-import { DownloadIcon, ExpandIcon, ImageIcon, SparkIcon, XIcon } from "./icons.tsx";
+import { DownloadIcon, ExpandIcon, ImageIcon, MatrixLogoIcon, XIcon } from "./icons.tsx";
 
 export function isImageTool(tool: Pick<ToolLike, "toolName">): boolean {
   const name = tool.toolName?.toLowerCase() ?? "";
@@ -86,7 +86,11 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
               failed ? "bg-crimson/10 text-crimson" : "bg-terracotta/10 text-terracotta",
             )}
           >
-            {running ? <SparkIcon className="h-3.5 w-3.5 animate-pulse" /> : <ImageIcon className="h-3.5 w-3.5" />}
+            {running ? (
+              <MatrixLogoIcon animated className="h-4.5 w-4.5" />
+            ) : (
+              <ImageIcon className="h-3.5 w-3.5" />
+            )}
           </span>
           <div className="min-w-0 flex-1">
             <figcaption className={cn("text-[13px] font-medium text-ink", running && "shimmer-text")}>
@@ -109,7 +113,7 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
           aria-label={title}
         >
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-ink-dim">
-            <ImageIcon className="h-7 w-7 opacity-60" />
+            <MatrixLogoIcon animated className="h-8 w-8" aria-hidden />
             <span className="text-xs">正在绘制，请稍候…</span>
           </div>
         </div>

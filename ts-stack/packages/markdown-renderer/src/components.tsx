@@ -132,9 +132,9 @@ export function formatDuration(ms: number): string {
 export function ThinkingDots({ label }: { label: string }) {
   return (
     <div className="mb-2 flex items-center gap-2 text-xs text-ink-dim">
-      {/* Project logo instead of animated dots: the four-dot mark stays
-          static while thinking (no color rotation between dots). */}
-      <MatrixLogoIcon className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden />
+      {/* Project logo instead of animated dots: while thinking, the
+          terracotta highlight rotates through the four dots. */}
+      <MatrixLogoIcon animated className="h-5 w-5 shrink-0 text-ink-dim" aria-hidden />
       <span className="shimmer-text">{label}</span>
     </div>
   );
@@ -272,7 +272,7 @@ export function ReasoningBlock({
           )}
         >
           {streaming ? (
-            <MatrixLogoIcon className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
+            <MatrixLogoIcon animated className="h-4.5 w-4.5 shrink-0 text-ink-muted" aria-hidden />
           ) : (
             <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta/70" />
           )}

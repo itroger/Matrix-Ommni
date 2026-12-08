@@ -1,4 +1,4 @@
-import type { SVGProps } from "react";
+import { useEffect, useState, type SVGProps } from "react";
 
 type IconProps = SVGProps<SVGSVGElement>;
 
@@ -51,7 +51,34 @@ export function CopyIcon(props: IconProps) {
   );
 }
 
-export function MatrixLogoIcon(props: IconProps) {
+// Clockwise dot order for the thinking highlight: TL → TR → BR → BL.
+// Rect indices are TL=0, TR=1, BL=2, BR=3, so the clockwise traversal
+// visits them as [0, 1, 3, 2].
+const CLOCKWISE_RECT_ORDER = [0, 1, 3, 2];
+
+/**
+ * Steps the terracotta highlight through the four logo dots, clockwise,
+ * one dot every 200ms (0.8s full cycle). Falls back to the static
+ * top-right highlight when the user prefers reduced motion. React-driven
+ * instead of a CSS `fill` keyframes animation because WKWebView's SVG
+ * presentation-attribute animation is unreliable.
+ */
+function useMatrixLogoCycle(active: boolean): number {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const id = window.setInterval(() => setStep((s) => (s + 1) % 4), 200);
+    return () => window.clearInterval(id);
+  }, [active]);
+  // Static (non-active) highlight: the top-right dot, as in the brand mark.
+  return active ? (CLOCKWISE_RECT_ORDER[step] ?? 1) : 1;
+}
+
+export function MatrixLogoIcon({ animated = false, ...props }: IconProps & { animated?: boolean }) {
+  const accentRect = useMatrixLogoCycle(animated);
+  const dotFill = (i: number) =>
+    i === accentRect ? "var(--cl-terracotta)" : "currentColor";
   return (
     <svg viewBox="0 0 120 120" fill="none" {...props}>
       <path
@@ -62,10 +89,10 @@ export function MatrixLogoIcon(props: IconProps) {
         d="M78 20H94C98.4183 20 102 23.5817 102 28V92C102 96.4183 98.4183 100 94 100H78V88H90V32H78V20Z"
         fill="currentColor"
       />
-      <rect x="42" y="42" width="15" height="15" rx="3" fill="currentColor" />
-      <rect x="63" y="42" width="15" height="15" rx="3" fill="var(--cl-terracotta)" />
-      <rect x="42" y="63" width="15" height="15" rx="3" fill="currentColor" />
-      <rect x="63" y="63" width="15" height="15" rx="3" fill="currentColor" />
+      <rect x="42" y="42" width="15" height="15" rx="3" fill={dotFill(0)} />
+      <rect x="63" y="42" width="15" height="15" rx="3" fill={dotFill(1)} />
+      <rect x="42" y="63" width="15" height="15" rx="3" fill={dotFill(2)} />
+      <rect x="63" y="63" width="15" height="15" rx="3" fill={dotFill(3)} />
     </svg>
   );
 }
