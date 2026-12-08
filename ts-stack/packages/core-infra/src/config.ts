@@ -63,6 +63,10 @@ const EnvSchema = z.object({
     .enum(["true", "false", "1", "0"])
     .default("true")
     .transform((value) => value === "true" || value === "1"),
+  // Idle budget for one Mastra chat turn's model inference: the deadline is
+  // suspended while MCP tools run (image.generate alone takes 1–3 minutes
+  // under IMAGEGEN_TIMEOUT_MS) and re-armed on every stream event, so this
+  // only fires when the model itself goes silent mid-turn.
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   // Fallbacks used only when the local `/models` endpoint does not report limits.
   MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),

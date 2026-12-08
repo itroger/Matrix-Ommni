@@ -89,6 +89,89 @@ function isTextualMime(mime: string): boolean {
   return TEXTUAL_MIME_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+/**
+ * Turn deadline for the Mastra chat stream. `MLX_TIMEOUT_MS` is an IDLE
+ * budget for model inference, not a wall-clock cap on the whole turn:
+ * MCP tools execute inside the stream and carry their own (much larger)
+ * budgets — `image.generate` runs 1–3 minutes against IMAGEGEN_TIMEOUT_MS —
+ * so the deadline is suspended while a tool (or an approval-gate wait) is in
+ * flight and re-armed whenever the model produces output. Without this, a
+ * successful image generation still aborted the stream at the 120s default
+ * and the turn ended as a "生成失败 The operation timed out." error card
+ * right after the image had rendered.
+ */
+export class TurnDeadline {
+  private readonly controller = new AbortController();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private suspendedCount = 0;
+
+  constructor(
+    private readonly idleTimeoutMs: number,
+    external?: AbortSignal,
+  ) {
+    if (external?.aborted) {
+      this.controller.abort(external.reason);
+    } else if (external) {
+      external.addEventListener(
+        "abort",
+        () => this.controller.abort(external.reason),
+        { once: true },
+      );
+    }
+    this.arm();
+  }
+
+  get signal(): AbortSignal {
+    return this.controller.signal;
+  }
+
+  get aborted(): boolean {
+    return this.controller.signal.aborted;
+  }
+
+  /** Pushes the idle deadline out; call on every stream event. */
+  touch(): void {
+    if (this.suspendedCount === 0 && !this.controller.signal.aborted) {
+      this.arm();
+    }
+  }
+
+  /** Freezes the deadline while a tool / approval wait runs under its own budget. */
+  suspend(): void {
+    this.suspendedCount += 1;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+
+  /** Re-arms the deadline after the last suspended section completes. */
+  resume(): void {
+    this.suspendedCount = Math.max(0, this.suspendedCount - 1);
+    if (this.suspendedCount === 0 && !this.controller.signal.aborted) {
+      this.arm();
+    }
+  }
+
+  /** Clears the pending timer once the turn settles (completed or failed). */
+  dispose(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+
+  private arm(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.controller.abort(
+        new DOMException("The operation timed out.", "TimeoutError"),
+      );
+    }, this.idleTimeoutMs);
+  }
+}
+
 function formatAttachmentBytes(bytes = 0): string {
   return bytes >= 1024 * 1024
     ? `${(bytes / 1024 / 1024).toFixed(1)}MB`
@@ -191,8 +274,11 @@ export class MastraChatEngine {
 
     // 2. Build native Mastra Memory tools + MCP tools (skipped in PUP
     // auto-image mode: the captioner turn carries no tools).
+    const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
     const memoryTools = pupAutoImage ? {} : this.buildMastraMemoryTools(session.id, tier);
-    const mcpTools = pupAutoImage ? {} : this.buildMCPCoreTools(session.id, signal);
+    const mcpTools = pupAutoImage
+      ? {}
+      : this.buildMCPCoreTools(session.id, signal, deadline);
 
     // 3. Instantiate a real Mastra runtime with the Chat Agent bound to the resolved model
     const chatAgent = new Agent({
@@ -238,8 +324,10 @@ export class MastraChatEngine {
           }
         }
         let streamError: unknown = null;
-        const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);
-        const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+        // combinedSignal: user stop signal + idle deadline. The deadline is
+        // created next to the tool builders (it must outlive the guard
+        // callback so executeMCPTool can suspend it around tool calls).
+        const combinedSignal = deadline.signal;
         const sanitizedMessages = sanitizeConversationHistory(history);
 
         // Rebuild the current turn's user message with attachment parts so the
@@ -290,6 +378,7 @@ export class MastraChatEngine {
 
         try {
           for await (const part of result.fullStream) {
+            deadline.touch();
             if (signal?.aborted) break;
             if (part.type === "text-delta") {
               fullText += part.textDelta;
@@ -369,6 +458,7 @@ export class MastraChatEngine {
               "image.generate",
               { prompt: fullText.trim(), upsample: false },
               signal,
+              deadline,
             );
           } catch {
             // already surfaced as an error tool part
@@ -446,15 +536,20 @@ export class MastraChatEngine {
       );
     };
 
-    if (this.deps.telemetry) {
-      // `withSpan` records the attributes object by reference once the wrapped
-      // fn resolves, so mutating it here persists `outputChars` into the span.
-      await this.deps.telemetry.withSpan("mastra.chat.turn", spanAttributes, async () => {
+    try {
+      if (this.deps.telemetry) {
+        // `withSpan` records the attributes object by reference once the wrapped
+        // fn resolves, so mutating it here persists `outputChars` into the span.
+        await this.deps.telemetry.withSpan("mastra.chat.turn", spanAttributes, async () => {
+          await runTurn();
+          spanAttributes.outputChars = fullText.length;
+        });
+      } else {
         await runTurn();
-        spanAttributes.outputChars = fullText.length;
-      });
-    } else {
-      await runTurn();
+      }
+    } finally {
+      // The turn has settled either way; drop the pending idle timer.
+      deadline.dispose();
     }
   }
 
@@ -952,7 +1047,11 @@ export class MastraChatEngine {
     };
   }
 
-  private buildMCPCoreTools(sessionId: string, signal?: AbortSignal): Record<string, CoreTool> {
+  private buildMCPCoreTools(
+    sessionId: string,
+    signal?: AbortSignal,
+    deadline?: TurnDeadline,
+  ): Record<string, CoreTool> {
     const mcpToolDefs = this.deps.mcpRegistry.listTools();
     const aiTools: Record<string, CoreTool> = {};
     for (const def of mcpToolDefs) {
@@ -965,7 +1064,7 @@ export class MastraChatEngine {
             : { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0],
         ),
         execute: async (args) => {
-          return this.executeMCPTool(sessionId, def.name, args ?? {}, signal);
+          return this.executeMCPTool(sessionId, def.name, args ?? {}, signal, deadline);
         },
       });
     }
@@ -974,48 +1073,58 @@ export class MastraChatEngine {
 
   /**
    * Executes an MCP tool on behalf of Chat Mode, enforcing `ApprovalGate` for mutating/high-risk tools.
+   *
+   * The turn's idle deadline is suspended for the whole call: the approval
+   * wait has its own expiry, and slow tools (image.generate runs minutes
+   * under IMAGEGEN_TIMEOUT_MS) must not abort the stream through
+   * MLX_TIMEOUT_MS — the tool's own budget governs them.
    */
   async executeMCPTool(
     sessionId: string,
     toolName: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    deadline?: TurnDeadline,
   ): Promise<unknown> {
     const callId = crypto.randomUUID();
     this.emitMastraToolStarted(sessionId, callId, toolName, args);
-
-    const def = this.deps.mcpRegistry.listTools().find((t) => t.name === toolName);
-    if (def && def.riskLevel !== "low") {
-      const { approved } = await this.deps.approvalGate.requireApproval({
-        sessionId,
-        engine: "mastra",
-        toolName,
-        riskLevel: def.riskLevel,
-        summary: `Execute MCP tool "${toolName}" with args: ${JSON.stringify(args).slice(0, 180)}`,
-        payload: { args },
-        signal,
-      });
-
-      if (!approved || signal?.aborted) {
-        const deniedResult = {
-          denied: true,
-          reason: signal?.aborted
-            ? "Turn aborted before the tool could run"
-            : "Rejected by user approval gate",
-        };
-        this.emitMastraToolResult(sessionId, callId, toolName, false, deniedResult);
-        return deniedResult;
-      }
-    }
-
+    deadline?.suspend();
     try {
-      const result = await this.deps.mcpRegistry.invokeTool(toolName, args);
-      this.emitMastraToolResult(sessionId, callId, toolName, true, result);
-      return result;
-    } catch (err) {
-      const errorPayload = { error: err instanceof Error ? err.message : String(err) };
-      this.emitMastraToolResult(sessionId, callId, toolName, false, errorPayload);
-      throw err;
+      const def = this.deps.mcpRegistry.listTools().find((t) => t.name === toolName);
+      if (def && def.riskLevel !== "low") {
+        const { approved } = await this.deps.approvalGate.requireApproval({
+          sessionId,
+          engine: "mastra",
+          toolName,
+          riskLevel: def.riskLevel,
+          summary: `Execute MCP tool "${toolName}" with args: ${JSON.stringify(args).slice(0, 180)}`,
+          payload: { args },
+          signal,
+        });
+
+        if (!approved || signal?.aborted) {
+          const deniedResult = {
+            denied: true,
+            reason: signal?.aborted
+              ? "Turn aborted before the tool could run"
+              : "Rejected by user approval gate",
+          };
+          this.emitMastraToolResult(sessionId, callId, toolName, false, deniedResult);
+          return deniedResult;
+        }
+      }
+
+      try {
+        const result = await this.deps.mcpRegistry.invokeTool(toolName, args);
+        this.emitMastraToolResult(sessionId, callId, toolName, true, result);
+        return result;
+      } catch (err) {
+        const errorPayload = { error: err instanceof Error ? err.message : String(err) };
+        this.emitMastraToolResult(sessionId, callId, toolName, false, errorPayload);
+        throw err;
+      }
+    } finally {
+      deadline?.resume();
     }
   }
 }
