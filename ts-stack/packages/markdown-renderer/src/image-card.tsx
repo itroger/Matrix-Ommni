@@ -78,7 +78,9 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
 
   return (
     <figure className="mb-4">
-      {(running || failed || !image || loadFailed) && (
+      {/* Header only appears once the turn is no longer running: while
+          generating, the placeholder card below is the sole affordance. */}
+      {!running && (failed || !image || loadFailed) && (
         <div className="mb-2 flex items-center gap-2.5">
           <span
             className={cn(
@@ -86,16 +88,10 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
               failed ? "bg-crimson/10 text-crimson" : "bg-terracotta/10 text-terracotta",
             )}
           >
-            {running ? (
-              <MatrixLogoIcon animated className="h-4.5 w-4.5" />
-            ) : (
-              <ImageIcon className="h-3.5 w-3.5" />
-            )}
+            <ImageIcon className="h-3.5 w-3.5" />
           </span>
           <div className="min-w-0 flex-1">
-            <figcaption className={cn("text-[13px] font-medium text-ink", running && "shimmer-text")}>
-              {title}
-            </figcaption>
+            <figcaption className="text-[13px] font-medium text-ink">{title}</figcaption>
             {(width > 0 || duration) && (
               <div className="mt-0.5 font-mono text-[10.5px] text-ink-dim">
                 {[width > 0 && height > 0 ? `${width} × ${height}` : "", duration].filter(Boolean).join(" · ")}

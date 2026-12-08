@@ -34,6 +34,7 @@ import {
   resolveLocalAuthToken,
 } from "./security/local-access.ts";
 import { MatrixTelemetry } from "./telemetry/mastra-telemetry.ts";
+import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
 import { SessionBusyError, SessionTurnQueue } from "./turns/turn-queue.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
@@ -174,6 +175,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         ? opencodeEngine.handleMessage(session, input, assistantMessageId, signal)
         : mastraEngine.handleMessage(session, input, assistantMessageId, signal),
     onTurnError: (sessionId, err) => {
+      // Persist the failed turn's partial output BEFORE the `error` event
+      // clears the live snapshot, so a session switch / reload surfaces a
+      // proper error card instead of an unanswered question.
+      void finalizeErroredTurn({ bus, store }, sessionId, err);
       bus.emit(sessionId, "error", {
         code: "ENGINE_EXECUTION_ERROR",
         message: err instanceof Error ? err.message : String(err),

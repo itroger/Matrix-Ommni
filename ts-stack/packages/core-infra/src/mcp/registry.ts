@@ -21,6 +21,17 @@ export interface ExternalMCPServerConfig {
   defaultRiskLevel?: ApprovalRiskLevel;
 }
 
+/**
+ * The FLUX image services only accept canvas dimensions that are positive
+ * multiples of 16. Models routinely ask for screen resolutions (1920×1080),
+ * so snap to the nearest valid multiple instead of letting the service
+ * reject the request and fail the whole turn.
+ */
+function snapToMultipleOf16(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 1024;
+  return Math.max(16, Math.round(value / 16) * 16);
+}
+
 /** Escapes a value embedded inside an AppleScript double-quoted string. */
 function escapeAppleScriptString(value: string): string {
   return value
@@ -477,8 +488,11 @@ export class MCPRegistry {
         if (!prompt) throw new Error("prompt is required");
         const result = await imageGen.generate({
           prompt,
-          ...(args.width !== undefined ? { width: Number(args.width) } : {}),
-          ...(args.height !== undefined ? { height: Number(args.height) } : {}),
+          // The FLUX service requires multiples of 16; models often ask for
+          // screen resolutions like 1920×1080. Snap instead of rejecting —
+          // a 1080 request renders as 1088, not a failed turn.
+          ...(args.width !== undefined ? { width: snapToMultipleOf16(Number(args.width)) } : {}),
+          ...(args.height !== undefined ? { height: snapToMultipleOf16(Number(args.height)) } : {}),
           ...(args.steps !== undefined ? { steps: Number(args.steps) } : {}),
           ...(args.seed !== undefined ? { seed: Number(args.seed) } : {}),
           ...(args.upsample !== undefined ? { upsample: Boolean(args.upsample) } : {}),
@@ -523,8 +537,8 @@ export class MCPRegistry {
         const result = await imageGen.edit({
           prompt,
           imagePaths,
-          ...(args.width !== undefined ? { width: Number(args.width) } : {}),
-          ...(args.height !== undefined ? { height: Number(args.height) } : {}),
+          ...(args.width !== undefined ? { width: snapToMultipleOf16(Number(args.width)) } : {}),
+          ...(args.height !== undefined ? { height: snapToMultipleOf16(Number(args.height)) } : {}),
           ...(args.steps !== undefined ? { steps: Number(args.steps) } : {}),
           ...(args.seed !== undefined ? { seed: Number(args.seed) } : {}),
           ...(args.upsample !== undefined ? { upsample: Boolean(args.upsample) } : {}),
