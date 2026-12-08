@@ -44,6 +44,14 @@ public struct ClaudeModelPickerButton: View {
         }
     }
 
+    /// Current model's brand mark — Web parity with `modelBrandIcon`, so FLUX
+    /// models show the Black Forest Labs mark instead of the Gemma fallback.
+    private var currentLogoKind: BrandLogoKind {
+        currentDisplay.isCloud
+            ? .resolve(source: "DeepSeek", modelId: cloudModelId)
+            : .resolve(source: "MLX", modelId: store.currentLocalModelId)
+    }
+
     private struct ModelOption: Identifiable {
         let id: String
         let tier: ModelTier
@@ -91,11 +99,7 @@ public struct ClaudeModelPickerButton: View {
         } label: {
             HStack(spacing: 6) {
                 // Web parity: official brand logo instead of the tinted dot.
-                if currentDisplay.isCloud {
-                    DeepSeekLogoView(size: 14)
-                } else {
-                    GemmaLogoView(size: 14)
-                }
+                currentLogoKind.logoView(size: 14, ink: palette.ink)
 
                 Text(currentDisplay.shortName)
                     .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
@@ -172,15 +176,12 @@ public struct ClaudeModelPickerButton: View {
                 } label: {
                     HStack(alignment: .top, spacing: 6) {
                         // Web parity: official brand logo before the title
-                        // (Gemma for local MLX, DeepSeek for cloud).
-                        Group {
-                            if opt.source == "MLX" {
-                                GemmaLogoView(size: 14)
-                            } else {
-                                DeepSeekLogoView(size: 14)
-                            }
-                        }
-                        .padding(.top, 1)
+                        // (per-vendor via `BrandLogoKind.resolve` — e.g. FLUX
+                        // models show the Black Forest Labs mark).
+                        BrandLogoKind
+                            .resolve(source: opt.source, modelId: opt.modelId)
+                            .logoView(size: 14, ink: palette.ink)
+                            .padding(.top, 1)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {

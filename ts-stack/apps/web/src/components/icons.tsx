@@ -337,6 +337,25 @@ export function GlmIcon(props: IconProps) {
   );
 }
 
+// Black Forest Labs FLUX — official BFL mark (mountain glyph), monochrome
+// (inherits currentColor).
+export function FluxIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" {...props}>
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M0 20.683L12.01 2.5 24 20.683h-2.233L12.009 5.878 3.471 18.806h12.122l1.239 1.877H0z"
+      />
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M8.069 16.724l2.073-3.115 2.074 3.115H8.069zM18.24 20.683l-5.668-8.707h2.177l5.686 8.707h-2.196zM19.74 11.676l2.13-3.19 2.13 3.19h-4.26z"
+      />
+    </svg>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Model → brand icon resolution. Every model in the picker (MLX locals plus
 // the DeepSeek cloud tier) maps to its vendor's official mark; unknown IDs
@@ -354,7 +373,8 @@ export type ModelBrandIcon =
   | typeof QwenIcon
   | typeof KimiIcon
   | typeof MiniMaxIcon
-  | typeof GlmIcon;
+  | typeof GlmIcon
+  | typeof FluxIcon;
 
 /** Vendor detection order matters: e.g. `glm` before generic OpenCode fallback. */
 const MODEL_BRAND_RULES: ReadonlyArray<{ re: RegExp; Icon: ModelBrandIcon }> = [
@@ -368,6 +388,7 @@ const MODEL_BRAND_RULES: ReadonlyArray<{ re: RegExp; Icon: ModelBrandIcon }> = [
   { re: /qwen/i, Icon: QwenIcon },
   { re: /kimi|moonshot/i, Icon: KimiIcon },
   { re: /minimax/i, Icon: MiniMaxIcon },
+  { re: /flux|bfl|black.?forest/i, Icon: FluxIcon },
 ];
 
 /**

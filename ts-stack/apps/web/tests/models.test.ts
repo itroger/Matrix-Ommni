@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { localModelLabel, resolveModelDisplay } from "../src/lib/models.ts";
+import { FluxIcon, GemmaIcon, modelBrandIcon } from "../src/components/icons.tsx";
 
 describe("web model labels", () => {
   test("labels known local MLX models and humanizes unknown repos", () => {
@@ -37,5 +38,11 @@ describe("web model labels", () => {
       fullModel: "deepseek-v4-pro",
       source: "DeepSeek",
     });
+  });
+
+  test("maps FLUX models to the Black Forest Labs mark, not the Gemma fallback", () => {
+    expect(modelBrandIcon("MLX", "mlx-community/flux-3-image-klein-pup-4bit")).toBe(FluxIcon);
+    expect(modelBrandIcon("MLX", "mlx-community/flux-3-image-klein-bf16")).toBe(FluxIcon);
+    expect(modelBrandIcon("MLX", "mlx-community/gemma-4-12B-it-8bit")).toBe(GemmaIcon);
   });
 });

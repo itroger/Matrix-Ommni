@@ -4,19 +4,34 @@ import SwiftUI
 // data as the Web workbench (`ts-stack/apps/web/src/components/icons.tsx`):
 // - Gemma © Google (devicon `google-gemma-icon`, official blue gradient)
 // - DeepSeek (simple-icons, official brand blue `#5786FE`)
+// - FLUX © Black Forest Labs (official BFL mountain mark, monochrome)
 //
 // SwiftUI has no built-in SVG path-data support, so `BrandLogoShape` parses
 // the raw path string (`d` attribute) with a compact parser covering the
-// commands these two logos use: M/m L/l H/h V/v C/c S/s Q/q T/t A/a Z/z.
+// commands these logos use: M/m L/l H/h V/v C/c S/s Q/q T/t A/a Z/z.
 
 public enum BrandLogoKind: Sendable {
     case gemma
     case deepSeek
+    case flux
+
+    var pathData: String {
+        switch self {
+        case .gemma: BrandLogo.gemmaPathData
+        case .deepSeek: BrandLogo.deepSeekPathData
+        case .flux: BrandLogo.fluxPathData
+        }
+    }
 }
 
 public enum BrandLogo {
     public static let gemmaPathData = "M12.34 5.953a8 8 0 0 1-.247-1.125V3.72a8.25 8.25 0 0 1 5.562 2.232H12.34zm-.69 0a8 8 0 0 0 .257-1.145V3.72a8.25 8.25 0 0 0-5.562 2.232h5.304zm-5.433.187h5.373a8 8 0 0 1-.267.696 8.4 8.4 0 0 1-1.76 2.65zm-.264-.187H2.977v.187h2.915a8.44 8.44 0 0 0-2.357 5.767H0v.186h3.535a8.44 8.44 0 0 0 2.357 5.767H2.977v.186h2.976v2.977h.187v-2.915a8.44 8.44 0 0 0 5.767 2.357V24h.186v-3.535a8.44 8.44 0 0 0 5.767-2.357v2.915h.186v-2.977h2.977v-.186h-2.915a8.44 8.44 0 0 0 2.357-5.767H24v-.186h-3.535a8.44 8.44 0 0 0-2.357-5.767h2.915v-.187h-2.977V2.977h-.186v2.915a8.44 8.44 0 0 0-5.767-2.357V0h-.186v3.535A8.44 8.44 0 0 0 6.14 5.892V2.977h-.187zm6.14 14.326a8.25 8.25 0 0 0 5.562-2.233H12.34a8 8 0 0 0-.247 1.126zm-.186-1.087a8 8 0 0 0-.258-1.146H6.345a8.25 8.25 0 0 0 5.562 2.233zm-8.186-7.285h1.107a8 8 0 0 0 1.125-.247V6.345a8.25 8.25 0 0 0-2.232 5.562m1.087.186H3.72a8.25 8.25 0 0 0 2.232 5.562v-5.304a8 8 0 0 0-1.145-.258zm15.47-.186a8.25 8.25 0 0 0-2.232-5.562v5.315q.551.162 1.126.247h1.107zm-1.086.186q-.585.087-1.146.258v5.304a8.25 8.25 0 0 0 2.233-5.562zm-1.332 5.69V12.41a8 8 0 0 0-.696.267 8.4 8.4 0 0 0-2.65 1.76zm0-6.18v-5.45l-.012-.013h-5.451q.114.353.26.696a8.7 8.7 0 0 0 1.819 2.688 8.7 8.7 0 0 0 2.688 1.82q.342.145.696.259M6.14 17.848V12.41q.353.117.696.267a8.4 8.4 0 0 1 2.688 1.799 8.4 8.4 0 0 1 1.799 2.688q.15.342.267.696H6.152zm0-6.245V6.326l3.29 3.29a8.7 8.7 0 0 1-2.594 1.728 8 8 0 0 1-.696.259m6.257 6.257h5.277l-3.29-3.29a8.7 8.7 0 0 0-1.728 2.594 8 8 0 0 0-.259.696m-2.347-7.81a9.4 9.4 0 0 1-2.88 1.96 9.1 9.1 0 0 1 2.88 1.94 9.1 9.1 0 0 1 1.94 2.88 9.4 9.4 0 0 1 1.96-2.88 9.1 9.1 0 0 1 2.88-1.94 9.4 9.4 0 0 1-2.88-1.96 9.4 9.4 0 0 1-1.96-2.88 9.1 9.1 0 0 1-1.94 2.88"
     public static let deepSeekPathData = "M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"
+    /// FLUX © Black Forest Labs — official mountain mark (monochrome, inherits
+    /// currentColor in the source SVG). The source icon has two `<path>`
+    /// elements; both `d` strings are concatenated since the parser handles
+    /// multiple subpaths.
+    public static let fluxPathData = "M0 20.683L12.01 2.5 24 20.683h-2.233L12.009 5.878 3.471 18.806h12.122l1.239 1.877H0zM8.069 16.724l2.073-3.115 2.074 3.115H8.069zM18.24 20.683l-5.668-8.707h2.177l5.686 8.707h-2.196zM19.74 11.676l2.13-3.19 2.13 3.19h-4.26z"
 }
 
 // MARK: - SVG path-data parser
@@ -280,8 +295,7 @@ public struct BrandLogoShape: Shape {
     public init(kind: BrandLogoKind) { self.kind = kind }
 
     public func path(in rect: CGRect) -> Path {
-        let data = kind == .gemma ? BrandLogo.gemmaPathData : BrandLogo.deepSeekPathData
-        let parsed = SVGPathParser.parse(data)
+        let parsed = SVGPathParser.parse(kind.pathData)
         let sx = rect.width / 24
         let sy = rect.height / 24
         let transform = CGAffineTransform(translationX: rect.minX, y: rect.minY)
@@ -327,5 +341,58 @@ public struct DeepSeekLogoView: View {
         BrandLogoShape(kind: .deepSeek)
             .fill(Color(red: 0x57 / 255, green: 0x86 / 255, blue: 0xFE / 255))
             .frame(width: size, height: size)
+    }
+}
+
+/// FLUX © Black Forest Labs — official mountain mark, monochrome like the
+/// Web `FluxIcon` (which inherits currentColor); pass the foreground ink.
+public struct FluxLogoView: View {
+    var size: CGFloat = 14
+    var color: Color = .primary
+
+    public init(size: CGFloat = 14, color: Color = .primary) {
+        self.size = size
+        self.color = color
+    }
+
+    public var body: some View {
+        BrandLogoShape(kind: .flux)
+            .fill(color)
+            .frame(width: size, height: size)
+    }
+}
+
+// MARK: - Model → brand icon resolution
+
+extension BrandLogoKind {
+    /// Mirrors the Web picker's `modelBrandIcon` (`MODEL_BRAND_RULES` in
+    /// `ts-stack/apps/web/src/components/icons.tsx`) for the brands bundled
+    /// here: FLUX models resolve to the Black Forest Labs mark instead of the
+    /// Gemma fallback. Unknown IDs fall back by source.
+    public static func resolve(source: String, modelId: String?) -> BrandLogoKind {
+        let id = (modelId ?? "").lowercased()
+        let rules: [(pattern: String, kind: BrandLogoKind)] = [
+            ("flux", .flux),
+            ("bfl", .flux),
+            ("black forest", .flux),
+            ("blackforest", .flux),
+            ("gemma", .gemma),
+            ("deepseek", .deepSeek),
+        ]
+        for rule in rules where id.range(of: rule.pattern, options: .regularExpression) != nil {
+            return rule.kind
+        }
+        return source == "MLX" ? .gemma : .deepSeek
+    }
+
+    /// Convenience view factory matching the Web's `BrandIcon` components.
+    @MainActor
+    @ViewBuilder
+    public func logoView(size: CGFloat, ink: Color) -> some View {
+        switch self {
+        case .gemma: GemmaLogoView(size: size)
+        case .deepSeek: DeepSeekLogoView(size: size)
+        case .flux: FluxLogoView(size: size, color: ink)
+        }
     }
 }
