@@ -32,6 +32,10 @@ MLX_EMBEDDING_MODEL="${MLX_EMBEDDING_MODEL:-mlx-community/embeddinggemma-2-8bit}
 # MATRIX_SKIP_MACOS=1 to leave the macOS app closed,
 # MATRIX_OPEN_WEB=0 to keep the browser closed after startup,
 # MATRIX_MACOS_REBUILD=1 to force a fresh release build of the macOS app.
+# The agent-server and web workbench are always restarted from current source
+# (bun executes src/ directly, so every start is the latest code); the macOS
+# app is rebuilt whenever any Swift/webview source is newer than the bundle,
+# and a running instance is quit first so the fresh build is actually loaded.
 SKIP_WEB="${MATRIX_SKIP_WEB:-0}"
 SKIP_CLI="${MATRIX_SKIP_CLI:-0}"
 SKIP_MACOS="${MATRIX_SKIP_MACOS:-0}"
@@ -44,6 +48,28 @@ opencode_ready() {
   status="$(curl -s -o /dev/null -w '%{http_code}' \
     "http://127.0.0.1:${OPENCODE_PORT}/api/info" 2>/dev/null || true)"
   [ "$status" = "200" ] || [ "$status" = "401" ]
+}
+
+# Kill any process listening on a local port so a fresh instance started from
+# current source can bind it. `-sTCP:LISTEN` avoids killing apps/clients that
+# only hold client connections to the port.
+stop_port_listener() {
+  local port="$1"
+  lsof -ti "tcp:${port}" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
+}
+
+# Wait until a local port is free (bounded), so a restart never races the old
+# process still releasing the listener.
+wait_port_free() {
+  local port="$1"
+  local tries="${2:-20}"
+  for _ in $(seq 1 "$tries"); do
+    if ! lsof -ti "tcp:${port}" -sTCP:LISTEN >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
 }
 
 echo "◈ Matrix Agent — One-Click Stack Startup (CLI + Web + macOS)"
@@ -178,10 +204,18 @@ else
 fi
 
 # 4. Dual-Core Agent Server (:3000)
-if curl -sf "http://127.0.0.1:${SERVER_PORT}/health" >/dev/null 2>&1; then
-  echo "  [3/6] agent-server already running on :${SERVER_PORT}"
-else
-  echo "  [3/6] Starting agent-server on :${SERVER_PORT}..."
+# Always restart from current source so the running process never serves code
+# from a previous session: bun executes src/ directly, so a fresh start is the
+# latest code. Reusing a live listener (or a launchd KeepAlive respawn) would
+# silently keep stale code around.
+launchctl bootout "gui/$(id -u)/com.matrix-agent.server" >/dev/null 2>&1 || true
+if [ -f "$LOG_DIR/agent-server.pid" ]; then
+  kill "$(cat "$LOG_DIR/agent-server.pid")" 2>/dev/null || true
+  rm -f "$LOG_DIR/agent-server.pid"
+fi
+stop_port_listener "$SERVER_PORT"
+if wait_port_free "$SERVER_PORT"; then
+  echo "  [3/6] Starting agent-server on :${SERVER_PORT} (latest code)..."
   nohup bun run --cwd "$ROOT_DIR/ts-stack/packages/agent-server" start \
     >"$LOG_DIR/agent-server.log" 2>&1 &
   echo $! >"$LOG_DIR/agent-server.pid"
@@ -193,6 +227,8 @@ else
     sleep 0.5
   done
   echo "        ✓ agent-server ready"
+else
+  echo "  [3/6] ⚠ port ${SERVER_PORT} still held by an old process; leaving it as-is"
 fi
 
 # Propagate the local API token to clients started by this script. A real
@@ -229,10 +265,17 @@ fi
 # 5. Web Workbench (Next.js :3001)
 if [ "$SKIP_WEB" = "1" ]; then
   echo "  [4/6] Web workbench skipped (MATRIX_SKIP_WEB=1)"
-elif curl -sf "http://127.0.0.1:${WEB_PORT}" >/dev/null 2>&1; then
-  echo "  [4/6] Web workbench already running on :${WEB_PORT}"
 else
-  echo "  [4/6] Starting web workbench on :${WEB_PORT}..."
+  # Always restart the dev server from current source: `next dev` compiles at
+  # startup, so a fresh process is guaranteed to serve the latest code instead
+  # of reusing a session-old listener.
+  if [ -f "$LOG_DIR/web.pid" ]; then
+    kill "$(cat "$LOG_DIR/web.pid")" 2>/dev/null || true
+    rm -f "$LOG_DIR/web.pid"
+  fi
+  stop_port_listener "$WEB_PORT"
+  wait_port_free "$WEB_PORT" || true
+  echo "  [4/6] Starting web workbench on :${WEB_PORT} (latest code)..."
   # Bind to loopback only: binding 0.0.0.0 would expose the workbench (and any
   # token it holds) to every device on the LAN.
   nohup bun run --cwd "$ROOT_DIR/ts-stack/apps/web" dev -- --port "$WEB_PORT" --hostname 127.0.0.1 \
@@ -291,7 +334,14 @@ else
     "$MAC_APP_DIR/Package.swift" \
     "$ROOT_DIR/apple-stack/Packages/AgentCoreKit/Sources" \
     "$ROOT_DIR/apple-stack/Packages/AgentCoreKit/Package.swift" \
+    "$ROOT_DIR/ts-stack/apps/webview/src" \
+    "$ROOT_DIR/ts-stack/apps/webview/index.html" \
+    "$ROOT_DIR/ts-stack/apps/webview/vite.config.ts" \
+    "$ROOT_DIR/ts-stack/apps/webview/package.json" \
+    "$ROOT_DIR/ts-stack/packages/markdown-renderer/src" \
+    "$ROOT_DIR/ts-stack/packages/markdown-renderer/package.json" \
     "$SCRIPT_DIR/package-macos-app.sh" \
+    "$SCRIPT_DIR/build-webview-bundle.sh" \
     -type f -newer "$MAC_APP_BUNDLE" -print -quit 2>/dev/null | grep -q .; then
     NEED_MACOS_BUILD=1
   fi
@@ -311,8 +361,20 @@ else
   fi
 
   if [ "$MACOS_READY" = "1" ] && [ -d "$MAC_APP_BUNDLE" ]; then
+    # Quit any instance launched earlier: `open` on a running app only
+    # re-activates the old process, which would keep serving the previous
+    # build even though the bundle on disk is fresh.
+    if pgrep -x "MatrixAgentMac" >/dev/null 2>&1; then
+      osascript -e 'tell application "Matrix Agent" to quit' >/dev/null 2>&1 \
+        || pkill -x "MatrixAgentMac" 2>/dev/null \
+        || true
+      for _ in $(seq 1 20); do
+        pgrep -x "MatrixAgentMac" >/dev/null 2>&1 || break
+        sleep 0.5
+      done
+    fi
     if open "$MAC_APP_BUNDLE" >/dev/null 2>&1; then
-      echo "        ↗ launched Matrix Agent.app"
+      echo "        ↗ launched Matrix Agent.app (fresh build)"
     else
       echo "        ⚠ could not open $MAC_APP_BUNDLE"
     fi

@@ -110,6 +110,7 @@ cd ts-stack && bun install
 ```
 
 - 一次拉起后端、Web 工作台、macOS 原生 App 和 CLI：Web 在 `http://localhost:3001` 以开发模式启动并自动打开浏览器；macOS App 首次会先执行 Release 构建与打包，之后直接启动；CLI 最后在当前终端前台运行，按 `Ctrl+C` 只会退出 CLI，后台服务与 macOS App 保持运行。
+- 每次启动都是最新代码：agent-server 与 Web 会先停掉旧进程再从当前源码重新拉起（bun 直接执行 src/）；macOS App 会在 Swift 或 webview 源码比现有 bundle 更新时自动重新构建，并先退出旧实例再启动新构建；CLI 直接从源码运行。
 - `MATRIX_SKIP_CLI=1 ./infra/scripts/start-all.sh`：拉起后端 + Web + macOS，不开 CLI。
 - `MATRIX_SKIP_WEB=1 ./infra/scripts/start-all.sh`：拉起后端 + macOS + CLI，不开 Web。
 - `MATRIX_SKIP_MACOS=1 ./infra/scripts/start-all.sh`：不开 macOS App。
