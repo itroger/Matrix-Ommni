@@ -88,9 +88,10 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // Health & Models
   // ---------------------------------------------------------------------------
   app.get("/health", async (c) => {
-    const [dbHealth, mlxHealth, opencodeHealth, imageGenHealth] = await Promise.all([
+    const [dbHealth, mlxHealth, vlmHealth, opencodeHealth, imageGenHealth] = await Promise.all([
       store.healthCheck(),
       modelRouter.checkLocalMLXHealth(),
+      modelRouter.checkLocalVLMHealth(),
       opencodeEngine.checkHealth(),
       imageGen.checkHealth(),
     ]);
@@ -101,6 +102,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
       services: {
         postgres: dbHealth,
         mlxLocal: mlxHealth,
+        mlxVlm: vlmHealth,
         opencodeV2: opencodeHealth,
         cloud: modelRouter.getCloudStatus(),
         embedding: embedder.getInfo(),

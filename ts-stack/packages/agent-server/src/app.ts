@@ -17,7 +17,7 @@ import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
-import { LocalMlxModelManager } from "./mlx/model-manager.ts";
+import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
@@ -65,6 +65,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const store = new PgVectorStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
   const localModels = new LocalMlxModelManager();
+  const vlmModels = new LocalMlxVlmManager();
   const imageGen = new ImageGenProvider(config);
   const mcpRegistry = new MCPRegistry({
     enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS,
@@ -115,6 +116,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     modelRouter,
     localModels,
+    vlmModels,
     store,
     mcpRegistry,
     approvalGate,

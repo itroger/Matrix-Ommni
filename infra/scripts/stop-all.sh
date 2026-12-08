@@ -33,6 +33,7 @@ stop_pid_file "opencode serve" "opencode-serve.pid"
 stop_pid_file "mlx-embeddings" "mlx-embeddings.pid"
 stop_pid_file "mlx-imagegen" "mlx-imagegen.pid"
 stop_pid_file "mlx_lm.server" "mlx-lm.pid"
+stop_pid_file "mlx_vlm.server" "mlx-vlm.pid"
 
 # The web dev server runs through bun/next; clear any lingering listener too.
 # `-sTCP:LISTEN` avoids killing browsers/apps holding client connections.

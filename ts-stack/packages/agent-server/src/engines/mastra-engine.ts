@@ -20,7 +20,7 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
-import type { LocalMlxModelManager } from "../mlx/model-manager.ts";
+import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
@@ -30,6 +30,8 @@ export interface MastraEngineDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
   localModels: LocalMlxModelManager;
+  /** Vision channel manager (mlx_vlm.server :8083) for image attachments. */
+  vlmModels: LocalMlxVlmManager;
   store: PgVectorStore;
   mcpRegistry: MCPRegistry;
   approvalGate: ApprovalGate;
@@ -54,7 +56,10 @@ export interface MastraEngineDeps {
 /** Hard cap on decoded textual attachment content injected into a prompt. */
 const ATTACHMENT_TEXT_LIMIT = 48_000;
 
-/** OpenAI-compatible providers routed by ModelRouter that cannot accept image parts. */
+/**
+ * OpenAI-compatible providers routed by ModelRouter that cannot accept image parts.
+ * `"mlx-vlm"` is intentionally absent: it is the local vision channel.
+ */
 const VISION_UNSUPPORTED_PROVIDERS: ReadonlySet<string> = new Set(["mlx", "deepseek"]);
 
 /** MIME patterns whose payloads can be safely decoded and inlined as prompt text. */
@@ -93,11 +98,27 @@ export class MastraChatEngine {
     signal?: AbortSignal,
   ): Promise<void> {
     const tier = input.modelTier ?? session.modelTier;
-    const resolved = this.deps.modelRouter.resolve(
+    let resolved = this.deps.modelRouter.resolve(
       tier,
       "chat",
       input.localModelId,
     );
+
+    // `mlx_lm.server` is text-only: when the turn carries image attachments,
+    // reroute to the local vision channel (mlx_vlm.server :8083) so the model
+    // actually sees the images instead of a degraded text placeholder. Cloud
+    // (deepseek) turns keep their own provider handling.
+    const hasImageAttachments = (input.attachments ?? []).some((a) =>
+      a.mime.toLowerCase().startsWith("image/"),
+    );
+    if (hasImageAttachments && resolved.provider === "mlx") {
+      // Only reroute when the vision channel is actually up; otherwise keep
+      // the text model and let images degrade to placeholders as before.
+      const vlmHealth = await this.deps.modelRouter.checkLocalVLMHealth();
+      if (vlmHealth.ok) {
+        resolved = this.deps.modelRouter.resolveVision();
+      }
+    }
 
     // 1. Load Working Memory (persistent user profile), pgvector Semantic Recall, and recent session history
     const [workingMemory, recalledMemories, bridgeContext, history] = await Promise.all([
@@ -175,10 +196,14 @@ export class MastraChatEngine {
         resolved,
         `mastra:chat:${session.id}`,
         async () => {
-        // The server hosts one MLX model at a time; swap weights while holding
+        // The servers host one MLX model at a time; swap weights while holding
         // the queue lock so a concurrent turn cannot change it mid-generation.
         if (resolved.isLocal) {
-          await this.deps.localModels.ensureLoaded(resolved.modelId);
+          if (resolved.provider === "mlx-vlm") {
+            await this.deps.vlmModels.ensureLoaded(resolved.modelId);
+          } else {
+            await this.deps.localModels.ensureLoaded(resolved.modelId);
+          }
         }
         let streamError: unknown = null;
         const timeoutSignal = AbortSignal.timeout(this.deps.config.MLX_TIMEOUT_MS);

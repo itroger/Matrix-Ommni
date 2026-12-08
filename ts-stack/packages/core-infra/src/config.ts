@@ -45,6 +45,11 @@ const EnvSchema = z.object({
         .map((s) => s.trim())
         .filter(Boolean),
     ),
+  // Local vision-language channel served by `mlx_vlm.server` (:8083,
+  // started by start-all.sh). `mlx_lm.server` is text-only, so image
+  // attachments on local models are routed here instead.
+  MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
+  MLX_VLM_MODEL: z.string().default("mlx-community/gemma-4-12B-it-8bit"),
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   // Fallbacks used only when the local `/models` endpoint does not report limits.
   MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),

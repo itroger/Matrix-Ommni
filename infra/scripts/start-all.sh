@@ -131,6 +131,26 @@ else
   echo "        ⚠ mlx-imagegen not installed; image tools disabled (pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt)"
 fi
 
+# 2.7 Local MLX Vision Server (:8083, mlx-vlm)
+# Serves the vision-language channel for local image inputs. `mlx_lm.server`
+# is text-only, so image attachments need this OpenAI-compatible server that
+# accepts `image_url` parts. Skipped unless mlx-vlm is installed; the chat
+# engine then keeps degrading images to text placeholders.
+MLX_VLM_PORT="${MLX_VLM_PORT:-8083}"
+MLX_VLM_MODEL="${MLX_VLM_MODEL:-mlx-community/gemma-4-12B-it-8bit}"
+if curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/v1/models" >/dev/null 2>&1; then
+  echo "        ✓ mlx_vlm.server already running on :${MLX_VLM_PORT}"
+elif python3 -c "import mlx_vlm" >/dev/null 2>&1; then
+  echo "        Starting mlx_vlm.server on :${MLX_VLM_PORT} (model: ${MLX_VLM_MODEL})..."
+  if bash "$SCRIPT_DIR/restart-vlm.sh" "$MLX_VLM_MODEL" >/dev/null 2>&1; then
+    echo "        ✓ mlx-vlm ready (local image input enabled)"
+  else
+    echo "        ⚠ mlx-vlm did not respond on :${MLX_VLM_PORT} ($LOG_DIR/mlx-vlm.log)"
+  fi
+else
+  echo "        ⚠ mlx-vlm not installed; local models stay text-only (pip3 install mlx-vlm)"
+fi
+
 # 3. Local OpenCode 2.x Serve (:4096) for Code Mode
 if opencode_ready; then
   echo "  [2/6] OpenCode 2.x Serve already running on :${OPENCODE_PORT}"

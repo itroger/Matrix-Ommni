@@ -7,23 +7,36 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 const LOG_DIR = join(homedir(), "Library", "Logs", "matrix-agent");
-const PID_FILE = join(LOG_DIR, "mlx-lm.pid");
 const REPO_ROOT =
   process.env.MATRIX_REPO_ROOT ?? resolve(import.meta.dir, "../../../../..");
-const RESTART_SCRIPT = join(REPO_ROOT, "infra", "scripts", "restart-mlx.sh");
 
 /**
- * Ensures the single `mlx_lm.server` process is running the requested weights.
+ * Ensures a single-model MLX OpenAI-compatible server is running the requested
+ * weights (`mlx_lm.server` for text, `mlx_vlm.server` for vision).
  *
- * `mlx_lm.server` can only host one model at a time and ignores the `model`
- * field on requests, so switching between the local MLX models (e.g. the fast
- * E4B and the larger 26B) requires restarting the server with the target model.
- * The restart is serialized in-process and performed by
- * `infra/scripts/restart-mlx.sh`, which also applies the memory guards.
+ * These servers can only host one model at a time and ignore the `model` field
+ * on requests, so switching models requires restarting the server process.
+ * Restarts are serialized in-process and performed by the matching script under
+ * `infra/scripts`, which also applies the memory guards.
  */
-export class LocalMlxModelManager {
+export interface MlxServerManagerOptions {
+  /** PID file name under the shared log dir (e.g. `mlx-lm.pid`). */
+  pidFile: string;
+  /** Restart script path (e.g. `infra/scripts/restart-mlx.sh`). */
+  restartScript: string;
+}
+
+export class MlxServerModelManager {
+  private readonly pidFile: string;
+  private readonly restartScript: string;
+
   /** Chains restarts so two turns can never swap the server concurrently. */
   private switchChain: Promise<void> = Promise.resolve();
+
+  constructor(options: MlxServerManagerOptions) {
+    this.pidFile = join(LOG_DIR, options.pidFile);
+    this.restartScript = join(REPO_ROOT, "infra", "scripts", options.restartScript);
+  }
 
   async ensureLoaded(modelId: string): Promise<void> {
     const run = this.switchChain.then(() => this.ensureLoadedInner(modelId));
@@ -32,10 +45,10 @@ export class LocalMlxModelManager {
     return run;
   }
 
-  /** The model id currently passed to `mlx_lm.server --model`, if detectable. */
+  /** The model id currently passed to the server's `--model`, if detectable. */
   async readLoadedModel(): Promise<string | null> {
     try {
-      const pid = (await readFile(PID_FILE, "utf8")).trim();
+      const pid = (await readFile(this.pidFile, "utf8")).trim();
       if (!pid) return null;
       const { stdout } = await execFileAsync("ps", ["-o", "command=", "-p", pid], {
         timeout: 5_000,
@@ -52,7 +65,7 @@ export class LocalMlxModelManager {
     if (loaded === modelId) return;
 
     try {
-      await execFileAsync("/bin/bash", [RESTART_SCRIPT, modelId], {
+      await execFileAsync("/bin/bash", [this.restartScript, modelId], {
         timeout: 240_000,
         maxBuffer: 8 * 1024 * 1024,
       });
@@ -66,5 +79,19 @@ export class LocalMlxModelManager {
           (detail ? `: ${detail}` : `: ${err instanceof Error ? err.message : String(err)}`),
       );
     }
+  }
+}
+
+/** Manages the text-only `mlx_lm.server` (:8080). */
+export class LocalMlxModelManager extends MlxServerModelManager {
+  constructor() {
+    super({ pidFile: "mlx-lm.pid", restartScript: "restart-mlx.sh" });
+  }
+}
+
+/** Manages the vision `mlx_vlm.server` (:8083). */
+export class LocalMlxVlmManager extends MlxServerModelManager {
+  constructor() {
+    super({ pidFile: "mlx-vlm.pid", restartScript: "restart-vlm.sh" });
   }
 }

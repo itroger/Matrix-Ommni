@@ -72,7 +72,7 @@ export function sanitizeConversationHistory(
 }
 
 export interface ResolvedModel {
-  provider: "mlx" | "deepseek";
+  provider: "mlx" | "mlx-vlm" | "deepseek";
   modelId: string;
   isLocal: boolean;
   model: LanguageModelV1;
@@ -86,6 +86,7 @@ export class ModelRouter {
   public readonly mlxQueue: MLXSerialQueue;
 
   private readonly mlxProvider;
+  private readonly mlxVlmProvider;
   private readonly cloudProvider;
 
   private readonly cloudSource: CloudSource | null;
@@ -100,6 +101,16 @@ export class ModelRouter {
     this.mlxProvider = createOpenAICompatible({
       name: "mlx-lm",
       baseURL: config.MLX_BASE_URL,
+      apiKey: "mlx-local",
+      fetch: mlxCompatFetch,
+    });
+
+    // Vision channel: `mlx_lm.server` is text-only, so local image inputs go
+    // through `mlx_vlm.server`'s OpenAI-compatible endpoint instead. The same
+    // `mlxCompatFetch` reasoning rewrite applies to its SSE stream.
+    this.mlxVlmProvider = createOpenAICompatible({
+      name: "mlx-vlm",
+      baseURL: config.MLX_VLM_BASE_URL,
       apiKey: "mlx-local",
       fetch: mlxCompatFetch,
     });
@@ -245,6 +256,21 @@ export class ModelRouter {
   }
 
   /**
+   * Resolves the local vision-language model for turns that carry image
+   * attachments. `mlx_lm.server` cannot accept image parts, so local image
+   * turns are routed to the `mlx_vlm.server` channel instead of degrading to
+   * a text placeholder. Falls back to the text model when VLM is unavailable.
+   */
+  resolveVision(): ResolvedModel {
+    return {
+      provider: "mlx-vlm",
+      modelId: this.config.MLX_VLM_MODEL,
+      isLocal: true,
+      model: this.mlxVlmProvider(this.config.MLX_VLM_MODEL),
+    };
+  }
+
+  /**
    * Wraps execution through `MLXSerialQueue` when targeting local `mlx_lm.server`,
    * while allowing cloud API calls to run concurrently without blocking local GPU memory.
    */
@@ -264,11 +290,22 @@ export class ModelRouter {
    * Checks whether local `mlx_lm.server` (:8080) is reachable.
    */
   async checkLocalMLXHealth(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+    return this.probeHealth(`${this.config.MLX_BASE_URL.replace(/\/+$/, "")}/models`);
+  }
+
+  /**
+   * Checks whether the local vision channel `mlx_vlm.server` (:8083) is reachable.
+   */
+  async checkLocalVLMHealth(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+    return this.probeHealth(`${this.config.MLX_VLM_BASE_URL.replace(/\/+$/, "")}/models`);
+  }
+
+  private async probeHealth(url: string): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
     const start = Date.now();
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2500);
-      const res = await fetch(`${this.config.MLX_BASE_URL.replace(/\/+$/, "")}/models`, {
+      const res = await fetch(url, {
         signal: controller.signal,
       });
       clearTimeout(timer);

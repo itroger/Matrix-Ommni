@@ -79,6 +79,20 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(cloud.isLocal).toBe(true);
   });
 
+  test("resolveVision routes to the local mlx-vlm channel", () => {
+    const config = loadCoreConfig({});
+    const router = new ModelRouter(config);
+
+    const vision = router.resolveVision();
+    expect(vision.isLocal).toBe(true);
+    expect(vision.provider).toBe("mlx-vlm");
+    expect(vision.modelId).toBe(config.MLX_VLM_MODEL);
+
+    // A custom MLX_VLM_MODEL must be honored.
+    const custom = loadCoreConfig({ MLX_VLM_MODEL: "mlx-community/pixtral-12b-8bit" });
+    expect(new ModelRouter(custom).resolveVision().modelId).toBe("mlx-community/pixtral-12b-8bit");
+  });
+
   test("MLXSerialQueue executes concurrent local jobs strictly one at a time", async () => {
     const queue = new MLXSerialQueue();
     let inFlight = 0;
