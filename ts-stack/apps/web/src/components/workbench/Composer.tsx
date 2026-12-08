@@ -451,7 +451,7 @@ export const Composer = memo(function Composer({
 
   const fallbackLocalModels: Array<{ id: string; role: "primary" | "fast" }> =
     mode === "code"
-      ? [{ id: "mlx-community/gemma-4-26b-a4b-it-4bit", role: "primary" }]
+      ? [{ id: "mlx-community/gemma-4-12B-it-8bit", role: "primary" }]
       : [{ id: "mlx-community/gemma-4-e4b-it-OptiQ-4bit", role: "fast" }];
   const availableLocalModels = localModels.length > 0 ? localModels : fallbackLocalModels;
   const effectiveLocalModelId = localModelId ?? availableLocalModels[0]!.id;

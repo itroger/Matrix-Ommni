@@ -32,7 +32,7 @@ const EnvSchema = z.object({
     ),
 
   MLX_BASE_URL: z.string().url().default("http://127.0.0.1:8080/v1"),
-  MLX_DEFAULT_MODEL: z.string().default("mlx-community/gemma-4-26b-a4b-it-4bit"),
+  MLX_DEFAULT_MODEL: z.string().default("mlx-community/gemma-4-12B-it-8bit"),
   MLX_FAST_MODEL: z.string().default("mlx-community/gemma-4-e4b-it-OptiQ-4bit"),
   MLX_MODELS: z
     .string()

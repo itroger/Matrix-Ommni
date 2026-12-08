@@ -199,7 +199,7 @@ export function PromptComposer(props: PromptComposerProps) {
     }
     if (app.mode() === "code") {
       return {
-        model: app.localModelId() ?? "gemma-4-26b-a4b-it-4bit",
+        model: app.localModelId() ?? "gemma-4-12B-it-8bit",
         provider: "MLX",
       };
     }

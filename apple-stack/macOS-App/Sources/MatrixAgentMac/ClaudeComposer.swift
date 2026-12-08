@@ -54,7 +54,7 @@ public struct ClaudeModelPickerButton: View {
     private var options: [ModelOption] {
         let configured = store.availableLocalModels.map { (id: $0.id, role: $0.role) }
         let fallback: [(id: String, role: String)] = store.mode == .code
-            ? [("mlx-community/gemma-4-26b-a4b-it-4bit", "primary")]
+            ? [("mlx-community/gemma-4-12B-it-8bit", "primary")]
             : [("mlx-community/gemma-4-e4b-it-OptiQ-4bit", "fast")]
         let locals = configured.isEmpty ? fallback : configured
 
