@@ -161,10 +161,12 @@ export function useOmniWorkbench() {
     [health?.services.mlxModels],
   );
   const defaultLocalModelId = useMemo(() => {
-    const fast = localModels.find((m) => m.role === "fast")?.id;
+    // Both chat and code boot with the default (first "primary") model;
+    // "fast" is only a lighter-weight picker option.
     const primary = localModels.find((m) => m.role === "primary")?.id;
-    return (mode === "code" ? (primary ?? fast) : (fast ?? primary)) ?? localModels[0]?.id;
-  }, [localModels, mode]);
+    const fast = localModels.find((m) => m.role === "fast")?.id;
+    return (primary ?? fast) ?? localModels[0]?.id;
+  }, [localModels]);
   const localModelId = localModelByMode[mode] ?? defaultLocalModelId;
 
   const setModelSelection = useCallback((nextTier: ModelTier, modelId?: string) => {

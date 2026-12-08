@@ -92,11 +92,10 @@ public final class OmniSessionStore {
     }
 
     public var defaultLocalModelId: String? {
+        // Both chat and code boot with the default (first "primary") model;
+        // "fast" is only a lighter-weight picker option.
         let models = availableLocalModels
-        if mode == .code {
-            return models.first(where: { $0.role == "primary" })?.id ?? models.first?.id
-        }
-        return models.first(where: { $0.role == "fast" })?.id ?? models.first?.id
+        return models.first(where: { $0.role == "primary" })?.id ?? models.first?.id
     }
 
     public var currentLocalModelId: String? {

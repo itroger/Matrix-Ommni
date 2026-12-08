@@ -181,10 +181,9 @@ function ModelTierDialog() {
 
   const options = createMemo<DialogSelectOption<ModelChoice>[]>(() => {
     const configured = app.localModels();
-    const fallback: Array<{ id: string; role: "primary" | "fast" }> =
-      app.mode() === "code"
-        ? [{ id: "mlx-community/gemma-4-12B-it-8bit", role: "primary" }]
-        : [{ id: "mlx-community/gemma-4-e4b-it-OptiQ-4bit", role: "fast" }];
+    const fallback: Array<{ id: string; role: "primary" | "fast" }> = [
+      { id: "mlx-community/gemma-4-12B-it-8bit", role: "primary" },
+    ];
     const locals = configured.length > 0 ? configured : fallback;
     const effectiveLocalId = app.localModelId() ?? locals[0]!.id;
 

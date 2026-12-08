@@ -167,9 +167,10 @@ export class ModelRouter {
   /**
    * Lists explicitly selectable models across local MLX and the direct DeepSeek API (no "auto" tier).
    *
-   * All configured MLX models are exposed (not just the current mode's default) so
-   * the UI can offer 26B vs E4B in the same picker; `default` marks the one the
-   * mode boots with when the user has not chosen explicitly.
+   * All configured MLX models are exposed (not just the mode's default) so
+   * the UI can offer 12B / 26B / E4B in the same picker; `default` marks the one
+   * the mode boots with when the user has not chosen explicitly (both chat and
+   * code boot with MLX_DEFAULT_MODEL).
    */
   listSelectableModels(mode: InteractionMode): Array<{
     tier: "local" | "cloud-fast";
@@ -180,8 +181,7 @@ export class ModelRouter {
     role?: "primary" | "fast";
     default?: boolean;
   }> {
-    const defaultLocalModelId =
-      mode === "code" ? this.config.MLX_DEFAULT_MODEL : this.config.MLX_FAST_MODEL;
+    const defaultLocalModelId = this.config.MLX_DEFAULT_MODEL;
     return [
       ...this.config.MLX_MODELS.map((modelId) => ({
         tier: "local" as const,
@@ -241,9 +241,9 @@ export class ModelRouter {
       };
     }
 
-    const targetModel =
-      mode === "chat" ? this.config.MLX_FAST_MODEL : this.config.MLX_DEFAULT_MODEL;
-    return this.localModel(targetModel);
+    // Both chat and code default to MLX_DEFAULT_MODEL; MLX_FAST_MODEL is only
+    // a lighter-weight option in the picker.
+    return this.localModel(this.config.MLX_DEFAULT_MODEL);
   }
 
   private localModel(modelId = this.config.MLX_DEFAULT_MODEL): ResolvedModel {

@@ -52,7 +52,7 @@ extension ModelTier {
 
     public func displayTitle(for mode: InteractionMode, cloudModel: String? = nil) -> String {
         switch self {
-        case .local: return mode == .code ? "Gemma 4 12B" : "Gemma 4 E4B"
+        case .local: return "Gemma 4 12B"
         case .cloudFast, .cloudReasoning: return ModelDisplayName.cloud(cloudModel)
         }
     }

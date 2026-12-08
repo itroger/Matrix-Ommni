@@ -204,7 +204,7 @@ export function PromptComposer(props: PromptComposerProps) {
       };
     }
     return {
-      model: app.localModelId() ?? "gemma-4-e4b-it-OptiQ-4bit",
+      model: app.localModelId() ?? "gemma-4-12B-it-8bit",
       provider: "MLX",
     };
   });

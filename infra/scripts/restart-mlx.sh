@@ -23,7 +23,7 @@ if [ -f "$ROOT_DIR/.env" ]; then
 fi
 
 PORT="${MLX_PORT:-8080}"
-MODEL="${1:-${MLX_BOOT_MODEL:-${MLX_FAST_MODEL:-mlx-community/gemma-4-e4b-it-OptiQ-4bit}}}"
+MODEL="${1:-${MLX_BOOT_MODEL:-${MLX_DEFAULT_MODEL:-mlx-community/gemma-4-12B-it-8bit}}}"
 PROMPT_CACHE_SIZE="${MLX_PROMPT_CACHE_SIZE:-4}"
 PROMPT_CONCURRENCY="${MLX_PROMPT_CONCURRENCY:-1}"
 PID_FILE="$LOG_DIR/mlx-lm.pid"

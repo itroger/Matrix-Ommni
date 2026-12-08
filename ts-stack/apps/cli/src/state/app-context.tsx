@@ -254,9 +254,11 @@ export function AppProvider(props: {
   const localModels = createMemo(() => health()?.services.mlxModels ?? []);
   const defaultLocalModelId = createMemo(() => {
     const models = localModels();
-    const fast = models.find((m) => m.role === "fast")?.id;
+    // Both chat and code boot with the default (first "primary") model;
+    // "fast" is only a lighter-weight picker option.
     const primary = models.find((m) => m.role === "primary")?.id;
-    return (mode() === "code" ? (primary ?? fast) : (fast ?? primary)) ?? models[0]?.id;
+    const fast = models.find((m) => m.role === "fast")?.id;
+    return (primary ?? fast) ?? models[0]?.id;
   });
   const localModelId = createMemo(
     () => localModelByMode()[mode()] ?? defaultLocalModelId(),
