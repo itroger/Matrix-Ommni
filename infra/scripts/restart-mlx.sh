@@ -86,10 +86,22 @@ else
 fi
 echo $! >"$PID_FILE"
 
-echo -n "Waiting for mlx_lm.server"
+# `GET /v1/models` succeeds while weights are still loading (completions then
+# fail with 503) and even when the generation thread is dead, so the only
+# trustworthy readiness signal is a real generation returning HTTP 200. The
+# `model` field keeps the probe valid for server builds that require it.
+probe_generation() {
+  curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
+    "http://127.0.0.1:${PORT}/v1/chat/completions" \
+    -H 'Content-Type: application/json' \
+    -d "{\"model\":\"${MODEL}\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":1}" \
+    2>/dev/null || true
+}
+
+echo "Waiting for mlx_lm.server generation readiness..."
 READY=0
-for _ in $(seq 1 120); do
-  if curl -sf "http://127.0.0.1:${PORT}/v1/models" >/dev/null 2>&1; then
+for _ in $(seq 1 150); do
+  if [ "$(probe_generation)" = "200" ]; then
     READY=1
     break
   fi
@@ -100,34 +112,21 @@ for _ in $(seq 1 120); do
     exit 1
   fi
   echo -n "."
-  sleep 1
+  sleep 2
 done
 echo ""
 
 if [ "$READY" -ne 1 ]; then
   echo ""
-  echo "✗ mlx_lm.server did not become ready within 120s (still loading weights?)."
+  echo "✗ mlx_lm.server did not become generation-ready in time (still loading weights or generation thread dead?)."
   echo "  Log: $LOG_FILE"
   tail -n 20 "$LOG_FILE" || true
   # Exit non-zero so start-all.sh / CI does not treat an unready server as
-  # success. Model loading beyond 120s is possible, but the operator should
-  # decide whether to keep waiting, not have the script silently pass.
+  # success. Model loading beyond the wait budget is possible, but the operator
+  # should decide whether to keep waiting, not have the script silently pass.
   exit 2
 fi
-
-# `GET /v1/models` succeeds even when generation is dead, so probe an actual
-# tiny completion to confirm the server recovered.
-echo -n "Verifying generation..."
-RESP="$(curl -s --max-time 30 -X POST "http://127.0.0.1:${PORT}/v1/chat/completions" \
-  -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"ping"}],"max_tokens":1}' 2>/dev/null || true)"
-if [ -z "$RESP" ] || [[ "$RESP" == *"generation thread died"* ]]; then
-  echo " ✗"
-  echo "✗ Generation probe failed; check $LOG_FILE"
-  exit 1
-fi
-echo " ✓"
-echo "✓ mlx_lm.server ready on http://127.0.0.1:${PORT}"
+echo "✓ mlx_lm.server ready on http://127.0.0.1:${PORT} (generation verified)"
 if [ -f "$PLIST_FILE" ]; then
   echo "ℹ launchd service ${LABEL} was booted out for this manual run."
   echo "  To hand control back to launchd: launchctl bootstrap \"$(id -u)\" \"$PLIST_FILE\""

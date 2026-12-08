@@ -65,42 +65,38 @@ else
 fi
 echo $! >"$PID_FILE"
 
-echo -n "Waiting for mlx_vlm.server"
+# `GET /v1/models` answers 200 even while weights are still loading and chat
+# completions fail with 503, so the only trustworthy readiness signal is a real
+# generation returning HTTP 200. The `model` field is required by the server's
+# request schema (a probe without it is rejected with 422).
+probe_generation() {
+  curl -s -o /dev/null -w '%{http_code}' --max-time 60 -X POST \
+    "http://127.0.0.1:${PORT}/v1/chat/completions" \
+    -H 'Content-Type: application/json' \
+    -d "{\"model\":\"${MODEL}\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":1}" \
+    2>/dev/null || true
+}
+
+echo "Waiting for mlx_vlm.server generation readiness..."
 READY=0
-for _ in $(seq 1 120); do
-  if curl -sf "http://127.0.0.1:${PORT}/v1/models" >/dev/null 2>&1; then
+for _ in $(seq 1 150); do
+  if [ "$(probe_generation)" = "200" ]; then
     READY=1
     break
   fi
   if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-    echo ""
     echo "✗ mlx_vlm.server exited unexpectedly. Check log: $LOG_FILE"
     tail -n 20 "$LOG_FILE" || true
     exit 1
   fi
-  echo -n "."
-  sleep 1
+  sleep 2
 done
-echo ""
 
 if [ "$READY" -ne 1 ]; then
   echo ""
-  echo "✗ mlx_vlm.server did not become ready within 120s (still loading weights?)."
+  echo "✗ mlx_vlm.server did not become generation-ready in time (still loading weights?)."
   echo "  Log: $LOG_FILE"
   tail -n 20 "$LOG_FILE" || true
   exit 2
 fi
-
-# `GET /v1/models` can succeed while generation is broken, so probe an actual
-# text-only completion to confirm the server is usable.
-echo -n "Verifying generation..."
-RESP="$(curl -s --max-time 60 -X POST "http://127.0.0.1:${PORT}/v1/chat/completions" \
-  -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"ping"}],"max_tokens":1}' 2>/dev/null || true)"
-if [ -z "$RESP" ]; then
-  echo " ✗"
-  echo "✗ Generation probe failed; check $LOG_FILE"
-  exit 1
-fi
-echo " ✓"
-echo "✓ mlx_vlm.server ready on http://127.0.0.1:${PORT} (model: ${MODEL})"
+echo "✓ mlx_vlm.server ready on http://127.0.0.1:${PORT} (model: ${MODEL}, generation verified)"

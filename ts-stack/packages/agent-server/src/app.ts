@@ -64,8 +64,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const embedder = new EmbeddingProvider(config);
   const store = new PgVectorStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
-  const localModels = new LocalMlxModelManager();
-  const vlmModels = new LocalMlxVlmManager();
+  const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
+  const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);
   const imageGen = new ImageGenProvider(config);
   const mcpRegistry = new MCPRegistry({
     enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS,

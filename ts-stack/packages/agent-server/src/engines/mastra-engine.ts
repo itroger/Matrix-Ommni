@@ -431,9 +431,15 @@ export class MastraChatEngine {
       const isImage = mime.startsWith("image/");
 
       if (isImage && supportsVision) {
+        // Send images as data-URL STRINGS, not Uint8Array: Mastra's
+        // MessageList serializes `part.image.toString()` into an intermediate
+        // file part, so raw bytes degrade to "137,80,78,…" and the turn fails
+        // with "Invalid URL". A `data:` URL string survives that hop, and the
+        // AI SDK core layer then re-parses it into bytes for the provider's
+        // `image_url` payload.
         parts.push({
           type: "image",
-          image: new Uint8Array(Buffer.from(attachment.data, "base64")),
+          image: `data:${mime};base64,${attachment.data}`,
           ...(mime ? { mimeType: mime } : {}),
         });
         continue;
