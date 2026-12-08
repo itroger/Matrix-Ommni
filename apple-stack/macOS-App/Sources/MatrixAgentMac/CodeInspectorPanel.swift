@@ -244,6 +244,19 @@ public struct CodeInspectorPanel: View {
                 VStack(alignment: .leading, spacing: 10) {
                     sectionHeader("MCP 工具服务", icon: "puzzlepiece.extension")
                     statusRow("MCP 工具总数", value: "\(store.health?.services.mcpToolsCount ?? 0)")
+                    if let imageGen = store.health?.services.imageGen {
+                        statusRow(
+                            "图像生成",
+                            value: imageGen.ok ? imageGen.model : "standby",
+                            ok: imageGen.ok
+                        )
+                        if let error = imageGen.error, !error.isEmpty {
+                            Text(error)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(palette.crimson)
+                                .lineLimit(3)
+                        }
+                    }
                     if let opencode = store.health?.services.opencodeV2 {
                         statusRow(
                             "OpenCode V2",

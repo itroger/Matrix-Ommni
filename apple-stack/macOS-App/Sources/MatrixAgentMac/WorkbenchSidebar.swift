@@ -178,6 +178,19 @@ extension MainWorkbenchView {
                     }
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(palette.inkDim)
+                    // Web parity: the telemetry pill shows `IMG: online/standby`
+                    // with the image-gen model + error in the tooltip.
+                    HStack {
+                        Text("IMG: \(store.health?.services.imageGen?.ok == true ? "online" : "standby")")
+                            .help(
+                                store.health?.services.imageGen.map { flag in
+                                    "图像生成 · \(flag.model)" + (flag.error.map { " · \($0)" } ?? "")
+                                } ?? "图像生成服务 (infra/mlx-imagegen :8082)"
+                            )
+                        Spacer()
+                    }
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.inkDim)
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 8)
