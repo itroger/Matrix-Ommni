@@ -4,6 +4,7 @@ import { localModelLabel, resolveModelDisplay } from "../src/lib/models.ts";
 describe("web model labels", () => {
   test("labels known local MLX models and humanizes unknown repos", () => {
     expect(localModelLabel("mlx-community/gemma-4-26b-a4b-it-4bit")).toBe("Gemma 4 26B A4B");
+    expect(localModelLabel("mlx-community/gemma-4-12B-8bit")).toBe("Gemma 4 12B");
     expect(localModelLabel("mlx-community/gemma-4-e4b-it-OptiQ-4bit")).toBe(
       "Gemma 4 E4B OptiQ",
     );

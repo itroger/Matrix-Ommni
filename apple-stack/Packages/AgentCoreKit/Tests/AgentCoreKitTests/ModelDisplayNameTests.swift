@@ -8,6 +8,10 @@ final class ModelDisplayNameTests: XCTestCase {
             "Gemma 4 26B A4B"
         )
         XCTAssertEqual(
+            ModelDisplayName.local("mlx-community/gemma-4-12B-8bit"),
+            "Gemma 4 12B"
+        )
+        XCTAssertEqual(
             ModelDisplayName.local("mlx-community/gemma-4-e4b-it-OptiQ-4bit"),
             "Gemma 4 E4B OptiQ"
         )

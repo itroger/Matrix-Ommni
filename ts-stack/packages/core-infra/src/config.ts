@@ -36,7 +36,9 @@ const EnvSchema = z.object({
   MLX_FAST_MODEL: z.string().default("mlx-community/gemma-4-e4b-it-OptiQ-4bit"),
   MLX_MODELS: z
     .string()
-    .default("mlx-community/gemma-4-26b-a4b-it-4bit,mlx-community/gemma-4-e4b-it-OptiQ-4bit")
+    .default(
+      "mlx-community/gemma-4-26b-a4b-it-4bit,mlx-community/gemma-4-12B-8bit,mlx-community/gemma-4-e4b-it-OptiQ-4bit",
+    )
     .transform((v) =>
       v
         .split(",")

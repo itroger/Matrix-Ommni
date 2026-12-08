@@ -53,6 +53,7 @@ export function displayModelLabel(modelId?: string | null): string {
   if (!id) return "";
   const lower = id.toLowerCase();
   if (lower.includes("26b")) return "Gemma 4 26B A4B";
+  if (lower.includes("12b")) return "Gemma 4 12B";
   if (lower.includes("e4b")) return "Gemma 4 E4B OptiQ";
   return formatModelDisplayName(id.split("/").pop() ?? id);
 }

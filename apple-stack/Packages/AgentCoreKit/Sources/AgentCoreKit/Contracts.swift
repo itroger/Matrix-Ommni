@@ -100,6 +100,7 @@ public enum ModelDisplayName {
         }
         let lower = raw.lowercased()
         if lower.contains("26b") { return "Gemma 4 26B A4B" }
+        if lower.contains("12b") { return "Gemma 4 12B" }
         if lower.contains("e4b") { return "Gemma 4 E4B OptiQ" }
         let last = raw.split(separator: "/").last.map(String.init) ?? raw
         return cloud(last)
