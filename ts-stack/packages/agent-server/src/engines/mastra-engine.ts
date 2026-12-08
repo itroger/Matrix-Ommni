@@ -293,6 +293,9 @@ export class MastraChatEngine {
             if (signal?.aborted) break;
             if (part.type === "text-delta") {
               fullText += part.textDelta;
+              // In auto-image mode PUP's caption is an internal model input,
+              // not an assistant answer. Keep it out of the live transcript.
+              if (pupAutoImage) continue;
               if (!textStarted) {
                 textStarted = true;
                 this.deps.bus.emit(session.id, "message.part.started", {
@@ -308,6 +311,7 @@ export class MastraChatEngine {
               });
             } else if (part.type === "reasoning") {
               fullReasoning += part.textDelta;
+              if (pupAutoImage) continue;
               if (!reasoningStarted) {
                 reasoningStarted = true;
                 this.deps.bus.emit(session.id, "message.part.started", {
@@ -356,8 +360,8 @@ export class MastraChatEngine {
         // pass inside mlx-imagegen). The emitted image.generate tool part
         // rides the same assistant message: it streams to clients live, is
         // persisted with the parts snapshot below, and renders inline. A
-        // generation failure must not fail the turn — the caption is already
-        // delivered as text and the tool part carries the error status.
+        // generation failure must not fail the turn — the internal caption is
+        // deliberately hidden and the tool part carries the error status.
         if (!signal?.aborted && pupAutoImage && fullText.trim().length > 0) {
           try {
             await this.executeMCPTool(
@@ -394,7 +398,7 @@ export class MastraChatEngine {
             role: "assistant",
             mode: "chat",
             platform: input.platform,
-            content: fullText,
+            content: pupAutoImage ? "" : fullText,
             metadata: {
               engine: "mastra",
               modelId: resolved.modelId,
@@ -413,7 +417,7 @@ export class MastraChatEngine {
         if (!signal?.aborted) {
           this.deps.bus.emit(session.id, "message.completed", {
             messageId: assistantMessageId,
-            content: fullText,
+            content: pupAutoImage ? "" : fullText,
             engine: "mastra",
             modelId: resolved.modelId,
             usage: validUsage,

@@ -65,6 +65,7 @@ export {
   TodoCard,
 } from "./structured-parts.tsx";
 export { PartsTimeline } from "./parts-timeline.tsx";
+export { ImageGenerationCard, isImageTool } from "./image-card.tsx";
 export { answerAtoms, resultText } from "./question-answers.ts";
 
 export {
@@ -80,4 +81,7 @@ export {
   UndoIcon,
   SparkIcon,
   TerminalIcon,
+  DownloadIcon,
+  ExpandIcon,
+  ImageIcon,
 } from "./icons.tsx";

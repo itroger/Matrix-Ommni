@@ -4,6 +4,8 @@ import {
   CollapsibleUserText,
   CopyButton,
   IconActionButton,
+  ImageGenerationCard,
+  isImageTool,
   MarkdownBlock,
   PartsTimeline,
   ReasoningBlock,
@@ -205,13 +207,21 @@ const AssistantRow = memo(function AssistantRow({
       ? `${Math.max(0.1, (entry.completedAtMs - entry.startedAtMs) / 1000).toFixed(1)}s`
       : "";
   const hasAuthoritativeParts = entry.parts.length > 0;
+  const hasImageTool =
+    entry.parts.some((part) => part.kind === "tool" && isImageTool(part)) ||
+    entry.tools.some((tool) => isImageTool(tool));
   const hasTextPart = entry.parts.some(
     (part) => part.kind === "text" && part.text.trim().length > 0,
   );
   const showNoTextNote =
-    hasAuthoritativeParts && !hasTextPart && !entry.error && !entry.streaming;
-  const copyText =
-    entry.content ||
+    hasAuthoritativeParts &&
+    !hasTextPart &&
+    !entry.error &&
+    !entry.streaming &&
+    !entry.parts.some((part) => part.kind === "tool" && isImageTool(part));
+  const copyText = hasImageTool
+    ? ""
+    : entry.content ||
     entry.parts
       .filter((part) => part.kind === "text")
       .map((part) => (part as { text: string }).text)
@@ -273,6 +283,8 @@ const AssistantRow = memo(function AssistantRow({
                 pendingForm && tool.status === "running" ? null : (
                   <QuestionCard key={tool.callId} part={tool} />
                 )
+              ) : isImageTool(tool) ? (
+                <ImageGenerationCard key={tool.callId} tool={tool} />
               ) : (
                 <ToolCallRow key={tool.callId} tool={tool} toolLabel={friendlyToolLabel} />
               ),
@@ -286,7 +298,7 @@ const AssistantRow = memo(function AssistantRow({
               entry.tools.length === 0 &&
               entry.diffs.length === 0 && <ThinkingDots label="正在思考…" />}
 
-            {entry.content.length > 0 && (
+            {!hasImageTool && entry.content.length > 0 && (
               <MarkdownBlock text={entry.content} streaming={entry.streaming} />
             )}
           </>

@@ -12,6 +12,7 @@ import {
   CollapsibleUserText,
   CopyButton,
   IconActionButton,
+  isImageTool,
   isNativeHosted,
   type NativeBridgeHandle,
   notifyNativeReady,
@@ -63,8 +64,15 @@ function PartsTurnRow({
   const hasVisible = parts.some(
     (p) => p.kind === "tool" || ((p.kind === "text" || p.kind === "reasoning") && p.text.trim().length > 0),
   );
-  const showNoTextNote = !hasText && !message.error && !streaming;
-  const copyText = parts
+  const showNoTextNote =
+    !hasText &&
+    !message.error &&
+    !streaming &&
+    !parts.some((part) => part.kind === "tool" && isImageTool(part));
+  const hasImageTool = parts.some((part) => part.kind === "tool" && isImageTool(part));
+  const copyText = hasImageTool
+    ? ""
+    : parts
     .filter((p) => p.kind === "text")
     .map((p) => (p as { text: string }).text)
     .join("\n\n");
