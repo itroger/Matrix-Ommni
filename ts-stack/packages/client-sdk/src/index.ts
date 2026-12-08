@@ -73,6 +73,8 @@ export interface HealthStatus {
     mlxLocal: { ok: boolean; latencyMs: number; error?: string };
     opencodeV2?: { ok: boolean; version?: string; error?: string };
     cloud?: { configured: boolean; baseUrl: string; model: string; provider: string };
+    imageGen?: { ok: boolean; model: string; baseUrl: string; error?: string };
+    embedding?: { mode: "neural" | "local-fallback"; provider: string; model: string; endpoint: string | null };
     mlxModels?: Array<{ id: string; role: "primary" | "fast" }>;
     mlxQueue: {
       running: boolean;

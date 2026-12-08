@@ -1,0 +1,361 @@
+"""Local text-to-image / image-edit server backed by mflux (FLUX 3 Image Klein).
+
+mflux only ships a Python API (plus CLI), so this file wraps it in a small
+HTTP service the Matrix agent-server can call. It mirrors the shape of
+`infra/mlx-embeddings/server.py`: loopback-only, no auth, host-header guard,
+lazy single-model load, and a single-flight inference lock.
+
+The model is heavy: `mlx-community/flux-3-image-klein-bf16` needs ~20 GB on
+disk and 15–30 GB of unified memory depending on quantization. It therefore
+loads lazily on the first request (set MLX_IMAGE_PRELOAD=1 to load at
+startup) and must coexist with `mlx_lm.server` — keep quantization in mind
+when both are resident.
+
+Environment variables:
+  MLX_IMAGE_MODEL            HF repo / local path (default: mlx-community/flux-3-image-klein-bf16)
+  MLX_IMAGE_HOST             bind host (default: 127.0.0.1)
+  MLX_IMAGE_PORT             bind port (default: 8082)
+  MLX_IMAGE_QUANTIZE         optional 4 / 6 / 8 (default: none, i.e. bf16)
+  MLX_IMAGE_STEPS            default sampling steps (default: 16)
+  MLX_IMAGE_MAX_DIMENSION    max width/height in px (default: 2048)
+  MLX_IMAGE_OUTPUT_DIR       where PNGs are saved
+                             (default: ~/Library/Application Support/matrix-agent/images)
+  MLX_IMAGE_PRELOAD          1 loads the model at startup (default: 0, lazy)
+  MLX_IMAGE_ALLOWED_HOSTS    comma-separated extra Host header values to accept
+                             (loopback hosts are always accepted)
+  MLX_IMAGE_MAX_BODY_BYTES   request body size cap (default: 4 MiB)
+  MLX_IMAGE_RETURN_BASE64    1 embeds the PNG as base64 `data` in the response
+                             so agent tool results can render inline (default: 1)
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import re
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, field_validator
+
+MODEL_ID = os.environ.get("MLX_IMAGE_MODEL", "mlx-community/flux-3-image-klein-bf16")
+HOST = os.environ.get("MLX_IMAGE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("MLX_IMAGE_PORT", "8082"))
+QUANTIZE_RAW = os.environ.get("MLX_IMAGE_QUANTIZE", "").strip()
+QUANTIZE = int(QUANTIZE_RAW) if QUANTIZE_RAW else None
+DEFAULT_STEPS = int(os.environ.get("MLX_IMAGE_STEPS", "16"))
+MAX_DIMENSION = int(os.environ.get("MLX_IMAGE_MAX_DIMENSION", "2048"))
+OUTPUT_DIR = Path(
+    os.environ.get(
+        "MLX_IMAGE_OUTPUT_DIR",
+        Path.home() / "Library" / "Application Support" / "matrix-agent" / "images",
+    )
+).expanduser()
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# This server binds to loopback by default and has no auth; DNS rebinding or a
+# misconfigured proxy could otherwise route external traffic to it. Only
+# requests whose Host header is a loopback address (or explicitly allowlisted)
+# are accepted.
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+_EXTRA_ALLOWED_HOSTS = {
+    h.strip().lower()
+    for h in os.environ.get("MLX_IMAGE_ALLOWED_HOSTS", "").split(",")
+    if h.strip()
+}
+ALLOWED_HOSTS = _LOOPBACK_HOSTS | _EXTRA_ALLOWED_HOSTS
+MAX_BODY_BYTES = int(os.environ.get("MLX_IMAGE_MAX_BODY_BYTES", str(4 * 1024 * 1024)))
+RETURN_BASE64 = os.environ.get("MLX_IMAGE_RETURN_BASE64", "1") == "1"
+MAX_PROMPT_CHARS = 20_000
+MAX_REFERENCE_IMAGES = 10
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"}
+_SAFE_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+app = FastAPI(title="Matrix MLX Image Generation", version="1.0.0")
+
+_txt2img = None  # Flux3Klein
+_edit = None  # Flux3KleinEdit
+_load_lock = threading.Lock()
+# Single-flight generation lock: MLX generation saturates the GPU for tens of
+# seconds per image, so concurrent requests are serialized instead of racing
+# for unified memory.
+_infer_lock = threading.Lock()
+_busy: dict = {"active": False, "prompt": None, "since": None}
+
+
+def _ensure_models():
+    """Loads the txt2img and edit variants. Both share the same weights on
+    disk (mflux keeps them resident once loaded), so this is one heavy load."""
+    global _txt2img, _edit
+    if _txt2img is not None and _edit is not None:
+        return _txt2img, _edit
+    with _load_lock:
+        if _txt2img is None or _edit is None:
+            from mflux.models.common.config.model_config import ModelConfig
+            from mflux.models.flux3.variants import Flux3Klein, Flux3KleinEdit
+
+            model_config = ModelConfig.from_name(MODEL_ID)
+            print(f"[mlx-imagegen] loading {MODEL_ID} (quantize={QUANTIZE or 'none'})...", flush=True)
+            started = time.monotonic()
+            _txt2img = Flux3Klein(model_config=model_config, quantize=QUANTIZE)
+            _edit = Flux3KleinEdit(model_config=model_config, quantize=QUANTIZE)
+            print(
+                f"[mlx-imagegen] model ready in {time.monotonic() - started:.1f}s",
+                flush=True,
+            )
+    return _txt2img, _edit
+
+
+def _preload_model() -> None:
+    try:
+        _ensure_models()
+    except Exception as exc:  # keep serving; the request path will surface the error
+        print(f"[mlx-imagegen] preload failed: {exc}", flush=True)
+
+
+@app.on_event("startup")
+def _startup_preload() -> None:
+    if os.environ.get("MLX_IMAGE_PRELOAD", "0") == "1":
+        threading.Thread(target=_preload_model, name="mlx-imagegen-preload", daemon=True).start()
+
+
+def _host_without_port(host: str) -> str:
+    """Strips `:port` from a Host header, keeping IPv6 brackets intact."""
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host.split("]", 1)[0] + "]"
+    return host.rsplit(":", 1)[0] if ":" in host else host
+
+
+@app.middleware("http")
+async def guard_request(request: Request, call_next):
+    # Host check: reject DNS-rebinding / non-loopback origins. This server is
+    # unauthenticated and should never be reachable via a public hostname.
+    host = _host_without_port(request.headers.get("host") or "")
+    if host not in ALLOWED_HOSTS:
+        return JSONResponse(
+            status_code=421,
+            content={"error": f"host {host!r} is not allowed"},
+        )
+
+    # Body size check: reject declared oversized bodies up front so a rogue
+    # client cannot exhaust memory before validation runs.
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length)
+        except ValueError:
+            return JSONResponse(status_code=400, content={"error": "invalid content-length"})
+        if declared > MAX_BODY_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
+            )
+
+    return await call_next(request)
+
+
+def _validate_size(width: int, height: int) -> None:
+    # FLUX requires multiples of 16; cap the canvas so a single request cannot
+    # pin tens of GB of unified memory for the VAE decode.
+    for name, value in (("width", width), ("height", height)):
+        if value <= 0 or value % 16 != 0:
+            raise HTTPException(status_code=400, detail=f"{name} must be a positive multiple of 16")
+        if value > MAX_DIMENSION:
+            raise HTTPException(status_code=400, detail=f"{name} must be <= {MAX_DIMENSION}")
+
+
+def _validate_steps(steps: int) -> int:
+    if steps < 1 or steps > 50:
+        raise HTTPException(status_code=400, detail="steps must be between 1 and 50")
+    return steps
+
+
+def _validate_prompt(prompt: str) -> str:
+    prompt = prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="prompt must not be empty")
+    if len(prompt) > MAX_PROMPT_CHARS:
+        raise HTTPException(status_code=400, detail=f"prompt exceeds {MAX_PROMPT_CHARS} chars")
+    return prompt
+
+
+def _validate_reference_paths(image_paths: List[str]) -> List[Path]:
+    if not image_paths:
+        raise HTTPException(status_code=400, detail="image_paths must not be empty")
+    if len(image_paths) > MAX_REFERENCE_IMAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"at most {MAX_REFERENCE_IMAGES} reference images are supported",
+        )
+    resolved = []
+    for raw in image_paths:
+        path = Path(raw).expanduser()
+        if not path.is_file():
+            raise HTTPException(status_code=400, detail=f"reference image not found: {raw}")
+        if path.suffix.lower() not in _IMAGE_SUFFIXES:
+            raise HTTPException(status_code=400, detail=f"unsupported image type: {path.suffix}")
+        resolved.append(path)
+    return resolved
+
+
+def _save_result(image, prompt: str) -> dict:
+    """Persists a GeneratedImage and builds the API response."""
+    filename = "{}_{}_{}.png".format(
+        datetime.now().strftime("%Y%m%d_%H%M%S"),
+        uuid.uuid4().hex[:8],
+        "img",
+    )
+    out_path = OUTPUT_DIR / filename
+    image.save(str(out_path))
+    width, height = image.image.size
+    generation_time = getattr(image, "generation_time", None)
+    payload = {
+        "kind": "image",
+        "mimeType": "image/png",
+        "filename": filename,
+        "path": str(out_path),
+        "url": f"/images/{filename}",
+        "width": width,
+        "height": height,
+        "prompt": prompt,
+        "generation_time": generation_time,
+    }
+    if RETURN_BASE64:
+        # Inline base64 lets the agent tool result render without a second
+        # authenticated fetch; the file on disk remains the durable copy.
+        payload["data"] = base64.b64encode(out_path.read_bytes()).decode("ascii")
+    return payload
+
+
+def _run_generation(prompt: str, generate) -> dict:
+    """Runs one generation under the single-flight lock and returns the
+    response payload. `generate` loads the model itself and must be safe to
+    call while holding the lock."""
+    with _infer_lock:
+        _busy.update(active=True, prompt=prompt[:200], since=time.time())
+        try:
+            return generate()
+        finally:
+            _busy.update(active=False, prompt=None, since=None)
+
+
+class GenerationRequest(BaseModel):
+    prompt: str
+    width: int = 1024
+    height: int = 1024
+    steps: Optional[int] = None
+    # None means "pick a fresh random seed per request" (mflux uses a time-based
+    # seed when none is given, so each call varies).
+    seed: Optional[int] = None
+
+    @field_validator("prompt")
+    @classmethod
+    def validate_prompt(cls, value):
+        if not isinstance(value, str):
+            raise ValueError("prompt must be a string")
+        return value
+
+
+class EditRequest(GenerationRequest):
+    image_paths: List[str]
+
+    @field_validator("image_paths")
+    @classmethod
+    def validate_image_paths(cls, value):
+        if not isinstance(value, list) or not value:
+            raise ValueError("image_paths must be a non-empty list")
+        return value
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "model": MODEL_ID,
+        "quantize": QUANTIZE,
+        "loaded": _txt2img is not None,
+        "busy": _busy["active"],
+        "busy_prompt": _busy["prompt"],
+    }
+
+
+@app.get("/images/{filename}")
+def get_image(filename: str):
+    # Only serve files this server wrote: reject anything that is not a plain
+    # safe filename (no traversal, no subdirectories).
+    if not _SAFE_FILENAME.match(filename) or not filename.endswith(".png"):
+        raise HTTPException(status_code=400, detail="invalid filename")
+    path = OUTPUT_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="image not found")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.post("/v1/images/generations")
+def create_image(req: GenerationRequest):
+    prompt = _validate_prompt(req.prompt)
+    width = req.width
+    height = req.height
+    _validate_size(width, height)
+    steps = _validate_steps(req.steps if req.steps is not None else DEFAULT_STEPS)
+    seed = req.seed if req.seed is not None else int.from_bytes(os.urandom(4), "big")
+
+    def generate():
+        txt2img, _ = _ensure_models()
+        image = txt2img.generate_image(
+            seed=seed,
+            prompt=prompt,
+            num_inference_steps=steps,
+            width=width,
+            height=height,
+        )
+        return _save_result(image, prompt)
+
+    payload = _run_generation(prompt, generate)
+    return {"model": MODEL_ID, "data": [payload]}
+
+
+@app.post("/v1/images/edits")
+def edit_image(req: EditRequest):
+    prompt = _validate_prompt(req.prompt)
+    references = _validate_reference_paths(req.image_paths)
+    steps = _validate_steps(req.steps if req.steps is not None else DEFAULT_STEPS)
+    seed = req.seed if req.seed is not None else int.from_bytes(os.urandom(4), "big")
+    # FLUX 3 edits default the canvas to the first reference's size; the
+    # request may still override it. When not overridden, pass the reference
+    # size through validation so oversized refs are rejected up front.
+    width = req.width if (req.width is not None and req.width != 1024) else None
+    height = req.height if (req.height is not None and req.height != 1024) else None
+    if width is not None or height is not None:
+        _validate_size(width or 1024, height or 1024)
+
+    def generate():
+        _, edit = _ensure_models()
+        kwargs = {
+            "seed": seed,
+            "prompt": prompt,
+            "num_inference_steps": steps,
+            "image_paths": [str(p) for p in references],
+        }
+        if width is not None:
+            kwargs["width"] = width
+        if height is not None:
+            kwargs["height"] = height
+        image = edit.generate_image(**kwargs)
+        return _save_result(image, prompt)
+
+    payload = _run_generation(prompt, generate)
+    return {"model": MODEL_ID, "data": [payload]}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host=HOST, port=PORT, log_level="info")

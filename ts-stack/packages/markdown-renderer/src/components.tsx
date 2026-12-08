@@ -73,11 +73,50 @@ export function formatToolResult(result: unknown): string {
       .join("\n");
     if (text) return text;
   }
+  // Image results carry megabytes of base64; summarize instead of dumping.
+  const image = extractImageResult(result);
+  if (image) return image.summary;
   try {
     return JSON.stringify(result, null, 2) ?? "";
   } catch {
     return String(result);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Image tool results (image.generate / image.edit)
+// ---------------------------------------------------------------------------
+
+export interface ImageToolResult {
+  dataUrl: string;
+  width: number;
+  height: number;
+  path?: string;
+  summary: string;
+}
+
+/**
+ * Recognizes an inline image payload produced by the builtin image tools:
+ * `{ kind: "image", mimeType, data (base64), width, height, path }`.
+ * Returns null for anything else (including image results without data).
+ */
+export function extractImageResult(result: unknown): ImageToolResult | null {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  const rec = result as Record<string, unknown>;
+  const mime = typeof rec.mimeType === "string" ? rec.mimeType : "";
+  const data = typeof rec.data === "string" ? rec.data : "";
+  if (!mime.startsWith("image/") || !data) return null;
+  const width = Number(rec.width) || 0;
+  const height = Number(rec.height) || 0;
+  const path = typeof rec.path === "string" ? rec.path : undefined;
+  const dims = width && height ? `${width}×${height}` : "";
+  return {
+    dataUrl: `data:${mime};base64,${data}`,
+    width,
+    height,
+    ...(path ? { path } : {}),
+    summary: [rec.kind === "image" ? "已生成图片" : "图片", dims].filter(Boolean).join(" "),
+  };
 }
 
 export function formatDuration(ms: number): string {
@@ -326,7 +365,8 @@ export function ToolCallRow({
       : tool.status === "running"
         ? "执行中..."
         : "";
-  const preview = toolArgPreview(tool.args);
+  const preview = toolArgPreview(tool.args) || (tool.result !== undefined ? extractImageResult(tool.result)?.summary ?? "" : "");
+  const image = tool.result !== undefined ? extractImageResult(tool.result) : null;
 
   return (
     <div className="mb-2 overflow-hidden rounded-xl border border-border/70 bg-sidebar/50 font-mono text-xs">
@@ -350,6 +390,20 @@ export function ToolCallRow({
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-2 text-[11px] text-ink-muted">
             {JSON.stringify(tool.args ?? {}, null, 2)}
           </pre>
+          {image && (
+            <a
+              href={image.dataUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="block overflow-hidden rounded-lg border border-border/60"
+            >
+              <img
+                src={image.dataUrl}
+                alt={image.summary}
+                className="max-h-96 w-full object-contain"
+              />
+            </a>
+          )}
           {tool.result !== undefined && (
             <>
               <div className="text-[10px] uppercase tracking-wide text-ink-dim">结果</div>

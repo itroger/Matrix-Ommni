@@ -426,6 +426,18 @@ export function Sidebar({
             <span>MLX: {health?.services.mlxLocal.ok ? "online" : "standby"}</span>
             <span>PG16: {health?.services.postgres.ok ? "online" : "offline"}</span>
           </div>
+          <div className="flex items-center justify-between font-mono text-[10px] text-ink-dim">
+            <span
+              title={
+                health?.services.imageGen
+                  ? `图像生成 · ${health.services.imageGen.model}${health.services.imageGen.error ? ` · ${health.services.imageGen.error}` : ""}`
+                  : "图像生成服务 (infra/mlx-imagegen :8082)"
+              }
+            >
+              IMG: {health?.services.imageGen?.ok ? "online" : "standby"}
+            </span>
+            <span>EMB: {health?.services.embedding?.mode === "neural" ? "online" : "fallback"}</span>
+          </div>
         </button>
       </div>
 

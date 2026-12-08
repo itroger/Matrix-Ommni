@@ -53,6 +53,8 @@ export function friendlyToolLabel(name: string): string {
     rag_ingest_path: "导入知识库",
     rag_list_documents: "列出知识库",
     network_collaborate: "多智能体协作",
+    "image.generate": "生成图片",
+    "image.edit": "编辑图片",
   };
   return map[key] ?? name;
 }

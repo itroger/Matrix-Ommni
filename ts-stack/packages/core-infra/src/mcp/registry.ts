@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
+import type { ImageGenProvider } from "../imagegen/imagegen-provider.ts";
 import { assertPathInsideRoots, buildSafeReadOnlyInvocation } from "../security/path-guard.ts";
 
 export interface MCPToolDefinition {
@@ -155,12 +156,17 @@ export class MCPRegistry {
      * silently gaining access to the whole filesystem.
      */
     allowedWorkspaceRoots?: string[];
+    /** Local image-generation service; registers image.generate/image.edit. */
+    imageGen?: ImageGenProvider;
   }) {
     this.allowedWorkspaceRoots = options?.allowedWorkspaceRoots;
     if (options?.enableAppleScripts ?? true) {
       this.registerBuiltInMacOSTools();
     }
     this.registerBuiltInGitTools();
+    if (options?.imageGen) {
+      this.registerBuiltInImageTools(options.imageGen);
+    }
   }
 
   registerTool(tool: MCPToolDefinition): void {
@@ -413,6 +419,102 @@ export class MCPRegistry {
           throw new Error(`Failed to open app "${appName}": ${stderr.trim()}`);
         }
         return { opened: true, appName };
+      },
+    });
+  }
+
+  private registerBuiltInImageTools(imageGen: ImageGenProvider): void {
+    const sizeProperties = {
+      width: {
+        type: "number",
+        description: "Canvas width in pixels; must be a multiple of 16 (default 1024)",
+      },
+      height: {
+        type: "number",
+        description: "Canvas height in pixels; must be a multiple of 16 (default 1024)",
+      },
+      steps: {
+        type: "number",
+        description: "Sampling steps, 1–50 (default 16; 4 is fast, 16 is the trained optimum)",
+      },
+      seed: {
+        type: "number",
+        description: "Optional deterministic seed; omit for a random one",
+      },
+    };
+
+    this.registerTool({
+      name: "image.generate",
+      serverId: "builtin-imagegen",
+      description:
+        "Generate an image from a text prompt with the local FLUX 3 Image Klein model. " +
+        "Write a full scene caption (subject, framing, background, lighting) — short prompts give generic output. " +
+        "Takes 1–3 minutes; the result includes the saved file path and inline PNG data.",
+      riskLevel: "low",
+      inputSchema: {
+        type: "object",
+        required: ["prompt"],
+        properties: {
+          prompt: {
+            type: "string",
+            description: "Full scene caption describing the image to generate",
+          },
+          ...sizeProperties,
+        },
+      },
+      execute: async (args) => {
+        const prompt = String(args.prompt ?? "").trim();
+        if (!prompt) throw new Error("prompt is required");
+        const result = await imageGen.generate({
+          prompt,
+          ...(args.width !== undefined ? { width: Number(args.width) } : {}),
+          ...(args.height !== undefined ? { height: Number(args.height) } : {}),
+          ...(args.steps !== undefined ? { steps: Number(args.steps) } : {}),
+          ...(args.seed !== undefined ? { seed: Number(args.seed) } : {}),
+        });
+        return result;
+      },
+    });
+
+    this.registerTool({
+      name: "image.edit",
+      serverId: "builtin-imagegen",
+      description:
+        "Edit or compose images with the local FLUX 3 Image Klein model: takes 1–10 reference " +
+        "image paths and a full caption of the desired RESULT (the reference with the edit folded in). " +
+        "Reference paths must be absolute paths of existing image files. Takes 1–3 minutes.",
+      riskLevel: "low",
+      inputSchema: {
+        type: "object",
+        required: ["prompt", "imagePaths"],
+        properties: {
+          prompt: {
+            type: "string",
+            description: "Full caption of the target image (reference scene with the edit folded in)",
+          },
+          imagePaths: {
+            type: "array",
+            items: { type: "string" },
+            description: "1–10 absolute paths of reference images (png/jpg/webp)",
+          },
+          ...sizeProperties,
+        },
+      },
+      execute: async (args) => {
+        const prompt = String(args.prompt ?? "").trim();
+        if (!prompt) throw new Error("prompt is required");
+        const rawPaths = Array.isArray(args.imagePaths) ? args.imagePaths : [];
+        const imagePaths = rawPaths.map((p) => String(p)).filter(Boolean);
+        if (imagePaths.length === 0) throw new Error("imagePaths must contain at least one path");
+        const result = await imageGen.edit({
+          prompt,
+          imagePaths,
+          ...(args.width !== undefined ? { width: Number(args.width) } : {}),
+          ...(args.height !== undefined ? { height: Number(args.height) } : {}),
+          ...(args.steps !== undefined ? { steps: Number(args.steps) } : {}),
+          ...(args.seed !== undefined ? { seed: Number(args.seed) } : {}),
+        });
+        return result;
       },
     });
   }

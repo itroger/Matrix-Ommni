@@ -95,6 +95,19 @@
         "provider": { "type": "string" }
       }
     },
+    "OmniHealthImageGenFlag": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "ImageGenFlag",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "model", "baseUrl"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "model": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "error": { "type": "string" }
+      }
+    },
     "OmniHealthMlxModel": {
       "x-swift-nested-in": "OmniHealthStatus",
       "x-swift-nested-name": "MlxModel",
@@ -117,6 +130,7 @@
         "mlxLocal": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "opencodeV2": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "cloud": { "$ref": "#/$defs/OmniHealthCloudFlag" },
+        "imageGen": { "$ref": "#/$defs/OmniHealthImageGenFlag" },
         "mlxModels": { "type": "array", "items": { "$ref": "#/$defs/OmniHealthMlxModel" } },
         "mcpToolsCount": { "type": "integer" }
       }

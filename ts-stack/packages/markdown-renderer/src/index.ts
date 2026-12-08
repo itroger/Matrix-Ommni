@@ -49,11 +49,12 @@ export {
   ToolCallRow,
   cn,
   displayToolName,
+  extractImageResult,
   formatDuration,
   formatToolResult,
   toolArgPreview,
 } from "./components.tsx";
-export type { ToolLike } from "./components.tsx";
+export type { ImageToolResult, ToolLike } from "./components.tsx";
 
 export {
   extractTodos,

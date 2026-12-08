@@ -1185,6 +1185,24 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.provider = provider
         }
     }
+    public struct ImageGenFlag: Codable, Sendable, Equatable {
+        public let ok: Bool
+        public let model: String
+        public let baseUrl: String
+        public let error: String?
+
+        public init(
+            ok: Bool,
+            model: String,
+            baseUrl: String,
+            error: String? = nil
+        ) {
+            self.ok = ok
+            self.model = model
+            self.baseUrl = baseUrl
+            self.error = error
+        }
+    }
     public struct MlxModel: Codable, Sendable, Equatable, Identifiable {
         public let id: String
         public let role: String
@@ -1202,6 +1220,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
         public let mlxLocal: ServiceFlag
         public let opencodeV2: ServiceFlag
         public let cloud: CloudFlag?
+        public let imageGen: ImageGenFlag?
         public let mlxModels: [MlxModel]?
         public let mcpToolsCount: Int
 
@@ -1210,6 +1229,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             mlxLocal: ServiceFlag,
             opencodeV2: ServiceFlag,
             cloud: CloudFlag? = nil,
+            imageGen: ImageGenFlag? = nil,
             mlxModels: [MlxModel]? = nil,
             mcpToolsCount: Int
         ) {
@@ -1217,6 +1237,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.mlxLocal = mlxLocal
             self.opencodeV2 = opencodeV2
             self.cloud = cloud
+            self.imageGen = imageGen
             self.mlxModels = mlxModels
             self.mcpToolsCount = mcpToolsCount
         }

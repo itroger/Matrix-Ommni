@@ -15,6 +15,7 @@ import {
 import type {
   CoreConfig,
   EmbeddingProvider,
+  ImageGenProvider,
   MCPRegistry,
   ModelRouter,
   PgVectorStore,
@@ -36,6 +37,7 @@ export interface CoreRoutesDeps {
   store: PgVectorStore;
   modelRouter: ModelRouter;
   mcpRegistry: MCPRegistry;
+  imageGen: ImageGenProvider;
   bus: SSEEventBus;
   opencodeEngine: OpenCodeV2Engine;
   memoryBridge: MemoryBridge;
@@ -57,6 +59,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     store,
     modelRouter,
     mcpRegistry,
+    imageGen,
     bus,
     opencodeEngine,
     memoryBridge,
@@ -85,10 +88,11 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // Health & Models
   // ---------------------------------------------------------------------------
   app.get("/health", async (c) => {
-    const [dbHealth, mlxHealth, opencodeHealth] = await Promise.all([
+    const [dbHealth, mlxHealth, opencodeHealth, imageGenHealth] = await Promise.all([
       store.healthCheck(),
       modelRouter.checkLocalMLXHealth(),
       opencodeEngine.checkHealth(),
+      imageGen.checkHealth(),
     ]);
 
     return c.json({
@@ -100,6 +104,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
         opencodeV2: opencodeHealth,
         cloud: modelRouter.getCloudStatus(),
         embedding: embedder.getInfo(),
+        imageGen: imageGenHealth,
         mlxModels: modelRouter.listLocalModels(),
         mlxQueue: modelRouter.mlxQueue.snapshot(),
         sseConnections: bus.activeConnectionCount(),

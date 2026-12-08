@@ -4,6 +4,7 @@ import { cors } from "hono/cors";
 import {
   EmbeddingProvider,
   getAllowedWorkspaceRoots,
+  ImageGenProvider,
   loadCoreConfig,
   MCPRegistry,
   ModelRouter,
@@ -63,12 +64,16 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const store = new PgVectorStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
   const localModels = new LocalMlxModelManager();
+  const imageGen = new ImageGenProvider(config);
   const mcpRegistry = new MCPRegistry({
     enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS,
     // Builtin filesystem tools (git.status) share the same OMNI_WORKSPACE_ROOTS
     // boundary as the workspace browser and RAG ingestion; omitting this would
     // let the model inspect repositories anywhere on disk.
     allowedWorkspaceRoots: getAllowedWorkspaceRoots(config),
+    // Local FLUX 3 image generation (infra/mlx-imagegen on :8082). Registered
+    // unconditionally: the tools surface a clear error when the service is down.
+    imageGen,
   });
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
@@ -291,6 +296,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     store,
     modelRouter,
     mcpRegistry,
+    imageGen,
     bus,
     opencodeEngine,
     memoryBridge,

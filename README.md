@@ -9,6 +9,7 @@
 - **本地 + 云端混合推理路由**
   - **本地推理（MLX）**：Apple Silicon + `mlx-lm`（`mlx_lm.server` `:8080`），配置 `mlx-community/gemma-4-26b-a4b-it-4bit`（主模型）与 `mlx-community/gemma-4-e4b-it-OptiQ-4bit`（轻量快速模型），两个模型都会出现在模型选择器中；选择不同模型时按需重启 `mlx_lm.server` 加载对应权重（约 10–30s），内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。
   - **本地嵌入（mlx-embeddings）**：`infra/mlx-embeddings/server.py` 在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/multilingual-e5-small-mlx`；原生向量按 `EMBEDDING_DIMENSIONS=1536` 补零/截断后写入 pgvector，模型不可用时自动回落本地哈希。
+  - **本地文生图 / 图片编辑（mlx-imagegen）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations` 与 `/v1/images/edits`，基于 mflux 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（需写完整场景描述，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/v1/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
   - **同对话自由切换模型，Chat / Code 模式严格隔离**：历史记录按当前模式隔离展示，同一会话内随时可切换本地 MLX（26B / E4B，按需加载）与云端模型。
@@ -116,6 +117,7 @@ cd ts-stack && bun install
 - `MATRIX_MACOS_REBUILD=1 ./infra/scripts/start-all.sh`：强制重新构建 macOS App。
 - 自定义端口：`WEB_PORT=3005 ./infra/scripts/start-all.sh`（需同步把该来源加入 `OMNI_ALLOWED_ORIGINS`）。
 - 停止后台服务（含 Web 端与 macOS App）：`./infra/scripts/stop-all.sh`。
+- 单独重启本地图像生成服务（mflux / FLUX 3 Image Klein，:8082）：`./infra/scripts/restart-imagegen.sh`（依赖 `pip3 install -r infra/mlx-imagegen/requirements.txt`，未装 mflux 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby）。
 
 #### 分端启动与常用命令
 ```bash

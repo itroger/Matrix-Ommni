@@ -114,6 +114,23 @@ else
   echo "        ⚠ mlx-embeddings not installed; embeddings fall back to local hash (pip3 install mlx-embeddings)"
 fi
 
+# 2.6 Local MLX Image Generation (:8082, mflux / FLUX 3 Image Klein)
+# Heavy service (~20 GB weights, lazy model load). Skipped unless mflux is
+# installed; the image.generate/image.edit MCP tools then report the service
+# as unreachable instead of silently hanging.
+if curl -sf "http://127.0.0.1:${MLX_IMAGE_PORT:-8082}/health" >/dev/null 2>&1; then
+  echo "        ✓ mlx-imagegen already running on :${MLX_IMAGE_PORT:-8082}"
+elif python3 -c "import mflux" >/dev/null 2>&1; then
+  echo "        Starting mlx-imagegen on :${MLX_IMAGE_PORT:-8082} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16})..."
+  if bash "$SCRIPT_DIR/restart-imagegen.sh" >/dev/null 2>&1; then
+    echo "        ✓ mlx-imagegen ready (model loads lazily on first request)"
+  else
+    echo "        ⚠ mlx-imagegen did not respond on :${MLX_IMAGE_PORT:-8082} ($LOG_DIR/mlx-imagegen.log)"
+  fi
+else
+  echo "        ⚠ mlx-imagegen not installed; image tools disabled (pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt)"
+fi
+
 # 3. Local OpenCode 2.x Serve (:4096) for Code Mode
 if opencode_ready; then
   echo "  [2/6] OpenCode 2.x Serve already running on :${OPENCODE_PORT}"

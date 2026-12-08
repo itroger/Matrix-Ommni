@@ -533,6 +533,14 @@ export const OmniHealthCloudFlagSchema = z.object({
 });
 export type OmniHealthCloudFlag = z.infer<typeof OmniHealthCloudFlagSchema>;
 
+export const OmniHealthImageGenFlagSchema = z.object({
+  "ok": z.boolean(),
+  "model": z.string(),
+  "baseUrl": z.string(),
+  "error": z.string().optional()
+});
+export type OmniHealthImageGenFlag = z.infer<typeof OmniHealthImageGenFlagSchema>;
+
 export const OmniHealthMlxModelSchema = z.object({
   "id": z.string(),
   "role": z.string()
@@ -544,6 +552,7 @@ export const OmniHealthServicesSchema = z.object({
   "mlxLocal": OmniHealthServiceFlagSchema,
   "opencodeV2": OmniHealthServiceFlagSchema,
   "cloud": OmniHealthCloudFlagSchema.optional(),
+  "imageGen": OmniHealthImageGenFlagSchema.optional(),
   "mlxModels": z.array(OmniHealthMlxModelSchema).optional(),
   "mcpToolsCount": z.number().int()
 });
