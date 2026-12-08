@@ -68,7 +68,7 @@ extension MastraInspectorPanel {
                     Text("pgvector 长期记忆语义检索")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
-                    Text("1536 维余弦相似度跨会话召回历史事实与决策")
+                    Text("2304 维余弦相似度跨会话召回历史事实与决策")
                         .font(.system(size: 11))
                         .foregroundStyle(palette.inkDim)
 

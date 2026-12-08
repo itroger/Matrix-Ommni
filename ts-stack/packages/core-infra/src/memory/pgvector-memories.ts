@@ -160,12 +160,12 @@ export async function semanticRecall(
   const vectorLiteral = formatVectorLiteral(vector);
 
   const { rows } = await pool.query(
-    `SELECT *, 1 - (embedding <=> $1::vector) AS similarity
+    `SELECT *, 1 - (embedding::halfvec(2304) <=> $1::halfvec(2304)) AS similarity
      FROM memory_entries
      WHERE embedding IS NOT NULL
        AND COALESCE(metadata->>'workingMemory', 'false') <> 'true'
-       AND 1 - (embedding <=> $1::vector) >= $2
-     ORDER BY (1 - (embedding <=> $1::vector)) * (0.7 + 0.3 * importance) DESC
+       AND 1 - (embedding::halfvec(2304) <=> $1::halfvec(2304)) >= $2
+     ORDER BY (1 - (embedding::halfvec(2304) <=> $1::halfvec(2304))) * (0.7 + 0.3 * importance) DESC
      LIMIT $3`,
     [vectorLiteral, minSimilarity, limit],
   );
@@ -183,18 +183,18 @@ export async function searchMemoriesByVector(
 
   const hasFilter = options?.sourceModes && options.sourceModes.length > 0;
   const query = hasFilter
-    ? `SELECT *, 1 - (embedding <=> $1::vector) AS similarity
+    ? `SELECT *, 1 - (embedding::halfvec(2304) <=> $1::halfvec(2304)) AS similarity
        FROM memory_entries
        WHERE embedding IS NOT NULL
          AND source_mode = ANY($2::text[])
-         AND 1 - (embedding <=> $1::vector) >= $3
-       ORDER BY embedding <=> $1::vector ASC
+         AND 1 - (embedding::halfvec(2304) <=> $1::halfvec(2304)) >= $3
+       ORDER BY embedding::halfvec(2304) <=> $1::halfvec(2304) ASC
        LIMIT $4`
-    : `SELECT *, 1 - (embedding <=> $1::vector) AS similarity
+    : `SELECT *, 1 - (embedding::halfvec(2304) <=> $1::halfvec(2304)) AS similarity
        FROM memory_entries
        WHERE embedding IS NOT NULL
-         AND 1 - (embedding <=> $1::vector) >= $2
-       ORDER BY embedding <=> $1::vector ASC
+         AND 1 - (embedding::halfvec(2304) <=> $1::halfvec(2304)) >= $2
+       ORDER BY embedding::halfvec(2304) <=> $1::halfvec(2304) ASC
        LIMIT $3`;
 
   const params = hasFilter

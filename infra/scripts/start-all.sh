@@ -25,7 +25,7 @@ SERVER_PORT="${OMNI_PORT:-3000}"
 WEB_PORT="${WEB_PORT:-3001}"
 MLX_BOOT_MODEL="${MLX_BOOT_MODEL:-${MLX_DEFAULT_MODEL:-mlx-community/gemma-4-12B-it-8bit}}"
 MLX_EMBEDDING_PORT="${MLX_EMBEDDING_PORT:-8081}"
-MLX_EMBEDDING_MODEL="${MLX_EMBEDDING_MODEL:-mlx-community/multilingual-e5-small-mlx}"
+MLX_EMBEDDING_MODEL="${MLX_EMBEDDING_MODEL:-mlx-community/embeddinggemma-2-8bit}"
 
 # Set MATRIX_SKIP_WEB=1 to leave the web workbench down,
 # MATRIX_SKIP_CLI=1 to leave the terminal CLI closed (backend + web + macOS only),

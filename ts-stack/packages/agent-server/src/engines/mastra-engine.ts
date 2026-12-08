@@ -48,7 +48,7 @@ export interface MastraEngineDeps {
  * Chat Mode Engine powered by native Mastra (`Mastra` instance + `Agent.stream()`):
  * - Native `Agent.stream()` execution lifecycle with `toolsets`
  * - Persistent Working Memory (user profile & preferences stored in PostgreSQL)
- * - PostgreSQL 16 + `pgvector` semantic recall (1536-dim cosine similarity across sessions)
+ * - PostgreSQL 16 + `pgvector` semantic recall (2304-dim cosine similarity across sessions)
  * - Built-in Mastra Memory tools (`memory_update_working_memory`, `memory_save_fact`, `memory_recall`)
  * - All registered MCP tools (macOS AppleScript Browser / Apps / Notes / Calendar / Git)
  */

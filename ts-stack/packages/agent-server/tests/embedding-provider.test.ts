@@ -8,15 +8,15 @@ describe("EmbeddingProvider — mlx-embeddings local endpoint", () => {
     const info = provider.getInfo();
     expect(info.endpoint).toBe("http://127.0.0.1:8081/v1/embeddings");
     expect(info.provider).toBe("custom-embeddings");
-    expect(info.model).toBe("mlx-community/multilingual-e5-small-mlx");
-    expect(info.dimensions).toBe(1536);
+    expect(info.model).toBe("mlx-community/embeddinggemma-2-8bit");
+    expect(info.dimensions).toBe(2304);
   });
 
   test("falls back to the local hash embedder when the key is empty", async () => {
     const provider = new EmbeddingProvider(loadCoreConfig({ EMBEDDING_API_KEY: "" }));
     const result = await provider.embed("hello world");
     expect(result.provider).toBe("local-fallback");
-    expect(result.vector).toHaveLength(1536);
+    expect(result.vector).toHaveLength(2304);
   });
 });
 
@@ -98,7 +98,7 @@ describe("EmbeddingProvider — E5 query/passage prefixes", () => {
     // Unroutable endpoint → provider falls back to the local hash embedder.
     const result = await provider.embed("hello world", { input: "query" });
     expect(result.provider).toBe("local-fallback");
-    expect(result.model).toBe("local-feature-hash-1536");
+    expect(result.model).toBe("local-feature-hash-2304");
   });
 });
 

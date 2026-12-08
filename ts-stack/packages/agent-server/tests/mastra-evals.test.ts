@@ -35,10 +35,10 @@ describe("Mastra Evals Metrics & Engine", () => {
   });
 
   test("FaithfulnessMetric grounds against context and MatrixEvalsEngine aggregates averages", async () => {
-    const faith = new FaithfulnessMetric("PostgreSQL 16 + pgvector HNSW 索引支持 1536 维向量。");
+    const faith = new FaithfulnessMetric("PostgreSQL 16 + pgvector HNSW 索引支持 2304 维向量。");
     const faithRes = await faith.measure(
       "向量索引是什么",
-      "系统在 PostgreSQL 16 中使用 pgvector HNSW 索引存储 1536 维向量。",
+      "系统在 PostgreSQL 16 中使用 pgvector HNSW 索引存储 2304 维向量。",
     );
     expect(faithRes.score).toBeGreaterThan(0.5);
 

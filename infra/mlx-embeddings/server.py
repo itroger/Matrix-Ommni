@@ -5,7 +5,7 @@ mlx-embeddings only ships a Python API, so this file wraps it in the
 small and dependency-light (fastapi + uvicorn + mlx-embeddings).
 
 Environment variables:
-  MLX_EMBEDDING_MODEL       HF repo / local path (default: multilingual-e5-small-mlx)
+  MLX_EMBEDDING_MODEL       HF repo / local path (default: embeddinggemma-2-8bit)
   MLX_EMBEDDING_HOST        bind host (default: 127.0.0.1)
   MLX_EMBEDDING_PORT        bind port (default: 8081)
   MLX_EMBEDDING_MAX_LENGTH  token truncation length (default: 512)
@@ -29,7 +29,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 
-MODEL_ID = os.environ.get("MLX_EMBEDDING_MODEL", "mlx-community/multilingual-e5-small-mlx")
+MODEL_ID = os.environ.get("MLX_EMBEDDING_MODEL", "mlx-community/embeddinggemma-2-8bit")
 HOST = os.environ.get("MLX_EMBEDDING_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MLX_EMBEDDING_PORT", "8081"))
 MAX_LENGTH = int(os.environ.get("MLX_EMBEDDING_MAX_LENGTH", "512"))

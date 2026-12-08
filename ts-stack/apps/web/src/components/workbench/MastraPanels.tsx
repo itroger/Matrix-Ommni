@@ -141,7 +141,7 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
       <section className="rounded-xl border border-border bg-surface p-3">
         <h3 className="text-xs font-semibold text-ink">pgvector 长期记忆语义检索</h3>
         <p className="mt-0.5 text-[11px] text-ink-dim">
-          1536 维余弦相似度跨会话召回历史事实与决策
+          2304 维余弦相似度跨会话召回历史事实与决策
         </p>
 
         <div className="mt-2.5 flex items-center gap-1.5">

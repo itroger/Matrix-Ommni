@@ -47,7 +47,7 @@ export async function ensureRagSchema(pool: Pool): Promise<void> {
       document_id UUID NOT NULL REFERENCES rag_documents(id) ON DELETE CASCADE,
       chunk_index INTEGER NOT NULL,
       content TEXT NOT NULL,
-      embedding vector(1536) NOT NULL,
+      embedding vector(2304) NOT NULL,
       metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -57,12 +57,12 @@ export async function ensureRagSchema(pool: Pool): Promise<void> {
   `);
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw
-      ON rag_chunks USING hnsw (embedding vector_cosine_ops)
+      ON rag_chunks USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
       WITH (m = 16, ef_construction = 64);
   `);
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_memory_entries_embedding_hnsw
-      ON memory_entries USING hnsw (embedding vector_cosine_ops)
+      ON memory_entries USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
       WITH (m = 16, ef_construction = 64);
   `);
 }
@@ -155,7 +155,7 @@ export async function upsertRagDocument(
 
 /**
  * Re-embeds all existing `rag_chunks` and `memory_entries` using the active EmbeddingProvider
- * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/multilingual-e5-small-mlx`).
+ * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/embeddinggemma-2-8bit`).
  *
  * Safety guarantees:
  * - Refuses to run when a neural endpoint is configured but currently unreachable
@@ -301,11 +301,11 @@ export async function searchRagChunks(
        c.chunk_index,
        c.content,
        c.metadata,
-       (1 - (c.embedding <=> $1::vector)) AS cosine_similarity
+       (1 - (c.embedding::halfvec(2304) <=> $1::halfvec(2304))) AS cosine_similarity
      FROM rag_chunks c
      JOIN rag_documents d ON d.id = c.document_id
      ${whereClause}
-     ORDER BY c.embedding <=> $1::vector ASC
+     ORDER BY c.embedding::halfvec(2304) <=> $1::halfvec(2304) ASC
      LIMIT $${params.length}`,
     params,
   );

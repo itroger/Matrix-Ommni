@@ -66,12 +66,12 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 
   // Local neural embeddings served by `infra/mlx-embeddings/server.py`
-  // (`start-all.sh` launches it on :8081). The 1536-dim pgvector schema is kept
-  // by padding/truncating the native model output in EmbeddingProvider.
+  // (`start-all.sh` launches it on :8081). EmbeddingGemma-2 natively outputs
+  // 2304 dims, matching the vector(2304) pgvector schema.
   EMBEDDING_BASE_URL: z.string().url().default("http://127.0.0.1:8081/v1"),
   EMBEDDING_API_KEY: z.string().default("local"),
-  EMBEDDING_MODEL: z.string().default("mlx-community/multilingual-e5-small-mlx"),
-  EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(1536),
+  EMBEDDING_MODEL: z.string().default("mlx-community/embeddinggemma-2-8bit"),
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(2304),
   // Generous enough for the first request, which may download model weights.
   EMBEDDING_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
 

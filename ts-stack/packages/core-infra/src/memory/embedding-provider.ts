@@ -65,14 +65,16 @@ function fitDimensions(vec: number[], targetDim = EMBEDDING_DIM): number[] {
  * Dual-mode Embedding Provider:
  * 1. Uses a real neural OpenAI-compatible `/embeddings` endpoint when a custom
  *    `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` is configured.
- * 2. Automatically falls back to zero-dependency 1536-dim `computeLocalEmbedding`
+ * 2. Automatically falls back to zero-dependency 2304-dim `computeLocalEmbedding`
  *    when no endpoint is configured, offline, or on transient API error
  *    (with a 30s circuit-breaker cooldown).
  *
  * The default endpoint is the bundled `infra/mlx-embeddings/server.py` on
- * `:8081`. DeepSeek itself has no embeddings API, so none of the chat traffic
- * is reused for embeddings; when the local server is unavailable the provider
- * falls back to the built-in hash embedder.
+ * `:8081`, serving `mlx-community/embeddinggemma-2-8bit` (native 2304 dims).
+ * mlx-embeddings applies EmbeddingGemma's task prompts server-side; DeepSeek
+ * itself has no embeddings API, so none of the chat traffic is reused for
+ * embeddings; when the local server is unavailable the provider falls back to
+ * the built-in hash embedder.
  */
 export class EmbeddingProvider {
   private readonly endpoint: string | null;
@@ -100,7 +102,7 @@ export class EmbeddingProvider {
     } else {
       this.endpoint = null;
       this.apiKey = null;
-      this.model = "local-feature-hash-1536";
+      this.model = "local-feature-hash-2304";
       this.providerName = "local-fallback";
     }
     // E5 models need "query: " / "passage: " prefixes (see EmbeddingInputKind).
@@ -124,7 +126,7 @@ export class EmbeddingProvider {
     return {
       mode: neuralActive ? "neural" : "local-fallback",
       provider: neuralActive ? this.providerName : "local-fallback",
-      model: neuralActive ? this.model : "local-feature-hash-1536",
+      model: neuralActive ? this.model : "local-feature-hash-2304",
       dimensions: this.dimensions,
       endpoint: this.endpoint,
     };
@@ -168,7 +170,7 @@ export class EmbeddingProvider {
       return {
         vectors: texts.map((t) => computeLocalEmbedding(t)),
         provider: "local-fallback",
-        model: "local-feature-hash-1536",
+        model: "local-feature-hash-2304",
       };
     }
 
@@ -254,7 +256,7 @@ export class EmbeddingProvider {
       return {
         vectors: texts.map((t) => computeLocalEmbedding(t)),
         provider: "local-fallback",
-        model: "local-feature-hash-1536",
+        model: "local-feature-hash-2304",
       };
     }
   }

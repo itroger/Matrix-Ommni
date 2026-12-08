@@ -19,8 +19,8 @@ import { PgVectorStore } from "@matrix-agent/core-infra";
 const DATABASE_URL = process.env.OMNI_PG_INTEGRATION_URL?.trim() ?? "";
 const enabled = Boolean(DATABASE_URL);
 
-/** Deterministic unit vector of the pgvector column width (1536). */
-function unitVector(dim = 1536): number[] {
+/** Deterministic unit vector of the pgvector column width (2304). */
+function unitVector(dim = 2304): number[] {
   const norm = Math.sqrt(dim);
   return new Array<number>(dim).fill(1 / norm);
 }

@@ -8,7 +8,7 @@
 
 - **本地 + 云端混合推理路由**
   - **本地推理（MLX）**：Apple Silicon + `mlx-lm`（`mlx_lm.server` `:8080`），配置 `mlx-community/gemma-4-12B-it-8bit`（主模型）、`mlx-community/gemma-4-26b-a4b-it-4bit` 与 `mlx-community/gemma-4-e4b-it-OptiQ-4bit`（轻量快速模型），所有已配置模型都会出现在模型选择器中；选择不同模型时按需重启 `mlx_lm.server` 加载对应权重（约 10–30s），内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。
-  - **本地嵌入（mlx-embeddings）**：`infra/mlx-embeddings/server.py` 在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/multilingual-e5-small-mlx`；原生向量按 `EMBEDDING_DIMENSIONS=1536` 补零/截断后写入 pgvector，模型不可用时自动回落本地哈希。
+  - **本地嵌入（mlx-embeddings）**：`infra/mlx-embeddings/server.py` 在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/embeddinggemma-2-8bit`（原生 2304 维，与 pgvector `vector(2304)` 一致）；模型不可用时自动回落本地哈希。
   - **本地文生图 / 图片编辑（mlx-imagegen）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations` 与 `/v1/images/edits`，基于 mflux 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（需写完整场景描述，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/v1/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
@@ -17,7 +17,7 @@
 - **同构双核后端（`ts-stack/packages/agent-server`）**
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
   - **Chat 内核（Mastra 全栈能力）**：
-    - **Native Runtime + Memory**：真实 `Mastra` + `Agent.stream()` 运行时，内置持久化 `Working Memory`（用户画像）与 PostgreSQL 16 `pgvector`（1536 维本地嵌入）跨会话语义召回，提供 `memory_update_working_memory` / `memory_save_fact` / `memory_recall` 原生工具。
+    - **Native Runtime + Memory**：真实 `Mastra` + `Agent.stream()` 运行时，内置持久化 `Working Memory`（用户画像）与 PostgreSQL 16 `pgvector`（2304 维本地嵌入）跨会话语义召回，提供 `memory_update_working_memory` / `memory_save_fact` / `memory_recall` 原生工具。
     - **vNext Workflows（`suspend/resume`）**：基于 `createWorkflow` / `createStep` 实现 `daily-briefing`（并行采集日历/Notes/记忆/Git → 生成晨报 → 挂起等待人工确认写入 Apple Notes）与 `workspace-audit`（项目架构与健康度巡检）。
     - **本地知识库 RAG（`@mastra/rag`）**：使用 `MDocument` 切片 + SHA-256 增量去重 + `pgvector` 混合语义/关键词检索，支持单文件、目录递归与纯文本入库。
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
@@ -96,7 +96,7 @@ cd ts-stack && bun install
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
 - RAG 入库与工作区浏览器共用同一套允许目录（`OMNI_WORKSPACE_ROOTS`，默认 `$HOME`），没有独立的 RAG 白名单；`.env*`、`*.pem`、`id_*` 等敏感文件会被拒绝入库，防止私密内容经检索泄露。
 - Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/v1/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
-- 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/v1/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `rag_chunks` 与 `memory_entries` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。
+- 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/v1/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `rag_chunks` 与 `memory_entries` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。从旧版 `vector(1536)` schema（multilingual-e5-small）升级到 EmbeddingGemma-2 的 `vector(2304)` 时，需先执行 `psql -d omni_agent -f infra/postgres/002_embedding_dim_2304.sql` 迁移列宽，再调用 reindex 重建全部向量。
 - Code 模式的文件/shell 工具由 OpenCode Serve 在会话项目目录内执行；OpenCode 的 `permission.asked` 事件会桥接到 `ApprovalGate`，由任一端审批。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/v1/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。

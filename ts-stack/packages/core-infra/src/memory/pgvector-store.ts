@@ -326,7 +326,7 @@ export class PgVectorStore {
 
   /**
    * Re-embeds all existing `rag_chunks` and `memory_entries` using the active EmbeddingProvider
-   * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/multilingual-e5-small-mlx`).
+   * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/embeddinggemma-2-8bit`).
    * Throws (and writes nothing) if a neural endpoint is configured but currently
    * unreachable, so a transient outage can never overwrite the index with
    * feature-hash vectors from a different vector space.

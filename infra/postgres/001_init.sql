@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS memory_entries (
     source_mode TEXT NOT NULL CHECK (source_mode IN ('chat', 'code', 'system')),
     kind        TEXT NOT NULL CHECK (kind IN ('fact', 'preference', 'decision', 'code_context', 'summary')),
     content     TEXT NOT NULL,
-    embedding   vector(1536),
+    embedding   vector(2304),
     importance  REAL NOT NULL DEFAULT 0.5 CHECK (importance >= 0.0 AND importance <= 1.0),
     metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS memory_entries (
 
 CREATE INDEX IF NOT EXISTS idx_memory_entries_source_kind ON memory_entries (source_mode, kind);
 CREATE INDEX IF NOT EXISTS idx_memory_entries_embedding_hnsw
-    ON memory_entries USING hnsw (embedding vector_cosine_ops)
+    ON memory_entries USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 64);
 
 -- 4. High-risk tool approval suspension & audit log
@@ -95,14 +95,14 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
     document_id  UUID NOT NULL REFERENCES rag_documents(id) ON DELETE CASCADE,
     chunk_index  INTEGER NOT NULL,
     content      TEXT NOT NULL,
-    embedding    vector(1536) NOT NULL,
+    embedding    vector(2304) NOT NULL,
     metadata     JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_id ON rag_chunks (document_id);
 CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw
-    ON rag_chunks USING hnsw (embedding vector_cosine_ops)
+    ON rag_chunks USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 64);
 
 -- 6. APNs push-device registry, mirrors `ensurePushSchema()`.

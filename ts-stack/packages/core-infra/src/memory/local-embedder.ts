@@ -1,11 +1,11 @@
 /**
- * Zero-dependency 1536-dimensional L2-normalized hybrid lexical/n-gram feature-hash embedder.
+ * Zero-dependency 2304-dimensional L2-normalized hybrid lexical/n-gram feature-hash embedder.
  *
  * - Supports both Chinese (character unigrams & bigrams) and Latin/code tokens (words & trigrams)
  * - Runs locally in <1ms with zero external API keys or network calls
- * - Directly compatible with PostgreSQL `pgvector` `vector(1536)` + HNSW `vector_cosine_ops`
+ * - Directly compatible with PostgreSQL `pgvector` `vector(2304)` + HNSW `vector_cosine_ops`
  */
-export const EMBEDDING_DIM = 1536;
+export const EMBEDDING_DIM = 2304;
 
 function fnv1a32(str: string, seed = 2166136261): number {
   let h = seed >>> 0;
