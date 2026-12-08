@@ -67,6 +67,10 @@ public enum ModelDisplayName {
         "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash 1017",
         "deepseek-chat": "DeepSeek Chat",
         "deepseek-reasoner": "DeepSeek Reasoner",
+        "glm-5.3": "GLM-5.3",
+        "glm-5.3-air": "GLM-5.3 Air",
+        "glm-4.6": "GLM-4.6",
+        "glm-4.5": "GLM-4.5",
     ]
 
     /// Resolves the configured cloud model ID into a display name. Unknown IDs
@@ -83,6 +87,7 @@ public enum ModelDisplayName {
         let words = raw.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "/" })
         let name = words.map { word -> String in
             if word.lowercased() == "deepseek" { return "DeepSeek" }
+            if word.lowercased() == "glm" { return "GLM" }
             if word.count <= 3, word.contains(where: { $0.isNumber }) {
                 return word.uppercased()
             }

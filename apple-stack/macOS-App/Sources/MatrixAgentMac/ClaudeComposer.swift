@@ -29,7 +29,10 @@ public struct ClaudeModelPickerButton: View {
     }
 
     private var cloudModelId: String {
-        store.health?.services.cloud?.model ?? "deepseek-flash"
+        // Web parity: `cloudModel?.trim() || "deepseek-flash"`.
+        let raw = store.health?.services.cloud?.model
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty ? "deepseek-flash" : raw
     }
 
     private var currentDisplay: (shortName: String, source: String, isCloud: Bool) {

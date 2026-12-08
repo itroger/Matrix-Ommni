@@ -30,6 +30,21 @@ final class ModelDisplayNameTests: XCTestCase {
         XCTAssertEqual(ModelDisplayName.cloud(nil), "DeepSeek")
     }
 
+    func testCloudLabelsMatchWebModelDisplay() {
+        // Mirrors CLOUD_MODEL_LABELS in
+        // ts-stack/packages/shared-types/src/model-display.ts.
+        XCTAssertEqual(ModelDisplayName.cloud("glm-5.3"), "GLM-5.3")
+        XCTAssertEqual(ModelDisplayName.cloud("glm-5.3-air"), "GLM-5.3 Air")
+        XCTAssertEqual(ModelDisplayName.cloud("glm-4.6"), "GLM-4.6")
+        XCTAssertEqual(ModelDisplayName.cloud("glm-4.5"), "GLM-4.5")
+    }
+
+    func testUnknownCloudIdsAreHumanizedLikeWeb() {
+        // `glm` segments render as "GLM" (not "Glm") like formatModelDisplayName.
+        XCTAssertEqual(ModelDisplayName.cloud("glm-6.5-air"), "GLM 6.5 Air")
+        XCTAssertEqual(ModelDisplayName.cloud("zai-org/glm-6"), "Zai Org GLM 6")
+    }
+
     func testModelTierRawValuesStayStableForTheAPI() {
         XCTAssertEqual(ModelTier.local.rawValue, "local")
         XCTAssertEqual(ModelTier.cloudFast.rawValue, "cloud-fast")
