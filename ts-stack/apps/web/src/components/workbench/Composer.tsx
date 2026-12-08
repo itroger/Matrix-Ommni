@@ -15,6 +15,10 @@ import {
   useState,
 } from "react";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
+import {
+  cleanMandarinText,
+  useSpeechRecognition,
+} from "../../hooks/use-speech-recognition.ts";
 import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import {
@@ -27,6 +31,7 @@ import {
   GrokIcon,
   KimiIcon,
   LockIcon,
+  MicIcon,
   MiniMaxIcon,
   modelBrandIcon,
   OpenAIIcon,
@@ -70,6 +75,20 @@ const LiveTpsText = memo(function LiveTpsText() {
   return <>{` · ${liveTps.toFixed(1)} tok/s`}</>;
 });
 
+/** Merge recognized speech into the existing draft without double spacing. */
+const CJK_BOUNDARY = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+const joinVoiceText = (base: string, spoken: string) => {
+  const trimmed = cleanMandarinText(spoken.trim());
+  if (!trimmed) return base;
+  if (!base) return trimmed;
+  // No filler space when either side of the junction is CJK (zh has no
+  // inter-word spacing); keep one space between Latin/digit runs.
+  const noSpace =
+    CJK_BOUNDARY.test(base[base.length - 1] ?? "") ||
+    CJK_BOUNDARY.test(trimmed[0] ?? "");
+  return noSpace ? base + trimmed : /\s$/.test(base) ? base + trimmed : `${base} ${trimmed}`;
+};
+
 /**
  * Memoized so the per-token re-renders of ConversationStage (driven by the
  * transcript subscription) skip the composer entirely: its props only change
@@ -112,6 +131,41 @@ export const Composer = memo(function Composer({
   const pickerAnchorRef = useRef<HTMLButtonElement | null>(null);
   const [pickerPos, setPickerPos] = useState<CSSProperties | null>(null);
   const wsPickerRef = useRef<HTMLDivElement | null>(null);
+
+  // --- Voice input (Web Speech API, click-to-toggle, zh-CN) ---
+  // While listening the textarea renders `voicePreview` = base draft +
+  // live transcript; on finish the merged text commits back into `draft`.
+  const voiceBaseRef = useRef("");
+  const [voicePreview, setVoicePreview] = useState<string | null>(null);
+  const speech = useSpeechRecognition({
+    lang: "zh-CN",
+    onUpdate: (committed, interim) => {
+      setVoicePreview(joinVoiceText(voiceBaseRef.current, `${committed}${interim}`));
+    },
+    onFinish: (committed) => {
+      const merged = joinVoiceText(voiceBaseRef.current, committed);
+      voiceBaseRef.current = "";
+      setVoicePreview(null);
+      setDraft(merged);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        autoResize(el, mode === "chat" ? 240 : 260);
+        el.setSelectionRange(merged.length, merged.length);
+      });
+    },
+  });
+  const toggleVoice = () => {
+    if (disabled) return;
+    if (speech.listening) {
+      speech.stop();
+      return;
+    }
+    voiceBaseRef.current = draft;
+    setVoicePreview(draft);
+    speech.start();
+  };
 
   useEffect(() => {
     if (modelLocked && pickerOpen) setPickerOpen(false);
@@ -335,7 +389,7 @@ export const Composer = memo(function Composer({
       : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
   const attachmentBar =
-    attachments.length > 0 || attachmentError ? (
+    attachments.length > 0 || attachmentError || speech.error ? (
       <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
         {attachments.map((attachment, index) => {
           const isImage = attachment.mime.startsWith("image/");
@@ -376,6 +430,7 @@ export const Composer = memo(function Composer({
         {attachmentError && (
           <span className="text-[11px] text-crimson">{attachmentError}</span>
         )}
+        {speech.error && <span className="text-[11px] text-crimson">{speech.error}</span>}
       </div>
     ) : null;
 
@@ -437,7 +492,34 @@ export const Composer = memo(function Composer({
     </>
   );
 
+  const micButton = speech.supported ? (
+    <button
+      type="button"
+      onClick={toggleVoice}
+      disabled={disabled}
+      title={speech.listening ? "停止语音输入 (Esc)" : "语音输入 · 中文"}
+      aria-label={speech.listening ? "停止语音输入" : "开始语音输入"}
+      className={cn(
+        "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors",
+        disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer",
+        speech.listening
+          ? "bg-crimson/15 text-crimson"
+          : "text-ink-dim hover:bg-surface-hover hover:text-ink",
+      )}
+    >
+      <MicIcon className="h-3.5 w-3.5" />
+      {speech.listening && (
+        <span className="animate-pulse absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-crimson" />
+      )}
+    </button>
+  ) : null;
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Escape" && speech.listening) {
+      e.preventDefault();
+      speech.stop();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void handleSubmit();
@@ -717,7 +799,7 @@ export const Composer = memo(function Composer({
           <textarea
             ref={textareaRef}
             rows={variant === "hero" ? 2 : 1}
-            value={draft}
+            value={voicePreview ?? draft}
             disabled={disabled}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -726,9 +808,11 @@ export const Composer = memo(function Composer({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={
-              isRunning
-                ? "输入追问内容，或按 Esc 中断当前生成..."
-                : "有什么可以帮你的？可粘贴或拖入图片/文件"
+              speech.listening
+                ? "正在聆听……点击麦克风或按 Esc 结束"
+                : isRunning
+                  ? "输入追问内容，或按 Esc 中断当前生成..."
+                  : "有什么可以帮你的？可粘贴或拖入图片/文件"
             }
             className={cn(
               "block max-h-60 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-1 text-base leading-6 sm:px-4 sm:text-[15px] text-ink placeholder:text-ink-dim focus:outline-none",
@@ -736,7 +820,10 @@ export const Composer = memo(function Composer({
             )}
           />
           <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
-            <div className="flex items-center gap-1">{attachmentButton}</div>
+            <div className="flex items-center gap-1">
+              {attachmentButton}
+              {micButton}
+            </div>
             {rightControls}
           </div>
         </div>
@@ -755,7 +842,7 @@ export const Composer = memo(function Composer({
           <textarea
             ref={textareaRef}
             rows={variant === "hero" ? 3 : 2}
-            value={draft}
+            value={voicePreview ?? draft}
             disabled={disabled}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -764,9 +851,11 @@ export const Composer = memo(function Composer({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={
-              isRunning
-                ? "输入追问内容，或按 Esc 中断当前生成..."
-                : "描述编码任务、审查工作区代码或执行终端命令..."
+              speech.listening
+                ? "正在聆听……点击麦克风或按 Esc 结束"
+                : isRunning
+                  ? "输入追问内容，或按 Esc 中断当前生成..."
+                  : "描述编码任务、审查工作区代码或执行终端命令..."
             }
             className={cn(
               "max-h-56 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-2 font-mono text-base leading-relaxed sm:px-4 sm:text-[13.5px] text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
@@ -778,6 +867,7 @@ export const Composer = memo(function Composer({
             {/* Left: Attachments + Claude Code Project Directory Picker */}
             <div ref={wsPickerRef} className="relative flex min-w-0 items-center gap-1">
               {attachmentButton}
+              {micButton}
               <button
                 type="button"
                 onClick={toggleWorkspacePicker}

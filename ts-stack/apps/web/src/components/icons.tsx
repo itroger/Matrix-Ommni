@@ -15,6 +15,16 @@ export {
 
 type IconProps = SVGProps<SVGSVGElement>;
 
+export function MicIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} {...props}>
+      <path d="M12 15.5a3.75 3.75 0 0 0 3.75-3.75v-5a3.75 3.75 0 1 0-7.5 0v5A3.75 3.75 0 0 0 12 15.5Z" />
+      <path strokeLinecap="round" d="M19 11.75a7 7 0 0 1-14 0" />
+      <path strokeLinecap="round" d="M12 18.75V21.5" />
+    </svg>
+  );
+}
+
 export function PlusIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} {...props}>
