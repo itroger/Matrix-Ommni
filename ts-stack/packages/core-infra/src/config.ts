@@ -37,7 +37,7 @@ const EnvSchema = z.object({
   MLX_MODELS: z
     .string()
     .default(
-      "mlx-community/gemma-4-12B-it-8bit,mlx-community/gemma-4-26b-a4b-it-4bit,mlx-community/gemma-4-e4b-it-OptiQ-4bit",
+      "mlx-community/gemma-4-12B-it-8bit,mlx-community/gemma-4-26b-a4b-it-4bit,mlx-community/gemma-4-e4b-it-OptiQ-4bit,mlx-community/flux-3-image-klein-pup-4bit",
     )
     .transform((v) =>
       v
@@ -47,9 +47,11 @@ const EnvSchema = z.object({
     ),
   // Local vision-language channel served by `mlx_vlm.server` (:8083,
   // started by start-all.sh). `mlx_lm.server` is text-only, so image
-  // attachments on local models are routed here instead.
+  // attachments on local models are routed here instead. The FLUX 3 Klein
+  // PUP is a VLM fine-tune: it stays in MLX_MODELS (so it appears in the
+  // picker) but is served by this channel, not the text server.
   MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
-  MLX_VLM_MODEL: z.string().default("mlx-community/gemma-4-12B-it-8bit"),
+  MLX_VLM_MODEL: z.string().default("mlx-community/flux-3-image-klein-pup-4bit"),
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   // Fallbacks used only when the local `/models` endpoint does not report limits.
   MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),

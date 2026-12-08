@@ -11,6 +11,17 @@ loads lazily on the first request (set MLX_IMAGE_PRELOAD=1 to load at
 startup) and must coexist with `mlx_lm.server` — keep quantization in mind
 when both are resident.
 
+Prompts are expanded by the FLUX 3 Klein prompt upsampler (PUP,
+`mlx-community/flux-3-image-klein-pup-4bit`, a Qwen3.5-9B VLM fine-tune)
+before reaching the image model: short requests become the full scene
+caption Klein works best with. The upsampler runs inside mlx-vlm
+(`Flux3PromptUpsampler`), which carries BFL's system prompts, decoding
+parameters and reference-image preparation. Set MLX_IMAGE_UPSAMPLE=0 to
+send prompts as typed, or pass "upsample": false per request. The 4-bit
+tier needs ~6.8 GB peak; by default it is unloaded right after upsampling
+so the bf16 image model keeps its memory headroom (MLX_IMAGE_PUP_KEEP=1
+keeps it resident for faster successive calls).
+
 Environment variables:
   MLX_IMAGE_MODEL            HF repo / local path (default: mlx-community/flux-3-image-klein-bf16)
   MLX_IMAGE_HOST             bind host (default: 127.0.0.1)
@@ -26,6 +37,10 @@ Environment variables:
   MLX_IMAGE_MAX_BODY_BYTES   request body size cap (default: 4 MiB)
   MLX_IMAGE_RETURN_BASE64    1 embeds the PNG as base64 `data` in the response
                              so agent tool results can render inline (default: 1)
+  MLX_IMAGE_PUP_MODEL        prompt-upsampler repo (default: mlx-community/flux-3-image-klein-pup-4bit)
+  MLX_IMAGE_UPSAMPLE         1 upsample prompts before generation/edit (default: 1)
+  MLX_IMAGE_PUP_KEEP         1 keeps the upsampler resident between calls (default: 0,
+                             unload after each upsampling to free memory for the image model)
 """
 
 from __future__ import annotations
@@ -45,6 +60,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, field_validator
 
 MODEL_ID = os.environ.get("MLX_IMAGE_MODEL", "mlx-community/flux-3-image-klein-bf16")
+PUP_MODEL_ID = os.environ.get("MLX_IMAGE_PUP_MODEL", "mlx-community/flux-3-image-klein-pup-4bit")
+UPSAMPLE_DEFAULT = os.environ.get("MLX_IMAGE_UPSAMPLE", "1") == "1"
+PUP_KEEP = os.environ.get("MLX_IMAGE_PUP_KEEP", "0") == "1"
 HOST = os.environ.get("MLX_IMAGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MLX_IMAGE_PORT", "8082"))
 QUANTIZE_RAW = os.environ.get("MLX_IMAGE_QUANTIZE", "").strip()
@@ -81,12 +99,85 @@ app = FastAPI(title="Matrix MLX Image Generation", version="1.0.0")
 
 _txt2img = None  # Flux3Klein
 _edit = None  # Flux3KleinEdit
+_pup = None  # Flux3PromptUpsampler (lazy)
 _load_lock = threading.Lock()
 # Single-flight generation lock: MLX generation saturates the GPU for tens of
 # seconds per image, so concurrent requests are serialized instead of racing
 # for unified memory.
 _infer_lock = threading.Lock()
 _busy: dict = {"active": False, "prompt": None, "since": None}
+
+
+class PromptUpsamplerUnavailable(RuntimeError):
+    """Raised when the PUP model cannot be loaded or run."""
+
+
+def _ensure_pup():
+    """Lazily loads the FLUX 3 Klein prompt upsampler (PUP).
+
+    `Flux3PromptUpsampler` (mlx-vlm) bundles BFL's system prompts, the
+    official decoding parameters (greedy, presence penalty 1.5 for t2i / 0
+    for edits, enable_thinking=False, <=3584 tokens), bounding-box planning
+    and reference-image preparation, so this stays a thin lifecycle wrapper.
+    """
+    global _pup
+    if _pup is not None:
+        return _pup
+    with _load_lock:
+        if _pup is None:
+            try:
+                from mlx_vlm.models.flux3.upsampler import Flux3PromptUpsampler
+            except ImportError as exc:
+                raise PromptUpsamplerUnavailable(
+                    f"mlx-vlm is required for prompt upsampling: {exc}. "
+                    "Install with: pip3 install -r infra/mlx-imagegen/requirements.txt"
+                ) from exc
+            print(f"[mlx-imagegen] loading PUP {PUP_MODEL_ID}...", flush=True)
+            started = time.monotonic()
+            upsampler = Flux3PromptUpsampler(model=PUP_MODEL_ID, evict_model=False)
+            try:
+                # Load eagerly here so download / conversion errors surface as
+                # PromptUpsamplerUnavailable instead of mid-generation.
+                upsampler._load()
+            except Exception as exc:
+                raise PromptUpsamplerUnavailable(
+                    f"failed to load prompt upsampler {PUP_MODEL_ID}: {exc}"
+                ) from exc
+            _pup = upsampler
+            print(
+                f"[mlx-imagegen] PUP ready in {time.monotonic() - started:.1f}s",
+                flush=True,
+            )
+    return _pup
+
+
+def _run_pup(prompt: str, image_paths: List[Path]) -> str:
+    """Expands one request into the full caption Klein works best with.
+
+    Unless MLX_IMAGE_PUP_KEEP=1, the upsampler is unloaded afterwards: the
+    4-bit tier still peaks at ~6.8 GB of unified memory, which the bf16
+    image model would otherwise have to fight for.
+    """
+    pup = _ensure_pup()
+    try:
+        if image_paths:
+            from PIL import Image
+
+            images = [Image.open(str(p)) for p in image_paths]
+            try:
+                return pup(prompt, images)
+            finally:
+                for image in images:
+                    image.close()
+        return pup(prompt)
+    except PromptUpsamplerUnavailable:
+        raise
+    except Exception as exc:
+        raise PromptUpsamplerUnavailable(f"prompt upsampling failed: {exc}") from exc
+    finally:
+        if not PUP_KEEP:
+            pup.unload()
+
 
 
 def _ensure_models():
@@ -254,6 +345,10 @@ class GenerationRequest(BaseModel):
     # None means "pick a fresh random seed per request" (mflux uses a time-based
     # seed when none is given, so each call varies).
     seed: Optional[int] = None
+    # None falls back to MLX_IMAGE_UPSAMPLE (default on): expand the prompt
+    # with the PUP model before it reaches FLUX 3 Image Klein. True forces
+    # upsampling (failures return 503), false sends the prompt as typed.
+    upsample: Optional[bool] = None
 
     @field_validator("prompt")
     @classmethod
@@ -281,6 +376,9 @@ def health():
         "model": MODEL_ID,
         "quantize": QUANTIZE,
         "loaded": _txt2img is not None,
+        "upsample": UPSAMPLE_DEFAULT,
+        "pup_model": PUP_MODEL_ID if UPSAMPLE_DEFAULT else None,
+        "pup_loaded": _pup is not None and getattr(_pup, "model", None) is not None,
         "busy": _busy["active"],
         "busy_prompt": _busy["prompt"],
     }
@@ -298,6 +396,46 @@ def get_image(filename: str):
     return FileResponse(path, media_type="image/png")
 
 
+class UpsampleRequest(BaseModel):
+    prompt: str
+    # Optional references switch the upsampler to its editing (i2i) system
+    # prompt; the caption then describes the edit grounded in the images.
+    image_paths: List[str] = []
+
+    @field_validator("prompt")
+    @classmethod
+    def validate_prompt(cls, value):
+        if not isinstance(value, str):
+            raise ValueError("prompt must be a string")
+        return value
+
+
+@app.post("/v1/images/upsample")
+def upsample_prompt(req: UpsampleRequest):
+    """Expands a short request into the full FLUX 3 Klein caption, standalone.
+
+    Useful for previewing what the image model will receive, or for caching
+    captions: the same output feeds `/v1/images/generations` with
+    "upsample": false.
+    """
+    prompt = _validate_prompt(req.prompt)
+    references = _validate_reference_paths(req.image_paths) if req.image_paths else []
+    with _infer_lock:
+        _busy.update(active=True, prompt=prompt[:200], since=time.time())
+        try:
+            caption = _run_pup(prompt, references)
+        except PromptUpsamplerUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        finally:
+            _busy.update(active=False, prompt=None, since=None)
+    return {
+        "model": PUP_MODEL_ID,
+        "image_model": MODEL_ID,
+        "prompt": prompt,
+        "caption": caption,
+    }
+
+
 @app.post("/v1/images/generations")
 def create_image(req: GenerationRequest):
     prompt = _validate_prompt(req.prompt)
@@ -306,17 +444,30 @@ def create_image(req: GenerationRequest):
     _validate_size(width, height)
     steps = _validate_steps(req.steps if req.steps is not None else DEFAULT_STEPS)
     seed = req.seed if req.seed is not None else int.from_bytes(os.urandom(4), "big")
+    upsample_enabled = UPSAMPLE_DEFAULT if req.upsample is None else req.upsample
 
     def generate():
         txt2img, _ = _ensure_models()
+        final_prompt = prompt
+        if upsample_enabled:
+            try:
+                final_prompt = _run_pup(prompt, [])
+            except PromptUpsamplerUnavailable as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"{exc} (send \"upsample\": false to generate with the raw prompt)",
+                )
         image = txt2img.generate_image(
             seed=seed,
-            prompt=prompt,
+            prompt=final_prompt,
             num_inference_steps=steps,
             width=width,
             height=height,
         )
-        return _save_result(image, prompt)
+        payload = _save_result(image, prompt)
+        payload["final_prompt"] = final_prompt
+        payload["upsampled"] = upsample_enabled
+        return payload
 
     payload = _run_generation(prompt, generate)
     return {"model": MODEL_ID, "data": [payload]}
@@ -328,6 +479,7 @@ def edit_image(req: EditRequest):
     references = _validate_reference_paths(req.image_paths)
     steps = _validate_steps(req.steps if req.steps is not None else DEFAULT_STEPS)
     seed = req.seed if req.seed is not None else int.from_bytes(os.urandom(4), "big")
+    upsample_enabled = UPSAMPLE_DEFAULT if req.upsample is None else req.upsample
     # FLUX 3 edits default the canvas to the first reference's size; the
     # request may still override it. When not overridden, pass the reference
     # size through validation so oversized refs are rejected up front.
@@ -338,9 +490,20 @@ def edit_image(req: EditRequest):
 
     def generate():
         _, edit = _ensure_models()
+        final_prompt = prompt
+        if upsample_enabled:
+            try:
+                # The upsampler sees the references too, so its i2i prompt can
+                # ground the editing instruction in what is actually visible.
+                final_prompt = _run_pup(prompt, references)
+            except PromptUpsamplerUnavailable as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"{exc} (send \"upsample\": false to edit with the raw prompt)",
+                )
         kwargs = {
             "seed": seed,
-            "prompt": prompt,
+            "prompt": final_prompt,
             "num_inference_steps": steps,
             "image_paths": [str(p) for p in references],
         }
@@ -349,7 +512,10 @@ def edit_image(req: EditRequest):
         if height is not None:
             kwargs["height"] = height
         image = edit.generate_image(**kwargs)
-        return _save_result(image, prompt)
+        payload = _save_result(image, prompt)
+        payload["final_prompt"] = final_prompt
+        payload["upsampled"] = upsample_enabled
+        return payload
 
     payload = _run_generation(prompt, generate)
     return {"model": MODEL_ID, "data": [payload]}

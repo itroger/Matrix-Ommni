@@ -8,6 +8,9 @@ describe("web model labels", () => {
     expect(localModelLabel("mlx-community/gemma-4-e4b-it-OptiQ-4bit")).toBe(
       "Gemma 4 E4B OptiQ",
     );
+    expect(localModelLabel("mlx-community/flux-3-image-klein-pup-4bit")).toBe(
+      "FLUX 3 Klein PUP 4bit",
+    );
     expect(localModelLabel("org/custom-model")).toBe("Custom Model");
     expect(localModelLabel(undefined)).toBe("Local MLX");
   });

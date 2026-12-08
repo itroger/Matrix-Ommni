@@ -14,6 +14,11 @@ export interface ImageGenRequest {
   height?: number;
   steps?: number;
   seed?: number;
+  /**
+   * Expand the prompt with the local FLUX 3 Klein prompt upsampler (PUP)
+   * before it reaches the image model. Undefined = server default (on).
+   */
+  upsample?: boolean;
 }
 
 export interface ImageGenEditRequest extends ImageGenRequest {
@@ -31,8 +36,20 @@ export interface ImageGenResult {
   url: string;
   width: number;
   height: number;
+  /** The prompt as the caller wrote it. */
   prompt: string;
+  /** The prompt actually fed to FLUX 3 Klein (equals `prompt` when no upsampling ran). */
+  finalPrompt?: string;
+  /** Whether the PUP prompt upsampler expanded the prompt first. */
+  upsampled?: boolean;
   generationTime?: number | null;
+}
+
+export interface ImageGenUpsampleResult {
+  model: string;
+  imageModel: string;
+  prompt: string;
+  caption: string;
 }
 
 const HEALTH_TIMEOUT_MS = 2_500;
@@ -92,6 +109,7 @@ export class ImageGenProvider {
       ...(request.height !== undefined ? { height: request.height } : {}),
       ...(request.steps !== undefined ? { steps: request.steps } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
+      ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
     });
   }
 
@@ -103,7 +121,42 @@ export class ImageGenProvider {
       ...(request.height !== undefined ? { height: request.height } : {}),
       ...(request.steps !== undefined ? { steps: request.steps } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
+      ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
     });
+  }
+
+  /**
+   * Expands a short request into the full FLUX 3 Klein caption without
+   * generating an image (`/v1/images/upsample` on the local service).
+   */
+  async upsample(prompt: string, imagePaths: string[] = []): Promise<ImageGenUpsampleResult> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/images/upsample`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, image_paths: imagePaths }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Local image generation service unreachable (${this.baseUrl}): ${reason}. ` +
+          "Start it with infra/scripts/start-all.sh or set IMAGEGEN_BASE_URL.",
+      );
+    }
+    if (!response.ok) {
+      let detail = "";
+      try {
+        detail = await response.text();
+      } catch {
+        // keep empty
+      }
+      throw new Error(
+        `Prompt upsampling failed (HTTP ${response.status})${detail ? `: ${detail.slice(0, 500)}` : ""}`,
+      );
+    }
+    return (await response.json()) as ImageGenUpsampleResult;
   }
 
   private async post(path: string, body: Record<string, unknown>): Promise<ImageGenResult> {

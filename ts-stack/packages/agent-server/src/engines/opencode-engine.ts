@@ -14,10 +14,11 @@ import {
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
-import type { LocalMlxModelManager } from "../mlx/model-manager.ts";
+import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import {
   ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
   ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
+  ensureLocalVlmProviderConfig as ensureLocalVlmProvider,
 } from "./opencode-provider-config.ts";
 import {
   cancelOpencodeForm,
@@ -35,6 +36,8 @@ export interface OpenCodeEngineDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
   localModels: LocalMlxModelManager;
+  /** Manages the `mlx_vlm.server` weights when MLX_VLM_MODEL is selected. */
+  vlmModels: LocalMlxVlmManager;
   store: PgVectorStore;
   approvalGate: ApprovalGate;
   memoryBridge: MemoryBridge;
@@ -67,6 +70,7 @@ export class OpenCodeV2Engine {
   private discoveredUrl: string | null = null;
   private cloudProviderSynced = false;
   private mlxProviderSynced = false;
+  private vlmProviderSynced = false;
   private readonly ensuredSessions = new Map<string, { workspacePath: string; modelKey?: string }>();
 
   /**
@@ -135,6 +139,17 @@ export class OpenCodeV2Engine {
     if (this.mlxProviderSynced) return true;
     const ok = await ensureLocalMlxProvider(this.deps.config);
     if (ok) this.mlxProviderSynced = true;
+    return ok;
+  }
+
+  /**
+   * Ensures the local VLM provider entry (`mlx-vlm-local`, :8083) is
+   * registered in OpenCode's config. Cached after the first successful write.
+   */
+  private async ensureLocalVlmProviderConfig(): Promise<boolean> {
+    if (this.vlmProviderSynced) return true;
+    const ok = await ensureLocalVlmProvider(this.deps.config);
+    if (ok) this.vlmProviderSynced = true;
     return ok;
   }
 
@@ -222,13 +237,21 @@ export class OpenCodeV2Engine {
 
     // OpenCode executes both providers natively via generated config entries.
     if (resolved.isLocal) {
-      await this.ensureLocalMLXProviderConfig();
+      // A model that backs the VLM channel (MLX_VLM_MODEL) is served by
+      // `mlx_vlm.server` (:8083), not the text-only :8080 endpoint.
+      if (resolved.provider === "mlx-vlm") {
+        await this.ensureLocalVlmProviderConfig();
+      } else {
+        await this.ensureLocalMLXProviderConfig();
+      }
     } else {
       await this.ensureDirectCloudProviderConfig();
     }
 
     const openCodeModel = resolved.isLocal
-      ? { providerID: "mlx-local", id: resolved.modelId }
+      ? resolved.provider === "mlx-vlm"
+        ? { providerID: "mlx-vlm-local", id: resolved.modelId }
+        : { providerID: "mlx-local", id: resolved.modelId }
       : { providerID: "deepseek-direct", id: resolved.modelId };
 
     this.deps.bus.emit(session.id, "message.started", {
@@ -239,9 +262,13 @@ export class OpenCodeV2Engine {
 
     const runOpenCode = async () => {
       // Swap the single MLX server onto the requested weights while holding the
-      // queue lock (OpenCode talks to the same :8080 endpoint).
+      // queue lock (OpenCode talks to the same local endpoints).
       if (resolved.isLocal) {
-        await this.deps.localModels.ensureLoaded(resolved.modelId);
+        if (resolved.provider === "mlx-vlm") {
+          await this.deps.vlmModels.ensureLoaded(resolved.modelId);
+        } else {
+          await this.deps.localModels.ensureLoaded(resolved.modelId);
+        }
       }
       return runOpenCodeTurn(
         {

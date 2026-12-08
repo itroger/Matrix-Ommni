@@ -32,6 +32,13 @@ if ! python3 -c "import mflux" >/dev/null 2>&1; then
   exit 1
 fi
 
+# Soft check: prompt upsampling (PUP) needs mlx-vlm. The server still starts
+# without it and falls back to raw prompts when MLX_IMAGE_UPSAMPLE=0.
+if ! python3 -c "import mlx_vlm" >/dev/null 2>&1; then
+  echo "⚠ mlx-vlm is not installed — prompt upsampling will be unavailable."
+  echo "  Install with: pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt"
+fi
+
 # Only kill processes LISTENing on the port; clients holding established
 # connections (browser tabs, curl) must survive (same rationale as
 # restart-mlx.sh).
@@ -56,7 +63,7 @@ for _ in $(seq 1 15); do
   sleep 1
 done
 
-echo "Starting mlx-imagegen on :${PORT} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16})..."
+echo "Starting mlx-imagegen on :${PORT} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16}, pup: ${MLX_IMAGE_PUP_MODEL:-mlx-community/flux-3-image-klein-pup-4bit})..."
 nohup python3 "$ROOT_DIR/infra/mlx-imagegen/server.py" >>"$LOG_FILE" 2>&1 &
 echo $! >"$PID_FILE"
 

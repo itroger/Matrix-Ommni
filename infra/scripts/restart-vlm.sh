@@ -23,7 +23,7 @@ if [ -f "$ROOT_DIR/.env" ]; then
 fi
 
 PORT="${MLX_VLM_PORT:-8083}"
-MODEL="${1:-${MLX_VLM_MODEL:-mlx-community/gemma-4-12B-it-8bit}}"
+MODEL="${1:-${MLX_VLM_MODEL:-mlx-community/flux-3-image-klein-pup-4bit}}"
 PID_FILE="$LOG_DIR/mlx-vlm.pid"
 LOG_FILE="$LOG_DIR/mlx-vlm.log"
 

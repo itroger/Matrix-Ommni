@@ -443,12 +443,21 @@ export class MCPRegistry {
       },
     };
 
+    const upsampleProperty = {
+      type: "boolean",
+      description:
+        "Prompt upsampling via the local FLUX 3 Klein PUP model (default on). " +
+        "A short vivid request is enough — PUP expands it into the full scene caption the image model works best with. " +
+        "Set false only when the prompt is already a finished caption that must be sent verbatim.",
+    };
+
     this.registerTool({
       name: "image.generate",
       serverId: "builtin-imagegen",
       description:
-        "Generate an image from a text prompt with the local FLUX 3 Image Klein model. " +
-        "Write a full scene caption (subject, framing, background, lighting) — short prompts give generic output. " +
+        "Generate an image from a text request with the local FLUX 3 Image Klein model. " +
+        "A short vivid request (subject, setting, mood) is enough: the FLUX 3 Klein prompt upsampler (PUP) expands it " +
+        "into the detailed caption Klein works best with before sampling, and the response reports both prompts. " +
         "Takes 1–3 minutes; the result includes the saved file path and inline PNG data.",
       riskLevel: "low",
       inputSchema: {
@@ -457,8 +466,9 @@ export class MCPRegistry {
         properties: {
           prompt: {
             type: "string",
-            description: "Full scene caption describing the image to generate",
+            description: "The image request; short and concrete is fine (auto-expanded by PUP)",
           },
+          upsample: upsampleProperty,
           ...sizeProperties,
         },
       },
@@ -471,6 +481,7 @@ export class MCPRegistry {
           ...(args.height !== undefined ? { height: Number(args.height) } : {}),
           ...(args.steps !== undefined ? { steps: Number(args.steps) } : {}),
           ...(args.seed !== undefined ? { seed: Number(args.seed) } : {}),
+          ...(args.upsample !== undefined ? { upsample: Boolean(args.upsample) } : {}),
         });
         return result;
       },
@@ -481,7 +492,9 @@ export class MCPRegistry {
       serverId: "builtin-imagegen",
       description:
         "Edit or compose images with the local FLUX 3 Image Klein model: takes 1–10 reference " +
-        "image paths and a full caption of the desired RESULT (the reference with the edit folded in). " +
+        "image paths and a short description of the desired RESULT. The FLUX 3 Klein prompt upsampler (PUP) " +
+        "sees the references too and expands the request into the grounded editing instruction Klein expects " +
+        "(default on; disable with upsample=false to send the prompt verbatim). " +
         "Reference paths must be absolute paths of existing image files. Takes 1–3 minutes.",
       riskLevel: "low",
       inputSchema: {
@@ -490,13 +503,14 @@ export class MCPRegistry {
         properties: {
           prompt: {
             type: "string",
-            description: "Full caption of the target image (reference scene with the edit folded in)",
+            description: "Short description of the target image (auto-expanded by PUP, grounded in the references)",
           },
           imagePaths: {
             type: "array",
             items: { type: "string" },
             description: "1–10 absolute paths of reference images (png/jpg/webp)",
           },
+          upsample: upsampleProperty,
           ...sizeProperties,
         },
       },
@@ -513,6 +527,7 @@ export class MCPRegistry {
           ...(args.height !== undefined ? { height: Number(args.height) } : {}),
           ...(args.steps !== undefined ? { steps: Number(args.steps) } : {}),
           ...(args.seed !== undefined ? { seed: Number(args.seed) } : {}),
+          ...(args.upsample !== undefined ? { upsample: Boolean(args.upsample) } : {}),
         });
         return result;
       },

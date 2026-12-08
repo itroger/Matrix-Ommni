@@ -137,7 +137,7 @@ fi
 # accepts `image_url` parts. Skipped unless mlx-vlm is installed; the chat
 # engine then keeps degrading images to text placeholders.
 MLX_VLM_PORT="${MLX_VLM_PORT:-8083}"
-MLX_VLM_MODEL="${MLX_VLM_MODEL:-mlx-community/gemma-4-12B-it-8bit}"
+MLX_VLM_MODEL="${MLX_VLM_MODEL:-mlx-community/flux-3-image-klein-pup-4bit}"
 if curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/v1/models" >/dev/null 2>&1; then
   echo "        ✓ mlx_vlm.server already running on :${MLX_VLM_PORT}"
 elif python3 -c "import mlx_vlm" >/dev/null 2>&1; then

@@ -17,7 +17,13 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const router = new ModelRouter(config);
 
     const chatModels = router.listSelectableModels("chat");
-    expect(chatModels.map((m) => m.tier)).toEqual(["local", "local", "local", "cloud-fast"]);
+    expect(chatModels.map((m) => m.tier)).toEqual([
+      "local",
+      "local",
+      "local",
+      "local",
+      "cloud-fast",
+    ]);
     const localChatModels = chatModels.filter((m) => m.tier === "local");
     expect(localChatModels.map((m) => m.modelId)).toEqual(config.MLX_MODELS);
     expect(localChatModels.find((m) => m.default)?.modelId).toBe(config.MLX_DEFAULT_MODEL);
@@ -91,6 +97,25 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     // A custom MLX_VLM_MODEL must be honored.
     const custom = loadCoreConfig({ MLX_VLM_MODEL: "mlx-community/pixtral-12b-8bit" });
     expect(new ModelRouter(custom).resolveVision().modelId).toBe("mlx-community/pixtral-12b-8bit");
+  });
+
+  test("selecting the VLM channel model in the picker routes turns through mlx-vlm", () => {
+    const config = loadCoreConfig({});
+    const router = new ModelRouter(config);
+
+    // MLX_VLM_MODEL stays listed in MLX_MODELS so the web picker can offer it,
+    // but turns must reach `mlx_vlm.server` (:8083), not the text-only :8080.
+    expect(config.MLX_MODELS).toContain(config.MLX_VLM_MODEL);
+
+    const resolved = router.resolve("local", "chat", config.MLX_VLM_MODEL);
+    expect(resolved.isLocal).toBe(true);
+    expect(resolved.provider).toBe("mlx-vlm");
+    expect(resolved.modelId).toBe(config.MLX_VLM_MODEL);
+
+    // Regular MLX_MODELS keep routing through the text channel.
+    const text = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);
+    expect(text.provider).toBe("mlx");
+    expect(text.modelId).toBe(config.MLX_DEFAULT_MODEL);
   });
 
   test("MLXSerialQueue executes concurrent local jobs strictly one at a time", async () => {

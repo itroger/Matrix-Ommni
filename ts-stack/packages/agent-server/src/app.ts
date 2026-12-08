@@ -133,6 +133,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     modelRouter,
     localModels,
+    vlmModels,
     store,
     approvalGate,
     memoryBridge,

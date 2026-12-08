@@ -139,6 +139,35 @@ async function ensureOpenAICompatibleCloudProvider(options: {
 }
 
 /**
+ * Ensures `~/.config/opencode/opencode.json` also registers the local VLM
+ * provider (`mlx-vlm-local`, `mlx_vlm.server` :8083) so Code mode can execute
+ * `MLX_VLM_MODEL` natively when the user picks it in the model picker.
+ */
+export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<boolean> {
+  const modelId = config.MLX_VLM_MODEL;
+  const catalog = await fetchProviderModelCatalog(config.MLX_VLM_BASE_URL, "local");
+  const metadata = catalog ? extractModelMetadata(catalog, modelId) : null;
+  return writeOpencodeProvider("mlx-vlm-local", {
+    name: "Local MLX VLM (Apple Silicon)",
+    package: "@opencode/ai/providers/openai-compatible",
+    settings: {
+      baseURL: config.MLX_VLM_BASE_URL.replace(/\/+$/, ""),
+      apiKey: "local",
+    },
+    models: {
+      [modelId]: {
+        name: modelId.split("/").pop() ?? modelId,
+        capabilities: toOpencodeCapabilities(metadata),
+        limit: {
+          context: metadata?.contextWindow ?? config.MLX_CONTEXT_WINDOW,
+          output: metadata?.maxOutputTokens ?? config.MLX_MAX_TOKENS,
+        },
+      },
+    },
+  });
+}
+
+/**
  * Registers the direct DeepSeek OpenAI-compatible provider (`deepseek-direct`)
  * so Code mode reaches `https://api.deepseek.com/v1` without the Vercel AI
  * Gateway.

@@ -219,6 +219,8 @@ export class ModelRouter {
   /**
    * Resolves a Vercel AI SDK LanguageModelV1 for the requested tier and interaction mode.
    * When `overrideModelId` matches a configured MLX model, routes directly to it under the MLX serial queue.
+   * A model that also backs the VLM channel (`MLX_VLM_MODEL`, e.g. the FLUX 3
+   * Klein PUP) is served by `mlx_vlm.server`, not the text-only `mlx_lm.server`.
    * Cloud turns always use the configured default DeepSeek model
    * (`DEEPSEEK_MODEL`); per-message cloud model selection has been removed.
    */
@@ -228,7 +230,9 @@ export class ModelRouter {
     overrideModelId?: string,
   ): ResolvedModel {
     if (overrideModelId && this.config.MLX_MODELS.includes(overrideModelId)) {
-      return this.localModel(overrideModelId);
+      return overrideModelId === this.config.MLX_VLM_MODEL
+        ? this.vlmModel(overrideModelId)
+        : this.localModel(overrideModelId);
     }
 
     const effectiveTier = this.normalizeTier(tier, mode);
@@ -256,18 +260,28 @@ export class ModelRouter {
   }
 
   /**
+   * Resolves a model served by the local vision-language channel
+   * (`mlx_vlm.server`, :8083). Used for the configured `MLX_VLM_MODEL` — both
+   * when the user picks it in the model picker and for image attachments on
+   * local turns (`resolveVision`).
+   */
+  private vlmModel(modelId: string): ResolvedModel {
+    return {
+      provider: "mlx-vlm",
+      modelId,
+      isLocal: true,
+      model: this.mlxVlmProvider(modelId),
+    };
+  }
+
+  /**
    * Resolves the local vision-language model for turns that carry image
    * attachments. `mlx_lm.server` cannot accept image parts, so local image
    * turns are routed to the `mlx_vlm.server` channel instead of degrading to
    * a text placeholder. Falls back to the text model when VLM is unavailable.
    */
   resolveVision(): ResolvedModel {
-    return {
-      provider: "mlx-vlm",
-      modelId: this.config.MLX_VLM_MODEL,
-      isLocal: true,
-      model: this.mlxVlmProvider(this.config.MLX_VLM_MODEL),
-    };
+    return this.vlmModel(this.config.MLX_VLM_MODEL);
   }
 
   /**
