@@ -23,6 +23,7 @@ import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
+import { registerDiagnosticsRoutes } from "./routes/diagnostics-routes.ts";
 import { registerPushRoutes } from "./routes/push-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
 import {
@@ -305,6 +306,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     discardPartialOnStop,
   });
   registerPushRoutes(app, { store });
+  registerDiagnosticsRoutes(app);
 
   // ---------------------------------------------------------------------------
   // APNs push bridge

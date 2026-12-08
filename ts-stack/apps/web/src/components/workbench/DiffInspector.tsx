@@ -9,6 +9,7 @@ import { DiffIcon, TerminalIcon, XIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import {
+  LogsPanel,
   MemoryPanel,
   NetworkPanel,
   ObservabilityPanel,
@@ -197,6 +198,7 @@ export type InspectorTab =
   | "rag"
   | "network"
   | "observability"
+  | "logs"
   | "diff"
   | "mcp";
 
@@ -259,6 +261,7 @@ export function DiffInspector({
           { id: "rag", label: "知识库" },
           { id: "network", label: "协作" },
           { id: "observability", label: "观测" },
+          { id: "logs", label: "日志" },
           { id: "mcp", label: `MCP (${mcpTools.length})` },
         ]
       : [
@@ -320,6 +323,8 @@ export function DiffInspector({
         <NetworkPanel client={client} modelTier={modelTier} />
       ) : tab === "observability" ? (
         <ObservabilityPanel client={client} />
+      ) : tab === "logs" ? (
+        <LogsPanel client={client} />
       ) : tab === "diff" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {diffs.length > 0 && (

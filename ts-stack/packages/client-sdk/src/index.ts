@@ -114,6 +114,27 @@ export interface OpenCodeMCPServer {
   status: string;
 }
 
+export interface LogStreamSummary {
+  id: "combined" | "stdout" | "stderr";
+  file: string;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+export interface LogsCatalog {
+  dir: string;
+  streams: LogStreamSummary[];
+}
+
+export interface LogTailResponse {
+  stream: string;
+  file: string;
+  sizeBytes: number;
+  truncated: boolean;
+  lines: number;
+  content: string;
+}
+
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 export interface OmniClientOptions {
@@ -574,6 +595,31 @@ export class OmniClient {
     });
     if (!res.ok) throw new Error(`getTelemetryTraces failed: ${res.status}`);
     return (await res.json()) as { summary: TelemetrySummary; spans: TelemetrySpanRecord[] };
+  }
+
+  /**
+   * Catalog of agent-server log files (manual-start combined log plus the
+   * launchd stdout/stderr pair) under ~/Library/Logs/matrix-agent.
+   */
+  async getLogsCatalog(): Promise<LogsCatalog> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/logs`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getLogsCatalog failed: ${res.status}`);
+    return (await res.json()) as LogsCatalog;
+  }
+
+  /**
+   * Tail of one agent-server log stream (server caps the window: at most
+   * 5000 lines, at least 50).
+   */
+  async getLogTail(stream: LogStreamSummary["id"], lines = 500): Promise<LogTailResponse> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/logs/tail?stream=${stream}&lines=${lines}`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) throw new Error(`getLogTail failed: ${res.status}`);
+    return (await res.json()) as LogTailResponse;
   }
 
   /**

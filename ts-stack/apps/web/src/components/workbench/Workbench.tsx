@@ -63,7 +63,8 @@ export function Workbench() {
           prev === "workflows" ||
           prev === "rag" ||
           prev === "network" ||
-          prev === "observability"
+          prev === "observability" ||
+          prev === "logs"
         ) {
           setInspectorOpen(false);
           return "diff";
@@ -339,6 +340,7 @@ export function Workbench() {
                     { id: "rag", label: "知识库" },
                     { id: "network", label: "协作" },
                     { id: "observability", label: "观测" },
+                    { id: "logs", label: "日志" },
                   ] as const
                 ).map((item) => {
                   const active = inspectorOpen && inspectorTab === item.id;
