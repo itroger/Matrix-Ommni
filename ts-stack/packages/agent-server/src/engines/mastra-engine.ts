@@ -90,6 +90,40 @@ function isTextualMime(mime: string): boolean {
 }
 
 /**
+ * Inline payload strings larger than this are stripped from the value returned
+ * to the model. Base64 images are megabytes; the transcript and the UI still
+ * receive the full payload via emitMastraToolResult, only the model's context
+ * is protected. Textual tool results under this size pass through untouched.
+ */
+const MAX_INLINE_TOOL_RESULT_CHARS = 4096;
+
+/**
+ * Condenses a tool result before it re-enters the model's context. Binary
+ * payloads (base64 images from image.generate / image.edit) are replaced with
+ * a note pointing at the saved file; everything else is returned as-is.
+ * Without this, one image generation added ~1.6M tokens to the follow-up
+ * prefill request, OOM'd the MLX Metal heap, killed mlx_lm.server's
+ * generation thread, and turned every later request into a 404 "Not Found".
+ */
+export function condenseToolResultForModel(result: unknown): unknown {
+  if (result === null || typeof result !== "object" || Array.isArray(result)) {
+    return result;
+  }
+  const record = result as Record<string, unknown>;
+  const data = record.data;
+  if (typeof data !== "string" || data.length <= MAX_INLINE_TOOL_RESULT_CHARS) {
+    return result;
+  }
+  const { data: _omitted, ...rest } = record;
+  return {
+    ...rest,
+    note:
+      `Inline payload (${String(record.mimeType ?? "binary")}, ${data.length} chars) omitted from this tool result for the model; ` +
+      `the image was saved${typeof rest.path === "string" ? ` to ${rest.path}` : ""} and rendered to the user directly.`,
+  };
+}
+
+/**
  * Turn deadline for the Mastra chat stream. `MLX_TIMEOUT_MS` is an IDLE
  * budget for model inference, not a wall-clock cap on the whole turn:
  * MCP tools execute inside the stream and carry their own (much larger)
@@ -480,9 +514,15 @@ export class MastraChatEngine {
 
         // A stopped turn must not persist or broadcast a completion: the
         // stopped-turn finalizer owns interrupted output end to end.
-        if (!signal?.aborted && fullText.trim().length > 0) {
-          const liveSnap = this.deps.bus.getActiveStream(session.id);
-          const parts = liveSnap?.parts ?? [];
+        // Persist whenever the turn produced *anything* visible: prose, but
+        // also tool/image parts. A turn that ends right after image.generate
+        // with no closing prose used to be dropped entirely here, so the
+        // generated image vanished once the user switched sessions.
+        const liveSnap = !signal?.aborted ? this.deps.bus.getActiveStream(session.id) : undefined;
+        const parts = liveSnap?.parts ?? [];
+        const hasTurnContent =
+          fullText.trim().length > 0 || parts.length > 0 || (liveSnap?.tools.length ?? 0) > 0;
+        if (!signal?.aborted && hasTurnContent) {
           await this.deps.store.appendMessage({
             sessionId: session.id,
             role: "assistant",
@@ -1116,8 +1156,13 @@ export class MastraChatEngine {
 
       try {
         const result = await this.deps.mcpRegistry.invokeTool(toolName, args);
+        // The UI/SSE part and the persisted transcript keep the full result
+        // (image cards need the inline base64), but the value returned to the
+        // model is condensed: feeding megabytes of base64 back into the
+        // prompt produced 1.6M-token prefill requests that OOM'd the MLX
+        // server and killed its generation thread.
         this.emitMastraToolResult(sessionId, callId, toolName, true, result);
-        return result;
+        return condenseToolResultForModel(result);
       } catch (err) {
         const errorPayload = { error: err instanceof Error ? err.message : String(err) };
         this.emitMastraToolResult(sessionId, callId, toolName, false, errorPayload);
