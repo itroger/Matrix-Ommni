@@ -14,6 +14,18 @@ import Foundation
 /// Wire IDs are derived deterministically from entry/part IDs (mirroring
 /// `OmniSessionStore.legacyParts`) so successive syncs of the same logical
 /// message always address the same JS store object.
+/// Minimal bridge surface `TranscriptBridgeSync.sync` needs; concrete
+/// `MarkdownWebBridge` conforms, and tests record traffic with a stub.
+@MainActor
+public protocol TranscriptWireSink: AnyObject {
+    func setMessages(_ messages: [ChatMessageWire])
+    func upsertMessage(_ message: ChatMessageWire)
+    func appendChunk(messageId: String, delta: String, target: String)
+    func finishStream(messageId: String, usage: TokenUsageWire?)
+}
+
+extension MarkdownWebBridge: TranscriptWireSink {}
+
 @MainActor
 public final class TranscriptBridgeSync {
 
@@ -25,7 +37,7 @@ public final class TranscriptBridgeSync {
     /// Push the current native transcript snapshot into the render WebView.
     public func sync(
         _ entries: [TranscriptEntry],
-        bridge: MarkdownWebBridge,
+        bridge: TranscriptWireSink,
         hideRunningQuestion: Bool = false
     ) {
         let next = Self.wires(from: entries, hideRunningQuestion: hideRunningQuestion)
@@ -218,6 +230,29 @@ public final class TranscriptBridgeSync {
             // parts) fall back to the same legacy synthesis the store uses,
             // so IDs stay stable across the transition.
             let parts = entry.parts.isEmpty ? legacyParts(for: entry) : entry.parts
+
+            // Web parity: a streaming turn with nothing visible yet still
+            // renders the animated logo + "正在思考…" indicator. The store
+            // appends an empty assistant entry on message.started, and the
+            // Web reducer keeps it (streaming, empty), so its transcript
+            // view shows ThinkingDots immediately. Without this placeholder
+            // the same entry maps to zero wire messages and the macOS
+            // transcript stays blank until the first delta arrives.
+            if entry.streaming,
+               parts.isEmpty,
+               entry.diffs.isEmpty,
+               entry.error?.isEmpty != false {
+                push(
+                    .assistant,
+                    id: entry.id,
+                    streaming: true,
+                    turnId: entry.id,
+                    mode: entry.mode.rawValue,
+                    modelId: entry.modelId,
+                    createdAt: entry.createdAt
+                )
+                continue
+            }
             // Image turns are a visual response; the Web host hides all
             // assistant prose so the generated image is the only answer
             // content (TranscriptView's `!hasImageTool &&` guard).
