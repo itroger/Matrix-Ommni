@@ -46,10 +46,11 @@ const EnvSchema = z.object({
         .filter(Boolean),
     ),
   // Local vision-language channel served by `mlx_vlm.server` (:8083,
-  // started by start-all.sh). `mlx_lm.server` is text-only, so image
-  // attachments on local models are routed here instead. The FLUX 3 Klein
-  // PUP is a VLM fine-tune: it stays in MLX_MODELS (so it appears in the
-  // picker) but is served by this channel, not the text server.
+  // started by start-all.sh). `MLX_VLM_MODEL` (the FLUX 3 Klein PUP, a
+  // Qwen3.5-9B VLM fine-tune) always runs here when selected in the picker.
+  // Other MLX models stay on the text-only `mlx_lm.server` for pure-text
+  // turns, but their turns with image/audio attachments are rerouted to
+  // this channel instead of degrading media to placeholders.
   MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
   MLX_VLM_MODEL: z.string().default("mlx-community/flux-3-image-klein-pup-4bit"),
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),

@@ -261,9 +261,11 @@ export class ModelRouter {
 
   /**
    * Resolves a model served by the local vision-language channel
-   * (`mlx_vlm.server`, :8083). Used for the configured `MLX_VLM_MODEL` — both
-   * when the user picks it in the model picker and for image attachments on
-   * local turns (`resolveVision`).
+   * (`mlx_vlm.server`, :8083). Two callers:
+   * - `resolve()` when the user explicitly selects `MLX_VLM_MODEL` (the
+   *   FLUX 3 Klein PUP) in the picker.
+   * - local text-model turns that carry image/audio attachments: pure-text
+   *   turns stay on `mlx_lm.server`, multimodal turns are rerouted here.
    */
   private vlmModel(modelId: string): ResolvedModel {
     return {
@@ -275,10 +277,11 @@ export class ModelRouter {
   }
 
   /**
-   * Resolves the local vision-language model for turns that carry image
-   * attachments. `mlx_lm.server` cannot accept image parts, so local image
-   * turns are routed to the `mlx_vlm.server` channel instead of degrading to
-   * a text placeholder. Falls back to the text model when VLM is unavailable.
+   * Resolves the local vision-language model (`MLX_VLM_MODEL` via
+   * `mlx_vlm.server`, :8083) for local turns that carry image/audio
+   * attachments. `mlx_lm.server` cannot accept those parts, so multimodal
+   * local turns are routed to the VLM channel instead of degrading to text
+   * placeholders. Falls back to the text model when VLM is unavailable.
    */
   resolveVision(): ResolvedModel {
     return this.vlmModel(this.config.MLX_VLM_MODEL);

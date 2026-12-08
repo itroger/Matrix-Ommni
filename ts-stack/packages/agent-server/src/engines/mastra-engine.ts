@@ -104,16 +104,18 @@ export class MastraChatEngine {
       input.localModelId,
     );
 
-    // `mlx_lm.server` is text-only: when the turn carries image attachments,
-    // reroute to the local vision channel (mlx_vlm.server :8083) so the model
-    // actually sees the images instead of a degraded text placeholder. Cloud
-    // (deepseek) turns keep their own provider handling.
-    const hasImageAttachments = (input.attachments ?? []).some((a) =>
-      a.mime.toLowerCase().startsWith("image/"),
-    );
-    if (hasImageAttachments && resolved.provider === "mlx") {
+    // Channel routing: the selected model decides, except that local
+    // text-model turns carrying image/audio attachments are rerouted to the
+    // `mlx_vlm.server` vision channel (:8083) so the model actually sees the
+    // media instead of a degraded placeholder. Pure-text turns always stay
+    // on `mlx_lm.server`; cloud (deepseek) turns keep their own handling.
+    const hasMultimodalAttachments = (input.attachments ?? []).some((a) => {
+      const mime = a.mime.toLowerCase();
+      return mime.startsWith("image/") || mime.startsWith("audio/");
+    });
+    if (hasMultimodalAttachments && resolved.provider === "mlx") {
       // Only reroute when the vision channel is actually up; otherwise keep
-      // the text model and let images degrade to placeholders as before.
+      // the text model and let media degrade to placeholders as before.
       const vlmHealth = await this.deps.modelRouter.checkLocalVLMHealth();
       if (vlmHealth.ok) {
         resolved = this.deps.modelRouter.resolveVision();
@@ -411,6 +413,10 @@ export class MastraChatEngine {
    * - Images are sent as native image parts when the resolved provider's
    *   OpenAI-compatible channel supports them; otherwise they degrade to an
    *   explicit placeholder instead of hard-failing the whole request.
+   * - Audio attachments always degrade to placeholders: the turn itself is
+   *   rerouted to the VLM channel, but `@ai-sdk/openai-compatible` cannot
+   *   serialize audio parts (`input_audio`), so the raw bytes would fail the
+   *   request before reaching the model.
    */
   private buildUserContentWithAttachments(
     input: SendMessageRequest,
@@ -459,11 +465,14 @@ export class MastraChatEngine {
         continue;
       }
 
+      const isAudio = mime.startsWith("audio/");
       parts.push({
         type: "text",
         text: isImage
           ? `[图片附件 ${attachment.name}（${attachment.mime}，${formatAttachmentBytes(attachment.size)}）— 当前模型通道不支持图片输入，无法查看图片内容]`
-          : `[二进制附件 ${attachment.name}（${attachment.mime}，${formatAttachmentBytes(attachment.size)}）— 无法解码为文本，模型无法读取其内容]`,
+          : isAudio
+            ? `[音频附件 ${attachment.name}（${attachment.mime}，${formatAttachmentBytes(attachment.size)}）— 当前通道无法传输音频内容，请改用文字描述]`
+            : `[二进制附件 ${attachment.name}（${attachment.mime}，${formatAttachmentBytes(attachment.size)}）— 无法解码为文本，模型无法读取其内容]`,
       });
     }
 
