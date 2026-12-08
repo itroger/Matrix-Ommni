@@ -77,54 +77,29 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
         : "已生成图片";
 
   return (
-    <figure
-      className={cn(
-        "mb-4 overflow-hidden rounded-2xl border bg-surface/75 shadow-[0_8px_30px_rgba(30,29,26,0.04)]",
-        failed ? "border-crimson/35" : running ? "border-terracotta/30" : "border-border/80",
-      )}
-    >
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5">
-        <span
-          className={cn(
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-            failed ? "bg-crimson/10 text-crimson" : "bg-terracotta/10 text-terracotta",
-          )}
-        >
-          {running ? <SparkIcon className="h-3.5 w-3.5 animate-pulse" /> : <ImageIcon className="h-3.5 w-3.5" />}
-        </span>
-        <div className="min-w-0 flex-1">
-          <figcaption className={cn("text-[13px] font-medium text-ink", running && "shimmer-text")}>
-            {title}
-          </figcaption>
-          {(width > 0 || duration) && (
-            <div className="mt-0.5 font-mono text-[10.5px] text-ink-dim">
-              {[width > 0 && height > 0 ? `${width} × ${height}` : "", duration].filter(Boolean).join(" · ")}
-            </div>
-          )}
-        </div>
-        {image && !loadFailed && (
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setFullscreen(true)}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
-              aria-label="全屏查看图片"
-            >
-              <ExpandIcon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">查看</span>
-            </button>
-            <a
-              href={image.dataUrl}
-              download={imageFileName(tool, image.dataUrl)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
-              aria-label="下载图片"
-            >
-              <DownloadIcon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">下载</span>
-            </a>
+    <figure className="mb-4">
+      {(running || failed || !image || loadFailed) && (
+        <div className="mb-2 flex items-center gap-2.5">
+          <span
+            className={cn(
+              "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+              failed ? "bg-crimson/10 text-crimson" : "bg-terracotta/10 text-terracotta",
+            )}
+          >
+            {running ? <SparkIcon className="h-3.5 w-3.5 animate-pulse" /> : <ImageIcon className="h-3.5 w-3.5" />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <figcaption className={cn("text-[13px] font-medium text-ink", running && "shimmer-text")}>
+              {title}
+            </figcaption>
+            {(width > 0 || duration) && (
+              <div className="mt-0.5 font-mono text-[10.5px] text-ink-dim">
+                {[width > 0 && height > 0 ? `${width} × ${height}` : "", duration].filter(Boolean).join(" · ")}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {running && !image ? (
         <div
@@ -139,31 +114,50 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
           </div>
         </div>
       ) : image && !loadFailed ? (
-        <button
-          type="button"
-          onClick={() => setFullscreen(true)}
-          className="group/image relative block w-full cursor-zoom-in overflow-hidden border-y border-border/50 bg-sidebar/60 text-left"
-          aria-label="放大查看生成的图片"
-        >
-          <img
-            src={image.dataUrl}
-            alt={prompt || title}
-            width={width || undefined}
-            height={height || undefined}
-            onLoad={() => setLoaded(true)}
-            onError={() => setLoadFailed(true)}
-            className={cn(
-              "max-h-[70vh] min-h-40 w-full object-contain transition-opacity duration-500",
-              loaded ? "opacity-100" : "opacity-0",
-            )}
-          />
-          {!loaded && <div className="absolute inset-0 min-h-40 animate-pulse bg-surface-hover" />}
-          <span className="pointer-events-none absolute right-3 bottom-3 flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white opacity-0 shadow-lg backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-visible:opacity-100">
-            <ExpandIcon className="h-4 w-4" />
-          </span>
-        </button>
+        <div className="relative overflow-hidden rounded-xl">
+          <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFullscreen(true)}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-white/20 bg-black/45 px-3 text-xs text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/65"
+              aria-label="全屏查看图片"
+            >
+              <ExpandIcon className="h-3.5 w-3.5" />
+              查看
+            </button>
+            <a
+              href={image.dataUrl}
+              download={imageFileName(tool, image.dataUrl)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/45 px-3 text-xs text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/65"
+              aria-label="下载图片"
+            >
+              <DownloadIcon className="h-3.5 w-3.5" />
+              下载
+            </a>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFullscreen(true)}
+            className="relative block w-full cursor-zoom-in bg-transparent text-left"
+            aria-label="放大查看生成的图片"
+          >
+            <img
+              src={image.dataUrl}
+              alt={prompt || title}
+              width={width || undefined}
+              height={height || undefined}
+              onLoad={() => setLoaded(true)}
+              onError={() => setLoadFailed(true)}
+              className={cn(
+                "block h-auto w-full transition-opacity duration-500",
+                loaded ? "opacity-100" : "opacity-0",
+              )}
+            />
+            {!loaded && <div className="absolute inset-0 min-h-40 animate-pulse bg-surface-hover" />}
+          </button>
+        </div>
       ) : (
-        <div className="mx-3 mb-3 rounded-xl border border-crimson/25 bg-crimson/[0.04] px-3.5 py-3 text-xs leading-relaxed text-crimson">
+        <div className="rounded-xl border border-crimson/25 bg-crimson/[0.04] px-3.5 py-3 text-xs leading-relaxed text-crimson">
           {loadFailed ? "图片加载失败，请尝试重新生成。" : formatToolResult(tool.result) || "未能生成图片，请调整描述后重试。"}
         </div>
       )}
