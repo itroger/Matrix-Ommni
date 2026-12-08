@@ -15,10 +15,8 @@ import {
   useState,
 } from "react";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
-import {
-  cleanMandarinText,
-  useSpeechRecognition,
-} from "../../hooks/use-speech-recognition.ts";
+import { cleanMandarinText } from "../../hooks/use-speech-recognition.ts";
+import { useVoiceInput } from "../../hooks/use-voice-input.ts";
 import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import {
@@ -132,12 +130,15 @@ export const Composer = memo(function Composer({
   const [pickerPos, setPickerPos] = useState<CSSProperties | null>(null);
   const wsPickerRef = useRef<HTMLDivElement | null>(null);
 
-  // --- Voice input (Web Speech API, click-to-toggle, zh-CN) ---
-  // While listening the textarea renders `voicePreview` = base draft +
-  // live transcript; on finish the merged text commits back into `draft`.
+  // --- Voice input (click-to-toggle, zh-CN) ---
+  // Engine auto-picked: Chrome uses the native Web Speech API; Safari /
+  // Firefox fall back to on-device Whisper (Transformers.js) — offline
+  // after the first model download, which streams progress into the
+  // mic button. While listening the textarea renders `voicePreview` =
+  // base draft + live transcript; on finish the merged text commits.
   const voiceBaseRef = useRef("");
   const [voicePreview, setVoicePreview] = useState<string | null>(null);
-  const speech = useSpeechRecognition({
+  const voice = useVoiceInput({
     lang: "zh-CN",
     onUpdate: (committed, interim) => {
       setVoicePreview(joinVoiceText(voiceBaseRef.current, `${committed}${interim}`));
@@ -158,13 +159,13 @@ export const Composer = memo(function Composer({
   });
   const toggleVoice = () => {
     if (disabled) return;
-    if (speech.listening) {
-      speech.stop();
+    if (voice.listening) {
+      voice.stop();
       return;
     }
     voiceBaseRef.current = draft;
     setVoicePreview(draft);
-    speech.start();
+    voice.start();
   };
 
   useEffect(() => {
@@ -389,7 +390,7 @@ export const Composer = memo(function Composer({
       : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
   const attachmentBar =
-    attachments.length > 0 || attachmentError || speech.error ? (
+    attachments.length > 0 || attachmentError || voice.error ? (
       <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
         {attachments.map((attachment, index) => {
           const isImage = attachment.mime.startsWith("image/");
@@ -430,7 +431,7 @@ export const Composer = memo(function Composer({
         {attachmentError && (
           <span className="text-[11px] text-crimson">{attachmentError}</span>
         )}
-        {speech.error && <span className="text-[11px] text-crimson">{speech.error}</span>}
+        {voice.error && <span className="text-[11px] text-crimson">{voice.error}</span>}
       </div>
     ) : null;
 
@@ -492,32 +493,42 @@ export const Composer = memo(function Composer({
     </>
   );
 
-  const micButton = speech.supported ? (
+  const micTitle = voice.listening
+    ? "停止语音输入 (Esc)"
+    : voice.engine === "whisper"
+      ? "语音输入 · 端侧 Whisper 离线识别 · 中文"
+      : "语音输入 · 中文";
+  const micButton = voice.engine !== "unsupported" ? (
     <button
       type="button"
       onClick={toggleVoice}
       disabled={disabled}
-      title={speech.listening ? "停止语音输入 (Esc)" : "语音输入 · 中文"}
-      aria-label={speech.listening ? "停止语音输入" : "开始语音输入"}
+      title={micTitle}
+      aria-label={voice.listening ? "停止语音输入" : "开始语音输入"}
       className={cn(
         "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors",
         disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer",
-        speech.listening
+        voice.listening
           ? "bg-crimson/15 text-crimson"
           : "text-ink-dim hover:bg-surface-hover hover:text-ink",
       )}
     >
       <MicIcon className="h-3.5 w-3.5" />
-      {speech.listening && (
+      {voice.loading && (
+        <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-surface/85 font-mono text-[9px] font-semibold text-ink-dim">
+          {`${Math.min(99, Math.round(voice.progress * 100))}%`}
+        </span>
+      )}
+      {voice.listening && (
         <span className="animate-pulse absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-crimson" />
       )}
     </button>
   ) : null;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape" && speech.listening) {
+    if (e.key === "Escape" && voice.listening) {
       e.preventDefault();
-      speech.stop();
+      voice.stop();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -808,8 +819,10 @@ export const Composer = memo(function Composer({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={
-              speech.listening
-                ? "正在聆听……点击麦克风或按 Esc 结束"
+              voice.listening
+                ? voice.loading
+                  ? "正在聆听（模型下载中）……点击麦克风或按 Esc 结束"
+                  : "正在聆听……点击麦克风或按 Esc 结束"
                 : isRunning
                   ? "输入追问内容，或按 Esc 中断当前生成..."
                   : "有什么可以帮你的？可粘贴或拖入图片/文件"
@@ -851,8 +864,10 @@ export const Composer = memo(function Composer({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={
-              speech.listening
-                ? "正在聆听……点击麦克风或按 Esc 结束"
+              voice.listening
+                ? voice.loading
+                  ? "正在聆听（模型下载中）……点击麦克风或按 Esc 结束"
+                  : "正在聆听……点击麦克风或按 Esc 结束"
                 : isRunning
                   ? "输入追问内容，或按 Esc 中断当前生成..."
                   : "描述编码任务、审查工作区代码或执行终端命令..."
