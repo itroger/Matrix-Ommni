@@ -18,7 +18,6 @@ import {
   type NativeBridgeHandle,
   notifyNativeReady,
   MarkdownBlock,
-  MatrixLogoIcon,
   PartsTimeline,
   PencilIcon,
   ReasoningBlock,
@@ -78,10 +77,7 @@ function PartsTurnRow({
     .map((p) => (p as { text: string }).text)
     .join("\n\n");
   return (
-    <div className="group flex gap-3.5">
-      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-ink">
-        <MatrixLogoIcon className="h-5 w-5" />
-      </div>
+    <div className="group">
       <div className="min-w-0 flex-1">
         <PartsTimeline
           parts={parts}
@@ -332,7 +328,7 @@ function MessageRow({
   }
 
   // Parts-based assistant turn: identical layout to the Web workbench
-  // (logo column + shared PartsTimeline with todo / question cards).
+  // (full-width shared PartsTimeline with todo / question cards).
   if (message.role === "assistant" && message.parts && message.parts.length > 0) {
     return <PartsTurnRow message={message} bridge={bridge} />;
   }

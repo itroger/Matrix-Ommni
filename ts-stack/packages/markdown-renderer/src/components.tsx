@@ -9,7 +9,7 @@
 import type { ActivityPart } from "@matrix-agent/shared-types";
 import { summarizeActivity } from "@matrix-agent/shared-types";
 import { type ReactNode, useState } from "react";
-import { ChevronIcon, CopyIcon, CheckIcon, SparkIcon, TerminalIcon } from "./icons.tsx";
+import { ChevronIcon, CopyIcon, CheckIcon, MatrixLogoIcon, SparkIcon, TerminalIcon } from "./icons.tsx";
 import { ReasoningMarkdown, reasoningTail } from "./streamdown.tsx";
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
@@ -132,15 +132,9 @@ export function formatDuration(ms: number): string {
 export function ThinkingDots({ label }: { label: string }) {
   return (
     <div className="mb-2 flex items-center gap-2 text-xs text-ink-dim">
-      <span className="flex items-center gap-1" aria-hidden>
-        {[0, 1, 2].map((i) => (
-          <span
-            key={i}
-            style={{ animationDelay: `${i * 160}ms` }}
-            className="claude-dot inline-block h-1.5 w-1.5 rounded-full bg-terracotta"
-          />
-        ))}
-      </span>
+      {/* Project logo instead of animated dots: the four-dot mark stays
+          static while thinking (no color rotation between dots). */}
+      <MatrixLogoIcon className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden />
       <span className="shimmer-text">{label}</span>
     </div>
   );
@@ -278,15 +272,7 @@ export function ReasoningBlock({
           )}
         >
           {streaming ? (
-            <span className="flex items-center gap-1" aria-hidden>
-              {[0, 1, 2].map((i) => (
-                <span
-                  key={i}
-                  style={{ animationDelay: `${i * 160}ms` }}
-                  className="claude-dot inline-block h-1 w-1 rounded-full bg-terracotta"
-                />
-              ))}
-            </span>
+            <MatrixLogoIcon className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
           ) : (
             <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta/70" />
           )}

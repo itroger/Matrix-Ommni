@@ -78,9 +78,10 @@ public enum TableAlignment: Sendable, Equatable {
 ///
 /// Blocks are *flat* (no nesting) and carry either a pre-rendered
 /// `AttributedString` (paragraph/heading/quote/list item) or structured data
-/// (code block, GFM table). Keeping them flat lets `MarkdownStreamView` map
-/// each block onto a single optimal native view inside a `LazyVStack`, so a
-/// streaming append only re-renders the trailing block.
+/// (code block, GFM table). The native streaming transcript view this fed has
+/// been retired — chat rendering now goes through the shared WKWebView
+/// bundle (@matrix-agent/markdown-renderer) — so this model is kept only for
+/// the parser's own consumers.
 public enum BlockKind: Sendable, Equatable {
     /// Plain paragraph with inline formatting already baked in.
     case paragraph(AttributedString)

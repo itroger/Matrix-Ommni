@@ -229,11 +229,7 @@ const AssistantRow = memo(function AssistantRow({
 
   // Claude-Style Editorial Assistant Turn
   return (
-    <div className="group flex gap-2.5 sm:gap-3.5">
-      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-ink">
-        <MatrixLogoIcon className="h-5 w-5" />
-      </div>
-
+    <div className="group">
       <div className="min-w-0 flex-1">
         {hasAuthoritativeParts ? (
           <>
