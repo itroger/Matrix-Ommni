@@ -52,7 +52,12 @@ public final class SpeechInputController {
 
     public func startRecording(onTextUpdate: @escaping @MainActor (String) -> Void) {
         errorMessage = nil
-        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+        // The authorization callback is nonisolated: Speech/TCC invokes it on
+        // a background queue. Without `@Sendable` the closure is inferred
+        // `@MainActor`-isolated, so the Swift 6 isolation check traps when the
+        // system calls it off the main queue. Keep the closure Sendable and
+        // hop to the main actor inside.
+        SFSpeechRecognizer.requestAuthorization { @Sendable [weak self] status in
             Task { @MainActor in
                 guard let self else { return }
                 guard status == .authorized else {
@@ -91,7 +96,12 @@ public final class SpeechInputController {
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            // The tap closure is nonisolated: AVFAudio invokes it on the
+            // realtime audio queue. Without `@Sendable` the closure is
+            // inferred `@MainActor`-isolated, so the Swift 6 isolation check
+            // crashes on the first delivered buffer. The request box is
+            // Sendable-safe by design.
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
                 requestBox.append(buffer)
             }
 
@@ -99,15 +109,21 @@ public final class SpeechInputController {
             try audioEngine.start()
             isRecording = true
 
-            recognitionTask = recognizer?.recognitionTask(with: request) { [weak self] result, error in
+            // Speech.framework invokes the recognition handler on an internal
+            // queue. The closure must be `@Sendable` (same trap risk as the
+            // tap), so extract Sendable values on the callback queue first
+            // and hop to the main actor with plain data only.
+            recognitionTask = recognizer?.recognitionTask(with: request) { @Sendable [weak self] result, error in
+                let rawText: String? = result?.bestTranscription.formattedString
+                let isFinal = result?.isFinal ?? false
+                let failed = error != nil
                 Task { @MainActor in
                     guard let self else { return }
-                    if let result {
-                        let text = result.bestTranscription.formattedString
-                        self.transcript = text
-                        onTextUpdate(text)
+                    if let rawText {
+                        self.transcript = rawText
+                        onTextUpdate(rawText)
                     }
-                    if error != nil || (result?.isFinal ?? false) {
+                    if failed || isFinal {
                         self.stopRecording()
                     }
                 }

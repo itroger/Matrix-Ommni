@@ -275,10 +275,19 @@ public struct ClaudeComposerCard: View {
     @State private var isWsHovered = false
     @State private var isSendHovered = false
     @State private var isStopHovered = false
+    @State private var isMicHovered = false
     @State private var attachments: [ComposerAttachment] = []
     @State private var attachmentError: String?
     @State private var dragActive = false
     @State private var hoveredAttachmentId: String?
+
+    // --- Voice input (Speech.framework, click-to-toggle, zh-CN) ---
+    // Web `useSpeechRecognition` parity: while listening the text field
+    // renders `voicePreview` = base draft + live transcript; on finish the
+    // merged text commits back into `draft`.
+    @State private var speech = SpeechInputController()
+    @State private var voiceBase = ""
+    @State private var voicePreview: String?
 
     public init(
         store: OmniSessionStore,
@@ -324,11 +333,93 @@ public struct ClaudeComposerCard: View {
 
     // MARK: - Chat Mode (Web-aligned stacked card)
 
-    /// Esc while streaming aborts generation (Web `handleKeyDown` parity).
+    /// Esc first stops an active voice session (Web `handleKeyDown` parity:
+    /// `Escape && speech.listening` takes precedence over abort), and only
+    /// then aborts a running generation.
     private func handleEscapePress(_ press: KeyPress) -> KeyPress.Result {
-        guard press.phase == .down, store.isRunning else { return .ignored }
+        guard press.phase == .down else { return .ignored }
+        if speech.isRecording {
+            speech.stopRecording()
+            return .handled
+        }
+        guard store.isRunning else { return .ignored }
         Task { await store.abortGeneration() }
         return .handled
+    }
+
+    // MARK: - Voice Input (Web Speech API parity via Speech.framework)
+
+    /// Web `joinVoiceText` parity: merge recognized speech into the existing
+    /// draft without double spacing (no filler space when either side of the
+    /// junction is CJK; one space between Latin/digit runs).
+    private static func joinVoiceText(_ base: String, _ spoken: String) -> String {
+        let trimmed = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return base }
+        guard !base.isEmpty else { return trimmed }
+        return SpeechInputController.cjkAwareJoin(base, trimmed)
+    }
+
+    /// Web `toggleVoice` parity.
+    private func toggleVoice() {
+        if speech.isRecording {
+            speech.stopRecording()
+            return
+        }
+        voiceBase = draft
+        voicePreview = draft
+        speech.startRecording(
+            onUpdate: { text in
+                voicePreview = Self.joinVoiceText(voiceBase, text)
+            },
+            onFinish: { text in
+                let merged = Self.joinVoiceText(voiceBase, text)
+                voiceBase = ""
+                voicePreview = nil
+                draft = merged
+                isFocused = true
+            }
+        )
+    }
+
+    /// While listening the field previews `voiceBase + transcript`; typed
+    /// edits still land in `draft` (Web `value={voicePreview ?? draft}` +
+    /// `setDraft(e.target.value)` parity).
+    private var draftBinding: Binding<String> {
+        Binding(
+            get: { voicePreview ?? draft },
+            set: { draft = $0 }
+        )
+    }
+
+    /// Web `micButton` parity: quiet dim icon, crimson tile + pulsing dot
+    /// while listening; hidden entirely when unsupported.
+    @ViewBuilder
+    private var micButton: some View {
+        if speech.supported {
+            Button(action: toggleVoice) {
+                Image(systemName: speech.isRecording ? "mic.fill" : "mic")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(speech.isRecording ? palette.crimson : palette.inkDim)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        speech.isRecording
+                            ? palette.crimson.opacity(0.15)
+                            : (isMicHovered ? palette.surfaceHover : Color.clear),
+                        in: RoundedRectangle(cornerRadius: 12)
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        if speech.isRecording {
+                            MicPulseDot(tint: palette.crimson)
+                                .offset(x: 2.5, y: -2.5)
+                        }
+                    }
+            }
+            .buttonStyle(.wideHitPlain)
+            .onHover { isMicHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isMicHovered)
+            .animation(.easeOut(duration: 0.12), value: speech.isRecording)
+            .help(speech.isRecording ? "停止语音输入 (Esc)" : "语音输入 · 中文")
+        }
     }
 
     /// Tab with an empty composer toggles Chat ⇄ Code, mirroring the Web
@@ -352,13 +443,16 @@ public struct ClaudeComposerCard: View {
     }
 
     private var chatPlaceholder: String {
-        store.isRunning
+        if speech.isRecording {
+            return "正在聆听……点击麦克风或按 Esc 结束"
+        }
+        return store.isRunning
             ? "输入追问内容，或按 Esc 中断当前生成..."
             : "有什么可以帮你的？可粘贴或拖入图片/文件"
     }
 
     private var chatTextField: some View {
-        TextField(chatPlaceholder, text: $draft, axis: .vertical)
+        TextField(chatPlaceholder, text: draftBinding, axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: 15))
             .foregroundStyle(palette.ink)
@@ -382,6 +476,7 @@ public struct ClaudeComposerCard: View {
             // Web parity: left group `gap-1` (4px), right group `gap-1.5` (6px).
             HStack(spacing: 4) {
                 attachButton
+                micButton
                 Spacer()
                 HStack(spacing: 6) {
                     ClaudeModelPickerButton(store: store, palette: palette, compact: false)
@@ -422,10 +517,12 @@ public struct ClaudeComposerCard: View {
             attachmentBar
 
             TextField(
-                store.isRunning
-                    ? "输入追问内容，或按 Esc 中断当前生成..."
-                    : "描述编码任务、审查工作区代码或执行终端命令...",
-                text: $draft,
+                speech.isRecording
+                    ? "正在聆听……点击麦克风或按 Esc 结束"
+                    : (store.isRunning
+                        ? "输入追问内容，或按 Esc 中断当前生成..."
+                        : "描述编码任务、审查工作区代码或执行终端命令..."),
+                text: draftBinding,
                 axis: .vertical
             )
             .textFieldStyle(.plain)
@@ -448,6 +545,7 @@ public struct ClaudeComposerCard: View {
             // Web parity: left group `gap-1` (4px), right group `gap-1.5` (6px).
             HStack(spacing: 4) {
                 attachButton
+                micButton
 
                 if let onPickWorkspace {
                     // Web parity: `inline-flex h-8 rounded-xl px-2.5 text-xs
@@ -563,7 +661,9 @@ public struct ClaudeComposerCard: View {
 
     @ViewBuilder
     private var attachmentBar: some View {
-        if !attachments.isEmpty || attachmentError != nil {
+        // Web parity: the bar renders when attachments, an attachment error,
+        // OR a voice error exists (`speech.error` shown in crimson).
+        if !attachments.isEmpty || attachmentError != nil || speech.errorMessage != nil {
             VStack(alignment: .leading, spacing: 8) {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 170), spacing: 8)],
@@ -576,6 +676,11 @@ public struct ClaudeComposerCard: View {
                 }
                 if let attachmentError {
                     Text(attachmentError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.crimson)
+                }
+                if let speechError = speech.errorMessage {
+                    Text(speechError)
                         .font(.system(size: 11))
                         .foregroundStyle(palette.crimson)
                 }
@@ -940,6 +1045,23 @@ private struct StreamingDots: View {
             .truncatingRemainder(dividingBy: 1)
         let clamped = phase < 0 ? phase + 1 : phase
         return 0.25 + 0.75 * sin(.pi * clamped)
+    }
+}
+
+/// Listening-state crimson dot — the native counterpart of the Web mic
+/// button's `animate-pulse` red dot (1s ease cycle).
+private struct MicPulseDot: View {
+    let tint: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate
+                .truncatingRemainder(dividingBy: 1.0)
+            Circle()
+                .fill(tint)
+                .frame(width: 5, height: 5)
+                .opacity(0.35 + 0.65 * abs(sin(.pi * phase)))
+        }
     }
 }
 

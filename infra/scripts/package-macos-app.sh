@@ -73,6 +73,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>用于语音输入：将你的口述实时转为文字填入输入框</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>用于语音输入：将你的语音识别为中文文字并发送到当前会话</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>
