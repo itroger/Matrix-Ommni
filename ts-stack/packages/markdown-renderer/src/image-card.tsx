@@ -114,8 +114,8 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
           </div>
         </div>
       ) : image && !loadFailed ? (
-        <div className="relative overflow-hidden rounded-xl">
-          <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
+        <div className="group relative overflow-hidden rounded-xl">
+          <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
             <button
               type="button"
               onClick={() => setFullscreen(true)}

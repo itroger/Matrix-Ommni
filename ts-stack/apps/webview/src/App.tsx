@@ -14,6 +14,7 @@ import {
   IconActionButton,
   isImageTool,
   isNativeHosted,
+  ImageGenerationCard,
   type NativeBridgeHandle,
   notifyNativeReady,
   MarkdownBlock,
@@ -309,15 +310,24 @@ function MessageRow({
 
   if (message.role === "tool") {
     const tool: ToolLike = {
+      callId: message.id,
       toolName: message.toolName,
+      args: message.args,
       status:
         message.toolStatus === "running"
           ? "running"
           : message.toolStatus === "failed"
             ? "error"
             : "done",
-      result: message.content || undefined,
+      result: message.result ?? (message.content || undefined),
+      startedAtMs: message.startedAt ? Date.parse(message.startedAt) || undefined : undefined,
+      completedAtMs: message.completedAt ? Date.parse(message.completedAt) || undefined : undefined,
     };
+    // Image tools render the shared preview card — identical to the Web
+    // workbench's legacy branch (TranscriptView's isImageTool check).
+    if (isImageTool(tool)) {
+      return <ImageGenerationCard tool={tool} />;
+    }
     return <ToolCallRow tool={tool} />;
   }
 
@@ -343,7 +353,7 @@ function MessageRow({
       {streaming && message.content.length === 0 && reasoning.trim().length === 0 && (
         <ThinkingDots label="正在思考…" />
       )}
-      {message.content.length > 0 && (
+      {message.content.length > 0 && !message.hideText && (
         <MarkdownBlock text={message.content} streaming={streaming} className="mb-1" />
       )}
       {!streaming && message.content.length > 0 && (

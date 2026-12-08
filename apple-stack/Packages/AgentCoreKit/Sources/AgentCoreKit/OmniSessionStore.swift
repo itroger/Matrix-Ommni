@@ -6,11 +6,31 @@ public struct TranscriptToolItem: Sendable, Identifiable, Equatable {
     public let callId: String
     public let toolName: String
     public var status: ToolStatus
+    /// Tool invocation args and raw result payload, mirrored from
+    /// `ActiveStreamToolSnapshot` / `TranscriptPart`. Legacy (parts-less)
+    /// turns need them so the WebView can render image results exactly
+    /// like the Web workbench's `ImageGenerationCard`.
+    public var args: [String: JSONValue]?
+    public var result: JSONValue?
+    public var startedAt: String?
+    public var completedAt: String?
 
-    public init(callId: String, toolName: String, status: ToolStatus) {
+    public init(
+        callId: String,
+        toolName: String,
+        status: ToolStatus,
+        args: [String: JSONValue]? = nil,
+        result: JSONValue? = nil,
+        startedAt: String? = nil,
+        completedAt: String? = nil
+    ) {
         self.callId = callId
         self.toolName = toolName
         self.status = status
+        self.args = args
+        self.result = result
+        self.startedAt = startedAt
+        self.completedAt = completedAt
     }
 
     public enum ToolStatus: String, Sendable, Equatable {
@@ -246,7 +266,11 @@ public final class OmniSessionStore {
                     TranscriptToolItem(
                         callId: $0.callId,
                         toolName: $0.toolName,
-                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .success
+                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .success,
+                        args: $0.args,
+                        result: $0.result,
+                        startedAt: $0.startedAt,
+                        completedAt: $0.completedAt
                     )
                 }
                 let storedParts = message.metadata?.parts ?? []
@@ -283,7 +307,11 @@ public final class OmniSessionStore {
                     TranscriptToolItem(
                         callId: $0.callId,
                         toolName: $0.toolName,
-                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .running
+                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .running,
+                        args: $0.args,
+                        result: $0.result,
+                        startedAt: $0.startedAt,
+                        completedAt: $0.completedAt
                     )
                 }
                 mapped.append(
@@ -441,7 +469,11 @@ public final class OmniSessionStore {
                 return TranscriptToolItem(
                     callId: tool.callId,
                     toolName: tool.toolName,
-                    status: .error
+                    status: .error,
+                    args: tool.args,
+                    result: tool.result,
+                    startedAt: tool.startedAt,
+                    completedAt: tool.completedAt
                 )
             }
             transcript[idx].parts = finalizeRunningParts(
@@ -605,7 +637,15 @@ public final class OmniSessionStore {
             case .success: status = .success
             case .none: status = part.completedAt == nil ? .running : .success
             }
-            return TranscriptToolItem(callId: callId, toolName: toolName, status: status)
+            return TranscriptToolItem(
+                callId: callId,
+                toolName: toolName,
+                status: status,
+                args: part.args,
+                result: part.result,
+                startedAt: part.startedAt,
+                completedAt: part.completedAt
+            )
         }
     }
 
@@ -628,7 +668,11 @@ public final class OmniSessionStore {
                     partId: tool.callId,
                     callId: tool.callId,
                     toolName: tool.toolName,
-                    status: ToolPartStatus(rawValue: tool.status.rawValue) ?? .running
+                    args: tool.args ?? [:],
+                    status: ToolPartStatus(rawValue: tool.status.rawValue) ?? .running,
+                    result: tool.result,
+                    startedAt: tool.startedAt ?? "",
+                    completedAt: tool.completedAt
                 )
             )
         }
@@ -989,7 +1033,11 @@ public final class OmniSessionStore {
                     return TranscriptToolItem(
                         callId: tool.callId,
                         toolName: tool.toolName,
-                        status: .error
+                        status: .error,
+                        args: tool.args,
+                        result: tool.result,
+                        startedAt: tool.startedAt,
+                        completedAt: tool.completedAt
                     )
                 }
                 transcript[idx].parts = finalizeRunningParts(

@@ -137,7 +137,12 @@ public final class TranscriptBridgeSync {
             modelId: String? = nil,
             createdAt: String? = nil,
             completedAt: String? = nil,
-            usage: TokenUsageWire? = nil
+            usage: TokenUsageWire? = nil,
+            args: [String: JSONValue]? = nil,
+            result: JSONValue? = nil,
+            toolStartedAt: String? = nil,
+            toolCompletedAt: String? = nil,
+            hideText: Bool? = nil
         ) {
             out.append(
                 ChatMessageWire(
@@ -155,7 +160,12 @@ public final class TranscriptBridgeSync {
                     createdAt: createdAt,
                     completedAt: completedAt,
                     turnId: turnId,
-                    usage: usage
+                    usage: usage,
+                    hideText: hideText,
+                    args: args,
+                    result: result,
+                    toolStartedAt: toolStartedAt,
+                    toolCompletedAt: toolCompletedAt
                 )
             )
             order += 1
@@ -208,6 +218,12 @@ public final class TranscriptBridgeSync {
             // parts) fall back to the same legacy synthesis the store uses,
             // so IDs stay stable across the transition.
             let parts = entry.parts.isEmpty ? legacyParts(for: entry) : entry.parts
+            // Image turns are a visual response; the Web host hides all
+            // assistant prose so the generated image is the only answer
+            // content (TranscriptView's `!hasImageTool &&` guard).
+            let hasImageTool = parts.contains { part in
+                part.kind == .tool && Self.isImageToolName(part.toolName)
+            }
 
             for part in parts {
                 let id = "\(entry.id):\(part.partId)"
@@ -220,11 +236,16 @@ public final class TranscriptBridgeSync {
                         id: id,
                         toolName: part.toolName ?? part.callId ?? "tool",
                         toolStatus: wireToolStatus(part.status?.rawValue, completedAt: part.completedAt),
-                        streaming: entry.streaming && part.status == .running
+                        streaming: entry.streaming && part.status == .running,
+                        args: part.args,
+                        result: part.result,
+                        toolStartedAt: part.startedAt,
+                        toolCompletedAt: part.completedAt
                     )
                 case .text:
                     // The closing text part carries the turn-level action
-                    // metadata (复制 / 重做 / mode / model / time row).
+                    // metadata (复制 / 重做 / mode / model / time row). Prose
+                    // is hidden for image turns (Web parity via `hideText`).
                     push(
                         .assistant,
                         id: id,
@@ -235,7 +256,8 @@ public final class TranscriptBridgeSync {
                         modelId: entry.modelId,
                         createdAt: entry.createdAt,
                         completedAt: entry.completedAt,
-                        usage: Self.usageWire(entry.usage)
+                        usage: Self.usageWire(entry.usage),
+                        hideText: hasImageTool ? true : nil
                     )
                 }
             }
@@ -334,7 +356,11 @@ public final class TranscriptBridgeSync {
                     partId: tool.callId,
                     callId: tool.callId,
                     toolName: tool.toolName,
-                    status: ToolPartStatus(rawValue: tool.status.rawValue) ?? .running
+                    args: tool.args ?? [:],
+                    status: ToolPartStatus(rawValue: tool.status.rawValue) ?? .running,
+                    result: tool.result,
+                    startedAt: tool.startedAt ?? "",
+                    completedAt: tool.completedAt
                 )
             )
         }
@@ -351,5 +377,12 @@ public final class TranscriptBridgeSync {
         case "success": return .succeeded
         default: return completedAt == nil ? .running : .succeeded
         }
+    }
+
+    /// Mirrors the shared TS `isImageTool` (image-card.tsx): the builtin
+    /// image tools get the first-class preview card on every host.
+    private static func isImageToolName(_ toolName: String?) -> Bool {
+        guard let name = toolName?.lowercased() else { return false }
+        return name == "image.generate" || name == "image.edit"
     }
 }

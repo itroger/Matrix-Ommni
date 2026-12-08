@@ -27,6 +27,17 @@ export interface ChatMessage {
   reasoning?: string;
   toolName?: string;
   toolStatus?: "running" | "succeeded" | "failed";
+  /**
+   * Tool invocation args and raw result payload for legacy (parts-less)
+   * tool rows. Mirrors what the Web host keeps on `entry.tools`, so the
+   * shared ImageGenerationCard / ToolCallRow render identically.
+   */
+  args?: Record<string, unknown>;
+  result?: unknown;
+  /** Tool start time (ISO) for the duration label (tool rows only). */
+  startedAt?: string;
+  /** The turn contains an image tool; hide the closing prose (Web parity). */
+  hideText?: boolean;
   streamState: "idle" | "streaming" | "done";
   /**
    * Authoritative ordered parts of an assistant turn (reasoning / tools /

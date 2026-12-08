@@ -67,6 +67,14 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     public var reasoning: String?
     public var toolName: String?
     public var toolStatus: ToolStatus?
+    /// Tool invocation args and raw result payload for legacy (parts-less)
+    /// tool rows — the web layer feeds them into the shared
+    /// ImageGenerationCard / ToolCallRow, exactly like the Web host's
+    /// `entry.tools`.
+    public var args: [String: JSONValue]?
+    public var result: JSONValue?
+    /// Tool start time (ISO). Tool rows reuse `completedAt` for completion.
+    public var startedAt: String?
     public var streamState: StreamState
     /// Authoritative ordered parts of an assistant turn. When present the
     /// web layer renders the shared `PartsTimeline` (todo / question cards,
@@ -89,6 +97,9 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     public var interrupted: Bool?
     /// The answerable question is shown natively; hide the running card.
     public var hideRunningQuestion: Bool?
+    /// The turn contains an image tool; the web layer hides the closing
+    /// prose so the generated image is the only answer content (Web parity).
+    public var hideText: Bool?
 
     public init(
         id: String, role: Role, order: Int, content: String,
@@ -99,7 +110,10 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         createdAt: String? = nil, completedAt: String? = nil,
         turnId: String? = nil, usage: TokenUsageWire? = nil,
         error: String? = nil, interrupted: Bool? = nil,
-        hideRunningQuestion: Bool? = nil
+        hideRunningQuestion: Bool? = nil,
+        hideText: Bool? = nil,
+        args: [String: JSONValue]? = nil, result: JSONValue? = nil,
+        toolStartedAt: String? = nil, toolCompletedAt: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -120,6 +134,12 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         self.error = error
         self.interrupted = interrupted
         self.hideRunningQuestion = hideRunningQuestion
+        self.hideText = hideText
+        self.args = args
+        self.result = result
+        self.startedAt = toolStartedAt
+        // Tool rows reuse the turn-level `completedAt` for completion time.
+        self.completedAt = toolCompletedAt ?? completedAt
     }
 }
 
