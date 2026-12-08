@@ -13,9 +13,11 @@ import Speech
 /// - `cleanMandarinText` collapses whitespace between CJK characters
 ///
 /// Ported from the iOS app's `SpeechInputController`, minus `AVAudioSession`
-/// (no audio-session categories on macOS) and without forcing on-device
-/// recognition (zh-CN on-device models are not always downloaded on macOS;
-/// the Web engine is server-backed too).
+/// (no audio-session categories on macOS). On-device recognition is
+/// preferred whenever the recognizer reports `supportsOnDeviceRecognition`
+/// (Apple Silicon Macs with downloaded zh-CN assets), keeping voice input
+/// fully offline; Macs without on-device models fall back to the
+/// server-backed engine instead of hard-failing.
 @Observable
 @MainActor
 public final class SpeechInputController {
@@ -40,6 +42,15 @@ public final class SpeechInputController {
     private var latestTranscript = ""
     /// Web `restartTimerRef` parity: 250ms delay before engine restart.
     private var restartTask: Task<Void, Never>?
+    /// Whether the current round forces on-device recognition (decided in
+    /// `beginSession`).
+    private var forcingOnDevice = false
+    /// Whether the session already fell back from a failing on-device engine
+    /// to the server-backed engine (sticky for the whole session).
+    private var serverFallbackUsed = false
+    /// Consecutive engine rounds that failed without delivering any
+    /// transcript. Two in a row means the engine itself is unusable.
+    private var emptyFailedRounds = 0
 
     private var onUpdate: (@MainActor (String) -> Void)?
     private var onFinish: (@MainActor (String) -> Void)?
@@ -129,6 +140,8 @@ public final class SpeechInputController {
                     self.intentActive = true
                     self.committedBase = ""
                     self.latestTranscript = ""
+                    self.serverFallbackUsed = false
+                    self.emptyFailedRounds = 0
                     self.beginSession()
                 case .denied:
                     // Web `not-allowed` parity.
@@ -170,6 +183,19 @@ public final class SpeechInputController {
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
+            // Prefer on-device recognition (iOS parity: offline, no audio
+            // leaves the Mac) when the recognizer reports support — Apple
+            // Silicon Macs with the zh-CN speech assets downloaded.
+            // `supportsOnDeviceRecognition` can be true while the assets
+            // are not actually present, in which case every round dies
+            // instantly (error 203 Retry); `handleRecognition` then falls
+            // back to the server-backed engine via `serverFallbackUsed`.
+            if !serverFallbackUsed, recognizer?.supportsOnDeviceRecognition == true {
+                request.requiresOnDeviceRecognition = true
+                forcingOnDevice = true
+            } else {
+                forcingOnDevice = false
+            }
             recognitionRequest = request
             let requestBox = SendableRecognitionRequestBox(request)
             recognitionRequestBox = requestBox
@@ -207,18 +233,42 @@ public final class SpeechInputController {
 
     private func handleRecognition(rawText: String?, isFinal: Bool, failed: Bool) {
         guard intentActive else { return }
+        if let rawText, !rawText.isEmpty {
+            emptyFailedRounds = 0
+        }
         if let rawText {
             latestTranscript = Self.cleanMandarinText(rawText)
             onUpdate?(sessionText)
         }
 
         guard failed || isFinal else { return }
+        // A round died without recognizing anything. One blip is tolerated
+        // (restart, Web parity — transient network hiccup etc.); two in a
+        // row means the engine is unusable — typically the on-device zh-CN
+        // assets not actually present on this Mac (error 203 retry loops).
+        // Fall back to the server engine once per session; if that fails
+        // too, surface the error and end instead of restarting forever.
+        if failed, (rawText ?? "").isEmpty {
+            emptyFailedRounds += 1
+            if emptyFailedRounds >= 2 {
+                if forcingOnDevice, !serverFallbackUsed {
+                    serverFallbackUsed = true
+                    emptyFailedRounds = 0
+                    scheduleRestart()
+                    return
+                }
+                errorMessage = "语音识别服务暂不可用，请稍后重试"
+                finishSession()
+                return
+            }
+        }
         // The engine ended this round (Speech.framework's ~60s task cap, a
-        // silence timeout, or a network hiccup). Web `recognition.onend`
-        // parity: restart after 250ms until the user toggles off. Runtime
-        // recognition errors are all transient here — permission failures
-        // are already caught by `requestAuthorization` below — so mirror the
-        // Web's benign-error restart loop instead of hard-failing.
+        // silence timeout, or a transient error mid-round). Web
+        // `recognition.onend` parity: restart after 250ms until the user
+        // toggles off. Runtime recognition errors are all transient here —
+        // permission failures are already caught by
+        // `requestAuthorization` — so mirror the Web's benign-error
+        // restart loop instead of hard-failing.
         scheduleRestart()
     }
 
