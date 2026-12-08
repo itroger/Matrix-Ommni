@@ -1,4 +1,3 @@
-mflux
 mlx-vlm>=0.8.2
 fastapi
 uvicorn

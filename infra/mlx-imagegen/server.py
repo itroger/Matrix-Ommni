@@ -1,15 +1,17 @@
-"""Local text-to-image / image-edit server backed by mflux (FLUX 3 Image Klein).
+"""Local text-to-image / image-edit server backed by mlx-vlm (FLUX 3 Image Klein).
 
-mflux only ships a Python API (plus CLI), so this file wraps it in a small
-HTTP service the Matrix agent-server can call. It mirrors the shape of
-`infra/mlx-embeddings/server.py`: loopback-only, no auth, host-header guard,
-lazy single-model load, and a single-flight inference lock.
+mlx-vlm ships a Python API (`mlx_vlm.models.flux3.pipeline.Flux3Image`) that
+consumes the official BFL MLX export layout (mlx-community/flux-3-image-klein-*
+repos), so this file wraps it in a small HTTP service the Matrix agent-server
+can call. It mirrors the shape of `infra/mlx-embeddings/server.py`:
+loopback-only, no auth, host-header guard, lazy single-model load, and a
+single-flight inference lock.
 
-The model is heavy: `mlx-community/flux-3-image-klein-bf16` needs ~20 GB on
-disk and 15–30 GB of unified memory depending on quantization. It therefore
-loads lazily on the first request (set MLX_IMAGE_PRELOAD=1 to load at
-startup) and must coexist with `mlx_lm.server` — keep quantization in mind
-when both are resident.
+The model is heavy: `mlx-community/flux-3-image-klein-bf16` needs ~19 GB on
+disk (transformer ~11 GB resident in bf16, text encoder ~8 GB evicted after
+prompt encoding, VAE ~0.4 GB). It therefore loads lazily on the first request
+(set MLX_IMAGE_PRELOAD=1 to load at startup) and must coexist with
+`mlx_lm.server` — keep resident weights in mind when both are in use.
 
 Prompts are expanded by the FLUX 3 Klein prompt upsampler (PUP,
 `mlx-community/flux-3-image-klein-pup-4bit`, a Qwen3.5-9B VLM fine-tune)
@@ -26,7 +28,6 @@ Environment variables:
   MLX_IMAGE_MODEL            HF repo / local path (default: mlx-community/flux-3-image-klein-bf16)
   MLX_IMAGE_HOST             bind host (default: 127.0.0.1)
   MLX_IMAGE_PORT             bind port (default: 8082)
-  MLX_IMAGE_QUANTIZE         optional 4 / 6 / 8 (default: none, i.e. bf16)
   MLX_IMAGE_STEPS            default sampling steps (default: 16)
   MLX_IMAGE_MAX_DIMENSION    max width/height in px (default: 2048)
   MLX_IMAGE_OUTPUT_DIR       where PNGs are saved
@@ -41,6 +42,8 @@ Environment variables:
   MLX_IMAGE_UPSAMPLE         1 upsample prompts before generation/edit (default: 1)
   MLX_IMAGE_PUP_KEEP         1 keeps the upsampler resident between calls (default: 0,
                              unload after each upsampling to free memory for the image model)
+  MLX_IMAGE_EVICT_TRANSFORMER 1 unloads the transformer after each generation
+                              (default: 0, resident) - trades reload time for peak memory
 """
 
 from __future__ import annotations
@@ -63,10 +66,11 @@ MODEL_ID = os.environ.get("MLX_IMAGE_MODEL", "mlx-community/flux-3-image-klein-b
 PUP_MODEL_ID = os.environ.get("MLX_IMAGE_PUP_MODEL", "mlx-community/flux-3-image-klein-pup-4bit")
 UPSAMPLE_DEFAULT = os.environ.get("MLX_IMAGE_UPSAMPLE", "1") == "1"
 PUP_KEEP = os.environ.get("MLX_IMAGE_PUP_KEEP", "0") == "1"
+# 1 unloads the transformer after each generation so peak memory fits next to
+# mlx_lm (reload cost per request); 0 keeps it resident.
+EVICT_TRANSFORMER = os.environ.get("MLX_IMAGE_EVICT_TRANSFORMER", "0") == "1"
 HOST = os.environ.get("MLX_IMAGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MLX_IMAGE_PORT", "8082"))
-QUANTIZE_RAW = os.environ.get("MLX_IMAGE_QUANTIZE", "").strip()
-QUANTIZE = int(QUANTIZE_RAW) if QUANTIZE_RAW else None
 DEFAULT_STEPS = int(os.environ.get("MLX_IMAGE_STEPS", "16"))
 MAX_DIMENSION = int(os.environ.get("MLX_IMAGE_MAX_DIMENSION", "2048"))
 OUTPUT_DIR = Path(
@@ -97,8 +101,7 @@ _SAFE_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 app = FastAPI(title="Matrix MLX Image Generation", version="1.0.0")
 
-_txt2img = None  # Flux3Klein
-_edit = None  # Flux3KleinEdit
+_flux3 = None  # Flux3Image (mlx-vlm), lazy
 _pup = None  # Flux3PromptUpsampler (lazy)
 _load_lock = threading.Lock()
 # Single-flight generation lock: MLX generation saturates the GPU for tens of
@@ -180,32 +183,41 @@ def _run_pup(prompt: str, image_paths: List[Path]) -> str:
 
 
 
-def _ensure_models():
-    """Loads the txt2img and edit variants. Both share the same weights on
-    disk (mflux keeps them resident once loaded), so this is one heavy load."""
-    global _txt2img, _edit
-    if _txt2img is not None and _edit is not None:
-        return _txt2img, _edit
-    with _load_lock:
-        if _txt2img is None or _edit is None:
-            from mflux.models.common.config.model_config import ModelConfig
-            from mflux.models.flux3.variants import Flux3Klein, Flux3KleinEdit
+def _ensure_image_model():
+    """Lazily loads the FLUX 3 Image Klein pipeline (mlx-vlm).
 
-            model_config = ModelConfig.from_name(MODEL_ID)
-            print(f"[mlx-imagegen] loading {MODEL_ID} (quantize={QUANTIZE or 'none'})...", flush=True)
+    The pipeline reads the official BFL MLX export layout directly; the
+    transformer / VAE stay resident after the first generation, while the
+    text encoder is evicted after each prompt encoding to leave headroom for
+    the resident transformer.
+    """
+    global _flux3
+    if _flux3 is not None:
+        return _flux3
+    with _load_lock:
+        if _flux3 is None:
+            from mlx_vlm.models.flux3.pipeline import Flux3Image
+
+            print(f"[mlx-imagegen] loading {MODEL_ID}...", flush=True)
             started = time.monotonic()
-            _txt2img = Flux3Klein(model_config=model_config, quantize=QUANTIZE)
-            _edit = Flux3KleinEdit(model_config=model_config, quantize=QUANTIZE)
+            # upsample_prompt=False: this server manages the PUP upsampler
+            # itself (MLX_IMAGE_UPSAMPLE / per-request "upsample") so callers
+            # keep control and get the final prompt echoed back.
+            _flux3 = Flux3Image.from_pretrained(
+                MODEL_ID,
+                upsample_prompt=False,
+                evict_transformer=EVICT_TRANSFORMER,
+            )
             print(
                 f"[mlx-imagegen] model ready in {time.monotonic() - started:.1f}s",
                 flush=True,
             )
-    return _txt2img, _edit
+    return _flux3
 
 
 def _preload_model() -> None:
     try:
-        _ensure_models()
+        _ensure_image_model()
     except Exception as exc:  # keep serving; the request path will surface the error
         print(f"[mlx-imagegen] preload failed: {exc}", flush=True)
 
@@ -297,7 +309,7 @@ def _validate_reference_paths(image_paths: List[str]) -> List[Path]:
 
 
 def _save_result(image, prompt: str) -> dict:
-    """Persists a GeneratedImage and builds the API response."""
+    """Persists a generated PIL image and builds the API response."""
     filename = "{}_{}_{}.png".format(
         datetime.now().strftime("%Y%m%d_%H%M%S"),
         uuid.uuid4().hex[:8],
@@ -305,8 +317,8 @@ def _save_result(image, prompt: str) -> dict:
     )
     out_path = OUTPUT_DIR / filename
     image.save(str(out_path))
-    width, height = image.image.size
-    generation_time = getattr(image, "generation_time", None)
+    width, height = image.size
+    generation_time = None
     payload = {
         "kind": "image",
         "mimeType": "image/png",
@@ -374,8 +386,7 @@ def health():
     return {
         "status": "ok",
         "model": MODEL_ID,
-        "quantize": QUANTIZE,
-        "loaded": _txt2img is not None,
+        "loaded": _flux3 is not None and _flux3.transformer is not None,
         "upsample": UPSAMPLE_DEFAULT,
         "pup_model": PUP_MODEL_ID if UPSAMPLE_DEFAULT else None,
         "pup_loaded": _pup is not None and getattr(_pup, "model", None) is not None,
@@ -447,7 +458,7 @@ def create_image(req: GenerationRequest):
     upsample_enabled = UPSAMPLE_DEFAULT if req.upsample is None else req.upsample
 
     def generate():
-        txt2img, _ = _ensure_models()
+        flux3 = _ensure_image_model()
         final_prompt = prompt
         if upsample_enabled:
             try:
@@ -457,10 +468,10 @@ def create_image(req: GenerationRequest):
                     status_code=503,
                     detail=f"{exc} (send \"upsample\": false to generate with the raw prompt)",
                 )
-        image = txt2img.generate_image(
-            seed=seed,
+        image = flux3.generate(
             prompt=final_prompt,
-            num_inference_steps=steps,
+            seed=seed,
+            steps=steps,
             width=width,
             height=height,
         )
@@ -480,16 +491,21 @@ def edit_image(req: EditRequest):
     steps = _validate_steps(req.steps if req.steps is not None else DEFAULT_STEPS)
     seed = req.seed if req.seed is not None else int.from_bytes(os.urandom(4), "big")
     upsample_enabled = UPSAMPLE_DEFAULT if req.upsample is None else req.upsample
-    # FLUX 3 edits default the canvas to the first reference's size; the
-    # request may still override it. When not overridden, pass the reference
-    # size through validation so oversized refs are rejected up front.
+    # FLUX 3 edits default the canvas to the first reference's crop; the
+    # request may still override it, but width and height must be set
+    # together (the pipeline derives the other axis otherwise).
     width = req.width if (req.width is not None and req.width != 1024) else None
     height = req.height if (req.height is not None and req.height != 1024) else None
     if width is not None or height is not None:
-        _validate_size(width or 1024, height or 1024)
+        if width is None or height is None:
+            raise HTTPException(
+                status_code=400,
+                detail="width and height must be set together for edits",
+            )
+        _validate_size(width, height)
 
     def generate():
-        _, edit = _ensure_models()
+        flux3 = _ensure_image_model()
         final_prompt = prompt
         if upsample_enabled:
             try:
@@ -503,15 +519,16 @@ def edit_image(req: EditRequest):
                 )
         kwargs = {
             "seed": seed,
-            "prompt": final_prompt,
-            "num_inference_steps": steps,
-            "image_paths": [str(p) for p in references],
+            "steps": steps,
         }
         if width is not None:
             kwargs["width"] = width
-        if height is not None:
             kwargs["height"] = height
-        image = edit.generate_image(**kwargs)
+        image = flux3.edit(
+            final_prompt,
+            [str(p) for p in references],
+            **kwargs,
+        )
         payload = _save_result(image, prompt)
         payload["final_prompt"] = final_prompt
         payload["upsampled"] = upsample_enabled
