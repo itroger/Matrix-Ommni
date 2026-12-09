@@ -1,12 +1,10 @@
 "use client";
 
-import type { MCPToolSummary, OmniClient, OpenCodeMCPServer } from "@matrix-agent/client-sdk";
-import type { CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
+import type { CodeDiffPayload } from "@matrix-agent/shared-types";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { DiffIcon, TerminalIcon, XIcon } from "../icons.tsx";
-import { Badge } from "../ui/badge.tsx";
+import { DiffIcon, XIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
 
 const MonacoDiffEditor = dynamic(
@@ -108,107 +106,17 @@ function UnifiedPatchView({ patch, filePath }: { patch: string; filePath: string
   );
 }
 
-function CodeMcpPanel({
-  client,
-  workspacePath,
-}: {
-  client: OmniClient;
-  workspacePath: string;
-}) {
-  const [servers, setServers] = useState<OpenCodeMCPServer[] | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void client
-      .listOpenCodeMCP(workspacePath || undefined)
-      .then((next) => {
-        if (!cancelled) setServers(next);
-      })
-      .catch(() => {
-        if (!cancelled) setServers([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, workspacePath]);
-
-  if (servers === null) {
-    return (
-      <div className="flex-1 p-3 font-mono text-xs text-ink-dim">
-        Loading OpenCode MCP servers...
-      </div>
-    );
-  }
-
-  if (servers.length === 0) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-        <TerminalIcon className="h-6 w-6 text-ink-dim" />
-        <p className="text-xs font-medium text-ink-muted">No OpenCode MCP servers</p>
-        <p className="max-w-xs text-xs text-ink-dim">
-          Code mode uses OpenCode's MCP configuration, not the Matrix Chat MCP registry.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex-1 overflow-y-auto p-3">
-      <div className="flex flex-col gap-2">
-        {servers.map((server) => (
-          <div
-            key={server.name}
-            className="rounded-lg border border-border bg-surface/70 p-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-mono text-xs font-semibold text-ink">
-                {server.title || server.name}
-              </span>
-              <Badge
-                variant={
-                  server.status === "connected"
-                    ? "success"
-                    : server.status === "failed" || server.status === "needs_auth"
-                      ? "danger"
-                      : "warning"
-                }
-              >
-                {server.status}
-              </Badge>
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-ink-dim">{server.name}</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export type InspectorTab = "diff" | "mcp";
-
 export interface DiffInspectorProps {
-  client: OmniClient;
-  mode: InteractionMode;
-  workspacePath: string;
-  activeTab: InspectorTab;
-  onChangeTab: (tab: InspectorTab) => void;
   diffs: CodeDiffPayload[];
   selectedPath: string | null;
-  mcpTools: MCPToolSummary[];
   themeMode: "light" | "dark";
   onSelectPath: (path: string) => void;
   onClose: () => void;
 }
 
 export function DiffInspector({
-  client,
-  mode,
-  workspacePath,
-  activeTab: tab,
-  onChangeTab: setTab,
   diffs,
   selectedPath,
-  mcpTools,
   themeMode,
   onSelectPath,
   onClose,
@@ -233,40 +141,17 @@ export function DiffInspector({
       (activeDiff.originalContent.length > 0 || activeDiff.modifiedContent.length > 0),
   );
 
-  const tabItems: Array<{ id: InspectorTab; label: string }> =
-    mode === "chat"
-      ? [{ id: "mcp", label: `MCP (${mcpTools.length})` }]
-      : [
-          { id: "diff", label: `Diff (${diffs.length})` },
-          { id: "mcp", label: `MCP (${mcpTools.length})` },
-        ];
-
   return (
     <section className="fixed inset-0 z-50 flex h-full w-full min-w-0 shrink-0 flex-col border-l border-border bg-sidebar pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:h-full md:w-[44%] md:min-w-[400px] md:max-w-[760px]">
       {/* Inspector Header */}
       <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-3 pt-[env(safe-area-inset-top)]">
-        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-canvas p-0.5">
-          {tabItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
-                tab === item.id
-                  ? "bg-surface text-ink"
-                  : "text-ink-dim hover:text-ink-muted",
-              )}
-            >
-              {item.id === "diff" && <DiffIcon className="h-3 w-3" />}
-              {item.id === "mcp" && <TerminalIcon className="h-3 w-3" />}
-              <span>{item.label}</span>
-            </button>
-          ))}
+        <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border bg-canvas px-2 py-1">
+          <DiffIcon className="h-3 w-3" />
+          <span className="text-xs font-medium text-ink">Diff ({diffs.length})</span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {tab === "diff" && activeDiff && hasSideContent && (
+          {activeDiff && hasSideContent && (
             <Button
               variant="outline"
               size="sm"
@@ -281,9 +166,8 @@ export function DiffInspector({
         </div>
       </div>
 
-      {tab === "diff" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {diffs.length > 0 && (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {diffs.length > 0 && (
             <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-canvas/60 px-2 py-1.5">
               {diffs.map((d) => {
                 const stats = countDiff(d);
@@ -377,41 +261,7 @@ export function DiffInspector({
               </p>
             </div>
           )}
-        </div>
-      ) : mode === "code" ? (
-        <CodeMcpPanel client={client} workspacePath={workspacePath} />
-      ) : (
-        <div className="flex-1 overflow-y-auto p-3">
-          <div className="flex flex-col gap-2">
-            {mcpTools.map((tool) => (
-              <div
-                key={tool.name}
-                className="rounded-lg border border-border bg-surface/70 p-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-semibold text-ink">
-                    {tool.name}
-                  </span>
-                  <Badge
-                    variant={
-                      tool.riskLevel === "high" || tool.riskLevel === "critical"
-                        ? "danger"
-                        : tool.riskLevel === "medium"
-                          ? "warning"
-                          : "success"
-                    }
-                  >
-                    {tool.riskLevel}
-                  </Badge>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-ink-dim">
-                  {tool.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      </div>
     </section>
   );
 }

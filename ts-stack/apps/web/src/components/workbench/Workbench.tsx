@@ -8,7 +8,7 @@ import { MoonIcon, PanelRightIcon, PlusIcon, SidebarIcon, SunIcon } from "../ico
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
-import { DiffInspector, type InspectorTab } from "./DiffInspector.tsx";
+import { DiffInspector } from "./DiffInspector.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
@@ -17,7 +17,6 @@ export function Workbench() {
   const { startNewSession } = wb;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("mcp");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<"light" | "dark">("dark");
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
@@ -56,26 +55,13 @@ export function Workbench() {
     });
   };
 
-  // Keep inspector tabs strictly aligned with Chat (Mastra) vs Code (OpenCode).
-  // All Mastra capability panels (memory / workflows / rag / network /
-  // observability / logs) live in the settings dialog, so the drawer now only
-  // hosts MCP (chat) vs diff + MCP (code).
-  useEffect(() => {
-    if (wb.mode === "chat") {
-      setInspectorTab((prev) => {
-        if (prev === "diff") {
-          setInspectorOpen(false);
-          return "mcp";
-        }
-        return prev;
-      });
-    }
-  }, [wb.mode]);
+  // All capability panels (memory / workflows / rag / network / mcp /
+  // observability / logs) live in the settings dialog, so the right drawer
+  // is now a pure Monaco DiffInspector for Code Mode changes.
 
   // Auto-open Monaco DiffInspector when a new diff arrives in Code Mode
   useEffect(() => {
     if (wb.mode === "code" && wb.sessionDiffs.length > 0) {
-      setInspectorTab("diff");
       setInspectorOpen(true);
     }
   }, [wb.mode, wb.sessionDiffs.length]);
@@ -174,7 +160,6 @@ export function Workbench() {
   const handleInspectDiff = useCallback(
     (diff: CodeDiffPayload) => {
       wb.inspectDiff(diff);
-      setInspectorTab("diff");
       setInspectorOpen(true);
     },
     [wb.inspectDiff],
@@ -327,7 +312,7 @@ export function Workbench() {
               )}
             </Button>
 
-            {/* Right Mastra / Diff / MCP Inspector Toggle */}
+            {/* Right Diff Inspector Toggle */}
             <Button
               variant={inspectorOpen ? "secondary" : "ghost"}
               size={wb.sessionDiffs.length > 0 ? "sm" : "icon"}
@@ -360,27 +345,23 @@ export function Workbench() {
         />
       </main>
 
-      {/* Right Mastra (Chat Mode) or Monaco DiffEditor / MCP (Code Mode) Inspector */}
+      {/* Right Monaco DiffEditor Inspector (Code Mode) */}
       {inspectorOpen && (
         <DiffInspector
-          client={wb.client}
-          mode={wb.mode}
-          workspacePath={wb.workspacePath}
-          activeTab={inspectorTab}
-          onChangeTab={setInspectorTab}
           diffs={wb.sessionDiffs}
           selectedPath={wb.selectedDiffPath}
-          mcpTools={wb.mcpTools}
           themeMode={themeMode}
           onSelectPath={wb.setSelectedDiffPath}
           onClose={() => setInspectorOpen(false)}
         />
       )}
 
-      {/* Settings Dialog: Memory / Workflows / Knowledge Base / Agent Network */}
+      {/* Settings Dialog: Memory / Workflows / Knowledge Base / Agent Network / MCP */}
       {settingsOpen && (
         <SettingsDialog
           client={wb.client}
+          mode={wb.mode}
+          mcpTools={wb.mcpTools}
           workspacePath={wb.workspacePath}
           modelTier={wb.modelTier}
           onPickFolder={wb.pickWorkspaceFolder}

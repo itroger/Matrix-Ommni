@@ -1,24 +1,28 @@
 "use client";
 
-import type { OmniClient } from "@matrix-agent/client-sdk";
+import type { InteractionMode } from "@matrix-agent/shared-types";
+import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { XIcon } from "../icons.tsx";
-import { MemoryPanel, NetworkPanel, ObservabilityPanel, LogsPanel, RagPanel, WorkflowsPanel } from "./MastraPanels.tsx";
+import { MemoryPanel, McpPanel, NetworkPanel, ObservabilityPanel, LogsPanel, RagPanel, WorkflowsPanel } from "./MastraPanels.tsx";
 
-export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "observability" | "logs";
+export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "mcp" | "observability" | "logs";
 
 const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
   { id: "memory", label: "记忆", hint: "用户画像与长期语义记忆" },
   { id: "workflows", label: "工作流", hint: "晨报与项目巡检流程" },
   { id: "rag", label: "知识库", hint: "本地文档入库与语义检索" },
   { id: "network", label: "协作", hint: "多智能体委派协作" },
+  { id: "mcp", label: "MCP", hint: "工具注册表与 OpenCode 服务器" },
   { id: "observability", label: "观测", hint: "Evals 质量评分与链路追踪" },
   { id: "logs", label: "日志", hint: "服务端运行日志流" },
 ];
 
 export interface SettingsDialogProps {
   client: OmniClient;
+  mode: InteractionMode;
+  mcpTools: MCPToolSummary[];
   workspacePath: string;
   modelTier: string;
   onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
@@ -26,13 +30,15 @@ export interface SettingsDialogProps {
 }
 
 /**
- * Claude-Style centered settings dialog. Hosts all Mastra capability panels
- * (Memory / Workflows / Knowledge Base / Agent Network / Observability /
- * Logs) so the right inspector drawer stays focused on the active
- * conversation (diff / MCP).
+ * Claude-Style centered settings dialog. Hosts all capability panels
+ * (Memory / Workflows / Knowledge Base / Agent Network / MCP /
+ * Observability / Logs) so the right inspector drawer stays focused on
+ * the active conversation diff.
  */
 export function SettingsDialog({
   client,
+  mode,
+  mcpTools,
   workspacePath,
   modelTier,
   onPickFolder,
@@ -103,6 +109,8 @@ export function SettingsDialog({
               <RagPanel client={client} onPickFolder={onPickFolder} />
             ) : section === "network" ? (
               <NetworkPanel client={client} modelTier={modelTier} />
+            ) : section === "mcp" ? (
+              <McpPanel client={client} mode={mode} mcpTools={mcpTools} workspacePath={workspacePath} />
             ) : section === "observability" ? (
               <ObservabilityPanel client={client} />
             ) : (

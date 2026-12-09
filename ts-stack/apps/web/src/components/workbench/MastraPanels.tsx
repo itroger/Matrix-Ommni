@@ -6,8 +6,10 @@ import type {
   LogStreamSummary,
   LogsCatalog,
   LogTailResponse,
+  MCPToolSummary,
   MemorySearchHit,
   OmniClient,
+  OpenCodeMCPServer,
   RagDocumentSummary,
   RagSearchHit,
   RagStats,
@@ -17,9 +19,10 @@ import type {
   WorkflowRunResult,
   WorkflowSummary,
 } from "@matrix-agent/client-sdk";
+import type { InteractionMode } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { FolderIcon, RefreshIcon, SearchIcon, TrashIcon } from "../icons.tsx";
+import { FolderIcon, RefreshIcon, SearchIcon, TerminalIcon, TrashIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 
@@ -1261,6 +1264,157 @@ export function LogsPanel({ client }: { client: OmniClient }) {
               ? tail.content
               : "（当前窗口内暂无日志输出）"}
           </pre>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// =============================================================================
+// 7. MCP Panel (Matrix Chat tool registry + OpenCode MCP servers)
+// =============================================================================
+
+export function McpPanel({
+  client,
+  mode,
+  mcpTools,
+  workspacePath,
+}: {
+  client: OmniClient;
+  mode: InteractionMode;
+  mcpTools: MCPToolSummary[];
+  workspacePath: string;
+}) {
+  const [servers, setServers] = useState<OpenCodeMCPServer[] | null>(null);
+
+  const loadServers = useCallback(async () => {
+    setServers(null);
+    try {
+      setServers(await client.listOpenCodeMCP(workspacePath || undefined));
+    } catch {
+      setServers([]);
+    }
+  }, [client, workspacePath]);
+
+  useEffect(() => {
+    void loadServers();
+  }, [loadServers]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3.5">
+      {/* Chat engine: Matrix Chat MCP tool registry */}
+      <section className="rounded-xl border border-border bg-surface p-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold text-ink">
+              Matrix Chat MCP 工具（{mcpTools.length}）
+            </h3>
+            <p className="mt-0.5 text-[11px] text-ink-dim">
+              聊天模式加载的 MCP 工具注册表
+            </p>
+          </div>
+          <Badge variant={mode === "chat" ? "chat" : "muted"}>
+            {mode === "chat" ? "当前引擎" : "Chat"}
+          </Badge>
+        </div>
+
+        {mcpTools.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-4 text-center">
+            <TerminalIcon className="h-5 w-5 text-ink-dim" />
+            <p className="text-xs font-medium text-ink-muted">暂无 MCP 工具注册</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {mcpTools.map((tool) => (
+              <div
+                key={tool.name}
+                className="rounded-lg border border-border bg-canvas/60 p-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-mono text-xs font-semibold text-ink">
+                    {tool.name}
+                  </span>
+                  <Badge
+                    variant={
+                      tool.riskLevel === "high" || tool.riskLevel === "critical"
+                        ? "danger"
+                        : tool.riskLevel === "medium"
+                          ? "warning"
+                          : "success"
+                    }
+                  >
+                    {tool.riskLevel}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-ink-dim">
+                  {tool.description}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Code engine: OpenCode MCP servers */}
+      <section className="rounded-xl border border-border bg-surface p-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold text-ink">OpenCode MCP 服务器</h3>
+            <p className="mt-0.5 text-[11px] text-ink-dim">
+              代码模式读取 OpenCode 的 MCP 配置，而非 Matrix Chat 注册表
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Badge variant={mode === "code" ? "code" : "muted"}>
+              {mode === "code" ? "当前引擎" : "Code"}
+            </Badge>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => void loadServers()}
+              title="重新加载"
+            >
+              <RefreshIcon className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {servers === null ? (
+          <div className="py-4 text-center font-mono text-xs text-ink-dim">
+            加载 OpenCode MCP 服务器中...
+          </div>
+        ) : servers.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-4 text-center">
+            <TerminalIcon className="h-5 w-5 text-ink-dim" />
+            <p className="text-xs font-medium text-ink-muted">暂无 OpenCode MCP 服务器</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {servers.map((server) => (
+              <div
+                key={server.name}
+                className="rounded-lg border border-border bg-canvas/60 p-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-mono text-xs font-semibold text-ink">
+                    {server.title || server.name}
+                  </span>
+                  <Badge
+                    variant={
+                      server.status === "connected"
+                        ? "success"
+                        : server.status === "failed" || server.status === "needs_auth"
+                          ? "danger"
+                          : "warning"
+                    }
+                  >
+                    {server.status}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-ink-dim">{server.name}</p>
+              </div>
+            ))}
+          </div>
         )}
       </section>
     </div>
