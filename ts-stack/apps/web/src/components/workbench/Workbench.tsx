@@ -364,6 +364,7 @@ export function Workbench() {
           mcpTools={wb.mcpTools}
           workspacePath={wb.workspacePath}
           modelTier={wb.modelTier}
+          health={wb.health}
           onPickFolder={wb.pickWorkspaceFolder}
           onClose={() => setSettingsOpen(false)}
         />

@@ -1,7 +1,7 @@
 "use client";
 
 import type { InteractionMode } from "@matrix-agent/shared-types";
-import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
+import type { HealthStatus, MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, XIcon } from "../icons.tsx";
@@ -28,6 +28,7 @@ export interface SettingsDialogProps {
   mcpTools: MCPToolSummary[];
   workspacePath: string;
   modelTier: string;
+  health: HealthStatus | null;
   onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
   onClose: () => void;
 }
@@ -44,6 +45,7 @@ export function SettingsDialog({
   mcpTools,
   workspacePath,
   modelTier,
+  health,
   onPickFolder,
   onClose,
 }: SettingsDialogProps) {
@@ -114,7 +116,7 @@ export function SettingsDialog({
             ) : section === "network" ? (
               <NetworkPanel client={client} modelTier={modelTier} />
             ) : section === "mcp" ? (
-              <McpPanel client={client} mode={mode} mcpTools={mcpTools} workspacePath={workspacePath} />
+              <McpPanel client={client} mode={mode} mcpTools={mcpTools} workspacePath={workspacePath} health={health} />
             ) : section === "observability" ? (
               <ObservabilityPanel client={client} />
             ) : (

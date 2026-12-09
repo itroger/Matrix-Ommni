@@ -18,10 +18,13 @@ import type {
   TelemetrySummary,
   WorkflowRunResult,
   WorkflowSummary,
+  HealthStatus,
+  TranscriptEntry,
 } from "@matrix-agent/client-sdk";
 import type { InteractionMode } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
+import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
 import { FolderIcon, RefreshIcon, SearchIcon, TerminalIcon, TrashIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
@@ -1279,13 +1282,22 @@ export function McpPanel({
   mode,
   mcpTools,
   workspacePath,
+  health,
 }: {
   client: OmniClient;
   mode: InteractionMode;
   mcpTools: MCPToolSummary[];
   workspacePath: string;
+  health: HealthStatus | null;
 }) {
   const [servers, setServers] = useState<OpenCodeMCPServer[] | null>(null);
+
+  // Tool-call usage for the active transcript. Subscribed here (inside the
+  // settings dialog) rather than through the Workbench root so per-token
+  // stream updates never re-render the whole workbench — mirrors the macOS
+  // `InspectorMcpTab` live aggregation.
+  const transcript = useOmniWorkbenchStore((s) => s.transcript);
+  const toolUsage = useMemo(() => aggregateToolUsage(transcript), [transcript]);
 
   const loadServers = useCallback(async () => {
     setServers(null);
@@ -1302,6 +1314,37 @@ export function McpPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3.5">
+      {/* Service health: tool gateway + image generation + OpenCode V2
+          (macOS `InspectorMcpTab` "MCP 工具服务" parity) */}
+      <section className="rounded-xl border border-border bg-surface p-3">
+        <div className="mb-2">
+          <h3 className="text-xs font-semibold text-ink">MCP 工具服务</h3>
+          <p className="mt-0.5 text-[11px] text-ink-dim">工具网关与配套服务健康状态</p>
+        </div>
+        <div className="flex flex-col gap-2">
+          <StatusRow
+            title="MCP 工具总数"
+            value={String(health?.services.mcpToolsCount ?? 0)}
+          />
+          {health?.services.imageGen && (
+            <StatusRow
+              title="图像生成"
+              value={health.services.imageGen.ok ? health.services.imageGen.model : "standby"}
+              ok={health.services.imageGen.ok}
+              error={health.services.imageGen.error}
+            />
+          )}
+          {health?.services.opencodeV2 && (
+            <StatusRow
+              title="OpenCode V2"
+              value={health.services.opencodeV2.version ?? (health.services.opencodeV2.ok ? "online" : "offline")}
+              ok={health.services.opencodeV2.ok}
+              error={health.services.opencodeV2.error}
+            />
+          )}
+        </div>
+      </section>
+
       {/* Chat engine: Matrix Chat MCP tool registry */}
       <section className="rounded-xl border border-border bg-surface p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
@@ -1417,6 +1460,90 @@ export function McpPanel({
           </div>
         )}
       </section>
+
+      {/* Session tool usage (macOS `InspectorMcpTab` "本会话工具调用" parity) */}
+      <section className="rounded-xl border border-border bg-surface p-3">
+        <div className="mb-2">
+          <h3 className="text-xs font-semibold text-ink">本会话工具调用</h3>
+          <p className="mt-0.5 text-[11px] text-ink-dim">当前会话中各工具的调用统计</p>
+        </div>
+
+        {toolUsage.length === 0 ? (
+          <p className="py-2 text-xs text-ink-dim">当前会话还没有工具调用记录。</p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {toolUsage.map((summary) => (
+              <div
+                key={summary.name}
+                className="flex items-center gap-2 rounded-lg border border-border bg-canvas/60 px-2.5 py-1.5"
+              >
+                <span className="truncate font-mono text-xs text-ink-muted">{summary.name}</span>
+                <span className="flex-1" />
+                {summary.running > 0 && <Badge variant="muted">运行 {summary.running}</Badge>}
+                {summary.success > 0 && <Badge variant="success">成功 {summary.success}</Badge>}
+                {summary.failed > 0 && <Badge variant="danger">失败 {summary.failed}</Badge>}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** macOS `InspectorMcpTab.ToolUsageSummary` parity (per-tool call counts). */
+interface ToolUsageSummary {
+  name: string;
+  running: number;
+  success: number;
+  failed: number;
+}
+
+function aggregateToolUsage(transcript: TranscriptEntry[]): ToolUsageSummary[] {
+  const map = new Map<string, ToolUsageSummary>();
+  for (const entry of transcript) {
+    for (const tool of entry.tools) {
+      const summary =
+        map.get(tool.toolName) ?? { name: tool.toolName, running: 0, success: 0, failed: 0 };
+      if (tool.status === "running") summary.running += 1;
+      else if (tool.status === "success") summary.success += 1;
+      else summary.failed += 1;
+      map.set(tool.toolName, summary);
+    }
+  }
+  return [...map.values()].sort(
+    (a, b) => b.running + b.success + b.failed - (a.running + a.success + a.failed),
+  );
+}
+
+/** macOS `InspectorMcpTab.statusRow` parity: label + value with health dot. */
+function StatusRow({
+  title,
+  value,
+  ok,
+  error,
+}: {
+  title: string;
+  value: string;
+  ok?: boolean;
+  error?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1 rounded-lg border border-border bg-canvas/60 px-2.5 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-ink-muted">{title}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          {ok !== undefined && (
+            <span
+              className={cn("h-1.5 w-1.5 shrink-0 rounded-full", ok ? "bg-sage" : "bg-crimson")}
+            />
+          )}
+          <span className="truncate font-mono text-[11px] text-ink">{value}</span>
+        </span>
+      </div>
+      {error && error.length > 0 && (
+        <p className="line-clamp-3 text-[10.5px] leading-relaxed text-crimson">{error}</p>
+      )}
     </div>
   );
 }
