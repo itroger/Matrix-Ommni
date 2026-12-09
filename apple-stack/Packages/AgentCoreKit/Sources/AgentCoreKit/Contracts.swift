@@ -115,6 +115,191 @@ public struct OpenCodeMCPServer: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// OpenCode slash command — mirrors `GET /api/v1/opencode/commands`.
+public struct OpenCodeCommandInfo: Codable, Sendable, Equatable, Identifiable {
+    public let name: String
+    public let description: String?
+
+    public var id: String { name }
+
+    public init(name: String, description: String? = nil) {
+        self.name = name
+        self.description = description
+    }
+}
+
+/// OpenCode skill — mirrors `GET /api/v1/opencode/skills`.
+public struct OpenCodeSkillInfo: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let description: String?
+    public let autoinvoke: Bool?
+    public let path: String
+    public let content: String
+
+    public init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        autoinvoke: Bool? = nil,
+        path: String,
+        content: String
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.autoinvoke = autoinvoke
+        self.path = path
+        self.content = content
+    }
+}
+
+/// Source descriptor for an OpenCode reference.
+public enum OpenCodeReferenceSource: Codable, Sendable, Equatable {
+    case local(path: String)
+    case git(repository: String, branch: String?)
+
+    private enum CodingKeys: String, CodingKey {
+        case type, path, repository, branch
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "local":
+            self = .local(path: try container.decode(String.self, forKey: .path))
+        case "git":
+            self = .git(
+                repository: try container.decode(String.self, forKey: .repository),
+                branch: try container.decodeIfPresent(String.self, forKey: .branch)
+            )
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: container,
+                debugDescription: "Unknown OpenCodeReferenceSource type: \(type)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .local(let path):
+            try container.encode("local", forKey: .type)
+            try container.encode(path, forKey: .path)
+        case .git(let repository, let branch):
+            try container.encode("git", forKey: .type)
+            try container.encode(repository, forKey: .repository)
+            try container.encodeIfPresent(branch, forKey: .branch)
+        }
+    }
+}
+
+/// OpenCode reference — mirrors `GET /api/v1/opencode/references`.
+public struct OpenCodeReferenceInfo: Codable, Sendable, Equatable, Identifiable {
+    public let name: String
+    public let path: String
+    public let description: String?
+    public let hidden: Bool?
+    public let source: OpenCodeReferenceSource
+
+    public var id: String { name }
+
+    public init(
+        name: String,
+        path: String,
+        description: String? = nil,
+        hidden: Bool? = nil,
+        source: OpenCodeReferenceSource
+    ) {
+        self.name = name
+        self.path = path
+        self.description = description
+        self.hidden = hidden
+        self.source = source
+    }
+}
+
+/// OpenCode workspace filesystem entry — mirrors `fs/find` and `fs/list`.
+public struct OpenCodeFsEntry: Codable, Sendable, Equatable, Identifiable {
+    public let path: String
+    public let type: String
+
+    public var id: String { path }
+
+    public init(path: String, type: String) {
+        self.path = path
+        self.type = type
+    }
+}
+
+/// OpenCode file read result — mirrors `fs/read` and `skills/:skillId/file`.
+public struct OpenCodeFileReadResult: Codable, Sendable, Equatable {
+    public let path: String
+    public let content: String
+    public let encoding: String
+    public let sizeBytes: Int
+
+    public init(path: String, content: String, encoding: String, sizeBytes: Int) {
+        self.path = path
+        self.content = content
+        self.encoding = encoding
+        self.sizeBytes = sizeBytes
+    }
+}
+
+/// OpenCode file write result — mirrors `POST /api/v1/opencode/fs/write`.
+public struct OpenCodeFsWriteResult: Codable, Sendable, Equatable {
+    public let path: String
+
+    public init(path: String) {
+        self.path = path
+    }
+}
+
+/// Response for `POST /api/v1/sessions/:id/command`.
+public struct SessionCommandResponse: Codable, Sendable, Equatable {
+    public let accepted: Bool
+    public let messageId: String
+    public let mode: InteractionMode
+    public let command: String
+
+    public init(accepted: Bool, messageId: String, mode: InteractionMode, command: String) {
+        self.accepted = accepted
+        self.messageId = messageId
+        self.mode = mode
+        self.command = command
+    }
+}
+
+/// Response for `POST /api/v1/sessions/:id/skill`.
+public struct SessionSkillResponse: Codable, Sendable, Equatable {
+    public let activated: Bool
+    public let skillId: String
+    public let sessionId: String
+    public let accepted: Bool?
+    public let messageId: String?
+    public let opencodeSessionId: String?
+
+    public init(
+        activated: Bool,
+        skillId: String,
+        sessionId: String,
+        accepted: Bool? = nil,
+        messageId: String? = nil,
+        opencodeSessionId: String? = nil
+    ) {
+        self.activated = activated
+        self.skillId = skillId
+        self.sessionId = sessionId
+        self.accepted = accepted
+        self.messageId = messageId
+        self.opencodeSessionId = opencodeSessionId
+    }
+}
+
 // MARK: - Display helpers
 
 extension InteractionMode {

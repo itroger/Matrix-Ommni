@@ -24,6 +24,7 @@ import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics-routes.ts";
+import { registerOpenCodeRoutes } from "./routes/opencode-routes.ts";
 import { registerPushRoutes } from "./routes/push-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
 import {
@@ -312,6 +313,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     approvalGate,
     turns,
     discardPartialOnStop,
+  });
+  registerOpenCodeRoutes(app, {
+    config,
+    store,
+    opencodeEngine,
+    turns,
   });
   registerPushRoutes(app, { store });
   registerDiagnosticsRoutes(app);

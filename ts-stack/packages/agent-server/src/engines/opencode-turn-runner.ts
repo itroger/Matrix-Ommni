@@ -1,7 +1,14 @@
 import type { OpenCodeClient } from "@opencode/client";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import type { ApprovalRiskLevel, Session, TranscriptPart } from "@matrix-agent/shared-types";
+import type {
+  ApprovalRiskLevel,
+  OpenCodeAgentMention,
+  OpenCodeFileReference,
+  OpenCodeSkillMention,
+  Session,
+  TranscriptPart,
+} from "@matrix-agent/shared-types";
 import type { CoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
 import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
@@ -32,12 +39,30 @@ export interface OpenCodeTurnContext {
   };
 }
 
-export interface OpenCodePromptFile {
-  uri: string;
-  source: { type: "inline" };
-  name?: string;
-  description?: string;
-}
+export type OpenCodePromptFile = OpenCodeFileReference;
+
+export type OpenCodeTurnDispatch =
+  | {
+      kind: "prompt";
+      text: string;
+      files?: OpenCodePromptFile[];
+      agents?: OpenCodeAgentMention[];
+      skills?: OpenCodeSkillMention[];
+    }
+  | {
+      kind: "command";
+      name: string;
+      text: string;
+      files?: OpenCodePromptFile[];
+      agents?: OpenCodeAgentMention[];
+      skills?: OpenCodeSkillMention[];
+      delivery?: "steer" | "queue";
+    }
+  | {
+      kind: "skill";
+      id: string;
+      resume: boolean;
+    };
 
 /**
  * Classifies an OpenCode `permission.asked` payload.
@@ -192,12 +217,20 @@ export async function runOpenCodeTurn(
   ctx: OpenCodeTurnContext,
   session: Session,
   workspacePath: string,
-  prompt: string,
+  dispatchOrPrompt: string | OpenCodeTurnDispatch,
   assistantMessageId: string,
   model: { providerID: string; id: string },
   signal?: AbortSignal,
   promptFiles?: OpenCodePromptFile[],
 ): Promise<OpenCodeTurnResult> {
+  const dispatch: OpenCodeTurnDispatch =
+    typeof dispatchOrPrompt === "string"
+      ? {
+          kind: "prompt",
+          text: dispatchOrPrompt,
+          ...(promptFiles?.length ? { files: promptFiles } : {}),
+        }
+      : dispatchOrPrompt;
   const timeoutMs = ctx.config.OPENCODE_TIMEOUT_MS;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -624,11 +657,32 @@ export async function runOpenCodeTurn(
     }
 
     turnStartedAt = Date.now();
-    const promptPromise = client.session.prompt({
-      sessionID: opencodeSessionId,
-      text: prompt,
-      ...(promptFiles?.length ? { files: promptFiles } : {}),
-    });
+    let promptPromise: Promise<unknown>;
+    if (dispatch.kind === "command") {
+      promptPromise = client.session.command({
+        sessionID: opencodeSessionId,
+        name: dispatch.name,
+        text: dispatch.text,
+        ...(dispatch.files?.length ? { files: dispatch.files } : {}),
+        ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
+        ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
+        ...(dispatch.delivery ? { delivery: dispatch.delivery } : {}),
+      });
+    } else if (dispatch.kind === "skill") {
+      promptPromise = client.experimental.session.skill({
+        sessionID: opencodeSessionId,
+        id: dispatch.id,
+        resume: dispatch.resume,
+      });
+    } else {
+      promptPromise = client.session.prompt({
+        sessionID: opencodeSessionId,
+        text: dispatch.text,
+        ...(dispatch.files?.length ? { files: dispatch.files } : {}),
+        ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
+        ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
+      });
+    }
     void promptPromise.catch((err) => {
       promptError = err;
       streamController.abort();

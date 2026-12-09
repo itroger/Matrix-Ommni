@@ -324,6 +324,223 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).servers
     }
 
+    public func listOpenCodeCommands(workspacePath: String? = nil) async throws -> [OpenCodeCommandInfo] {
+        struct Response: Decodable { let commands: [OpenCodeCommandInfo] }
+        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
+        let url = try makeURL(path: "api/v1/opencode/commands", queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).commands
+    }
+
+    public func listOpenCodeSkills(workspacePath: String? = nil) async throws -> [OpenCodeSkillInfo] {
+        struct Response: Decodable { let skills: [OpenCodeSkillInfo] }
+        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
+        let url = try makeURL(path: "api/v1/opencode/skills", queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).skills
+    }
+
+    public func readOpenCodeSkillFile(
+        skillId: String,
+        path: String,
+        workspacePath: String? = nil
+    ) async throws -> OpenCodeFileReadResult {
+        var queryItems = [URLQueryItem(name: "path", value: path)]
+        if let workspacePath, !workspacePath.isEmpty {
+            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
+        }
+        let encodedId = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? skillId
+        let url = try makeURL(path: "api/v1/opencode/skills/\(encodedId)/file", queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(OpenCodeFileReadResult.self, from: data)
+    }
+
+    public func listOpenCodeReferences(workspacePath: String? = nil) async throws -> [OpenCodeReferenceInfo] {
+        struct Response: Decodable { let references: [OpenCodeReferenceInfo] }
+        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
+        let url = try makeURL(path: "api/v1/opencode/references", queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).references
+    }
+
+    public func findOpenCodeFiles(
+        query: String,
+        type: String? = nil,
+        limit: Int? = nil,
+        workspacePath: String? = nil
+    ) async throws -> [OpenCodeFsEntry] {
+        struct Response: Decodable { let entries: [OpenCodeFsEntry] }
+        var queryItems = [URLQueryItem(name: "query", value: query)]
+        if let type, !type.isEmpty {
+            queryItems.append(URLQueryItem(name: "type", value: type))
+        }
+        if let limit {
+            queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        if let workspacePath, !workspacePath.isEmpty {
+            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
+        }
+        let url = try makeURL(path: "api/v1/opencode/fs/find", queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).entries
+    }
+
+    public func listOpenCodeFiles(
+        path: String? = nil,
+        workspacePath: String? = nil
+    ) async throws -> [OpenCodeFsEntry] {
+        struct Response: Decodable { let entries: [OpenCodeFsEntry] }
+        var queryItems: [URLQueryItem] = []
+        if let path, !path.isEmpty {
+            queryItems.append(URLQueryItem(name: "path", value: path))
+        }
+        if let workspacePath, !workspacePath.isEmpty {
+            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
+        }
+        let url = try makeURL(
+            path: "api/v1/opencode/fs/list",
+            queryItems: queryItems.isEmpty ? nil : queryItems
+        )
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).entries
+    }
+
+    public func readOpenCodeFile(
+        path: String,
+        workspacePath: String? = nil
+    ) async throws -> OpenCodeFileReadResult {
+        var queryItems = [URLQueryItem(name: "path", value: path)]
+        if let workspacePath, !workspacePath.isEmpty {
+            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
+        }
+        let url = try makeURL(path: "api/v1/opencode/fs/read", queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(OpenCodeFileReadResult.self, from: data)
+    }
+
+    public func writeOpenCodeFile(
+        path: String,
+        content: String,
+        encoding: String = "utf8",
+        workspacePath: String? = nil
+    ) async throws -> OpenCodeFsWriteResult {
+        struct Payload: Encodable {
+            let workspace: String?
+            let path: String
+            let content: String
+            let encoding: String
+        }
+        let url = try makeURL(path: "api/v1/opencode/fs/write")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(
+            Payload(workspace: workspacePath, path: path, content: content, encoding: encoding)
+        )
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(OpenCodeFsWriteResult.self, from: data)
+    }
+
+    public func runSessionCommand(
+        sessionId: String,
+        name: String,
+        text: String = "",
+        platform: ClientPlatform = .macos,
+        modelTier: ModelTier? = nil,
+        localModelId: String? = nil
+    ) async throws -> SessionCommandResponse {
+        struct Payload: Encodable {
+            let name: String
+            let text: String
+            let platform: ClientPlatform
+            let modelTier: ModelTier?
+            let localModelId: String?
+        }
+        let encodedId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let url = try makeURL(path: "api/v1/sessions/\(encodedId)/command")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(
+            Payload(
+                name: name,
+                text: text,
+                platform: platform,
+                modelTier: modelTier,
+                localModelId: localModelId
+            )
+        )
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(SessionCommandResponse.self, from: data)
+    }
+
+    public func activateSessionSkill(
+        sessionId: String,
+        id: String,
+        resume: Bool = false,
+        platform: ClientPlatform = .macos,
+        modelTier: ModelTier? = nil,
+        localModelId: String? = nil
+    ) async throws -> SessionSkillResponse {
+        struct Payload: Encodable {
+            let id: String
+            let resume: Bool
+            let platform: ClientPlatform
+            let modelTier: ModelTier?
+            let localModelId: String?
+        }
+        let encodedId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let url = try makeURL(path: "api/v1/sessions/\(encodedId)/skill")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&request)
+        request.httpBody = try encoder.encode(
+            Payload(
+                id: id,
+                resume: resume,
+                platform: platform,
+                modelTier: modelTier,
+                localModelId: localModelId
+            )
+        )
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(SessionSkillResponse.self, from: data)
+    }
+
     // MARK: - APNs Push Registration
 
     /// Registers / refreshes this device's APNs tokens with the agent server so

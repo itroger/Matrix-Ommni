@@ -11,6 +11,18 @@ import {
   type Message,
   type OmniSSEEvent,
   OmniSSEEventSchema,
+  type OpenCodeAgentMention,
+  type OpenCodeCommandInfo,
+  type OpenCodeFileReadResult,
+  type OpenCodeFileReference,
+  type OpenCodeFsEntry,
+  type OpenCodeFsWriteRequest,
+  type OpenCodeFsWriteResult,
+  type OpenCodeMentionRange,
+  type OpenCodeReferenceInfo,
+  type OpenCodeReferenceSource,
+  type OpenCodeSkillInfo,
+  type OpenCodeSkillMention,
   type QueuedTurnSnapshot,
   type RagDocumentSummary,
   type RagIngestPathResult,
@@ -19,6 +31,10 @@ import {
   type RagStats,
   type SendMessageRequest,
   type Session,
+  type SessionCommandRequest,
+  type SessionCommandResponse,
+  type SessionSkillRequest,
+  type SessionSkillResponse,
   type SpecialistAgentInfo,
   type SwitchModeRequest,
   type TelemetrySpanRecord,
@@ -61,6 +77,22 @@ export type {
   AgentNetworkRunResult,
   TelemetrySpanRecord,
   TelemetrySummary,
+  OpenCodeCommandInfo,
+  OpenCodeSkillInfo,
+  OpenCodeReferenceSource,
+  OpenCodeReferenceInfo,
+  OpenCodeFsEntry,
+  OpenCodeFileReadResult,
+  OpenCodeFsWriteRequest,
+  OpenCodeFsWriteResult,
+  OpenCodeMentionRange,
+  OpenCodeFileReference,
+  OpenCodeAgentMention,
+  OpenCodeSkillMention,
+  SessionCommandRequest,
+  SessionCommandResponse,
+  SessionSkillRequest,
+  SessionSkillResponse,
 } from "@matrix-agent/shared-types";
 
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
@@ -208,6 +240,137 @@ export class OmniClient {
     if (!res.ok) throw new Error(`listOpenCodeMCP failed: ${res.status}`);
     const data = (await res.json()) as { servers: OpenCodeMCPServer[] };
     return data.servers;
+  }
+
+  async listOpenCodeCommands(workspacePath?: string): Promise<OpenCodeCommandInfo[]> {
+    const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/commands${query}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listOpenCodeCommands failed: ${res.status}`);
+    const data = (await res.json()) as { commands: OpenCodeCommandInfo[] };
+    return data.commands;
+  }
+
+  async listOpenCodeSkills(workspacePath?: string): Promise<OpenCodeSkillInfo[]> {
+    const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/skills${query}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listOpenCodeSkills failed: ${res.status}`);
+    const data = (await res.json()) as { skills: OpenCodeSkillInfo[] };
+    return data.skills;
+  }
+
+  async readOpenCodeSkillFile(
+    skillId: string,
+    path: string,
+    workspacePath?: string,
+  ): Promise<OpenCodeFileReadResult> {
+    const params = new URLSearchParams({ path });
+    if (workspacePath) params.set("workspace", workspacePath);
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/opencode/skills/${encodeURIComponent(skillId)}/file?${params.toString()}`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) throw new Error(`readOpenCodeSkillFile failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as OpenCodeFileReadResult;
+  }
+
+  async listOpenCodeReferences(workspacePath?: string): Promise<OpenCodeReferenceInfo[]> {
+    const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/references${query}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listOpenCodeReferences failed: ${res.status}`);
+    const data = (await res.json()) as { references: OpenCodeReferenceInfo[] };
+    return data.references;
+  }
+
+  async findOpenCodeFiles(options: {
+    query: string;
+    type?: "file" | "directory";
+    limit?: number;
+    workspacePath?: string;
+  }): Promise<OpenCodeFsEntry[]> {
+    const params = new URLSearchParams({ query: options.query });
+    if (options.type) params.set("type", options.type);
+    if (options.limit !== undefined) params.set("limit", String(options.limit));
+    if (options.workspacePath) params.set("workspace", options.workspacePath);
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/find?${params.toString()}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`findOpenCodeFiles failed: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { entries: OpenCodeFsEntry[] };
+    return data.entries;
+  }
+
+  async listOpenCodeFiles(options?: {
+    path?: string;
+    workspacePath?: string;
+  }): Promise<OpenCodeFsEntry[]> {
+    const params = new URLSearchParams();
+    if (options?.path) params.set("path", options.path);
+    if (options?.workspacePath) params.set("workspace", options.workspacePath);
+    const qs = params.toString();
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/list${qs ? `?${qs}` : ""}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listOpenCodeFiles failed: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { entries: OpenCodeFsEntry[] };
+    return data.entries;
+  }
+
+  async readOpenCodeFile(path: string, workspacePath?: string): Promise<OpenCodeFileReadResult> {
+    const params = new URLSearchParams({ path });
+    if (workspacePath) params.set("workspace", workspacePath);
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/read?${params.toString()}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`readOpenCodeFile failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as OpenCodeFileReadResult;
+  }
+
+  async writeOpenCodeFile(input: OpenCodeFsWriteRequest): Promise<OpenCodeFsWriteResult> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/write`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`writeOpenCodeFile failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as OpenCodeFsWriteResult;
+  }
+
+  async runSessionCommand(
+    sessionId: string,
+    input: Partial<Omit<SessionCommandRequest, "name">> & { name: string },
+  ): Promise<SessionCommandResponse> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/command`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(input),
+      },
+    );
+    if (!res.ok) throw new Error(`runSessionCommand failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as SessionCommandResponse;
+  }
+
+  async activateSessionSkill(
+    sessionId: string,
+    input: Partial<Omit<SessionSkillRequest, "id">> & { id: string },
+  ): Promise<SessionSkillResponse> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/skill`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(input),
+      },
+    );
+    if (!res.ok) throw new Error(`activateSessionSkill failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as SessionSkillResponse;
   }
 
   async listForms(sessionId: string): Promise<FormRequest[]> {

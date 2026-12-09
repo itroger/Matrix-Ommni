@@ -2,9 +2,19 @@ import { resolve } from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type {
+  ClientPlatform,
   FormRequest,
+  ModelTier,
+  OpenCodeCommandInfo,
+  OpenCodeFileReadResult,
+  OpenCodeFsEntry,
+  OpenCodeFsWriteResult,
+  OpenCodeReferenceInfo,
+  OpenCodeSkillInfo,
   SendMessageRequest,
   Session,
+  SessionCommandRequest,
+  SessionSkillRequest,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
 import {
@@ -32,7 +42,23 @@ import {
   revertRemoteToUserTurnCount as revertOpencodeRemoteSession,
   syncSessionTitle as syncOpencodeSessionTitle,
 } from "./opencode-session-sync.ts";
-import { runOpenCodeTurn, type OpenCodePromptFile } from "./opencode-turn-runner.ts";
+import {
+  findOpencodeFiles,
+  listOpencodeCommands,
+  listOpencodeFiles,
+  listOpencodeReferences,
+  listOpencodeSkills,
+  readOpencodeFile,
+  readOpencodeSkillFile,
+  writeOpencodeFile,
+} from "./opencode-capabilities.ts";
+import {
+  ensureRemoteSession,
+  runOpenCodeTurn,
+  type OpenCodePromptFile,
+  type OpenCodeTurnContext,
+  type OpenCodeTurnDispatch,
+} from "./opencode-turn-runner.ts";
 
 export interface OpenCodeEngineDeps {
   config: CoreConfig;
@@ -185,48 +211,31 @@ export class OpenCodeV2Engine {
     }
   }
 
-  async handleMessage(
+  private turnContext(): OpenCodeTurnContext {
+    return {
+      config: this.deps.config,
+      store: this.deps.store,
+      bus: this.deps.bus,
+      approvalGate: this.deps.approvalGate,
+      resolveClient: () => this.resolveClient(),
+      ensuredSessions: {
+        get: (remoteId) => this.ensuredSessions.get(remoteId),
+        set: (remoteId, state) => this.touchEnsuredSession(remoteId, state),
+      },
+    };
+  }
+
+  private async prepareExecution(
     session: Session,
-    input: SendMessageRequest,
-    assistantMessageId: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
+    options: {
+      modelTier?: ModelTier;
+      localModelId?: string;
+    },
+  ) {
     const workspacePath =
       session.workspacePath ?? resolve(expandUserPath(this.deps.config.OPENCODE_DEFAULT_WORKSPACE));
-    const tier = input.modelTier ?? session.modelTier;
-    const resolved = this.deps.modelRouter.resolve(
-      tier,
-      "code",
-      input.localModelId,
-    );
-
-    // Matrix memory/editor context is delivered as an OpenCode synthetic
-    // message so it never pollutes the user's prompt/history.
-    const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "code");
-    const editorContext = input.context?.activeFilePath
-      ? `[Editor Context] File: ${input.context.activeFilePath}${
-          input.context.cursorLine ? `:${input.context.cursorLine}` : ""
-        }`
-      : "";
-    const contextPreamble = [memoryContext, editorContext].filter(Boolean).join("\n\n");
-    const promptFiles: OpenCodePromptFile[] = [
-      ...(contextPreamble
-        ? [
-            {
-              uri: `data:text/markdown;base64,${Buffer.from(contextPreamble, "utf8").toString("base64")}`,
-              source: { type: "inline" as const },
-              name: "matrix-context.md",
-              description: "Matrix memory and editor context",
-            },
-          ]
-        : []),
-      ...(input.attachments ?? []).map((attachment) => ({
-        uri: `data:${attachment.mime};base64,${attachment.data}`,
-        source: { type: "inline" as const },
-        name: attachment.name,
-        description: "User attachment",
-      })),
-    ];
+    const tier = options.modelTier ?? session.modelTier;
+    const resolved = this.deps.modelRouter.resolve(tier, "code", options.localModelId);
 
     const opencodeHealth = await this.checkHealth();
     if (!opencodeHealth.ok) {
@@ -238,10 +247,7 @@ export class OpenCodeV2Engine {
       );
     }
 
-    // OpenCode executes both providers natively via generated config entries.
     if (resolved.isLocal) {
-      // A model that backs the VLM channel (MLX_VLM_MODEL) is served by
-      // `mlx_vlm.server` (:8083), not the text-only :8080 endpoint.
       if (resolved.provider === "mlx-vlm") {
         await this.ensureLocalVlmProviderConfig();
       } else {
@@ -257,15 +263,66 @@ export class OpenCodeV2Engine {
         : { providerID: "mlx-local", id: resolved.modelId }
       : { providerID: "deepseek-direct", id: resolved.modelId };
 
+    return { workspacePath, resolved, opencodeHealth, openCodeModel };
+  }
+
+  private async buildContextPromptFiles(
+    session: Session,
+    context?: SendMessageRequest["context"],
+    attachments?: SendMessageRequest["attachments"],
+  ): Promise<OpenCodePromptFile[]> {
+    const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "code");
+    const editorContext = context?.activeFilePath
+      ? `[Editor Context] File: ${context.activeFilePath}${
+          context.cursorLine ? `:${context.cursorLine}` : ""
+        }`
+      : "";
+    const contextPreamble = [memoryContext, editorContext].filter(Boolean).join("\n\n");
+    return [
+      ...(contextPreamble
+        ? [
+            {
+              uri: `data:text/markdown;base64,${Buffer.from(contextPreamble, "utf8").toString("base64")}`,
+              source: { type: "inline" as const },
+              name: "matrix-context.md",
+              description: "Matrix memory and editor context",
+            },
+          ]
+        : []),
+      ...(attachments ?? []).map((attachment) => ({
+        uri: `data:${attachment.mime};base64,${attachment.data}`,
+        source: { type: "inline" as const },
+        name: attachment.name,
+        description: "User attachment",
+      })),
+    ];
+  }
+
+  private async executeOpenCodeTurn(
+    session: Session,
+    options: {
+      platform: ClientPlatform;
+      modelTier?: ModelTier;
+      localModelId?: string;
+      dispatch: OpenCodeTurnDispatch;
+      assistantMessageId: string;
+      signal?: AbortSignal;
+      extraMetadata?: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    const { workspacePath, resolved, opencodeHealth, openCodeModel } =
+      await this.prepareExecution(session, {
+        modelTier: options.modelTier,
+        localModelId: options.localModelId,
+      });
+
     this.deps.bus.emit(session.id, "message.started", {
-      messageId: assistantMessageId,
+      messageId: options.assistantMessageId,
       engine: "opencode",
       modelId: resolved.modelId,
     });
 
     const runOpenCode = async () => {
-      // Swap the single MLX server onto the requested weights while holding the
-      // queue lock (OpenCode talks to the same local endpoints).
       if (resolved.isLocal) {
         if (resolved.provider === "mlx-vlm") {
           await this.deps.vlmModels.ensureLoaded(resolved.modelId);
@@ -274,24 +331,13 @@ export class OpenCodeV2Engine {
         }
       }
       return runOpenCodeTurn(
-        {
-          config: this.deps.config,
-          store: this.deps.store,
-          bus: this.deps.bus,
-          approvalGate: this.deps.approvalGate,
-          resolveClient: () => this.resolveClient(),
-          ensuredSessions: {
-            get: (remoteId) => this.ensuredSessions.get(remoteId),
-            set: (remoteId, state) => this.touchEnsuredSession(remoteId, state),
-          },
-        },
+        this.turnContext(),
         session,
         workspacePath,
-        input.content,
-        assistantMessageId,
+        options.dispatch,
+        options.assistantMessageId,
         openCodeModel,
-        signal,
-        promptFiles,
+        options.signal,
       );
     };
 
@@ -300,26 +346,15 @@ export class OpenCodeV2Engine {
           resolved,
           `opencode:mlx:${session.id}`,
           runOpenCode,
-          { priority: "normal", signal },
+          { priority: "normal", signal: options.signal },
         )
       : await runOpenCode();
 
-    // `runOpenCodeTurn` resolves (instead of throwing) after an interrupt, so
-    // an aborted turn still reaches this point with a half-finished result.
-    // The stop path already owns finalization: `finalize-stopped-turn`
-    // persists the live snapshot (skipping entirely for truncate/delete,
-    // which set `discardPartialOnStop`) and emits the single
-    // `message.completed { interrupted: true }`. Persisting or emitting here
-    // too would resurrect discarded output after truncate/delete and send a
-    // duplicate `message.completed` — so an aborted turn returns silently.
-    if (signal?.aborted) return;
+    if (options.signal?.aborted) return;
 
     const liveSnap = this.deps.bus.getActiveStream(session.id);
     const parts = result.parts ?? [];
     const authoritative = result.authoritative;
-    // The authoritative message wins. Only fall back to the live snapshot when
-    // OpenCode could not be queried, so a dropped `.ended` event can never
-    // replace a fully streamed answer with an empty body.
     const fullText =
       result.text.trim().length > 0
         ? result.text
@@ -353,7 +388,7 @@ export class OpenCodeV2Engine {
         sessionId: session.id,
         role: "assistant",
         mode: "code",
-        platform: input.platform,
+        platform: options.platform,
         content: fullText,
         metadata: {
           engine: "opencode",
@@ -361,6 +396,7 @@ export class OpenCodeV2Engine {
           opencodeServerUsed: true,
           modelId: resolved.modelId,
           opencodeVersion: opencodeHealth.version ?? "2.x",
+          ...(options.extraMetadata ?? {}),
           ...(parts.length ? { parts, partsVersion: 1 } : {}),
           ...(result.finish ? { finish: result.finish } : {}),
           ...(result.error ? { error: result.error } : {}),
@@ -381,7 +417,7 @@ export class OpenCodeV2Engine {
     }
 
     this.deps.bus.emit(session.id, "message.completed", {
-      messageId: assistantMessageId,
+      messageId: options.assistantMessageId,
       content: fullText,
       engine: "opencode",
       modelId: resolved.modelId,
@@ -391,6 +427,111 @@ export class OpenCodeV2Engine {
       ...(result.interrupted ? { interrupted: true } : {}),
       ...(reasoningText ? { reasoning: reasoningText } : {}),
       ...(result.usage ? { usage: result.usage } : {}),
+    });
+  }
+
+  async handleMessage(
+    session: Session,
+    input: SendMessageRequest,
+    assistantMessageId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const promptFiles = await this.buildContextPromptFiles(
+      session,
+      input.context,
+      input.attachments,
+    );
+    await this.executeOpenCodeTurn(session, {
+      platform: input.platform,
+      modelTier: input.modelTier,
+      localModelId: input.localModelId,
+      assistantMessageId,
+      signal,
+      dispatch: {
+        kind: "prompt",
+        text: input.content,
+        ...(promptFiles.length ? { files: promptFiles } : {}),
+      },
+    });
+  }
+
+  /** Executes an OpenCode slash command (`session.command`) as a full streaming turn. */
+  async handleCommand(
+    session: Session,
+    input: SessionCommandRequest,
+    assistantMessageId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const commandName = input.name.replace(/^\/+/, "");
+    const contextFiles = await this.buildContextPromptFiles(
+      session,
+      input.context,
+      input.attachments,
+    );
+    const mergedFiles: OpenCodePromptFile[] = [...contextFiles, ...(input.files ?? [])];
+    await this.executeOpenCodeTurn(session, {
+      platform: input.platform,
+      modelTier: input.modelTier,
+      localModelId: input.localModelId,
+      assistantMessageId,
+      signal,
+      extraMetadata: { opencodeCommand: { name: commandName, text: input.text } },
+      dispatch: {
+        kind: "command",
+        name: commandName,
+        text: input.text,
+        ...(mergedFiles.length ? { files: mergedFiles } : {}),
+        ...(input.agents?.length ? { agents: input.agents } : {}),
+        ...(input.skills?.length ? { skills: input.skills } : {}),
+        ...(input.delivery ? { delivery: input.delivery } : {}),
+      },
+    });
+  }
+
+  /** Activates an OpenCode skill (`session.skill`) without starting a resumed turn. */
+  async activateSkill(
+    session: Session,
+    input: SessionSkillRequest,
+  ): Promise<{ opencodeSessionId: string }> {
+    const { workspacePath, openCodeModel } = await this.prepareExecution(session, {
+      modelTier: input.modelTier,
+      localModelId: input.localModelId,
+    });
+    const client = await this.resolveClient();
+    const opencodeSessionId = await ensureRemoteSession(
+      this.turnContext(),
+      client,
+      session,
+      workspacePath,
+      openCodeModel,
+    );
+    await client.experimental.session.skill({
+      sessionID: opencodeSessionId,
+      id: input.id,
+      resume: false,
+    });
+    return { opencodeSessionId };
+  }
+
+  /** Activates an OpenCode skill (`session.skill` with `resume: true`) as a streaming turn. */
+  async handleSkillResume(
+    session: Session,
+    input: SessionSkillRequest,
+    assistantMessageId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.executeOpenCodeTurn(session, {
+      platform: input.platform,
+      modelTier: input.modelTier,
+      localModelId: input.localModelId,
+      assistantMessageId,
+      signal,
+      extraMetadata: { opencodeSkill: { id: input.id, resume: true } },
+      dispatch: {
+        kind: "skill",
+        id: input.id,
+        resume: true,
+      },
     });
   }
 
@@ -452,7 +593,8 @@ export class OpenCodeV2Engine {
     await cancelOpencodeForm(client, session.opencodeSessionId, formId, message);
   }
 
-  /** Lists MCP servers registered inside OpenCode (Code mode's real tool source). */  async listMcpServers(
+  /** Lists MCP servers registered inside OpenCode (Code mode's real tool source). */
+  async listMcpServers(
     workspacePath?: string,
   ): Promise<Array<{ name: string; title?: string; status: string }>> {
     try {
@@ -468,6 +610,83 @@ export class OpenCodeV2Engine {
     } catch {
       return [];
     }
+  }
+
+  /** Lists slash commands registered in OpenCode for the given workspace. */
+  async listCommands(workspacePath?: string): Promise<OpenCodeCommandInfo[]> {
+    try {
+      const client = await this.resolveClient();
+      return await listOpencodeCommands(client, workspacePath);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Lists skills registered in OpenCode for the given workspace. */
+  async listSkills(workspacePath?: string): Promise<OpenCodeSkillInfo[]> {
+    try {
+      const client = await this.resolveClient();
+      return await listOpencodeSkills(client, workspacePath);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Reads a file bundled inside an OpenCode skill directory. */
+  async readSkillFile(
+    skillId: string,
+    path: string,
+    workspacePath?: string,
+  ): Promise<OpenCodeFileReadResult> {
+    const client = await this.resolveClient();
+    return readOpencodeSkillFile(client, skillId, path, workspacePath);
+  }
+
+  /** Lists references registered in OpenCode for the given workspace. */
+  async listReferences(workspacePath?: string): Promise<OpenCodeReferenceInfo[]> {
+    try {
+      const client = await this.resolveClient();
+      return await listOpencodeReferences(client, workspacePath);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Searches workspace files/directories via OpenCode's `fs.find` API. */
+  async findFiles(options: {
+    query: string;
+    type?: "file" | "directory";
+    limit?: number;
+    workspacePath?: string;
+  }): Promise<OpenCodeFsEntry[]> {
+    const client = await this.resolveClient();
+    return findOpencodeFiles(client, options);
+  }
+
+  /** Lists entries in a workspace directory via OpenCode's `fs.list` API. */
+  async listFiles(options?: {
+    path?: string;
+    workspacePath?: string;
+  }): Promise<OpenCodeFsEntry[]> {
+    const client = await this.resolveClient();
+    return listOpencodeFiles(client, options);
+  }
+
+  /** Reads a workspace file via OpenCode's `fs.read` API. */
+  async readFile(path: string, workspacePath?: string): Promise<OpenCodeFileReadResult> {
+    const client = await this.resolveClient();
+    return readOpencodeFile(client, path, workspacePath);
+  }
+
+  /** Writes a workspace file via OpenCode's `fs.write` API. */
+  async writeFile(
+    path: string,
+    content: string,
+    encoding: "utf8" | "base64",
+    workspacePath?: string,
+  ): Promise<OpenCodeFsWriteResult> {
+    const client = await this.resolveClient();
+    return writeOpencodeFile(client, path, content, encoding, workspacePath);
   }
 
   /** Best-effort title sync so OpenCode TUI/history matches Matrix. */

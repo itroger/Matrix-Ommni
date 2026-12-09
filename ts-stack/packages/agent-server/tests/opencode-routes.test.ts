@@ -1,0 +1,331 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
+import type { Session, SessionCommandRequest, SessionSkillRequest } from "@matrix-agent/shared-types";
+import { OmniClient } from "../../client-sdk/src/index.ts";
+import type { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
+import { SessionTurnQueue } from "../src/turns/turn-queue.ts";
+
+describe("OpenCode HTTP routes & client-sdk integration", () => {
+  let rootDir: string;
+  let workspaceDir: string;
+  let outsideDir: string;
+
+  beforeEach(() => {
+    rootDir = mkdtempSync(join(tmpdir(), "matrix-opencode-routes-"));
+    workspaceDir = join(rootDir, "allowed", "repo");
+    outsideDir = join(rootDir, "outside");
+    mkdirSync(workspaceDir, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(workspaceDir, "README.md"), "# Repo\n");
+    writeFileSync(join(workspaceDir, ".env"), "SECRET=1\n");
+  });
+
+  afterEach(() => {
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  function buildTestApp() {
+    const now = new Date().toISOString();
+    const sessions = new Map<string, Session>([
+      [
+        "code-sess",
+        {
+          id: "code-sess",
+          mode: "code",
+          title: "Code Session",
+          workspacePath: workspaceDir,
+          mastraThreadId: null,
+          opencodeSessionId: "ses_remote_1",
+          modelTier: "local",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      [
+        "chat-sess",
+        {
+          id: "chat-sess",
+          mode: "chat",
+          title: "Chat Session",
+          workspacePath: workspaceDir,
+          mastraThreadId: "thread_1",
+          opencodeSessionId: null,
+          modelTier: "local",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    ]);
+
+    const appendedMessages: Array<Record<string, unknown>> = [];
+    const commandCalls: Array<{ sessionId: string; input: SessionCommandRequest }> = [];
+    const skillActivateCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
+    const skillResumeCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
+
+    const store = {
+      getSession: async (id: string) => sessions.get(id) ?? null,
+      appendMessage: async (msg: Record<string, unknown>) => {
+        appendedMessages.push(msg);
+      },
+    } as unknown as PgVectorStore;
+
+    const opencodeEngine = {
+      listCommands: async () => [{ name: "review", description: "Code review" }],
+      listSkills: async () => [
+        {
+          id: "skill-1",
+          name: "tdd",
+          description: "Test driven development",
+          autoinvoke: false,
+          path: join(workspaceDir, ".opencode/skills/tdd/SKILL.md"),
+          content: "# TDD",
+        },
+      ],
+      readSkillFile: async (skillId: string, path: string) => {
+        if (skillId === "missing") {
+          const err = new Error("Skill not found");
+          err.name = "SkillNotFoundError";
+          throw err;
+        }
+        return {
+          path,
+          content: `content of ${skillId}:${path}`,
+          encoding: "utf8" as const,
+          sizeBytes: 24,
+        };
+      },
+      listReferences: async () => [
+        {
+          name: "spec",
+          path: join(workspaceDir, "docs"),
+          source: { type: "local" as const, path: join(workspaceDir, "docs") },
+        },
+      ],
+      findFiles: async ({ query }: { query: string }) => [
+        { path: `${query}.ts`, type: "file" as const },
+      ],
+      listFiles: async () => [
+        { path: "README.md", type: "file" as const },
+        { path: "src", type: "directory" as const },
+      ],
+      readFile: async (path: string) => ({
+        path,
+        content: "# Repo\n",
+        encoding: "utf8" as const,
+        sizeBytes: 7,
+      }),
+      writeFile: async (path: string) => ({ path: join(workspaceDir, path) }),
+      handleCommand: async (session: Session, input: SessionCommandRequest) => {
+        commandCalls.push({ sessionId: session.id, input });
+      },
+      activateSkill: async (session: Session, input: SessionSkillRequest) => {
+        skillActivateCalls.push({ sessionId: session.id, input });
+        return { opencodeSessionId: "ses_remote_1" };
+      },
+      handleSkillResume: async (session: Session, input: SessionSkillRequest) => {
+        skillResumeCalls.push({ sessionId: session.id, input });
+      },
+    } as unknown as OpenCodeV2Engine;
+
+    const turns = new SessionTurnQueue({
+      getSession: (id) => store.getSession(id),
+      appendUserMessage: async () => {},
+      runTurn: async () => {},
+      onTurnError: () => {},
+      onSessionIdle: () => {},
+    });
+
+    const config = loadCoreConfig({
+      ...process.env,
+      OMNI_WORKSPACE_ROOTS: join(rootDir, "allowed"),
+      OPENCODE_DEFAULT_WORKSPACE: workspaceDir,
+    });
+
+    const app = new Hono();
+    registerOpenCodeRoutes(app, { config, store, opencodeEngine, turns });
+
+    const client = new OmniClient({
+      baseUrl: "http://127.0.0.1:3000",
+      fetch: (input, init) => app.request(input instanceof Request ? input : String(input), init),
+    });
+
+    return {
+      app,
+      client,
+      appendedMessages,
+      commandCalls,
+      skillActivateCalls,
+      skillResumeCalls,
+    };
+  }
+
+  test("lists commands, skills, skill files, references, and fs via OmniClient", async () => {
+    const { client } = buildTestApp();
+
+    const commands = await client.listOpenCodeCommands(workspaceDir);
+    expect(commands).toEqual([{ name: "review", description: "Code review" }]);
+
+    const skills = await client.listOpenCodeSkills(workspaceDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0]!.id).toBe("skill-1");
+
+    const skillFile = await client.readOpenCodeSkillFile("skill-1", "notes.md", workspaceDir);
+    expect(skillFile.content).toBe("content of skill-1:notes.md");
+
+    const refs = await client.listOpenCodeReferences(workspaceDir);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]!.name).toBe("spec");
+
+    const found = await client.findOpenCodeFiles({
+      query: "index",
+      type: "file",
+      limit: 10,
+      workspacePath: workspaceDir,
+    });
+    expect(found).toEqual([{ path: "index.ts", type: "file" }]);
+
+    const listed = await client.listOpenCodeFiles({ path: ".", workspacePath: workspaceDir });
+    expect(listed).toEqual([
+      { path: "README.md", type: "file" },
+      { path: "src", type: "directory" },
+    ]);
+
+    const read = await client.readOpenCodeFile("README.md", workspaceDir);
+    expect(read.content).toBe("# Repo\n");
+
+    const written = await client.writeOpenCodeFile({
+      workspace: workspaceDir,
+      path: "notes.txt",
+      content: "hello",
+      encoding: "utf8",
+    });
+    expect(written.path).toBe(join(workspaceDir, "notes.txt"));
+  });
+
+  test("enforces workspace root, path traversal, and sensitive file security boundaries", async () => {
+    const { app } = buildTestApp();
+
+    const outsideQs = `workspace=${encodeURIComponent(outsideDir)}`;
+    expect((await app.request(`/api/v1/opencode/commands?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/v1/opencode/skills?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/v1/opencode/references?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/v1/opencode/fs/find?query=a&${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/v1/opencode/fs/list?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/v1/opencode/fs/read?path=README.md&${outsideQs}`)).status).toBe(403);
+
+    // Path traversal blocked on fs/list, fs/read, fs/write, and skills/:id/file
+    expect((await app.request("/api/v1/opencode/fs/list?path=../../outside")).status).toBe(403);
+    expect((await app.request("/api/v1/opencode/fs/read?path=../../outside/a.txt")).status).toBe(403);
+    expect(
+      (await app.request("/api/v1/opencode/skills/skill-1/file?path=../secret.txt")).status,
+    ).toBe(403);
+
+    // Sensitive files (.env) blocked on read & write
+    expect((await app.request("/api/v1/opencode/fs/read?path=.env")).status).toBe(403);
+    expect((await app.request("/api/v1/opencode/skills/skill-1/file?path=.env")).status).toBe(403);
+    expect(
+      (
+        await app.request("/api/v1/opencode/fs/write", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: ".env", content: "HACK=1" }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // NotFound error mapping
+    expect(
+      (await app.request("/api/v1/opencode/skills/missing/file?path=SKILL.md")).status,
+    ).toBe(404);
+
+    // Validation errors
+    expect((await app.request("/api/v1/opencode/fs/find")).status).toBe(400);
+    expect((await app.request("/api/v1/opencode/fs/find?query=a&limit=999")).status).toBe(400);
+    expect((await app.request("/api/v1/opencode/fs/read")).status).toBe(400);
+  });
+
+  test("dispatches session.command and session.skill (immediate & resume) on Code sessions", async () => {
+    const { app, client, appendedMessages, commandCalls, skillActivateCalls, skillResumeCalls } =
+      buildTestApp();
+
+    // Chat-mode sessions are rejected
+    expect(
+      (
+        await app.request("/api/v1/sessions/chat-sess/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "review", text: "" }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await app.request("/api/v1/sessions/chat-sess/skill", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: "skill-1" }),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Missing session returns 404
+    expect(
+      (
+        await app.request("/api/v1/sessions/unknown/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "review" }),
+        })
+      ).status,
+    ).toBe(404);
+
+    // session.command strips leading slash and runs via turn queue
+    const cmdRes = await client.runSessionCommand("code-sess", {
+      name: "/review",
+      text: "src/app.ts",
+      platform: "web",
+    });
+    expect(cmdRes.accepted).toBe(true);
+    expect(cmdRes.mode).toBe("code");
+    expect(cmdRes.command).toBe("review");
+
+    await Bun.sleep(20);
+    expect(commandCalls).toHaveLength(1);
+    expect(commandCalls[0]!.input.name).toBe("review");
+    expect(commandCalls[0]!.input.text).toBe("src/app.ts");
+    expect(appendedMessages[0]!.content).toBe("/review src/app.ts");
+
+    // session.skill with resume: false activates immediately
+    const skillRes = await client.activateSessionSkill("code-sess", {
+      id: "skill-1",
+      resume: false,
+    });
+    expect(skillRes).toEqual({
+      activated: true,
+      skillId: "skill-1",
+      sessionId: "code-sess",
+      opencodeSessionId: "ses_remote_1",
+    });
+    expect(skillActivateCalls).toHaveLength(1);
+
+    // session.skill with resume: true enqueues a resumed turn
+    const resumeRes = await client.activateSessionSkill("code-sess", {
+      id: "skill-1",
+      resume: true,
+      platform: "web",
+    });
+    expect(resumeRes.activated).toBe(true);
+    expect(resumeRes.accepted).toBe(true);
+    expect(resumeRes.messageId).toBeTruthy();
+
+    await Bun.sleep(20);
+    expect(skillResumeCalls).toHaveLength(1);
+    expect(skillResumeCalls[0]!.input.id).toBe("skill-1");
+    expect(skillResumeCalls[0]!.input.resume).toBe(true);
+  });
+});

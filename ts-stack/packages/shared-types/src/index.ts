@@ -1,5 +1,6 @@
 export * from "./interaction.ts";
 export * from "./mastra.ts";
+export * from "./opencode.ts";
 export * from "./server.ts";
 export * from "./model-display.ts";
 export * from "./transcript-groups.ts";

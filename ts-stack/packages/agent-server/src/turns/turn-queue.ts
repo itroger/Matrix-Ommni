@@ -61,6 +61,13 @@ interface QueuedTurn {
   enqueuedAtMs: number;
   /** True when the turn waited behind an active/queued turn before executing. */
   wasQueued: boolean;
+  /** Optional per-turn overrides (used for OpenCode session.command / session.skill). */
+  appendUserMessageOverride?: (session: Session) => Promise<void>;
+  runTurnOverride?: (
+    session: Session,
+    assistantMessageId: string,
+    signal: AbortSignal,
+  ) => Promise<void>;
 }
 
 interface ActiveTurn {
@@ -172,6 +179,49 @@ export class SessionTurnQueue {
         messageId: assistantMessageId,
         content: input.content,
         platform: input.platform,
+        position: queue.length,
+      });
+    }
+    this.startNext(sessionId);
+    return true;
+  }
+
+  /**
+   * Accepts a custom session turn (such as OpenCode `session.command` or
+   * `session.skill` with `resume: true`) on the same per-session FIFO queue.
+   */
+  enqueueCustom(
+    sessionId: string,
+    displayInput: { content: string; platform: SendMessageRequest["platform"] },
+    assistantMessageId: string,
+    handlers: {
+      appendUserMessage?: (session: Session) => Promise<void>;
+      runTurn: (session: Session, assistantMessageId: string, signal: AbortSignal) => Promise<void>;
+    },
+  ): boolean {
+    if (this.stopping.has(sessionId)) return false;
+
+    const queue = this.queued.get(sessionId) ?? [];
+    const wasQueued = this.active.has(sessionId) || queue.length > 0;
+    queue.push({
+      sessionId,
+      input: {
+        content: displayInput.content,
+        platform: displayInput.platform,
+      },
+      assistantMessageId,
+      abortController: new AbortController(),
+      enqueuedAtMs: Date.now(),
+      wasQueued,
+      appendUserMessageOverride: handlers.appendUserMessage,
+      runTurnOverride: handlers.runTurn,
+    });
+    this.queued.set(sessionId, queue);
+    if (wasQueued) {
+      this.deps.onTurnQueued?.(sessionId, {
+        messageId: assistantMessageId,
+        content: displayInput.content,
+        platform: displayInput.platform,
         position: queue.length,
       });
     }
@@ -324,14 +374,22 @@ export class SessionTurnQueue {
     if (!session) return;
     if (turn.abortController.signal.aborted) return;
 
-    await this.deps.appendUserMessage(session, turn.input);
+    if (turn.appendUserMessageOverride) {
+      await turn.appendUserMessageOverride(session);
+    } else {
+      await this.deps.appendUserMessage(session, turn.input);
+    }
     if (turn.abortController.signal.aborted) return;
 
-    await this.deps.runTurn(
-      session,
-      turn.input,
-      turn.assistantMessageId,
-      turn.abortController.signal,
-    );
+    if (turn.runTurnOverride) {
+      await turn.runTurnOverride(session, turn.assistantMessageId, turn.abortController.signal);
+    } else {
+      await this.deps.runTurn(
+        session,
+        turn.input,
+        turn.assistantMessageId,
+        turn.abortController.signal,
+      );
+    }
   }
 }
