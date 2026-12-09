@@ -244,6 +244,18 @@ public struct MainWorkbenchView: View {
 
                 Spacer()
 
+                Button {
+                    preferredTheme = preferredTheme == "dark" ? "light" : "dark"
+                } label: {
+                    Image(systemName: activeScheme == .dark ? "sun.max" : "moon")
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 28, height: 28)
+                        .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.wideHitPlain)
+                .help(activeScheme == .dark ? "切换至亮色主题" : "切换至暗色主题")
+
                 // Right Diff Inspector Toggle (Web parity: always visible in
                 // both modes — PanelRightIcon + amber diff count badge).
                 let active = codeInspectorVisible
@@ -254,7 +266,7 @@ public struct MainWorkbenchView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "panel.right")
+                        Image(systemName: "sidebar.right")
                             .font(.system(size: 12))
                         if diffCount > 0 {
                             Text("\(diffCount)")
@@ -272,18 +284,6 @@ public struct MainWorkbenchView: View {
                 }
                 .buttonStyle(.wideHitPlain)
                 .help("切换右侧工作台面板 (⌘⇧D)")
-
-                Button {
-                    preferredTheme = preferredTheme == "dark" ? "light" : "dark"
-                } label: {
-                    Image(systemName: activeScheme == .dark ? "sun.max" : "moon")
-                        .font(.system(size: 13))
-                        .foregroundStyle(palette.inkMuted)
-                        .frame(width: 28, height: 28)
-                        .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.wideHitPlain)
-                .help(activeScheme == .dark ? "切换至亮色主题" : "切换至暗色主题")
             }
             .padding(.horizontal, 18)
             .frame(height: 50)
