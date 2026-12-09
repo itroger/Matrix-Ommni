@@ -66,6 +66,12 @@ export {
   TelemetrySpanRecordSchema,
   TelemetryOperationStatsSchema,
   TelemetrySummarySchema,
+  VoiceSpeakerSchema,
+  VoiceProviderInfoSchema,
+  VoiceRealtimeInfoSchema,
+  VoiceStatusSchema,
+  VoiceTtsRequestSchema,
+  VoiceSttResultSchema,
 } from "./generated/contracts.ts";
 
 export type {
@@ -96,4 +102,10 @@ export type {
   TelemetrySpanRecord,
   TelemetryOperationStats,
   TelemetrySummary,
+  VoiceSpeaker,
+  VoiceProviderInfo,
+  VoiceRealtimeInfo,
+  VoiceStatus,
+  VoiceTtsRequest,
+  VoiceSttResult,
 } from "./generated/contracts.ts";

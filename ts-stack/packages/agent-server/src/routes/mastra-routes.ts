@@ -8,11 +8,13 @@ import {
   ResumeWorkflowRequestSchema,
   RunWorkflowRequestSchema,
   UpsertWorkingMemoryRequestSchema,
+  VoiceTtsRequestSchema,
 } from "@matrix-agent/shared-types";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
+import { streamToBuffer, type MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
 export interface MastraRoutesDeps {
@@ -22,6 +24,7 @@ export interface MastraRoutesDeps {
   networkEngine: MatrixAgentNetworkEngine;
   evalsEngine: MatrixEvalsEngine;
   telemetry: MatrixTelemetry;
+  voiceEngine?: MatrixVoiceEngine;
 }
 
 /**
@@ -34,7 +37,7 @@ export interface MastraRoutesDeps {
  * - OpenTelemetry Traces (`/api/v1/telemetry/traces`)
  */
 export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
-  const { store, workflowEngine, ragEngine, networkEngine, evalsEngine, telemetry } = deps;
+  const { store, workflowEngine, ragEngine, networkEngine, evalsEngine, telemetry, voiceEngine } = deps;
 
   // ---------------------------------------------------------------------------
   // Mastra Working Memory & pgvector Semantic Recall
@@ -281,4 +284,130 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     ]);
     return c.json({ summary, spans });
   });
+
+  // ---------------------------------------------------------------------------
+  // Mastra Voice (@mastra/core/voice — STT / TTS / Realtime Status)
+  // ---------------------------------------------------------------------------
+  if (voiceEngine) {
+    app.get("/api/v1/voice/status", async (c) => {
+      return c.json(await voiceEngine.getStatus());
+    });
+
+    app.get("/api/v1/voice/speakers", async (c) => {
+      const speakers = await voiceEngine.getSpeakers();
+      return c.json({
+        defaultSpeaker: voiceEngine.getDefaultSpeaker(),
+        speakers,
+      });
+    });
+
+    app.post("/api/v1/voice/stt", async (c) => {
+      const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MB
+      const contentType = c.req.header("content-type") ?? "";
+
+      try {
+        let audioBuffer: Buffer;
+        let filename = "audio.webm";
+        let mimeType = "audio/webm";
+        let language: string | undefined;
+        let prompt: string | undefined;
+
+        if (contentType.includes("multipart/form-data")) {
+          const form = await c.req.formData();
+          const fileEntry = form.get("audio") ?? form.get("file");
+          if (!(fileEntry instanceof Blob)) {
+            return c.json({ error: "Missing multipart audio file field (`audio` or `file`)." }, 400);
+          }
+          if (fileEntry.size === 0) {
+            return c.json({ error: "Audio file is empty." }, 400);
+          }
+          if (fileEntry.size > MAX_AUDIO_BYTES) {
+            return c.json({ error: "Audio file exceeds 25 MB limit." }, 413);
+          }
+          audioBuffer = Buffer.from(await fileEntry.arrayBuffer());
+          if ("name" in fileEntry && typeof fileEntry.name === "string" && fileEntry.name) {
+            filename = fileEntry.name;
+          }
+          if (fileEntry.type) mimeType = fileEntry.type;
+          const langField = form.get("language");
+          if (typeof langField === "string" && langField.trim()) language = langField.trim();
+          const promptField = form.get("prompt");
+          if (typeof promptField === "string" && promptField.trim()) prompt = promptField.trim();
+        } else {
+          const body = (await c.req.json().catch(() => ({}))) as {
+            audioBase64?: string;
+            filename?: string;
+            mimeType?: string;
+            language?: string;
+            prompt?: string;
+          };
+          if (!body.audioBase64 || typeof body.audioBase64 !== "string") {
+            return c.json(
+              { error: "Provide multipart/form-data (`audio`) or JSON (`audioBase64`)." },
+              400,
+            );
+          }
+          const rawBase64 = body.audioBase64.replace(/^data:[^;]+;base64,/, "");
+          audioBuffer = Buffer.from(rawBase64, "base64");
+          if (audioBuffer.length === 0) {
+            return c.json({ error: "Decoded audio payload is empty." }, 400);
+          }
+          if (audioBuffer.length > MAX_AUDIO_BYTES) {
+            return c.json({ error: "Audio payload exceeds 25 MB limit." }, 413);
+          }
+          if (body.filename) filename = body.filename;
+          if (body.mimeType) mimeType = body.mimeType;
+          if (body.language?.trim()) language = body.language.trim();
+          if (body.prompt?.trim()) prompt = body.prompt.trim();
+        }
+
+        const extMatch = filename.match(/\.([a-zA-Z0-9]+)$/);
+        const filetype = extMatch ? extMatch[1] : undefined;
+
+        const result = await voiceEngine.transcribe(audioBuffer, {
+          filename,
+          filetype,
+          mimeType,
+          language,
+          prompt,
+        });
+        return c.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const status = message.includes("not configured") ? 503 : 500;
+        return c.json({ error: message }, status);
+      }
+    });
+
+    app.post("/api/v1/voice/tts", async (c) => {
+      const parsed = VoiceTtsRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+      if (!parsed.success) {
+        return c.json({ error: "Invalid TTS request", details: parsed.error.flatten() }, 400);
+      }
+
+      try {
+        const result = await voiceEngine.synthesize(parsed.data.text, {
+          speaker: parsed.data.speaker,
+          format: parsed.data.format,
+          speed: parsed.data.speed,
+        });
+        const audioBytes = await streamToBuffer(result.stream);
+        return new Response(new Uint8Array(audioBytes), {
+          status: 200,
+          headers: {
+            "Content-Type": result.contentType,
+            "Content-Length": String(audioBytes.length),
+            "Cache-Control": "no-store",
+            "X-Voice-Provider": result.provider,
+            "X-Voice-Speaker": encodeURIComponent(result.speaker),
+            "X-Voice-Model": result.model,
+          },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const status = message.includes("not configured") ? 503 : 500;
+        return c.json({ error: message }, status);
+      }
+    });
+  }
 }

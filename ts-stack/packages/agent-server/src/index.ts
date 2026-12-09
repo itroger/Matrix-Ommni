@@ -1,12 +1,48 @@
+import type { ModelTier } from "@matrix-agent/shared-types";
 import { createAgentServer } from "./app.ts";
+import {
+  createVoiceRealtimeWebSocketHandler,
+  type VoiceRealtimeSocketData,
+} from "./voice/realtime-ws.ts";
 
 const runtime = createAgentServer();
+const voiceRealtimeWs = createVoiceRealtimeWebSocketHandler(runtime.voiceEngine);
 
-const server = Bun.serve({
+const server = Bun.serve<VoiceRealtimeSocketData>({
   hostname: runtime.config.OMNI_HOST,
   port: runtime.config.OMNI_PORT,
-  fetch: runtime.app.fetch,
-  idleTimeout: 0, // Required for long-lived SSE connections
+  idleTimeout: 0, // Required for long-lived SSE & WebSocket connections
+  fetch(req, bunServer) {
+    const url = new URL(req.url);
+    if (url.pathname === "/api/v1/voice/realtime") {
+      const auth = runtime.authorizeWebSocketRequest(req);
+      if (!auth.ok) {
+        return Response.json({ error: auth.error }, { status: auth.status });
+      }
+      const tierParam = url.searchParams.get("modelTier");
+      const modelTier: ModelTier | undefined =
+        tierParam === "local" ||
+        tierParam === "cloud-fast" ||
+        tierParam === "cloud-reasoning"
+          ? tierParam
+          : undefined;
+      const sampleRateParam = Number(url.searchParams.get("sampleRate") ?? "");
+      const upgraded = bunServer.upgrade(req, {
+        data: {
+          sessionId: url.searchParams.get("sessionId") ?? undefined,
+          speaker: url.searchParams.get("speaker") ?? undefined,
+          language: url.searchParams.get("language") ?? undefined,
+          modelTier,
+          sampleRate:
+            Number.isFinite(sampleRateParam) && sampleRateParam > 0 ? sampleRateParam : undefined,
+        },
+      });
+      if (upgraded) return undefined;
+      return Response.json({ error: "WebSocket upgrade required" }, { status: 426 });
+    }
+    return runtime.app.fetch(req);
+  },
+  websocket: voiceRealtimeWs,
 });
 
 console.log(

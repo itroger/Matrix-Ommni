@@ -3,6 +3,7 @@
 import type { ApprovalDecision, CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
+import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { cn } from "../../lib/cn.ts";
 import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
@@ -14,6 +15,7 @@ import { Sidebar } from "./Sidebar.tsx";
 
 export function Workbench() {
   const wb = useOmniWorkbench();
+  const tts = useMastraTts(wb.client);
   const { startNewSession } = wb;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -346,6 +348,9 @@ export function Workbench() {
           onRegenerateMessage={handleRegenerateMessage}
           onEditAndResend={handleEditAndResend}
           onApprovalDecision={handleApprovalDecision}
+          speakingMessageId={tts.speakingId}
+          loadingTtsMessageId={tts.loadingId}
+          onSpeakMessage={(id, text) => void tts.speak(id, text)}
         />
       </main>
 

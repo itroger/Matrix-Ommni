@@ -4,10 +4,11 @@ import type { InteractionMode } from "@matrix-agent/shared-types";
 import type { HealthStatus, MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, XIcon } from "../icons.tsx";
+import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, WaveformIcon, XIcon } from "../icons.tsx";
 import { MemoryPanel, McpPanel, NetworkPanel, ObservabilityPanel, LogsPanel, RagPanel, WorkflowsPanel } from "./MastraPanels.tsx";
+import { VoicePanel } from "./VoicePanel.tsx";
 
-export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "mcp" | "observability" | "logs";
+export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "voice" | "mcp" | "observability" | "logs";
 
 // Icons are the exact Apple SF Symbol vector outlines (regular weight,
 // monochrome) for the macOS `SettingsSection.iconName` glyphs, so both
@@ -17,6 +18,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string; Icon: 
   { id: "workflows", label: "工作流", hint: "晨报与项目巡检流程", Icon: BranchIcon },
   { id: "rag", label: "知识库", hint: "本地文档入库与语义检索", Icon: BooksIcon },
   { id: "network", label: "协作", hint: "多智能体委派协作", Icon: NetworkNodesIcon },
+  { id: "voice", label: "语音", hint: "STT / TTS 与实时语音流", Icon: WaveformIcon },
   { id: "mcp", label: "MCP", hint: "工具服务", Icon: PuzzleIcon },
   { id: "observability", label: "观测", hint: "Evals 质量评分与链路追踪", Icon: PulseIcon },
   { id: "logs", label: "日志", hint: "服务端运行日志流", Icon: SFTerminalIcon },
@@ -115,6 +117,8 @@ export function SettingsDialog({
               <RagPanel client={client} onPickFolder={onPickFolder} />
             ) : section === "network" ? (
               <NetworkPanel client={client} modelTier={modelTier} />
+            ) : section === "voice" ? (
+              <VoicePanel client={client} modelTier={modelTier} />
             ) : section === "mcp" ? (
               <McpPanel client={client} mode={mode} mcpTools={mcpTools} workspacePath={workspacePath} health={health} />
             ) : section === "observability" ? (

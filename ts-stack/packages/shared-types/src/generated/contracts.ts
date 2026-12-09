@@ -472,6 +472,57 @@ export const TelemetrySummarySchema = z.object({
 });
 export type TelemetrySummary = z.infer<typeof TelemetrySummarySchema>;
 
+export const VoiceSpeakerSchema = z.object({
+  "voiceId": z.string(),
+  "name": z.string().optional(),
+  "language": z.string().optional(),
+  "provider": z.string().optional()
+});
+export type VoiceSpeaker = z.infer<typeof VoiceSpeakerSchema>;
+
+export const VoiceProviderInfoSchema = z.object({
+  "enabled": z.boolean(),
+  "provider": z.string(),
+  "model": z.string().optional(),
+  "endpoint": z.string().nullable().optional()
+});
+export type VoiceProviderInfo = z.infer<typeof VoiceProviderInfoSchema>;
+
+export const VoiceRealtimeInfoSchema = z.object({
+  "enabled": z.boolean(),
+  "mode": z.enum(["upstream-ws", "cascaded"]),
+  "provider": z.string(),
+  "model": z.string().optional(),
+  "wsPath": z.string()
+});
+export type VoiceRealtimeInfo = z.infer<typeof VoiceRealtimeInfoSchema>;
+
+export const VoiceStatusSchema = z.object({
+  "stt": VoiceProviderInfoSchema,
+  "tts": VoiceProviderInfoSchema,
+  "realtime": VoiceRealtimeInfoSchema,
+  "defaultSpeaker": z.string(),
+  "speakers": z.array(VoiceSpeakerSchema)
+});
+export type VoiceStatus = z.infer<typeof VoiceStatusSchema>;
+
+export const VoiceTtsRequestSchema = z.object({
+  "text": z.string().trim().min(1).max(12000),
+  "speaker": z.string().trim().min(1).max(120).optional(),
+  "format": z.enum(["mp3", "wav", "opus", "pcm"]).optional(),
+  "speed": z.number().min(0.25).max(4).optional()
+});
+export type VoiceTtsRequest = z.infer<typeof VoiceTtsRequestSchema>;
+
+export const VoiceSttResultSchema = z.object({
+  "text": z.string(),
+  "language": z.string().optional(),
+  "provider": z.string(),
+  "model": z.string(),
+  "durationMs": z.number().int().min(0)
+});
+export type VoiceSttResult = z.infer<typeof VoiceSttResultSchema>;
+
 export const PushDeviceTokenRequestSchema = z.object({
   "platform": ClientPlatformSchema,
   "deviceToken": z.string().min(32).max(200),

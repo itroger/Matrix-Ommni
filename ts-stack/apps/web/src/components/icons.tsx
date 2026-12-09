@@ -536,3 +536,25 @@ export function SettingsIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function VolumeIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" strokeLinejoin="round" />
+      <path strokeLinecap="round" d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path strokeLinecap="round" d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </svg>
+  );
+}
+
+export function WaveformIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} {...props}>
+      <path strokeLinecap="round" d="M4 10v4" />
+      <path strokeLinecap="round" d="M8 6v12" />
+      <path strokeLinecap="round" d="M12 3v18" />
+      <path strokeLinecap="round" d="M16 7v10" />
+      <path strokeLinecap="round" d="M20 10v4" />
+    </svg>
+  );
+}

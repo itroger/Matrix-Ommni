@@ -332,6 +332,75 @@
           "additionalProperties": { "$ref": "#/$defs/TelemetryOperationStats" }
         }
       }
+    },
+    "VoiceSpeaker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["voiceId"],
+      "properties": {
+        "voiceId": { "type": "string" },
+        "name": { "type": "string" },
+        "language": { "type": "string" },
+        "provider": { "type": "string" }
+      }
+    },
+    "VoiceProviderInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "provider"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "endpoint": { "type": ["string", "null"] }
+      }
+    },
+    "VoiceRealtimeInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "mode", "provider", "wsPath"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["upstream-ws", "cascaded"] },
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "wsPath": { "type": "string" }
+      }
+    },
+    "VoiceStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stt", "tts", "realtime", "defaultSpeaker", "speakers"],
+      "properties": {
+        "stt": { "$ref": "#/$defs/VoiceProviderInfo" },
+        "tts": { "$ref": "#/$defs/VoiceProviderInfo" },
+        "realtime": { "$ref": "#/$defs/VoiceRealtimeInfo" },
+        "defaultSpeaker": { "type": "string" },
+        "speakers": { "type": "array", "items": { "$ref": "#/$defs/VoiceSpeaker" } }
+      }
+    },
+    "VoiceTtsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 12000, "x-ts-trim": true },
+        "speaker": { "type": "string", "minLength": 1, "maxLength": 120, "x-ts-trim": true },
+        "format": { "type": "string", "enum": ["mp3", "wav", "opus", "pcm"] },
+        "speed": { "type": "number", "minimum": 0.25, "maximum": 4.0 }
+      }
+    },
+    "VoiceSttResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "provider", "model", "durationMs"],
+      "properties": {
+        "text": { "type": "string" },
+        "language": { "type": "string" },
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "durationMs": { "type": "integer", "minimum": 0 }
+      }
     }
   }
 }

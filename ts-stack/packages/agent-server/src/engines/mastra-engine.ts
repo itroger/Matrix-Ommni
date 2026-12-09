@@ -25,6 +25,7 @@ import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-mana
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
+import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 
@@ -44,6 +45,7 @@ export interface MastraEngineDeps {
   networkEngine?: MatrixAgentNetworkEngine;
   evalsEngine?: MatrixEvalsEngine;
   telemetry?: MatrixTelemetry;
+  voiceEngine?: MatrixVoiceEngine;
 }
 
 /**
@@ -255,6 +257,7 @@ export class MastraChatEngine {
       instructions,
       model: resolved.model,
       tools: memoryTools,
+      ...(this.deps.voiceEngine ? { voice: this.deps.voiceEngine.getVoice() } : {}),
     });
 
     const mastra = new Mastra({

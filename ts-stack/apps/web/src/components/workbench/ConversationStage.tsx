@@ -36,6 +36,9 @@ export interface ConversationStageProps {
   onRegenerateMessage: (index: number) => void;
   onEditAndResend: (index: number, content: string) => void;
   onApprovalDecision: (approvalId: string, decision: ApprovalDecision) => void;
+  speakingMessageId?: string | null;
+  loadingTtsMessageId?: string | null;
+  onSpeakMessage?: (id: string, text: string) => void;
 }
 
 export function ConversationStage({
@@ -49,6 +52,9 @@ export function ConversationStage({
   onRegenerateMessage,
   onEditAndResend,
   onApprovalDecision,
+  speakingMessageId,
+  loadingTtsMessageId,
+  onSpeakMessage,
 }: ConversationStageProps) {
   const transcript = useOmniWorkbenchStore((s) => s.transcript);
   const isRunning = useOmniWorkbenchStore((s) => s.isRunning);
@@ -77,6 +83,9 @@ export function ConversationStage({
         onRecallMessage={onRecallMessage}
         onRegenerateMessage={onRegenerateMessage}
         onEditAndResend={onEditAndResend}
+        speakingMessageId={speakingMessageId}
+        loadingTtsMessageId={loadingTtsMessageId}
+        onSpeakMessage={onSpeakMessage}
       />
 
       {/* High-Risk Permission Approval Gate */}

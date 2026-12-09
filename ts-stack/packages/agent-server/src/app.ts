@@ -38,6 +38,7 @@ import { MatrixTelemetry } from "./telemetry/mastra-telemetry.ts";
 import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
 import { SessionBusyError, SessionTurnQueue } from "./turns/turn-queue.ts";
+import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
 
 export interface AgentServerRuntime {
@@ -46,6 +47,9 @@ export interface AgentServerRuntime {
   store: PgVectorStore;
   mcpRegistry: MCPRegistry;
   bus: SSEEventBus;
+  voiceEngine: MatrixVoiceEngine;
+  /** Validates Host, Origin, and Bearer token (header or ?token=) for WS upgrades. */
+  authorizeWebSocketRequest: (req: Request) => { ok: true } | { ok: false; status: number; error: string };
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -89,6 +93,11 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   const telemetry = new MatrixTelemetry(store);
   const evalsEngine = new MatrixEvalsEngine(store, telemetry);
+  const voiceEngine = new MatrixVoiceEngine({
+    config,
+    modelRouter,
+    telemetry,
+  });
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -129,6 +138,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     networkEngine,
     evalsEngine,
     telemetry,
+    voiceEngine,
   });
 
   const opencodeEngine = new OpenCodeV2Engine({
@@ -298,6 +308,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     networkEngine,
     evalsEngine,
     telemetry,
+    voiceEngine,
   });
   registerWorkspaceRoutes(app, { config, mcpRegistry });
   registerCoreRoutes(app, {
@@ -348,5 +359,29 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     );
   }
 
-  return { app, config, store, mcpRegistry, bus };
+  const authorizeWebSocketRequest = (
+    req: Request,
+  ): { ok: true } | { ok: false; status: number; error: string } => {
+    const hostname = normalizeHostHeader(req.headers.get("host") ?? undefined);
+    if (!hostname || !allowedHostnames.has(hostname)) {
+      return { ok: false, status: 403, error: "Host not allowed" };
+    }
+    const origin = req.headers.get("origin");
+    if (origin && !allowedOrigins.has(origin)) {
+      return { ok: false, status: 403, error: "Origin not allowed" };
+    }
+    if (authEnabled) {
+      const authHeader = req.headers.get("authorization") ?? "";
+      const url = new URL(req.url);
+      const queryToken = url.searchParams.get("token") ?? "";
+      const headerMatch = tokensMatch(authHeader, `Bearer ${authResolution.token}`);
+      const queryMatch = queryToken.length > 0 && tokensMatch(queryToken, authResolution.token);
+      if (!headerMatch && !queryMatch) {
+        return { ok: false, status: 401, error: "Unauthorized" };
+      }
+    }
+    return { ok: true };
+  };
+
+  return { app, config, store, mcpRegistry, bus, voiceEngine, authorizeWebSocketRequest };
 }

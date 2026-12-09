@@ -999,6 +999,129 @@ public struct TelemetrySummary: Codable, Sendable, Equatable {
     }
 }
 
+public struct VoiceSpeaker: Codable, Sendable, Equatable {
+    public let voiceId: String
+    public let name: String?
+    public let language: String?
+    public let provider: String?
+
+    public init(
+        voiceId: String,
+        name: String? = nil,
+        language: String? = nil,
+        provider: String? = nil
+    ) {
+        self.voiceId = voiceId
+        self.name = name
+        self.language = language
+        self.provider = provider
+    }
+}
+
+public struct VoiceProviderInfo: Codable, Sendable, Equatable {
+    public let enabled: Bool
+    public let provider: String
+    public let model: String?
+    public let endpoint: String?
+
+    public init(
+        enabled: Bool,
+        provider: String,
+        model: String? = nil,
+        endpoint: String? = nil
+    ) {
+        self.enabled = enabled
+        self.provider = provider
+        self.model = model
+        self.endpoint = endpoint
+    }
+}
+
+public struct VoiceRealtimeInfo: Codable, Sendable, Equatable {
+    public let enabled: Bool
+    public let mode: String
+    public let provider: String
+    public let model: String?
+    public let wsPath: String
+
+    public init(
+        enabled: Bool,
+        mode: String,
+        provider: String,
+        model: String? = nil,
+        wsPath: String
+    ) {
+        self.enabled = enabled
+        self.mode = mode
+        self.provider = provider
+        self.model = model
+        self.wsPath = wsPath
+    }
+}
+
+public struct VoiceStatus: Codable, Sendable, Equatable {
+    public let stt: VoiceProviderInfo
+    public let tts: VoiceProviderInfo
+    public let realtime: VoiceRealtimeInfo
+    public let defaultSpeaker: String
+    public let speakers: [VoiceSpeaker]
+
+    public init(
+        stt: VoiceProviderInfo,
+        tts: VoiceProviderInfo,
+        realtime: VoiceRealtimeInfo,
+        defaultSpeaker: String,
+        speakers: [VoiceSpeaker]
+    ) {
+        self.stt = stt
+        self.tts = tts
+        self.realtime = realtime
+        self.defaultSpeaker = defaultSpeaker
+        self.speakers = speakers
+    }
+}
+
+public struct VoiceTtsRequest: Codable, Sendable, Equatable {
+    public let text: String
+    public let speaker: String?
+    public let format: String?
+    public let speed: Double?
+
+    public init(
+        text: String,
+        speaker: String? = nil,
+        format: String? = nil,
+        speed: Double? = nil
+    ) {
+        self.text = text
+        self.speaker = speaker
+        self.format = format
+        self.speed = speed
+    }
+}
+
+public struct VoiceSttResult: Codable, Sendable, Equatable {
+    public let text: String
+    public let language: String?
+    public let provider: String
+    public let model: String
+    public let durationMs: Int
+
+    public init(
+        text: String,
+        language: String? = nil,
+        provider: String,
+        model: String,
+        durationMs: Int
+    ) {
+        self.text = text
+        self.language = language
+        self.provider = provider
+        self.model = model
+        self.durationMs = durationMs
+    }
+}
+
 public struct PushDeviceTokenRequest: Codable, Sendable, Equatable {
     public let platform: ClientPlatform
     /// APNs device token, lowercase hex.

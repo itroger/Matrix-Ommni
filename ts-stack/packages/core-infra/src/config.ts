@@ -140,6 +140,28 @@ const EnvSchema = z.object({
   OMNI_APNS_TEAM_ID: z.string().optional(),
   OMNI_APNS_TOPIC: z.string().optional(),
   OMNI_APNS_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
+
+  // Mastra Voice (@mastra/core/voice): STT / TTS / Realtime Voice Streaming.
+  // Supports OpenAI-compatible local servers (mlx-audio, speaches, kokoro-fastapi,
+  // whisper.cpp) as well as cloud OpenAI endpoints. On macOS, TTS falls back to
+  // native `say` when no HTTP TTS endpoint is configured so voice works locally
+  // with zero external credentials.
+  OPENAI_API_KEY: z.string().optional(),
+  VOICE_STT_BASE_URL: z.string().url().optional(),
+  VOICE_STT_API_KEY: z.string().optional(),
+  VOICE_STT_MODEL: z.string().default("whisper-1"),
+  VOICE_TTS_BASE_URL: z.string().url().optional(),
+  VOICE_TTS_API_KEY: z.string().optional(),
+  VOICE_TTS_MODEL: z.string().default("tts-1"),
+  VOICE_TTS_SPEAKER: z.string().default("alloy"),
+  VOICE_TTS_FALLBACK_MACOS_SAY: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  VOICE_REALTIME_URL: z.string().optional(),
+  VOICE_REALTIME_API_KEY: z.string().optional(),
+  VOICE_REALTIME_MODEL: z.string().default("gpt-4o-realtime-preview"),
+  VOICE_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
 });
 
 export type CoreConfig = z.infer<typeof EnvSchema>;

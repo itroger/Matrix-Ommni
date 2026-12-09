@@ -29,7 +29,9 @@ import {
   MatrixLogoIcon,
   PencilIcon,
   RefreshIcon,
+  StopIcon,
   UndoIcon,
+  VolumeIcon,
 } from "../icons.tsx";
 import { FormBanner } from "./FormBanner.tsx";
 import {
@@ -193,8 +195,11 @@ interface AssistantRowProps {
   idx: number;
   isRunning: boolean;
   pendingForm: FormRequest | null;
+  speakingMessageId?: string | null;
+  loadingTtsMessageId?: string | null;
   onInspectDiff: (diff: CodeDiffPayload) => void;
   onRegenerateMessage: (idx: number) => void;
+  onSpeakMessage?: (id: string, text: string) => void;
 }
 
 const AssistantRow = memo(function AssistantRow({
@@ -202,8 +207,11 @@ const AssistantRow = memo(function AssistantRow({
   idx,
   isRunning,
   pendingForm,
+  speakingMessageId,
+  loadingTtsMessageId,
   onInspectDiff,
   onRegenerateMessage,
+  onSpeakMessage,
 }: AssistantRowProps) {
   const elapsedSec =
     entry.startedAtMs && entry.completedAtMs
@@ -331,6 +339,25 @@ const AssistantRow = memo(function AssistantRow({
             {/* Actions first (most used), then quiet metadata */}
             <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
               {copyText.length > 0 && <CopyButton text={copyText} />}
+              {copyText.length > 0 && onSpeakMessage && (
+                <IconActionButton
+                  label={
+                    speakingMessageId === entry.id
+                      ? "停止朗读"
+                      : loadingTtsMessageId === entry.id
+                        ? "正在合成…"
+                        : "朗读"
+                  }
+                  disabled={loadingTtsMessageId === entry.id}
+                  onClick={() => onSpeakMessage(entry.id, copyText)}
+                >
+                  {speakingMessageId === entry.id ? (
+                    <StopIcon className="h-3.5 w-3.5 text-terracotta" />
+                  ) : (
+                    <VolumeIcon className="h-3.5 w-3.5" />
+                  )}
+                </IconActionButton>
+              )}
               <IconActionButton
                 label="重做"
                 disabled={isRunning}
@@ -377,6 +404,9 @@ export interface TranscriptViewProps {
   onRecallMessage: (index: number) => void;
   onRegenerateMessage: (index: number) => void;
   onEditAndResend: (index: number, content: string) => void;
+  speakingMessageId?: string | null;
+  loadingTtsMessageId?: string | null;
+  onSpeakMessage?: (id: string, text: string) => void;
 }
 
 const QUICK_STARTS: Array<{
@@ -419,6 +449,9 @@ export function TranscriptView({
   onRecallMessage,
   onRegenerateMessage,
   onEditAndResend,
+  speakingMessageId,
+  loadingTtsMessageId,
+  onSpeakMessage,
 }: TranscriptViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [showJump, setShowJump] = useState(false);
@@ -618,8 +651,11 @@ export function TranscriptView({
               idx={idx}
               isRunning={isRunning}
               pendingForm={pendingForm ?? null}
+              speakingMessageId={speakingMessageId}
+              loadingTtsMessageId={loadingTtsMessageId}
               onInspectDiff={onInspectDiff}
               onRegenerateMessage={onRegenerateMessage}
+              onSpeakMessage={onSpeakMessage}
             />
           );
         })}

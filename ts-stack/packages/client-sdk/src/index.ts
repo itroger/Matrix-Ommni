@@ -39,6 +39,10 @@ import {
   type SwitchModeRequest,
   type TelemetrySpanRecord,
   type TelemetrySummary,
+  type VoiceSpeaker,
+  type VoiceStatus,
+  type VoiceSttResult,
+  type VoiceTtsRequest,
   type WorkflowSummary,
   type WorkflowRunResult,
   type WorkspaceListResponse,
@@ -77,6 +81,12 @@ export type {
   AgentNetworkRunResult,
   TelemetrySpanRecord,
   TelemetrySummary,
+  VoiceSpeaker,
+  VoiceProviderInfo,
+  VoiceRealtimeInfo,
+  VoiceStatus,
+  VoiceTtsRequest,
+  VoiceSttResult,
   OpenCodeCommandInfo,
   OpenCodeSkillInfo,
   OpenCodeReferenceSource,
@@ -812,6 +822,104 @@ export class OmniClient {
     );
     if (!res.ok) throw new Error(`getLogTail failed: ${res.status}`);
     return (await res.json()) as LogTailResponse;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mastra Voice (@mastra/core/voice — STT / TTS / Realtime Stream)
+  // ---------------------------------------------------------------------------
+
+  async getVoiceStatus(): Promise<VoiceStatus> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/status`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getVoiceStatus failed: ${res.status}`);
+    return (await res.json()) as VoiceStatus;
+  }
+
+  async getVoiceSpeakers(): Promise<{ defaultSpeaker: string; speakers: VoiceSpeaker[] }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/speakers`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getVoiceSpeakers failed: ${res.status}`);
+    return (await res.json()) as { defaultSpeaker: string; speakers: VoiceSpeaker[] };
+  }
+
+  async transcribeAudio(
+    audio: Blob | ArrayBuffer | Uint8Array,
+    options?: {
+      filename?: string;
+      mimeType?: string;
+      language?: string;
+      prompt?: string;
+    },
+  ): Promise<VoiceSttResult> {
+    const filename = options?.filename ?? "recording.webm";
+    const mimeType = options?.mimeType ?? (audio instanceof Blob && audio.type ? audio.type : "audio/webm");
+    const blob =
+      audio instanceof Blob
+        ? audio
+        : new Blob([audio instanceof Uint8Array ? new Uint8Array(audio) : audio], { type: mimeType });
+
+    const form = new FormData();
+    form.append("audio", blob, filename);
+    if (options?.language) form.append("language", options.language);
+    if (options?.prompt) form.append("prompt", options.prompt);
+
+    const headers: Record<string, string> = {};
+    if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
+
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/stt`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `transcribeAudio failed: ${res.status}`);
+    }
+    return (await res.json()) as VoiceSttResult;
+  }
+
+  async synthesizeSpeech(
+    input: VoiceTtsRequest,
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; contentType: string; provider: string; speaker: string }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/tts`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+      signal,
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `synthesizeSpeech failed: ${res.status}`);
+    }
+    const contentType = res.headers.get("content-type") ?? "audio/wav";
+    const provider = res.headers.get("x-voice-provider") ?? "unknown";
+    const speaker = decodeURIComponent(res.headers.get("x-voice-speaker") ?? input.speaker ?? "");
+    const blob = await res.blob();
+    return { blob, contentType, provider, speaker };
+  }
+
+  /**
+   * Builds the authenticated WebSocket URL for `/api/v1/voice/realtime`.
+   */
+  getVoiceRealtimeUrl(params?: {
+    sessionId?: string;
+    speaker?: string;
+    language?: string;
+    modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
+    sampleRate?: number;
+  }): string {
+    const wsBase = this.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "");
+    const url = new URL(`${wsBase}/api/v1/voice/realtime`);
+    if (this.authToken) url.searchParams.set("token", this.authToken);
+    if (params?.sessionId) url.searchParams.set("sessionId", params.sessionId);
+    if (params?.speaker) url.searchParams.set("speaker", params.speaker);
+    if (params?.language) url.searchParams.set("language", params.language);
+    if (params?.modelTier) url.searchParams.set("modelTier", params.modelTier);
+    if (params?.sampleRate) url.searchParams.set("sampleRate", String(params.sampleRate));
+    return url.toString();
   }
 
   /**
