@@ -171,7 +171,7 @@ export class MatrixWorkflowEngine {
   }> {
     const wf = this.mastra.getWorkflow(workflowId as "daily-briefing" | "workspace-audit");
     this.sweepStaleActiveRuns();
-    const run = wf.createRun();
+    const run = await wf.createRun();
     this.activeRuns.set(run.runId, {
       workflowId,
       run,
@@ -228,7 +228,7 @@ export class MatrixWorkflowEngine {
       if (!snapshot) {
         throw new Error(`Active workflow run "${runId}" not found for "${workflowId}"`);
       }
-      run = wf.createRun({ runId });
+      run = await wf.createRun({ runId });
       this.activeRuns.set(runId, {
         workflowId,
         run,
@@ -360,7 +360,7 @@ export class MatrixWorkflowEngine {
             const res = await generateText({
               model: resolved.model,
               prompt,
-              maxTokens: 2048,
+              maxOutputTokens: 2048,
             });
             return res.text.trim();
           },
@@ -555,7 +555,7 @@ export class MatrixWorkflowEngine {
               ]
                 .filter(Boolean)
                 .join("\n\n"),
-              maxTokens: 2048,
+              maxOutputTokens: 2048,
             });
             return res.text.trim();
           },

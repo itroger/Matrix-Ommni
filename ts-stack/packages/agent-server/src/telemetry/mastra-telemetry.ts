@@ -1,4 +1,7 @@
-import { Telemetry } from "@mastra/core/telemetry";
+import { trace, type Span } from "@opentelemetry/api";
+import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
+import { resourceFromAttributes } from "@opentelemetry/resources";
+import { BatchSpanProcessor, BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
 import type { PgVectorStore } from "@matrix-agent/core-infra";
 
 export interface TelemetrySpanRecord {
@@ -28,29 +31,42 @@ const MAX_SPANS = 200;
  * Lightweight OpenTelemetry-native tracer & ring-buffer span collector for Matrix Agent.
  * Uses `@opentelemetry/api` spans and records structured trace telemetry for live inspection
  * via `/api/v1/telemetry/traces` (and optional OTLP export when configured).
+ *
+ * Note: Mastra 1.x replaced the `Telemetry` class (`@mastra/core/telemetry`) with the
+ * `Observability` subsystem hosted on Mastra instances. This collector intentionally stays
+ * self-contained on the raw OpenTelemetry API so it keeps working independently of the
+ * per-turn ephemeral `Mastra` instances created by the chat engine.
  */
 export class MatrixTelemetry {
   private readonly serviceName = "matrix-agent-mastra";
-  private readonly mastraTelemetry: Telemetry;
   private readonly store?: PgVectorStore;
   private readonly spans: TelemetrySpanRecord[] = [];
   private readonly otlpEndpoint: string | null;
+  private readonly tracer: ReturnType<typeof trace.getTracer>;
 
   constructor(store?: PgVectorStore) {
     this.store = store;
     this.otlpEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() || null;
-    this.mastraTelemetry = Telemetry.init({
-      serviceName: this.serviceName,
-      enabled: true,
-      ...(this.otlpEndpoint
-        ? {
-            export: {
-              type: "otlp" as const,
-              endpoint: this.otlpEndpoint,
-            },
-          }
-        : {}),
-    });
+
+    if (this.otlpEndpoint) {
+      const provider = new BasicTracerProvider({
+        resource: resourceFromAttributes({
+          "service.name": this.serviceName,
+        }),
+        spanProcessors: [
+          new BatchSpanProcessor(
+            new OTLPTraceExporter({
+              url: this.otlpEndpoint.endsWith("/v1/traces")
+                ? this.otlpEndpoint
+                : `${this.otlpEndpoint.replace(/\/$/, "")}/v1/traces`,
+            }),
+          ),
+        ],
+      });
+      trace.setGlobalTracerProvider(provider);
+    }
+
+    this.tracer = trace.getTracer(this.serviceName);
   }
 
   async withSpan<T>(
@@ -63,7 +79,7 @@ export class MatrixTelemetry {
     const fallbackTraceId = crypto.randomUUID().replace(/-/g, "");
     const fallbackSpanId = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 
-    return this.mastraTelemetry.tracer.startActiveSpan(name, async (span) => {
+    return this.tracer.startActiveSpan(name, async (span: Span) => {
       for (const [k, v] of Object.entries(attributes)) {
         span.setAttribute(k, v);
       }

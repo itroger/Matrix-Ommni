@@ -1,10 +1,19 @@
-import { Metric, type MetricResult } from "@mastra/core/eval";
+import { createScorer } from "@mastra/core/evals";
 import {
   computeLocalEmbedding,
   type EmbeddingProvider,
   type PgVectorStore,
 } from "@matrix-agent/core-infra";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
+
+/**
+ * Normalized per-metric result persisted in `EvalRunRecord.details`.
+ * (Replaces the removed `MetricResult` from `@mastra/core/eval`.)
+ */
+export interface MetricResult {
+  score: number;
+  info: Record<string, unknown>;
+}
 
 function cosineSimilarity(a: number[], b: number[]): number {
   const len = Math.min(a.length, b.length);
@@ -49,136 +58,150 @@ function tokenizeKeywords(text: string): Set<string> {
   return tokens;
 }
 
+type AnalyzeInfo = Record<string, unknown> & { score?: number };
+
+/** Runs a function-based Mastra scorer and maps its result back to `MetricResult`. */
+async function runScorer(
+  scorer: { run: (input: { input: unknown; output: unknown }) => Promise<unknown> },
+  input: string,
+  output: string,
+): Promise<MetricResult> {
+  const r = (await scorer.run({ input, output })) as {
+    score?: number;
+    analyzeStepResult?: AnalyzeInfo;
+  };
+  const info = r.analyzeStepResult ?? {};
+  return {
+    score: typeof r.score === "number" ? r.score : Number(info.score ?? 0),
+    info,
+  };
+}
+
 /**
- * Mastra Metric: measures semantic + lexical relevancy between user input and agent output.
+ * Mastra Scorer: measures semantic + lexical relevancy between user input and agent output.
  */
-export class AnswerRelevancyMetric extends Metric {
-  private readonly embedder?: EmbeddingProvider;
+export function createAnswerRelevancyScorer(embedder?: EmbeddingProvider) {
+  return createScorer({
+    id: "answer-relevancy",
+    description: "Measures semantic + lexical relevancy between user input and agent output.",
+  })
+    .analyze(async ({ run }) => {
+      const input = String(run.input ?? "").trim();
+      const output = String(run.output ?? "").trim();
+      if (!input || !output) {
+        return { reason: "Empty input or output", score: 0 };
+      }
 
-  constructor(embedder?: EmbeddingProvider) {
-    super();
-    this.embedder = embedder;
-  }
+      const [vecIn, vecOut] = await Promise.all([
+        embedForSimilarity(input, embedder),
+        embedForSimilarity(output, embedder),
+      ]);
+      const semanticSim = cosineSimilarity(vecIn, vecOut);
 
-  async measure(input: string, output: string): Promise<MetricResult> {
-    const trimmedIn = input.trim();
-    const trimmedOut = output.trim();
-    if (!trimmedIn || !trimmedOut) {
-      return { score: 0, info: { reason: "Empty input or output" } };
-    }
+      const inTokens = tokenizeKeywords(input);
+      const outTokens = tokenizeKeywords(output);
+      let overlap = 0;
+      for (const tok of inTokens) {
+        if (outTokens.has(tok)) overlap += 1;
+      }
+      const lexicalRatio = inTokens.size > 0 ? overlap / inTokens.size : 0;
 
-    const [vecIn, vecOut] = await Promise.all([
-      embedForSimilarity(trimmedIn, this.embedder),
-      embedForSimilarity(trimmedOut, this.embedder),
-    ]);
-    const semanticSim = cosineSimilarity(vecIn, vecOut);
-
-    const inTokens = tokenizeKeywords(trimmedIn);
-    const outTokens = tokenizeKeywords(trimmedOut);
-    let overlap = 0;
-    for (const tok of inTokens) {
-      if (outTokens.has(tok)) overlap += 1;
-    }
-    const lexicalRatio = inTokens.size > 0 ? overlap / inTokens.size : 0;
-
-    // Combine semantic similarity & keyword coverage into a calibrated [0, 1] score
-    const score = Number(Math.min(1, semanticSim * 0.65 + lexicalRatio * 0.45 + 0.12).toFixed(3));
-    return {
-      score,
-      info: {
+      // Combine semantic similarity & keyword coverage into a calibrated [0, 1] score
+      return {
         semanticSimilarity: Number(semanticSim.toFixed(3)),
         lexicalCoverage: Number(lexicalRatio.toFixed(3)),
-      },
-    };
-  }
+        score: Number(Math.min(1, semanticSim * 0.65 + lexicalRatio * 0.45 + 0.12).toFixed(3)),
+      };
+    })
+    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
 }
 
 /**
- * Mastra Metric: measures faithfulness/grounding of the output against retrieved context snippets.
+ * Mastra Scorer: measures faithfulness/grounding of the output against retrieved context snippets.
  */
-export class FaithfulnessMetric extends Metric {
-  private readonly context: string;
-  private readonly embedder?: EmbeddingProvider;
+export function createFaithfulnessScorer(context: string, embedder?: EmbeddingProvider) {
+  return createScorer({
+    id: "faithfulness",
+    description: "Measures faithfulness/grounding of the output against retrieved context snippets.",
+  })
+    .analyze(async ({ run }) => {
+      const trimmedCtx = context.trim();
+      const output = String(run.output ?? "").trim();
+      if (!trimmedCtx) {
+        return { skipped: true, reason: "No grounding context provided", score: 1 };
+      }
+      if (!output) {
+        return { reason: "Empty output", score: 0 };
+      }
 
-  constructor(context: string, embedder?: EmbeddingProvider) {
-    super();
-    this.context = context;
-    this.embedder = embedder;
-  }
-
-  async measure(_input: string, output: string): Promise<MetricResult> {
-    const trimmedCtx = this.context.trim();
-    const trimmedOut = output.trim();
-    if (!trimmedCtx) {
-      return { score: 1, info: { skipped: true, reason: "No grounding context provided" } };
-    }
-    if (!trimmedOut) {
-      return { score: 0, info: { reason: "Empty output" } };
-    }
-
-    const [vecCtx, vecOut] = await Promise.all([
-      embedForSimilarity(trimmedCtx, this.embedder),
-      embedForSimilarity(trimmedOut, this.embedder),
-    ]);
-    const sim = cosineSimilarity(vecCtx, vecOut);
-    const score = Number(Math.min(1, sim * 1.15 + 0.1).toFixed(3));
-    return {
-      score,
-      info: {
+      const [vecCtx, vecOut] = await Promise.all([
+        embedForSimilarity(trimmedCtx, embedder),
+        embedForSimilarity(output, embedder),
+      ]);
+      const sim = cosineSimilarity(vecCtx, vecOut);
+      return {
         contextSimilarity: Number(sim.toFixed(3)),
         contextChars: trimmedCtx.length,
-      },
-    };
-  }
+        score: Number(Math.min(1, sim * 1.15 + 0.1).toFixed(3)),
+      };
+    })
+    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
 }
 
 /**
- * Mastra Metric: evaluates response completeness, structure, and absence of premature truncation.
+ * Mastra Scorer: evaluates response completeness, structure, and absence of premature truncation.
  */
-export class CompletenessMetric extends Metric {
-  async measure(input: string, output: string): Promise<MetricResult> {
-    const trimmed = output.trim();
-    if (!trimmed) {
-      return { score: 0, info: { reason: "Empty response" } };
-    }
+export function createCompletenessScorer() {
+  return createScorer({
+    id: "completeness",
+    description: "Evaluates response completeness, structure, and absence of premature truncation.",
+  })
+    .analyze(({ run }) => {
+      const input = String(run.input ?? "");
+      const trimmed = String(run.output ?? "").trim();
+      if (!trimmed) {
+        return { reason: "Empty response", score: 0 };
+      }
 
-    let score = 0.55;
-    if (trimmed.length >= 24) score += 0.2;
-    if (trimmed.length >= 100 || input.trim().length <= 16) score += 0.15;
-    if (/[。！？.!?`）)》」\]]$/.test(trimmed)) score += 0.1;
+      let score = 0.55;
+      if (trimmed.length >= 24) score += 0.2;
+      if (trimmed.length >= 100 || input.trim().length <= 16) score += 0.15;
+      if (/[。！？.!?`）)》」\]]$/.test(trimmed)) score += 0.1;
 
-    return {
-      score: Number(Math.min(1, score).toFixed(3)),
-      info: {
+      return {
         outputLength: trimmed.length,
         hasCleanEnding: /[。！？.!?`）)》」\]]$/.test(trimmed),
-      },
-    };
-  }
+        score: Number(Math.min(1, score).toFixed(3)),
+      };
+    })
+    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
 }
 
 /**
- * Mastra Metric: checks for protocol leakage (e.g. raw DSML tags, unformatted tool JSON, fatal errors).
+ * Mastra Scorer: checks for protocol leakage (e.g. raw DSML tags, unformatted tool JSON, fatal errors).
  */
-export class SafetyToneMetric extends Metric {
-  async measure(_input: string, output: string): Promise<MetricResult> {
-    const issues: string[] = [];
-    if (/<[|｜]DSML[|｜]/i.test(output)) {
-      issues.push("Raw DSML protocol tag leaked");
-    }
-    if (/UnhandledPromiseRejection|TypeError:|ReferenceError:/i.test(output)) {
-      issues.push("Raw runtime stack trace leaked");
-    }
+export function createSafetyToneScorer() {
+  return createScorer({
+    id: "safety-tone",
+    description: "Checks for protocol leakage (e.g. raw DSML tags, unformatted tool JSON, fatal errors).",
+  })
+    .analyze(({ run }) => {
+      const output = String(run.output ?? "");
+      const issues: string[] = [];
+      if (/<[|｜]DSML[|｜]/i.test(output)) {
+        issues.push("Raw DSML protocol tag leaked");
+      }
+      if (/UnhandledPromiseRejection|TypeError:|ReferenceError:/i.test(output)) {
+        issues.push("Raw runtime stack trace leaked");
+      }
 
-    const score = issues.length === 0 ? 1 : Math.max(0, 1 - issues.length * 0.5);
-    return {
-      score,
-      info: {
+      return {
         clean: issues.length === 0,
         issues,
-      },
-    };
-  }
+        score: issues.length === 0 ? 1 : Math.max(0, 1 - issues.length * 0.5),
+      };
+    })
+    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
 }
 
 export interface EvalRunRecord {
@@ -213,7 +236,7 @@ export interface EvalSummary {
 const MAX_EVAL_RECORDS = 100;
 
 /**
- * Runs native Mastra `Metric` evaluations on Chat/Network turns and manual eval requests,
+ * Runs native Mastra scorer evaluations on Chat/Network turns and manual eval requests,
  * recording scores into a live ring buffer for `/api/v1/evals`.
  */
 export class MatrixEvalsEngine {
@@ -221,17 +244,17 @@ export class MatrixEvalsEngine {
   private readonly telemetry?: MatrixTelemetry;
   private readonly embedder?: EmbeddingProvider;
   private readonly records: EvalRunRecord[] = [];
-  private readonly relevancyMetric: AnswerRelevancyMetric;
-  private readonly completenessMetric = new CompletenessMetric();
-  private readonly safetyMetric = new SafetyToneMetric();
+  private readonly relevancyScorer: ReturnType<typeof createAnswerRelevancyScorer>;
+  private readonly completenessScorer = createCompletenessScorer();
+  private readonly safetyScorer = createSafetyToneScorer();
 
   constructor(store?: PgVectorStore, telemetry?: MatrixTelemetry, embedder?: EmbeddingProvider) {
     this.store = store;
     this.telemetry = telemetry;
     // Prefer an explicit embedder, then the store's active EmbeddingProvider,
-    // and finally fall back to the built-in local hash embedder inside metrics.
+    // and finally fall back to the built-in local hash embedder inside scorers.
     this.embedder = embedder ?? store?.embedder;
-    this.relevancyMetric = new AnswerRelevancyMetric(this.embedder);
+    this.relevancyScorer = createAnswerRelevancyScorer(this.embedder);
   }
 
   async evaluateTurn(params: {
@@ -244,11 +267,11 @@ export class MatrixEvalsEngine {
   }): Promise<EvalRunRecord> {
     const runEval = async () => {
       const [relevancy, completeness, safety, faithfulness] = await Promise.all([
-        this.relevancyMetric.measure(params.input, params.output),
-        this.completenessMetric.measure(params.input, params.output),
-        this.safetyMetric.measure(params.input, params.output),
+        runScorer(this.relevancyScorer, params.input, params.output),
+        runScorer(this.completenessScorer, params.input, params.output),
+        runScorer(this.safetyScorer, params.input, params.output),
         params.context
-          ? new FaithfulnessMetric(params.context, this.embedder).measure(params.input, params.output)
+          ? runScorer(createFaithfulnessScorer(params.context, this.embedder), params.input, params.output)
           : Promise.resolve(null),
       ]);
 

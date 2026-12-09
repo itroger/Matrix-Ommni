@@ -171,9 +171,9 @@ export class MatrixRagEngine {
 
       const docs = await mdoc.chunk({
         strategy,
-        size: chunkSize,
+        maxSize: chunkSize,
         overlap,
-      });
+      } as Parameters<typeof mdoc.chunk>[0]);
 
       const validChunks = docs
         .map((d) => ({
@@ -190,7 +190,7 @@ export class MatrixRagEngine {
       const fallbackDoc = MDocument.fromText(trimmed, metadata);
       const docs = await fallbackDoc.chunk({
         strategy: "recursive",
-        size: chunkSize,
+        maxSize: chunkSize,
         overlap,
       });
       const validChunks = docs

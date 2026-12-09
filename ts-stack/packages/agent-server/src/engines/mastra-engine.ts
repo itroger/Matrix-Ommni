@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { Mastra } from "@mastra/core";
 import { Agent, type ToolsetsInput } from "@mastra/core/agent";
-import { createTool } from "@mastra/core/tools";
-import { jsonSchema, tool, type CoreTool, type UserContent } from "ai";
+import { createTool, type VercelToolV5 } from "@mastra/core/tools";
+import { jsonSchema, tool, type UserContent } from "ai";
 import { z } from "zod";
 import type {
   ModelTier,
@@ -250,6 +250,7 @@ export class MastraChatEngine {
 
     // 3. Instantiate a real Mastra runtime with the Chat Agent bound to the resolved model
     const chatAgent = new Agent({
+      id: "matrix-chat-assistant",
       name: "matrix-chat-assistant",
       instructions,
       model: resolved.model,
@@ -340,8 +341,10 @@ export class MastraChatEngine {
           instructions,
           toolsets,
           maxSteps: 6,
-          maxTokens,
-          maxRetries: resolved.isLocal ? 0 : 2,
+          modelSettings: {
+            maxOutputTokens: maxTokens,
+            maxRetries: resolved.isLocal ? 0 : 2,
+          },
           abortSignal: combinedSignal,
           onError({ error }) {
             if (!signal?.aborted) {
@@ -361,7 +364,7 @@ export class MastraChatEngine {
             deadline.touch();
             if (signal?.aborted) break;
             if (part.type === "text-delta") {
-              fullText += part.textDelta;
+              fullText += part.payload.text;
               // In auto-image mode PUP's caption is an internal model input,
               // not an assistant answer. Keep it out of the live transcript.
               if (pupAutoImage) continue;
@@ -376,10 +379,10 @@ export class MastraChatEngine {
                 messageId: assistantMessageId,
                 partId: textPartId,
                 kind: "text",
-                delta: part.textDelta,
+                delta: part.payload.text,
               });
-            } else if (part.type === "reasoning") {
-              fullReasoning += part.textDelta;
+            } else if (part.type === "reasoning-delta") {
+              fullReasoning += part.payload.text;
               if (pupAutoImage) continue;
               if (!reasoningStarted) {
                 reasoningStarted = true;
@@ -392,11 +395,11 @@ export class MastraChatEngine {
                 messageId: assistantMessageId,
                 partId: reasoningPartId,
                 kind: "reasoning",
-                delta: part.textDelta,
+                delta: part.payload.text,
               });
             } else if (part.type === "error") {
               if (!signal?.aborted) {
-                streamError = part.error;
+                streamError = part.payload.error;
               }
               break;
             }
@@ -450,11 +453,11 @@ export class MastraChatEngine {
         const rawUsage = signal?.aborted ? undefined : await result.usage.catch(() => undefined);
         const validUsage =
           rawUsage &&
-          Number.isFinite(rawUsage.promptTokens) &&
-          Number.isFinite(rawUsage.completionTokens)
+          Number.isFinite(rawUsage.inputTokens) &&
+          Number.isFinite(rawUsage.outputTokens)
             ? {
-                promptTokens: Math.max(0, Math.trunc(rawUsage.promptTokens)),
-                completionTokens: Math.max(0, Math.trunc(rawUsage.completionTokens)),
+                promptTokens: Math.max(0, Math.trunc(rawUsage.inputTokens ?? 0)),
+                completionTokens: Math.max(0, Math.trunc(rawUsage.outputTokens ?? 0)),
               }
             : undefined;
 
@@ -590,7 +593,7 @@ export class MastraChatEngine {
         parts.push({
           type: "image",
           image: `data:${mime};base64,${attachment.data}`,
-          ...(mime ? { mimeType: mime } : {}),
+          ...(mime ? { mediaType: mime } : {}),
         });
         continue;
       }
@@ -703,7 +706,7 @@ export class MastraChatEngine {
             .min(1)
             .describe("Complete updated Markdown profile of the user"),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("memory.update_working_memory", {
             length: context.profileMarkdown.length,
           });
@@ -732,7 +735,7 @@ export class MastraChatEngine {
           kind: z.enum(["fact", "preference", "decision", "summary"]).default("fact"),
           importance: z.number().min(0).max(1).default(0.7),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("memory.save_fact", {
             kind: context.kind,
             content: context.content.slice(0, 80),
@@ -764,7 +767,7 @@ export class MastraChatEngine {
           query: z.string().min(1).describe("Natural language search query"),
           limit: z.number().int().min(1).max(15).default(6),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("memory.recall", { query: context.query });
           try {
             const hits = await this.deps.store.semanticRecall(context.query, {
@@ -829,7 +832,7 @@ export class MastraChatEngine {
           approved: z.boolean(),
           customTitle: z.string().optional(),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("workflow.daily-briefing.resume", {
             runId: context.runId,
             approved: context.approved,
@@ -894,7 +897,7 @@ export class MastraChatEngine {
         inputSchema: z.object({
           workspacePath: z.string().optional(),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("workflow.workspace-audit", {
             workspacePath: context.workspacePath ?? "default",
           });
@@ -931,7 +934,7 @@ export class MastraChatEngine {
           topK: z.number().int().min(1).max(15).default(6),
           sourcePrefix: z.string().optional().describe("Optional file path prefix filter"),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("rag.search", {
             query: context.query,
             topK: context.topK,
@@ -976,7 +979,7 @@ export class MastraChatEngine {
           recursive: z.boolean().default(true),
           maxFiles: z.number().int().min(1).max(200).default(50),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("rag.ingest_path", {
             path: context.path,
             recursive: context.recursive,
@@ -1018,7 +1021,7 @@ export class MastraChatEngine {
         inputSchema: z.object({
           limit: z.number().int().min(1).max(100).default(30),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("rag.list_documents", { limit: context.limit });
           if (!this.deps.ragEngine) {
             const out = { error: "RAG engine not initialized" };
@@ -1058,7 +1061,7 @@ export class MastraChatEngine {
         inputSchema: z.object({
           task: z.string().min(1).describe("Detailed collaborative goal for the specialist agent network"),
         }),
-        execute: async ({ context }) => {
+        execute: async (context) => {
           const callId = emitCall("network.collaborate", {
             task: context.task.slice(0, 120),
           });
@@ -1102,14 +1105,18 @@ export class MastraChatEngine {
     sessionId: string,
     signal?: AbortSignal,
     deadline?: TurnDeadline,
-  ): Record<string, CoreTool> {
+  ): Record<string, VercelToolV5> {
     const mcpToolDefs = this.deps.mcpRegistry.listTools();
-    const aiTools: Record<string, CoreTool> = {};
+    const aiTools: Record<string, VercelToolV5> = {};
     for (const def of mcpToolDefs) {
       const safeName = def.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+      // Cast across the private `validatorSymbol` brand: `ai` and the
+      // AI SDK v5 types bundled inside `@mastra/core` pin different
+      // `@ai-sdk/provider-utils` majors, so the (identical) tool shapes
+      // are not structurally assignable without this bridge.
       aiTools[safeName] = tool({
         description: def.description,
-        parameters: jsonSchema<Record<string, unknown>>(
+        inputSchema: jsonSchema<Record<string, unknown>>(
           (def.inputSchema && Object.keys(def.inputSchema).length > 0
             ? def.inputSchema
             : { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0],
@@ -1117,7 +1124,7 @@ export class MastraChatEngine {
         execute: async (args) => {
           return this.executeMCPTool(sessionId, def.name, args ?? {}, signal, deadline);
         },
-      });
+      }) as unknown as VercelToolV5;
     }
     return aiTools;
   }

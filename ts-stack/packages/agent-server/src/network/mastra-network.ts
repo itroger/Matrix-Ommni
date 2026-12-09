@@ -1,5 +1,4 @@
 import { Agent } from "@mastra/core/agent";
-import { AgentNetwork } from "@mastra/core/network";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import type {
@@ -44,9 +43,12 @@ export interface AgentNetworkRunResult {
 }
 
 /**
- * Multi-Agent Collaboration Engine powered by native Mastra `AgentNetwork`.
- * Routes complex user goals across specialist agents (`research-agent`, `workspace-agent`,
- * `writer-agent`), records OTel trace spans, and evaluates final output via Mastra Evals.
+ * Multi-Agent Collaboration Engine powered by native Mastra supervisor agents
+ * (the successor of the deprecated `AgentNetwork` primitive).
+ * Routes complex user goals across specialist agents (`research-agent`,
+ * `workspace-agent`, `writer-agent`) through a supervisor that delegates via
+ * subagent tools, records OTel trace spans, and evaluates final output via
+ * Mastra scorers.
  */
 export class MatrixAgentNetworkEngine {
   private readonly deps: AgentNetworkDeps;
@@ -104,7 +106,10 @@ export class MatrixAgentNetworkEngine {
       },
       async (traceId) => {
         const researchAgent = new Agent({
+          id: "research-agent",
           name: "Research Agent",
+          description:
+            "Gathers facts, architecture details, and user preferences from the local RAG knowledge base and long-term pgvector memory. Use for knowledge base / architecture docs / user memory lookups.",
           instructions:
             "You are a specialist research agent. Use your RAG knowledge base search and long-term memory recall tools to gather accurate facts, architecture details, and user preferences relevant to the request. Return concise, factual bullet points with sources.",
           model: resolved.model,
@@ -116,7 +121,7 @@ export class MatrixAgentNetworkEngine {
                 query: z.string().min(1),
                 topK: z.number().int().min(1).max(10).default(5),
               }),
-              execute: async ({ context }) => {
+              execute: async (context) => {
                 const hits = await this.deps.ragEngine.query({
                   query: context.query,
                   topK: context.topK,
@@ -139,7 +144,7 @@ export class MatrixAgentNetworkEngine {
                 query: z.string().min(1),
                 limit: z.number().int().min(1).max(10).default(5),
               }),
-              execute: async ({ context }) => {
+              execute: async (context) => {
                 const [workingMemory, hits] = await Promise.all([
                   this.deps.store.getWorkingMemory().catch(() => ""),
                   this.deps.store.semanticRecall(context.query, { limit: context.limit }).catch(() => []),
@@ -158,7 +163,10 @@ export class MatrixAgentNetworkEngine {
         });
 
         const workspaceAgent = new Agent({
+          id: "workspace-agent",
           name: "Workspace Agent",
+          description:
+            "Inspects live macOS workspace state: Git status, today's Apple Calendar events, and recent Apple Notes. Use for live Git status, Calendar events, or Apple Notes.",
           instructions:
             "You are a specialist macOS workspace & schedule agent. Use your tools to inspect current Git status, today's Apple Calendar events, and recent Apple Notes. Return factual structured status.",
           model: resolved.model,
@@ -169,7 +177,7 @@ export class MatrixAgentNetworkEngine {
               inputSchema: z.object({
                 workspacePath: z.string().optional(),
               }),
-              execute: async ({ context }) => {
+              execute: async (context) => {
                 return this.deps.mcpRegistry
                   .invokeTool(
                     "git.status",
@@ -194,7 +202,7 @@ export class MatrixAgentNetworkEngine {
               inputSchema: z.object({
                 limit: z.number().int().min(1).max(10).default(5),
               }),
-              execute: async ({ context }) => {
+              execute: async (context) => {
                 return this.deps.mcpRegistry
                   .invokeTool("apple.notes.list", { limit: context.limit })
                   .catch((err: unknown) => ({ ok: false, error: String(err) }));
@@ -204,36 +212,69 @@ export class MatrixAgentNetworkEngine {
         });
 
         const writerAgent = new Agent({
+          id: "writer-agent",
           name: "Writer Agent",
+          description:
+            "Synthesizes gathered facts into a clear, well-structured Chinese Markdown deliverable. Use to polish or structure complex deliverables.",
           instructions:
             "You are a specialist technical writer and synthesizer. Given facts gathered by other agents, synthesize a clear, well-structured Chinese Markdown deliverable with actionable priorities and concise formatting.",
           model: resolved.model,
         });
 
-        const network = new AgentNetwork({
-          name: "matrix-collaborative-network",
-          agents: [researchAgent, workspaceAgent, writerAgent],
-          model: resolved.model,
+        // Supervisor agent: the vNext replacement for the deprecated
+        // `AgentNetwork` primitive. Subagents are exposed to the supervisor as
+        // `agent-<key>` delegation tools; the supervisor decides when and how
+        // to delegate, then synthesizes the final answer itself.
+        const supervisor = new Agent({
+          id: "matrix-network-supervisor",
+          name: "Matrix Network Supervisor",
           instructions: [
             "You are the routing coordinator of Matrix Agent Network.",
-            "Analyze the user's goal and delegate subtasks to the most suitable specialist agents using the `transmit` tool:",
+            "Analyze the user's goal and delegate subtasks to the most suitable specialist agents using the `agent-researchAgent`, `agent-workspaceAgent`, and `agent-writerAgent` delegation tools:",
             "- Use `Research Agent` for knowledge base / architecture docs / user memory lookups.",
             "- Use `Workspace Agent` for live Git status, Calendar events, or Apple Notes.",
             "- Use `Writer Agent` to polish or structure complex deliverables when needed.",
             "After gathering the necessary specialist outputs, provide a clear, concise final answer in Chinese.",
           ].join("\n"),
+          model: resolved.model,
+          agents: { researchAgent, workspaceAgent, writerAgent },
         });
 
         const response = await this.deps.modelRouter.executeWithGuard(
           resolved,
           `mastra:network:${traceId.slice(0, 8)}`,
-          async () => network.generate(params.task),
+          async () => supervisor.generate(params.task, { maxSteps: 12 }),
           { priority: "normal" },
         );
 
         const finalAnswer = response.text?.trim() || "(Agent Network returned empty output)";
-        const interactionHistory = network.getAgentInteractionHistory();
-        const interactionSummary = network.getAgentInteractionSummary();
+
+        // Rebuild an interaction history from the supervisor's delegation tool
+        // calls/results (successor of `AgentNetwork.getAgentInteractionHistory()`).
+        const callArgs = new Map<string, unknown>();
+        for (const call of response.toolCalls ?? []) {
+          if (call.payload?.toolName?.startsWith("agent-")) {
+            callArgs.set(call.payload.toolCallId, call.payload.args);
+          }
+        }
+        const interactionHistory: AgentNetworkRunResult["interactionHistory"] = {};
+        for (const toolResult of response.toolResults ?? []) {
+          const { toolName, toolCallId, result } = toolResult.payload;
+          if (!toolName?.startsWith("agent-")) continue;
+          const agentKey = toolName.slice("agent-".length);
+          const args = callArgs.get(toolCallId);
+          const entries = interactionHistory[agentKey] ?? [];
+          entries.push({
+            input: typeof args === "string" ? args : JSON.stringify(args ?? {}),
+            output: typeof result === "string" ? result : JSON.stringify(result ?? {}),
+            timestamp: new Date().toISOString(),
+          });
+          interactionHistory[agentKey] = entries;
+        }
+        const interactionSummary =
+          Object.entries(interactionHistory)
+            .map(([agent, entries]) => `${agent}: ${entries.map((e) => e.output).join(" | ")}`)
+            .join("\n") || "(no specialist delegation occurred)";
         const delegatedAgents = Object.keys(interactionHistory).filter(
           (k) => (interactionHistory[k]?.length ?? 0) > 0,
         );

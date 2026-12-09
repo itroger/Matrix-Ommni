@@ -1,5 +1,5 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { LanguageModelV1 } from "ai";
+import type { LanguageModelV2 } from "@ai-sdk/provider";
 import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
 import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
@@ -117,7 +117,7 @@ export interface ResolvedModel {
   provider: "mlx" | "mlx-vlm" | "deepseek";
   modelId: string;
   isLocal: boolean;
-  model: LanguageModelV1;
+  model: LanguageModelV2;
 }
 
 /** The active cloud source: DeepSeek (the only supported cloud provider). */
@@ -259,7 +259,7 @@ export class ModelRouter {
   }
 
   /**
-   * Resolves a Vercel AI SDK LanguageModelV1 for the requested tier and interaction mode.
+   * Resolves a Vercel AI SDK LanguageModelV2 for the requested tier and interaction mode.
    * When `overrideModelId` matches a configured MLX model, routes directly to it under the MLX serial queue.
    * A model that also backs the VLM channel (`MLX_VLM_MODEL`, e.g. the FLUX 3
    * Klein PUP) is served by `mlx_vlm.server`, not the text-only `mlx_lm.server`.
