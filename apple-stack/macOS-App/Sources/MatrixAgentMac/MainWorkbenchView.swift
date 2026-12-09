@@ -66,7 +66,7 @@ public struct MainWorkbenchView: View {
             mainStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if store.mode == .code && codeInspectorVisible {
+            if codeInspectorVisible {
                 Rectangle()
                     .fill(palette.border)
                     .frame(width: 1)
@@ -117,11 +117,6 @@ public struct MainWorkbenchView: View {
             Text("确定要删除「\(target.title)」吗？该对话的所有历史消息将被永久移除，无法恢复。")
         }
         .onAppear { inputFocused = true }
-        .onChange(of: store.mode) { _, newMode in
-            if newMode != .code, codeInspectorVisible {
-                withAnimation(.easeInOut(duration: 0.16)) { codeInspectorVisible = false }
-            }
-        }
     }
 
     // MARK: - Settings Dialog (Mastra capabilities, Web-parity modal)
@@ -179,12 +174,32 @@ public struct MainWorkbenchView: View {
                 inputFocused = true
             } label: { EmptyView() }
             .keyboardShortcut("n", modifiers: .command)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { codeInspectorVisible.toggle() }
+            } label: { EmptyView() }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
         }
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
     }
     // MARK: - Main Conversation Stage
+
+    /// Latest diff per file, in first-appearance order (same dedupe contract
+    /// as `CodeInspectorPanel.sessionDiffs`); the header count badge mirrors
+    /// the Web workbench's `wb.sessionDiffs.length`.
+    private var latestSessionDiffs: [CodeDiffPayload] {
+        var order: [String] = []
+        var latest: [String: CodeDiffPayload] = [:]
+        for entry in store.transcript {
+            for diff in entry.diffs {
+                if latest[diff.filePath] == nil { order.append(diff.filePath) }
+                latest[diff.filePath] = diff
+            }
+        }
+        return order.compactMap { latest[$0] }
+    }
 
     private var mainStage: some View {
         VStack(spacing: 0) {
@@ -229,45 +244,34 @@ public struct MainWorkbenchView: View {
 
                 Spacer()
 
-                // Settings entry (Web parity: all Mastra capability panels
-                // live behind the sidebar gear's settings dialog; the stage
-                // header only keeps the theme toggle).
+                // Right Diff Inspector Toggle (Web parity: always visible in
+                // both modes — PanelRightIcon + amber diff count badge).
+                let active = codeInspectorVisible
+                let diffCount = latestSessionDiffs.count
                 Button {
-                    settingsOpen = true
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        codeInspectorVisible.toggle()
+                    }
                 } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(palette.inkMuted)
-                        .frame(width: 28, height: 28)
-                        .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                    HStack(spacing: 4) {
+                        Image(systemName: "panel.right")
+                            .font(.system(size: 12))
+                        if diffCount > 0 {
+                            Text("\(diffCount)")
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(palette.amber)
+                        }
+                    }
+                    .foregroundStyle(active ? palette.ink : palette.inkMuted)
+                    .frame(width: diffCount > 0 ? nil : 28, height: 28)
+                    .padding(.horizontal, diffCount > 0 ? 8 : 0)
+                    .background(
+                        active ? palette.surfaceHover.opacity(0.6) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8)
+                    )
                 }
                 .buttonStyle(.wideHitPlain)
-                .help("设置（记忆 / 工作流 / 知识库 / 协作 / MCP / 观测 / 日志）")
-
-                // Code Diff Inspector Quick Access (Code Mode only)
-                if store.mode == .code {
-                    let active = codeInspectorVisible
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            codeInspectorVisible.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus.forwardslash.minus")
-                                .font(.system(size: 10.5))
-                            Text("变更")
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .foregroundStyle(active ? palette.ink : palette.inkDim)
-                        .background(active ? palette.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.wideHitPlain)
-                    .padding(3)
-                    .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
-                }
+                .help("切换右侧工作台面板 (⌘⇧D)")
 
                 Button {
                     preferredTheme = preferredTheme == "dark" ? "light" : "dark"
