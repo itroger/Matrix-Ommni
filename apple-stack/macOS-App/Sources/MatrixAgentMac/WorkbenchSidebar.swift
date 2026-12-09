@@ -74,9 +74,6 @@ extension MainWorkbenchView {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(palette.ink)
                         Spacer()
-                        Text("⌘N")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(palette.inkDim)
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)

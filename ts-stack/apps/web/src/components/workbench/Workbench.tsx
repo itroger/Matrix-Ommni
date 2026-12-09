@@ -4,7 +4,7 @@ import type { ApprovalDecision, CodeDiffPayload, InteractionMode } from "@matrix
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
-import { MoonIcon, PanelRightIcon, PlusIcon, SidebarIcon, SunIcon } from "../icons.tsx";
+import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
@@ -269,14 +269,6 @@ export function Workbench() {
                   title="展开侧边栏 (⌘B)"
                 >
                   <SidebarIcon className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={wb.startNewSession}
-                  title="新建对话 (⌘N)"
-                >
-                  <PlusIcon className="h-4 w-4" />
                 </Button>
               </>
             )}

@@ -240,7 +240,6 @@ export function Sidebar({
             </span>
             <span>{mode === "code" ? "新建 Code 对话" : "新建 Chat 对话"}</span>
           </span>
-          <kbd className="font-mono text-[10px] text-ink-dim">⌘N</kbd>
         </button>
 
         {/* Search Input */}

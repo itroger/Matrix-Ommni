@@ -214,16 +214,6 @@ public struct MainWorkbenchView: View {
                     }
                     .buttonStyle(.wideHitPlain)
                     .help("展开侧边栏 (⌘B)")
-
-                    Button {
-                        store.startNewSession()
-                    } label: {
-                        Image(systemName: "plus")
-                            .foregroundStyle(palette.inkDim)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.wideHitPlain)
-                    .help("新建对话 (⌘N)")
                 }
 
                 if let active = store.activeSession {
