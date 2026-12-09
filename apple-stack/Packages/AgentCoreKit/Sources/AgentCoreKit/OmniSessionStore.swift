@@ -92,6 +92,9 @@ public final class OmniSessionStore {
     /// health on SSE (re)connect and via `refreshMcpCatalog()`.
     public private(set) var chatMcpTools: [MCPToolSummary] = []
     public private(set) var opencodeMcpServers: [OpenCodeMCPServer] = []
+    /// True while the OpenCode MCP server catalog is being (re)fetched —
+    /// drives the Web `McpPanel` "加载 OpenCode MCP 服务器中..." parity state.
+    public private(set) var isLoadingMcpServers = true
     public private(set) var health: OmniHealthStatus?
     public private(set) var connectionState: ConnectionState = .idle
     public private(set) var isRunning: Bool = false
@@ -223,11 +226,13 @@ public final class OmniSessionStore {
             self.health = try? await healthStatus
             self.chatMcpTools = (try? await mcpTools) ?? []
             self.opencodeMcpServers = (try? await opencodeMcp) ?? []
+            self.isLoadingMcpServers = false
             if workspacePath.isEmpty, let ws = try? await client.listWorkspaces() {
                 workspacePath = ws.defaultWorkspace
             }
         } catch {
             lastError = error.localizedDescription
+            isLoadingMcpServers = false
             tryRecoverLocalAuth(after: error)
         }
     }
@@ -235,10 +240,12 @@ public final class OmniSessionStore {
     /// Manual refresh backing the MCP panel's reload button (Web `McpPanel`
     /// parity). On failure the lists reset to empty, matching the Web panel.
     public func refreshMcpCatalog() async {
+        isLoadingMcpServers = true
         async let tools = client.listMCPTools()
         async let servers = client.listOpenCodeMCP(workspacePath: workspacePath.isEmpty ? nil : workspacePath)
         chatMcpTools = (try? await tools) ?? []
         opencodeMcpServers = (try? await servers) ?? []
+        isLoadingMcpServers = false
     }
 
     /// Cold-start recovery: if the app launched before the agent server
