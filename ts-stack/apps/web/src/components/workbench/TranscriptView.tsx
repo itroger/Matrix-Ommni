@@ -240,6 +240,7 @@ const AssistantRow = memo(function AssistantRow({
               parts={entry.parts}
               elapsedSec={elapsedSec}
               streaming={entry.streaming}
+              startedAtMs={entry.startedAtMs}
               hideRunningQuestion={Boolean(pendingForm)}
             />
             {entry.streaming &&
@@ -249,7 +250,7 @@ const AssistantRow = memo(function AssistantRow({
                   part.text.trim().length > 0,
               ) &&
               !entry.parts.some((part) => part.kind === "tool") && (
-                <ThinkingDots label="正在思考…" />
+                <ThinkingDots label="正在思考…" startedAtMs={entry.startedAtMs} />
               )}
             <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
             {showNoTextNote && (
@@ -272,6 +273,7 @@ const AssistantRow = memo(function AssistantRow({
                   entry.diffs.length === 0
                 }
                 elapsedSec={elapsedSec}
+                startedAtMs={entry.startedAtMs}
               />
             )}
 
@@ -295,7 +297,9 @@ const AssistantRow = memo(function AssistantRow({
               entry.content.length === 0 &&
               !(entry.reasoning && entry.reasoning.trim().length > 0) &&
               entry.tools.length === 0 &&
-              entry.diffs.length === 0 && <ThinkingDots label="正在思考…" />}
+              entry.diffs.length === 0 && (
+                <ThinkingDots label="正在思考…" startedAtMs={entry.startedAtMs} />
+              )}
 
             {!hasImageTool && entry.content.length > 0 && (
               <MarkdownBlock text={entry.content} streaming={entry.streaming} />

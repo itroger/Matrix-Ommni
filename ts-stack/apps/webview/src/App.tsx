@@ -60,6 +60,7 @@ function PartsTurnRow({
   const parts = message.parts ?? [];
   const streaming = message.streamState === "streaming";
   const elapsedSec = message.elapsedSec ?? "";
+  const startedAtMs = message.createdAt ? Date.parse(message.createdAt) || undefined : undefined;
   const hasText = parts.some((p) => p.kind === "text" && p.text.trim().length > 0);
   const hasVisible = parts.some(
     (p) => p.kind === "tool" || ((p.kind === "text" || p.kind === "reasoning") && p.text.trim().length > 0),
@@ -83,9 +84,12 @@ function PartsTurnRow({
           parts={parts}
           elapsedSec={elapsedSec}
           streaming={streaming}
+          startedAtMs={startedAtMs}
           hideRunningQuestion={message.hideRunningQuestion ?? false}
         />
-        {streaming && !hasVisible && <ThinkingDots label="正在思考…" />}
+        {streaming && !hasVisible && (
+          <ThinkingDots label="正在思考…" startedAtMs={startedAtMs} />
+        )}
         {showNoTextNote && (
           <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
             {message.interrupted
@@ -299,6 +303,7 @@ const MessageRow = memo(function MessageRow({
         text={message.content}
         streaming={streaming}
         elapsedSec=""
+        startedAtMs={message.startedAt ? Date.parse(message.startedAt) || undefined : undefined}
         copy={bridge.ui.copyCode}
       />
     );
@@ -336,6 +341,9 @@ const MessageRow = memo(function MessageRow({
   // assistant
   const reasoning = message.reasoning ?? "";
   const elapsedSec = message.elapsedSec ?? "";
+  const turnStartedAtMs = message.createdAt
+    ? Date.parse(message.createdAt) || undefined
+    : undefined;
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       {reasoning.trim().length > 0 && (
@@ -343,11 +351,12 @@ const MessageRow = memo(function MessageRow({
           text={reasoning}
           streaming={streaming && message.content.length === 0}
           elapsedSec=""
+          startedAtMs={turnStartedAtMs}
           copy={bridge.ui.copyCode}
         />
       )}
       {streaming && message.content.length === 0 && reasoning.trim().length === 0 && (
-        <ThinkingDots label="正在思考…" />
+        <ThinkingDots label="正在思考…" startedAtMs={turnStartedAtMs} />
       )}
       {message.content.length > 0 && !message.hideText && (
         <MarkdownBlock text={message.content} streaming={streaming} className="mb-1" />

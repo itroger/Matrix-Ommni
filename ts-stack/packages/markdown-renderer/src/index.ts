@@ -56,6 +56,8 @@ export {
 } from "./components.tsx";
 export type { ImageToolResult, ToolLike } from "./components.tsx";
 
+export { formatLiveDuration, LiveDuration, useNow } from "./live-duration.tsx";
+
 export {
   extractTodos,
   friendlyToolLabel,

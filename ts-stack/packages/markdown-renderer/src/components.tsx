@@ -10,6 +10,7 @@ import type { ActivityPart } from "@matrix-agent/shared-types";
 import { summarizeActivity } from "@matrix-agent/shared-types";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChevronIcon, CopyIcon, CheckIcon, MatrixLogoIcon, SparkIcon, TerminalIcon } from "./icons.tsx";
+import { LiveDuration } from "./live-duration.tsx";
 import { ReasoningMarkdown, reasoningTail } from "./streamdown.tsx";
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
@@ -129,13 +130,25 @@ export function formatDuration(ms: number): string {
 // Small shared atoms
 // ---------------------------------------------------------------------------
 
-export function ThinkingDots({ label }: { label: string }) {
+export function ThinkingDots({
+  label,
+  startedAtMs,
+}: {
+  label: string;
+  /** Turn start (epoch ms); enables the live elapsed timer next to the label. */
+  startedAtMs?: number;
+}) {
   return (
     <div className="mb-2 flex items-center gap-2 text-xs text-ink-dim">
       {/* Project logo instead of animated dots: while thinking, the
           terracotta highlight rotates through the four dots. */}
       <MatrixLogoIcon animated className="h-5 w-5 shrink-0 text-ink-dim" aria-hidden />
       <span className="shimmer-text">{label}</span>
+      <LiveDuration
+        running
+        startedAtMs={startedAtMs}
+        className="font-mono text-[10.5px] tabular-nums text-ink-dim/80"
+      />
     </div>
   );
 }
@@ -248,11 +261,14 @@ export function ReasoningBlock({
   text,
   streaming,
   elapsedSec,
+  startedAtMs,
   copy,
 }: {
   text: string;
   streaming: boolean;
   elapsedSec: string;
+  /** Turn start (epoch ms); drives the live timer while thinking. */
+  startedAtMs?: number;
   /** Host clipboard hook (native bridge in the WebView render bundle). */
   copy?: (text: string) => void;
 }) {
@@ -295,8 +311,12 @@ export function ReasoningBlock({
           >
             {streaming ? "正在思考" : elapsedSec ? `已思考 ${elapsedSec}` : "思考过程"}
           </span>
-          {streaming && elapsedSec && (
-            <span className="font-mono text-[10px] tabular-nums text-ink-dim/80">{elapsedSec}</span>
+          {streaming && (
+            <LiveDuration
+              running
+              startedAtMs={startedAtMs}
+              className="font-mono text-[10.5px] tabular-nums text-ink-dim/90"
+            />
           )}
           <ChevronIcon
             className={cn(
@@ -356,12 +376,11 @@ export function ToolCallRow({
         : "bg-sage";
   const label = toolLabel ? toolLabel(displayToolName(tool)) : displayToolName(tool);
 
+  const running = tool.status === "running";
   const duration =
-    tool.startedAtMs && tool.completedAtMs
+    tool.startedAtMs && tool.completedAtMs && !running
       ? formatDuration(tool.completedAtMs - tool.startedAtMs)
-      : tool.status === "running"
-        ? "执行中..."
-        : "";
+      : "";
   const preview = toolArgPreview(tool.args) || (tool.result !== undefined ? extractImageResult(tool.result)?.summary ?? "" : "");
   const image = tool.result !== undefined ? extractImageResult(tool.result) : null;
 
@@ -379,7 +398,20 @@ export function ToolCallRow({
           <span className="shrink-0 font-medium text-ink">{label}</span>
           {preview && <span className="truncate text-ink-dim">{preview}</span>}
         </span>
-        <span className="shrink-0 text-[11px] text-ink-dim">{duration}</span>
+        <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-ink-dim">
+          {running ? (
+            <>
+              <span className="text-ink-dim/70">执行中</span>
+              <LiveDuration
+                running
+                startedAtMs={tool.startedAtMs}
+                className="font-mono tabular-nums text-ink-muted"
+              />
+            </>
+          ) : (
+            duration
+          )}
+        </span>
       </button>
       {expanded && (
         <div className="space-y-1.5 border-t border-border/60 px-3 py-2 text-[11px] text-ink-muted">
@@ -434,11 +466,14 @@ export function ActivityGroup({
   parts,
   active,
   elapsedSec,
+  startedAtMs,
   toolLabel,
 }: {
   parts: ActivityPart[];
   active: boolean;
   elapsedSec: string;
+  /** Turn start (epoch ms); fallback timer origin when tools carry none. */
+  startedAtMs?: number;
   toolLabel?: (name: string) => string;
 }) {
   const [open, setOpen] = useState(false);
@@ -451,6 +486,9 @@ export function ActivityGroup({
       ? `${Math.max(0.1, (summary.completedAtMs - summary.startedAtMs) / 1000).toFixed(1)}s`
       : elapsedSec;
   const label = active ? "正在执行" : duration ? `已工作 ${duration}` : "执行过程";
+  // While running, the header shows a ticking timer measured from the first
+  // tool call (or the turn start for reasoning-only groups).
+  const liveStart = summary.startedAtMs ?? startedAtMs;
   // Live "current step" shown in the collapsed header while the turn runs.
   const lastPart = parts[parts.length - 1];
   const currentStep =
@@ -491,6 +529,13 @@ export function ActivityGroup({
         <span className={cn("shrink-0 font-medium text-ink-muted", active && "shimmer-text")}>
           {label}
         </span>
+        {active && (
+          <LiveDuration
+            running
+            startedAtMs={liveStart}
+            className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-dim"
+          />
+        )}
         {meta && (
           <span className="ml-auto shrink-0 font-mono text-[10.5px] text-ink-dim">{meta}</span>
         )}
@@ -509,6 +554,10 @@ export function ActivityGroup({
                   key={part.partId}
                   className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 px-3.5 py-2.5"
                 >
+                  <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-ink-dim/75">
+                    <SparkIcon className="h-3 w-3 text-terracotta/60" />
+                    思考过程
+                  </div>
                   <ReasoningMarkdown text={part.text.trim()} />
                 </div>
               ) : (

@@ -20,11 +20,14 @@ export function PartsTimeline({
   parts,
   elapsedSec,
   streaming,
+  startedAtMs,
   hideRunningQuestion = false,
 }: {
   parts: TranscriptPart[];
   elapsedSec: string;
   streaming: boolean;
+  /** Turn start (epoch ms); drives live timers in the activity folds. */
+  startedAtMs?: number;
   /**
    * While the answerable card is live at the end of the transcript, the
    * read-only "waiting for your answer" card would be a redundant duplicate.
@@ -68,6 +71,7 @@ export function PartsTimeline({
               parts={group.parts}
               active={streaming && isLast}
               elapsedSec={elapsedSec}
+              startedAtMs={startedAtMs}
               toolLabel={friendlyToolLabel}
             />
           );
