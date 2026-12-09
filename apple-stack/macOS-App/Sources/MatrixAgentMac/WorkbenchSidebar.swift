@@ -188,7 +188,9 @@ extension MainWorkbenchView {
                                 .foregroundStyle(palette.ink)
                         }
                         Spacer()
-                        Text("\(store.health?.services.mcpToolsCount ?? 0) MCP")
+                        // Web parity: Code mode counts OpenCode MCP servers,
+                        // Chat mode counts Matrix registry tools.
+                        Text("\(store.mode == .code ? store.opencodeMcpServers.count : store.chatMcpTools.count) MCP")
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(palette.inkDim)
                     }

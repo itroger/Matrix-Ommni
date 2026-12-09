@@ -78,6 +78,43 @@ public struct LogTailResponse: Codable, Sendable, Equatable {
     }
 }
 
+// MARK: - MCP Catalog (Web workbench `McpPanel` parity)
+
+/// Matrix Chat MCP registry tool — mirrors client-sdk `MCPToolSummary`
+/// (`GET /api/v1/mcp/tools`). `inputSchema` is present on the wire but not
+/// decoded: neither client renders it in the MCP panel.
+public struct MCPToolSummary: Codable, Sendable, Equatable, Identifiable {
+    public let name: String
+    public let serverId: String
+    public let description: String
+    public let riskLevel: String
+
+    public var id: String { "\(serverId)/\(name)" }
+
+    public init(name: String, serverId: String, description: String, riskLevel: String) {
+        self.name = name
+        self.serverId = serverId
+        self.description = description
+        self.riskLevel = riskLevel
+    }
+}
+
+/// OpenCode-native MCP server (Code mode's tool source) — mirrors
+/// client-sdk `OpenCodeMCPServer` (`GET /api/v1/opencode/mcp`).
+public struct OpenCodeMCPServer: Codable, Sendable, Equatable, Identifiable {
+    public let name: String
+    public let title: String?
+    public let status: String
+
+    public var id: String { name }
+
+    public init(name: String, title: String? = nil, status: String) {
+        self.name = name
+        self.title = title
+        self.status = status
+    }
+}
+
 // MARK: - Display helpers
 
 extension InteractionMode {

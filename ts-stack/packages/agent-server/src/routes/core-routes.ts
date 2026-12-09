@@ -88,13 +88,18 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // Health & Models
   // ---------------------------------------------------------------------------
   app.get("/health", async (c) => {
-    const [dbHealth, mlxHealth, vlmHealth, opencodeHealth, imageGenHealth] = await Promise.all([
-      store.healthCheck(),
-      modelRouter.checkLocalMLXHealth(),
-      modelRouter.checkLocalVLMHealth(),
-      opencodeEngine.checkHealth(),
-      imageGen.checkHealth(),
-    ]);
+    const [dbHealth, mlxHealth, vlmHealth, opencodeHealth, imageGenHealth, opencodeMcpServers] =
+      await Promise.all([
+        store.healthCheck(),
+        modelRouter.checkLocalMLXHealth(),
+        modelRouter.checkLocalVLMHealth(),
+        opencodeEngine.checkHealth(),
+        imageGen.checkHealth(),
+        // Best-effort: listMcpServers already swallows errors and returns [].
+        // Scoped to the default workspace so the count matches what clients
+        // see on /api/v1/opencode/mcp without a workspace param.
+        opencodeEngine.listMcpServers(defaultWorkspace),
+      ]);
 
     return c.json({
       status: dbHealth.ok ? "ok" : "degraded",
@@ -110,7 +115,11 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
         mlxModels: modelRouter.listLocalModels(),
         mlxQueue: modelRouter.mlxQueue.snapshot(),
         sseConnections: bus.activeConnectionCount(),
-        mcpToolsCount: mcpRegistry.listTools().length,
+        // 口径: MCP 数 = Matrix Chat 注册表工具数 + OpenCode MCP 服务器数.
+        // OpenCode's SDK does not expose per-server tool counts, so each
+        // connected OpenCode server counts as one entry — matching what the
+        // web sidebar badge shows in Code mode (one summary per server).
+        mcpToolsCount: mcpRegistry.listTools().length + opencodeMcpServers.length,
       },
     });
   });

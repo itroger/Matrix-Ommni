@@ -87,6 +87,11 @@ public final class OmniSessionStore {
     public private(set) var transcript: [TranscriptEntry] = []
     public private(set) var pendingApprovals: [ApprovalRequest] = []
     public private(set) var pendingForms: [FormRequest] = []
+    /// MCP catalog mirrors of the Web workbench's `McpPanel`: Chat-mode
+    /// registry tools plus Code-mode OpenCode servers, refreshed alongside
+    /// health on SSE (re)connect and via `refreshMcpCatalog()`.
+    public private(set) var chatMcpTools: [MCPToolSummary] = []
+    public private(set) var opencodeMcpServers: [OpenCodeMCPServer] = []
     public private(set) var health: OmniHealthStatus?
     public private(set) var connectionState: ConnectionState = .idle
     public private(set) var isRunning: Bool = false
@@ -207,9 +212,17 @@ public final class OmniSessionStore {
             async let list = client.listSessions()
             async let approvals = client.listPendingApprovals()
             async let healthStatus = client.getHealth()
+            // Best-effort alongside the authoritative pulls: the MCP panel is
+            // telemetry, a failed catalog fetch must not fail the resync.
+            async let mcpTools = client.listMCPTools()
+            async let opencodeMcp = client.listOpenCodeMCP(
+                workspacePath: workspacePath.isEmpty ? nil : workspacePath
+            )
             self.sessions = try await list
             self.pendingApprovals = try await approvals
             self.health = try? await healthStatus
+            self.chatMcpTools = (try? await mcpTools) ?? []
+            self.opencodeMcpServers = (try? await opencodeMcp) ?? []
             if workspacePath.isEmpty, let ws = try? await client.listWorkspaces() {
                 workspacePath = ws.defaultWorkspace
             }
@@ -217,6 +230,15 @@ public final class OmniSessionStore {
             lastError = error.localizedDescription
             tryRecoverLocalAuth(after: error)
         }
+    }
+
+    /// Manual refresh backing the MCP panel's reload button (Web `McpPanel`
+    /// parity). On failure the lists reset to empty, matching the Web panel.
+    public func refreshMcpCatalog() async {
+        async let tools = client.listMCPTools()
+        async let servers = client.listOpenCodeMCP(workspacePath: workspacePath.isEmpty ? nil : workspacePath)
+        chatMcpTools = (try? await tools) ?? []
+        opencodeMcpServers = (try? await servers) ?? []
     }
 
     /// Cold-start recovery: if the app launched before the agent server

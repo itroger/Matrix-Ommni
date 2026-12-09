@@ -305,6 +305,40 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).approval
     }
 
+    // MARK: - MCP Catalog (Matrix Chat registry + OpenCode servers)
+
+    /// Matrix Chat MCP registry tools (Chat mode's tool source). Mirrors
+    /// client-sdk `listMCPTools`.
+    public func listMCPTools() async throws -> [MCPToolSummary] {
+        struct Response: Decodable { let tools: [MCPToolSummary] }
+        let url = config.baseURL.appendingPathComponent("api/v1/mcp/tools")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).tools
+    }
+
+    /// OpenCode-native MCP servers (Code mode's tool source), scoped to the
+    /// given workspace when provided. Mirrors client-sdk `listOpenCodeMCP`.
+    public func listOpenCodeMCP(workspacePath: String? = nil) async throws -> [OpenCodeMCPServer] {
+        struct Response: Decodable { let servers: [OpenCodeMCPServer] }
+        var components = URLComponents(
+            url: config.baseURL.appendingPathComponent("api/v1/opencode/mcp"),
+            resolvingAgainstBaseURL: false
+        )!
+        if let workspacePath, !workspacePath.isEmpty {
+            components.queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
+        }
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).servers
+    }
+
     // MARK: - APNs Push Registration
 
     /// Registers / refreshes this device's APNs tokens with the agent server so
