@@ -402,7 +402,18 @@ export class PgVectorStore {
 
   async getPersistedEvalSummary(limit = 30): Promise<{
     totalRuns: number;
-    averages: { relevancy: number; completeness: number; safety: number; overall: number };
+    averages: {
+      relevancy: number;
+      completeness: number;
+      safety: number;
+      faithfulness?: number;
+      hallucination?: number;
+      bias?: number;
+      toxicity?: number;
+      toneConsistency?: number;
+      summarization?: number;
+      overall: number;
+    };
     recent: PersistedEvalRun[];
   }> {
     await this.ensureOpsSchema();

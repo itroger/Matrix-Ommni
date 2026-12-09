@@ -483,22 +483,98 @@ public struct NetworkRunRequest: Codable, Sendable, Equatable {
     }
 }
 
+public enum EvalMetricName: String, Codable, Sendable, CaseIterable {
+    case relevancy
+    case faithfulness
+    case hallucination
+    case bias
+    case toxicity
+    case toneconsistency = "toneConsistency"
+    case summarization
+    case completeness
+}
+
 public struct EvalsRunRequest: Codable, Sendable, Equatable {
     public let input: String
     public let output: String
     public let context: String?
+    public let sourceText: String?
+    public let referenceTone: String?
     public let modelId: String?
+    public let metrics: [EvalMetricName]?
 
     public init(
         input: String,
         output: String,
         context: String? = nil,
-        modelId: String? = nil
+        sourceText: String? = nil,
+        referenceTone: String? = nil,
+        modelId: String? = nil,
+        metrics: [EvalMetricName]? = nil
     ) {
         self.input = input
         self.output = output
         self.context = context
+        self.sourceText = sourceText
+        self.referenceTone = referenceTone
         self.modelId = modelId
+        self.metrics = metrics
+    }
+}
+
+public struct EvalDatasetItem: Codable, Sendable, Equatable {
+    public let id: String?
+    public let input: String
+    public let output: String
+    public let context: String?
+    public let sourceText: String?
+    public let referenceTone: String?
+    public let groundTruth: String?
+    public let modelId: String?
+
+    public init(
+        id: String? = nil,
+        input: String,
+        output: String,
+        context: String? = nil,
+        sourceText: String? = nil,
+        referenceTone: String? = nil,
+        groundTruth: String? = nil,
+        modelId: String? = nil
+    ) {
+        self.id = id
+        self.input = input
+        self.output = output
+        self.context = context
+        self.sourceText = sourceText
+        self.referenceTone = referenceTone
+        self.groundTruth = groundTruth
+        self.modelId = modelId
+    }
+}
+
+public struct EvalsBatchRequest: Codable, Sendable, Equatable {
+    public let datasetName: String?
+    public let items: [EvalDatasetItem]
+    public let metrics: [EvalMetricName]?
+    public let concurrency: Int?
+    public let thresholds: [String: JSONValue]?
+    public let persist: Bool?
+
+    public init(
+        datasetName: String? = nil,
+        items: [EvalDatasetItem],
+        metrics: [EvalMetricName]? = nil,
+        concurrency: Int? = nil,
+        thresholds: [String: JSONValue]? = nil,
+        persist: Bool? = nil
+    ) {
+        self.datasetName = datasetName
+        self.items = items
+        self.metrics = metrics
+        self.concurrency = concurrency
+        self.thresholds = thresholds
+        self.persist = persist
     }
 }
 
@@ -789,6 +865,11 @@ public struct EvalScores: Codable, Sendable, Equatable {
     public let completeness: Double
     public let safety: Double
     public let faithfulness: Double?
+    public let hallucination: Double?
+    public let bias: Double?
+    public let toxicity: Double?
+    public let toneConsistency: Double?
+    public let summarization: Double?
     public let overall: Double
 
     public init(
@@ -796,12 +877,22 @@ public struct EvalScores: Codable, Sendable, Equatable {
         completeness: Double,
         safety: Double,
         faithfulness: Double? = nil,
+        hallucination: Double? = nil,
+        bias: Double? = nil,
+        toxicity: Double? = nil,
+        toneConsistency: Double? = nil,
+        summarization: Double? = nil,
         overall: Double
     ) {
         self.relevancy = relevancy
         self.completeness = completeness
         self.safety = safety
         self.faithfulness = faithfulness
+        self.hallucination = hallucination
+        self.bias = bias
+        self.toxicity = toxicity
+        self.toneConsistency = toneConsistency
+        self.summarization = summarization
         self.overall = overall
     }
 }
@@ -841,17 +932,35 @@ public struct EvalAverages: Codable, Sendable, Equatable {
     public let relevancy: Double
     public let completeness: Double
     public let safety: Double
+    public let faithfulness: Double?
+    public let hallucination: Double?
+    public let bias: Double?
+    public let toxicity: Double?
+    public let toneConsistency: Double?
+    public let summarization: Double?
     public let overall: Double
 
     public init(
         relevancy: Double,
         completeness: Double,
         safety: Double,
+        faithfulness: Double? = nil,
+        hallucination: Double? = nil,
+        bias: Double? = nil,
+        toxicity: Double? = nil,
+        toneConsistency: Double? = nil,
+        summarization: Double? = nil,
         overall: Double
     ) {
         self.relevancy = relevancy
         self.completeness = completeness
         self.safety = safety
+        self.faithfulness = faithfulness
+        self.hallucination = hallucination
+        self.bias = bias
+        self.toxicity = toxicity
+        self.toneConsistency = toneConsistency
+        self.summarization = summarization
         self.overall = overall
     }
 }
@@ -869,6 +978,109 @@ public struct EvalSummary: Codable, Sendable, Equatable {
         self.totalRuns = totalRuns
         self.averages = averages
         self.recent = recent
+    }
+}
+
+public struct EvalMetricInfo: Codable, Sendable, Equatable, Identifiable {
+    public let id: EvalMetricName
+    public let name: String
+    public let kind: String
+    public let polarity: String
+    public let description: String
+
+    public init(
+        id: EvalMetricName,
+        name: String,
+        kind: String,
+        polarity: String,
+        description: String
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.polarity = polarity
+        self.description = description
+    }
+}
+
+public struct EvalBatchThresholdResult: Codable, Sendable, Equatable {
+    public let metric: String
+    public let averageScore: Double
+    public let threshold: Double
+    public let polarity: String
+    public let passed: Bool
+
+    public init(
+        metric: String,
+        averageScore: Double,
+        threshold: Double,
+        polarity: String,
+        passed: Bool
+    ) {
+        self.metric = metric
+        self.averageScore = averageScore
+        self.threshold = threshold
+        self.polarity = polarity
+        self.passed = passed
+    }
+}
+
+public struct EvalBatchItemResult: Codable, Sendable, Equatable {
+    public let itemId: String
+    public let index: Int
+    public let status: String
+    public let evaluation: EvalRunRecord?
+    public let error: String?
+
+    public init(
+        itemId: String,
+        index: Int,
+        status: String,
+        evaluation: EvalRunRecord? = nil,
+        error: String? = nil
+    ) {
+        self.itemId = itemId
+        self.index = index
+        self.status = status
+        self.evaluation = evaluation
+        self.error = error
+    }
+}
+
+public struct EvalBatchResult: Codable, Sendable, Equatable {
+    public let runId: String
+    public let datasetName: String
+    public let totalItems: Int
+    public let completedItems: Int
+    public let failedItems: Int
+    public let durationMs: Int
+    public let verdict: String
+    public let averages: EvalAverages
+    public let thresholdResults: [EvalBatchThresholdResult]?
+    public let items: [EvalBatchItemResult]
+
+    public init(
+        runId: String,
+        datasetName: String,
+        totalItems: Int,
+        completedItems: Int,
+        failedItems: Int,
+        durationMs: Int,
+        verdict: String,
+        averages: EvalAverages,
+        thresholdResults: [EvalBatchThresholdResult]? = nil,
+        items: [EvalBatchItemResult]
+    ) {
+        self.runId = runId
+        self.datasetName = datasetName
+        self.totalItems = totalItems
+        self.completedItems = completedItems
+        self.failedItems = failedItems
+        self.durationMs = durationMs
+        self.verdict = verdict
+        self.averages = averages
+        self.thresholdResults = thresholdResults
+        self.items = items
     }
 }
 

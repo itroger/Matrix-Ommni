@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { PgVectorStore } from "@matrix-agent/core-infra";
 import {
+  EvalsBatchRequestSchema,
   EvalsRunRequestSchema,
   NetworkRunRequestSchema,
   RagIngestRequestSchema,
@@ -248,12 +249,16 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   // ---------------------------------------------------------------------------
-  // Mastra Evals (Quality & Faithfulness Metrics)
+  // Mastra Evals (@mastra/evals LLM-Judge Metrics & Batch Dataset Pipeline)
   // ---------------------------------------------------------------------------
   app.get("/api/v1/evals", async (c) => {
     const limitParam = Number(c.req.query("limit") ?? "30");
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 100) : 30;
     return c.json(await evalsEngine.getSummary(limit));
+  });
+
+  app.get("/api/v1/evals/metrics", (c) => {
+    return c.json({ metrics: evalsEngine.listMetrics() });
   });
 
   app.post("/api/v1/evals/run", async (c) => {
@@ -267,9 +272,36 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
       input: parsed.data.input,
       output: parsed.data.output,
       context: parsed.data.context,
+      sourceText: parsed.data.sourceText,
+      referenceTone: parsed.data.referenceTone,
       modelId: parsed.data.modelId,
+      metrics: parsed.data.metrics,
     });
     return c.json({ evaluation: record });
+  });
+
+  app.post("/api/v1/evals/batch", async (c) => {
+    const parsed = EvalsBatchRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid batch eval request", details: parsed.error.flatten() }, 400);
+    }
+
+    try {
+      const result = await evalsEngine.evaluateDataset({
+        datasetName: parsed.data.datasetName,
+        items: parsed.data.items,
+        metrics: parsed.data.metrics,
+        concurrency: parsed.data.concurrency,
+        thresholds: parsed.data.thresholds,
+        persist: parsed.data.persist,
+      });
+      return c.json(result);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        500,
+      );
+    }
   });
 
   // ---------------------------------------------------------------------------

@@ -104,7 +104,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   void store.expireStaleApprovals().catch(() => {});
 
   const telemetry = new MatrixTelemetry(store);
-  const evalsEngine = new MatrixEvalsEngine(store, telemetry);
+  const evalsEngine = new MatrixEvalsEngine({ store, telemetry, modelRouter });
   const voiceEngine = new MatrixVoiceEngine({
     config,
     modelRouter,

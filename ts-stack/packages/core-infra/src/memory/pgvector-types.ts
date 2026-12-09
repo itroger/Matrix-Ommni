@@ -58,9 +58,22 @@ export interface RagStats {
   chunkCount: number;
 }
 
+export interface PersistedEvalAverages {
+  relevancy: number;
+  completeness: number;
+  safety: number;
+  faithfulness?: number;
+  hallucination?: number;
+  bias?: number;
+  toxicity?: number;
+  toneConsistency?: number;
+  summarization?: number;
+  overall: number;
+}
+
 export interface PersistedEvalRun {
   id: string;
-  source: "chat" | "network" | "manual";
+  source: "chat" | "network" | "manual" | "batch";
   sessionId?: string;
   modelId?: string;
   inputPreview: string;
@@ -70,6 +83,11 @@ export interface PersistedEvalRun {
     completeness: number;
     safety: number;
     faithfulness?: number;
+    hallucination?: number;
+    bias?: number;
+    toxicity?: number;
+    toneConsistency?: number;
+    summarization?: number;
     overall: number;
   };
   details: Record<string, unknown>;

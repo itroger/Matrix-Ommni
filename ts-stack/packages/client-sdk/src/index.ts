@@ -5,6 +5,11 @@ import {
   type ApprovalRequest,
   type CreateSessionRequest,
   type EngineKind,
+  type EvalBatchResult,
+  type EvalMetricInfo,
+  type EvalRunRecord,
+  type EvalsBatchRequest,
+  type EvalsRunRequest,
   type EvalSummary,
   type FormRequest,
   type MemorySearchHit,
@@ -78,6 +83,10 @@ export type {
   EvalScores,
   EvalRunRecord,
   EvalSummary,
+  EvalMetricInfo,
+  EvalBatchResult,
+  EvalsBatchRequest,
+  EvalsRunRequest,
   AgentNetworkRunResult,
   TelemetrySpanRecord,
   TelemetrySummary,
@@ -789,6 +798,34 @@ export class OmniClient {
     });
     if (!res.ok) throw new Error(`getEvalsSummary failed: ${res.status}`);
     return (await res.json()) as EvalSummary;
+  }
+
+  async listEvalMetrics(): Promise<{ metrics: EvalMetricInfo[] }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals/metrics`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listEvalMetrics failed: ${res.status}`);
+    return (await res.json()) as { metrics: EvalMetricInfo[] };
+  }
+
+  async runEval(input: EvalsRunRequest): Promise<{ evaluation: EvalRunRecord }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals/run`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`runEval failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as { evaluation: EvalRunRecord };
+  }
+
+  async runEvalBatch(input: EvalsBatchRequest): Promise<EvalBatchResult> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals/batch`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`runEvalBatch failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as EvalBatchResult;
   }
 
   async getTelemetryTraces(limit = 50): Promise<{ summary: TelemetrySummary; spans: TelemetrySpanRecord[] }> {

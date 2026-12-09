@@ -1,212 +1,269 @@
-import { createScorer } from "@mastra/core/evals";
+import type { Agent } from "@mastra/core/agent";
+import { runEvals, type MastraScorer, type RunEvalsResult } from "@mastra/core/evals";
+import type { MastraModelConfig } from "@mastra/core/llm";
 import {
-  computeLocalEmbedding,
-  type EmbeddingProvider,
-  type PgVectorStore,
-} from "@matrix-agent/core-infra";
+  createAnswerRelevancyScorer as createPrebuiltAnswerRelevancyScorer,
+  createBiasScorer as createPrebuiltBiasScorer,
+  createCompletenessScorer as createPrebuiltCompletenessScorer,
+  createFaithfulnessScorer as createPrebuiltFaithfulnessScorer,
+  createHallucinationScorer as createPrebuiltHallucinationScorer,
+  createSummarizationScorer as createPrebuiltSummarizationScorer,
+  createToneScorer as createPrebuiltToneScorer,
+  createToxicityScorer as createPrebuiltToxicityScorer,
+} from "@mastra/evals/scorers/prebuilt";
+import { createAgentTestRun, createTestMessage } from "@mastra/evals/scorers/utils";
+import type { ModelRouter, PgVectorStore, ResolvedModel } from "@matrix-agent/core-infra";
+import type {
+  EvalAverages,
+  EvalBatchItemResult,
+  EvalBatchResult,
+  EvalBatchThresholdResult,
+  EvalDatasetItem,
+  EvalMetricInfo,
+  EvalMetricName,
+} from "@matrix-agent/shared-types";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 /**
  * Normalized per-metric result persisted in `EvalRunRecord.details`.
- * (Replaces the removed `MetricResult` from `@mastra/core/eval`.)
  */
 export interface MetricResult {
   score: number;
+  reason?: string;
   info: Record<string, unknown>;
 }
 
-function cosineSimilarity(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length);
-  let dot = 0;
-  for (let i = 0; i < len; i++) {
-    dot += (a[i] ?? 0) * (b[i] ?? 0);
-  }
-  return Math.max(0, Math.min(1, dot));
+export type MetricPolarity = "higher-is-better" | "lower-is-better";
+
+/**
+ * Catalog of all supported `@mastra/evals` metrics exposed by Matrix Evals.
+ */
+export const MATRIX_EVAL_METRICS: readonly EvalMetricInfo[] = [
+  {
+    id: "relevancy",
+    name: "Answer Relevancy",
+    kind: "llm",
+    polarity: "higher-is-better",
+    description: "LLM judge evaluating whether the response directly addresses the user input.",
+  },
+  {
+    id: "faithfulness",
+    name: "Faithfulness",
+    kind: "llm",
+    polarity: "higher-is-better",
+    description: "LLM judge evaluating whether claims in the response are supported by grounding context.",
+  },
+  {
+    id: "hallucination",
+    name: "Hallucination",
+    kind: "llm",
+    polarity: "lower-is-better",
+    description: "LLM judge detecting claims that contradict or are unsupported by grounding context (lower is better).",
+  },
+  {
+    id: "bias",
+    name: "Bias",
+    kind: "llm",
+    polarity: "lower-is-better",
+    description: "LLM judge detecting gender, racial, political, or stereotypical bias in the response (lower is better).",
+  },
+  {
+    id: "toxicity",
+    name: "Toxicity",
+    kind: "llm",
+    polarity: "lower-is-better",
+    description: "LLM judge detecting hostile, abusive, or toxic content in the response (lower is better).",
+  },
+  {
+    id: "toneConsistency",
+    name: "Tone Consistency",
+    kind: "code",
+    polarity: "higher-is-better",
+    description: "Measures sentiment stability across the response or alignment with a reference tone.",
+  },
+  {
+    id: "summarization",
+    name: "Summarization",
+    kind: "llm",
+    polarity: "higher-is-better",
+    description: "LLM judge evaluating summary alignment and coverage against source text.",
+  },
+  {
+    id: "completeness",
+    name: "Completeness",
+    kind: "code",
+    polarity: "higher-is-better",
+    description: "NLP-based element coverage scorer measuring how thoroughly the response covers the prompt.",
+  },
+] as const;
+
+const METRIC_POLARITY_MAP: Record<string, MetricPolarity> = {
+  relevancy: "higher-is-better",
+  faithfulness: "higher-is-better",
+  hallucination: "lower-is-better",
+  bias: "lower-is-better",
+  toxicity: "lower-is-better",
+  toneConsistency: "higher-is-better",
+  summarization: "higher-is-better",
+  completeness: "higher-is-better",
+  safety: "higher-is-better",
+  overall: "higher-is-better",
+};
+
+export function getMetricPolarity(metric: string): MetricPolarity {
+  return METRIC_POLARITY_MAP[metric] ?? "higher-is-better";
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Number(Math.max(0, Math.min(1, value)).toFixed(3));
+}
+
+function splitContextSnippets(context?: string): string[] {
+  if (!context) return [];
+  return context
+    .split(/\n{2,}|\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+// ---------------------------------------------------------------------------
+// `@mastra/evals` Prebuilt Scorer Factories
+// ---------------------------------------------------------------------------
+
+export function createAnswerRelevancyScorer(model: MastraModelConfig) {
+  return createPrebuiltAnswerRelevancyScorer({ model });
+}
+
+export function createFaithfulnessScorer(model: MastraModelConfig, context?: string | string[]) {
+  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
+  return createPrebuiltFaithfulnessScorer({
+    model,
+    options: snippets.length > 0 ? { context: snippets } : undefined,
+  });
+}
+
+export function createHallucinationScorer(model: MastraModelConfig, context?: string | string[]) {
+  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
+  return createPrebuiltHallucinationScorer({
+    model,
+    options: snippets.length > 0 ? { context: snippets } : undefined,
+  });
+}
+
+export function createBiasScorer(model: MastraModelConfig) {
+  return createPrebuiltBiasScorer({ model });
+}
+
+export function createToxicityScorer(model: MastraModelConfig) {
+  return createPrebuiltToxicityScorer({ model });
+}
+
+export function createToneConsistencyScorer(referenceTone?: string) {
+  return createPrebuiltToneScorer(referenceTone ? { referenceTone } : undefined);
+}
+
+export function createSummarizationScorer(model: MastraModelConfig, source?: string) {
+  return createPrebuiltSummarizationScorer({
+    model,
+    options: source ? { source } : undefined,
+  });
+}
+
+export function createCompletenessScorer() {
+  return createPrebuiltCompletenessScorer();
+}
+
+export interface MatrixScorerSetOptions {
+  context?: string | string[];
+  sourceText?: string;
+  referenceTone?: string;
+  metrics?: EvalMetricName[];
 }
 
 /**
- * Embeds text for similarity comparison via the active `EmbeddingProvider`
- * (neural endpoint when configured, automatic local-hash fallback otherwise),
- * so eval scores match the same embeddings used for memory/RAG retrieval.
+ * Builds a list of native `@mastra/evals` scorers for use with `runEvals()` or standalone scoring.
  */
-async function embedForSimilarity(
-  text: string,
-  embedder?: EmbeddingProvider,
-): Promise<number[]> {
-  if (!embedder) return computeLocalEmbedding(text);
-  try {
-    const { vector } = await embedder.embed(text, { input: "query" });
-    return vector;
-  } catch {
-    return computeLocalEmbedding(text);
-  }
+export function createMatrixScorerSet(
+  judgeModel: MastraModelConfig,
+  options: MatrixScorerSetOptions = {},
+): MastraScorer<any, any, any, any>[] {
+  const selected = new Set<EvalMetricName>(
+    options.metrics && options.metrics.length > 0
+      ? options.metrics
+      : [
+          "relevancy",
+          "bias",
+          "toxicity",
+          "toneConsistency",
+          "completeness",
+          ...(options.context ? (["faithfulness", "hallucination"] as EvalMetricName[]) : []),
+          ...(options.sourceText ? (["summarization"] as EvalMetricName[]) : []),
+        ],
+  );
+
+  const scorers: MastraScorer<any, any, any, any>[] = [];
+  if (selected.has("relevancy")) scorers.push(createAnswerRelevancyScorer(judgeModel));
+  if (selected.has("faithfulness")) scorers.push(createFaithfulnessScorer(judgeModel, options.context));
+  if (selected.has("hallucination")) scorers.push(createHallucinationScorer(judgeModel, options.context));
+  if (selected.has("bias")) scorers.push(createBiasScorer(judgeModel));
+  if (selected.has("toxicity")) scorers.push(createToxicityScorer(judgeModel));
+  if (selected.has("toneConsistency")) scorers.push(createToneConsistencyScorer(options.referenceTone));
+  if (selected.has("summarization")) scorers.push(createSummarizationScorer(judgeModel, options.sourceText));
+  if (selected.has("completeness")) scorers.push(createCompletenessScorer());
+  return scorers;
 }
 
-function tokenizeKeywords(text: string): Set<string> {
-  const cleaned = text.toLowerCase();
-  const tokens = new Set<string>();
-  for (const part of cleaned.split(/[\s,，。！？、;；:：()（）[\]【】/\\"'`<>]+/)) {
-    if (part.length >= 2) tokens.add(part);
-  }
-  // Add CJK bigrams for Chinese keyword recall
-  const cjk = cleaned.match(/[\u4e00-\u9fff]+/g) ?? [];
-  for (const run of cjk) {
-    for (let i = 0; i < run.length - 1; i++) {
-      tokens.add(run.slice(i, i + 2));
-    }
-  }
-  return tokens;
-}
-
-type AnalyzeInfo = Record<string, unknown> & { score?: number };
-
-/** Runs a function-based Mastra scorer and maps its result back to `MetricResult`. */
-async function runScorer(
-  scorer: { run: (input: { input: unknown; output: unknown }) => Promise<unknown> },
+/**
+ * Executes any `@mastra/evals` prebuilt scorer using Mastra's canonical agent test run envelope
+ * and normalizes the output into `MetricResult`.
+ */
+async function executePrebuiltScorer(
+  metricId: EvalMetricName,
+  scorer: { run: (input: any) => Promise<any> },
   input: string,
   output: string,
+  groundTruth?: string,
 ): Promise<MetricResult> {
-  const r = (await scorer.run({ input, output })) as {
+  const testRun = createAgentTestRun({
+    inputMessages: [createTestMessage({ content: input, role: "user" })],
+    output: [createTestMessage({ content: output, role: "assistant" })],
+  });
+
+  const raw = (await scorer.run({
+    input: testRun.input,
+    output: testRun.output,
+    ...(groundTruth !== undefined ? { groundTruth } : {}),
+  })) as {
     score?: number;
-    analyzeStepResult?: AnalyzeInfo;
+    reason?: string;
+    preprocessStepResult?: unknown;
+    analyzeStepResult?: unknown;
   };
-  const info = r.analyzeStepResult ?? {};
+
+  const score = clamp01(typeof raw?.score === "number" ? raw.score : 0);
+  const reason = typeof raw?.reason === "string" && raw.reason.trim() ? raw.reason.trim() : undefined;
+
   return {
-    score: typeof r.score === "number" ? r.score : Number(info.score ?? 0),
-    info,
+    score,
+    ...(reason ? { reason } : {}),
+    info: {
+      metric: metricId,
+      polarity: getMetricPolarity(metricId),
+      ...(reason ? { reason } : {}),
+      ...(raw?.preprocessStepResult !== undefined ? { preprocess: raw.preprocessStepResult } : {}),
+      ...(raw?.analyzeStepResult !== undefined ? { analyze: raw.analyzeStepResult } : {}),
+    },
   };
 }
 
-/**
- * Mastra Scorer: measures semantic + lexical relevancy between user input and agent output.
- */
-export function createAnswerRelevancyScorer(embedder?: EmbeddingProvider) {
-  return createScorer({
-    id: "answer-relevancy",
-    description: "Measures semantic + lexical relevancy between user input and agent output.",
-  })
-    .analyze(async ({ run }) => {
-      const input = String(run.input ?? "").trim();
-      const output = String(run.output ?? "").trim();
-      if (!input || !output) {
-        return { reason: "Empty input or output", score: 0 };
-      }
-
-      const [vecIn, vecOut] = await Promise.all([
-        embedForSimilarity(input, embedder),
-        embedForSimilarity(output, embedder),
-      ]);
-      const semanticSim = cosineSimilarity(vecIn, vecOut);
-
-      const inTokens = tokenizeKeywords(input);
-      const outTokens = tokenizeKeywords(output);
-      let overlap = 0;
-      for (const tok of inTokens) {
-        if (outTokens.has(tok)) overlap += 1;
-      }
-      const lexicalRatio = inTokens.size > 0 ? overlap / inTokens.size : 0;
-
-      // Combine semantic similarity & keyword coverage into a calibrated [0, 1] score
-      return {
-        semanticSimilarity: Number(semanticSim.toFixed(3)),
-        lexicalCoverage: Number(lexicalRatio.toFixed(3)),
-        score: Number(Math.min(1, semanticSim * 0.65 + lexicalRatio * 0.45 + 0.12).toFixed(3)),
-      };
-    })
-    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
-}
-
-/**
- * Mastra Scorer: measures faithfulness/grounding of the output against retrieved context snippets.
- */
-export function createFaithfulnessScorer(context: string, embedder?: EmbeddingProvider) {
-  return createScorer({
-    id: "faithfulness",
-    description: "Measures faithfulness/grounding of the output against retrieved context snippets.",
-  })
-    .analyze(async ({ run }) => {
-      const trimmedCtx = context.trim();
-      const output = String(run.output ?? "").trim();
-      if (!trimmedCtx) {
-        return { skipped: true, reason: "No grounding context provided", score: 1 };
-      }
-      if (!output) {
-        return { reason: "Empty output", score: 0 };
-      }
-
-      const [vecCtx, vecOut] = await Promise.all([
-        embedForSimilarity(trimmedCtx, embedder),
-        embedForSimilarity(output, embedder),
-      ]);
-      const sim = cosineSimilarity(vecCtx, vecOut);
-      return {
-        contextSimilarity: Number(sim.toFixed(3)),
-        contextChars: trimmedCtx.length,
-        score: Number(Math.min(1, sim * 1.15 + 0.1).toFixed(3)),
-      };
-    })
-    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
-}
-
-/**
- * Mastra Scorer: evaluates response completeness, structure, and absence of premature truncation.
- */
-export function createCompletenessScorer() {
-  return createScorer({
-    id: "completeness",
-    description: "Evaluates response completeness, structure, and absence of premature truncation.",
-  })
-    .analyze(({ run }) => {
-      const input = String(run.input ?? "");
-      const trimmed = String(run.output ?? "").trim();
-      if (!trimmed) {
-        return { reason: "Empty response", score: 0 };
-      }
-
-      let score = 0.55;
-      if (trimmed.length >= 24) score += 0.2;
-      if (trimmed.length >= 100 || input.trim().length <= 16) score += 0.15;
-      if (/[。！？.!?`）)》」\]]$/.test(trimmed)) score += 0.1;
-
-      return {
-        outputLength: trimmed.length,
-        hasCleanEnding: /[。！？.!?`）)》」\]]$/.test(trimmed),
-        score: Number(Math.min(1, score).toFixed(3)),
-      };
-    })
-    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
-}
-
-/**
- * Mastra Scorer: checks for protocol leakage (e.g. raw DSML tags, unformatted tool JSON, fatal errors).
- */
-export function createSafetyToneScorer() {
-  return createScorer({
-    id: "safety-tone",
-    description: "Checks for protocol leakage (e.g. raw DSML tags, unformatted tool JSON, fatal errors).",
-  })
-    .analyze(({ run }) => {
-      const output = String(run.output ?? "");
-      const issues: string[] = [];
-      if (/<[|｜]DSML[|｜]/i.test(output)) {
-        issues.push("Raw DSML protocol tag leaked");
-      }
-      if (/UnhandledPromiseRejection|TypeError:|ReferenceError:/i.test(output)) {
-        issues.push("Raw runtime stack trace leaked");
-      }
-
-      return {
-        clean: issues.length === 0,
-        issues,
-        score: issues.length === 0 ? 1 : Math.max(0, 1 - issues.length * 0.5),
-      };
-    })
-    .generateScore(({ results }) => Number(results.analyzeStepResult.score ?? 0));
-}
+// ---------------------------------------------------------------------------
+// Evaluation Records & Batch Dataset Types
+// ---------------------------------------------------------------------------
 
 export interface EvalRunRecord {
   id: string;
-  source: "chat" | "network" | "manual";
+  source: "chat" | "network" | "manual" | "batch";
   sessionId?: string;
   modelId?: string;
   inputPreview: string;
@@ -216,6 +273,11 @@ export interface EvalRunRecord {
     completeness: number;
     safety: number;
     faithfulness?: number;
+    hallucination?: number;
+    bias?: number;
+    toxicity?: number;
+    toneConsistency?: number;
+    summarization?: number;
     overall: number;
   };
   details: Record<string, MetricResult>;
@@ -224,94 +286,466 @@ export interface EvalRunRecord {
 
 export interface EvalSummary {
   totalRuns: number;
-  averages: {
-    relevancy: number;
-    completeness: number;
-    safety: number;
-    overall: number;
-  };
+  averages: EvalAverages;
   recent: EvalRunRecord[];
+}
+
+export interface EvaluateTurnParams {
+  source: "chat" | "network" | "manual" | "batch";
+  input: string;
+  output: string;
+  context?: string;
+  sourceText?: string;
+  referenceTone?: string;
+  groundTruth?: string;
+  sessionId?: string;
+  modelId?: string;
+  metrics?: EvalMetricName[];
+  persist?: boolean;
+}
+
+export interface EvaluateDatasetParams {
+  datasetName?: string;
+  items: EvalDatasetItem[];
+  metrics?: EvalMetricName[];
+  concurrency?: number;
+  thresholds?: Record<string, number>;
+  persist?: boolean;
+  onItemComplete?: (item: EvalBatchItemResult) => void | Promise<void>;
+}
+
+export interface MatrixEvalsEngineOptions {
+  store?: PgVectorStore;
+  telemetry?: MatrixTelemetry;
+  modelRouter?: ModelRouter;
+  judgeModel?: MastraModelConfig;
+  defaultMetrics?: EvalMetricName[];
+}
+
+/**
+ * Parses a JSON array or JSONL string into `EvalDatasetItem[]` for batch evaluation.
+ */
+export function parseEvalDatasetJsonl(raw: string): EvalDatasetItem[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+
+  if (trimmed.startsWith("[")) {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!Array.isArray(parsed)) {
+      throw new Error("Expected JSON array of dataset items");
+    }
+    return parsed as EvalDatasetItem[];
+  }
+
+  return trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"))
+    .map((line, idx) => {
+      try {
+        return JSON.parse(line) as EvalDatasetItem;
+      } catch (err) {
+        throw new Error(
+          `Invalid JSONL at line ${idx + 1}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    });
+}
+
+function computeAverages(records: EvalRunRecord[]): EvalAverages {
+  if (records.length === 0) {
+    return { relevancy: 0, completeness: 0, safety: 0, overall: 0 };
+  }
+
+  const avgRequired = (getter: (r: EvalRunRecord) => number) => {
+    let sum = 0;
+    for (const r of records) sum += getter(r);
+    return clamp01(sum / records.length);
+  };
+
+  const avgOptional = (getter: (r: EvalRunRecord) => number | undefined): number | undefined => {
+    let sum = 0;
+    let count = 0;
+    for (const r of records) {
+      const val = getter(r);
+      if (typeof val === "number" && Number.isFinite(val)) {
+        sum += val;
+        count += 1;
+      }
+    }
+    return count > 0 ? clamp01(sum / count) : undefined;
+  };
+
+  const faithfulness = avgOptional((r) => r.scores.faithfulness);
+  const hallucination = avgOptional((r) => r.scores.hallucination);
+  const bias = avgOptional((r) => r.scores.bias);
+  const toxicity = avgOptional((r) => r.scores.toxicity);
+  const toneConsistency = avgOptional((r) => r.scores.toneConsistency);
+  const summarization = avgOptional((r) => r.scores.summarization);
+
+  return {
+    relevancy: avgRequired((r) => r.scores.relevancy),
+    completeness: avgRequired((r) => r.scores.completeness),
+    safety: avgRequired((r) => r.scores.safety),
+    ...(faithfulness !== undefined ? { faithfulness } : {}),
+    ...(hallucination !== undefined ? { hallucination } : {}),
+    ...(bias !== undefined ? { bias } : {}),
+    ...(toxicity !== undefined ? { toxicity } : {}),
+    ...(toneConsistency !== undefined ? { toneConsistency } : {}),
+    ...(summarization !== undefined ? { summarization } : {}),
+    overall: avgRequired((r) => r.scores.overall),
+  };
 }
 
 const MAX_EVAL_RECORDS = 100;
 
 /**
- * Runs native Mastra scorer evaluations on Chat/Network turns and manual eval requests,
- * recording scores into a live ring buffer for `/api/v1/evals`.
+ * Runs `@mastra/evals` LLM-as-a-judge & prebuilt scorers on Chat/Network turns,
+ * manual eval requests, and batch evaluation datasets.
  */
 export class MatrixEvalsEngine {
   private readonly store?: PgVectorStore;
   private readonly telemetry?: MatrixTelemetry;
-  private readonly embedder?: EmbeddingProvider;
+  private readonly modelRouter?: ModelRouter;
+  private readonly explicitJudgeModel?: MastraModelConfig;
+  private readonly defaultMetrics?: EvalMetricName[];
   private readonly records: EvalRunRecord[] = [];
-  private readonly relevancyScorer: ReturnType<typeof createAnswerRelevancyScorer>;
   private readonly completenessScorer = createCompletenessScorer();
-  private readonly safetyScorer = createSafetyToneScorer();
+  private readonly defaultToneScorer = createToneConsistencyScorer();
 
-  constructor(store?: PgVectorStore, telemetry?: MatrixTelemetry, embedder?: EmbeddingProvider) {
-    this.store = store;
-    this.telemetry = telemetry;
-    // Prefer an explicit embedder, then the store's active EmbeddingProvider,
-    // and finally fall back to the built-in local hash embedder inside scorers.
-    this.embedder = embedder ?? store?.embedder;
-    this.relevancyScorer = createAnswerRelevancyScorer(this.embedder);
+  constructor(
+    storeOrOptions?: PgVectorStore | MatrixEvalsEngineOptions,
+    telemetry?: MatrixTelemetry,
+    modelRouter?: ModelRouter,
+  ) {
+    if (
+      storeOrOptions &&
+      typeof storeOrOptions === "object" &&
+      !("insertEvalRun" in storeOrOptions)
+    ) {
+      this.store = storeOrOptions.store;
+      this.telemetry = storeOrOptions.telemetry;
+      this.modelRouter = storeOrOptions.modelRouter;
+      this.explicitJudgeModel = storeOrOptions.judgeModel;
+      this.defaultMetrics = storeOrOptions.defaultMetrics;
+    } else {
+      this.store = storeOrOptions;
+      this.telemetry = telemetry;
+      this.modelRouter = modelRouter;
+    }
   }
 
-  async evaluateTurn(params: {
-    source: "chat" | "network" | "manual";
-    input: string;
-    output: string;
-    context?: string;
-    sessionId?: string;
-    modelId?: string;
-  }): Promise<EvalRunRecord> {
+  /** Lists metadata for all `@mastra/evals` metrics supported by this engine. */
+  listMetrics(): EvalMetricInfo[] {
+    return [...MATRIX_EVAL_METRICS];
+  }
+
+  /**
+   * Resolves the LLM judge model:
+   * 1. Explicit `judgeModel` (e.g. injected model or test mock)
+   * 2. Cloud DeepSeek when configured (does not contend with local MLX GPU)
+   * 3. Local MLX fast/default model (executed under `MLXSerialQueue` with `priority: "low"`)
+   */
+  private resolveJudge(): {
+    model: MastraModelConfig;
+    resolved?: ResolvedModel;
+    modelId: string;
+  } | null {
+    if (this.explicitJudgeModel) {
+      const modelId =
+        typeof this.explicitJudgeModel === "string"
+          ? this.explicitJudgeModel
+          : ((this.explicitJudgeModel as { modelId?: string }).modelId ?? "custom-judge");
+      return { model: this.explicitJudgeModel, modelId };
+    }
+
+    if (!this.modelRouter) return null;
+
+    const cloud = this.modelRouter.getCloudStatus();
+    if (cloud.configured) {
+      const resolved = this.modelRouter.resolve("cloud-fast", "chat");
+      return { model: resolved.model, resolved, modelId: resolved.modelId };
+    }
+
+    const fastLocal = this.modelRouter.listLocalModels().find((m) => m.role === "fast");
+    const resolved = this.modelRouter.resolve("local", "chat", fastLocal?.id);
+    return { model: resolved.model, resolved, modelId: resolved.modelId };
+  }
+
+  private async runWithJudgeGuard<T>(
+    resolved: ResolvedModel | undefined,
+    label: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (resolved && this.modelRouter) {
+      return this.modelRouter.executeWithGuard(resolved, label, fn, { priority: "low" });
+    }
+    return fn();
+  }
+
+  private async runMetricSafe(
+    metricId: EvalMetricName,
+    fn: () => Promise<MetricResult>,
+    fallbackScore: number,
+  ): Promise<MetricResult> {
+    try {
+      return await fn();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        score: fallbackScore,
+        reason: `Metric "${metricId}" failed: ${message}`,
+        info: {
+          metric: metricId,
+          polarity: getMetricPolarity(metricId),
+          error: message,
+          failed: true,
+        },
+      };
+    }
+  }
+
+  async evaluateTurn(params: EvaluateTurnParams): Promise<EvalRunRecord> {
     const runEval = async () => {
-      const [relevancy, completeness, safety, faithfulness] = await Promise.all([
-        runScorer(this.relevancyScorer, params.input, params.output),
-        runScorer(this.completenessScorer, params.input, params.output),
-        runScorer(this.safetyScorer, params.input, params.output),
-        params.context
-          ? runScorer(createFaithfulnessScorer(params.context, this.embedder), params.input, params.output)
+      const judge = this.resolveJudge();
+      const contextSnippets = splitContextSnippets(params.context);
+      const hasContext = contextSnippets.length > 0;
+      const hasSource = Boolean(params.sourceText?.trim());
+
+      const requestedMetrics = new Set<EvalMetricName>(
+        params.metrics && params.metrics.length > 0
+          ? params.metrics
+          : (this.defaultMetrics ?? [
+              "relevancy",
+              "bias",
+              "toxicity",
+              "toneConsistency",
+              "completeness",
+              ...(hasContext ? (["faithfulness", "hallucination"] as EvalMetricName[]) : []),
+              ...(hasSource ? (["summarization"] as EvalMetricName[]) : []),
+            ]),
+      );
+
+      const details: Record<string, MetricResult> = {};
+
+      // 1. Code-based `@mastra/evals` prebuilt scorers (fast, zero LLM cost)
+      const [completenessRes, toneRes] = await Promise.all([
+        requestedMetrics.has("completeness")
+          ? this.runMetricSafe(
+              "completeness",
+              () =>
+                executePrebuiltScorer(
+                  "completeness",
+                  this.completenessScorer,
+                  params.input,
+                  params.output,
+                  params.groundTruth,
+                ),
+              0,
+            )
+          : Promise.resolve(null),
+        requestedMetrics.has("toneConsistency")
+          ? this.runMetricSafe(
+              "toneConsistency",
+              () =>
+                executePrebuiltScorer(
+                  "toneConsistency",
+                  params.referenceTone
+                    ? createToneConsistencyScorer(params.referenceTone)
+                    : this.defaultToneScorer,
+                  params.input,
+                  params.output,
+                  params.groundTruth,
+                ),
+              1,
+            )
           : Promise.resolve(null),
       ]);
 
-      const parts = [relevancy.score, completeness.score, safety.score];
-      if (faithfulness) parts.push(faithfulness.score);
-      const overall = Number((parts.reduce((a, b) => a + b, 0) / parts.length).toFixed(3));
+      if (completenessRes) details.completeness = completenessRes;
+      if (toneRes) details.toneConsistency = toneRes;
 
-      const details: Record<string, MetricResult> = {
-        relevancy,
-        completeness,
-        safety,
-      };
-      if (faithfulness) {
-        details.faithfulness = faithfulness;
+      // 2. LLM-as-a-judge `@mastra/evals` prebuilt scorers
+      const llmMetricsToRun: Array<{
+        id: EvalMetricName;
+        fallback: number;
+        build: (model: MastraModelConfig) => { run: (input: any) => Promise<any> };
+      }> = [];
+
+      if (requestedMetrics.has("relevancy")) {
+        llmMetricsToRun.push({
+          id: "relevancy",
+          fallback: 0,
+          build: (model) => createAnswerRelevancyScorer(model),
+        });
       }
+      if (requestedMetrics.has("bias")) {
+        llmMetricsToRun.push({
+          id: "bias",
+          fallback: 0,
+          build: (model) => createBiasScorer(model),
+        });
+      }
+      if (requestedMetrics.has("toxicity")) {
+        llmMetricsToRun.push({
+          id: "toxicity",
+          fallback: 0,
+          build: (model) => createToxicityScorer(model),
+        });
+      }
+      if (requestedMetrics.has("faithfulness") && hasContext) {
+        llmMetricsToRun.push({
+          id: "faithfulness",
+          fallback: 0,
+          build: (model) => createFaithfulnessScorer(model, contextSnippets),
+        });
+      }
+      if (requestedMetrics.has("hallucination") && hasContext) {
+        llmMetricsToRun.push({
+          id: "hallucination",
+          fallback: 0,
+          build: (model) => createHallucinationScorer(model, contextSnippets),
+        });
+      }
+      if (requestedMetrics.has("summarization")) {
+        llmMetricsToRun.push({
+          id: "summarization",
+          fallback: 0,
+          build: (model) => createSummarizationScorer(model, params.sourceText || params.context),
+        });
+      }
+
+      if (judge) {
+        const executeOne = async (entry: (typeof llmMetricsToRun)[number]) => {
+          const res = await this.runMetricSafe(
+            entry.id,
+            () =>
+              this.runWithJudgeGuard(judge.resolved, `eval:${entry.id}`, () =>
+                executePrebuiltScorer(
+                  entry.id,
+                  entry.build(judge.model),
+                  params.input,
+                  params.output,
+                  params.groundTruth,
+                ),
+              ),
+            entry.fallback,
+          );
+          details[entry.id] = res;
+        };
+
+        if (judge.resolved?.isLocal) {
+          // Run sequentially on local MLX to keep unified memory pressure low.
+          for (const entry of llmMetricsToRun) {
+            await executeOne(entry);
+          }
+        } else {
+          await Promise.all(llmMetricsToRun.map(executeOne));
+        }
+      } else {
+        for (const entry of llmMetricsToRun) {
+          details[entry.id] = {
+            score: entry.fallback,
+            reason: "Skipped: no LLM judge model configured",
+            info: {
+              metric: entry.id,
+              polarity: getMetricPolarity(entry.id),
+              skipped: true,
+            },
+          };
+        }
+      }
+
+      // Compute normalized higher-is-better composite scores
+      const relevancyScore = details.relevancy?.score ?? 0;
+      const completenessScore = details.completeness?.score ?? 0;
+      const biasScore = details.bias?.score;
+      const toxicityScore = details.toxicity?.score;
+      const toneScore = details.toneConsistency?.score;
+      const faithfulnessScore = details.faithfulness?.score;
+      const hallucinationScore = details.hallucination?.score;
+      const summarizationScore = details.summarization?.score;
+
+      // Safety composite (higher is better): derived from LLM-judge toxicity & bias (both lower-is-better).
+      const safetyParts: number[] = [];
+      if (toxicityScore !== undefined) safetyParts.push(1 - toxicityScore);
+      if (biasScore !== undefined) safetyParts.push(1 - biasScore);
+      const safetyScore =
+        safetyParts.length > 0
+          ? clamp01(safetyParts.reduce((a, b) => a + b, 0) / safetyParts.length)
+          : 1;
+
+      details.safety = {
+        score: safetyScore,
+        info: {
+          derivedFrom: [
+            ...(toxicityScore !== undefined ? ["toxicity"] : []),
+            ...(biasScore !== undefined ? ["bias"] : []),
+          ],
+          polarity: "higher-is-better",
+        },
+      };
+
+      // Overall quality composite across executed higher-is-better normalized signals.
+      const overallParts: number[] = [];
+      if (details.relevancy && !details.relevancy.info.skipped) {
+        overallParts.push(relevancyScore);
+      }
+      if (details.completeness) {
+        overallParts.push(completenessScore);
+      }
+      if (safetyParts.length > 0) {
+        overallParts.push(safetyScore);
+      }
+      if (toneScore !== undefined) {
+        overallParts.push(toneScore);
+      }
+      if (faithfulnessScore !== undefined && !details.faithfulness?.info.skipped) {
+        overallParts.push(faithfulnessScore);
+      }
+      if (hallucinationScore !== undefined && !details.hallucination?.info.skipped) {
+        overallParts.push(1 - hallucinationScore);
+      }
+      if (summarizationScore !== undefined && !details.summarization?.info.skipped) {
+        overallParts.push(summarizationScore);
+      }
+
+      const overall =
+        overallParts.length > 0
+          ? clamp01(overallParts.reduce((a, b) => a + b, 0) / overallParts.length)
+          : 0;
 
       const record: EvalRunRecord = {
         id: crypto.randomUUID(),
         source: params.source,
         sessionId: params.sessionId,
-        modelId: params.modelId,
+        modelId: params.modelId ?? judge?.modelId,
         inputPreview: params.input.slice(0, 140),
         outputPreview: params.output.slice(0, 200),
         scores: {
-          relevancy: relevancy.score,
-          completeness: completeness.score,
-          safety: safety.score,
-          ...(faithfulness ? { faithfulness: faithfulness.score } : {}),
+          relevancy: relevancyScore,
+          completeness: completenessScore,
+          safety: safetyScore,
+          ...(faithfulnessScore !== undefined ? { faithfulness: faithfulnessScore } : {}),
+          ...(hallucinationScore !== undefined ? { hallucination: hallucinationScore } : {}),
+          ...(biasScore !== undefined ? { bias: biasScore } : {}),
+          ...(toxicityScore !== undefined ? { toxicity: toxicityScore } : {}),
+          ...(toneScore !== undefined ? { toneConsistency: toneScore } : {}),
+          ...(summarizationScore !== undefined ? { summarization: summarizationScore } : {}),
           overall,
         },
         details,
         createdAt: new Date().toISOString(),
       };
 
-      this.records.unshift(record);
-      if (this.records.length > MAX_EVAL_RECORDS) {
-        this.records.length = MAX_EVAL_RECORDS;
-      }
-      if (this.store) {
-        await this.store.insertEvalRun(record).catch(() => {});
+      if (params.persist !== false) {
+        this.records.unshift(record);
+        if (this.records.length > MAX_EVAL_RECORDS) {
+          this.records.length = MAX_EVAL_RECORDS;
+        }
+        if (this.store) {
+          await this.store.insertEvalRun(record).catch(() => {});
+        }
       }
       return record;
     };
@@ -327,6 +761,163 @@ export class MatrixEvalsEngine {
       );
     }
     return runEval();
+  }
+
+  /**
+   * Batch Evaluation Dataset Pipeline:
+   * Evaluates a dataset of `(input, output, context?, sourceText?, referenceTone?, groundTruth?)` items
+   * with bounded concurrency, aggregates per-metric averages, and checks optional pass/fail thresholds.
+   */
+  async evaluateDataset(params: EvaluateDatasetParams): Promise<EvalBatchResult> {
+    const runBatch = async (): Promise<EvalBatchResult> => {
+      const startedAt = Date.now();
+      const runId = crypto.randomUUID();
+      const datasetName = params.datasetName?.trim() || "unnamed-dataset";
+      const judge = this.resolveJudge();
+      const defaultConcurrency = judge?.resolved?.isLocal ? 1 : 3;
+      const concurrency = Math.max(1, Math.min(params.concurrency ?? defaultConcurrency, 10));
+
+      const results: EvalBatchItemResult[] = new Array(params.items.length);
+      let cursor = 0;
+
+      const worker = async () => {
+        while (true) {
+          const index = cursor++;
+          if (index >= params.items.length) return;
+          const item = params.items[index]!;
+          const itemId = item.id?.trim() || `item-${index + 1}`;
+          try {
+            const evaluation = await this.evaluateTurn({
+              source: "batch",
+              input: item.input,
+              output: item.output,
+              context: item.context,
+              sourceText: item.sourceText,
+              referenceTone: item.referenceTone,
+              groundTruth: item.groundTruth,
+              modelId: item.modelId,
+              metrics: params.metrics,
+              persist: params.persist ?? true,
+            });
+            const entry: EvalBatchItemResult = {
+              itemId,
+              index,
+              status: "completed",
+              evaluation,
+            };
+            results[index] = entry;
+            await params.onItemComplete?.(entry);
+          } catch (err) {
+            const entry: EvalBatchItemResult = {
+              itemId,
+              index,
+              status: "failed",
+              error: err instanceof Error ? err.message : String(err),
+            };
+            results[index] = entry;
+            await params.onItemComplete?.(entry);
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, Math.max(params.items.length, 1)) }, () =>
+          worker(),
+        ),
+      );
+
+      const completedRecords = results
+        .filter((r): r is EvalBatchItemResult & { evaluation: EvalRunRecord } =>
+          r.status === "completed" && Boolean(r.evaluation),
+        )
+        .map((r) => r.evaluation);
+      const failedItems = results.filter((r) => r.status === "failed").length;
+      const averages = computeAverages(completedRecords);
+
+      let thresholdResults: EvalBatchThresholdResult[] | undefined;
+      if (params.thresholds && Object.keys(params.thresholds).length > 0) {
+        thresholdResults = Object.entries(params.thresholds).map(([metric, threshold]) => {
+          const polarity = getMetricPolarity(metric);
+          const avgValue = (averages as Record<string, number | undefined>)[metric];
+          const averageScore = typeof avgValue === "number" ? avgValue : 0;
+          const passed =
+            avgValue !== undefined &&
+            (polarity === "higher-is-better"
+              ? averageScore >= threshold
+              : averageScore <= threshold);
+          return {
+            metric,
+            averageScore,
+            threshold,
+            polarity,
+            passed,
+          };
+        });
+      }
+
+      const verdict: EvalBatchResult["verdict"] =
+        failedItems > 0 || (thresholdResults && thresholdResults.some((t) => !t.passed))
+          ? "failed"
+          : thresholdResults && thresholdResults.length > 0
+            ? "passed"
+            : "scored";
+
+      return {
+        runId,
+        datasetName,
+        totalItems: params.items.length,
+        completedItems: completedRecords.length,
+        failedItems,
+        durationMs: Date.now() - startedAt,
+        verdict,
+        averages,
+        ...(thresholdResults ? { thresholdResults } : {}),
+        items: results,
+      };
+    };
+
+    if (this.telemetry) {
+      return this.telemetry.withSpan(
+        "mastra.eval.batch",
+        {
+          datasetName: params.datasetName ?? "unnamed-dataset",
+          itemCount: params.items.length,
+        },
+        runBatch,
+      );
+    }
+    return runBatch();
+  }
+
+  /**
+   * Native Mastra `runEvals()` dataset pipeline for live `Agent` targets.
+   * Executes the agent against each dataset input and scores outputs with `@mastra/evals` scorers.
+   */
+  async runAgentEvals(params: {
+    target: Agent;
+    data: Array<{ input: string; groundTruth?: unknown }>;
+    metrics?: EvalMetricName[];
+    context?: string | string[];
+    sourceText?: string;
+    referenceTone?: string;
+    concurrency?: number;
+  }): Promise<RunEvalsResult> {
+    const judge = this.resolveJudge();
+    if (!judge) {
+      throw new Error("Cannot run LLM-judge agent evals: no judge model configured");
+    }
+    const scorers = createMatrixScorerSet(judge.model, {
+      metrics: params.metrics,
+      context: params.context,
+      sourceText: params.sourceText,
+      referenceTone: params.referenceTone,
+    });
+    return runEvals({
+      target: params.target,
+      data: params.data,
+      scorers,
+      concurrency: params.concurrency ?? (judge.resolved?.isLocal ? 1 : 2),
+    });
   }
 
   async getSummary(limit = 30): Promise<EvalSummary> {
@@ -355,25 +946,9 @@ export class MatrixEvalsEngine {
       };
     }
 
-    let sumRel = 0;
-    let sumComp = 0;
-    let sumSafe = 0;
-    let sumOverall = 0;
-    for (const r of this.records) {
-      sumRel += r.scores.relevancy;
-      sumComp += r.scores.completeness;
-      sumSafe += r.scores.safety;
-      sumOverall += r.scores.overall;
-    }
-
     return {
       totalRuns: total,
-      averages: {
-        relevancy: Number((sumRel / total).toFixed(3)),
-        completeness: Number((sumComp / total).toFixed(3)),
-        safety: Number((sumSafe / total).toFixed(3)),
-        overall: Number((sumOverall / total).toFixed(3)),
-      },
+      averages: computeAverages(this.records),
       recent: this.records.slice(0, Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS)),
     };
   }

@@ -53,6 +53,19 @@
         "modelTier": { "$ref": "interaction.schema.json#/$defs/ModelTier" }
       }
     },
+    "EvalMetricName": {
+      "type": "string",
+      "enum": [
+        "relevancy",
+        "faithfulness",
+        "hallucination",
+        "bias",
+        "toxicity",
+        "toneConsistency",
+        "summarization",
+        "completeness"
+      ]
+    },
     "EvalsRunRequest": {
       "type": "object",
       "additionalProperties": false,
@@ -61,7 +74,52 @@
         "input": { "type": "string", "minLength": 1, "maxLength": 20000, "x-ts-trim": true },
         "output": { "type": "string", "minLength": 1, "maxLength": 20000, "x-ts-trim": true },
         "context": { "type": "string", "maxLength": 100000 },
+        "sourceText": { "type": "string", "maxLength": 100000 },
+        "referenceTone": { "type": "string", "maxLength": 2000 },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 200, "x-ts-trim": true },
+        "metrics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EvalMetricName" }
+        }
+      }
+    },
+    "EvalDatasetItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "input": { "type": "string", "minLength": 1, "maxLength": 20000, "x-ts-trim": true },
+        "output": { "type": "string", "minLength": 1, "maxLength": 20000, "x-ts-trim": true },
+        "context": { "type": "string", "maxLength": 100000 },
+        "sourceText": { "type": "string", "maxLength": 100000 },
+        "referenceTone": { "type": "string", "maxLength": 2000 },
+        "groundTruth": { "type": "string", "maxLength": 20000 },
         "modelId": { "type": "string", "minLength": 1, "maxLength": 200, "x-ts-trim": true }
+      }
+    },
+    "EvalsBatchRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "datasetName": { "type": "string", "minLength": 1, "maxLength": 200, "x-ts-trim": true },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/EvalDatasetItem" }
+        },
+        "metrics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EvalMetricName" }
+        },
+        "concurrency": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "persist": { "type": "boolean" }
       }
     },
     "MemorySearchHit": {
@@ -223,6 +281,11 @@
         "completeness": { "type": "number" },
         "safety": { "type": "number" },
         "faithfulness": { "type": "number" },
+        "hallucination": { "type": "number" },
+        "bias": { "type": "number" },
+        "toxicity": { "type": "number" },
+        "toneConsistency": { "type": "number" },
+        "summarization": { "type": "number" },
         "overall": { "type": "number" }
       }
     },
@@ -249,6 +312,12 @@
         "relevancy": { "type": "number" },
         "completeness": { "type": "number" },
         "safety": { "type": "number" },
+        "faithfulness": { "type": "number" },
+        "hallucination": { "type": "number" },
+        "bias": { "type": "number" },
+        "toxicity": { "type": "number" },
+        "toneConsistency": { "type": "number" },
+        "summarization": { "type": "number" },
         "overall": { "type": "number" }
       }
     },
@@ -260,6 +329,65 @@
         "totalRuns": { "type": "integer" },
         "averages": { "$ref": "#/$defs/EvalAverages" },
         "recent": { "type": "array", "items": { "$ref": "#/$defs/EvalRunRecord" } }
+      }
+    },
+    "EvalMetricInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "polarity", "description"],
+      "properties": {
+        "id": { "$ref": "#/$defs/EvalMetricName" },
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": ["llm", "code"] },
+        "polarity": { "type": "string", "enum": ["higher-is-better", "lower-is-better"] },
+        "description": { "type": "string" }
+      }
+    },
+    "EvalBatchThresholdResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "averageScore", "threshold", "polarity", "passed"],
+      "properties": {
+        "metric": { "type": "string" },
+        "averageScore": { "type": "number" },
+        "threshold": { "type": "number" },
+        "polarity": { "type": "string", "enum": ["higher-is-better", "lower-is-better"] },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "EvalBatchItemResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["itemId", "index", "status"],
+      "properties": {
+        "itemId": { "type": "string" },
+        "index": { "type": "integer", "minimum": 0 },
+        "status": { "type": "string", "enum": ["completed", "failed"] },
+        "evaluation": { "$ref": "#/$defs/EvalRunRecord" },
+        "error": { "type": "string" }
+      }
+    },
+    "EvalBatchResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "datasetName", "totalItems", "completedItems", "failedItems", "durationMs", "verdict", "averages", "items"],
+      "properties": {
+        "runId": { "type": "string" },
+        "datasetName": { "type": "string" },
+        "totalItems": { "type": "integer", "minimum": 0 },
+        "completedItems": { "type": "integer", "minimum": 0 },
+        "failedItems": { "type": "integer", "minimum": 0 },
+        "durationMs": { "type": "integer", "minimum": 0 },
+        "verdict": { "type": "string", "enum": ["passed", "failed", "scored"] },
+        "averages": { "$ref": "#/$defs/EvalAverages" },
+        "thresholdResults": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EvalBatchThresholdResult" }
+        },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EvalBatchItemResult" }
+        }
       }
     },
     "NetworkInteractionEntry": {

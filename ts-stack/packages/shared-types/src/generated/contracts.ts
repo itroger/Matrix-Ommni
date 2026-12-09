@@ -263,13 +263,41 @@ export const NetworkRunRequestSchema = z.object({
 });
 export type NetworkRunRequest = z.infer<typeof NetworkRunRequestSchema>;
 
+export const EvalMetricNameSchema = z.enum(["relevancy", "faithfulness", "hallucination", "bias", "toxicity", "toneConsistency", "summarization", "completeness"]);
+export type EvalMetricName = z.infer<typeof EvalMetricNameSchema>;
+
 export const EvalsRunRequestSchema = z.object({
   "input": z.string().trim().min(1).max(20000),
   "output": z.string().trim().min(1).max(20000),
   "context": z.string().max(100000).optional(),
-  "modelId": z.string().trim().min(1).max(200).optional()
+  "sourceText": z.string().max(100000).optional(),
+  "referenceTone": z.string().max(2000).optional(),
+  "modelId": z.string().trim().min(1).max(200).optional(),
+  "metrics": z.array(EvalMetricNameSchema).optional()
 });
 export type EvalsRunRequest = z.infer<typeof EvalsRunRequestSchema>;
+
+export const EvalDatasetItemSchema = z.object({
+  "id": z.string().min(1).max(120).optional(),
+  "input": z.string().trim().min(1).max(20000),
+  "output": z.string().trim().min(1).max(20000),
+  "context": z.string().max(100000).optional(),
+  "sourceText": z.string().max(100000).optional(),
+  "referenceTone": z.string().max(2000).optional(),
+  "groundTruth": z.string().max(20000).optional(),
+  "modelId": z.string().trim().min(1).max(200).optional()
+});
+export type EvalDatasetItem = z.infer<typeof EvalDatasetItemSchema>;
+
+export const EvalsBatchRequestSchema = z.object({
+  "datasetName": z.string().trim().min(1).max(200).optional(),
+  "items": z.array(EvalDatasetItemSchema).min(1).max(200),
+  "metrics": z.array(EvalMetricNameSchema).optional(),
+  "concurrency": z.number().int().min(1).max(10).optional(),
+  "thresholds": z.record(z.string(), z.number().min(0).max(1)).optional(),
+  "persist": z.boolean().optional()
+});
+export type EvalsBatchRequest = z.infer<typeof EvalsBatchRequestSchema>;
 
 export const MemorySearchHitSchema = z.object({
   "id": z.string(),
@@ -391,6 +419,11 @@ export const EvalScoresSchema = z.object({
   "completeness": z.number(),
   "safety": z.number(),
   "faithfulness": z.number().optional(),
+  "hallucination": z.number().optional(),
+  "bias": z.number().optional(),
+  "toxicity": z.number().optional(),
+  "toneConsistency": z.number().optional(),
+  "summarization": z.number().optional(),
   "overall": z.number()
 });
 export type EvalScores = z.infer<typeof EvalScoresSchema>;
@@ -411,6 +444,12 @@ export const EvalAveragesSchema = z.object({
   "relevancy": z.number(),
   "completeness": z.number(),
   "safety": z.number(),
+  "faithfulness": z.number().optional(),
+  "hallucination": z.number().optional(),
+  "bias": z.number().optional(),
+  "toxicity": z.number().optional(),
+  "toneConsistency": z.number().optional(),
+  "summarization": z.number().optional(),
   "overall": z.number()
 });
 export type EvalAverages = z.infer<typeof EvalAveragesSchema>;
@@ -421,6 +460,47 @@ export const EvalSummarySchema = z.object({
   "recent": z.array(EvalRunRecordSchema)
 });
 export type EvalSummary = z.infer<typeof EvalSummarySchema>;
+
+export const EvalMetricInfoSchema = z.object({
+  "id": EvalMetricNameSchema,
+  "name": z.string(),
+  "kind": z.enum(["llm", "code"]),
+  "polarity": z.enum(["higher-is-better", "lower-is-better"]),
+  "description": z.string()
+});
+export type EvalMetricInfo = z.infer<typeof EvalMetricInfoSchema>;
+
+export const EvalBatchThresholdResultSchema = z.object({
+  "metric": z.string(),
+  "averageScore": z.number(),
+  "threshold": z.number(),
+  "polarity": z.enum(["higher-is-better", "lower-is-better"]),
+  "passed": z.boolean()
+});
+export type EvalBatchThresholdResult = z.infer<typeof EvalBatchThresholdResultSchema>;
+
+export const EvalBatchItemResultSchema = z.object({
+  "itemId": z.string(),
+  "index": z.number().int().min(0),
+  "status": z.enum(["completed", "failed"]),
+  "evaluation": EvalRunRecordSchema.optional(),
+  "error": z.string().optional()
+});
+export type EvalBatchItemResult = z.infer<typeof EvalBatchItemResultSchema>;
+
+export const EvalBatchResultSchema = z.object({
+  "runId": z.string(),
+  "datasetName": z.string(),
+  "totalItems": z.number().int().min(0),
+  "completedItems": z.number().int().min(0),
+  "failedItems": z.number().int().min(0),
+  "durationMs": z.number().int().min(0),
+  "verdict": z.enum(["passed", "failed", "scored"]),
+  "averages": EvalAveragesSchema,
+  "thresholdResults": z.array(EvalBatchThresholdResultSchema).optional(),
+  "items": z.array(EvalBatchItemResultSchema)
+});
+export type EvalBatchResult = z.infer<typeof EvalBatchResultSchema>;
 
 export const NetworkInteractionEntrySchema = z.object({
   "input": z.string(),

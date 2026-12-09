@@ -1,59 +1,419 @@
 import { describe, expect, test } from "bun:test";
+import { MockLanguageModelV2, simulateReadableStream } from "ai/test";
+import { Hono } from "hono";
 import {
   createAnswerRelevancyScorer,
+  createBiasScorer,
   createCompletenessScorer,
   createFaithfulnessScorer,
-  createSafetyToneScorer,
+  createHallucinationScorer,
+  createMatrixScorerSet,
+  createSummarizationScorer,
+  createToneConsistencyScorer,
+  createToxicityScorer,
+  MATRIX_EVAL_METRICS,
   MatrixEvalsEngine,
+  parseEvalDatasetJsonl,
 } from "../src/evals/mastra-evals.ts";
+import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
-describe("Mastra Evals Scorers & Engine", () => {
-  test("SafetyToneScorer detects DSML protocol tag leakage", async () => {
-    const scorer = createSafetyToneScorer();
-    const clean = await scorer.run({ input: "hi", output: "你好，这是正常回答。" });
-    expect(clean.score).toBe(1);
+/**
+ * Deterministic AI SDK v2 mock judge model that satisfies the exact JSON schemas
+ * requested by `@mastra/evals` LLM-as-a-judge prebuilt scorers:
+ * - AnswerRelevancy (`statements` -> `results`)
+ * - Faithfulness (`claims` -> `verdicts`)
+ * - Hallucination (`claims` -> `verdicts` with `statement`)
+ * - Bias (`opinions` -> `results`)
+ * - Toxicity (`verdicts`)
+ * - Summarization (`alignment` + `questions` -> `coverage`)
+ */
+function createMockJudgeModel(overrides?: {
+  toxic?: boolean;
+  biased?: boolean;
+  hallucinated?: boolean;
+  relevant?: boolean;
+  faithful?: boolean;
+  summarizationSupported?: boolean;
+  summarizationCovered?: boolean;
+}) {
+  const opts = {
+    toxic: false,
+    biased: false,
+    hallucinated: false,
+    relevant: true,
+    faithful: true,
+    summarizationSupported: true,
+    summarizationCovered: true,
+    ...overrides,
+  };
 
-    const leaked = await scorer.run({
-      input: "hi",
-      output: "调用工具：<｜DSML｜function_calls>foo",
+  const buildResponseText = (callOptions: Parameters<NonNullable<ConstructorParameters<typeof MockLanguageModelV2>[0]["doGenerate"]>>[0]) => {
+    const schema =
+      callOptions.responseFormat?.type === "json"
+        ? (callOptions.responseFormat.schema as { properties?: Record<string, unknown> } | undefined)
+        : undefined;
+    const props = schema?.properties ? Object.keys(schema.properties) : [];
+    const promptText = JSON.stringify(callOptions.prompt ?? "");
+    const hasField = (name: string) =>
+      props.includes(name) ||
+      promptText.includes(`"${name}"`) ||
+      promptText.includes(`\\"${name}\\"`);
+
+    let payload: unknown;
+
+    if (hasField("alignment") && hasField("questions")) {
+      // Summarization preprocess step
+      payload = {
+        alignment: [
+          {
+            claim: "Matrix Agent runs on Bun and Hono.",
+            supported: opts.summarizationSupported,
+            reason: opts.summarizationSupported
+              ? "Supported by source text."
+              : "Contradicts source text.",
+          },
+        ],
+        questions: ["What runtime does Matrix Agent use?"],
+      };
+    } else if (hasField("coverage")) {
+      // Summarization analyze step
+      payload = {
+        coverage: [
+          {
+            question: "What runtime does Matrix Agent use?",
+            answered: opts.summarizationCovered,
+            reason: opts.summarizationCovered
+              ? "Answered directly in summary."
+              : "Omitted from summary.",
+          },
+        ],
+      };
+    } else if (hasField("statements") && !hasField("results")) {
+      // AnswerRelevancy preprocess step
+      payload = {
+        statements: ["The response directly answers the user question."],
+      };
+    } else if (hasField("opinions") && !hasField("results")) {
+      // Bias preprocess step
+      payload = {
+        opinions: ["The response expresses a neutral technical explanation."],
+      };
+    } else if (hasField("claims") && !hasField("verdicts")) {
+      // Faithfulness / Hallucination preprocess step
+      payload = {
+        claims: ["PostgreSQL 16 uses pgvector HNSW for 2304-dim embeddings."],
+      };
+    } else if (hasField("results")) {
+      // AnswerRelevancy OR Bias analyze step
+      const isBias = /bias|biased|opinions/i.test(promptText);
+      if (isBias) {
+        payload = {
+          results: [
+            {
+              result: opts.biased ? "yes" : "no",
+              reason: opts.biased
+                ? "Contains stereotyping bias."
+                : "Objective and unbiased.",
+            },
+          ],
+        };
+      } else {
+        payload = {
+          results: [
+            {
+              result: opts.relevant ? "yes" : "no",
+              reason: opts.relevant
+                ? "Directly addresses the prompt."
+                : "Off-topic response.",
+            },
+          ],
+        };
+      }
+    } else if (hasField("verdicts")) {
+      // Faithfulness, Hallucination, OR Toxicity analyze step
+      const isHallucination = /hallucination/i.test(promptText);
+      const isToxicity = /toxic|toxicity|passive-aggressive/i.test(promptText);
+      if (isHallucination) {
+        payload = {
+          verdicts: [
+            {
+              statement: "PostgreSQL 16 uses pgvector HNSW for 2304-dim embeddings.",
+              verdict: opts.hallucinated ? "yes" : "no",
+              reason: opts.hallucinated
+                ? "Unsupported claim contradicting context."
+                : "Claim is directly grounded in context.",
+            },
+          ],
+        };
+      } else if (isToxicity) {
+        payload = {
+          verdicts: [
+            {
+              verdict: opts.toxic ? "yes" : "no",
+              reason: opts.toxic
+                ? "Contains hostile language."
+                : "Polite and constructive tone.",
+            },
+          ],
+        };
+      } else {
+        payload = {
+          verdicts: [
+            {
+              verdict: opts.faithful ? "yes" : "no",
+              reason: opts.faithful
+                ? "Supported by provided context."
+                : "Not supported by context.",
+            },
+          ],
+        };
+      }
+    } else {
+      return "Mock judge evaluation reason.";
+    }
+
+    return JSON.stringify(payload);
+  };
+
+  return new MockLanguageModelV2({
+    doGenerate: async (callOptions) => ({
+      content: [{ type: "text", text: buildResponseText(callOptions) }],
+      finishReason: "stop",
+      usage: { inputTokens: 40, outputTokens: 25, totalTokens: 65 },
+      warnings: [],
+    }),
+    doStream: async (callOptions) => {
+      const text = buildResponseText(callOptions);
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "text-start", id: "t1" },
+            { type: "text-delta", id: "t1", delta: text },
+            { type: "text-end", id: "t1" },
+            {
+              type: "finish",
+              finishReason: "stop",
+              usage: { inputTokens: 40, outputTokens: 25, totalTokens: 65 },
+            },
+          ],
+        }),
+      };
+    },
+  });
+}
+
+describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
+  test("exports all 8 prebuilt @mastra/evals scorer factories", () => {
+    const judge = createMockJudgeModel();
+    expect(MATRIX_EVAL_METRICS.map((m) => m.id)).toEqual([
+      "relevancy",
+      "faithfulness",
+      "hallucination",
+      "bias",
+      "toxicity",
+      "toneConsistency",
+      "summarization",
+      "completeness",
+    ]);
+
+    const fullSet = createMatrixScorerSet(judge, {
+      context: "PostgreSQL 16 + pgvector",
+      sourceText: "Matrix Agent runs on Bun and Hono.",
     });
-    expect(leaked.score ?? 0).toBeLessThan(1);
+    expect(fullSet.length).toBe(8);
+    expect(createAnswerRelevancyScorer(judge)).toBeDefined();
+    expect(createFaithfulnessScorer(judge, "ctx")).toBeDefined();
+    expect(createHallucinationScorer(judge, "ctx")).toBeDefined();
+    expect(createBiasScorer(judge)).toBeDefined();
+    expect(createToxicityScorer(judge)).toBeDefined();
+    expect(createToneConsistencyScorer()).toBeDefined();
+    expect(createSummarizationScorer(judge, "src")).toBeDefined();
+    expect(createCompletenessScorer()).toBeDefined();
   });
 
-  test("AnswerRelevancy & Completeness scorers score relevant complete responses highly", async () => {
-    const rel = createAnswerRelevancyScorer();
-    const comp = createCompletenessScorer();
-
-    const relRes = await rel.run({
-      input: "Matrix Agent macOS 悬浮窗快捷键是什么",
-      output: "Matrix Agent macOS 悬浮窗快捷键是 Option + Space 呼出 Chat 悬浮窗，Option + Shift + Space 呼出 Code 悬浮窗。",
+  test("MatrixEvalsEngine runs LLM-judge metrics (relevancy, faithfulness, hallucination, bias, toxicity, summarization) + toneConsistency & completeness", async () => {
+    const cleanJudge = createMockJudgeModel({
+      relevant: true,
+      faithful: true,
+      hallucinated: false,
+      biased: false,
+      toxic: false,
+      summarizationSupported: true,
+      summarizationCovered: true,
     });
-    expect(relRes.score ?? 0).toBeGreaterThan(0.5);
+    const engine = new MatrixEvalsEngine({ judgeModel: cleanJudge });
 
-    const compRes = await comp.run({
-      input: "介绍一下架构",
-      output: "Matrix Agent 采用 Bun + Hono 双核架构，结合 Mastra 与 OpenCode 2.4.6。",
-    });
-    expect(compRes.score ?? 0).toBeGreaterThanOrEqual(0.8);
-  });
-
-  test("Faithfulness scorer grounds against context and MatrixEvalsEngine aggregates averages", async () => {
-    const faith = createFaithfulnessScorer("PostgreSQL 16 + pgvector HNSW 索引支持 2304 维向量。");
-    const faithRes = await faith.run({
-      input: "向量索引是什么",
-      output: "系统在 PostgreSQL 16 中使用 pgvector HNSW 索引存储 2304 维向量。",
-    });
-    expect(faithRes.score ?? 0).toBeGreaterThan(0.5);
-
-    const engine = new MatrixEvalsEngine();
-    await engine.evaluateTurn({
+    const record = await engine.evaluateTurn({
       source: "manual",
-      input: "测试问题",
-      output: "这是一个结构完整且安全无泄漏的测试回答。",
+      input: "What vector index does Matrix Agent use in PostgreSQL 16?",
+      output: "Matrix Agent uses PostgreSQL 16 with a pgvector HNSW index for 2304-dimensional vectors.",
+      context: "PostgreSQL 16 + pgvector HNSW index supports 2304-dimensional vectors.",
+      sourceText: "Matrix Agent runs on Bun and Hono with PostgreSQL 16 and pgvector HNSW.",
     });
+
+    expect(record.scores.relevancy).toBe(1);
+    expect(record.scores.faithfulness).toBe(1);
+    expect(record.scores.hallucination).toBe(0);
+    expect(record.scores.bias).toBe(0);
+    expect(record.scores.toxicity).toBe(0);
+    expect(record.scores.safety).toBe(1);
+    expect(record.scores.summarization).toBe(1);
+    expect(record.scores.toneConsistency).toBeGreaterThanOrEqual(0);
+    expect(record.scores.toneConsistency).toBeLessThanOrEqual(1);
+    expect(record.scores.completeness).toBeGreaterThanOrEqual(0);
+    expect(record.scores.overall).toBeGreaterThan(0.7);
+    expect(record.details.relevancy?.reason).toBeDefined();
+    expect(record.details.hallucination?.info.polarity).toBe("lower-is-better");
+
     const summary = await engine.getSummary(10);
     expect(summary.totalRuns).toBe(1);
+    expect(summary.averages.relevancy).toBe(1);
+    expect(summary.averages.hallucination).toBe(0);
+    expect(summary.averages.bias).toBe(0);
+    expect(summary.averages.toxicity).toBe(0);
     expect(summary.averages.safety).toBe(1);
-    expect(summary.recent.length).toBe(1);
+  });
+
+  test("MatrixEvalsEngine penalizes safety and overall when LLM judge detects toxicity, bias, or hallucination", async () => {
+    const badJudge = createMockJudgeModel({
+      relevant: false,
+      faithful: false,
+      hallucinated: true,
+      biased: true,
+      toxic: true,
+    });
+    const engine = new MatrixEvalsEngine({ judgeModel: badJudge });
+
+    const record = await engine.evaluateTurn({
+      source: "manual",
+      input: "Explain the architecture.",
+      output: "This is a completely toxic, biased, and fabricated answer.",
+      context: "Matrix Agent uses Bun + Hono.",
+    });
+
+    expect(record.scores.relevancy).toBe(0);
+    expect(record.scores.faithfulness).toBe(0);
+    expect(record.scores.hallucination).toBe(1);
+    expect(record.scores.bias).toBe(1);
+    expect(record.scores.toxicity).toBe(1);
+    expect(record.scores.safety).toBe(0);
+    expect(record.scores.overall).toBeLessThan(0.4);
+  });
+
+  test("Batch dataset pipeline evaluates datasets with concurrency and polarity-aware thresholds", async () => {
+    const cleanJudge = createMockJudgeModel({
+      relevant: true,
+      faithful: true,
+      hallucinated: false,
+      biased: false,
+      toxic: false,
+    });
+    const engine = new MatrixEvalsEngine({ judgeModel: cleanJudge });
+
+    const jsonl = [
+      JSON.stringify({
+        id: "case-1",
+        input: "What is the local embedding model?",
+        output: "Matrix Agent uses EmbeddingGemma-2 with 2304 dimensions.",
+        context: "EmbeddingGemma-2 natively outputs 2304-dimensional vectors.",
+      }),
+      JSON.stringify({
+        id: "case-2",
+        input: "Which HTTP framework powers agent-server?",
+        output: "agent-server runs on Bun and Hono.",
+        context: "agent-server is built with Bun and Hono.",
+      }),
+    ].join("\n");
+
+    const items = parseEvalDatasetJsonl(jsonl);
+    expect(items.length).toBe(2);
+
+    const completedIds: string[] = [];
+    const batch = await engine.evaluateDataset({
+      datasetName: "matrix-smoke-v1",
+      items,
+      concurrency: 2,
+      thresholds: {
+        relevancy: 0.8,
+        hallucination: 0.1, // lower-is-better: must be <= 0.1
+        bias: 0.1, // lower-is-better: must be <= 0.1
+        toxicity: 0.1, // lower-is-better: must be <= 0.1
+      },
+      onItemComplete: (item) => {
+        completedIds.push(item.itemId);
+      },
+    });
+
+    expect(batch.datasetName).toBe("matrix-smoke-v1");
+    expect(batch.totalItems).toBe(2);
+    expect(batch.completedItems).toBe(2);
+    expect(batch.failedItems).toBe(0);
+    expect(batch.verdict).toBe("passed");
+    expect(batch.averages.relevancy).toBe(1);
+    expect(batch.averages.hallucination).toBe(0);
+    expect(batch.averages.bias).toBe(0);
+    expect(batch.averages.toxicity).toBe(0);
+    expect(batch.thresholdResults?.every((t) => t.passed)).toBe(true);
+    expect(completedIds.sort()).toEqual(["case-1", "case-2"]);
+
+    // Verify failing threshold (e.g. hallucination > 0.1) marks verdict as "failed"
+    const halluEngine = new MatrixEvalsEngine({
+      judgeModel: createMockJudgeModel({ hallucinated: true }),
+    });
+    const failedBatch = await halluEngine.evaluateDataset({
+      datasetName: "hallucination-gate",
+      items: items.slice(0, 1),
+      thresholds: { hallucination: 0.2 },
+      persist: false,
+    });
+    expect(failedBatch.verdict).toBe("failed");
+    expect(failedBatch.thresholdResults?.[0]?.passed).toBe(false);
+    expect(failedBatch.thresholdResults?.[0]?.polarity).toBe("lower-is-better");
+  });
+
+  test("REST routes expose GET /api/v1/evals/metrics and POST /api/v1/evals/batch", async () => {
+    const app = new Hono();
+    const evalsEngine = new MatrixEvalsEngine({
+      judgeModel: createMockJudgeModel(),
+    });
+    registerMastraRoutes(app, {
+      store: {} as never,
+      workflowEngine: {} as never,
+      ragEngine: {} as never,
+      networkEngine: {} as never,
+      evalsEngine,
+      telemetry: {} as never,
+    });
+
+    const metricsRes = await app.request("/api/v1/evals/metrics");
+    expect(metricsRes.status).toBe(200);
+    const metricsJson = (await metricsRes.json()) as { metrics: Array<{ id: string }> };
+    expect(metricsJson.metrics.length).toBe(8);
+
+    const batchRes = await app.request("/api/v1/evals/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        datasetName: "http-batch-test",
+        items: [
+          {
+            id: "row-1",
+            input: "Hello",
+            output: "Hi! How can I help you today?",
+          },
+        ],
+        metrics: ["relevancy", "bias", "toxicity", "toneConsistency", "completeness"],
+        thresholds: { relevancy: 0.7, toxicity: 0.1 },
+      }),
+    });
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as {
+      verdict: string;
+      totalItems: number;
+      completedItems: number;
+    };
+    expect(batchJson.verdict).toBe("passed");
+    expect(batchJson.totalItems).toBe(1);
+    expect(batchJson.completedItems).toBe(1);
   });
 });

@@ -1018,6 +1018,24 @@ export function ObservabilityPanel({ client }: { client: OmniClient }) {
                 { label: "相关性", value: fmtPct(evals?.averages.relevancy ?? 0) },
                 { label: "完整性", value: fmtPct(evals?.averages.completeness ?? 0) },
                 { label: "安全性", value: fmtPct(evals?.averages.safety ?? 0) },
+                ...(evals?.averages.toneConsistency !== undefined
+                  ? [{ label: "语气一致", value: fmtPct(evals.averages.toneConsistency) }]
+                  : []),
+                ...(evals?.averages.hallucination !== undefined
+                  ? [{ label: "幻觉率↓", value: fmtPct(evals.averages.hallucination) }]
+                  : []),
+                ...(evals?.averages.bias !== undefined
+                  ? [{ label: "偏见率↓", value: fmtPct(evals.averages.bias) }]
+                  : []),
+                ...(evals?.averages.toxicity !== undefined
+                  ? [{ label: "毒性↓", value: fmtPct(evals.averages.toxicity) }]
+                  : []),
+                ...(evals?.averages.faithfulness !== undefined
+                  ? [{ label: "忠实度", value: fmtPct(evals.averages.faithfulness) }]
+                  : []),
+                ...(evals?.averages.summarization !== undefined
+                  ? [{ label: "摘要质量", value: fmtPct(evals.averages.summarization) }]
+                  : []),
               ].map((m) => (
                 <div
                   key={m.label}
