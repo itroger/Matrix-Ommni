@@ -52,7 +52,7 @@ console.log(
 const shutdown = async () => {
   console.log("[Matrix Agent] Shutting down gracefully...");
   server.stop();
-  await runtime.mcpRegistry.closeAll();
+  await runtime.mcpHub.closeAll();
   await runtime.store.close();
   process.exit(0);
 };

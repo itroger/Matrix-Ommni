@@ -6,7 +6,6 @@ import {
   getAllowedWorkspaceRoots,
   ImageGenProvider,
   loadCoreConfig,
-  MCPRegistry,
   ModelRouter,
   PgVectorStore,
   type CoreConfig,
@@ -17,6 +16,7 @@ import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
+import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mcp/mastra-mcp.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
@@ -45,7 +45,7 @@ export interface AgentServerRuntime {
   app: Hono;
   config: CoreConfig;
   store: PgVectorStore;
-  mcpRegistry: MCPRegistry;
+  mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
   /** Validates Host, Origin, and Bearer token (header or ?token=) for WS upgrades. */
@@ -73,7 +73,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
   const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);
   const imageGen = new ImageGenProvider(config);
-  const mcpRegistry = new MCPRegistry({
+  const externalServers = parseExternalMCPServersEnv(config.MCP_SERVERS_JSON);
+  const mcpHub = new MatrixMCPHub({
     enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS,
     // Builtin filesystem tools (git.status) share the same OMNI_WORKSPACE_ROOTS
     // boundary as the workspace browser and RAG ingestion; omitting this would
@@ -82,7 +83,18 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     // Local FLUX 3 image generation (infra/mlx-imagegen on :8082). Registered
     // unconditionally: the tools surface a clear error when the service is down.
     imageGen,
+    externalServers,
   });
+  if (externalServers.length > 0) {
+    void mcpHub.connectConfiguredServers().then(({ mounted, errors }) => {
+      if (mounted.length > 0) {
+        console.info(`[Matrix MCP] Mounted external MCP servers via @mastra/mcp: ${mounted.join(", ")}`);
+      }
+      for (const [serverId, err] of Object.entries(errors)) {
+        console.warn(`[Matrix MCP] Failed to mount external server "${serverId}": ${err}`);
+      }
+    });
+  }
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
   const memoryBridge = new MemoryBridge(store, bus);
@@ -103,7 +115,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     modelRouter,
     store,
-    mcpRegistry,
+    mcpHub,
   });
 
   // RAG ingestion must be bounded by the exact same roots as the workspace
@@ -117,7 +129,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
     store,
-    mcpRegistry,
+    mcpHub,
     ragEngine,
     evalsEngine,
     telemetry,
@@ -129,7 +141,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     localModels,
     vlmModels,
     store,
-    mcpRegistry,
+    mcpHub,
     approvalGate,
     memoryBridge,
     bus,
@@ -310,13 +322,13 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     telemetry,
     voiceEngine,
   });
-  registerWorkspaceRoutes(app, { config, mcpRegistry });
+  registerWorkspaceRoutes(app, { config, mcpHub });
   registerCoreRoutes(app, {
     config,
     embedder,
     store,
     modelRouter,
-    mcpRegistry,
+    mcpHub,
     imageGen,
     bus,
     opencodeEngine,
@@ -383,5 +395,5 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     return { ok: true };
   };
 
-  return { app, config, store, mcpRegistry, bus, voiceEngine, authorizeWebSocketRequest };
+  return { app, config, store, mcpHub, bus, voiceEngine, authorizeWebSocketRequest };
 }

@@ -129,6 +129,10 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v !== "false"),
+  // Optional JSON configuration for external MCP servers (stdio or Streamable HTTP)
+  // mounted via `@mastra/mcp` MCPClient. Accepts an array of server objects or a
+  // record keyed by server id.
+  MCP_SERVERS_JSON: z.string().optional(),
 
   // APNs (token-based .p8) credentials so the agent server can deliver
   // approval notifications and live-activity updates to suspended iOS

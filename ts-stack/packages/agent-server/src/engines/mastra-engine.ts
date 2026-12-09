@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { Mastra } from "@mastra/core";
 import { Agent, type ToolsetsInput } from "@mastra/core/agent";
-import { createTool, type VercelToolV5 } from "@mastra/core/tools";
-import { jsonSchema, tool, type UserContent } from "ai";
+import { createTool, type Tool } from "@mastra/core/tools";
+import type { UserContent } from "ai";
 import { z } from "zod";
 import type {
   ModelTier,
@@ -13,7 +13,6 @@ import type {
 import {
   sanitizeConversationHistory,
   type CoreConfig,
-  type MCPRegistry,
   type ModelRouter,
   type PgVectorStore,
 } from "@matrix-agent/core-infra";
@@ -21,6 +20,7 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
@@ -36,7 +36,7 @@ export interface MastraEngineDeps {
   /** Vision channel manager (mlx_vlm.server :8083) for image attachments. */
   vlmModels: LocalMlxVlmManager;
   store: PgVectorStore;
-  mcpRegistry: MCPRegistry;
+  mcpHub: MatrixMCPHub;
   approvalGate: ApprovalGate;
   memoryBridge: MemoryBridge;
   bus: SSEEventBus;
@@ -262,6 +262,7 @@ export class MastraChatEngine {
 
     const mastra = new Mastra({
       agents: { matrixChat: chatAgent },
+      mcpServers: this.deps.mcpHub.getMastraMCPServers(),
     });
     const managedAgent = mastra.getAgent("matrixChat");
 
@@ -1108,28 +1109,29 @@ export class MastraChatEngine {
     sessionId: string,
     signal?: AbortSignal,
     deadline?: TurnDeadline,
-  ): Record<string, VercelToolV5> {
-    const mcpToolDefs = this.deps.mcpRegistry.listTools();
-    const aiTools: Record<string, VercelToolV5> = {};
+  ): Record<string, Tool<any, any, any, any>> {
+    const mcpToolDefs = this.deps.mcpHub.listTools();
+    const mastraTools: Record<string, Tool<any, any, any, any>> = {};
     for (const def of mcpToolDefs) {
       const safeName = def.name.replace(/[^a-zA-Z0-9_-]/g, "_");
-      // Cast across the private `validatorSymbol` brand: `ai` and the
-      // AI SDK v5 types bundled inside `@mastra/core` pin different
-      // `@ai-sdk/provider-utils` majors, so the (identical) tool shapes
-      // are not structurally assignable without this bridge.
-      aiTools[safeName] = tool({
+      const underlyingTool = this.deps.mcpHub.getMastraTool(def.name);
+      mastraTools[safeName] = createTool({
+        id: safeName,
         description: def.description,
-        inputSchema: jsonSchema<Record<string, unknown>>(
-          (def.inputSchema && Object.keys(def.inputSchema).length > 0
-            ? def.inputSchema
-            : { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0],
-        ),
+        inputSchema:
+          underlyingTool?.inputSchema ?? z.record(z.unknown()),
         execute: async (args) => {
-          return this.executeMCPTool(sessionId, def.name, args ?? {}, signal, deadline);
+          return this.executeMCPTool(
+            sessionId,
+            def.name,
+            (args ?? {}) as Record<string, unknown>,
+            signal,
+            deadline,
+          );
         },
-      }) as unknown as VercelToolV5;
+      });
     }
-    return aiTools;
+    return mastraTools;
   }
 
   /**
@@ -1151,7 +1153,7 @@ export class MastraChatEngine {
     this.emitMastraToolStarted(sessionId, callId, toolName, args);
     deadline?.suspend();
     try {
-      const def = this.deps.mcpRegistry.listTools().find((t) => t.name === toolName);
+      const def = this.deps.mcpHub.getTool(toolName);
       if (def && def.riskLevel !== "low") {
         const { approved } = await this.deps.approvalGate.requireApproval({
           sessionId,
@@ -1177,7 +1179,7 @@ export class MastraChatEngine {
       }
 
       try {
-        const result = await this.deps.mcpRegistry.invokeTool(toolName, args);
+        const result = await this.deps.mcpHub.invokeTool(toolName, args);
         // The UI/SSE part and the persisted transcript keep the full result
         // (image cards need the inline base64), but the value returned to the
         // model is condensed: feeding megabytes of base64 back into the

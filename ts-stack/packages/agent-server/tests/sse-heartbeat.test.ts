@@ -51,7 +51,7 @@ describe("SSE heartbeat frames", () => {
 
       await reader.cancel();
     } finally {
-      await runtime.mcpRegistry.closeAll();
+      await runtime.mcpHub.closeAll();
       await runtime.store.close();
     }
   });
@@ -101,7 +101,7 @@ describe("SSE heartbeat frames", () => {
 
       await resumedReader.cancel();
     } finally {
-      await runtime.mcpRegistry.closeAll();
+      await runtime.mcpHub.closeAll();
       await runtime.store.close();
     }
   });

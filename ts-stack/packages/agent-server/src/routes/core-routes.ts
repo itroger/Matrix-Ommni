@@ -16,7 +16,6 @@ import type {
   CoreConfig,
   EmbeddingProvider,
   ImageGenProvider,
-  MCPRegistry,
   ModelRouter,
   PgVectorStore,
 } from "@matrix-agent/core-infra";
@@ -30,6 +29,7 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../engines/opencode-engine.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../turns/turn-queue.ts";
 
 export interface CoreRoutesDeps {
@@ -37,7 +37,7 @@ export interface CoreRoutesDeps {
   embedder: EmbeddingProvider;
   store: PgVectorStore;
   modelRouter: ModelRouter;
-  mcpRegistry: MCPRegistry;
+  mcpHub: MatrixMCPHub;
   imageGen: ImageGenProvider;
   bus: SSEEventBus;
   opencodeEngine: OpenCodeV2Engine;
@@ -73,7 +73,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     embedder,
     store,
     modelRouter,
-    mcpRegistry,
+    mcpHub,
     imageGen,
     bus,
     opencodeEngine,
@@ -134,7 +134,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
         // OpenCode's SDK does not expose per-server tool counts, so each
         // connected OpenCode server counts as one entry — matching what the
         // web sidebar badge shows in Code mode (one summary per server).
-        mcpToolsCount: mcpRegistry.listTools().length + opencodeMcpServers.length,
+        mcpToolsCount: mcpHub.listTools().length + opencodeMcpServers.length,
       },
     });
   });

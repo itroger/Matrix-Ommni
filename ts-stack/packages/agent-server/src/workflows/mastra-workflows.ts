@@ -6,7 +6,6 @@ import { generateText } from "ai";
 import { z } from "zod";
 import type {
   CoreConfig,
-  MCPRegistry,
   ModelRouter,
   PgVectorStore,
 } from "@matrix-agent/core-infra";
@@ -17,12 +16,13 @@ import {
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 
 export interface WorkflowDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
   store: PgVectorStore;
-  mcpRegistry: MCPRegistry;
+  mcpHub: MatrixMCPHub;
 }
 
 export interface WorkflowSummary {
@@ -305,10 +305,10 @@ export class MatrixWorkflowEngine {
       execute: async ({ inputData }) => {
         const ws = this.resolveWorkflowWorkspace(inputData.workspacePath);
         const [calRes, notesRes, workingMemory, gitRes] = await Promise.all([
-          this.deps.mcpRegistry.invokeTool("apple.calendar.today", {}).catch((e) => ({ error: String(e) })),
-          this.deps.mcpRegistry.invokeTool("apple.notes.list", { limit: 6 }).catch((e) => ({ error: String(e) })),
+          this.deps.mcpHub.invokeTool("apple.calendar.today", {}).catch((e) => ({ error: String(e) })),
+          this.deps.mcpHub.invokeTool("apple.notes.list", { limit: 6 }).catch((e) => ({ error: String(e) })),
           this.deps.store.getWorkingMemory().catch(() => ""),
-          this.deps.mcpRegistry.invokeTool("git.status", { workspacePath: ws }).catch((e) => ({ error: String(e) })),
+          this.deps.mcpHub.invokeTool("git.status", { workspacePath: ws }).catch((e) => ({ error: String(e) })),
         ]);
 
         return {
@@ -417,7 +417,7 @@ export class MatrixWorkflowEngine {
 
         if (approved) {
           try {
-            await this.deps.mcpRegistry.invokeTool("apple.notes.create", {
+            await this.deps.mcpHub.invokeTool("apple.notes.create", {
               title: finalTitle,
               body: inputData.briefingMarkdown,
             });
@@ -507,7 +507,7 @@ export class MatrixWorkflowEngine {
             // Symlink escaping allowed roots or unreadable README: skip safely.
           }
         }
-        const gitRes = await this.deps.mcpRegistry
+        const gitRes = await this.deps.mcpHub
           .invokeTool("git.status", { workspacePath: ws })
           .catch((e) => ({ error: String(e) }));
 

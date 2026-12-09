@@ -2,19 +2,19 @@ import { Agent } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import type {
-  MCPRegistry,
   ModelRouter,
   PgVectorStore,
 } from "@matrix-agent/core-infra";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import type { EvalRunRecord, MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export interface AgentNetworkDeps {
   modelRouter: ModelRouter;
   store: PgVectorStore;
-  mcpRegistry: MCPRegistry;
+  mcpHub: MatrixMCPHub;
   ragEngine: MatrixRagEngine;
   evalsEngine: MatrixEvalsEngine;
   telemetry: MatrixTelemetry;
@@ -178,7 +178,7 @@ export class MatrixAgentNetworkEngine {
                 workspacePath: z.string().optional(),
               }),
               execute: async (context) => {
-                return this.deps.mcpRegistry
+                return this.deps.mcpHub
                   .invokeTool(
                     "git.status",
                     context.workspacePath ? { workspacePath: context.workspacePath } : {},
@@ -191,7 +191,7 @@ export class MatrixAgentNetworkEngine {
               description: "Fetch today's macOS Apple Calendar events.",
               inputSchema: z.object({}),
               execute: async () => {
-                return this.deps.mcpRegistry
+                return this.deps.mcpHub
                   .invokeTool("apple.calendar.today", {})
                   .catch((err: unknown) => ({ ok: false, error: String(err) }));
               },
@@ -203,7 +203,7 @@ export class MatrixAgentNetworkEngine {
                 limit: z.number().int().min(1).max(10).default(5),
               }),
               execute: async (context) => {
-                return this.deps.mcpRegistry
+                return this.deps.mcpHub
                   .invokeTool("apple.notes.list", { limit: context.limit })
                   .catch((err: unknown) => ({ ok: false, error: String(err) }));
               },

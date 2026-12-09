@@ -6,13 +6,13 @@ import { Hono } from "hono";
 import {
   assertPathInsideRoots,
   buildSafeReadOnlyInvocation,
-  type MCPRegistry,
   isPathInsideRoot,
   isSafeReadOnlyShellCommand,
   loadCoreConfig,
   resolveInsideRoot,
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
+import type { MatrixMCPHub } from "../src/mcp/mastra-mcp.ts";
 import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
 import { registerCoreRoutes } from "../src/routes/core-routes.ts";
 import {
@@ -229,8 +229,8 @@ describe("workspace browser allowlist", () => {
         OPENCODE_DEFAULT_WORKSPACE: root,
         OMNI_WORKSPACE_ROOTS: root,
       });
-      const mcpRegistry = { listTools: () => [] } as unknown as MCPRegistry;
-      registerWorkspaceRoutes(app, { config, mcpRegistry });
+      const mcpHub = { listTools: () => [], listServers: () => [] } as unknown as MatrixMCPHub;
+      registerWorkspaceRoutes(app, { config, mcpHub });
 
       const inside = await app.request(
         `/api/v1/workspaces?dir=${encodeURIComponent(root)}`,
@@ -333,7 +333,7 @@ describe("session workspace allowlist", () => {
           },
         },
         modelRouter: { normalizeTier: (tier: string) => tier },
-        mcpRegistry: { listTools: () => [] },
+        mcpHub: { listTools: () => [] },
         bus: { emit: () => {}, activeConnectionCount: () => 0 },
         opencodeEngine: {},
         memoryBridge: {},
@@ -410,7 +410,7 @@ describe("session workspace allowlist", () => {
         embedder: {},
         store: {},
         modelRouter: {},
-        mcpRegistry: { listTools: () => [] },
+        mcpHub: { listTools: () => [] },
         bus: { emit: () => {}, activeConnectionCount: () => 0 },
         opencodeEngine: {
           listMcpServers: async (workspacePath?: string) => {

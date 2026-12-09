@@ -6,20 +6,20 @@ import {
   getAllowedWorkspaceRoots,
   isInsideAllowedRoots,
   type CoreConfig,
-  type MCPRegistry,
 } from "@matrix-agent/core-infra";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 
 export interface WorkspaceRoutesDeps {
   config: CoreConfig;
-  mcpRegistry: MCPRegistry;
+  mcpHub: MatrixMCPHub;
 }
 
 /**
  * Registers local workspace directory discovery, native macOS Finder picker,
- * and MCP tool discovery endpoints.
+ * and MCP tool/server discovery endpoints.
  */
 export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): void {
-  const { config, mcpRegistry } = deps;
+  const { config, mcpHub } = deps;
 
   // The browser may only traverse $HOME by default. Deployments that keep
   // projects elsewhere can add roots through OMNI_WORKSPACE_ROOTS.
@@ -141,7 +141,7 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
   });
 
   app.get("/api/v1/mcp/tools", (c) => {
-    const tools = mcpRegistry.listTools().map((t) => ({
+    const tools = mcpHub.listTools().map((t) => ({
       name: t.name,
       serverId: t.serverId,
       description: t.description,
@@ -149,5 +149,9 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
       inputSchema: t.inputSchema,
     }));
     return c.json({ tools });
+  });
+
+  app.get("/api/v1/mcp/servers", (c) => {
+    return c.json({ servers: mcpHub.listServers() });
   });
 }
