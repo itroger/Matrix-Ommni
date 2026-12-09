@@ -10,6 +10,7 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
+  PulseIcon,
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
@@ -412,11 +413,108 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Bottom Settings Entry + Compact Runtime Telemetry Pill */}
+      {/* Bottom Settings & Runtime Status Icons */}
       <div
-        className="shrink-0 space-y-2 border-t border-border/80 p-2.5"
+        className="flex shrink-0 justify-end gap-1 border-t border-border/80 p-2.5"
         style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}
       >
+        {/* Compact Runtime Status Icon + Hover Popover */}
+        <div className="group/runtime relative">
+          <button
+            type="button"
+            onClick={onRefresh}
+            title="运行时状态（点击刷新后端健康状态）"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+          >
+            <PulseIcon
+              className={cn(
+                "h-4 w-4",
+                connectionState === "connected" ? "text-sage" : connectionState === "reconnecting" ? "text-amber" : "text-ink-dim",
+              )}
+            />
+          </button>
+
+          {/* Hover-only floating panel with all service statuses */}
+          <div
+            role="tooltip"
+            className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-56 rounded-xl border border-border-strong/80 bg-surface p-3 opacity-0 shadow-xl transition-opacity group-hover/runtime:pointer-events-auto group-hover/runtime:opacity-100"
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-medium text-ink">Runtime 服务状态</span>
+              <span className="font-mono text-[10px] text-ink-dim">{mcpCount} MCP</span>
+            </div>
+            <div className="flex flex-col gap-1.5 font-mono text-[10px] text-ink-muted">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span className={cn("h-1.5 w-1.5 rounded-full", connDot)} />
+                  连接
+                </span>
+                <span className="text-ink-dim">
+                  {connectionState === "connected" ? "online" : connectionState === "reconnecting" ? "reconnecting" : "offline"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      health?.services.mlxLocal.ok ? "bg-sage" : "bg-ink-dim",
+                    )}
+                  />
+                  MLX
+                </span>
+                <span className="text-ink-dim">{health?.services.mlxLocal.ok ? "online" : "standby"}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      health?.services.postgres.ok ? "bg-sage" : "bg-crimson",
+                    )}
+                  />
+                  PG16
+                </span>
+                <span className="text-ink-dim">{health?.services.postgres.ok ? "online" : "offline"}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      health?.services.imageGen?.ok ? "bg-sage" : "bg-ink-dim",
+                    )}
+                  />
+                  IMG
+                </span>
+                <span
+                  className="text-ink-dim"
+                  title={
+                    health?.services.imageGen
+                      ? `图像生成 · ${health.services.imageGen.model}${health.services.imageGen.error ? ` · ${health.services.imageGen.error}` : ""}`
+                      : "图像生成服务 (infra/mlx-imagegen :8082)"
+                  }
+                >
+                  {health?.services.imageGen?.ok ? "online" : "standby"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      health?.services.embedding?.mode === "neural" ? "bg-sage" : "bg-amber",
+                    )}
+                  />
+                  EMB
+                </span>
+                <span className="text-ink-dim">
+                  {health?.services.embedding?.mode === "neural" ? "online" : "fallback"}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
         <button
           type="button"
           onClick={onOpenSettings}
@@ -424,36 +522,6 @@ export function Sidebar({
           className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
         >
           <SettingsIcon className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={onRefresh}
-          title="点击刷新后端健康状态"
-          className="flex w-full flex-col gap-1 rounded-xl border border-border/80 bg-surface/60 px-3 py-2 text-left transition-colors hover:border-border-strong hover:bg-surface cursor-pointer"
-        >
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
-              <span className={cn("h-2 w-2 rounded-full", connDot)} />
-              <span>Runtime</span>
-            </span>
-            <span className="font-mono text-[10px] text-ink-dim">{mcpCount} MCP</span>
-          </div>
-          <div className="flex items-center justify-between font-mono text-[10px] text-ink-dim">
-            <span>MLX: {health?.services.mlxLocal.ok ? "online" : "standby"}</span>
-            <span>PG16: {health?.services.postgres.ok ? "online" : "offline"}</span>
-          </div>
-          <div className="flex items-center justify-between font-mono text-[10px] text-ink-dim">
-            <span
-              title={
-                health?.services.imageGen
-                  ? `图像生成 · ${health.services.imageGen.model}${health.services.imageGen.error ? ` · ${health.services.imageGen.error}` : ""}`
-                  : "图像生成服务 (infra/mlx-imagegen :8082)"
-              }
-            >
-              IMG: {health?.services.imageGen?.ok ? "online" : "standby"}
-            </span>
-            <span>EMB: {health?.services.embedding?.mode === "neural" ? "online" : "fallback"}</span>
-          </div>
         </button>
       </div>
 

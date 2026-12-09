@@ -152,83 +152,133 @@ extension MainWorkbenchView {
                 .fill(palette.border.opacity(0.8))
                 .frame(height: 1)
 
-            // Bottom Settings Entry + Compact Runtime Telemetry Pill
-            // (Web parity: the sidebar-bottom gear opens the settings dialog).
-            VStack(spacing: 8) {
-                HStack {
-                    Button {
-                        settingsOpen = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.inkDim)
-                            .frame(width: 26, height: 26)
-                            .background(palette.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.wideHitPlain)
-                    .help("设置（记忆 / 工作流 / 知识库 / 协作 / 观测 / 日志）")
-                    Spacer()
-                }
+            // Bottom Settings & Runtime Status Icons
+            // (Web parity: hover the pulse icon to reveal all service states,
+            // click it to refresh; the gear opens the settings dialog.)
+            HStack(spacing: 4) {
+                Spacer()
 
+                // Compact Runtime Status Icon + Hover Popover
                 Button {
                     Task { await store.refreshAll() }
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(store.connectionState == .connected ? palette.sage : palette.amber)
-                                .frame(width: 7, height: 7)
-                            Text("Runtime")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(palette.ink)
-                        }
-                        Spacer()
-                        // Web parity: Code mode counts OpenCode MCP servers,
-                        // Chat mode counts Matrix registry tools.
-                        Text("\(store.mode == .code ? store.opencodeMcpServers.count : store.chatMcpTools.count) MCP")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(palette.inkDim)
-                    }
-                    HStack {
-                        Text("MLX: \(store.health?.services.mlxLocal.ok == true ? "online" : "standby")")
-                        Spacer()
-                        Text("OC: \(store.health?.services.opencodeV2.version ?? (store.health?.services.opencodeV2.ok == true ? "on" : "off"))")
-                    }
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(palette.inkDim)
-                    // Web parity: the telemetry pill shows `IMG: online/standby`
-                    // with the image-gen model + error in the tooltip.
-                    HStack {
-                        Text("IMG: \(store.health?.services.imageGen?.ok == true ? "online" : "standby")")
-                            .help(
-                                store.health?.services.imageGen.map { flag in
-                                    "图像生成 · \(flag.model)" + (flag.error.map { " · \($0)" } ?? "")
-                                } ?? "图像生成服务 (infra/mlx-imagegen :8082)"
-                            )
-                        Spacer()
-                    }
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(palette.inkDim)
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .background(palette.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 11))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11)
-                        .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
-                )
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 12))
+                        .foregroundStyle(
+                            store.connectionState == .connected
+                                ? palette.sage
+                                : store.connectionState == .reconnecting
+                                    ? palette.amber
+                                    : palette.inkDim
+                        )
+                        .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.wideHitPlain)
-                .help("点击刷新后端运行状态")
+                .help("运行时状态（点击刷新后端健康状态）")
+                .onHover { isOver in
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        runtimeStatusHovered = isOver
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if runtimeStatusHovered {
+                        runtimeStatusPanel
+                            .offset(y: -34)
+                            .transition(.opacity)
+                    }
+                }
+
+                Button {
+                    settingsOpen = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.inkDim)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.wideHitPlain)
+                .help("设置（记忆 / 工作流 / 知识库 / 协作 / 观测 / 日志）")
             }
             .padding(10)
         }
         .background(palette.sidebar)
+    }
+
+    /// Floating panel shown above the runtime pulse icon on hover,
+    /// mirroring the Web sidebar's runtime status popover.
+    private var runtimeStatusPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Runtime 服务状态")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(palette.ink)
+                Spacer()
+                // Web parity: Code mode counts OpenCode MCP servers,
+                // Chat mode counts Matrix registry tools.
+                Text("\(store.mode == .code ? store.opencodeMcpServers.count : store.chatMcpTools.count) MCP")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.inkDim)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                statusRow(
+                    label: "连接",
+                    color: store.connectionState == .connected
+                        ? palette.sage
+                        : store.connectionState == .reconnecting ? palette.amber : palette.inkDim,
+                    text: store.connectionState == .connected
+                        ? "online"
+                        : store.connectionState == .reconnecting ? "reconnecting" : "offline"
+                )
+                statusRow(
+                    label: "MLX",
+                    color: store.health?.services.mlxLocal.ok == true ? palette.sage : palette.inkDim,
+                    text: store.health?.services.mlxLocal.ok == true ? "online" : "standby"
+                )
+                statusRow(
+                    label: "OC",
+                    color: store.health?.services.opencodeV2.ok == true ? palette.sage : palette.inkDim,
+                    text: store.health?.services.opencodeV2.version
+                        ?? (store.health?.services.opencodeV2.ok == true ? "on" : "off")
+                )
+                statusRow(
+                    label: "IMG",
+                    color: store.health?.services.imageGen?.ok == true ? palette.sage : palette.inkDim,
+                    text: store.health?.services.imageGen?.ok == true ? "online" : "standby"
+                )
+                // Web parity: the image-gen model + error surfaces in a tooltip.
+                .help(
+                    store.health?.services.imageGen.map { flag in
+                        "图像生成 · \(flag.model)" + (flag.error.map { " · \($0)" } ?? "")
+                    } ?? "图像生成服务 (infra/mlx-imagegen :8082)"
+                )
+            }
+        }
+        .padding(12)
+        .frame(width: 230, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11)
+                .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+    }
+
+    private func statusRow(label: String, color: Color, text: String) -> some View {
+        HStack {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 6, height: 6)
+                Text(label)
+            }
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(palette.inkMuted)
+            Spacer()
+            Text(text)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(palette.inkDim)
+        }
     }
 
     private func modeTab(_ target: InteractionMode, title: String, icon: String) -> some View {

@@ -23,6 +23,9 @@ public struct MainWorkbenchView: View {
     @State var searchQuery = ""
     @State var draft = ""
     @State var hoveredSessionId: String?
+    // Runtime status hover popover (Web parity: hover the pulse icon to see
+    // all backend service states, click to refresh health).
+    @State var runtimeStatusHovered = false
 
     @State var renamingSession: OmniSession?
     @State var renameText = ""
