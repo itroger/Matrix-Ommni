@@ -9,6 +9,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
     case workflows = "工作流"
     case rag = "知识库"
     case network = "协作"
+    case mcp = "MCP"
     case observability = "观测"
     case logs = "日志"
 
@@ -22,6 +23,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
         case .workflows: return "晨报与项目巡检流程"
         case .rag: return "本地文档入库与语义检索"
         case .network: return "多智能体委派协作"
+        case .mcp: return "工具注册表与 OpenCode 服务器"
         case .observability: return "Evals 质量评分与链路追踪"
         case .logs: return "服务端运行日志流"
         }
@@ -33,6 +35,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
         case .workflows: return "arrow.triangle.branch"
         case .rag: return "books.vertical"
         case .network: return "point.3.connected.trianglepath.dotted"
+        case .mcp: return "puzzlepiece.extension"
         case .observability: return "waveform.path.ecg"
         case .logs: return "terminal"
         }
@@ -40,10 +43,10 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 /// Claude-style centered settings dialog — the macOS counterpart of the Web
-/// workbench's `SettingsDialog.tsx`. Hosts all Mastra capability panels
-/// (Memory / Workflows / Knowledge Base / Agent Network / Observability /
-/// Logs) behind a left section nav, so the right inspector stays focused on
-/// the active conversation (diff / MCP).
+/// workbench's `SettingsDialog.tsx`. Hosts all capability panels
+/// (Memory / Workflows / Knowledge Base / Agent Network / MCP /
+/// Observability / Logs) behind a left section nav, so the right inspector
+/// stays focused on the active conversation diff.
 public struct SettingsDialog: View {
     @Bindable var store: OmniSessionStore
     @Binding var activeTab: SettingsSection
@@ -134,6 +137,8 @@ public struct SettingsDialog: View {
                         ragView
                     case .network:
                         networkView
+                    case .mcp:
+                        mcpView
                     case .observability:
                         observabilityView
                     case .logs:
@@ -155,6 +160,8 @@ public struct SettingsDialog: View {
                 await loadRagDocuments()
             case .network:
                 await loadNetworkAgents()
+            case .mcp:
+                await store.refreshAll()
             case .observability:
                 await loadObservability()
             case .logs:

@@ -20,7 +20,6 @@ public struct MainWorkbenchView: View {
     @State var settingsOpen = false
     @State private var settingsSection: SettingsSection = .memory
     @State private var codeInspectorVisible = false
-    @State private var codeInspectorTab: CodeInspectorTab = .diffs
     @State var searchQuery = ""
     @State var draft = ""
     @State var hoveredSessionId: String?
@@ -70,7 +69,6 @@ public struct MainWorkbenchView: View {
                     .frame(width: 1)
                 CodeInspectorPanel(
                     store: store,
-                    activeTab: $codeInspectorTab,
                     palette: palette,
                     onClose: {
                         withAnimation(.easeInOut(duration: 0.16)) { codeInspectorVisible = false }
@@ -89,10 +87,10 @@ public struct MainWorkbenchView: View {
             renameDialog(session)
         }
         // Settings Dialog: Memory / Workflows / Knowledge Base / Agent
-        // Network / Observability / Logs — a centered modal with a dimmed
-        // backdrop and Esc-to-close, mirroring the Web SettingsDialog's
-        // `fixed inset-0` overlay (a macOS sheet would slide from the
-        // window's top edge instead of centering).
+        // Network / MCP / Observability / Logs — a centered modal with a
+        // dimmed backdrop and Esc-to-close, mirroring the Web
+        // SettingsDialog's `fixed inset-0` overlay (a macOS sheet would
+        // slide from the window's top edge instead of centering).
         .overlay {
             if settingsOpen {
                 settingsOverlay
@@ -241,37 +239,28 @@ public struct MainWorkbenchView: View {
                         .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.wideHitPlain)
-                .help("设置（记忆 / 工作流 / 知识库 / 协作 / 观测 / 日志）")
+                .help("设置（记忆 / 工作流 / 知识库 / 协作 / MCP / 观测 / 日志）")
 
-                // Code Diff / MCP Inspector Quick Access (Code Mode only)
+                // Code Diff Inspector Quick Access (Code Mode only)
                 if store.mode == .code {
-                    HStack(spacing: 2) {
-                        ForEach(CodeInspectorTab.allCases) { tab in
-                            let active = codeInspectorVisible && codeInspectorTab == tab
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    if codeInspectorVisible && codeInspectorTab == tab {
-                                        codeInspectorVisible = false
-                                    } else {
-                                        codeInspectorTab = tab
-                                        codeInspectorVisible = true
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: tab.iconName)
-                                        .font(.system(size: 10.5))
-                                    Text(tab.rawValue)
-                                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .foregroundStyle(active ? palette.ink : palette.inkDim)
-                                .background(active ? palette.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                            }
-                            .buttonStyle(.wideHitPlain)
+                    let active = codeInspectorVisible
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            codeInspectorVisible.toggle()
                         }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.forwardslash.minus")
+                                .font(.system(size: 10.5))
+                            Text("变更")
+                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(active ? palette.ink : palette.inkDim)
+                        .background(active ? palette.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                     }
+                    .buttonStyle(.wideHitPlain)
                     .padding(3)
                     .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
