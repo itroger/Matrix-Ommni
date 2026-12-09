@@ -133,6 +133,7 @@
   },
   "trustedDependencies": [
     "onnxruntime-node",
+    "sharp",
     "protobufjs",
   ],
   "packages": {
