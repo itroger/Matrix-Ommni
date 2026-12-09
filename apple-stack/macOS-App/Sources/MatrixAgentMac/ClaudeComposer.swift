@@ -392,19 +392,28 @@ public struct ClaudeComposerCard: View {
     }
 
     /// Web `micButton` parity: quiet dim icon, crimson tile + pulsing dot
-    /// while listening; hidden entirely when unsupported.
+    /// while listening; hidden entirely when unsupported. Hover lights up
+    /// the tile AND the icon (`hover:bg-surface-hover hover:text-ink`).
+    /// The tile uses `surfaceActive` (not `surfaceHover`) because the Code
+    /// Mode toolbar strip is tinted `sidebar/40`, which `surfaceHover` blends
+    /// into invisibly — `surfaceActive` matches the workspace pill / model
+    /// picker hover tiles rendered on the same strip.
     @ViewBuilder
     private var micButton: some View {
         if speech.supported {
             Button(action: toggleVoice) {
                 Image(systemName: speech.isRecording ? "mic.fill" : "mic")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(speech.isRecording ? palette.crimson : palette.inkDim)
+                    .foregroundStyle(
+                        speech.isRecording
+                            ? palette.crimson
+                            : (isMicHovered ? palette.ink : palette.inkDim)
+                    )
                     .frame(width: 28, height: 28)
                     .background(
                         speech.isRecording
                             ? palette.crimson.opacity(0.15)
-                            : (isMicHovered ? palette.surfaceHover : Color.clear),
+                            : (isMicHovered ? palette.surfaceActive : Color.clear),
                         in: RoundedRectangle(cornerRadius: 12)
                     )
                     .overlay(alignment: .topTrailing) {
