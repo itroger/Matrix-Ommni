@@ -102,6 +102,8 @@ const EnvSchema = z.object({
 
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
+  // Idle budget, not a total turn limit. OpenCode events re-arm it; active
+  // tools and approval waits suspend it so long-running turns can finish.
   OPENCODE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   // Whether a Matrix recall/regenerate also restores workspace files through
   // OpenCode's snapshot revert. Default false: only the conversation is undone.

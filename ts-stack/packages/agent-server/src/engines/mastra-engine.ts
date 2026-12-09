@@ -26,6 +26,7 @@ import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
+import { TurnDeadline } from "./turn-deadline.ts";
 
 export interface MastraEngineDeps {
   config: CoreConfig;
@@ -122,89 +123,6 @@ export function condenseToolResultForModel(result: unknown): unknown {
       `Inline payload (${String(record.mimeType ?? "binary")}, ${data.length} chars) omitted from this tool result for the model; ` +
       `the image was saved${typeof rest.path === "string" ? ` to ${rest.path}` : ""} and rendered to the user directly.`,
   };
-}
-
-/**
- * Turn deadline for the Mastra chat stream. `MLX_TIMEOUT_MS` is an IDLE
- * budget for model inference, not a wall-clock cap on the whole turn:
- * MCP tools execute inside the stream and carry their own (much larger)
- * budgets — `image.generate` runs 1–3 minutes against IMAGEGEN_TIMEOUT_MS —
- * so the deadline is suspended while a tool (or an approval-gate wait) is in
- * flight and re-armed whenever the model produces output. Without this, a
- * successful image generation still aborted the stream at the 120s default
- * and the turn ended as a "生成失败 The operation timed out." error card
- * right after the image had rendered.
- */
-export class TurnDeadline {
-  private readonly controller = new AbortController();
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private suspendedCount = 0;
-
-  constructor(
-    private readonly idleTimeoutMs: number,
-    external?: AbortSignal,
-  ) {
-    if (external?.aborted) {
-      this.controller.abort(external.reason);
-    } else if (external) {
-      external.addEventListener(
-        "abort",
-        () => this.controller.abort(external.reason),
-        { once: true },
-      );
-    }
-    this.arm();
-  }
-
-  get signal(): AbortSignal {
-    return this.controller.signal;
-  }
-
-  get aborted(): boolean {
-    return this.controller.signal.aborted;
-  }
-
-  /** Pushes the idle deadline out; call on every stream event. */
-  touch(): void {
-    if (this.suspendedCount === 0 && !this.controller.signal.aborted) {
-      this.arm();
-    }
-  }
-
-  /** Freezes the deadline while a tool / approval wait runs under its own budget. */
-  suspend(): void {
-    this.suspendedCount += 1;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
-  }
-
-  /** Re-arms the deadline after the last suspended section completes. */
-  resume(): void {
-    this.suspendedCount = Math.max(0, this.suspendedCount - 1);
-    if (this.suspendedCount === 0 && !this.controller.signal.aborted) {
-      this.arm();
-    }
-  }
-
-  /** Clears the pending timer once the turn settles (completed or failed). */
-  dispose(): void {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
-  }
-
-  private arm(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      this.controller.abort(
-        new DOMException("The operation timed out.", "TimeoutError"),
-      );
-    }, this.idleTimeoutMs);
-  }
 }
 
 function buildApprovalScope(args: Record<string, unknown>): string {

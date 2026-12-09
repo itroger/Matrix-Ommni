@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { TurnDeadline } from "../src/engines/mastra-engine.ts";
+import { TurnDeadline } from "../src/engines/turn-deadline.ts";
 
 describe("TurnDeadline", () => {
   test("aborts with a TimeoutError DOMException after the idle budget", async () => {

@@ -16,6 +16,7 @@ import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
 import { reconcileTurn } from "./opencode-parts.ts";
 import { mapOpencodeForm } from "./opencode-forms.ts";
+import { TurnDeadline } from "./turn-deadline.ts";
 
 /**
  * Engine context shared by every OpenCode turn. Extracted from
@@ -232,16 +233,21 @@ export async function runOpenCodeTurn(
         }
       : dispatchOrPrompt;
   const timeoutMs = ctx.config.OPENCODE_TIMEOUT_MS;
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  // This is an idle budget, not a wall-clock limit: active turns may run for
+  // longer than five minutes as long as OpenCode keeps reporting progress.
+  const deadline = new TurnDeadline(timeoutMs, signal);
+  const combinedSignal = deadline.signal;
   let timedOut = false;
   const onTimeout = () => {
-    timedOut = true;
+    timedOut =
+      combinedSignal.reason instanceof DOMException &&
+      combinedSignal.reason.name === "TimeoutError";
   };
-  timeoutSignal.addEventListener("abort", onTimeout, { once: true });
+  combinedSignal.addEventListener("abort", onTimeout, { once: true });
 
   if (combinedSignal.aborted) {
-    timeoutSignal.removeEventListener("abort", onTimeout);
+    combinedSignal.removeEventListener("abort", onTimeout);
+    deadline.dispose();
     throw new Error("OpenCode turn aborted before start");
   }
 
@@ -258,7 +264,8 @@ export async function runOpenCodeTurn(
   if (combinedSignal.aborted) {
     void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
     combinedSignal.removeEventListener("abort", onParentAbort);
-    timeoutSignal.removeEventListener("abort", onTimeout);
+    combinedSignal.removeEventListener("abort", onTimeout);
+    deadline.dispose();
     throw new Error(
       timedOut
         ? `OpenCode turn timed out after ${timeoutMs}ms`
@@ -292,6 +299,7 @@ export async function runOpenCodeTurn(
     string,
     Extract<TranscriptPart, { kind: "tool" }>
   >();
+  const runningToolIds = new Set<string>();
 
   const emitPartStarted = (part: TranscriptPart) => {
     ctx.bus.emit(session.id, "message.part.started", {
@@ -360,6 +368,7 @@ export async function runOpenCodeTurn(
   const handleEvent = (evt: { type?: string; data?: Record<string, unknown> }) => {
     const data = evt.data ?? {};
     if (data.sessionID && data.sessionID !== opencodeSessionId) return;
+    deadline.touch();
 
     const assistantMessageID =
       typeof data.assistantMessageID === "string"
@@ -450,6 +459,10 @@ export async function runOpenCodeTurn(
 
       case "session.tool.called": {
         const callId = String(data.id ?? crypto.randomUUID());
+        if (!runningToolIds.has(callId)) {
+          runningToolIds.add(callId);
+          deadline.suspend();
+        }
         const previous = liveToolParts.get(callId);
         const part: Extract<TranscriptPart, { kind: "tool" }> = {
           kind: "tool",
@@ -469,6 +482,7 @@ export async function runOpenCodeTurn(
       case "session.tool.failed":
       case "session.tool.error": {
         const callId = String(data.id ?? "");
+        if (runningToolIds.delete(callId)) deadline.resume();
         const previous = liveToolParts.get(callId);
         const result = flattenToolContent(data);
         const part: Extract<TranscriptPart, { kind: "tool" }> = {
@@ -552,6 +566,7 @@ export async function runOpenCodeTurn(
           // path), never to the bare action, so one approval cannot whitelist
           // every later argument of the same tool.
           const scope = resourcesLabel || action;
+          deadline.suspend();
           void ctx.approvalGate
             .requireApproval({
               sessionId: session.id,
@@ -580,7 +595,8 @@ export async function runOpenCodeTurn(
                 decision: approved ? "once" : "reject",
               });
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => deadline.resume());
         }
         break;
       }
@@ -816,7 +832,8 @@ export async function runOpenCodeTurn(
 
     if (endTimer) clearTimeout(endTimer);
     combinedSignal.removeEventListener("abort", onParentAbort);
-    timeoutSignal.removeEventListener("abort", onTimeout);
+    combinedSignal.removeEventListener("abort", onTimeout);
+    deadline.dispose();
     streamController.abort();
   }
 }
