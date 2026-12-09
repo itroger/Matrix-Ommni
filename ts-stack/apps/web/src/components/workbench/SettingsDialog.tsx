@@ -4,19 +4,22 @@ import type { InteractionMode } from "@matrix-agent/shared-types";
 import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { XIcon } from "../icons.tsx";
+import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, XIcon } from "../icons.tsx";
 import { MemoryPanel, McpPanel, NetworkPanel, ObservabilityPanel, LogsPanel, RagPanel, WorkflowsPanel } from "./MastraPanels.tsx";
 
 export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "mcp" | "observability" | "logs";
 
-const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
-  { id: "memory", label: "记忆", hint: "用户画像与长期语义记忆" },
-  { id: "workflows", label: "工作流", hint: "晨报与项目巡检流程" },
-  { id: "rag", label: "知识库", hint: "本地文档入库与语义检索" },
-  { id: "network", label: "协作", hint: "多智能体委派协作" },
-  { id: "mcp", label: "MCP", hint: "工具注册表与 OpenCode 服务器" },
-  { id: "observability", label: "观测", hint: "Evals 质量评分与链路追踪" },
-  { id: "logs", label: "日志", hint: "服务端运行日志流" },
+// Icons are the exact Apple SF Symbol vector outlines (regular weight,
+// monochrome) for the macOS `SettingsSection.iconName` glyphs, so both
+// clients render the identical glyph per section.
+const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string; Icon: typeof BrainIcon }> = [
+  { id: "memory", label: "记忆", hint: "用户画像与长期语义记忆", Icon: BrainIcon },
+  { id: "workflows", label: "工作流", hint: "晨报与项目巡检流程", Icon: BranchIcon },
+  { id: "rag", label: "知识库", hint: "本地文档入库与语义检索", Icon: BooksIcon },
+  { id: "network", label: "协作", hint: "多智能体委派协作", Icon: NetworkNodesIcon },
+  { id: "mcp", label: "MCP", hint: "工具注册表与 OpenCode 服务器", Icon: PuzzleIcon },
+  { id: "observability", label: "观测", hint: "Evals 质量评分与链路追踪", Icon: PulseIcon },
+  { id: "logs", label: "日志", hint: "服务端运行日志流", Icon: SFTerminalIcon },
 ];
 
 export interface SettingsDialogProps {
@@ -90,8 +93,9 @@ export function SettingsDialog({
                       : "text-ink-muted hover:bg-surface-active/75 hover:text-ink",
                   )}
                 >
-                  <span className={cn("text-xs font-medium", active && "text-terracotta")}>
-                    {item.label}
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <item.Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className={cn("text-xs font-medium", active && "text-terracotta")}>{item.label}</span>
                   </span>
                   <span className="text-[10px] leading-tight text-ink-dim">{item.hint}</span>
                 </button>
