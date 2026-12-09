@@ -28,7 +28,9 @@
     "typescript": "^5.8.0"
   },
   "trustedDependencies": [
+    "esbuild",
     "onnxruntime-node",
-    "protobufjs"
+    "protobufjs",
+    "sharp"
   ]
 }
