@@ -482,6 +482,21 @@ export function Sidebar({
                   <span
                     className={cn(
                       "h-1.5 w-1.5 rounded-full",
+                      health?.services.opencodeV2?.ok ? "bg-sage" : "bg-ink-dim",
+                    )}
+                  />
+                  OpenCode
+                </span>
+                <span className="text-ink-dim">
+                  {health?.services.opencodeV2?.version ??
+                    (health?.services.opencodeV2?.ok ? "on" : "off")}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
                       health?.services.imageGen?.ok ? "bg-sage" : "bg-ink-dim",
                     )}
                   />

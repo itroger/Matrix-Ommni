@@ -547,12 +547,22 @@ export const OmniHealthMlxModelSchema = z.object({
 });
 export type OmniHealthMlxModel = z.infer<typeof OmniHealthMlxModelSchema>;
 
+export const OmniHealthEmbeddingFlagSchema = z.object({
+  "mode": z.enum(["neural", "local-fallback"]),
+  "provider": z.string(),
+  "model": z.string(),
+  "dimensions": z.number().int().min(0),
+  "endpoint": z.string().nullable()
+});
+export type OmniHealthEmbeddingFlag = z.infer<typeof OmniHealthEmbeddingFlagSchema>;
+
 export const OmniHealthServicesSchema = z.object({
   "postgres": OmniHealthServiceFlagSchema,
   "mlxLocal": OmniHealthServiceFlagSchema,
   "opencodeV2": OmniHealthServiceFlagSchema,
   "cloud": OmniHealthCloudFlagSchema.optional(),
   "imageGen": OmniHealthImageGenFlagSchema.optional(),
+  "embedding": OmniHealthEmbeddingFlagSchema.optional(),
   "mlxModels": z.array(OmniHealthMlxModelSchema).optional(),
   "mcpToolsCount": z.number().int()
 });

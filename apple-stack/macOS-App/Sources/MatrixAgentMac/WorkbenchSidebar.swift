@@ -235,8 +235,14 @@ extension MainWorkbenchView {
                     color: store.health?.services.mlxLocal.ok == true ? palette.sage : palette.inkDim,
                     text: store.health?.services.mlxLocal.ok == true ? "online" : "standby"
                 )
+                // Web parity: PG16 shows crimson when the database is down.
                 statusRow(
-                    label: "OC",
+                    label: "PG16",
+                    color: store.health?.services.postgres.ok == true ? palette.sage : palette.crimson,
+                    text: store.health?.services.postgres.ok == true ? "online" : "offline"
+                )
+                statusRow(
+                    label: "OpenCode",
                     color: store.health?.services.opencodeV2.ok == true ? palette.sage : palette.inkDim,
                     text: store.health?.services.opencodeV2.version
                         ?? (store.health?.services.opencodeV2.ok == true ? "on" : "off")
@@ -251,6 +257,18 @@ extension MainWorkbenchView {
                     store.health?.services.imageGen.map { flag in
                         "图像生成 · \(flag.model)" + (flag.error.map { " · \($0)" } ?? "")
                     } ?? "图像生成服务 (infra/mlx-imagegen :8082)"
+                )
+                // Web parity: neural embeddings show green, degraded
+                // local-fallback shows amber.
+                statusRow(
+                    label: "EMB",
+                    color: store.health?.services.embedding?.mode == "neural" ? palette.sage : palette.amber,
+                    text: store.health?.services.embedding?.mode == "neural" ? "online" : "fallback"
+                )
+                .help(
+                    store.health?.services.embedding.map { flag in
+                        "向量检索 · \(flag.model)" + (flag.mode == "neural" ? "" : " · 本地降级特征哈希")
+                    } ?? "向量检索服务 (infra/mlx-embeddings)"
                 )
             }
         }

@@ -1215,12 +1215,34 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.role = role
         }
     }
+    public struct EmbeddingFlag: Codable, Sendable, Equatable {
+        public let mode: String
+        public let provider: String
+        public let model: String
+        public let dimensions: Int
+        public let endpoint: String?
+
+        public init(
+            mode: String,
+            provider: String,
+            model: String,
+            dimensions: Int,
+            endpoint: String? = nil
+        ) {
+            self.mode = mode
+            self.provider = provider
+            self.model = model
+            self.dimensions = dimensions
+            self.endpoint = endpoint
+        }
+    }
     public struct Services: Codable, Sendable, Equatable {
         public let postgres: ServiceFlag
         public let mlxLocal: ServiceFlag
         public let opencodeV2: ServiceFlag
         public let cloud: CloudFlag?
         public let imageGen: ImageGenFlag?
+        public let embedding: EmbeddingFlag?
         public let mlxModels: [MlxModel]?
         public let mcpToolsCount: Int
 
@@ -1230,6 +1252,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             opencodeV2: ServiceFlag,
             cloud: CloudFlag? = nil,
             imageGen: ImageGenFlag? = nil,
+            embedding: EmbeddingFlag? = nil,
             mlxModels: [MlxModel]? = nil,
             mcpToolsCount: Int
         ) {
@@ -1238,6 +1261,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.opencodeV2 = opencodeV2
             self.cloud = cloud
             self.imageGen = imageGen
+            self.embedding = embedding
             self.mlxModels = mlxModels
             self.mcpToolsCount = mcpToolsCount
         }

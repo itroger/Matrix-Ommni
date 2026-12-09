@@ -119,6 +119,20 @@
         "role": { "type": "string" }
       }
     },
+    "OmniHealthEmbeddingFlag": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "EmbeddingFlag",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "provider", "model", "dimensions", "endpoint"],
+      "properties": {
+        "mode": { "enum": ["neural", "local-fallback"], "x-swift-type": "String" },
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "dimensions": { "type": "integer", "minimum": 0 },
+        "endpoint": { "type": ["string", "null"] }
+      }
+    },
     "OmniHealthServices": {
       "x-swift-nested-in": "OmniHealthStatus",
       "x-swift-nested-name": "Services",
@@ -131,6 +145,7 @@
         "opencodeV2": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "cloud": { "$ref": "#/$defs/OmniHealthCloudFlag" },
         "imageGen": { "$ref": "#/$defs/OmniHealthImageGenFlag" },
+        "embedding": { "$ref": "#/$defs/OmniHealthEmbeddingFlag" },
         "mlxModels": { "type": "array", "items": { "$ref": "#/$defs/OmniHealthMlxModel" } },
         "mcpToolsCount": { "type": "integer" }
       }
