@@ -2,7 +2,7 @@ import AgentCoreKit
 import AppKit
 import SwiftUI
 
-extension MastraInspectorPanel {
+extension SettingsDialog {
 
     // MARK: - 3. RAG Knowledge Base Tab
 

@@ -23,6 +23,61 @@ public typealias OmniMessage = Message
 public typealias OmniMessageMetadata = MessageMetadata
 public typealias OmniMessageError = MessageError
 
+// MARK: - Agent-server log streams
+//
+// Mirrors the handwritten TS client types in client-sdk's index.ts (the
+// logs endpoints have no contracts/schemas entry, so the Swift layer
+// defines its wire types here as well).
+
+public struct LogStreamSummary: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let file: String
+    public let sizeBytes: Int
+    public let modifiedAt: String
+
+    public init(id: String, file: String, sizeBytes: Int, modifiedAt: String) {
+        self.id = id
+        self.file = file
+        self.sizeBytes = sizeBytes
+        self.modifiedAt = modifiedAt
+    }
+}
+
+public struct LogsCatalog: Codable, Sendable, Equatable {
+    public let dir: String
+    public let streams: [LogStreamSummary]
+
+    public init(dir: String, streams: [LogStreamSummary]) {
+        self.dir = dir
+        self.streams = streams
+    }
+}
+
+public struct LogTailResponse: Codable, Sendable, Equatable {
+    public let stream: String
+    public let file: String
+    public let sizeBytes: Int
+    public let truncated: Bool
+    public let lines: Int
+    public let content: String
+
+    public init(
+        stream: String,
+        file: String,
+        sizeBytes: Int,
+        truncated: Bool,
+        lines: Int,
+        content: String
+    ) {
+        self.stream = stream
+        self.file = file
+        self.sizeBytes = sizeBytes
+        self.truncated = truncated
+        self.lines = lines
+        self.content = content
+    }
+}
+
 // MARK: - Display helpers
 
 extension InteractionMode {

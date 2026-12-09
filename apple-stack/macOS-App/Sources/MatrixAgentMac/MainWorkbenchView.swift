@@ -15,8 +15,10 @@ public struct MainWorkbenchView: View {
 
     @AppStorage("matrix-mac-theme") private var preferredTheme: String = "dark"
     @State var sidebarVisible = true
-    @State private var inspectorVisible = false
-    @State private var inspectorTab: MastraInspectorTab = .memory
+    // Settings dialog (Mastra capabilities) — opened from the sidebar gear,
+    // mirroring the Web workbench's SettingsDialog.
+    @State var settingsOpen = false
+    @State private var settingsSection: SettingsSection = .memory
     @State private var codeInspectorVisible = false
     @State private var codeInspectorTab: CodeInspectorTab = .diffs
     @State var searchQuery = ""
@@ -62,21 +64,6 @@ public struct MainWorkbenchView: View {
             mainStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if store.mode == .chat && inspectorVisible {
-                Rectangle()
-                    .fill(palette.border)
-                    .frame(width: 1)
-                MastraInspectorPanel(
-                    store: store,
-                    activeTab: $inspectorTab,
-                    palette: palette,
-                    onClose: {
-                        withAnimation(.easeInOut(duration: 0.16)) { inspectorVisible = false }
-                    }
-                )
-                .frame(width: 390)
-            }
-
             if store.mode == .code && codeInspectorVisible {
                 Rectangle()
                     .fill(palette.border)
@@ -101,6 +88,16 @@ public struct MainWorkbenchView: View {
         .sheet(item: $renamingSession) { session in
             renameDialog(session)
         }
+        // Settings Dialog: Memory / Workflows / Knowledge Base / Agent
+        // Network / Observability / Logs — a centered modal with a dimmed
+        // backdrop and Esc-to-close, mirroring the Web SettingsDialog's
+        // `fixed inset-0` overlay (a macOS sheet would slide from the
+        // window's top edge instead of centering).
+        .overlay {
+            if settingsOpen {
+                settingsOverlay
+            }
+        }
         .alert(
             "删除对话？",
             isPresented: Binding(
@@ -120,12 +117,45 @@ public struct MainWorkbenchView: View {
         }
         .onAppear { inputFocused = true }
         .onChange(of: store.mode) { _, newMode in
-            if newMode != .chat, inspectorVisible {
-                withAnimation(.easeInOut(duration: 0.16)) { inspectorVisible = false }
-            }
             if newMode != .code, codeInspectorVisible {
                 withAnimation(.easeInOut(duration: 0.16)) { codeInspectorVisible = false }
             }
+        }
+    }
+
+    // MARK: - Settings Dialog (Mastra capabilities, Web-parity modal)
+
+    /// Centered dim-backdrop modal — the native counterpart of the Web
+    /// workbench's SettingsDialog. Clicking the backdrop or pressing Esc
+    /// closes it (same contract as the Web overlay's `onClick={onClose}`).
+    private var settingsOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .onTapGesture { settingsOpen = false }
+
+            SettingsDialog(
+                store: store,
+                activeTab: $settingsSection,
+                palette: palette,
+                onClose: { settingsOpen = false }
+            )
+            .frame(width: 880, height: 620)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(palette.borderStrong.opacity(0.8), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
+        }
+        // Esc carrier — mounted only while the dialog is open, mirroring
+        // the Web workbench's Escape-first-closes-settings rule.
+        .background {
+            Button { settingsOpen = false } label: { EmptyView() }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
         }
     }
 
@@ -198,39 +228,20 @@ public struct MainWorkbenchView: View {
 
                 Spacer()
 
-                // Mastra Native Capabilities Quick Access (Chat Mode only)
-                if store.mode == .chat {
-                    HStack(spacing: 2) {
-                        ForEach(MastraInspectorTab.allCases) { tab in
-                            let active = inspectorVisible && inspectorTab == tab
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    if inspectorVisible && inspectorTab == tab {
-                                        inspectorVisible = false
-                                    } else {
-                                        inspectorTab = tab
-                                        inspectorVisible = true
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: tab.iconName)
-                                        .font(.system(size: 10.5))
-                                    Text(tab.rawValue)
-                                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .foregroundStyle(active ? palette.ink : palette.inkDim)
-                                .background(active ? palette.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                            }
-                            .buttonStyle(.wideHitPlain)
-                        }
-                    }
-                    .padding(3)
-                    .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border, lineWidth: 1))
+                // Settings entry (Web parity: all Mastra capability panels
+                // live behind the sidebar gear's settings dialog; the stage
+                // header only keeps the theme toggle).
+                Button {
+                    settingsOpen = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 28, height: 28)
+                        .background(palette.surfaceHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                 }
+                .buttonStyle(.wideHitPlain)
+                .help("设置（记忆 / 工作流 / 知识库 / 协作 / 观测 / 日志）")
 
                 // Code Diff / MCP Inspector Quick Access (Code Mode only)
                 if store.mode == .code {

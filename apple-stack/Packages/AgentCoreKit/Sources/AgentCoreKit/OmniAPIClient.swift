@@ -650,6 +650,39 @@ public actor OmniAPIClient {
         return (decoded.summary, decoded.spans)
     }
 
+    // MARK: - Agent-server Log Streams (~/Library/Logs/matrix-agent)
+
+    /// Catalog of agent-server log files (manual-start combined log plus the
+    /// launchd stdout/stderr pair). Mirrors client-sdk `getLogsCatalog`.
+    public func getLogsCatalog() async throws -> LogsCatalog {
+        let url = config.baseURL.appendingPathComponent("api/v1/logs")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(LogsCatalog.self, from: data)
+    }
+
+    /// Tail of one agent-server log stream. The server caps the window
+    /// (at most 5000 lines, at least 50). Mirrors client-sdk `getLogTail`.
+    public func getLogTail(stream: String, lines: Int = 500) async throws -> LogTailResponse {
+        var components = URLComponents(
+            url: config.baseURL.appendingPathComponent("api/v1/logs/tail"),
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [
+            URLQueryItem(name: "stream", value: stream),
+            URLQueryItem(name: "lines", value: String(lines)),
+        ]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(LogTailResponse.self, from: data)
+    }
+
     private func applyAuth(_ request: inout URLRequest) {
         if let token = config.authToken, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

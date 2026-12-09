@@ -16,7 +16,7 @@ public enum CodeInspectorTab: String, CaseIterable, Identifiable {
 }
 
 /// Native macOS right-side drawer for Code mode, mirroring the Chat-mode
-/// `MastraInspectorPanel` so both modes expose a symmetric inspector:
+/// `SettingsDialog` so both surfaces expose symmetric Mastra capability access:
 /// - 变更: OpenCode per-file diffs rendered through the shared
 ///   `DiffDetailView` kernel (same as iOS / Web).
 /// - MCP: MCP tool telemetry and per-tool usage of the active session.

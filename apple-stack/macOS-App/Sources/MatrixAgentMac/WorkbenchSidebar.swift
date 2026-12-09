@@ -152,11 +152,32 @@ extension MainWorkbenchView {
                 .fill(palette.border.opacity(0.8))
                 .frame(height: 1)
 
-            // Compact Runtime Telemetry Footer
-            Button {
-                Task { await store.refreshAll() }
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
+            // Bottom Settings Entry + Compact Runtime Telemetry Pill
+            // (Web parity: the sidebar-bottom gear opens the settings dialog).
+            VStack(spacing: 8) {
+                HStack {
+                    Button {
+                        settingsOpen = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.inkDim)
+                            .frame(width: 26, height: 26)
+                            .background(palette.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.wideHitPlain)
+                    .help("设置（记忆 / 工作流 / 知识库 / 协作 / 观测 / 日志）")
+                    Spacer()
+                }
+
+                Button {
+                    Task { await store.refreshAll() }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         HStack(spacing: 6) {
                             Circle()
@@ -199,10 +220,11 @@ extension MainWorkbenchView {
                     RoundedRectangle(cornerRadius: 11)
                         .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
                 )
+                }
+                .buttonStyle(.wideHitPlain)
+                .help("点击刷新后端运行状态")
             }
-            .buttonStyle(.wideHitPlain)
             .padding(10)
-            .help("点击刷新后端运行状态")
         }
         .background(palette.sidebar)
     }

@@ -1,7 +1,7 @@
 import AgentCoreKit
 import SwiftUI
 
-extension MastraInspectorPanel {
+extension SettingsDialog {
 
     // MARK: - 1. Memory Tab
 
