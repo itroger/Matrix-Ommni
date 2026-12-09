@@ -11,3 +11,8 @@ allowBuilds:
   onnxruntime-node: true
   protobufjs: true
   sharp: true
+
+minimumReleaseAgeExclude:
+  - '@opencode/client@2.4.6'
+  - '@opencode/protocol@2.4.6'
+  - '@opencode/schema@2.4.6'

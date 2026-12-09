@@ -29,7 +29,7 @@ describe("Mastra Evals Metrics & Engine", () => {
 
     const compRes = await comp.measure(
       "介绍一下架构",
-      "Matrix Agent 采用 Bun + Hono 双核架构，结合 Mastra 与 OpenCode 2.4.5。",
+      "Matrix Agent 采用 Bun + Hono 双核架构，结合 Mastra 与 OpenCode 2.4.6。",
     );
     expect(compRes.score).toBeGreaterThanOrEqual(0.8);
   });
