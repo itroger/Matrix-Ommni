@@ -324,6 +324,7 @@ export function WorkflowsPanel({
                   <Button
                     variant="primary"
                     size="sm"
+                    className="shrink-0 whitespace-nowrap"
                     disabled={runningId !== null || resuming}
                     onClick={() => void handleRun(wf)}
                   >

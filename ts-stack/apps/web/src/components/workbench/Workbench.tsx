@@ -9,6 +9,7 @@ import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
 import { DiffInspector, type InspectorTab } from "./DiffInspector.tsx";
+import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
 export function Workbench() {
@@ -16,7 +17,8 @@ export function Workbench() {
   const { startNewSession } = wb;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("mcp");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<"light" | "dark">("dark");
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
 
@@ -54,28 +56,16 @@ export function Workbench() {
     });
   };
 
-  // Keep inspector tabs strictly aligned with Chat (Mastra) vs Code (OpenCode)
+  // Keep inspector tabs strictly aligned with Chat (Mastra) vs Code (OpenCode).
+  // All Mastra capability panels (memory / workflows / rag / network /
+  // observability / logs) live in the settings dialog, so the drawer now only
+  // hosts MCP (chat) vs diff + MCP (code).
   useEffect(() => {
-    if (wb.mode === "code") {
-      setInspectorTab((prev) => {
-        if (
-          prev === "memory" ||
-          prev === "workflows" ||
-          prev === "rag" ||
-          prev === "network" ||
-          prev === "observability" ||
-          prev === "logs"
-        ) {
-          setInspectorOpen(false);
-          return "diff";
-        }
-        return prev;
-      });
-    } else {
+    if (wb.mode === "chat") {
       setInspectorTab((prev) => {
         if (prev === "diff") {
           setInspectorOpen(false);
-          return "memory";
+          return "mcp";
         }
         return prev;
       });
@@ -90,22 +80,14 @@ export function Workbench() {
     }
   }, [wb.mode, wb.sessionDiffs.length]);
 
-  const openInspectorTab = (tab: InspectorTab) => {
-    if (inspectorOpen && inspectorTab === tab) {
-      setInspectorOpen(false);
-    } else {
-      setInspectorTab(tab);
-      setInspectorOpen(true);
-    }
-  };
-
   // Global keyboard shortcuts (⌘B sidebar, ⌘N new chat, ⌘⇧D diff inspector).
   // Deps are the stable action references — never the whole `wb` object, or
   // the listener would be re-bound on every workbench re-render.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (inspectorOpen) setInspectorOpen(false);
+        if (settingsOpen) setSettingsOpen(false);
+        else if (inspectorOpen) setInspectorOpen(false);
         else if (!window.matchMedia("(min-width: 768px)").matches) setSidebarOpen(false);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
@@ -120,7 +102,7 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inspectorOpen, startNewSession]);
+  }, [inspectorOpen, settingsOpen, startNewSession]);
 
   const handleQuickPrompt = useCallback(
     async (prompt: string, targetMode?: InteractionMode) => {
@@ -283,6 +265,7 @@ export function Workbench() {
           onRenameSession={wb.renameSession}
           onDeleteSession={wb.deleteSession}
           onCloseSidebar={() => setSidebarOpen(false)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onRefresh={() => void wb.refreshTelemetry()}
         />
       )}
@@ -330,39 +313,6 @@ export function Workbench() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {/* Mastra Native Capabilities Quick Access (Chat Mode only) */}
-            {wb.mode === "chat" && (
-              <div className="hidden items-center gap-0.5 rounded-lg border border-border bg-surface/60 p-0.5 sm:flex">
-                {(
-                  [
-                    { id: "memory", label: "记忆" },
-                    { id: "workflows", label: "工作流" },
-                    { id: "rag", label: "知识库" },
-                    { id: "network", label: "协作" },
-                    { id: "observability", label: "观测" },
-                    { id: "logs", label: "日志" },
-                  ] as const
-                ).map((item) => {
-                  const active = inspectorOpen && inspectorTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => openInspectorTab(item.id)}
-                      className={cn(
-                        "rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
-                        active
-                          ? "bg-canvas text-ink shadow-xs"
-                          : "text-ink-dim hover:text-ink",
-                      )}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
             {/* Theme Toggle (Claude Warm Light <-> Warm Dark) */}
             <Button
               variant="ghost"
@@ -416,7 +366,6 @@ export function Workbench() {
           client={wb.client}
           mode={wb.mode}
           workspacePath={wb.workspacePath}
-          modelTier={wb.modelTier}
           activeTab={inspectorTab}
           onChangeTab={setInspectorTab}
           diffs={wb.sessionDiffs}
@@ -424,8 +373,18 @@ export function Workbench() {
           mcpTools={wb.mcpTools}
           themeMode={themeMode}
           onSelectPath={wb.setSelectedDiffPath}
-          onPickFolder={wb.pickWorkspaceFolder}
           onClose={() => setInspectorOpen(false)}
+        />
+      )}
+
+      {/* Settings Dialog: Memory / Workflows / Knowledge Base / Agent Network */}
+      {settingsOpen && (
+        <SettingsDialog
+          client={wb.client}
+          workspacePath={wb.workspacePath}
+          modelTier={wb.modelTier}
+          onPickFolder={wb.pickWorkspaceFolder}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

@@ -1,0 +1,116 @@
+"use client";
+
+import type { OmniClient } from "@matrix-agent/client-sdk";
+import { useState } from "react";
+import { cn } from "../../lib/cn.ts";
+import { XIcon } from "../icons.tsx";
+import { MemoryPanel, NetworkPanel, ObservabilityPanel, LogsPanel, RagPanel, WorkflowsPanel } from "./MastraPanels.tsx";
+
+export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "observability" | "logs";
+
+const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
+  { id: "memory", label: "记忆", hint: "用户画像与长期语义记忆" },
+  { id: "workflows", label: "工作流", hint: "晨报与项目巡检流程" },
+  { id: "rag", label: "知识库", hint: "本地文档入库与语义检索" },
+  { id: "network", label: "协作", hint: "多智能体委派协作" },
+  { id: "observability", label: "观测", hint: "Evals 质量评分与链路追踪" },
+  { id: "logs", label: "日志", hint: "服务端运行日志流" },
+];
+
+export interface SettingsDialogProps {
+  client: OmniClient;
+  workspacePath: string;
+  modelTier: string;
+  onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
+  onClose: () => void;
+}
+
+/**
+ * Claude-Style centered settings dialog. Hosts all Mastra capability panels
+ * (Memory / Workflows / Knowledge Base / Agent Network / Observability /
+ * Logs) so the right inspector drawer stays focused on the active
+ * conversation (diff / MCP).
+ */
+export function SettingsDialog({
+  client,
+  workspacePath,
+  modelTier,
+  onPickFolder,
+  onClose,
+}: SettingsDialogProps) {
+  const [section, setSection] = useState<SettingsSection>("memory");
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-dialog-title"
+        className="flex h-[min(78vh,680px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border-strong/80 bg-sidebar shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-4 pt-[env(safe-area-inset-top)]">
+          <h2 id="settings-dialog-title" className="text-sm font-semibold text-ink">
+            设置
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+            title="关闭设置 (Esc)"
+          >
+            <XIcon className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex min-h-0 flex-1">
+          {/* Left Section Nav */}
+          <nav className="w-44 shrink-0 space-y-0.5 overflow-y-auto border-r border-border bg-canvas/50 p-2">
+            {SECTIONS.map((item) => {
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  className={cn(
+                    "flex w-full flex-col gap-0.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
+                    active
+                      ? "bg-surface text-ink shadow-xs"
+                      : "text-ink-muted hover:bg-surface-active/75 hover:text-ink",
+                  )}
+                >
+                  <span className={cn("text-xs font-medium", active && "text-terracotta")}>
+                    {item.label}
+                  </span>
+                  <span className="text-[10px] leading-tight text-ink-dim">{item.hint}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Panel Content */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {section === "memory" ? (
+              <MemoryPanel client={client} />
+            ) : section === "workflows" ? (
+              <WorkflowsPanel client={client} workspacePath={workspacePath} modelTier={modelTier} />
+            ) : section === "rag" ? (
+              <RagPanel client={client} onPickFolder={onPickFolder} />
+            ) : section === "network" ? (
+              <NetworkPanel client={client} modelTier={modelTier} />
+            ) : section === "observability" ? (
+              <ObservabilityPanel client={client} />
+            ) : (
+              <LogsPanel client={client} />
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

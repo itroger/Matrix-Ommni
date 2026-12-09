@@ -11,6 +11,7 @@ import {
   PencilIcon,
   PlusIcon,
   SearchIcon,
+  SettingsIcon,
   SidebarIcon,
   TerminalIcon,
   TrashIcon,
@@ -30,6 +31,7 @@ export interface SidebarProps {
   onRenameSession: (id: string, title: string) => Promise<void>;
   onDeleteSession: (id: string) => Promise<void>;
   onCloseSidebar: () => void;
+  onOpenSettings: () => void;
   onRefresh: () => void;
 }
 
@@ -78,6 +80,7 @@ export function Sidebar({
   onRenameSession,
   onDeleteSession,
   onCloseSidebar,
+  onOpenSettings,
   onRefresh,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
@@ -409,11 +412,19 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Bottom Compact Runtime Telemetry Pill */}
+      {/* Bottom Settings Entry + Compact Runtime Telemetry Pill */}
       <div
-        className="shrink-0 border-t border-border/80 p-2.5"
+        className="shrink-0 space-y-2 border-t border-border/80 p-2.5"
         style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}
       >
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          title="设置（记忆 / 工作流 / 知识库 / 协作 / 观测 / 日志）"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+        >
+          <SettingsIcon className="h-4 w-4" />
+        </button>
         <button
           type="button"
           onClick={onRefresh}

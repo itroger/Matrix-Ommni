@@ -8,14 +8,6 @@ import { cn } from "../../lib/cn.ts";
 import { DiffIcon, TerminalIcon, XIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
-import {
-  LogsPanel,
-  MemoryPanel,
-  NetworkPanel,
-  ObservabilityPanel,
-  RagPanel,
-  WorkflowsPanel,
-} from "./MastraPanels.tsx";
 
 const MonacoDiffEditor = dynamic(
   () => import("@monaco-editor/react").then((mod) => mod.DiffEditor),
@@ -192,21 +184,12 @@ function CodeMcpPanel({
   );
 }
 
-export type InspectorTab =
-  | "memory"
-  | "workflows"
-  | "rag"
-  | "network"
-  | "observability"
-  | "logs"
-  | "diff"
-  | "mcp";
+export type InspectorTab = "diff" | "mcp";
 
 export interface DiffInspectorProps {
   client: OmniClient;
   mode: InteractionMode;
   workspacePath: string;
-  modelTier: string;
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
   diffs: CodeDiffPayload[];
@@ -214,7 +197,6 @@ export interface DiffInspectorProps {
   mcpTools: MCPToolSummary[];
   themeMode: "light" | "dark";
   onSelectPath: (path: string) => void;
-  onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
   onClose: () => void;
 }
 
@@ -222,7 +204,6 @@ export function DiffInspector({
   client,
   mode,
   workspacePath,
-  modelTier,
   activeTab: tab,
   onChangeTab: setTab,
   diffs,
@@ -230,7 +211,6 @@ export function DiffInspector({
   mcpTools,
   themeMode,
   onSelectPath,
-  onPickFolder,
   onClose,
 }: DiffInspectorProps) {
   const [sideBySide, setSideBySide] = useState(true);
@@ -255,15 +235,7 @@ export function DiffInspector({
 
   const tabItems: Array<{ id: InspectorTab; label: string }> =
     mode === "chat"
-      ? [
-          { id: "memory", label: "记忆" },
-          { id: "workflows", label: "工作流" },
-          { id: "rag", label: "知识库" },
-          { id: "network", label: "协作" },
-          { id: "observability", label: "观测" },
-          { id: "logs", label: "日志" },
-          { id: "mcp", label: `MCP (${mcpTools.length})` },
-        ]
+      ? [{ id: "mcp", label: `MCP (${mcpTools.length})` }]
       : [
           { id: "diff", label: `Diff (${diffs.length})` },
           { id: "mcp", label: `MCP (${mcpTools.length})` },
@@ -309,23 +281,7 @@ export function DiffInspector({
         </div>
       </div>
 
-      {tab === "memory" ? (
-        <MemoryPanel client={client} />
-      ) : tab === "workflows" ? (
-        <WorkflowsPanel
-          client={client}
-          workspacePath={workspacePath}
-          modelTier={modelTier}
-        />
-      ) : tab === "rag" ? (
-        <RagPanel client={client} onPickFolder={onPickFolder} />
-      ) : tab === "network" ? (
-        <NetworkPanel client={client} modelTier={modelTier} />
-      ) : tab === "observability" ? (
-        <ObservabilityPanel client={client} />
-      ) : tab === "logs" ? (
-        <LogsPanel client={client} />
-      ) : tab === "diff" ? (
+      {tab === "diff" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {diffs.length > 0 && (
             <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-canvas/60 px-2 py-1.5">
