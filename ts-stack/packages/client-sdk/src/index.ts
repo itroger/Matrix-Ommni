@@ -211,9 +211,12 @@ export class OmniClient {
   }
 
   async listForms(sessionId: string): Promise<FormRequest[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/forms`, {
-      headers: this.headers(),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/forms`,
+      {
+        headers: this.headers(),
+      },
+    );
     if (!res.ok) throw new Error(`listForms failed: ${res.status}`);
     const data = (await res.json()) as { forms: FormRequest[] };
     return data.forms;
@@ -225,7 +228,7 @@ export class OmniClient {
     answer: Record<string, string | number | boolean | string[]>,
   ): Promise<void> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${sessionId}/forms/${encodeURIComponent(formId)}/reply`,
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/forms/${encodeURIComponent(formId)}/reply`,
       {
         method: "POST",
         headers: this.headers(),
@@ -237,7 +240,7 @@ export class OmniClient {
 
   async cancelForm(sessionId: string, formId: string, message?: string): Promise<void> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${sessionId}/forms/${encodeURIComponent(formId)}/cancel`,
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/forms/${encodeURIComponent(formId)}/cancel`,
       {
         method: "POST",
         headers: this.headers(),
@@ -275,9 +278,12 @@ export class OmniClient {
     /** Turns accepted (202) but still queued; not persisted yet. */
     queuedTurns?: QueuedTurnSnapshot[];
   }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
-      headers: this.headers(),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        headers: this.headers(),
+      },
+    );
     if (!res.ok) throw new Error(`getSession failed: ${res.status}`);
     return (await res.json()) as {
       session: Session;
@@ -288,22 +294,28 @@ export class OmniClient {
   }
 
   async renameSession(sessionId: string, title: string): Promise<Session> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
-      method: "PATCH",
-      headers: this.headers(),
-      body: JSON.stringify({ title }),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        method: "PATCH",
+        headers: this.headers(),
+        body: JSON.stringify({ title }),
+      },
+    );
     if (!res.ok) throw new Error(`renameSession failed: ${res.status} ${await res.text()}`);
     const data = (await res.json()) as { session: Session };
     return data.session;
   }
 
   async updateSessionWorkspace(sessionId: string, workspacePath: string): Promise<Session> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
-      method: "PATCH",
-      headers: this.headers(),
-      body: JSON.stringify({ workspacePath }),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        method: "PATCH",
+        headers: this.headers(),
+        body: JSON.stringify({ workspacePath }),
+      },
+    );
     if (!res.ok) throw new Error(`updateSessionWorkspace failed: ${res.status} ${await res.text()}`);
     const data = (await res.json()) as { session: Session };
     return data.session;
@@ -328,40 +340,52 @@ export class OmniClient {
   }
 
   async deleteSession(sessionId: string): Promise<{ deleted: boolean; sessionId: string }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}`, {
-      method: "DELETE",
-      headers: this.headers(),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        method: "DELETE",
+        headers: this.headers(),
+      },
+    );
     if (!res.ok) throw new Error(`deleteSession failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as { deleted: boolean; sessionId: string };
   }
 
   async switchMode(sessionId: string, input: SwitchModeRequest): Promise<Session> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/mode`, {
-      method: "PATCH",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/mode`,
+      {
+        method: "PATCH",
+        headers: this.headers(),
+        body: JSON.stringify(input),
+      },
+    );
     if (!res.ok) throw new Error(`switchMode failed: ${res.status} ${await res.text()}`);
     const data = (await res.json()) as { session: Session };
     return data.session;
   }
 
   async sendMessage(sessionId: string, input: SendMessageRequest): Promise<{ accepted: boolean; messageId: string }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/messages`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(input),
+      },
+    );
     if (!res.ok) throw new Error(`sendMessage failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as { accepted: boolean; messageId: string };
   }
 
   async abortSession(sessionId: string): Promise<{ aborted: boolean }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/abort`, {
-      method: "POST",
-      headers: this.headers(),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/abort`,
+      {
+        method: "POST",
+        headers: this.headers(),
+      },
+    );
     if (!res.ok) throw new Error(`abortSession failed: ${res.status}`);
     return (await res.json()) as { aborted: boolean };
   }
@@ -383,7 +407,9 @@ export class OmniClient {
     remainingCount: number;
     remoteRevert?: { reverted: boolean; error?: string };
   }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions/${sessionId}/truncate`, {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/truncate`,
+      {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({
@@ -410,11 +436,14 @@ export class OmniClient {
   }
 
   async submitApprovalDecision(approvalId: string, input: ApprovalDecisionRequest): Promise<ApprovalRequest> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/approvals/${approvalId}/decision`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/approvals/${encodeURIComponent(approvalId)}/decision`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(input),
+      },
+    );
     if (!res.ok) throw new Error(`submitApprovalDecision failed: ${res.status} ${await res.text()}`);
     const data = (await res.json()) as { approval: ApprovalRequest };
     return data.approval;
@@ -637,16 +666,18 @@ export class OmniClient {
     let attempt = 0;
     let lastEventId: string | null = null;
     let controller: AbortController | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const setState = (state: ConnectionState) => handlers.onStateChange?.(state);
 
     const connect = async () => {
       if (closed) return;
+      reconnectTimer = null;
       setState(attempt === 0 ? "connecting" : "reconnecting");
       controller = new AbortController();
 
       const endpoint = sessionId
-        ? `${this.baseUrl}/api/v1/sessions/${sessionId}/events`
+        ? `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/events`
         : `${this.baseUrl}/api/v1/events`;
 
       const headers: Record<string, string> = {
@@ -671,23 +702,25 @@ export class OmniClient {
         while (!closed) {
           const { done, value } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true });
+          buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
 
           const frames = buffer.split("\n\n");
           buffer = frames.pop() ?? "";
 
           for (const frame of frames) {
-            let dataLine = "";
+            const dataLines: string[] = [];
             for (const line of frame.split("\n")) {
               if (line.startsWith("id:")) {
                 lastEventId = line.slice(3).trim();
               } else if (line.startsWith("data:")) {
-                dataLine += line.slice(5).trim();
+                const raw = line.slice(5);
+                dataLines.push(raw.startsWith(" ") ? raw.slice(1) : raw);
               }
             }
-            if (!dataLine) continue;
+            if (dataLines.length === 0) continue;
+            const dataPayload = dataLines.join("\n");
             try {
-              const parsed = OmniSSEEventSchema.parse(JSON.parse(dataLine));
+              const parsed = OmniSSEEventSchema.parse(JSON.parse(dataPayload));
               handlers.onEvent(parsed);
             } catch (err) {
               handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
@@ -703,7 +736,7 @@ export class OmniClient {
       if (!closed) {
         attempt += 1;
         const delay = Math.min(this.reconnectBaseDelayMs * 2 ** (attempt - 1), this.maxReconnectDelayMs);
-        setTimeout(connect, delay);
+        reconnectTimer = setTimeout(connect, delay);
       }
     };
 
@@ -711,6 +744,10 @@ export class OmniClient {
 
     return () => {
       closed = true;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       controller?.abort();
       setState("closed");
     };

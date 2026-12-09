@@ -96,8 +96,20 @@ MAX_BODY_BYTES = int(os.environ.get("MLX_IMAGE_MAX_BODY_BYTES", str(4 * 1024 * 1
 RETURN_BASE64 = os.environ.get("MLX_IMAGE_RETURN_BASE64", "1") == "1"
 MAX_PROMPT_CHARS = 20_000
 MAX_REFERENCE_IMAGES = 10
+MAX_REFERENCE_FILE_BYTES = int(os.environ.get("MLX_IMAGE_MAX_REF_BYTES", str(50 * 1024 * 1024)))
+MAX_IMAGE_PIXELS = int(os.environ.get("MLX_IMAGE_MAX_PIXELS", str(64_000_000)))
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"}
 _SAFE_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+_SENSITIVE_DIR_NAMES = {
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    "Keychains",
+}
+_SENSITIVE_FILE_PREFIXES = (".env", "id_")
+_SENSITIVE_FILE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".p8", ".kdbx")
 
 app = FastAPI(title="Matrix MLX Image Generation", version="1.0.0")
 
@@ -166,8 +178,13 @@ def _run_pup(prompt: str, image_paths: List[Path]) -> str:
         if image_paths:
             from PIL import Image
 
-            images = [Image.open(str(p)) for p in image_paths]
+            Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+            images = []
             try:
+                for p in image_paths:
+                    if p.stat().st_size > MAX_REFERENCE_FILE_BYTES:
+                        raise ValueError(f"reference image exceeds {MAX_REFERENCE_FILE_BYTES} bytes: {p}")
+                    images.append(Image.open(str(p)))
                 return pup(prompt, images)
             finally:
                 for image in images:
@@ -261,6 +278,21 @@ async def guard_request(request: Request, call_next):
                 content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
             )
 
+    # Also enforce MAX_BODY_BYTES on the actual streamed body so chunked
+    # Transfer-Encoding requests without Content-Length cannot bypass the cap.
+    if request.method in ("POST", "PUT", "PATCH"):
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            total_bytes += len(chunk)
+            if total_bytes > MAX_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
+                )
+            chunks.append(chunk)
+        request._body = b"".join(chunks)
+
     return await call_next(request)
 
 
@@ -289,6 +321,32 @@ def _validate_prompt(prompt: str) -> str:
     return prompt
 
 
+def _allowed_reference_roots() -> List[Path]:
+    raw_roots = os.environ.get("OMNI_WORKSPACE_ROOTS", "").strip()
+    roots: List[Path] = []
+    if raw_roots:
+        for entry in raw_roots.split(","):
+            entry = entry.strip()
+            if entry:
+                roots.append(Path(entry).expanduser().resolve())
+    else:
+        roots.append(Path.home().resolve())
+    roots.append(OUTPUT_DIR.resolve())
+    return roots
+
+
+def _is_sensitive_path(path: Path) -> bool:
+    for part in path.parts:
+        if part in _SENSITIVE_DIR_NAMES or part.lower().startswith(".env"):
+            return True
+    name = path.name.lower()
+    if any(name.startswith(prefix) for prefix in _SENSITIVE_FILE_PREFIXES):
+        return True
+    if any(name.endswith(suffix) for suffix in _SENSITIVE_FILE_SUFFIXES):
+        return True
+    return False
+
+
 def _validate_reference_paths(image_paths: List[str]) -> List[Path]:
     if not image_paths:
         raise HTTPException(status_code=400, detail="image_paths must not be empty")
@@ -297,18 +355,68 @@ def _validate_reference_paths(image_paths: List[str]) -> List[Path]:
             status_code=400,
             detail=f"at most {MAX_REFERENCE_IMAGES} reference images are supported",
         )
+    allowed_roots = _allowed_reference_roots()
+    try:
+        from PIL import Image, UnidentifiedImageError
+    except ImportError:
+        Image = None
+        UnidentifiedImageError = OSError
+    if Image is not None:
+        Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
     resolved = []
     for raw in image_paths:
-        path = Path(raw).expanduser()
+        try:
+            path = Path(raw).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise HTTPException(status_code=400, detail=f"reference image not found: {raw}")
+        if not any(path.is_relative_to(root) for root in allowed_roots):
+            raise HTTPException(
+                status_code=403,
+                detail=f"reference image path is outside allowed roots: {raw}",
+            )
+        if _is_sensitive_path(path):
+            raise HTTPException(
+                status_code=403,
+                detail=f"reference image path is not allowed: {raw}",
+            )
         if not path.is_file():
             raise HTTPException(status_code=400, detail=f"reference image not found: {raw}")
         if path.suffix.lower() not in _IMAGE_SUFFIXES:
             raise HTTPException(status_code=400, detail=f"unsupported image type: {path.suffix}")
+        try:
+            size_bytes = path.stat().st_size
+        except OSError:
+            raise HTTPException(status_code=400, detail=f"reference image not readable: {raw}")
+        if size_bytes > MAX_REFERENCE_FILE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"reference image exceeds {MAX_REFERENCE_FILE_BYTES} bytes: {raw}",
+            )
+        if Image is not None:
+            try:
+                with Image.open(str(path)) as img:
+                    w, h = img.size
+                    if w * h > MAX_IMAGE_PIXELS:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"reference image exceeds {MAX_IMAGE_PIXELS} pixels: {raw}",
+                        )
+            except Image.DecompressionBombError:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"reference image exceeds pixel limit ({MAX_IMAGE_PIXELS}): {raw}",
+                )
+            except (UnidentifiedImageError, OSError):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"invalid reference image: {raw}",
+                )
         resolved.append(path)
     return resolved
 
 
-def _save_result(image, prompt: str) -> dict:
+def _save_result(image, prompt: str, generation_time: Optional[float] = None) -> dict:
     """Persists a generated PIL image and builds the API response."""
     filename = "{}_{}_{}.png".format(
         datetime.now().strftime("%Y%m%d_%H%M%S"),
@@ -318,7 +426,7 @@ def _save_result(image, prompt: str) -> dict:
     out_path = OUTPUT_DIR / filename
     image.save(str(out_path))
     width, height = image.size
-    generation_time = None
+    rounded_time = round(generation_time, 3) if generation_time is not None else None
     payload = {
         "kind": "image",
         "mimeType": "image/png",
@@ -328,7 +436,7 @@ def _save_result(image, prompt: str) -> dict:
         "width": width,
         "height": height,
         "prompt": prompt,
-        "generation_time": generation_time,
+        "generation_time": rounded_time,
     }
     if RETURN_BASE64:
         # Inline base64 lets the agent tool result render without a second
@@ -372,6 +480,8 @@ class GenerationRequest(BaseModel):
 
 class EditRequest(GenerationRequest):
     image_paths: List[str]
+    width: Optional[int] = None
+    height: Optional[int] = None
 
     @field_validator("image_paths")
     @classmethod
@@ -468,6 +578,7 @@ def create_image(req: GenerationRequest):
                     status_code=503,
                     detail=f"{exc} (send \"upsample\": false to generate with the raw prompt)",
                 )
+        started = time.perf_counter()
         image = flux3.generate(
             prompt=final_prompt,
             seed=seed,
@@ -475,7 +586,8 @@ def create_image(req: GenerationRequest):
             width=width,
             height=height,
         )
-        payload = _save_result(image, prompt)
+        elapsed = time.perf_counter() - started
+        payload = _save_result(image, prompt, generation_time=elapsed)
         payload["final_prompt"] = final_prompt
         payload["upsampled"] = upsample_enabled
         return payload
@@ -494,8 +606,8 @@ def edit_image(req: EditRequest):
     # FLUX 3 edits default the canvas to the first reference's crop; the
     # request may still override it, but width and height must be set
     # together (the pipeline derives the other axis otherwise).
-    width = req.width if (req.width is not None and req.width != 1024) else None
-    height = req.height if (req.height is not None and req.height != 1024) else None
+    width = req.width
+    height = req.height
     if width is not None or height is not None:
         if width is None or height is None:
             raise HTTPException(
@@ -524,12 +636,14 @@ def edit_image(req: EditRequest):
         if width is not None:
             kwargs["width"] = width
             kwargs["height"] = height
+        started = time.perf_counter()
         image = flux3.edit(
             final_prompt,
             [str(p) for p in references],
             **kwargs,
         )
-        payload = _save_result(image, prompt)
+        elapsed = time.perf_counter() - started
+        payload = _save_result(image, prompt, generation_time=elapsed)
         payload["final_prompt"] = final_prompt
         payload["upsampled"] = upsample_enabled
         return payload

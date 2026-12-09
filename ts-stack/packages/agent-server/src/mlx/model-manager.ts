@@ -241,14 +241,16 @@ export class LocalMlxVlmManager extends MlxServerModelManager {
 /**
  * Parses `ps -o etime=` output ("MM:SS", "HH:MM:SS" or "D-HH:MM:SS") to ms.
  */
-function parseEtimeToMs(etime: string): number | null {
-  const match = etime.match(/^(\d+-)?(\d+):(\d+)(?::(\d+))?$/);
+export function parseEtimeToMs(etime: string): number | null {
+  const trimmed = etime.trim();
+  const match = trimmed.match(/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/);
   if (!match) return null;
   const [, days, hours, minutes, seconds] = match;
+  if (days !== undefined && hours === undefined) return null;
   const totalSeconds =
     (days ? Number(days) * 86_400 : 0) +
     (hours ? Number(hours) * 3_600 : 0) +
     Number(minutes) * 60 +
-    (seconds ? Number(seconds) : 0);
+    Number(seconds);
   return totalSeconds * 1_000;
 }

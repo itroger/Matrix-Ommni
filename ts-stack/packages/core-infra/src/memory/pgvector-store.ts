@@ -106,6 +106,11 @@ export class PgVectorStore {
         max: 10,
         idleTimeoutMillis: 30_000,
       });
+    if (typeof this.pool.on === "function") {
+      this.pool.on("error", (err) => {
+        console.error("[pgvector] idle pool client error:", err);
+      });
+    }
   }
 
   async healthCheck(): Promise<{ ok: boolean; error?: string }> {

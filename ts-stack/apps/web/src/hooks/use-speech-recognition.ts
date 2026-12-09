@@ -124,6 +124,10 @@ export function useSpeechRecognition({
   const committedRef = useRef("");
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fatalMessageRef = useRef<string | null>(null);
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   // Feature detection runs once on the client (safe during SSR prerender).
   useEffect(() => {
@@ -145,9 +149,9 @@ export function useSpeechRecognition({
       } catch {
         // Already stopped
       }
-      onFinish?.(committed, reason);
+      onFinishRef.current?.(committed, reason);
     },
-    [onFinish],
+    [],
   );
 
   const start = useCallback(() => {
@@ -176,7 +180,7 @@ export function useSpeechRecognition({
         if (result.isFinal) committedRef.current += transcript;
         else interim += transcript;
       }
-      onUpdate?.(committedRef.current, interim);
+      onUpdateRef.current?.(committedRef.current, interim);
     };
 
     recognition.onerror = (event) => {
@@ -214,7 +218,7 @@ export function useSpeechRecognition({
     } catch {
       finishSession("error");
     }
-  }, [lang, onUpdate, onFinish, finishSession]);
+  }, [lang, finishSession]);
 
   const stop = useCallback(() => {
     if (!sessionActiveRef.current) return;
@@ -235,6 +239,7 @@ export function useSpeechRecognition({
   // Abort any live session on unmount (React strict-mode remounts included).
   useEffect(() => {
     return () => {
+      sessionActiveRef.current = false;
       intentRef.current = false;
       if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
       try {

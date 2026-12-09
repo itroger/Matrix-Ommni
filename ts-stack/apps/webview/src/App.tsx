@@ -28,7 +28,7 @@ import {
   UndoIcon,
 } from "@matrix-agent/markdown-renderer";
 import { displayModelLabel } from "@matrix-agent/shared-types";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // Same quiet metadata formatting as the Web workbench (TranscriptView).
 
@@ -254,11 +254,11 @@ function UserRow({
   );
 }
 
-function MessageRow({
+const MessageRow = memo(function MessageRow({
   message,
   bridge,
   isRunning,
-  editingId,
+  isEditing,
   editingText,
   onStartEdit,
   onCancelEdit,
@@ -268,7 +268,7 @@ function MessageRow({
   message: ChatMessage;
   bridge: NativeBridgeHandle;
   isRunning: boolean;
-  editingId: string | null;
+  isEditing: boolean;
   editingText: string;
   onStartEdit: (message: ChatMessage) => void;
   onCancelEdit: () => void;
@@ -283,7 +283,7 @@ function MessageRow({
         message={message}
         bridge={bridge}
         isRunning={isRunning}
-        isEditing={editingId === message.id}
+        isEditing={isEditing}
         editingText={editingText}
         onStartEdit={onStartEdit}
         onCancelEdit={onCancelEdit}
@@ -383,7 +383,7 @@ function MessageRow({
       {!streaming && message.content.length === 0 && <UsageBadge message={message} />}
     </div>
   );
-}
+});
 
 export function App({ bridge }: { bridge: NativeBridgeHandle }) {
   const { store, scroller } = bridge;
@@ -396,24 +396,29 @@ export function App({ bridge }: { bridge: NativeBridgeHandle }) {
   // single row being edited — same contract as TranscriptView.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
+  const editingTextRef = useRef(editingText);
+  editingTextRef.current = editingText;
 
-  const startEdit = (message: ChatMessage) => {
+  const startEdit = useCallback((message: ChatMessage) => {
     setEditingId(message.id);
     setEditingText(message.content);
-  };
-  const cancelEdit = () => {
+  }, []);
+  const cancelEdit = useCallback(() => {
     setEditingId(null);
     setEditingText("");
-  };
-  const commitEdit = (message: ChatMessage) => {
-    const trimmed = editingText.trim();
-    if (!trimmed) return;
-    setEditingId(null);
-    setEditingText("");
-    // Same semantics as the Web workbench's 保存并发送: truncate after this
-    // turn and resend the edited prompt.
-    bridge.ui.editMessage(message.id, trimmed);
-  };
+  }, []);
+  const commitEdit = useCallback(
+    (message: ChatMessage) => {
+      const trimmed = editingTextRef.current.trim();
+      if (!trimmed) return;
+      setEditingId(null);
+      setEditingText("");
+      // Same semantics as the Web workbench's 保存并发送: truncate after this
+      // turn and resend the edited prompt.
+      bridge.ui.editMessage(message.id, trimmed);
+    },
+    [bridge],
+  );
 
   // Live theme sync (Swift `setTheme` command) — the store already toggles
   // the `dark` class; mirror the resolved theme onto the bootstrap dataset.
@@ -456,6 +461,12 @@ export function App({ bridge }: { bridge: NativeBridgeHandle }) {
     };
   }, [store, scroller]);
 
+  useEffect(() => {
+    return () => {
+      scroller?.dispose();
+    };
+  }, [scroller]);
+
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 py-6">
       {messages.length === 0 && (
@@ -469,8 +480,8 @@ export function App({ bridge }: { bridge: NativeBridgeHandle }) {
           message={message}
           bridge={bridge}
           isRunning={isRunning}
-          editingId={editingId}
-          editingText={editingText}
+          isEditing={editingId === message.id}
+          editingText={editingId === message.id ? editingText : ""}
           onStartEdit={startEdit}
           onCancelEdit={cancelEdit}
           onEditingTextChange={setEditingText}

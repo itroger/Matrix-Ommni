@@ -13,6 +13,7 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
     /// Root subdirectory inside the bundle resources, e.g. `"WebAssets"`.
     private let rootSubdirectory: String
     private let bundle: Bundle
+    private let allowedOrigin: String
 
     /// Guards the started/finished task set: WKWebView may cancel a task
     /// concurrently with our IO completion, and touching a cancelled task
@@ -21,9 +22,14 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
     private let lock = NSLock()
     private var activeTasks: Set<ObjectIdentifier> = []
 
-    public init(bundle: Bundle = .main, rootSubdirectory: String = "WebAssets") {
+    public init(
+        bundle: Bundle = .main,
+        rootSubdirectory: String = "WebAssets",
+        allowedOrigin: String = "app://local"
+    ) {
         self.bundle = bundle
         self.rootSubdirectory = rootSubdirectory
+        self.allowedOrigin = allowedOrigin
         super.init()
     }
 
@@ -62,8 +68,28 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
         // Resolve `app://local/<path>` → `<bundle>/WebAssets/<path>`.
         // Empty path (the bare origin) maps to index.html so the SPA router
         // can request "/" naturally.
-        var subpath = url.path.isEmpty ? "index.html" : url.path
+        var subpath = url.path.isEmpty || url.path == "/" ? "index.html" : url.path
         subpath.removeFirstIfSlash()
+
+        // Reject path traversal (`..`, `.`, backslashes, NUL bytes) before
+        // touching the bundle filesystem.
+        let pathSegments = subpath.split(separator: "/", omittingEmptySubsequences: false)
+        let hasInvalidSegment = url.pathComponents.contains("..")
+            || subpath.contains("\\")
+            || subpath.contains("\0")
+            || pathSegments.contains(where: { $0 == ".." || $0 == "." || $0.isEmpty })
+        if hasInvalidSegment {
+            let forbidden = HTTPURLResponse(
+                url: url, statusCode: 403, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "text/plain"]
+            )!
+            performWhileActive(task) {
+                task.didReceive(forbidden)
+                task.didReceive(Data("Forbidden".utf8))
+                task.didFinish()
+            }
+            return
+        }
 
         // Probe the production bundle first, then SPM staging bundles.
         // Resolution happens BEFORE any response is constructed: the status
@@ -72,12 +98,23 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
         // having seen a 200 for this task.
         var fileURL: URL?
         for candidate in candidateBundles {
-            fileURL = candidate.url(
+            guard let candidateFile = candidate.url(
                 forResource: (subpath as NSString).deletingPathExtension,
                 withExtension: (subpath as NSString).pathExtension,
                 subdirectory: rootSubdirectory
-            )
-            if fileURL != nil { break }
+            ) else {
+                continue
+            }
+            // Verify canonical containment inside `rootSubdirectory` so even a
+            // symlink cannot escape the asset root.
+            if let rootURL = candidate.resourceURL?.appendingPathComponent(rootSubdirectory, isDirectory: true) {
+                let resolvedRoot = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+                let resolvedFile = candidateFile.standardizedFileURL.resolvingSymlinksInPath().path
+                let rootPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+                guard resolvedFile.hasPrefix(rootPrefix) else { continue }
+            }
+            fileURL = candidateFile
+            break
         }
 
         guard let fileURL else {
@@ -108,7 +145,7 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
                 headerFields: [
                     "Content-Type": Self.mime(for: url),
                     "Cache-Control": "no-store",
-                    "Access-Control-Allow-Origin": "*",   // ES module / fetch friendliness
+                    "Access-Control-Allow-Origin": allowedOrigin,
                 ]
             )!
             performWhileActive(task) {

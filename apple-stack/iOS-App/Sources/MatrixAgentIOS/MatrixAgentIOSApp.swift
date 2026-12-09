@@ -13,7 +13,16 @@ import UIKit
 /// suspended and the SSE stream is gone.
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    var notifications: ApprovalNotificationManager?
+    private var pendingDeviceToken: Data?
+
+    var notifications: ApprovalNotificationManager? {
+        didSet {
+            if let token = pendingDeviceToken, let notifications {
+                pendingDeviceToken = nil
+                notifications.registerDeviceToken(token)
+            }
+        }
+    }
 
     func application(
         _ application: UIApplication,
@@ -27,7 +36,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
-        notifications?.registerDeviceToken(deviceToken)
+        if let notifications {
+            notifications.registerDeviceToken(deviceToken)
+        } else {
+            pendingDeviceToken = deviceToken
+        }
     }
 
     func application(
@@ -54,10 +67,16 @@ struct MatrixAgentIOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MatrixIOSWorkbenchView(store: store, liveActivity: liveActivity)
+            MatrixIOSWorkbenchView(
+                store: store,
+                liveActivity: liveActivity,
+                onServerReconfigured: {
+                    notifications.uploadTokens()
+                }
+            )
                 .onAppear {
-                    appDelegate.notifications = notifications
                     notifications.configure(store: store)
+                    appDelegate.notifications = notifications
                     notifications.onLiveActivityToken = { token in
                         uploadPushTokens(liveActivityToken: token)
                     }

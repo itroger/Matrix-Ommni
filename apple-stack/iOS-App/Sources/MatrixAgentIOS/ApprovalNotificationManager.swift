@@ -59,7 +59,7 @@ final class ApprovalNotificationManager: NSObject, UNUserNotificationCenterDeleg
         onLiveActivityToken?(token)
     }
 
-    private func uploadTokens() {
+    func uploadTokens() {
         guard let store, let deviceToken = currentDeviceToken else { return }
         Task {
             try? await store.client.registerPushTokens(
@@ -71,6 +71,9 @@ final class ApprovalNotificationManager: NSObject, UNUserNotificationCenterDeleg
 
     func configure(store: OmniSessionStore) {
         self.store = store
+        if currentDeviceToken != nil {
+            uploadTokens()
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
 

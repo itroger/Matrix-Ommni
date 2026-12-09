@@ -22,19 +22,28 @@ render() {
   local name="$1"
   local src="$LAUNCHD_SRC_DIR/$name"
   local dest="$LAUNCH_AGENTS_DIR/$name"
-  # `|` sed delimiter: paths contain `/` but never `|`, `&` or backslash.
-  sed \
-    -e "s|__REPO_ROOT__|$REPO_ROOT|g" \
-    -e "s|__BUN_BIN__|$BUN_BIN|g" \
-    -e "s|__HOME__|$HOME|g" \
-    "$src" > "$dest"
+  python3 - "$src" "$dest" "$REPO_ROOT" "$BUN_BIN" "$HOME" <<'PY'
+import sys
+from pathlib import Path
+
+src, dest, repo_root, bun_bin, home = sys.argv[1:6]
+content = Path(src).read_text(encoding="utf-8")
+content = (
+    content.replace("__REPO_ROOT__", repo_root)
+    .replace("__BUN_BIN__", bun_bin)
+    .replace("__HOME__", home)
+)
+Path(dest).write_text(content, encoding="utf-8")
+PY
   echo "✓ Installed $dest"
 }
 
+DOMAIN="gui/$(id -u)"
 for plist in com.matrix-agent.server.plist com.matrix-agent.mlx-lm.plist; do
   render "$plist"
-  launchctl unload "$LAUNCH_AGENTS_DIR/$plist" >/dev/null 2>&1 || true
-  launchctl load "$LAUNCH_AGENTS_DIR/$plist"
+  label="${plist%.plist}"
+  launchctl bootout "${DOMAIN}/${label}" >/dev/null 2>&1 || true
+  launchctl bootstrap "$DOMAIN" "$LAUNCH_AGENTS_DIR/$plist"
 done
 
 echo "=== launchd agents installed and loaded ==="

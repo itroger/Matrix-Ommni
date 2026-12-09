@@ -235,7 +235,11 @@ export class SSEEventBus {
 
       for (const evt of missed) {
         if (sessionId === null || evt.sessionId === sessionId) {
-          listener(evt);
+          try {
+            listener(evt);
+          } catch {
+            // Subscriber stream closed during replay; cleanup happens on abort
+          }
         }
       }
     }

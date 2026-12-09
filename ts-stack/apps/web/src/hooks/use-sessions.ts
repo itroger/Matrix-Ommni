@@ -125,6 +125,9 @@ export function useSessions(client: OmniClient) {
         store.removeSession(sessionId);
         if (store.activeSession?.id === sessionId) {
           store.setActiveSession(null);
+          if (typeof window !== "undefined") {
+            window.sessionStorage.removeItem("matrix-active-session-id");
+          }
           store.resetConversation();
         }
         notify("已删除对话记录", "info");

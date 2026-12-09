@@ -8,6 +8,15 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LOG_DIR="$HOME/Library/Logs/matrix-agent"
 mkdir -p "$LOG_DIR"
 
+if [ -f "$ROOT_DIR/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env"
+  set +a
+fi
+
+SERVER_PORT="${OMNI_PORT:-3000}"
+
 if [ -f "$LOG_DIR/agent-server.pid" ]; then
   OLD_PID="$(cat "$LOG_DIR/agent-server.pid")"
   if kill -0 "$OLD_PID" 2>/dev/null; then
@@ -24,11 +33,11 @@ if launchctl print "$AGENT_SERVICE" >/dev/null 2>&1; then
   launchctl bootout "$AGENT_SERVICE" 2>/dev/null || true
 fi
 
-# Also clear any manual port 3000 listener if still up.
+# Also clear any manual port listener if still up.
 # `-sTCP:LISTEN` restricts the match to the listener itself; without it,
-# `lsof -ti tcp:3000` also kills clients holding SSE/HTTP connections
+# `lsof -ti tcp:PORT` also kills clients holding SSE/HTTP connections
 # (Chrome, Safari, MatrixAgentMac, etc.).
-lsof -ti tcp:3000 -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
+lsof -ti "tcp:${SERVER_PORT}" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 0.3
 
 nohup bun run --cwd "$ROOT_DIR/ts-stack/packages/agent-server" start \
@@ -36,8 +45,8 @@ nohup bun run --cwd "$ROOT_DIR/ts-stack/packages/agent-server" start \
 echo $! >"$LOG_DIR/agent-server.pid"
 
 for _ in $(seq 1 20); do
-  if curl -sf "http://127.0.0.1:3000/health" >/dev/null 2>&1; then
-    echo "✓ agent-server restarted cleanly (pid $(cat "$LOG_DIR/agent-server.pid"))"
+  if curl -sf "http://127.0.0.1:${SERVER_PORT}/health" >/dev/null 2>&1; then
+    echo "✓ agent-server restarted cleanly on :${SERVER_PORT} (pid $(cat "$LOG_DIR/agent-server.pid"))"
     exit 0
   fi
   sleep 0.3

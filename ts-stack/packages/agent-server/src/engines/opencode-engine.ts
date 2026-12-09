@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type {
@@ -7,6 +8,7 @@ import type {
   TranscriptPart,
 } from "@matrix-agent/shared-types";
 import {
+  expandUserPath,
   type CoreConfig,
   type ModelRouter,
   type PgVectorStore,
@@ -189,7 +191,8 @@ export class OpenCodeV2Engine {
     assistantMessageId: string,
     signal?: AbortSignal,
   ): Promise<void> {
-    const workspacePath = session.workspacePath ?? this.deps.config.OPENCODE_DEFAULT_WORKSPACE;
+    const workspacePath =
+      session.workspacePath ?? resolve(expandUserPath(this.deps.config.OPENCODE_DEFAULT_WORKSPACE));
     const tier = input.modelTier ?? session.modelTier;
     const resolved = this.deps.modelRouter.resolve(
       tier,

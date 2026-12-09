@@ -151,6 +151,7 @@ describe("ApnsPushService", () => {
     const live = sends.find((s) => s.headers["apns-push-type"] === "liveactivity");
     expect(live).toBeDefined();
     expect(live!.path).toBe(`/3/device/${LIVE_TOKEN}`);
+    expect(live!.headers["apns-topic"]).toBe("com.matrixagent.ios.push-type.liveactivity");
     const liveBody = JSON.parse(live!.body) as {
       aps: { event: string; "content-state": Record<string, unknown> };
     };

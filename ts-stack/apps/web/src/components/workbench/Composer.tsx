@@ -9,6 +9,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -137,25 +138,37 @@ export const Composer = memo(function Composer({
   // mic button. While listening the textarea renders `voicePreview` =
   // base draft + live transcript; on finish the merged text commits.
   const voiceBaseRef = useRef("");
+  const discardVoiceFinishRef = useRef(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [voicePreview, setVoicePreview] = useState<string | null>(null);
-  const voice = useVoiceInput({
-    lang: "zh-CN",
-    onUpdate: (committed, interim) => {
-      setVoicePreview(joinVoiceText(voiceBaseRef.current, `${committed}${interim}`));
-    },
-    onFinish: (committed) => {
-      const merged = joinVoiceText(voiceBaseRef.current, committed);
+  const handleVoiceUpdate = useCallback((committed: string, interim: string) => {
+    if (discardVoiceFinishRef.current) return;
+    setVoicePreview(joinVoiceText(voiceBaseRef.current, `${committed}${interim}`));
+  }, []);
+  const handleVoiceFinish = useCallback((committed: string) => {
+    if (discardVoiceFinishRef.current) {
+      discardVoiceFinishRef.current = false;
       voiceBaseRef.current = "";
       setVoicePreview(null);
-      setDraft(merged);
-      requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (!el) return;
-        el.focus();
-        autoResize(el, mode === "chat" ? 240 : 260);
-        el.setSelectionRange(merged.length, merged.length);
-      });
-    },
+      return;
+    }
+    const merged = joinVoiceText(voiceBaseRef.current, committed);
+    voiceBaseRef.current = "";
+    setVoicePreview(null);
+    setDraft(merged);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      autoResize(el, modeRef.current === "chat" ? 240 : 260);
+      el.setSelectionRange(merged.length, merged.length);
+    });
+  }, []);
+  const voice = useVoiceInput({
+    lang: "zh-CN",
+    onUpdate: handleVoiceUpdate,
+    onFinish: handleVoiceFinish,
   });
   const toggleVoice = () => {
     if (disabled) return;
@@ -163,6 +176,7 @@ export const Composer = memo(function Composer({
       voice.stop();
       return;
     }
+    discardVoiceFinishRef.current = false;
     voiceBaseRef.current = draft;
     setVoicePreview(draft);
     voice.start();
@@ -315,8 +329,14 @@ export const Composer = memo(function Composer({
   }, [pickerOpen]);
 
   const handleSubmit = async () => {
-    const text = draft.trim();
+    const text = (voice.listening && voicePreview !== null ? voicePreview : draft).trim();
     if ((!text && attachments.length === 0) || disabled) return;
+    if (voice.listening) {
+      discardVoiceFinishRef.current = true;
+      voice.stop();
+      voiceBaseRef.current = "";
+      setVoicePreview(null);
+    }
     const outgoing = attachments;
     setDraft("");
     setAttachments([]);
@@ -393,7 +413,9 @@ export const Composer = memo(function Composer({
     attachments.length > 0 || attachmentError || voice.error ? (
       <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
         {attachments.map((attachment, index) => {
-          const isImage = attachment.mime.startsWith("image/");
+          const isImage =
+            attachment.mime.startsWith("image/") &&
+            !attachment.mime.toLowerCase().includes("svg");
           return (
             <div
               key={`${attachment.name}-${index}`}

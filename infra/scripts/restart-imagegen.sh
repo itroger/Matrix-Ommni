@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Restart the local image-generation service (infra/mlx-imagegen/server.py,
-# mflux / FLUX 3 Image Klein) on :8082.
+# mlx-vlm / FLUX 3 Image Klein) on :8082.
 #
 # Companion to restart-mlx.sh: lets the operator restart the image service in
 # isolation (e.g. after a Metal OOM or a model/quantization change) without
@@ -26,17 +26,10 @@ PORT="${MLX_IMAGE_PORT:-8082}"
 PID_FILE="$LOG_DIR/mlx-imagegen.pid"
 LOG_FILE="$LOG_DIR/mlx-imagegen.log"
 
-if ! python3 -c "import mflux" >/dev/null 2>&1; then
-  echo "✗ mflux is not installed in the current python3."
+if ! python3 -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
+  echo "✗ mlx-vlm (with FLUX 3 pipeline) is not installed in the current python3."
   echo "  Install with: pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt"
   exit 1
-fi
-
-# Soft check: prompt upsampling (PUP) needs mlx-vlm. The server still starts
-# without it and falls back to raw prompts when MLX_IMAGE_UPSAMPLE=0.
-if ! python3 -c "import mlx_vlm" >/dev/null 2>&1; then
-  echo "⚠ mlx-vlm is not installed — prompt upsampling will be unavailable."
-  echo "  Install with: pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt"
 fi
 
 # Only kill processes LISTENing on the port; clients holding established
@@ -62,6 +55,22 @@ for _ in $(seq 1 15); do
   fi
   sleep 1
 done
+if [ -n "$(listeners_on_port)" ]; then
+  echo "Port :${PORT} still occupied after SIGTERM; escalating to SIGKILL..."
+  for pid in $(listeners_on_port); do
+    kill -9 "$pid" 2>/dev/null || true
+  done
+  for _ in $(seq 1 5); do
+    if [ -z "$(listeners_on_port)" ]; then
+      break
+    fi
+    sleep 1
+  done
+  if [ -n "$(listeners_on_port)" ]; then
+    echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port | tr '\n' ' '))"
+    exit 1
+  fi
+fi
 
 echo "Starting mlx-imagegen on :${PORT} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16}, pup: ${MLX_IMAGE_PUP_MODEL:-mlx-community/flux-3-image-klein-pup-4bit})..."
 nohup python3 "$ROOT_DIR/infra/mlx-imagegen/server.py" >>"$LOG_FILE" 2>&1 &

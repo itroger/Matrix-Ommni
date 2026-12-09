@@ -17,7 +17,10 @@ export interface PushDevice {
  * Rows are keyed by (platform, device_token): the latest registration wins,
  * so a device rotating its APNs token simply re-registers.
  */
+const ensuredPushPools = new WeakSet<Pool>();
+
 export async function ensurePushSchema(pool: Pool): Promise<void> {
+  if (ensuredPushPools.has(pool)) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS push_devices (
       platform TEXT NOT NULL CHECK (platform IN ('cli', 'web', 'macos', 'ios')),
@@ -27,6 +30,7 @@ export async function ensurePushSchema(pool: Pool): Promise<void> {
       PRIMARY KEY (platform, device_token)
     );
   `);
+  ensuredPushPools.add(pool);
 }
 
 export interface UpsertPushDeviceInput {

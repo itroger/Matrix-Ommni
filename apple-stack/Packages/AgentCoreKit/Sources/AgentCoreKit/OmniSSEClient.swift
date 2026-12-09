@@ -2,6 +2,10 @@ import Foundation
 
 /// Swift 6 Strict-Concurrency SSE frame parser and auto-reconnecting stream.
 public struct OmniSSEStream: Sendable {
+    /// Hard cap on a single SSE line (4 MB) to prevent unbounded memory growth
+    /// from malformed or adversarial streams missing newline delimiters.
+    public static let maxLineBytes = 4 * 1024 * 1024
+
     private let config: OmniServerConfiguration
     private let session: URLSession
 
@@ -53,9 +57,18 @@ public struct OmniSSEStream: Sendable {
 
                     do {
                         let (bytes, response) = try await session.bytes(for: request)
-                        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                        guard let http = response as? HTTPURLResponse else {
                             lastAttemptFailed = true
                             throw URLError(.badServerResponse)
+                        }
+                        if http.statusCode == 401 || http.statusCode == 403 {
+                            onStateChange?(.disconnected)
+                            continuation.finish(throwing: OmniAPIError(statusCode: http.statusCode))
+                            return
+                        }
+                        guard (200..<300).contains(http.statusCode) else {
+                            lastAttemptFailed = true
+                            throw OmniAPIError(statusCode: http.statusCode)
                         }
 
                         onStateChange?(.connected)
@@ -97,6 +110,10 @@ public struct OmniSSEStream: Sendable {
                                     dataLines.append(payload)
                                 }
                             } else {
+                                if lineBuffer.count >= Self.maxLineBytes {
+                                    lineBuffer.removeAll(keepingCapacity: false)
+                                    throw URLError(.dataLengthExceedsMaximum)
+                                }
                                 lineBuffer.append(byte)
                             }
                         }

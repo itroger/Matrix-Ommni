@@ -35,6 +35,7 @@ public struct MatrixActivityAttributes: ActivityAttributes {
 @MainActor
 public final class MatrixLiveActivityManager {
     private var currentActivity: Activity<MatrixActivityAttributes>?
+    private var pushTokenTask: Task<Void, Never>?
 
     /// Live-activity APNs token handed to the agent server so Dynamic Island /
     /// lock-screen updates can be delivered while the app is suspended
@@ -67,21 +68,37 @@ public final class MatrixLiveActivityManager {
             await unsafeActivity.update(ActivityContent(state: state, staleDate: nil))
         } else {
             let attributes = MatrixActivityAttributes(sessionTitle: sessionTitle)
-            currentActivity = try? Activity.request(
+            if let activity = try? Activity.request(
                 attributes: attributes,
                 content: ActivityContent(state: state, staleDate: nil),
                 // Push-backed activity: the token below lets the agent server
                 // update the Dynamic Island over APNs while the app is
                 // suspended; foreground SSE still drives local updates.
                 pushType: PushType.token
-            )
-            if let token = currentActivity?.pushToken {
-                onPushTokenAvailable?(token)
+            ) {
+                currentActivity = activity
+                observePushTokenUpdates(for: activity)
+            }
+        }
+    }
+
+    private func observePushTokenUpdates(for activity: Activity<MatrixActivityAttributes>) {
+        pushTokenTask?.cancel()
+        if let token = activity.pushToken {
+            onPushTokenAvailable?(token)
+        }
+        nonisolated(unsafe) let unsafeActivity = activity
+        pushTokenTask = Task { @MainActor [weak self] in
+            for await token in unsafeActivity.pushTokenUpdates {
+                guard !Task.isCancelled else { break }
+                self?.onPushTokenAvailable?(token)
             }
         }
     }
 
     public func end(finalStatus: String = "已完成") async {
+        pushTokenTask?.cancel()
+        pushTokenTask = nil
         guard let activity = currentActivity else { return }
         let finalState = MatrixActivityAttributes.ContentState(
             statusLabel: finalStatus,

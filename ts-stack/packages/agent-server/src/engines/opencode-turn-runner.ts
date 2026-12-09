@@ -1,9 +1,9 @@
 import type { OpenCodeClient } from "@opencode/client";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
 import type { ApprovalRiskLevel, Session, TranscriptPart } from "@matrix-agent/shared-types";
 import type { CoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
-import { isPathInsideRoot, isSensitiveFilePath } from "@matrix-agent/core-infra";
+import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
@@ -68,14 +68,27 @@ export function classifyOpencodePermissionRisk(
   }
 
   if (/read|list|grep|glob|search/i.test(action)) {
-    for (const resource of resources) {
-      if (!resource) continue;
+    const nonEmptyResources = resources.map((r) => r.trim()).filter(Boolean);
+    if (nonEmptyResources.length === 0) {
+      return "medium";
+    }
+    for (const resource of nonEmptyResources) {
       if (isSensitiveFilePath(resource)) return "high";
-      const looksAbsolute = /^(\/|~\/|\$HOME)/i.test(resource);
-      const target = looksAbsolute
-        ? resource.replace(/^~\/|\$HOME\/?/i, `${homedir()}/`)
-        : resolve(workspacePath, resource);
-      if (!isPathInsideRoot(workspacePath, target)) return "high";
+      const expanded = resource.replace(/^~\/|\$HOME\/?/i, `${homedir()}/`);
+      try {
+        const resolved = resolveInsideRoot(workspacePath, expanded);
+        let realTarget = resolved;
+        try {
+          realTarget = realpathSync(resolved);
+        } catch {
+          // Non-existent path or glob pattern; resolveInsideRoot already checked existing ancestors.
+        }
+        if (isSensitiveFilePath(resolved) || isSensitiveFilePath(realTarget)) {
+          return "high";
+        }
+      } catch {
+        return "high";
+      }
     }
     return "low";
   }
@@ -629,8 +642,19 @@ export async function runOpenCodeTurn(
 
     await promptPromise;
     // Wait for OpenCode's agent loop to become idle before reading the final
-    // messages; this replaces guesswork about trailing events.
-    await client.session.wait({ sessionID: opencodeSessionId }).catch(() => {});
+    // messages; skip when already timed out or aborted, and guard with a short
+    // timeout so a wedged server cannot stall turn completion forever.
+    if (!timedOut && !signal?.aborted) {
+      let waitTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        client.session.wait({ sessionID: opencodeSessionId }).catch(() => {}),
+        new Promise<void>((resolveWait) => {
+          waitTimer = setTimeout(resolveWait, 5_000);
+        }),
+      ]).finally(() => {
+        if (waitTimer !== undefined) clearTimeout(waitTimer);
+      });
+    }
     if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
     if (executionError) throw executionError;
 
@@ -708,12 +732,20 @@ export async function runOpenCodeTurn(
   } finally {
     // Sync workspace file diffs even when the turn was aborted or failed:
     // OpenCode may already have written files before the interruption.
-    const diffs = await client.session
-      .diff({
-        sessionID: opencodeSessionId,
-        ...(turnUserMessageId ? { from: turnUserMessageId } : {}),
-      })
-      .catch(() => []);
+    let diffTimer: ReturnType<typeof setTimeout> | undefined;
+    const diffs = await Promise.race([
+      client.session
+        .diff({
+          sessionID: opencodeSessionId,
+          ...(turnUserMessageId ? { from: turnUserMessageId } : {}),
+        })
+        .catch(() => []),
+      new Promise<Awaited<ReturnType<typeof client.session.diff>>>((resolveDiff) => {
+        diffTimer = setTimeout(() => resolveDiff([]), 5_000);
+      }),
+    ]).finally(() => {
+      if (diffTimer !== undefined) clearTimeout(diffTimer);
+    });
     for (const fileDiff of diffs) {
       if (!fileDiff.patch) continue;
       ctx.bus.emit(session.id, "code.diff", {

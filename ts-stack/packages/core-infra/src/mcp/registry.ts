@@ -1,8 +1,13 @@
+import { realpathSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
 import type { ImageGenProvider } from "../imagegen/imagegen-provider.ts";
-import { assertPathInsideRoots, buildSafeReadOnlyInvocation } from "../security/path-guard.ts";
+import {
+  assertPathInsideRoots,
+  buildSafeReadOnlyInvocation,
+  isSensitiveFilePath,
+} from "../security/path-guard.ts";
 
 export interface MCPToolDefinition {
   name: string;
@@ -263,7 +268,10 @@ export class MCPRegistry {
         },
       },
       execute: async (args) => {
-        const limit = Math.min(Math.max(Number(args.limit ?? 10), 1), 50);
+        const rawLimit = Number(args.limit ?? 10);
+        const limit = Number.isFinite(rawLimit)
+          ? Math.min(Math.max(Math.trunc(rawLimit), 1), 50)
+          : 10;
         const script = `
           set noteTitles to {}
           tell application "Notes"
@@ -531,9 +539,33 @@ export class MCPRegistry {
       execute: async (args) => {
         const prompt = String(args.prompt ?? "").trim();
         if (!prompt) throw new Error("prompt is required");
+        if (!this.allowedWorkspaceRoots || this.allowedWorkspaceRoots.length === 0) {
+          throw new Error(
+            "image.edit is disabled: no allowed workspace roots configured (OMNI_WORKSPACE_ROOTS)",
+          );
+        }
         const rawPaths = Array.isArray(args.imagePaths) ? args.imagePaths : [];
-        const imagePaths = rawPaths.map((p) => String(p)).filter(Boolean);
-        if (imagePaths.length === 0) throw new Error("imagePaths must contain at least one path");
+        const rawImagePaths = rawPaths.map((p) => String(p)).filter(Boolean);
+        if (rawImagePaths.length === 0) {
+          throw new Error("imagePaths must contain at least one path");
+        }
+        const imagePaths = rawImagePaths.map((p) => {
+          const validated = assertPathInsideRoots(this.allowedWorkspaceRoots!, p);
+          let realTarget = validated;
+          try {
+            realTarget = realpathSync(validated);
+          } catch {
+            // File may not exist yet; assertPathInsideRoots already checked nearest ancestor.
+          }
+          if (
+            isSensitiveFilePath(p) ||
+            isSensitiveFilePath(validated) ||
+            isSensitiveFilePath(realTarget)
+          ) {
+            throw new Error(`Refusing to read sensitive file path: ${p}`);
+          }
+          return validated;
+        });
         const result = await imageGen.edit({
           prompt,
           imagePaths,

@@ -176,6 +176,11 @@ public final class OmniSessionStore {
                 }
             } catch {
                 self?.connectionState = .disconnected
+                if let apiError = error as? OmniAPIError,
+                   apiError.statusCode == 401 || apiError.statusCode == 403 {
+                    self?.lastError = apiError.localizedDescription
+                    self?.tryRecoverLocalAuth(after: apiError)
+                }
             }
         }
     }

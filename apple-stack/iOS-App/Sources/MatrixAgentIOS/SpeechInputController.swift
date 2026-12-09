@@ -70,7 +70,9 @@ public final class SpeechInputController {
     }
 
     public func stopRecording() {
-        audioEngine.stop()
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
         audioEngine.inputNode.removeTap(onBus: 0)
         recognitionRequestBox?.endAudio()
         recognitionTask?.cancel()
@@ -78,10 +80,15 @@ public final class SpeechInputController {
         recognitionRequestBox = nil
         recognitionTask = nil
         isRecording = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func beginSession(onTextUpdate: @escaping @MainActor (String) -> Void) {
         stopRecording()
+        guard let recognizer, recognizer.isAvailable else {
+            errorMessage = "语音识别服务当前不可用"
+            return
+        }
         do {
             let audioSession = AVAudioSession.sharedInstance()
             try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
@@ -113,7 +120,7 @@ public final class SpeechInputController {
             // queue. The closure must be `@Sendable` (same trap risk as the
             // tap), so extract Sendable values on the callback queue first
             // and hop to the main actor with plain data only.
-            recognitionTask = recognizer?.recognitionTask(with: request) { @Sendable [weak self] result, error in
+            recognitionTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
                 let rawText: String? = result?.bestTranscription.formattedString
                 let isFinal = result?.isFinal ?? false
                 let failed = error != nil

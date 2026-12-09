@@ -137,6 +137,16 @@ describe("shell command policy", () => {
     expect(isSafe("rg SECRET env-link")).toBe(false);
   });
 
+  test("rejects --flag=path bypass attempts for escapes, absolute paths, and sensitive files", () => {
+    expect(isSafe("rg --ignore-file=.env pattern")).toBe(false);
+    expect(isSafe("rg --ignore-file=leak pattern")).toBe(false);
+    expect(isSafe("rg --ignore-file=env-link pattern")).toBe(false);
+    expect(isSafe("rg --ignore-file=../secret.txt pattern")).toBe(false);
+    expect(isSafe("rg --ignore-file=/etc/passwd pattern")).toBe(false);
+    expect(isSafe("grep --file=.env pattern README.md")).toBe(false);
+    expect(isSafe("git log --pretty=format:%h")).toBe(true);
+  });
+
   test("fails closed for path arguments without a workspace root", () => {
     expect(isSafeReadOnlyShellCommand("cat README.md")).toBe(false);
     expect(isSafeReadOnlyShellCommand("rg TODO src")).toBe(false);

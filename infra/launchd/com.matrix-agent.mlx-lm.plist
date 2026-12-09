@@ -10,7 +10,8 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/opt/homebrew/bin/python3</string>
+        <string>/usr/bin/env</string>
+        <string>python3</string>
         <string>-m</string>
         <string>mlx_lm.server</string>
         <string>--model</string>
@@ -19,6 +20,10 @@
         <string>127.0.0.1</string>
         <string>--port</string>
         <string>8080</string>
+        <string>--prompt-cache-size</string>
+        <string>4</string>
+        <string>--prompt-concurrency</string>
+        <string>1</string>
     </array>
 
     <key>RunAtLoad</key>

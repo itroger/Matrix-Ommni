@@ -244,7 +244,10 @@ public final class MarkdownWebBridge: NSObject {
 
     public init(configuration: Configuration = Configuration()) {
         self.config = configuration
-        self.schemeHandler = LocalAssetSchemeHandler(rootSubdirectory: configuration.rootSubdirectory)
+        self.schemeHandler = LocalAssetSchemeHandler(
+            rootSubdirectory: configuration.rootSubdirectory,
+            allowedOrigin: "app://\(configuration.schemeHost)"
+        )
 
         let userContentController = WKUserContentController()
         // Initial CSS variables at documentStart — beats first paint, so the
@@ -297,7 +300,12 @@ public final class MarkdownWebBridge: NSObject {
         // Retained strongly by the user content controller; the box holds
         // only a weak owner, so no cycle.
         userContentController.add(
-            WeakScriptMessageHandler(owner: self), name: "bridge"
+            WeakScriptMessageHandler(
+                owner: self,
+                expectedScheme: "app",
+                expectedHost: configuration.schemeHost
+            ),
+            name: "bridge"
         )
 
         navDelegate.bridge = self
@@ -325,6 +333,8 @@ public final class MarkdownWebBridge: NSObject {
     public func upsertMessage(_ message: ChatMessageWire) {
         if let idx = latestMessages.firstIndex(where: { $0.id == message.id }) {
             latestMessages[idx] = message
+        } else {
+            latestMessages.append(message)
         }
         let isNew = pendingUpserts[message.id] == nil
         pendingUpserts[message.id] = message
@@ -508,6 +518,9 @@ public final class MarkdownWebBridge: NSObject {
     public func handleWebContentProcessTermination() {
         isWebReady = false
         pendingCommands.removeAll()
+        for buffer in chunkBuffers.values {
+            buffer.flushTask?.cancel()
+        }
         chunkBuffers.removeAll()
         pendingUpserts.removeAll()
         upsertFlushTask?.cancel()
@@ -542,8 +555,10 @@ private final class BridgeNavigationDelegate: NSObject, WKNavigationDelegate, Se
         // protocol requirement itself is nonisolated, so bridge over.
         MainActor.assumeIsolated {
             let url = navigationAction.request.url
-            // Allow only our internal scheme to render in place.
-            if url?.scheme == "app" {
+            // Allow only our internal scheme and configured host to render in place.
+            if let url,
+               url.scheme?.lowercased() == "app",
+               url.host?.lowercased() == bridge?.config.schemeHost.lowercased() {
                 decisionHandler(.allow)
                 return
             }
@@ -573,9 +588,13 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler, 
     // a strong owner here would keep the whole bridge (and WebView) alive
     // forever. We only touch it from @MainActor tasks below.
     private weak var owner: MarkdownWebBridge?
+    private let expectedScheme: String
+    private let expectedHost: String
 
-    init(owner: MarkdownWebBridge) {
+    init(owner: MarkdownWebBridge, expectedScheme: String, expectedHost: String) {
         self.owner = owner
+        self.expectedScheme = expectedScheme.lowercased()
+        self.expectedHost = expectedHost.lowercased()
         super.init()
     }
 
@@ -583,6 +602,13 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler, 
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        // Only accept bridge events from the top-level frame of our own bundle origin.
+        guard message.frameInfo.isMainFrame else { return }
+        let origin = message.frameInfo.securityOrigin
+        guard origin.protocol.lowercased() == expectedScheme,
+              origin.host.lowercased() == expectedHost else {
+            return
+        }
         // `message.body` is non-Sendable `Any`; decode to a Sendable
         // NativeEvent *before* hopping to the bridge's @MainActor isolation.
         let event = Self.decode(raw: message.body)

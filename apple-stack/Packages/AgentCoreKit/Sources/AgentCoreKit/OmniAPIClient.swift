@@ -78,14 +78,9 @@ public actor OmniAPIClient {
 
     public func listSessions(mode: InteractionMode? = nil) async throws -> [OmniSession] {
         struct Response: Decodable { let sessions: [OmniSession] }
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/sessions"),
-            resolvingAgainstBaseURL: false
-        )!
-        if let mode {
-            components.queryItems = [URLQueryItem(name: "mode", value: mode.rawValue)]
-        }
-        var request = URLRequest(url: components.url!)
+        let queryItems = mode.map { [URLQueryItem(name: "mode", value: $0.rawValue)] }
+        let url = try makeURL(path: "api/v1/sessions", queryItems: queryItems)
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
 
@@ -252,14 +247,9 @@ public actor OmniAPIClient {
     }
 
     public func listWorkspaces(dir: String? = nil) async throws -> WorkspaceListResponse {
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/workspaces"),
-            resolvingAgainstBaseURL: false
-        )!
-        if let dir, !dir.isEmpty {
-            components.queryItems = [URLQueryItem(name: "dir", value: dir)]
-        }
-        var request = URLRequest(url: components.url!)
+        let queryItems = dir.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "dir", value: $0)] }
+        let url = try makeURL(path: "api/v1/workspaces", queryItems: queryItems)
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
@@ -324,14 +314,9 @@ public actor OmniAPIClient {
     /// given workspace when provided. Mirrors client-sdk `listOpenCodeMCP`.
     public func listOpenCodeMCP(workspacePath: String? = nil) async throws -> [OpenCodeMCPServer] {
         struct Response: Decodable { let servers: [OpenCodeMCPServer] }
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/opencode/mcp"),
-            resolvingAgainstBaseURL: false
-        )!
-        if let workspacePath, !workspacePath.isEmpty {
-            components.queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
-        }
-        var request = URLRequest(url: components.url!)
+        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
+        let url = try makeURL(path: "api/v1/opencode/mcp", queryItems: queryItems)
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
@@ -445,15 +430,14 @@ public actor OmniAPIClient {
 
     public func searchMemories(query: String, limit: Int = 8) async throws -> [MemorySearchHit] {
         struct Response: Decodable { let memories: [MemorySearchHit]? }
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/memory/search"),
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [
-            URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "limit", value: String(limit))
-        ]
-        var request = URLRequest(url: components.url!)
+        let url = try makeURL(
+            path: "api/v1/memory/search",
+            queryItems: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "limit", value: String(limit)),
+            ]
+        )
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
@@ -531,12 +515,11 @@ public actor OmniAPIClient {
             let stats: RagStats
             let documents: [RagDocumentSummary]
         }
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/rag/documents"),
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
-        var request = URLRequest(url: components.url!)
+        let url = try makeURL(
+            path: "api/v1/rag/documents",
+            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
@@ -603,15 +586,20 @@ public actor OmniAPIClient {
         // URL through `percentEncodedPath` so the id is encoded exactly once:
         // `appendingPathComponent` would re-encode `%` (double encoding) and
         // split `/` into path segments, making the delete 404 every time.
-        var components = URLComponents(
+        guard var components = URLComponents(
             url: config.baseURL,
             resolvingAgainstBaseURL: false
-        )!
+        ) else {
+            throw URLError(.badURL)
+        }
         let pathAllowedExcludingSlash = CharacterSet.urlPathAllowed.subtracting(
             CharacterSet(charactersIn: "/")
         )
         let encoded = id.addingPercentEncoding(withAllowedCharacters: pathAllowedExcludingSlash) ?? id
-        components.percentEncodedPath = "/api/v1/rag/documents/\(encoded)"
+        let basePath = components.percentEncodedPath.hasSuffix("/")
+            ? String(components.percentEncodedPath.dropLast())
+            : components.percentEncodedPath
+        components.percentEncodedPath = "\(basePath)/api/v1/rag/documents/\(encoded)"
         guard let url = components.url else {
             throw URLError(.badURL)
         }
@@ -652,12 +640,11 @@ public actor OmniAPIClient {
     }
 
     public func getEvalsSummary(limit: Int = 20) async throws -> EvalSummary {
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/evals"),
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
-        var request = URLRequest(url: components.url!)
+        let url = try makeURL(
+            path: "api/v1/evals",
+            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
@@ -670,12 +657,11 @@ public actor OmniAPIClient {
             let summary: TelemetrySummary
             let spans: [TelemetrySpanRecord]
         }
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/telemetry/traces"),
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
-        var request = URLRequest(url: components.url!)
+        let url = try makeURL(
+            path: "api/v1/telemetry/traces",
+            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
@@ -701,20 +687,33 @@ public actor OmniAPIClient {
     /// Tail of one agent-server log stream. The server caps the window
     /// (at most 5000 lines, at least 50). Mirrors client-sdk `getLogTail`.
     public func getLogTail(stream: String, lines: Int = 500) async throws -> LogTailResponse {
-        var components = URLComponents(
-            url: config.baseURL.appendingPathComponent("api/v1/logs/tail"),
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [
-            URLQueryItem(name: "stream", value: stream),
-            URLQueryItem(name: "lines", value: String(lines)),
-        ]
-        var request = URLRequest(url: components.url!)
+        let url = try makeURL(
+            path: "api/v1/logs/tail",
+            queryItems: [
+                URLQueryItem(name: "stream", value: stream),
+                URLQueryItem(name: "lines", value: String(lines)),
+            ]
+        )
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response, data: data)
         return try decoder.decode(LogTailResponse.self, from: data)
+    }
+
+    private func makeURL(path: String, queryItems: [URLQueryItem]? = nil) throws -> URL {
+        let base = config.baseURL.appendingPathComponent(path)
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            throw URLError(.badURL)
+        }
+        if let queryItems, !queryItems.isEmpty {
+            components.queryItems = queryItems
+        }
+        guard let url = components.url else {
+            throw URLError(.badURL)
+        }
+        return url
     }
 
     private func applyAuth(_ request: inout URLRequest) {

@@ -174,11 +174,11 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       session.mode === "code"
         ? opencodeEngine.handleMessage(session, input, assistantMessageId, signal)
         : mastraEngine.handleMessage(session, input, assistantMessageId, signal),
-    onTurnError: (sessionId, err) => {
+    onTurnError: async (sessionId, err) => {
       // Persist the failed turn's partial output BEFORE the `error` event
       // clears the live snapshot, so a session switch / reload surfaces a
       // proper error card instead of an unanswered question.
-      void finalizeErroredTurn({ bus, store }, sessionId, err);
+      await finalizeErroredTurn({ bus, store }, sessionId, err);
       bus.emit(sessionId, "error", {
         code: "ENGINE_EXECUTION_ERROR",
         message: err instanceof Error ? err.message : String(err),

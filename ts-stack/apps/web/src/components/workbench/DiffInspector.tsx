@@ -2,7 +2,7 @@
 
 import type { CodeDiffPayload } from "@matrix-agent/shared-types";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { DiffIcon, XIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
@@ -114,7 +114,46 @@ export interface DiffInspectorProps {
   onClose: () => void;
 }
 
-export function DiffInspector({
+function defineClaudeMonacoThemes(monaco: {
+  editor: {
+    defineTheme: (name: string, theme: Record<string, unknown>) => void;
+  };
+}) {
+  monaco.editor.defineTheme("claude-warm-dark", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#1A1916",
+      "editor.foreground": "#ECE7DF",
+      "editorGutter.background": "#141311",
+      "editorLineNumber.foreground": "#6A635B",
+      "editorLineNumber.activeForeground": "#D97757",
+      "diffEditor.insertedTextBackground": "#6FAF7B24",
+      "diffEditor.removedTextBackground": "#D96B6B24",
+      "diffEditor.insertedLineBackground": "#6FAF7B18",
+      "diffEditor.removedLineBackground": "#D96B6B18",
+    },
+  });
+  monaco.editor.defineTheme("claude-warm-light", {
+    base: "vs",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#FAF8F4",
+      "editor.foreground": "#1E1D1A",
+      "editorGutter.background": "#F2EFE9",
+      "editorLineNumber.foreground": "#9A9389",
+      "editorLineNumber.activeForeground": "#C86242",
+      "diffEditor.insertedTextBackground": "#3D8B5222",
+      "diffEditor.removedTextBackground": "#C4484822",
+      "diffEditor.insertedLineBackground": "#3D8B5214",
+      "diffEditor.removedLineBackground": "#C4484814",
+    },
+  });
+}
+
+export const DiffInspector = memo(function DiffInspector({
   diffs,
   selectedPath,
   themeMode,
@@ -139,6 +178,19 @@ export function DiffInspector({
   const hasSideContent = Boolean(
     activeDiff &&
       (activeDiff.originalContent.length > 0 || activeDiff.modifiedContent.length > 0),
+  );
+  const editorOptions = useMemo(
+    () => ({
+      readOnly: true,
+      renderSideBySide: sideBySide,
+      minimap: { enabled: false },
+      fontSize: 12.5,
+      fontFamily: '"JetBrains Mono", "SF Mono", Menlo, monospace',
+      scrollBeyondLastLine: false,
+      automaticLayout: true,
+      padding: { top: 12, bottom: 12 },
+    }),
+    [sideBySide],
   );
 
   return (
@@ -204,50 +256,8 @@ export function DiffInspector({
                 modified={activeDiff.modifiedContent}
                 language={detectLanguage(activeDiff.filePath, activeDiff.language)}
                 theme={themeMode === "light" ? "claude-warm-light" : "claude-warm-dark"}
-                beforeMount={(monaco) => {
-                  monaco.editor.defineTheme("claude-warm-dark", {
-                    base: "vs-dark",
-                    inherit: true,
-                    rules: [],
-                    colors: {
-                      "editor.background": "#1A1916",
-                      "editor.foreground": "#ECE7DF",
-                      "editorGutter.background": "#141311",
-                      "editorLineNumber.foreground": "#6A635B",
-                      "editorLineNumber.activeForeground": "#D97757",
-                      "diffEditor.insertedTextBackground": "#6FAF7B24",
-                      "diffEditor.removedTextBackground": "#D96B6B24",
-                      "diffEditor.insertedLineBackground": "#6FAF7B18",
-                      "diffEditor.removedLineBackground": "#D96B6B18",
-                    },
-                  });
-                  monaco.editor.defineTheme("claude-warm-light", {
-                    base: "vs",
-                    inherit: true,
-                    rules: [],
-                    colors: {
-                      "editor.background": "#FAF8F4",
-                      "editor.foreground": "#1E1D1A",
-                      "editorGutter.background": "#F2EFE9",
-                      "editorLineNumber.foreground": "#9A9389",
-                      "editorLineNumber.activeForeground": "#C86242",
-                      "diffEditor.insertedTextBackground": "#3D8B5222",
-                      "diffEditor.removedTextBackground": "#C4484822",
-                      "diffEditor.insertedLineBackground": "#3D8B5214",
-                      "diffEditor.removedLineBackground": "#C4484814",
-                    },
-                  });
-                }}
-                options={{
-                  readOnly: true,
-                  renderSideBySide: sideBySide,
-                  minimap: { enabled: false },
-                  fontSize: 12.5,
-                  fontFamily: '"JetBrains Mono", "SF Mono", Menlo, monospace',
-                  scrollBeyondLastLine: false,
-                  automaticLayout: true,
-                  padding: { top: 12, bottom: 12 },
-                }}
+                beforeMount={defineClaudeMonacoThemes}
+                options={editorOptions}
               />
             </div>
             )
@@ -268,4 +278,4 @@ export function DiffInspector({
       </div>
     </section>
   );
-}
+});

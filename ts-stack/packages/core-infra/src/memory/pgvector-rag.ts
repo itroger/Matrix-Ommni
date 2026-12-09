@@ -97,6 +97,7 @@ export async function upsertRagDocument(
     { input: "passage" },
   );
   const client = await pool.connect();
+  let releaseErr: Error | undefined;
   try {
     await client.query("BEGIN");
     const { rows } = await client.query(
@@ -146,10 +147,14 @@ export async function upsertRagDocument(
     await client.query("COMMIT");
     return doc;
   } catch (err) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackErr) {
+      releaseErr = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
+    }
     throw err;
   } finally {
-    client.release();
+    client.release(releaseErr);
   }
 }
 
@@ -218,6 +223,7 @@ export async function reindexAllEmbeddings(
   }
 
   const client = await pool.connect();
+  let releaseErr: Error | undefined;
   try {
     await client.query("BEGIN");
     for (let i = 0; i < chunkRows.length; i++) {
@@ -234,10 +240,14 @@ export async function reindexAllEmbeddings(
     }
     await client.query("COMMIT");
   } catch (err) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackErr) {
+      releaseErr = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
+    }
     throw err;
   } finally {
-    client.release();
+    client.release(releaseErr);
   }
 
   return {
@@ -283,8 +293,9 @@ export async function searchRagChunks(
   const conditions: string[] = [];
 
   if (options.sourcePrefix) {
-    params.push(`${options.sourcePrefix}%`);
-    conditions.push(`d.source LIKE $${params.length}`);
+    const escapedPrefix = options.sourcePrefix.replace(/[\\%_]/g, "\\$&");
+    params.push(`${escapedPrefix}%`);
+    conditions.push(`d.source LIKE $${params.length} ESCAPE '\\'`);
   }
 
   const candidateLimit = Math.max(topK * 4, 24);

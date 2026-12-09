@@ -213,22 +213,25 @@ export function reduceOmniEvent(
     case "mode.switched": {
       const { from, to, bridgedMemoryCount } = event.payload;
       const label = to === "code" ? "Code" : "Chat";
+      const entryId = `sys-mode-${event.eventId}`;
       patch.mode = to;
-      patch.transcript = [
-        ...state.transcript,
-        {
-          id: `sys-mode-${event.eventId}`,
-          role: "system",
-          mode: to,
-          content: `Mode switched to ${label} (${bridgedMemoryCount} memories synced)`,
-          tools: [],
-          parts: [],
-          diffs: [],
-          streaming: false,
-          createdAt: event.timestamp,
-        },
-      ];
-      effects.push({ kind: "mode-switched", from, to, bridgedMemoryCount });
+      if (!state.transcript.some((entry) => entry.id === entryId)) {
+        patch.transcript = [
+          ...state.transcript,
+          {
+            id: entryId,
+            role: "system",
+            mode: to,
+            content: `Mode switched to ${label} (${bridgedMemoryCount} memories synced)`,
+            tools: [],
+            parts: [],
+            diffs: [],
+            streaming: false,
+            createdAt: event.timestamp,
+          },
+        ];
+        effects.push({ kind: "mode-switched", from, to, bridgedMemoryCount });
+      }
       break;
     }
 

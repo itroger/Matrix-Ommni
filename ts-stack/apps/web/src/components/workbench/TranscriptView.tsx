@@ -18,7 +18,7 @@ import type {
   FormRequest,
   InteractionMode,
 } from "@matrix-agent/shared-types";
-import { displayModelLabel, groupTranscriptForRender } from "@matrix-agent/shared-types";
+import { displayModelLabel } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
@@ -52,10 +52,13 @@ function formatAttachmentSize(bytes = 0): string {
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+const SAFE_INLINE_IMAGE_MIME =
+  /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|ico)$/i;
+
 /**
- * Inline rendering of attachments uploaded with a user message: images show
- * as thumbnails, everything else as a file chip. Mirrors the Composer's
- * attachment bar styling.
+ * Inline rendering of attachments uploaded with a user message: raster images
+ * show as thumbnails, everything else (including SVG, which can carry scripts)
+ * renders as a non-inline file chip. Mirrors the Composer's attachment bar.
  */
 function UserAttachmentList({
   attachments,
@@ -67,7 +70,7 @@ function UserAttachmentList({
   return (
     <div className="flex max-w-[92%] flex-wrap justify-end gap-2 sm:max-w-[85%]">
       {attachments.map((attachment, index) =>
-        attachment.mime.startsWith("image/") ? (
+        SAFE_INLINE_IMAGE_MIME.test(attachment.mime.trim()) ? (
           <a
             key={`${entryId}-att-${index}`}
             href={`data:${attachment.mime};base64,${attachment.data}`}

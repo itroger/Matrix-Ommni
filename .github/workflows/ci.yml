@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -10,6 +13,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  infra-lint:
+    name: Python & Shell syntax checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python syntax check
+        run: python3 -m py_compile infra/mlx-embeddings/server.py infra/mlx-imagegen/server.py
+
+      - name: Shell syntax check
+        run: bash -n infra/scripts/*.sh
+
+      - name: ShellCheck
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning infra/scripts/*.sh
+          fi
+
   contracts:
     name: Contract codegen drift check
     runs-on: macos-14
@@ -18,7 +39,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Regenerate TS & Swift from contracts/schemas and compare
         run: bun contracts/codegen/generate.ts --check
@@ -34,7 +55,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -68,7 +89,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Install PostgreSQL 16 + pgvector
         run: brew install postgresql@16 pgvector
@@ -100,6 +121,8 @@ jobs:
           export PATH="$PG_BIN_DIR:$PATH"
           createdb "$PG_DATABASE"
           psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/001_init.sql
+          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_embedding_dim_2304.sql
+          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_embedding_dim_2304.sql
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -129,7 +152,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       # Rebuild the WKWebView render bundle from source so the packaged app
       # is always verified against current webview code (also validates

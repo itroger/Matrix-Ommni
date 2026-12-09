@@ -243,8 +243,9 @@ struct QuestionFormBanner: View {
                 .background(palette.canvas, in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.border, lineWidth: 1))
             } else if field.type == "external" {
-                if let url = URL(string: field.url ?? "") {
-                    Link("打开外部表单", destination: url)
+                if let rawURL = field.url.flatMap(URL.init(string:)),
+                   let safeURL = WebIntentGuard.browserSafeURL(rawURL) {
+                    Link("打开外部表单", destination: safeURL)
                         .font(.system(size: 12.5))
                         .foregroundStyle(palette.amber)
                 }

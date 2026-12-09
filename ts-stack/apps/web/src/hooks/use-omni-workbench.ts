@@ -151,11 +151,6 @@ export function useOmniWorkbench() {
 
   const modelTier: ModelTier = modelTierByMode[mode];
 
-  const cloudConfigured = health?.services.cloud?.configured ?? false;
-
-  // Cloud config status for the cloud model picker. Refreshed when the mode
-  // changes or when cloud availability flips; failures leave the previous
-  // state in place.
   const localModels = useMemo(
     () => health?.services.mlxModels ?? [],
     [health?.services.mlxModels],

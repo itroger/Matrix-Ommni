@@ -17,5 +17,8 @@ export async function GET(request: Request) {
   }
 
   const token = readLocalAuthToken();
-  return NextResponse.json({ token: token || null });
+  return NextResponse.json(
+    { token: token || null },
+    { headers: { "Cache-Control": "no-store", Pragma: "no-cache" } },
+  );
 }

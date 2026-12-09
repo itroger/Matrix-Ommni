@@ -192,6 +192,45 @@ function gitPathPart(token: string): string {
  * - symlinks are resolved through `resolveInsideRoot` so they cannot escape;
  * - fails closed when a path is present but no workspace root is supplied.
  */
+const SAFE_NON_PATH_VALUE_FLAGS = new Set([
+  "--pretty",
+  "--format",
+  "--color",
+  "--abbrev",
+  "--sort",
+  "--date",
+  "--max-count",
+  "--context",
+  "--before-context",
+  "--after-context",
+]);
+
+function isCandidatePathSafe(
+  executable: string,
+  rawCandidate: string,
+  root: string | undefined,
+): boolean {
+  const candidate = executable === "git" ? gitPathPart(rawCandidate) : rawCandidate;
+  if (!candidate) return true;
+
+  if (/(^|\/)\.\.(\/|$)/.test(candidate)) return false;
+  if (/^(\/|~\/)/.test(candidate)) return false;
+  if (isSensitiveFilePath(candidate)) return false;
+  if (!root) return false;
+
+  try {
+    const resolved = resolveInsideRoot(root, candidate);
+    // Also inspect the real target so a symlink inside the workspace cannot
+    // point at `.env` / `id_*` and bypass the basename check above.
+    if (isSensitiveFilePath(resolved) || isSensitiveFilePath(safeRealpath(resolved))) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 function pathArgumentsAreSafe(
   executable: string,
   tokens: string[],
@@ -199,24 +238,32 @@ function pathArgumentsAreSafe(
 ): boolean {
   for (let index = 1; index < tokens.length; index += 1) {
     const token = tokens[index]!;
-    if (token.startsWith("-")) continue;
+    if (token.startsWith("-")) {
+      const eqIndex = token.indexOf("=");
+      if (eqIndex > 0) {
+        const flagName = token.slice(0, eqIndex);
+        const flagValue = token.slice(eqIndex + 1);
+        if (!flagValue) continue;
+        if (SAFE_NON_PATH_VALUE_FLAGS.has(flagName)) {
+          if (
+            /(^|\/)\.\.(\/|$)/.test(flagValue) ||
+            /^(\/|~\/)/.test(flagValue) ||
+            isSensitiveFilePath(flagValue)
+          ) {
+            return false;
+          }
+          continue;
+        }
+        if (!isCandidatePathSafe(executable, flagValue, root)) {
+          return false;
+        }
+      }
+      continue;
+    }
     // The first git positional is the subcommand, not a path.
     if (executable === "git" && index === 1) continue;
 
-    const candidate = executable === "git" ? gitPathPart(token) : token;
-    if (!candidate) continue;
-
-    if (isSensitiveFilePath(candidate)) return false;
-    if (!root) return false;
-
-    try {
-      const resolved = resolveInsideRoot(root, candidate);
-      // Also inspect the real target so a symlink inside the workspace cannot
-      // point at `.env` / `id_*` and bypass the basename check above.
-      if (isSensitiveFilePath(resolved) || isSensitiveFilePath(safeRealpath(resolved))) {
-        return false;
-      }
-    } catch {
+    if (!isCandidatePathSafe(executable, token, root)) {
       return false;
     }
   }
@@ -241,7 +288,7 @@ function planSafeReadOnlyCommand(
 
   // Reject absolute paths, home-relative paths and `..` path segments.
   if (/(^|[\s=])(\/|~\/)/.test(trimmed)) return null;
-  if (/(^|[\s/])\.\.([/\s]|$)/.test(trimmed)) return null;
+  if (/(^|[\s/=])\.\.([/\s]|$)/.test(trimmed)) return null;
 
   const tokens = trimmed.split(/\s+/);
 

@@ -185,6 +185,7 @@ export function AppProvider(props: {
 
   const streamMetrics: OmniStreamMetrics = { startMs: 0, chars: 0 };
   const snapshotCutoff = new Map<string, number>();
+  let selectSeq = 0;
 
   const contextUsage = createMemo<ContextUsageSummary>(() => {
     let inputTokens = 0;
@@ -429,12 +430,15 @@ export function AppProvider(props: {
   };
 
   const selectSession = async (sessionId: string) => {
+    const seq = ++selectSeq;
     try {
       const { session, messages, activeStream, queuedTurns } = await props.client.getSession(sessionId);
+      if (seq !== selectSeq) return;
       // A pending OpenCode question can outlive a CLI restart or an SSE
       // reconnect; re-fetch it so the FormPrompt resurfaces instead of the
       // turn hanging forever waiting for an answer nobody can give.
       const forms = await props.client.listForms(sessionId).catch(() => [] as FormRequest[]);
+      if (seq !== selectSeq) return;
       setPendingForms(forms);
       setActiveSession(session);
       setMode(session.mode);
@@ -469,15 +473,20 @@ export function AppProvider(props: {
       setSessionDiffs(dedupeDiffs([...mapped].reverse().flatMap((entry) => entry.diffs)));
       setRoute("session");
     } catch (err) {
+      if (seq !== selectSeq) return;
       showNotice(err instanceof Error ? err.message : "Failed to load session", "error");
     }
   };
 
   const startFreshSession = (title?: string) => {
+    selectSeq += 1;
+    snapshotCutoff.clear();
     setActiveSession(null);
     setTranscript([]);
     setSessionDiffs([]);
     setPendingForms([]);
+    setPendingTurns(0);
+    setLiveTps(0);
     setIsRunning(false);
     setRoute("home");
     if (title) {
@@ -487,12 +496,16 @@ export function AppProvider(props: {
 
   const switchMode = async (nextMode: InteractionMode) => {
     if (nextMode === mode()) return;
+    selectSeq += 1;
+    snapshotCutoff.clear();
     setMode(nextMode);
     // Strict Chat/Code isolation: switching mode enters a clean new conversation page in target mode
     setActiveSession(null);
     setTranscript([]);
     setSessionDiffs([]);
     setPendingForms([]);
+    setPendingTurns(0);
+    setLiveTps(0);
     setIsRunning(false);
     setRoute("home");
     showNotice(
@@ -654,6 +667,7 @@ export function AppProvider(props: {
       return;
     }
 
+    let localUserId: string | null = null;
     try {
       let current = activeSession();
       if (!current) {
@@ -669,11 +683,11 @@ export function AppProvider(props: {
 
       setRoute("session");
 
-      const localUserId = `user-${crypto.randomUUID()}`;
+      localUserId = `user-${crypto.randomUUID()}`;
       setTranscript((prev) => [
         ...prev,
         {
-          id: localUserId,
+          id: localUserId!,
           role: "user" as const,
           mode: current!.mode,
           content: text || "请查看附件。",
@@ -696,6 +710,7 @@ export function AppProvider(props: {
         ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
         ...(attachments?.length ? { attachments } : {}),
       });
+      if (activeSession()?.id !== current.id) return;
       // Tag the optimistic bubble with the turn's reserved id so SSE
       // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
       // If the queued echo already arrived over SSE (it raced the 202
@@ -711,7 +726,12 @@ export function AppProvider(props: {
             ),
       );
     } catch (err) {
-      setIsRunning(false);
+      if (localUserId) {
+        setTranscript((prev) => prev.filter((entry) => entry.id !== localUserId));
+      }
+      if (pendingTurns() === 0 && !transcript().some((entry) => entry.streaming)) {
+        setIsRunning(false);
+      }
       showNotice(err instanceof Error ? err.message : "Failed to send message", "error");
     }
   };
@@ -768,7 +788,6 @@ export function AppProvider(props: {
 
   onMount(() => {
     connectSSE();
-    void refreshStatus();
     void refreshSessions();
 
     if (props.options.sessionId) {

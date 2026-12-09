@@ -64,6 +64,22 @@ for _ in $(seq 1 15); do
   fi
   sleep 1
 done
+if [ -n "$(listeners_on_port)" ]; then
+  echo "Port :${PORT} still occupied after SIGTERM; escalating to SIGKILL..."
+  for pid in $(listeners_on_port); do
+    kill -9 "$pid" 2>/dev/null || true
+  done
+  for _ in $(seq 1 5); do
+    if [ -z "$(listeners_on_port)" ]; then
+      break
+    fi
+    sleep 1
+  done
+  if [ -n "$(listeners_on_port)" ]; then
+    echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port | tr '\n' ' '))"
+    exit 1
+  fi
+fi
 
 echo "Starting mlx_lm.server on :${PORT} (model: ${MODEL})..."
 echo "  prompt-cache-size=${PROMPT_CACHE_SIZE} prompt-concurrency=${PROMPT_CONCURRENCY}"
@@ -90,11 +106,12 @@ echo $! >"$PID_FILE"
 # fail with 503) and even when the generation thread is dead, so the only
 # trustworthy readiness signal is a real generation returning HTTP 200. The
 # `model` field keeps the probe valid for server builds that require it.
+PROBE_PAYLOAD="$(python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1], "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}))' "$MODEL")"
 probe_generation() {
   curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
     "http://127.0.0.1:${PORT}/v1/chat/completions" \
     -H 'Content-Type: application/json' \
-    -d "{\"model\":\"${MODEL}\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":1}" \
+    -d "$PROBE_PAYLOAD" \
     2>/dev/null || true
 }
 
@@ -129,5 +146,5 @@ fi
 echo "✓ mlx_lm.server ready on http://127.0.0.1:${PORT} (generation verified)"
 if [ -f "$PLIST_FILE" ]; then
   echo "ℹ launchd service ${LABEL} was booted out for this manual run."
-  echo "  To hand control back to launchd: launchctl bootstrap \"$(id -u)\" \"$PLIST_FILE\""
+  echo "  To hand control back to launchd: launchctl bootstrap \"gui/$(id -u)\" \"$PLIST_FILE\""
 fi

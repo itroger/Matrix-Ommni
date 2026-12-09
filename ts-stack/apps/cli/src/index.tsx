@@ -31,21 +31,34 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
     // every reconnect. Without a single-shot guard the whole prompt would be
     // re-sent (and re-queued server-side) once per reconnect cycle.
     let promptSent = false;
+    let consecutiveErrors = 0;
+    const MAX_SSE_ERRORS = 5;
     const stop = client.subscribeEvents(session.id, {
       onStateChange(state) {
-        if (state === "connected" && !promptSent) {
-          promptSent = true;
-          void client
-            .sendMessage(session.id, {
-              content: prompt,
-              platform: "cli",
-              modelTier: options.modelTier,
-              ...(attachments.length ? { attachments } : {}),
-            })
-            .catch((err) => {
-              stop();
-              reject(err);
-            });
+        if (state === "connected") {
+          consecutiveErrors = 0;
+          if (!promptSent) {
+            promptSent = true;
+            void client
+              .sendMessage(session.id, {
+                content: prompt,
+                platform: "cli",
+                modelTier: options.modelTier,
+                ...(attachments.length ? { attachments } : {}),
+              })
+              .catch((err) => {
+                stop();
+                reject(err);
+              });
+          }
+        }
+      },
+      onError(err) {
+        consecutiveErrors += 1;
+        const isClientHttpError = /HTTP 4\d\d\b/.test(err.message);
+        if (isClientHttpError || consecutiveErrors >= MAX_SSE_ERRORS) {
+          stop();
+          reject(err);
         }
       },
       onEvent(event) {
@@ -70,6 +83,16 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
           }
           stop();
           resolve();
+        } else if (event.type === "approval.requested") {
+          const msg = `Interactive approval required for tool "${event.payload.request.toolName}" — cannot proceed in headless pipe mode.`;
+          process.stderr.write(`\n[Matrix Agent] ${msg}\n`);
+          stop();
+          reject(new Error(msg));
+        } else if (event.type === "form.requested") {
+          const msg = `Interactive question "${event.payload.form.title}" requires user input — cannot proceed in headless pipe mode.`;
+          process.stderr.write(`\n[Matrix Agent] ${msg}\n`);
+          stop();
+          reject(new Error(msg));
         } else if (event.type === "error") {
           process.stderr.write(`\n[Matrix Agent error] ${event.payload.message}\n`);
           stop();

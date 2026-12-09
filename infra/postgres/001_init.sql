@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS workflow_snapshots (
 CREATE TABLE IF NOT EXISTS eval_runs (
     id             UUID PRIMARY KEY,
     source         TEXT NOT NULL,
-    session_id     UUID,
+    session_id     UUID REFERENCES sessions(id) ON DELETE SET NULL,
     model_id       TEXT,
     input_preview  TEXT NOT NULL,
     output_preview TEXT NOT NULL,

@@ -36,8 +36,8 @@ describe("MCPRegistry built-in tools", () => {
     // Browser tools document the allowlist in their schema description.
     const search = registry.listTools().find((tool) => tool.name === "apple.browser.search");
     const openUrl = registry.listTools().find((tool) => tool.name === "apple.browser.open_url");
-    expect(String(search?.inputSchema.properties?.browser?.description)).toContain("allowlisted");
-    expect(String(openUrl?.inputSchema.properties?.browser?.description)).toContain("allowlisted");
+    expect(String(search?.inputSchema.properties?.browser?.description)).toContain("白名单");
+    expect(String(openUrl?.inputSchema.properties?.browser?.description)).toContain("白名单");
   });
 
   test("git.status inspects a real workspace without external helpers", async () => {
@@ -88,6 +88,52 @@ describe("MCPRegistry built-in tools", () => {
       ).rejects.toThrow(/outside allowed roots/);
     } finally {
       rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("image.edit validates workspace containment and rejects sensitive files", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "matrix-mcp-img-"));
+    const outside = mkdtempSync(join(tmpdir(), "matrix-mcp-img-outside-"));
+    const editedPaths: string[][] = [];
+    const fakeImageGen = {
+      generate: async () => ({ path: "/tmp/gen.png" }),
+      edit: async (input: { imagePaths: string[] }) => {
+        editedPaths.push(input.imagePaths);
+        return { path: "/tmp/edited.png" };
+      },
+      checkHealth: async () => ({ ok: true }),
+    } as never;
+
+    try {
+      const validImg = join(repo, "photo.png");
+      const envFile = join(repo, ".env");
+      const outsideImg = join(outside, "secret.png");
+      writeFileSync(validImg, "png");
+      writeFileSync(envFile, "SECRET=1");
+      writeFileSync(outsideImg, "png");
+
+      const unscoped = new MCPRegistry({ enableAppleScripts: false, imageGen: fakeImageGen });
+      await expect(
+        unscoped.invokeTool("image.edit", { prompt: "brighten", imagePaths: [validImg] }),
+      ).rejects.toThrow(/no allowed workspace roots/);
+
+      const scoped = new MCPRegistry({
+        enableAppleScripts: false,
+        imageGen: fakeImageGen,
+        allowedWorkspaceRoots: [repo],
+      });
+      await expect(
+        scoped.invokeTool("image.edit", { prompt: "brighten", imagePaths: [outsideImg] }),
+      ).rejects.toThrow(/outside allowed roots/);
+      await expect(
+        scoped.invokeTool("image.edit", { prompt: "brighten", imagePaths: [envFile] }),
+      ).rejects.toThrow(/sensitive file/);
+
+      await scoped.invokeTool("image.edit", { prompt: "brighten", imagePaths: [validImg] });
+      expect(editedPaths).toEqual([[validImg]]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 });

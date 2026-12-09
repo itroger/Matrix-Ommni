@@ -44,6 +44,13 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
   const [hits, setHits] = useState<MemorySearchHit[]>([]);
   const [searchedOnce, setSearchedOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const saveMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveMessageTimerRef.current) clearTimeout(saveMessageTimerRef.current);
+    };
+  }, []);
 
   const loadWorkingMemory = useCallback(async () => {
     setLoadingProfile(true);
@@ -69,7 +76,11 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
     try {
       await client.updateWorkingMemory(workingMemory);
       setSaveMessage("已同步至 PostgreSQL");
-      setTimeout(() => setSaveMessage(null), 2500);
+      if (saveMessageTimerRef.current) clearTimeout(saveMessageTimerRef.current);
+      saveMessageTimerRef.current = setTimeout(() => {
+        saveMessageTimerRef.current = null;
+        setSaveMessage(null);
+      }, 2500);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
     } finally {
@@ -1124,10 +1135,19 @@ export function LogsPanel({ client }: { client: OmniClient }) {
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const preRef = useRef<HTMLPreElement | null>(null);
+  const tailSeqRef = useRef(0);
+  const activeStreamRef = useRef<LogStreamSummary["id"] | null>(null);
+  activeStreamRef.current = activeStream;
+  const lineCountRef = useRef<number>(lineCount);
+  lineCountRef.current = lineCount;
 
   const loadTail = useCallback(
     async (stream: LogStreamSummary["id"], lines: number) => {
-      setTail(await client.getLogTail(stream, lines));
+      const seq = ++tailSeqRef.current;
+      const nextTail = await client.getLogTail(stream, lines);
+      if (seq === tailSeqRef.current) {
+        setTail(nextTail);
+      }
     },
     [client],
   );
@@ -1138,13 +1158,16 @@ export function LogsPanel({ client }: { client: OmniClient }) {
     try {
       const nextCatalog = await client.getLogsCatalog();
       setCatalog(nextCatalog);
+      const currentStream = activeStreamRef.current;
       const nextStream =
-        activeStream && nextCatalog.streams.some((s) => s.id === activeStream)
-          ? activeStream
+        currentStream && nextCatalog.streams.some((s) => s.id === currentStream)
+          ? currentStream
           : (nextCatalog.streams[0]?.id ?? null);
-      if (nextStream !== activeStream) setActiveStream(nextStream);
+      if (nextStream !== currentStream) {
+        setActiveStream(nextStream);
+      }
       if (nextStream) {
-        await loadTail(nextStream, lineCount);
+        await loadTail(nextStream, lineCountRef.current);
       } else {
         setTail(null);
       }
@@ -1153,11 +1176,28 @@ export function LogsPanel({ client }: { client: OmniClient }) {
     } finally {
       setLoading(false);
     }
-  }, [client, activeStream, lineCount, loadTail]);
+  }, [client, loadTail]);
 
+  // Initial catalog + tail load on mount (never re-runs when activeStream updates).
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Refetch tail when the user switches streams or changes lineCount.
+  const prevStreamLineRef = useRef<{ stream: LogStreamSummary["id"] | null; lines: number }>({
+    stream: null,
+    lines: lineCount,
+  });
+  useEffect(() => {
+    const prev = prevStreamLineRef.current;
+    prevStreamLineRef.current = { stream: activeStream, lines: lineCount };
+    // Skip the initial null -> firstStream transition handled by refresh().
+    if (!activeStream || prev.stream === null) return;
+    if (prev.stream === activeStream && prev.lines === lineCount) return;
+    void loadTail(activeStream, lineCount).catch((err) => {
+      setError(err instanceof Error ? err.message : "加载 agent-server 日志失败");
+    });
+  }, [activeStream, lineCount, loadTail]);
 
   // Background tail polling (keeps the console live without refetching the
   // catalog every tick).
@@ -1292,12 +1332,23 @@ export function McpPanel({
 }) {
   const [servers, setServers] = useState<OpenCodeMCPServer[] | null>(null);
 
-  // Tool-call usage for the active transcript. Subscribed here (inside the
-  // settings dialog) rather than through the Workbench root so per-token
-  // stream updates never re-render the whole workbench — mirrors the macOS
-  // `InspectorMcpTab` live aggregation.
-  const transcript = useOmniWorkbenchStore((s) => s.transcript);
-  const toolUsage = useMemo(() => aggregateToolUsage(transcript), [transcript]);
+  // Tool-call usage for the active transcript. Subscribe to a compact string
+  // key of tool names/statuses so per-token text/reasoning SSE deltas never
+  // re-render McpPanel or re-run aggregateToolUsage.
+  const toolUsageKey = useOmniWorkbenchStore((s) => {
+    let key = "";
+    for (const entry of s.transcript) {
+      for (const tool of entry.tools) {
+        key += `${tool.toolName}:${tool.status};`;
+      }
+    }
+    return key;
+  });
+  const toolUsage = useMemo(
+    () => aggregateToolUsage(useOmniWorkbenchStore.getState().transcript),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [toolUsageKey],
+  );
 
   const loadServers = useCallback(async () => {
     setServers(null);

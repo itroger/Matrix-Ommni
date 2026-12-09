@@ -20,7 +20,13 @@ export interface PushRoutesDeps {
  */
 export function registerPushRoutes(app: Hono, deps: PushRoutesDeps): void {
   app.post("/api/v1/push/device-token", async (c) => {
-    const parsed = PushDeviceTokenRequestSchema.safeParse(await c.req.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = PushDeviceTokenRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json({ error: "Invalid push token registration", details: parsed.error.flatten() }, 400);
     }

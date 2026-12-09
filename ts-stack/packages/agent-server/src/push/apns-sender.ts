@@ -124,15 +124,45 @@ class Http2ApnsTransport implements ApnsTransport {
       });
       stream.setEncoding("utf8");
 
+      let settled = false;
+      let status = 0;
       let body = "";
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          stream.close();
+        } catch {
+          // Stream may already be closed.
+        }
+        reject(new Error(`APNs request timed out after 15000ms (${input.host})`));
+      }, 15_000);
+
+      const finish = (err: Error | null, result?: ApnsSendResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) {
+          reject(err);
+        } else {
+          resolve(result!);
+        }
+      };
+
       stream.on("data", (chunk: string) => {
         body += chunk;
       });
       stream.on("response", (headers) => {
-        const status = Number(headers[":status"] ?? 0);
-        stream.on("end", () => resolve({ status, body }));
+        status = Number(headers[":status"] ?? 0);
       });
-      stream.on("error", reject);
+      stream.on("end", () => finish(null, { status, body }));
+      stream.on("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
+      stream.on("close", () => {
+        if (!settled) {
+          finish(new Error("APNs HTTP/2 stream closed before completing"));
+        }
+      });
       stream.end(input.body);
     });
   }
@@ -293,20 +323,20 @@ export class ApnsPushService {
     const body = JSON.stringify(payload);
     await Promise.all(
       devices.map(async (device) => {
-        const headers: Record<string, string> = {
-          authorization: `bearer ${this.providerToken()}`,
-          "apns-topic": this.topic,
-          "apns-push-type": opts.pushType,
-          "apns-priority": String(opts.priority),
-          "content-type": "application/json",
-        };
-        if (opts.collapse !== false) {
-          headers["apns-collapse-id"] = `approval-${approvalId}`;
-          headers["apns-expiration"] = String(
-            this.now() + APPROVAL_TIMEOUT_SECONDS * 2,
-          );
-        }
         try {
+          const headers: Record<string, string> = {
+            authorization: `bearer ${this.providerToken()}`,
+            "apns-topic": this.topic,
+            "apns-push-type": opts.pushType,
+            "apns-priority": String(opts.priority),
+            "content-type": "application/json",
+          };
+          if (opts.collapse !== false) {
+            headers["apns-collapse-id"] = `approval-${approvalId}`;
+            headers["apns-expiration"] = String(
+              this.now() + APPROVAL_TIMEOUT_SECONDS * 2,
+            );
+          }
           const result = await this.transport.send({
             host: this.host,
             path: `/3/device/${device.deviceToken}`,
@@ -373,6 +403,10 @@ export class ApnsPushService {
       approvalId: request.id,
     });
 
+    const liveActivityTopic = this.topic.endsWith(".push-type.liveactivity")
+      ? this.topic
+      : `${this.topic}.push-type.liveactivity`;
+
     await Promise.all(
       devices.map(async (device) => {
         try {
@@ -381,7 +415,7 @@ export class ApnsPushService {
             path: `/3/device/${device.liveActivityToken}`,
             headers: {
               authorization: `bearer ${this.providerToken()}`,
-              "apns-topic": this.topic,
+              "apns-topic": liveActivityTopic,
               "apns-push-type": "liveactivity",
               "apns-priority": "10",
               "content-type": "application/json",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Mastra } from "@mastra/core";
 import { Agent, type ToolsetsInput } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
@@ -206,6 +207,19 @@ export class TurnDeadline {
   }
 }
 
+function buildApprovalScope(args: Record<string, unknown>): string {
+  const canonical = JSON.stringify(
+    Object.keys(args)
+      .sort()
+      .reduce<Record<string, unknown>>((acc, key) => {
+        acc[key] = args[key];
+        return acc;
+      }, {}),
+  );
+  if (canonical.length <= 256) return canonical;
+  return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
+}
+
 function formatAttachmentBytes(bytes = 0): string {
   return bytes >= 1024 * 1024
     ? `${(bytes / 1024 / 1024).toFixed(1)}MB`
@@ -309,7 +323,9 @@ export class MastraChatEngine {
     // 2. Build native Mastra Memory tools + MCP tools (skipped in PUP
     // auto-image mode: the captioner turn carries no tools).
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
-    const memoryTools = pupAutoImage ? {} : this.buildMastraMemoryTools(session.id, tier);
+    const memoryTools = pupAutoImage
+      ? {}
+      : this.buildMastraMemoryTools(session.id, tier, signal, deadline);
     const mcpTools = pupAutoImage
       ? {}
       : this.buildMCPCoreTools(session.id, signal, deadline);
@@ -344,10 +360,21 @@ export class MastraChatEngine {
     };
 
     const runTurn = async () => {
-      await this.deps.modelRouter.executeWithGuard(
-        resolved,
-        `mastra:chat:${session.id}`,
-        async () => {
+      // Suspend the idle deadline while waiting in the MLX serial queue and
+      // while swapping/loading local model weights; resume once generation begins.
+      deadline.suspend();
+      let deadlineResumed = false;
+      const resumeDeadlineOnce = () => {
+        if (!deadlineResumed) {
+          deadlineResumed = true;
+          deadline.resume();
+        }
+      };
+      try {
+        await this.deps.modelRouter.executeWithGuard(
+          resolved,
+          `mastra:chat:${session.id}`,
+          async () => {
         // The servers host one MLX model at a time; swap weights while holding
         // the queue lock so a concurrent turn cannot change it mid-generation.
         if (resolved.isLocal) {
@@ -357,6 +384,7 @@ export class MastraChatEngine {
             await this.deps.localModels.ensureLoaded(resolved.modelId);
           }
         }
+        resumeDeadlineOnce();
         let streamError: unknown = null;
         // combinedSignal: user stop signal + idle deadline. The deadline is
         // created next to the tool builders (it must outlive the guard
@@ -572,8 +600,11 @@ export class MastraChatEngine {
             .catch(() => {});
         }
       },
-        { priority: "normal" },
+        { priority: "normal", signal },
       );
+      } finally {
+        resumeDeadlineOnce();
+      }
     };
 
     try {
@@ -588,7 +619,13 @@ export class MastraChatEngine {
         await runTurn();
       }
     } finally {
-      // The turn has settled either way; drop the pending idle timer.
+      // The turn has settled either way; drop the pending idle timer and any
+      // orphaned tool-part entries left behind by aborted/throwing tools.
+      for (const key of Array.from(this.mastraToolParts.keys())) {
+        if (key.startsWith(`${session.id}:`)) {
+          this.mastraToolParts.delete(key);
+        }
+      }
       deadline.dispose();
     }
   }
@@ -717,7 +754,12 @@ export class MastraChatEngine {
     this.mastraToolParts.delete(key);
   }
 
-  private buildMastraMemoryTools(sessionId: string, modelTier: ModelTier) {
+  private buildMastraMemoryTools(
+    sessionId: string,
+    modelTier: ModelTier,
+    signal?: AbortSignal,
+    deadline?: TurnDeadline,
+  ) {
     const emitCall = (toolName: string, args: Record<string, unknown>) => {
       const callId = crypto.randomUUID();
       this.emitMastraToolStarted(sessionId, callId, toolName, args);
@@ -726,6 +768,10 @@ export class MastraChatEngine {
 
     const emitResult = (callId: string, toolName: string, ok: boolean, result: unknown) => {
       this.emitMastraToolResult(sessionId, callId, toolName, ok, result);
+    };
+
+    const cleanupToolPart = (callId: string) => {
+      this.mastraToolParts.delete(`${sessionId}:${callId}`);
     };
 
     return {
@@ -829,7 +875,7 @@ export class MastraChatEngine {
       workflow_run_daily_briefing: createTool({
         id: "workflow_run_daily_briefing",
         description:
-          "Run the Mastra Daily Briefing workflow (gathers Calendar, Notes, Working Memory & Git, drafts briefing, and suspends for confirmation before saving to Apple Notes). Saving always requires explicit user approval via workflow_resume_daily_briefing.",
+          "Run the Mastra Daily Briefing workflow (gathers Calendar, Notes, Working Memory & Git, drafts briefing, and suspends for confirmation before saving to Apple Notes). Saving always requires explicit human approval.",
         inputSchema: z.object({}),
         execute: async () => {
           const callId = emitCall("workflow.daily-briefing", {});
@@ -838,6 +884,7 @@ export class MastraChatEngine {
             emitResult(callId, "workflow.daily-briefing", false, out);
             return out;
           }
+          deadline?.suspend();
           try {
             const res = await this.deps.workflowEngine.startWorkflow("daily-briefing", {
               modelTier,
@@ -848,6 +895,9 @@ export class MastraChatEngine {
             const out = { error: err instanceof Error ? err.message : String(err) };
             emitResult(callId, "workflow.daily-briefing", false, out);
             return out;
+          } finally {
+            cleanupToolPart(callId);
+            deadline?.resume();
           }
         },
       }),
@@ -855,7 +905,7 @@ export class MastraChatEngine {
       workflow_resume_daily_briefing: createTool({
         id: "workflow_resume_daily_briefing",
         description:
-          "Resume a suspended Daily Briefing workflow run after user approves or declines saving to Apple Notes.",
+          "Resume a suspended Daily Briefing workflow run. Saving to Apple Notes (approved=true) always requires explicit human approval via the approval gate.",
         inputSchema: z.object({
           runId: z.string().min(1),
           approved: z.boolean(),
@@ -871,7 +921,35 @@ export class MastraChatEngine {
             emitResult(callId, "workflow.daily-briefing.resume", false, out);
             return out;
           }
+          deadline?.suspend();
           try {
+            if (context.approved) {
+              const { approved } = await this.deps.approvalGate.requireApproval({
+                sessionId,
+                engine: "mastra",
+                toolName: "apple.notes.create",
+                riskLevel: "medium",
+                summary: `Approve saving Daily Briefing (run ${context.runId}) to Apple Notes${context.customTitle ? ` as "${context.customTitle}"` : ""}`,
+                payload: {
+                  workflowId: "daily-briefing",
+                  runId: context.runId,
+                  customTitle: context.customTitle,
+                },
+                scope: `daily-briefing:${context.runId}`,
+                signal,
+              });
+              if (!approved || signal?.aborted) {
+                const denied = {
+                  denied: true,
+                  reason: signal?.aborted
+                    ? "Turn aborted before approval completed"
+                    : "Rejected by user approval gate",
+                };
+                emitResult(callId, "workflow.daily-briefing.resume", false, denied);
+                return denied;
+              }
+            }
+
             const res = await this.deps.workflowEngine.resumeWorkflow(
               "daily-briefing",
               context.runId,
@@ -884,6 +962,9 @@ export class MastraChatEngine {
             const out = { error: err instanceof Error ? err.message : String(err) };
             emitResult(callId, "workflow.daily-briefing.resume", false, out);
             return out;
+          } finally {
+            cleanupToolPart(callId);
+            deadline?.resume();
           }
         },
       }),
@@ -904,6 +985,7 @@ export class MastraChatEngine {
             emitResult(callId, "workflow.workspace-audit", false, out);
             return out;
           }
+          deadline?.suspend();
           try {
             const res = await this.deps.workflowEngine.startWorkflow("workspace-audit", {
               workspacePath: context.workspacePath,
@@ -915,6 +997,9 @@ export class MastraChatEngine {
             const out = { error: err instanceof Error ? err.message : String(err) };
             emitResult(callId, "workflow.workspace-audit", false, out);
             return out;
+          } finally {
+            cleanupToolPart(callId);
+            deadline?.resume();
           }
         },
       }),
@@ -983,6 +1068,7 @@ export class MastraChatEngine {
             emitResult(callId, "rag.ingest_path", false, out);
             return out;
           }
+          deadline?.suspend();
           try {
             const res = await this.deps.ragEngine.ingestPath({
               targetPath: context.path,
@@ -1000,6 +1086,9 @@ export class MastraChatEngine {
             const out = { error: err instanceof Error ? err.message : String(err) };
             emitResult(callId, "rag.ingest_path", false, out);
             return out;
+          } finally {
+            cleanupToolPart(callId);
+            deadline?.resume();
           }
         },
       }),
@@ -1060,6 +1149,7 @@ export class MastraChatEngine {
             emitResult(callId, "network.collaborate", false, out);
             return out;
           }
+          deadline?.suspend();
           try {
             const res = await this.deps.networkEngine.runTask({
               task: context.task,
@@ -1081,6 +1171,9 @@ export class MastraChatEngine {
             const out = { error: err instanceof Error ? err.message : String(err) };
             emitResult(callId, "network.collaborate", false, out);
             return out;
+          } finally {
+            cleanupToolPart(callId);
+            deadline?.resume();
           }
         },
       }),
@@ -1139,6 +1232,7 @@ export class MastraChatEngine {
           riskLevel: def.riskLevel,
           summary: `Execute MCP tool "${toolName}" with args: ${JSON.stringify(args).slice(0, 180)}`,
           payload: { args },
+          scope: buildApprovalScope(args),
           signal,
         });
 
@@ -1169,6 +1263,7 @@ export class MastraChatEngine {
         throw err;
       }
     } finally {
+      this.mastraToolParts.delete(`${sessionId}:${callId}`);
       deadline?.resume();
     }
   }

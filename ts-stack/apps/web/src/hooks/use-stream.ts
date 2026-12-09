@@ -145,6 +145,7 @@ export function useStream(
       const content = rawText.trim();
       if (!content && !attachments?.length) return;
       let localUserId: string | null = null;
+      let targetSessionId: string | null = null;
 
       try {
         const store = useOmniWorkbenchStore.getState();
@@ -159,12 +160,18 @@ export function useStream(
           });
           const created = current;
           const after = useOmniWorkbenchStore.getState();
+          after.upsertSession(created);
+          // If the user switched to another session while createSession was in
+          // flight, do not clobber the newly selected session.
+          if (after.activeSession !== null && after.activeSession.id !== created.id) {
+            return;
+          }
           after.setActiveSession(created);
           if (typeof window !== "undefined") {
             window.sessionStorage.setItem("matrix-active-session-id", created.id);
           }
-          after.upsertSession(created);
         }
+        targetSessionId = current.id;
 
         localUserId = `user-${crypto.randomUUID()}`;
         useOmniWorkbenchStore.getState().appendTranscriptEntry({
@@ -196,9 +203,10 @@ export function useStream(
         });
         // Tag the optimistic bubble with the turn's reserved id so SSE
         // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
-        // If the queued echo already arrived over SSE (it raced the 202
-        // response), drop the local duplicate instead.
+        // If the user switched sessions while the POST was in flight, skip
+        // mutating the other session's transcript.
         const afterSend = useOmniWorkbenchStore.getState();
+        if (afterSend.activeSession?.id !== targetSessionId) return;
         const echoedQueued = afterSend.transcript.some(
           (entry) => entry.id === `queued-${messageId}`,
         );
@@ -215,11 +223,20 @@ export function useStream(
         }
       } catch (err) {
         const store = useOmniWorkbenchStore.getState();
-        store.setIsRunning(false);
-        // The server never accepted this turn (e.g. SESSION_BUSY): roll back the
-        // optimistic user bubble so the transcript matches the persisted history.
-        if (localUserId) {
-          store.removeTranscriptEntry(localUserId);
+        if (targetSessionId === null || store.activeSession?.id === targetSessionId) {
+          // The server never accepted this turn (e.g. SESSION_BUSY): roll back the
+          // optimistic user bubble so the transcript matches the persisted history.
+          if (localUserId) {
+            store.removeTranscriptEntry(localUserId);
+          }
+          const afterRollback = useOmniWorkbenchStore.getState();
+          // Do not clobber isRunning if an earlier turn is still streaming or queued.
+          if (
+            afterRollback.pendingTurns === 0 &&
+            !afterRollback.transcript.some((entry) => entry.streaming)
+          ) {
+            afterRollback.setIsRunning(false);
+          }
         }
         store.notify(err instanceof Error ? err.message : "Failed to send message", "error");
       }
@@ -279,32 +296,41 @@ export function useStream(
   const recallMessage = useCallback(
     async (entryIndex: number): Promise<string | null> => {
       const store = useOmniWorkbenchStore.getState();
-      const transcript = store.transcript;
-      const target = transcript[entryIndex];
+      const target = store.transcript[entryIndex];
       if (!target || target.role !== "user") return null;
+      const targetId = target.id;
+      const sid = store.activeSession?.id ?? null;
+
       // An in-flight "stop" must finish first, otherwise the truncate below
       // races the server-side abort and fails with SESSION_BUSY.
       await omniStreamControl.abortInFlight;
 
-      const sid = store.activeSession?.id ?? null;
+      const postAbort = useOmniWorkbenchStore.getState();
+      if ((postAbort.activeSession?.id ?? null) !== sid) return null;
+      const cutIndex = postAbort.transcript.findIndex((entry) => entry.id === targetId);
+      if (cutIndex < 0) return null;
+
       // deleteCount = persisted rows removed from the END of the history. The
       // server resolves the absolute cut itself, so a session longer than the
       // 100-message window returned by GET /sessions/:id can no longer shift
       // the truncate position and destroy kept messages.
-      const deleteCount = countPersistedMessageRows(transcript.slice(entryIndex));
+      const deleteCount = countPersistedMessageRows(postAbort.transcript.slice(cutIndex));
 
       try {
         if (sid) {
           await client.truncateSession(sid, { deleteCount });
         }
         const latest = useOmniWorkbenchStore.getState();
+        if ((latest.activeSession?.id ?? null) !== sid) return null;
+        const latestCutIndex = latest.transcript.findIndex((entry) => entry.id === targetId);
+        if (latestCutIndex < 0) return null;
         latest.setIsRunning(false);
         latest.setLiveTps(0);
-        latest.setTranscript(latest.transcript.slice(0, entryIndex));
+        latest.setTranscript(latest.transcript.slice(0, latestCutIndex));
         latest.notify("已撤回对话，提示词已回填至输入框", "info");
         return target.content;
       } catch (err) {
-        store.notify(err instanceof Error ? err.message : "撤回失败", "error");
+        useOmniWorkbenchStore.getState().notify(err instanceof Error ? err.message : "撤回失败", "error");
         return null;
       }
     },
@@ -328,24 +354,35 @@ export function useStream(
       }
       if (userIndex < 0) return;
 
-      const userPrompt = transcript[userIndex]!.content;
-      const userAttachments = transcript[userIndex]!.attachments;
+      const userEntry = transcript[userIndex]!;
+      const userId = userEntry.id;
+      const userPrompt = userEntry.content;
+      const userAttachments = userEntry.attachments;
       const sid = store.activeSession?.id ?? null;
+
       // Wait for an in-flight "stop" so truncate does not race the abort.
       await omniStreamControl.abortInFlight;
-      const deleteCount = countPersistedMessageRows(transcript.slice(userIndex));
+
+      const postAbort = useOmniWorkbenchStore.getState();
+      if ((postAbort.activeSession?.id ?? null) !== sid) return;
+      const cutIndex = postAbort.transcript.findIndex((entry) => entry.id === userId);
+      if (cutIndex < 0) return;
+      const deleteCount = countPersistedMessageRows(postAbort.transcript.slice(cutIndex));
 
       try {
         if (sid) {
           await client.truncateSession(sid, { deleteCount });
         }
         const latest = useOmniWorkbenchStore.getState();
+        if ((latest.activeSession?.id ?? null) !== sid) return;
+        const latestCutIndex = latest.transcript.findIndex((entry) => entry.id === userId);
+        if (latestCutIndex < 0) return;
         latest.setIsRunning(false);
         latest.setLiveTps(0);
-        latest.setTranscript(latest.transcript.slice(0, userIndex));
+        latest.setTranscript(latest.transcript.slice(0, latestCutIndex));
         await sendMessage(userPrompt, userAttachments);
       } catch (err) {
-        store.notify(err instanceof Error ? err.message : "重做失败", "error");
+        useOmniWorkbenchStore.getState().notify(err instanceof Error ? err.message : "重做失败", "error");
       }
     },
     [client, sendMessage],
@@ -355,26 +392,34 @@ export function useStream(
     async (entryIndex: number, rawContent: string): Promise<void> => {
       const nextContent = rawContent.trim();
       const store = useOmniWorkbenchStore.getState();
-      const transcript = store.transcript;
-      const target = transcript[entryIndex];
+      const target = store.transcript[entryIndex];
       if (!nextContent || !target || target.role !== "user") return;
-
+      const targetId = target.id;
       const sid = store.activeSession?.id ?? null;
+
       // Wait for an in-flight "stop" so truncate does not race the abort.
       await omniStreamControl.abortInFlight;
-      const deleteCount = countPersistedMessageRows(transcript.slice(entryIndex));
+
+      const postAbort = useOmniWorkbenchStore.getState();
+      if ((postAbort.activeSession?.id ?? null) !== sid) return;
+      const cutIndex = postAbort.transcript.findIndex((entry) => entry.id === targetId);
+      if (cutIndex < 0) return;
+      const deleteCount = countPersistedMessageRows(postAbort.transcript.slice(cutIndex));
 
       try {
         if (sid) {
           await client.truncateSession(sid, { deleteCount });
         }
         const latest = useOmniWorkbenchStore.getState();
+        if ((latest.activeSession?.id ?? null) !== sid) return;
+        const latestCutIndex = latest.transcript.findIndex((entry) => entry.id === targetId);
+        if (latestCutIndex < 0) return;
         latest.setIsRunning(false);
         latest.setLiveTps(0);
-        latest.setTranscript(latest.transcript.slice(0, entryIndex));
+        latest.setTranscript(latest.transcript.slice(0, latestCutIndex));
         await sendMessage(nextContent);
       } catch (err) {
-        store.notify(err instanceof Error ? err.message : "修改重做失败", "error");
+        useOmniWorkbenchStore.getState().notify(err instanceof Error ? err.message : "修改重做失败", "error");
       }
     },
     [client, sendMessage],

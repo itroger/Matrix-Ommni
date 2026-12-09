@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { classifyOpencodePermissionRisk } from "../src/engines/opencode-turn-runner.ts";
 
 const WORKSPACE = "/Users/dev/projects/Matrix-AI";
@@ -48,5 +51,29 @@ describe("classifyOpencodePermissionRisk", () => {
     );
     expect(classifyOpencodePermissionRisk("someplugin_dothat", ["*"], WORKSPACE)).toBe("medium");
     expect(classifyOpencodePermissionRisk("opencode.permission", [], WORKSPACE)).toBe("medium");
+  });
+
+  test("read-like actions with empty resources fail closed to medium", () => {
+    expect(classifyOpencodePermissionRisk("read", [], WORKSPACE)).toBe("medium");
+    expect(classifyOpencodePermissionRisk("grep", ["", "   "], WORKSPACE)).toBe("medium");
+  });
+
+  test("reads through symlinks escaping workspace or pointing to sensitive files are high risk", () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-oc-root-"));
+    const outside = mkdtempSync(join(tmpdir(), "matrix-oc-outside-"));
+    try {
+      writeFileSync(join(outside, "secret.txt"), "top secret");
+      writeFileSync(join(root, ".env"), "API_KEY=123");
+      writeFileSync(join(root, "README.md"), "# ok");
+      symlinkSync(join(outside, "secret.txt"), join(root, "escape-link"), "file");
+      symlinkSync(join(root, ".env"), join(root, "env-link"), "file");
+
+      expect(classifyOpencodePermissionRisk("read", ["README.md"], root)).toBe("low");
+      expect(classifyOpencodePermissionRisk("read", ["escape-link"], root)).toBe("high");
+      expect(classifyOpencodePermissionRisk("read", ["env-link"], root)).toBe("high");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

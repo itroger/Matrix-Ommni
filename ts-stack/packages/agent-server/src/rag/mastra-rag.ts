@@ -278,7 +278,12 @@ export class MatrixRagEngine {
     } else if (stat.isDirectory()) {
       const walk = (dir: string) => {
         if (fileList.length >= maxFiles) return;
-        const entries = readdirSync(dir, { withFileTypes: true });
+        let entries;
+        try {
+          entries = readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
         for (const entry of entries) {
           if (fileList.length >= maxFiles) return;
           if (entry.name.startsWith(".")) continue;

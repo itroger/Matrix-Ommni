@@ -25,7 +25,7 @@ import threading
 from typing import List, Union
 
 import numpy as np
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 
@@ -108,8 +108,7 @@ async def guard_request(request: Request, call_next):
         )
 
     # Body size check: reject declared oversized bodies up front so a rogue
-    # client cannot exhaust memory before validation runs. Chunked requests
-    # without Content-Length are additionally capped by the input validators.
+    # client cannot exhaust memory before validation runs.
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
@@ -121,6 +120,21 @@ async def guard_request(request: Request, call_next):
                 status_code=413,
                 content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
             )
+
+    # Also enforce MAX_BODY_BYTES on the actual streamed body so chunked
+    # Transfer-Encoding requests without Content-Length cannot bypass the cap.
+    if request.method in ("POST", "PUT", "PATCH"):
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            total_bytes += len(chunk)
+            if total_bytes > MAX_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
+                )
+            chunks.append(chunk)
+        request._body = b"".join(chunks)
 
     return await call_next(request)
 
@@ -141,7 +155,7 @@ def _normalize(matrix: np.ndarray) -> np.ndarray:
     return matrix / norms
 
 
-def embed_texts(texts: List[str]) -> tuple[List[List[float]], int]:
+def embed_texts(texts: List[str], dimensions: int | None = None) -> tuple[List[List[float]], int]:
     import mlx.core as mx
 
     model, tokenizer = _ensure_model()
@@ -167,6 +181,16 @@ def embed_texts(texts: List[str]) -> tuple[List[List[float]], int]:
     if TARGET_DIMENSIONS:
         target = int(TARGET_DIMENSIONS)
         matrix = np.stack([_fit_dimensions(row, target) for row in matrix])
+
+    if dimensions is not None:
+        native_dim = matrix.shape[1]
+        if dimensions <= 0 or dimensions > native_dim:
+            raise HTTPException(
+                status_code=400,
+                detail=f"dimensions must be between 1 and {native_dim}",
+            )
+        if dimensions < native_dim:
+            matrix = matrix[:, :dimensions]
 
     matrix = _normalize(matrix)
     return matrix.tolist(), token_count
@@ -219,11 +243,13 @@ def list_models():
 
 @app.post("/v1/embeddings")
 def create_embeddings(req: EmbeddingRequest):
+    if req.dimensions is not None and req.dimensions <= 0:
+        raise HTTPException(status_code=400, detail="dimensions must be a positive integer")
     texts = [req.input] if isinstance(req.input, str) else list(req.input)
     if not texts:
         return {"object": "list", "data": [], "model": MODEL_ID, "usage": {"prompt_tokens": 0, "total_tokens": 0}}
 
-    vectors, token_count = embed_texts(texts)
+    vectors, token_count = embed_texts(texts, dimensions=req.dimensions)
     return {
         "object": "list",
         "data": [

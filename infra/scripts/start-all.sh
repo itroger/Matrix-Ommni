@@ -140,13 +140,13 @@ else
   echo "        ⚠ mlx-embeddings not installed; embeddings fall back to local hash (pip3 install mlx-embeddings)"
 fi
 
-# 2.6 Local MLX Image Generation (:8082, mflux / FLUX 3 Image Klein)
-# Heavy service (~20 GB weights, lazy model load). Skipped unless mflux is
-# installed; the image.generate/image.edit MCP tools then report the service
-# as unreachable instead of silently hanging.
+# 2.6 Local MLX Image Generation (:8082, mlx-vlm / FLUX 3 Image Klein)
+# Heavy service (~20 GB weights, lazy model load). Skipped unless mlx-vlm with
+# FLUX 3 pipeline support is installed; the image.generate/image.edit MCP tools
+# then report the service as unreachable instead of silently hanging.
 if curl -sf "http://127.0.0.1:${MLX_IMAGE_PORT:-8082}/health" >/dev/null 2>&1; then
   echo "        ✓ mlx-imagegen already running on :${MLX_IMAGE_PORT:-8082}"
-elif python3 -c "import mflux" >/dev/null 2>&1; then
+elif python3 -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
   echo "        Starting mlx-imagegen on :${MLX_IMAGE_PORT:-8082} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16})..."
   if bash "$SCRIPT_DIR/restart-imagegen.sh" >/dev/null 2>&1; then
     echo "        ✓ mlx-imagegen ready (model loads lazily on first request)"
@@ -220,13 +220,21 @@ if wait_port_free "$SERVER_PORT"; then
     >"$LOG_DIR/agent-server.log" 2>&1 &
   echo $! >"$LOG_DIR/agent-server.pid"
 
+  SERVER_READY=0
   for _ in $(seq 1 30); do
     if curl -sf "http://127.0.0.1:${SERVER_PORT}/health" >/dev/null 2>&1; then
+      SERVER_READY=1
       break
     fi
     sleep 0.5
   done
-  echo "        ✓ agent-server ready"
+  if [ "$SERVER_READY" -eq 1 ]; then
+    echo "        ✓ agent-server ready"
+  else
+    echo "        ✗ agent-server did not become ready on :${SERVER_PORT} ($LOG_DIR/agent-server.log)"
+    tail -n 20 "$LOG_DIR/agent-server.log" || true
+    exit 1
+  fi
 else
   echo "  [3/6] ⚠ port ${SERVER_PORT} still held by an old process; leaving it as-is"
 fi
@@ -239,10 +247,18 @@ fi
 # cleanup tooling and must not hold secrets.
 KEYCHAIN_SERVICE="com.matrix-agent.server"
 KEYCHAIN_ACCOUNT="local-api-token"
-if [ -n "${OMNI_AUTH_TOKEN:-}" ] && [ "${OMNI_AUTH_TOKEN}" != "change-me-in-tailscale-or-local" ]; then
-  printf 'add-generic-password -U -s %s -a %s -w %s\n' \
-    "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$OMNI_AUTH_TOKEN" \
+store_keychain_token() {
+  local token="$1"
+  token="${token//$'\r'/}"
+  token="${token//$'\n'/}"
+  local escaped="${token//\\/\\\\}"
+  escaped="${escaped//\"/\\\"}"
+  printf 'add-generic-password -U -s "%s" -a "%s" -w "%s"\n' \
+    "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$escaped" \
     | security -i -q >/dev/null 2>&1 || true
+}
+if [ -n "${OMNI_AUTH_TOKEN:-}" ] && [ "${OMNI_AUTH_TOKEN}" != "change-me-in-tailscale-or-local" ]; then
+  store_keychain_token "$OMNI_AUTH_TOKEN"
   # NOTE: never export this as NEXT_PUBLIC_* — Next.js inlines those into the
   # unauthenticated browser bundle. The web UI fetches it server-side via the
   # loopback-only /api/local-token route instead.
@@ -251,9 +267,7 @@ else
   if [ -z "$OMNI_AUTH_TOKEN" ] && [ -f "$LOG_DIR/auth-token" ]; then
     OMNI_AUTH_TOKEN="$(tr -d '[:space:]' < "$LOG_DIR/auth-token")"
     if [ -n "$OMNI_AUTH_TOKEN" ]; then
-      printf 'add-generic-password -U -s %s -a %s -w %s\n' \
-        "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$OMNI_AUTH_TOKEN" \
-        | security -i -q >/dev/null 2>&1 || true
+      store_keychain_token "$OMNI_AUTH_TOKEN"
       rm -f "$LOG_DIR/auth-token"
     fi
   fi

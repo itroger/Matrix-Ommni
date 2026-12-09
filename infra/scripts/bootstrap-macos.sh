@@ -54,7 +54,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "[3/4] Applying 001_init.sql..."
-psql -d omni_agent -f "$SCRIPT_DIR/../postgres/001_init.sql"
+psql -d omni_agent -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/../postgres/001_init.sql"
 
 # 4. mlx-lm / mlx-embeddings check
 if ! python3 -c "import mlx_lm" >/dev/null 2>&1; then

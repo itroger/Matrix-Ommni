@@ -8,6 +8,7 @@ import SwiftUI
 public struct MatrixIOSWorkbenchView: View {
     @Bindable var store: OmniSessionStore
     let liveActivity: MatrixLiveActivityManager
+    var onServerReconfigured: (() -> Void)? = nil
 
     @State private var draft = ""
     @State private var speech = SpeechInputController()
@@ -15,6 +16,7 @@ public struct MatrixIOSWorkbenchView: View {
     @State private var showSettings = false
     @State private var serverURLText = ""
     @State private var authTokenText = ""
+    @State private var settingsError: String?
     @State private var expandedActivityIds: Set<String> = []
 
     public var body: some View {
@@ -437,25 +439,44 @@ public struct MatrixIOSWorkbenchView: View {
                 } header: {
                     Text("Tailscale / 局域网后端地址")
                 } footer: {
-                    Text("地址与令牌会持久保存，重启 App 后自动连接。留空 Token 时本地回环仍可免鉴权访问。")
-                        .font(.caption2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let settingsError {
+                            Text(settingsError)
+                                .font(.caption2)
+                                .foregroundStyle(.red)
+                        }
+                        Text("地址与令牌会持久保存，重启 App 后自动连接。留空 Token 时本地回环仍可免鉴权访问。")
+                            .font(.caption2)
+                    }
                 }
             }
             .navigationTitle("连接设置")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { showSettings = false }
+                    Button("取消") {
+                        settingsError = nil
+                        showSettings = false
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
-                        if let url = URL(string: serverURLText.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                            let configuration = OmniServerConfiguration(
-                                baseURL: url,
-                                authToken: authTokenText.isEmpty ? nil : authTokenText
-                            )
-                            ServerConnectionSettings.savedConfiguration = configuration
-                            store.reconfigure(configuration)
+                        let trimmed = serverURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let url = URL(string: trimmed),
+                              let scheme = url.scheme?.lowercased(),
+                              scheme == "http" || scheme == "https",
+                              let host = url.host,
+                              !host.isEmpty else {
+                            settingsError = "请输入有效的 http:// 或 https:// 服务器地址"
+                            return
                         }
+                        settingsError = nil
+                        let configuration = OmniServerConfiguration(
+                            baseURL: url,
+                            authToken: authTokenText.isEmpty ? nil : authTokenText
+                        )
+                        ServerConnectionSettings.savedConfiguration = configuration
+                        store.reconfigure(configuration)
+                        onServerReconfigured?()
                         showSettings = false
                     }
                 }

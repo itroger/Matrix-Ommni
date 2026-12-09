@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { Mastra } from "@mastra/core";
 import { createStep, createWorkflow, type Run } from "@mastra/core/workflows";
@@ -11,7 +11,9 @@ import type {
   PgVectorStore,
 } from "@matrix-agent/core-infra";
 import {
+  assertPathInsideRoots,
   getAllowedWorkspaceRoots,
+  isSensitiveFilePath,
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
 import type { ModelTier } from "@matrix-agent/shared-types";
@@ -178,7 +180,13 @@ export class MatrixWorkflowEngine {
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const output = (await run.start({ inputData: inputData as any })) as any;
+    let output: any;
+    try {
+      output = await run.start({ inputData: inputData as any });
+    } catch (err) {
+      this.activeRuns.delete(run.runId);
+      throw err;
+    }
     const suspendedStepId = Array.isArray(output?.suspended?.[0])
       ? output.suspended[0][0]
       : undefined;
@@ -186,7 +194,7 @@ export class MatrixWorkflowEngine {
       ? output?.steps?.[suspendedStepId]?.suspendPayload
       : undefined;
 
-    if (output?.status === "success" || output?.status === "failed") {
+    if (output?.status !== "suspended") {
       this.activeRuns.delete(run.runId);
     }
 
@@ -233,12 +241,18 @@ export class MatrixWorkflowEngine {
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const output = (await run.resume({
-      step: stepId,
-      resumeData: resumeData as any,
-    })) as any;
+    let output: any;
+    try {
+      output = await run.resume({
+        step: stepId,
+        resumeData: resumeData as any,
+      });
+    } catch (err) {
+      this.activeRuns.delete(runId);
+      throw err;
+    }
 
-    if (output?.status === "success" || output?.status === "failed") {
+    if (output?.status !== "suspended") {
       this.activeRuns.delete(runId);
     }
 
@@ -480,9 +494,19 @@ export class MatrixWorkflowEngine {
           ? readdirSync(ws).filter((n) => !n.startsWith(".") && n !== "node_modules").slice(0, 40)
           : [];
         const readmePath = resolve(ws, "README.md");
-        const readmeExcerpt = existsSync(readmePath)
-          ? readFileSync(readmePath, "utf8").slice(0, 3000)
-          : "";
+        let readmeExcerpt = "";
+        if (existsSync(readmePath)) {
+          const allowedRoots = getAllowedWorkspaceRoots(this.deps.config);
+          try {
+            assertPathInsideRoots(allowedRoots, readmePath);
+            const realReadme = realpathSync(readmePath);
+            if (!isSensitiveFilePath(readmePath) && !isSensitiveFilePath(realReadme)) {
+              readmeExcerpt = readFileSync(realReadme, "utf8").slice(0, 3000);
+            }
+          } catch {
+            // Symlink escaping allowed roots or unreadable README: skip safely.
+          }
+        }
         const gitRes = await this.deps.mcpRegistry
           .invokeTool("git.status", { workspacePath: ws })
           .catch((e) => ({ error: String(e) }));

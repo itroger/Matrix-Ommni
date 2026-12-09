@@ -4,6 +4,42 @@ import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-t
 import type { CoreConfig } from "../config.ts";
 import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
 
+function rewriteMlxSseLine(line: string): string {
+  const hasCarriageReturn = line.endsWith("\r");
+  const cleanLine = hasCarriageReturn ? line.slice(0, -1) : line;
+  if (!cleanLine.startsWith("data:")) return line;
+  const raw = cleanLine.slice(5).trim();
+  if (!raw || raw === "[DONE]") return line;
+  try {
+    const parsed = JSON.parse(raw) as {
+      choices?: Array<{
+        delta?: Record<string, unknown>;
+        message?: Record<string, unknown>;
+      }>;
+    };
+    if (!Array.isArray(parsed.choices)) return line;
+    let modified = false;
+    for (const choice of parsed.choices) {
+      for (const target of [choice?.delta, choice?.message]) {
+        if (
+          target &&
+          typeof target === "object" &&
+          "reasoning" in target &&
+          !("reasoning_content" in target)
+        ) {
+          target.reasoning_content = target.reasoning;
+          delete target.reasoning;
+          modified = true;
+        }
+      }
+    }
+    if (!modified) return line;
+    return `data: ${JSON.stringify(parsed)}${hasCarriageReturn ? "\r" : ""}`;
+  } catch {
+    return line;
+  }
+}
+
 /**
  * Normalizes `mlx_lm.server` SSE chunks so `"reasoning":` (used by mlx-lm for Gemma 4 / QwQ)
  * is mapped to `"reasoning_content":` expected by `@ai-sdk/openai-compatible`.
@@ -17,17 +53,23 @@ const mlxCompatFetch = (async (input: string | URL | Request, init?: RequestInit
 
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
+  let buffer = "";
   const transformed = res.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
-        const text = decoder.decode(chunk, { stream: true });
-        const normalized = text.replace(/"reasoning":/g, '"reasoning_content":');
-        controller.enqueue(encoder.encode(normalized));
+        buffer += decoder.decode(chunk, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        if (lines.length > 0) {
+          const out = `${lines.map(rewriteMlxSseLine).join("\n")}\n`;
+          controller.enqueue(encoder.encode(out));
+        }
       },
       flush(controller) {
-        const tail = decoder.decode();
-        if (tail) {
-          controller.enqueue(encoder.encode(tail.replace(/"reasoning":/g, '"reasoning_content":')));
+        buffer += decoder.decode();
+        if (buffer.length > 0) {
+          controller.enqueue(encoder.encode(rewriteMlxSseLine(buffer)));
+          buffer = "";
         }
       },
     }),
@@ -319,13 +361,12 @@ export class ModelRouter {
 
   private async probeHealth(url: string): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
     const start = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
       const res = await fetch(url, {
         signal: controller.signal,
       });
-      clearTimeout(timer);
       return {
         ok: res.ok,
         latencyMs: Date.now() - start,
@@ -337,6 +378,8 @@ export class ModelRouter {
         latencyMs: Date.now() - start,
         error: err instanceof Error ? err.message : String(err),
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

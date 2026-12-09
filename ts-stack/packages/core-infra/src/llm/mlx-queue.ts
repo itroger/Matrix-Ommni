@@ -14,6 +14,7 @@ interface QueuedTask<T> {
   priority: QueuePriority;
   enqueuedAt: number;
   signal?: AbortSignal;
+  detachAbort?: () => void;
   fn: () => Promise<T>;
   resolve: (value: T | PromiseLike<T>) => void;
   reject: (reason?: unknown) => void;
@@ -76,6 +77,7 @@ export class MLXSerialQueue {
           }
         };
         signal.addEventListener("abort", onAbort, { once: true });
+        task.detachAbort = () => signal.removeEventListener("abort", onAbort);
       }
 
       // Insert maintaining priority order (FIFO within same priority)
@@ -105,6 +107,8 @@ export class MLXSerialQueue {
     if (this.activeTask !== null) return;
     const next = this.queue.shift();
     if (!next) return;
+    next.detachAbort?.();
+    next.detachAbort = undefined;
 
     if (next.signal?.aborted) {
       next.reject(new Error(`MLX task "${next.label}" aborted before start`));

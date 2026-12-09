@@ -21,6 +21,7 @@ import type {
   PgVectorStore,
 } from "@matrix-agent/core-infra";
 import {
+  expandUserPath,
   getAllowedWorkspaceRoots,
   isInsideAllowedRoots,
   resolveWorkspacePathInsideRoots,
@@ -45,6 +46,20 @@ export interface CoreRoutesDeps {
   turns: SessionTurnQueue;
   /** Set while delete/truncate is stopping a turn, so partial output is discarded. */
   discardPartialOnStop: Set<string>;
+}
+
+const MAX_MESSAGE_CONTENT_LENGTH = 500_000;
+const MAX_ATTACHMENT_BASE64_LENGTH = 15 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENTS_BASE64_LENGTH = 30 * 1024 * 1024;
+const SAFE_MIME_REGEX =
+  /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/i;
+
+async function readJsonBody(c: Context): Promise<{ ok: true; data: unknown } | { ok: false }> {
+  try {
+    return { ok: true, data: await c.req.json() };
+  } catch {
+    return { ok: false };
+  }
 }
 
 /**
@@ -72,7 +87,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // browser (OMNI_WORKSPACE_ROOTS, defaulting to $HOME). Without this, a
   // client could point Code mode at arbitrary directories like / or /etc.
   const allowedRoots = getAllowedWorkspaceRoots(config);
-  const configuredDefaultWorkspace = resolve(config.OPENCODE_DEFAULT_WORKSPACE);
+  const configuredDefaultWorkspace = resolve(expandUserPath(config.OPENCODE_DEFAULT_WORKSPACE));
   const defaultWorkspace = isInsideAllowedRoots(
     allowedRoots,
     configuredDefaultWorkspace,
@@ -185,7 +200,9 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // Sessions & Mode Switching (Chat <-> Code)
   // ---------------------------------------------------------------------------
   app.post("/api/v1/sessions", async (c) => {
-    const parsed = CreateSessionRequestSchema.safeParse(await c.req.json());
+    const body = await readJsonBody(c);
+    if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
+    const parsed = CreateSessionRequestSchema.safeParse(body.data);
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
@@ -296,38 +313,12 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
 
   app.patch("/api/v1/sessions/:id/mode", async (c) => {
     const sessionId = c.req.param("id");
-    const existing = await store.getSession(sessionId);
-    if (!existing) return c.json({ error: "Session not found" }, 404);
+    const body = await readJsonBody(c);
+    if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
 
-    const parsed = SwitchModeRequestSchema.safeParse(await c.req.json());
+    const parsed = SwitchModeRequestSchema.safeParse(body.data);
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
-    }
-
-    if (existing.mode !== parsed.data.mode) {
-      // Reject only while a turn is in flight: the MemoryBridge exists precisely
-      // to digest the existing conversation when switching modes mid-session,
-      // so prior messages must not block the switch.
-      const hasPendingTurns = turns.hasPendingTurns(sessionId) || turns.isStopping(sessionId);
-      if (hasPendingTurns) {
-        return c.json(
-          {
-            error: "Cannot switch mode while a turn is in flight. Wait for it to finish or stop it first.",
-            code: "SESSION_BUSY",
-          },
-          409,
-        );
-      }
-    }
-
-    let bridgedMemoryCount = 0;
-    if (parsed.data.syncMemory && existing.mode !== parsed.data.mode) {
-      const syncResult = await memoryBridge.syncOnModeSwitch(
-        sessionId,
-        existing.mode,
-        parsed.data.mode,
-      );
-      bridgedMemoryCount = syncResult.entriesSynced;
     }
 
     let switchedWorkspacePath: string | undefined;
@@ -339,21 +330,72 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
       switchedWorkspacePath = resolved;
     }
 
-    const updated = await store.updateSessionMode(
-      sessionId,
-      parsed.data.mode,
-      switchedWorkspacePath,
-    );
-    if (!updated) return c.json({ error: "Failed to update session" }, 500);
+    const existingBeforeLock = await store.getSession(sessionId);
+    if (!existingBeforeLock) return c.json({ error: "Session not found" }, 404);
 
-    bus.emit(sessionId, "mode.switched", {
-      from: existing.mode,
-      to: updated.mode,
-      bridgedMemoryCount,
-    });
-    bus.emit(sessionId, "session.updated", { session: updated });
+    if (
+      existingBeforeLock.mode !== parsed.data.mode &&
+      (turns.hasPendingTurns(sessionId) || turns.isStopping(sessionId))
+    ) {
+      // Reject only while a turn is in flight: the MemoryBridge exists precisely
+      // to digest the existing conversation when switching modes mid-session,
+      // so prior messages must not block the switch.
+      return c.json(
+        {
+          error: "Cannot switch mode while a turn is in flight. Wait for it to finish or stop it first.",
+          code: "SESSION_BUSY",
+        },
+        409,
+      );
+    }
 
-    return c.json({ session: updated, bridgedMemoryCount });
+    try {
+      const { value } = await turns.runExclusive(sessionId, async () => {
+        const existing = await store.getSession(sessionId);
+        if (!existing) return { status: 404 as const };
+
+        let bridgedMemoryCount = 0;
+        if (parsed.data.syncMemory && existing.mode !== parsed.data.mode) {
+          const syncResult = await memoryBridge.syncOnModeSwitch(
+            sessionId,
+            existing.mode,
+            parsed.data.mode,
+          );
+          bridgedMemoryCount = syncResult.entriesSynced;
+        }
+
+        const updated = await store.updateSessionMode(
+          sessionId,
+          parsed.data.mode,
+          switchedWorkspacePath,
+        );
+        if (!updated) return { status: 500 as const };
+
+        bus.emit(sessionId, "mode.switched", {
+          from: existing.mode,
+          to: updated.mode,
+          bridgedMemoryCount,
+        });
+        bus.emit(sessionId, "session.updated", { session: updated });
+
+        return { status: 200 as const, session: updated, bridgedMemoryCount };
+      });
+
+      if (value.status === 404) return c.json({ error: "Session not found" }, 404);
+      if (value.status === 500) return c.json({ error: "Failed to update session" }, 500);
+      return c.json({ session: value.session, bridgedMemoryCount: value.bridgedMemoryCount });
+    } catch (err) {
+      if (err instanceof SessionBusyError) {
+        return c.json(
+          {
+            error: "Cannot switch mode while a turn is in flight. Wait for it to finish or stop it first.",
+            code: "SESSION_BUSY",
+          },
+          409,
+        );
+      }
+      throw err;
+    }
   });
 
   // ---------------------------------------------------------------------------
@@ -364,9 +406,40 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
 
-    const parsed = SendMessageRequestSchema.safeParse(await c.req.json());
+    const body = await readJsonBody(c);
+    if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
+
+    const parsed = SendMessageRequestSchema.safeParse(body.data);
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    if (parsed.data.content.length > MAX_MESSAGE_CONTENT_LENGTH) {
+      return c.json(
+        { error: `Message content exceeds maximum length of ${MAX_MESSAGE_CONTENT_LENGTH} characters` },
+        400,
+      );
+    }
+
+    let totalAttachmentBytes = 0;
+    for (const attachment of parsed.data.attachments ?? []) {
+      const mime = attachment.mime.trim();
+      if (!SAFE_MIME_REGEX.test(mime)) {
+        return c.json({ error: `Invalid attachment MIME type: ${attachment.mime}` }, 400);
+      }
+      if (mime.toLowerCase() === "image/svg+xml") {
+        return c.json({ error: "SVG attachments are not permitted" }, 400);
+      }
+      if (attachment.data.length > MAX_ATTACHMENT_BASE64_LENGTH) {
+        return c.json(
+          { error: `Attachment "${attachment.name}" exceeds maximum allowed size` },
+          400,
+        );
+      }
+      totalAttachmentBytes += attachment.data.length;
+      if (totalAttachmentBytes > MAX_TOTAL_ATTACHMENTS_BASE64_LENGTH) {
+        return c.json({ error: "Total attachments size exceeds maximum allowed limit" }, 400);
+      }
     }
 
     const assistantMessageId = crypto.randomUUID();
@@ -488,7 +561,9 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
 
   app.post("/api/v1/approvals/:id/decision", async (c) => {
     const approvalId = c.req.param("id");
-    const parsed = ApprovalDecisionRequestSchema.safeParse(await c.req.json());
+    const body = await readJsonBody(c);
+    if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
+    const parsed = ApprovalDecisionRequestSchema.safeParse(body.data);
     if (!parsed.success) {
       return c.json({ error: "Invalid decision", details: parsed.error.flatten() }, 400);
     }
@@ -511,14 +586,39 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     const lastEventId = c.req.header("Last-Event-ID") ?? null;
 
     return streamSSE(c, async (stream) => {
-      const unsubscribe = bus.subscribe(
+      let cleanedUp = false;
+      let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+      let resolveStream: (() => void) | undefined;
+      let unsubscribe: (() => void) | undefined;
+
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (heartbeatTimer !== undefined) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = undefined;
+        }
+        unsubscribe?.();
+        resolveStream?.();
+      };
+
+      const closed = new Promise<void>((resolve) => {
+        resolveStream = resolve;
+      });
+
+      stream.onAbort(cleanup);
+
+      unsubscribe = bus.subscribe(
         sessionId,
         (event) => {
-          void stream.writeSSE({
-            id: event.eventId,
-            event: event.type,
-            data: JSON.stringify(event),
-          });
+          if (cleanedUp) return;
+          void stream
+            .writeSSE({
+              id: event.eventId,
+              event: event.type,
+              data: JSON.stringify(event),
+            })
+            .catch(cleanup);
         },
         lastEventId,
       );
@@ -542,21 +642,22 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
 
       // Flush the initial SSE frame immediately so HTTP clients resolve headers
       // without waiting for the first heartbeat interval.
-      await sendHeartbeat();
+      try {
+        await sendHeartbeat();
+      } catch {
+        cleanup();
+        return;
+      }
 
-      const heartbeatTimer = setInterval(() => {
-        void sendHeartbeat();
+      if (cleanedUp) return;
+
+      heartbeatTimer = setInterval(() => {
+        if (cleanedUp) return;
+        void sendHeartbeat().catch(cleanup);
       }, 20_000);
 
-      stream.onAbort(() => {
-        clearInterval(heartbeatTimer);
-        unsubscribe();
-      });
-
       // Keep the stream open until the client disconnects.
-      await new Promise<void>((resolveStream) => {
-        stream.onAbort(() => resolveStream());
-      });
+      await closed;
     });
   };
 

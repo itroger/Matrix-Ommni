@@ -48,6 +48,22 @@ for _ in $(seq 1 15); do
   fi
   sleep 1
 done
+if [ -n "$(listeners_on_port)" ]; then
+  echo "Port :${PORT} still occupied after SIGTERM; escalating to SIGKILL..."
+  for pid in $(listeners_on_port); do
+    kill -9 "$pid" 2>/dev/null || true
+  done
+  for _ in $(seq 1 5); do
+    if [ -z "$(listeners_on_port)" ]; then
+      break
+    fi
+    sleep 1
+  done
+  if [ -n "$(listeners_on_port)" ]; then
+    echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port | tr '\n' ' '))"
+    exit 1
+  fi
+fi
 
 echo "Starting mlx_vlm.server on :${PORT} (model: ${MODEL})..."
 if command -v mlx_vlm.server >/dev/null 2>&1; then
@@ -69,11 +85,12 @@ echo $! >"$PID_FILE"
 # completions fail with 503, so the only trustworthy readiness signal is a real
 # generation returning HTTP 200. The `model` field is required by the server's
 # request schema (a probe without it is rejected with 422).
+PROBE_PAYLOAD="$(python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1], "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}))' "$MODEL")"
 probe_generation() {
   curl -s -o /dev/null -w '%{http_code}' --max-time 60 -X POST \
     "http://127.0.0.1:${PORT}/v1/chat/completions" \
     -H 'Content-Type: application/json' \
-    -d "{\"model\":\"${MODEL}\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":1}" \
+    -d "$PROBE_PAYLOAD" \
     2>/dev/null || true
 }
 

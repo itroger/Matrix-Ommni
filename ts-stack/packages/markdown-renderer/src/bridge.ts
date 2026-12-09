@@ -84,19 +84,12 @@ export class NativeChatStore {
   // -- Command application (called by NativeBridge.dispatch) ---------------
 
   setMessages(messages: ChatMessage[]): void {
-    // Full load / session switch. Replace by identity where possible so
-    // Streamdown's per-message memo survives a session refresh.
-    const byId = new Map(this._messages.map((m) => [m.id, m]));
+    // Full load / session switch. Produce fresh immutable objects so omitted
+    // optional fields do not linger and React.memo comparisons stay accurate.
     this._messages = messages
       .slice()
       .sort((a, b) => a.order - b.order)
-      .map((incoming) => {
-        const existing = byId.get(incoming.id);
-        if (!existing) return incoming;
-        // Mutate the existing object so React keeps its subtree.
-        Object.assign(existing, incoming);
-        return existing;
-      });
+      .map((incoming) => ({ ...incoming }));
     this.bump();
   }
 
@@ -199,13 +192,18 @@ export class SmartScroller {
   private pinned = true;
   private rafId: number | null = null;
   private readonly threshold = 80; // px from bottom considered "at bottom"
+  private readonly handleScroll: () => void;
+  private readonly resizeObserver: ResizeObserver;
+  private mutationObserver: MutationObserver | null = null;
+  private observedChild: Element | null = null;
 
   constructor(private container: HTMLElement) {
-    container.addEventListener("scroll", () => this.onScroll(), { passive: true });
+    this.handleScroll = () => this.onScroll();
+    container.addEventListener("scroll", this.handleScroll, { passive: true });
     // Content growth (streaming chunks) and view resizing both re-pin.
-    const observer = new ResizeObserver(() => this.scheduleStabilize());
-    observer.observe(container);
-    this.observeContentChild(observer);
+    this.resizeObserver = new ResizeObserver(() => this.scheduleStabilize());
+    this.resizeObserver.observe(container);
+    this.observeContentChild(this.resizeObserver);
   }
 
   /**
@@ -217,17 +215,34 @@ export class SmartScroller {
    * A MutationObserver bridges the mount race (and React root swaps).
    */
   private observeContentChild(observer: ResizeObserver): void {
-    let observed: Element | null = null;
     const sync = (): void => {
       const child = this.container.firstElementChild;
-      if (child && child !== observed) {
-        observed = child;
-        observer.observe(child);
+      if (child !== this.observedChild) {
+        if (this.observedChild) {
+          observer.unobserve(this.observedChild);
+        }
+        this.observedChild = child;
+        if (child) {
+          observer.observe(child);
+        }
       }
     };
     sync();
-    const mutations = new MutationObserver(sync);
-    mutations.observe(this.container, { childList: true });
+    this.mutationObserver = new MutationObserver(sync);
+    this.mutationObserver.observe(this.container, { childList: true });
+  }
+
+  /** Release DOM listeners, observers, and any pending animation frame. */
+  dispose(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.container.removeEventListener("scroll", this.handleScroll);
+    this.mutationObserver?.disconnect();
+    this.mutationObserver = null;
+    this.resizeObserver.disconnect();
+    this.observedChild = null;
   }
 
   /** The scroll container this scroller is bound to (React mounts inside it). */
@@ -360,10 +375,18 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
         }
       },
       openLink(url) {
+        let parsed: URL;
+        try {
+          parsed = new URL(url);
+        } catch {
+          return;
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+        const safeUrl = parsed.toString();
         // In WebView the native layer routes http(s) to the default
         // browser via WKNavigationDelegate; this covers programmatic opens.
-        postEvent("openLink", { url });
-        if (!isNativeHosted()) window.open(url, "_blank", "noopener");
+        postEvent("openLink", { url: safeUrl });
+        if (!isNativeHosted()) window.open(safeUrl, "_blank", "noopener,noreferrer");
       },
       fileAction(action, filePath, line) {
         postEvent("fileAction", { action, filePath, line });

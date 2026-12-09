@@ -15,7 +15,7 @@ export interface TurnQueueDeps {
   /** Runs one engine turn. Must resolve/reject when the turn is finished. */
   runTurn: TurnRunner;
   /** Reports engine failures without aborting the rest of the queue. */
-  onTurnError: (sessionId: string, err: unknown) => void;
+  onTurnError: (sessionId: string, err: unknown) => void | Promise<void>;
   /**
    * Runs once a session has no active turn (abort/delete/truncate). May persist
    * a partial answer, so the queue awaits it before letting maintenance run.
@@ -298,7 +298,11 @@ export class SessionTurnQueue {
         await this.runTurn(next);
       } catch (err) {
         if (!next.abortController.signal.aborted) {
-          this.deps.onTurnError(sessionId, err);
+          try {
+            await this.deps.onTurnError(sessionId, err);
+          } catch {
+            // Never let error reporting abort the queue's finally cleanup.
+          }
         }
       } finally {
         const active = this.active.get(sessionId);

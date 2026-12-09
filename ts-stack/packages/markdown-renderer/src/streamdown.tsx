@@ -98,7 +98,18 @@ export const STREAMDOWN_CONTROLS: NonNullable<ComponentProps<typeof Streamdown>[
 // img-src header (apps/web/next.config.ts) and the WKWebView bundle via a
 // CSP meta tag (apps/webview/index.html).
 
-const IMAGE_SCHEME_ALLOWLIST = /^(data:image\/|blob:|app:\/\/local\/)/i;
+const IMAGE_SCHEME_ALLOWLIST =
+  /^(data:image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|ico)[;,]|blob:|app:\/\/local\/)/i;
+
+/** True when a URL parses with an explicit http: or https: scheme. */
+export function isHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 /** True when a markdown image src may be fetched and rendered inline. */
 export function isSafeImageSrc(src: string): boolean {
@@ -117,20 +128,32 @@ export const STREAMDOWN_COMPONENTS: NonNullable<ComponentProps<typeof Streamdown
   img: ({ src, alt }) => {
     if (!src || typeof src !== "string") return null;
     if (!isSafeImageSrc(src)) {
-      // External image: never fetch. Offer the URL as an explicit link so
-      // the reference stays visible without a network request.
+      // External image: never fetch. Offer http(s) URLs as an explicit link so
+      // the reference stays visible without a network request; render any other
+      // scheme (javascript:, data:, file:, custom) as non-clickable text.
       const label = typeof alt === "string" && alt.trim() ? alt.trim() : "External image (not loaded automatically)";
+      if (isHttpUrl(src)) {
+        return (
+          <a
+            href={src}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="my-1 inline-flex max-w-full items-center gap-1 truncate rounded-lg border border-border px-2 py-0.5 text-xs text-ink-muted underline decoration-dotted"
+            title={src}
+          >
+            <span aria-hidden>🖼</span>
+            <span className="truncate">{label}</span>
+          </a>
+        );
+      }
       return (
-        <a
-          href={src}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="my-1 inline-flex max-w-full items-center gap-1 truncate rounded-lg border border-border px-2 py-0.5 text-xs text-ink-muted underline decoration-dotted"
-          title={src}
+        <span
+          className="my-1 inline-flex max-w-full items-center gap-1 truncate rounded-lg border border-border px-2 py-0.5 text-xs text-ink-muted"
+          title={label}
         >
           <span aria-hidden>🖼</span>
           <span className="truncate">{label}</span>
-        </a>
+        </span>
       );
     }
     return (

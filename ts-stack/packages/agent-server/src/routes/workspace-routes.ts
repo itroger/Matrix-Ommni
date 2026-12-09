@@ -93,8 +93,31 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
         ],
         { stdout: "pipe", stderr: "pipe" },
       );
-      const stdout = await new Response(proc.stdout).text();
-      const exitCode = await proc.exited;
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          proc.kill();
+        } catch {
+          // Process may have already exited.
+        }
+      }, 60_000);
+      let stdout = "";
+      let exitCode = 1;
+      try {
+        const [out, , code] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        stdout = out;
+        exitCode = code;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (timedOut) {
+        return c.json({ path: null, cancelled: true, timedOut: true });
+      }
       if (exitCode !== 0) {
         return c.json({ path: null, cancelled: true });
       }

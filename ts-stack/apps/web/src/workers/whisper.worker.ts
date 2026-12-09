@@ -56,6 +56,7 @@ env.allowLocalModels = false;
 
 let asr: AutomaticSpeechRecognitionPipeline | null = null;
 let loadPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
+let transcribeChain: Promise<void> = Promise.resolve();
 
 async function detectWebgpu(): Promise<boolean> {
   if (typeof navigator === "undefined" || !("gpu" in navigator)) return false;
@@ -129,24 +130,28 @@ workerSelf.onmessage = (event: MessageEvent<InboundMessage>) => {
     return;
   }
   if (message.type === "transcribe") {
-    void ensurePipeline()
-      .then(async (active) => {
-        const output = await active(message.audio, {
-          language: whisperLanguage(message.language),
-          task: "transcribe",
-          chunk_length_s: 30,
-          stride_length_s: 5,
-          return_timestamps: false,
-        });
-        const text = Array.isArray(output) ? output[0]?.text ?? "" : output.text ?? "";
-        workerSelf.postMessage({ type: "result", id: message.id, text });
-      })
-      .catch((err: unknown) => {
-        workerSelf.postMessage({
-          type: "error",
-          id: message.id,
-          message: err instanceof Error ? err.message : "Whisper 识别失败",
-        });
-      });
+    // Serialize inference on the worker side so ONNX/WebGPU sessions never
+    // overlap even if multiple transcribe messages are queued back-to-back.
+    transcribeChain = transcribeChain.then(() =>
+      ensurePipeline()
+        .then(async (active) => {
+          const output = await active(message.audio, {
+            language: whisperLanguage(message.language),
+            task: "transcribe",
+            chunk_length_s: 30,
+            stride_length_s: 5,
+            return_timestamps: false,
+          });
+          const text = Array.isArray(output) ? output[0]?.text ?? "" : output.text ?? "";
+          workerSelf.postMessage({ type: "result", id: message.id, text });
+        })
+        .catch((err: unknown) => {
+          workerSelf.postMessage({
+            type: "error",
+            id: message.id,
+            message: err instanceof Error ? err.message : "Whisper 识别失败",
+          });
+        }),
+    );
   }
 };
