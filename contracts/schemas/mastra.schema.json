@@ -144,7 +144,15 @@
         "id": { "type": "string" },
         "name": { "type": "string" },
         "description": { "type": "string" },
-        "supportsSuspendResume": { "type": "boolean" }
+        "supportsSuspendResume": { "type": "boolean" },
+        "controlFlow": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
       }
     },
     "WorkflowSuspendPayload": {
@@ -164,7 +172,27 @@
         "savedToMemory": { "type": "boolean" },
         "title": { "type": "string" },
         "briefingMarkdown": { "type": "string" },
-        "reportMarkdown": { "type": "string" }
+        "reportMarkdown": { "type": "string" },
+        "workspacePath": { "type": "string" },
+        "auditMode": { "type": "string" },
+        "iterations": { "type": "integer" },
+        "approved": { "type": "boolean" },
+        "topic": { "type": "string" },
+        "findingsCount": { "type": "integer" }
+      }
+    },
+    "WorkflowStreamEventEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "workflowId", "type", "timestamp"],
+      "properties": {
+        "runId": { "type": "string" },
+        "workflowId": { "type": "string" },
+        "type": { "type": "string" },
+        "stepId": { "type": "string" },
+        "status": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "payload": { "x-any": true }
       }
     },
     "WorkflowRunResult": {

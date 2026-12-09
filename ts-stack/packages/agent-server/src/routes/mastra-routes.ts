@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
 import type { PgVectorStore } from "@matrix-agent/core-infra";
 import {
   EvalsBatchRequestSchema,
@@ -17,7 +18,7 @@ import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { streamToBuffer, type MatrixVoiceEngine } from "../voice/mastra-voice.ts";
-import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
+import { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
 export interface MastraRoutesDeps {
   store: PgVectorStore;
@@ -165,10 +166,15 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   // ---------------------------------------------------------------------------
-  // Mastra vNext Workflows (Start / Suspend / Resume)
+  // Mastra vNext Workflows (Registry / Start / Stream / Watch / Suspend / Resume)
   // ---------------------------------------------------------------------------
   app.get("/api/v1/workflows", (c) => {
-    return c.json({ workflows: workflowEngine.listWorkflows() });
+    const includeSubWorkflows = c.req.query("includeSubWorkflows") === "true";
+    return c.json({ workflows: workflowEngine.listWorkflows({ includeSubWorkflows }) });
+  });
+
+  app.get("/api/v1/workflows/runs", (c) => {
+    return c.json({ runs: workflowEngine.listRuns() });
   });
 
   app.post("/api/v1/workflows/:id/run", async (c) => {
@@ -186,6 +192,55 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
         400,
       );
     }
+  });
+
+  app.post("/api/v1/workflows/:id/stream", async (c) => {
+    const workflowId = c.req.param("id");
+    const parsed = RunWorkflowRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+    if (!workflowEngine.hasWorkflow(workflowId)) {
+      return c.json({ error: `Workflow "${workflowId}" is not registered` }, 404);
+    }
+
+    let handle: Awaited<ReturnType<MatrixWorkflowEngine["startWorkflowStream"]>>;
+    try {
+      handle = await workflowEngine.startWorkflowStream(workflowId, parsed.data);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Failed to start workflow stream" },
+        400,
+      );
+    }
+
+    return streamSSE(c, async (sse) => {
+      try {
+        for await (const event of handle.stream) {
+          await sse.writeSSE({
+            event: event.type,
+            data: JSON.stringify(event),
+          });
+        }
+        const outcome = await handle.result;
+        await sse.writeSSE({
+          event: "workflow-outcome",
+          data: JSON.stringify(outcome),
+        });
+      } catch (err) {
+        await sse.writeSSE({
+          event: "workflow-error",
+          data: JSON.stringify({
+            runId: handle.runId,
+            workflowId,
+            type: "workflow-error",
+            status: "failed",
+            timestamp: new Date().toISOString(),
+            payload: { message: err instanceof Error ? err.message : String(err) },
+          }),
+        });
+      }
+    });
   });
 
   app.post("/api/v1/workflows/:id/runs/:runId/resume", async (c) => {
@@ -209,6 +264,129 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
         400,
       );
     }
+  });
+
+  app.post("/api/v1/workflows/:id/runs/:runId/resume-stream", async (c) => {
+    const workflowId = c.req.param("id");
+    const runId = c.req.param("runId");
+    const parsed = ResumeWorkflowRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    let handle: Awaited<ReturnType<MatrixWorkflowEngine["resumeWorkflowStream"]>>;
+    try {
+      handle = await workflowEngine.resumeWorkflowStream(
+        workflowId,
+        runId,
+        parsed.data.stepId,
+        parsed.data.resumeData,
+      );
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Failed to resume workflow stream" },
+        400,
+      );
+    }
+
+    return streamSSE(c, async (sse) => {
+      try {
+        for await (const event of handle.stream) {
+          await sse.writeSSE({
+            event: event.type,
+            data: JSON.stringify(event),
+          });
+        }
+        const outcome = await handle.result;
+        await sse.writeSSE({
+          event: "workflow-outcome",
+          data: JSON.stringify(outcome),
+        });
+      } catch (err) {
+        await sse.writeSSE({
+          event: "workflow-error",
+          data: JSON.stringify({
+            runId,
+            workflowId,
+            type: "workflow-error",
+            status: "failed",
+            timestamp: new Date().toISOString(),
+            payload: { message: err instanceof Error ? err.message : String(err) },
+          }),
+        });
+      }
+    });
+  });
+
+  app.get("/api/v1/workflows/:id/runs/:runId/watch", (c) => {
+    const workflowId = c.req.param("id");
+    const runId = c.req.param("runId");
+    const state = workflowEngine.getRunState(runId);
+    if (!state || state.workflowId !== workflowId) {
+      return c.json({ error: `Workflow run "${runId}" not found for "${workflowId}"` }, 404);
+    }
+
+    return streamSSE(c, async (sse) => {
+      let closed = false;
+      const queue: Array<ReturnType<typeof JSON.stringify> extends string ? { event: string; data: string; terminal: boolean } : never> = [];
+      let wake: (() => void) | null = null;
+
+      const push = (eventName: string, data: unknown, terminal: boolean) => {
+        queue.push({ event: eventName, data: JSON.stringify(data), terminal });
+        if (wake) {
+          const fn = wake;
+          wake = null;
+          fn();
+        }
+      };
+
+      const unwatch = workflowEngine.watchWorkflowRun(
+        runId,
+        (evt) => {
+          push(evt.type, evt, MatrixWorkflowEngine.isTerminalEvent(evt));
+        },
+        { replay: true },
+      );
+
+      sse.onAbort(() => {
+        closed = true;
+        unwatch();
+        if (wake) {
+          const fn = wake;
+          wake = null;
+          fn();
+        }
+      });
+
+      try {
+        while (!closed) {
+          while (queue.length > 0 && !closed) {
+            const item = queue.shift()!;
+            await sse.writeSSE({ event: item.event, data: item.data });
+            if (item.terminal) {
+              // If replaying a run that suspended and later resumed, keep draining queued events
+              const isSuspendedReplay =
+                item.event === "workflow-step-suspended" &&
+                (queue.length > 0 || workflowEngine.getRunState(runId)?.status !== "suspended");
+              if (!isSuspendedReplay) {
+                closed = true;
+                break;
+              }
+            }
+          }
+          if (closed) break;
+          const latest = workflowEngine.getRunState(runId);
+          if (!latest || (latest.status !== "running" && queue.length === 0)) {
+            break;
+          }
+          await new Promise<void>((resolveWait) => {
+            wake = resolveWait;
+          });
+        }
+      } finally {
+        unwatch();
+      }
+    });
   });
 
   // ---------------------------------------------------------------------------

@@ -314,7 +314,9 @@ export const WorkflowSummarySchema = z.object({
   "id": z.string(),
   "name": z.string(),
   "description": z.string(),
-  "supportsSuspendResume": z.boolean()
+  "supportsSuspendResume": z.boolean(),
+  "controlFlow": z.array(z.string()).optional(),
+  "tags": z.array(z.string()).optional()
 });
 export type WorkflowSummary = z.infer<typeof WorkflowSummarySchema>;
 
@@ -330,9 +332,26 @@ export const WorkflowRunOutputSchema = z.object({
   "savedToMemory": z.boolean().optional(),
   "title": z.string().optional(),
   "briefingMarkdown": z.string().optional(),
-  "reportMarkdown": z.string().optional()
+  "reportMarkdown": z.string().optional(),
+  "workspacePath": z.string().optional(),
+  "auditMode": z.string().optional(),
+  "iterations": z.number().int().optional(),
+  "approved": z.boolean().optional(),
+  "topic": z.string().optional(),
+  "findingsCount": z.number().int().optional()
 });
 export type WorkflowRunOutput = z.infer<typeof WorkflowRunOutputSchema>;
+
+export const WorkflowStreamEventEnvelopeSchema = z.object({
+  "runId": z.string(),
+  "workflowId": z.string(),
+  "type": z.string(),
+  "stepId": z.string().optional(),
+  "status": z.string().optional(),
+  "timestamp": z.string(),
+  "payload": z.unknown().optional()
+});
+export type WorkflowStreamEventEnvelope = z.infer<typeof WorkflowStreamEventEnvelopeSchema>;
 
 export const WorkflowRunResultSchema = z.object({
   "runId": z.string(),

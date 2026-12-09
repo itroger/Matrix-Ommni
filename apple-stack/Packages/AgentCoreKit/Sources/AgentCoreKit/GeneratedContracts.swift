@@ -611,17 +611,23 @@ public struct WorkflowSummary: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let description: String
     public let supportsSuspendResume: Bool
+    public let controlFlow: [String]?
+    public let tags: [String]?
 
     public init(
         id: String,
         name: String,
         description: String,
-        supportsSuspendResume: Bool
+        supportsSuspendResume: Bool,
+        controlFlow: [String]? = nil,
+        tags: [String]? = nil
     ) {
         self.id = id
         self.name = name
         self.description = description
         self.supportsSuspendResume = supportsSuspendResume
+        self.controlFlow = controlFlow
+        self.tags = tags
     }
 }
 
@@ -647,19 +653,65 @@ public struct WorkflowRunOutput: Codable, Sendable, Equatable {
     public let title: String?
     public let briefingMarkdown: String?
     public let reportMarkdown: String?
+    public let workspacePath: String?
+    public let auditMode: String?
+    public let iterations: Int?
+    public let approved: Bool?
+    public let topic: String?
+    public let findingsCount: Int?
 
     public init(
         savedToNotes: Bool? = nil,
         savedToMemory: Bool? = nil,
         title: String? = nil,
         briefingMarkdown: String? = nil,
-        reportMarkdown: String? = nil
+        reportMarkdown: String? = nil,
+        workspacePath: String? = nil,
+        auditMode: String? = nil,
+        iterations: Int? = nil,
+        approved: Bool? = nil,
+        topic: String? = nil,
+        findingsCount: Int? = nil
     ) {
         self.savedToNotes = savedToNotes
         self.savedToMemory = savedToMemory
         self.title = title
         self.briefingMarkdown = briefingMarkdown
         self.reportMarkdown = reportMarkdown
+        self.workspacePath = workspacePath
+        self.auditMode = auditMode
+        self.iterations = iterations
+        self.approved = approved
+        self.topic = topic
+        self.findingsCount = findingsCount
+    }
+}
+
+public struct WorkflowStreamEventEnvelope: Codable, Sendable, Equatable {
+    public let runId: String
+    public let workflowId: String
+    public let type: String
+    public let stepId: String?
+    public let status: String?
+    public let timestamp: String
+    public let payload: JSONValue?
+
+    public init(
+        runId: String,
+        workflowId: String,
+        type: String,
+        stepId: String? = nil,
+        status: String? = nil,
+        timestamp: String,
+        payload: JSONValue? = nil
+    ) {
+        self.runId = runId
+        self.workflowId = workflowId
+        self.type = type
+        self.stepId = stepId
+        self.status = status
+        self.timestamp = timestamp
+        self.payload = payload
     }
 }
 

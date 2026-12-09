@@ -17,6 +17,7 @@ import type {
   TelemetrySpanRecord,
   TelemetrySummary,
   WorkflowRunResult,
+  WorkflowStreamEventEnvelope,
   WorkflowSummary,
   HealthStatus,
   TranscriptEntry,
@@ -236,6 +237,7 @@ export function WorkflowsPanel({
   const [runningId, setRunningId] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [lastRun, setLastRun] = useState<WorkflowRunResult | null>(null);
+  const [streamEvents, setStreamEvents] = useState<WorkflowStreamEventEnvelope[]>([]);
   const [customTitle, setCustomTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -259,14 +261,17 @@ export function WorkflowsPanel({
   const handleRun = async (wf: WorkflowSummary) => {
     setRunningId(wf.id);
     setError(null);
+    setStreamEvents([]);
     try {
       const input: Record<string, unknown> = {
         modelTier,
       };
-      if (wf.id === "workspace-audit" && workspacePath) {
+      if ((wf.id === "workspace-audit" || wf.id === "daily-briefing") && workspacePath) {
         input.workspacePath = workspacePath;
       }
-      const res = await client.runWorkflow(wf.id, input);
+      const res = await client.streamWorkflow(wf.id, input, (evt) => {
+        setStreamEvents((prev) => [...prev.slice(-49), evt]);
+      });
       setLastRun(res);
       if (res.suspendPayload?.suggestedTitle) {
         setCustomTitle(String(res.suspendPayload.suggestedTitle));
@@ -284,10 +289,18 @@ export function WorkflowsPanel({
     setError(null);
     try {
       const stepId = lastRun.suspendedSteps?.[0]?.[0] ?? "save-to-notes";
-      const res = await client.resumeWorkflow(lastRun.workflowId, lastRun.runId, stepId, {
-        approved,
-        customTitle: customTitle.trim() || undefined,
-      });
+      const res = await client.resumeWorkflowStream(
+        lastRun.workflowId,
+        lastRun.runId,
+        stepId,
+        {
+          approved,
+          customTitle: customTitle.trim() || undefined,
+        },
+        (evt) => {
+          setStreamEvents((prev) => [...prev.slice(-49), evt]);
+        },
+      );
       setLastRun(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "恢复工作流失败");
@@ -295,6 +308,21 @@ export function WorkflowsPanel({
       setResuming(false);
     }
   };
+
+  const stepStatusList = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const evt of streamEvents) {
+      if (!evt.stepId) continue;
+      if (evt.status) {
+        map.set(evt.stepId, evt.status);
+      } else if (evt.type === "workflow-step-start") {
+        map.set(evt.stepId, "running");
+      } else if (evt.type === "workflow-step-finish" && map.get(evt.stepId) === "running") {
+        map.set(evt.stepId, "success");
+      }
+    }
+    return Array.from(map.entries());
+  }, [streamEvents]);
 
   const previewMarkdown =
     lastRun?.suspendPayload?.briefingPreview ??
@@ -337,6 +365,15 @@ export function WorkflowsPanel({
                     <p className="mt-1 text-[11px] leading-relaxed text-ink-dim">
                       {wf.description}
                     </p>
+                    {wf.controlFlow && wf.controlFlow.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {wf.controlFlow.map((cf) => (
+                          <Badge key={cf} variant="muted">
+                            {cf}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <Button
                     variant="primary"
@@ -353,6 +390,36 @@ export function WorkflowsPanel({
           })
         )}
       </div>
+
+      {/* Live Streaming Step Timeline */}
+      {stepStatusList.length > 0 && (
+        <section className="rounded-xl border border-border bg-surface p-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-ink">实时步骤状态流</span>
+            <span className="font-mono text-[10px] text-ink-dim">
+              {streamEvents.length} events
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {stepStatusList.map(([stepId, status]) => (
+              <Badge
+                key={stepId}
+                variant={
+                  status === "success"
+                    ? "success"
+                    : status === "suspended"
+                      ? "warning"
+                      : status === "failed"
+                        ? "danger"
+                        : "muted"
+                }
+              >
+                {stepId}: {status}
+              </Badge>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Live Run Output & Suspend/Resume Approval Card */}
       {lastRun && (

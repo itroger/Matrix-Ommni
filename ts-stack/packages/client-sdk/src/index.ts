@@ -50,6 +50,7 @@ import {
   type VoiceTtsRequest,
   type WorkflowSummary,
   type WorkflowRunResult,
+  type WorkflowStreamEventEnvelope,
   type WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
 
@@ -74,6 +75,7 @@ export type {
   MemorySearchHit,
   WorkflowSummary,
   WorkflowRunResult,
+  WorkflowStreamEventEnvelope,
   RagStats,
   RagDocumentSummary,
   RagSearchHit,
@@ -703,6 +705,122 @@ export class OmniClient {
     );
     if (!res.ok) throw new Error(`resumeWorkflow failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as WorkflowRunResult;
+  }
+
+  private async consumeWorkflowSSE(
+    res: Response,
+    onEvent?: (event: WorkflowStreamEventEnvelope) => void,
+  ): Promise<WorkflowRunResult | null> {
+    if (!res.body) return null;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let outcome: WorkflowRunResult | null = null;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+
+        for (const block of blocks) {
+          let eventName = "";
+          const dataLines: string[] = [];
+          for (const rawLine of block.split("\n")) {
+            const line = rawLine.trimEnd();
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (dataLines.length === 0) continue;
+          const rawData = dataLines.join("\n");
+          try {
+            const parsed = JSON.parse(rawData);
+            if (eventName === "workflow-outcome") {
+              outcome = parsed as WorkflowRunResult;
+            } else if (onEvent) {
+              onEvent(parsed as WorkflowStreamEventEnvelope);
+            }
+          } catch {
+            // Ignore malformed SSE frame
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    return outcome;
+  }
+
+  async streamWorkflow(
+    workflowId: string,
+    input: Record<string, unknown> = {},
+    onEvent?: (event: WorkflowStreamEventEnvelope) => void,
+    signal?: AbortSignal,
+  ): Promise<WorkflowRunResult> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/stream`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(input),
+        signal,
+      },
+    );
+    if (!res.ok) throw new Error(`streamWorkflow failed: ${res.status} ${await res.text()}`);
+    const outcome = await this.consumeWorkflowSSE(res, onEvent);
+    if (!outcome) {
+      throw new Error("streamWorkflow ended without receiving workflow-outcome");
+    }
+    return outcome;
+  }
+
+  async resumeWorkflowStream(
+    workflowId: string,
+    runId: string,
+    stepId: string,
+    resumeData: Record<string, unknown>,
+    onEvent?: (event: WorkflowStreamEventEnvelope) => void,
+    signal?: AbortSignal,
+  ): Promise<WorkflowRunResult> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/resume-stream`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({ stepId, resumeData }),
+        signal,
+      },
+    );
+    if (!res.ok) throw new Error(`resumeWorkflowStream failed: ${res.status} ${await res.text()}`);
+    const outcome = await this.consumeWorkflowSSE(res, onEvent);
+    if (!outcome) {
+      throw new Error("resumeWorkflowStream ended without receiving workflow-outcome");
+    }
+    return outcome;
+  }
+
+  async watchWorkflowRun(
+    workflowId: string,
+    runId: string,
+    onEvent: (event: WorkflowStreamEventEnvelope) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/watch`,
+      {
+        method: "GET",
+        headers: this.headers(),
+        signal,
+      },
+    );
+    if (!res.ok) throw new Error(`watchWorkflowRun failed: ${res.status} ${await res.text()}`);
+    await this.consumeWorkflowSSE(res, onEvent);
   }
 
   // ---------------------------------------------------------------------------
