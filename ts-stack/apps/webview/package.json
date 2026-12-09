@@ -12,7 +12,7 @@
   "dependencies": {
     "@matrix-agent/markdown-renderer": "workspace:*",
     "@matrix-agent/shared-types": "workspace:*",
-    "katex": "^0.19.1",
+    "katex": "^0.16.27",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "streamdown": "2.8.1"
