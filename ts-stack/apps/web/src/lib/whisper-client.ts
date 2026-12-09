@@ -9,7 +9,7 @@
  */
 
 export interface WhisperProgress {
-  /** Aggregated 0..1 download progress across all model shards. */
+  /** Aggregated 0..1 download progress, emitted by transformers.js v4. */
   fraction: number;
 }
 
@@ -20,8 +20,7 @@ export interface WhisperClientEvents {
 }
 
 interface WorkerOutbound {
-  type: "progress" | "ready" | "result" | "error";
-  file?: string;
+  type: "progress_total" | "ready" | "result" | "error";
   loaded?: number;
   total?: number;
   device?: string;
@@ -40,7 +39,6 @@ export class WhisperClient {
   private events: WhisperClientEvents = {};
   private nextId = 1;
   private pending = new Map<number, PendingTranscription>();
-  private fileTotals = new Map<string, { loaded: number; total: number }>();
   private ready = false;
   private readyPromise: Promise<string> | null = null;
 
@@ -99,7 +97,6 @@ export class WhisperClient {
     this.pending.clear();
     this.ready = false;
     this.readyPromise = null;
-    this.fileTotals.clear();
     this.worker?.terminate();
     this.worker = null;
   }
@@ -111,15 +108,10 @@ export class WhisperClient {
     );
     worker.onmessage = (event: MessageEvent<WorkerOutbound>) => {
       const data = event.data;
-      if (data.type === "progress" && data.file && data.total) {
-        this.fileTotals.set(data.file, { loaded: data.loaded ?? 0, total: data.total });
-        let loaded = 0;
-        let total = 0;
-        for (const shard of this.fileTotals.values()) {
-          loaded += shard.loaded;
-          total += shard.total;
-        }
-        this.events.onProgress?.({ fraction: total > 0 ? loaded / total : 0 });
+      if (data.type === "progress_total" && data.total) {
+        // Aggregate emitted by transformers.js v4; clamp for float jitter.
+        const fraction = Math.min(1, (data.loaded ?? 0) / data.total);
+        this.events.onProgress?.({ fraction });
         return;
       }
       if (data.type === "ready" && data.device) {

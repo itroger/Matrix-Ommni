@@ -318,34 +318,39 @@ export function Sidebar({
                     return (
                       <div
                         key={session.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-current={active ? "true" : undefined}
+                        onClick={() => {
+                          setMenuState(null);
+                          onSelectSession(session.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setMenuState(null);
+                            onSelectSession(session.id);
+                          }
+                        }}
                         className={cn(
                           // Fixed row height: the ⋯ trigger appears on hover
                           // without changing the item's height (no list jitter).
-                          "group relative flex h-10 w-full items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors",
+                          "group relative flex h-10 w-full cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-2 text-left transition-colors",
                           active || isMenuOpen
                             ? "bg-surface-active/90 text-ink font-medium"
                             : "text-ink-muted hover:bg-surface-active/75 hover:text-ink",
                         )}
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuState(null);
-                            onSelectSession(session.id);
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
-                        >
-                          <span
-                            className={cn(
-                              "h-1.5 w-1.5 shrink-0 rounded-full",
-                              isCode ? "bg-amber" : "bg-terracotta",
-                            )}
-                            title={isCode ? "Code" : "Chat"}
-                          />
-                          <span className="min-w-0 flex-1 truncate text-[13px]">
-                            {session.title || session.id.slice(0, 8)}
-                          </span>
-                        </button>
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 shrink-0 rounded-full",
+                            isCode ? "bg-amber" : "bg-terracotta",
+                          )}
+                          title={isCode ? "Code" : "Chat"}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[13px]">
+                          {session.title || session.id.slice(0, 8)}
+                        </span>
 
                         {/* Relative time when idle, cross-faded to the ⋯ trigger
                             on hover — opacity swap keeps the layout static. */}

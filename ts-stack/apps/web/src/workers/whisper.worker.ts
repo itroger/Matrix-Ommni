@@ -9,7 +9,7 @@
  *
  * Protocol (main thread <-> worker):
  *   -> { type: "load", modelId?: string }        begin model init
- *   <- { type: "progress", file, loaded, total } download/compile progress
+ *   <- { type: "progress_total", loaded, total } aggregate download progress
  *   <- { type: "ready", device }                  pipeline usable
  *   -> { type: "transcribe", id, audio, language? } Float32Array PCM 16k
  *   <- { type: "result", id, text }               transcription
@@ -74,11 +74,13 @@ async function loadPipeline(modelId: string): Promise<{ pipeline: AutomaticSpeec
   const options: Parameters<typeof pipeline>[2] = {
     device,
     dtype: useWebgpu ? WEBGPU_DTYPE : WASM_DTYPE,
-    progress_callback: (info: { status?: string; file?: string; loaded?: number; total?: number }) => {
-      if (info.status === "progress" && info.file && info.total) {
+    // transformers.js v4 wraps this callback and emits `progress_total`
+    // events with byte-accurate progress aggregated across ALL files of the
+    // pipeline (weights, tokenizer, config, …) — no manual shard bookkeeping.
+    progress_callback: (info: { status?: string; loaded?: number; total?: number }) => {
+      if (info.status === "progress_total" && info.total) {
         workerSelf.postMessage({
-          type: "progress",
-          file: info.file,
+          type: "progress_total",
           loaded: info.loaded ?? 0,
           total: info.total,
         });
