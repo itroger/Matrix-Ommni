@@ -17,7 +17,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string; Icon: 
   { id: "workflows", label: "工作流", hint: "晨报与项目巡检流程", Icon: BranchIcon },
   { id: "rag", label: "知识库", hint: "本地文档入库与语义检索", Icon: BooksIcon },
   { id: "network", label: "协作", hint: "多智能体委派协作", Icon: NetworkNodesIcon },
-  { id: "mcp", label: "MCP", hint: "工具注册表与 OpenCode 服务器", Icon: PuzzleIcon },
+  { id: "mcp", label: "MCP", hint: "工具服务", Icon: PuzzleIcon },
   { id: "observability", label: "观测", hint: "Evals 质量评分与链路追踪", Icon: PulseIcon },
   { id: "logs", label: "日志", hint: "服务端运行日志流", Icon: SFTerminalIcon },
 ];

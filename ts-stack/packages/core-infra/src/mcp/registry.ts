@@ -254,7 +254,7 @@ export class MCPRegistry {
     this.registerTool({
       name: "apple.notes.list",
       serverId: "builtin-apple",
-      description: "List recent Apple Notes titles on macOS via AppleScript.",
+      description: "通过 AppleScript 列出 macOS 备忘录中最近的标题。",
       riskLevel: "low",
       inputSchema: {
         type: "object",
@@ -285,7 +285,7 @@ export class MCPRegistry {
     this.registerTool({
       name: "apple.calendar.today",
       serverId: "builtin-apple",
-      description: "Read today's macOS Calendar events via AppleScript.",
+      description: "通过 AppleScript 读取 macOS 日历中今日的日程事件。",
       riskLevel: "low",
       inputSchema: { type: "object", properties: {} },
       execute: async () => {
@@ -313,7 +313,7 @@ export class MCPRegistry {
     this.registerTool({
       name: "apple.notes.create",
       serverId: "builtin-apple",
-      description: "Create a new note in macOS Notes app via AppleScript.",
+      description: "通过 AppleScript 在 macOS 备忘录中创建一条新备忘。",
       riskLevel: "medium",
       inputSchema: {
         type: "object",
@@ -340,22 +340,22 @@ export class MCPRegistry {
       name: "apple.browser.search",
       serverId: "builtin-apple",
       description:
-        "Open Google Chrome (or default macOS browser) and search the web for a query.",
+        "打开 Google Chrome（或 macOS 默认浏览器）并在网页中搜索查询内容。",
       riskLevel: "low",
       inputSchema: {
         type: "object",
         required: ["query"],
         properties: {
-          query: { type: "string", description: "Search keywords to look up in the browser" },
+          query: { type: "string", description: "要在浏览器中搜索的关键词" },
           browser: {
             type: "string",
             description:
-              'macOS browser app name (allowlisted: Google Chrome, Safari, Firefox, Arc, Brave, Edge, etc.). Unknown names use the system default browser.',
+              "macOS 浏览器应用名称（白名单：Google Chrome、Safari、Firefox、Arc、Brave、Edge 等）。未知名称将使用系统默认浏览器。",
           },
           engine: {
             type: "string",
             enum: ["google", "bing", "baidu"],
-            description: "Search engine to use (defaults to google)",
+            description: "要使用的搜索引擎（默认为 google）",
           },
         },
       },
@@ -381,17 +381,17 @@ export class MCPRegistry {
     this.registerTool({
       name: "apple.browser.open_url",
       serverId: "builtin-apple",
-      description: "Open a specific http/https URL in Google Chrome (or default macOS browser).",
+      description: "在 Google Chrome（或 macOS 默认浏览器）中打开指定的 http/https 网址。",
       riskLevel: "low",
       inputSchema: {
         type: "object",
         required: ["url"],
         properties: {
-          url: { type: "string", description: "Full http:// or https:// URL to open" },
+          url: { type: "string", description: "要打开的完整 http:// 或 https:// 网址" },
           browser: {
             type: "string",
             description:
-              'macOS browser app name (allowlisted: Google Chrome, Safari, Firefox, Arc, Brave, Edge, etc.). Unknown names use the system default browser.',
+              "macOS 浏览器应用名称（白名单：Google Chrome、Safari、Firefox、Arc、Brave、Edge 等）。未知名称将使用系统默认浏览器。",
           },
         },
       },
@@ -409,7 +409,7 @@ export class MCPRegistry {
     this.registerTool({
       name: "apple.app.open",
       serverId: "builtin-apple",
-      description: 'Launch or focus a macOS application by name (e.g. "Google Chrome", "Notes", "Calendar"). Requires user approval.',
+      description: "按名称启动或聚焦一个 macOS 应用（例如“Google Chrome”、“备忘录”、“日历”）。需要用户批准。",
       // `open -a <name>` can launch any installed app, so this cannot be
       // treated as a read-only/low-risk tool; medium routes it through the
       // approval gate on every call.
@@ -418,7 +418,7 @@ export class MCPRegistry {
         type: "object",
         required: ["appName"],
         properties: {
-          appName: { type: "string", description: "macOS application name" },
+          appName: { type: "string", description: "macOS 应用名称" },
         },
       },
       execute: async (args) => {
@@ -438,38 +438,38 @@ export class MCPRegistry {
     const sizeProperties = {
       width: {
         type: "number",
-        description: "Canvas width in pixels; must be a multiple of 16 (default 1024)",
+        description: "画布宽度（像素）；必须是 16 的倍数（默认 1024）",
       },
       height: {
         type: "number",
-        description: "Canvas height in pixels; must be a multiple of 16 (default 1024)",
+        description: "画布高度（像素）；必须是 16 的倍数（默认 1024）",
       },
       steps: {
         type: "number",
-        description: "Sampling steps, 1–50 (default 16; 4 is fast, 16 is the trained optimum)",
+        description: "采样步数，1–50（默认 16；4 较快，16 为训练最佳值）",
       },
       seed: {
         type: "number",
-        description: "Optional deterministic seed; omit for a random one",
+        description: "可选的固定随机种子；省略则随机生成",
       },
     };
 
     const upsampleProperty = {
       type: "boolean",
       description:
-        "Prompt upsampling via the local FLUX 3 Klein PUP model (default on). " +
-        "A short vivid request is enough — PUP expands it into the full scene caption the image model works best with. " +
-        "Set false only when the prompt is already a finished caption that must be sent verbatim.",
+        "通过本地 FLUX 3 Klein PUP 模型进行提示词扩写（默认开启）。" +
+        "只需简短生动的描述——PUP 会将其扩写为图像模型最擅长的完整场景说明。" +
+        "仅当提示词已是必须原样发送的完整说明时才设为 false。",
     };
 
     this.registerTool({
       name: "image.generate",
       serverId: "builtin-imagegen",
       description:
-        "Generate an image from a text request with the local FLUX 3 Image Klein model. " +
-        "A short vivid request (subject, setting, mood) is enough: the FLUX 3 Klein prompt upsampler (PUP) expands it " +
-        "into the detailed caption Klein works best with before sampling, and the response reports both prompts. " +
-        "Takes 1–3 minutes; the result includes the saved file path and inline PNG data.",
+        "使用本地 FLUX 3 Image Klein 模型根据文字请求生成图像。" +
+        "只需简短生动的描述（主体、场景、氛围）：FLUX 3 Klein 提示词扩写器（PUP）会在采样前" +
+        "将其扩写为 Klein 最擅长的详细说明，响应中会同时返回扩写前后的两个提示词。" +
+        "耗时约 1–3 分钟；结果包含保存的文件路径和内联 PNG 数据。",
       riskLevel: "low",
       inputSchema: {
         type: "object",
@@ -477,7 +477,7 @@ export class MCPRegistry {
         properties: {
           prompt: {
             type: "string",
-            description: "The image request; short and concrete is fine (auto-expanded by PUP)",
+            description: "图像请求；简短具体即可（由 PUP 自动扩写）",
           },
           upsample: upsampleProperty,
           ...sizeProperties,
@@ -505,11 +505,11 @@ export class MCPRegistry {
       name: "image.edit",
       serverId: "builtin-imagegen",
       description:
-        "Edit or compose images with the local FLUX 3 Image Klein model: takes 1–10 reference " +
-        "image paths and a short description of the desired RESULT. The FLUX 3 Klein prompt upsampler (PUP) " +
-        "sees the references too and expands the request into the grounded editing instruction Klein expects " +
-        "(default on; disable with upsample=false to send the prompt verbatim). " +
-        "Reference paths must be absolute paths of existing image files. Takes 1–3 minutes.",
+        "使用本地 FLUX 3 Image Klein 模型编辑或合成图像：接收 1–10 个参考图像路径，" +
+        "以及一段对期望结果的简短描述。FLUX 3 Klein 提示词扩写器（PUP）同样会参考这些图像，" +
+        "将请求扩写为 Klein 期望的、基于参考图像的编辑指令" +
+        "（默认开启；设置 upsample=false 可原样发送提示词）。" +
+        "参考路径必须是已存在图像文件的绝对路径。耗时约 1–3 分钟。",
       riskLevel: "low",
       inputSchema: {
         type: "object",
@@ -517,12 +517,12 @@ export class MCPRegistry {
         properties: {
           prompt: {
             type: "string",
-            description: "Short description of the target image (auto-expanded by PUP, grounded in the references)",
+            description: "对目标图像的简短描述（由 PUP 自动扩写，并基于参考图像）",
           },
           imagePaths: {
             type: "array",
             items: { type: "string" },
-            description: "1–10 absolute paths of reference images (png/jpg/webp)",
+            description: "1–10 个参考图像的绝对路径（png/jpg/webp）",
           },
           upsample: upsampleProperty,
           ...sizeProperties,
@@ -552,7 +552,7 @@ export class MCPRegistry {
     this.registerTool({
       name: "git.status",
       serverId: "builtin-git",
-      description: "Inspect git status of a local workspace path.",
+      description: "查看本地工作区路径的 git 状态。",
       riskLevel: "low",
       inputSchema: {
         type: "object",

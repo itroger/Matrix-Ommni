@@ -23,7 +23,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
         case .workflows: return "晨报与项目巡检流程"
         case .rag: return "本地文档入库与语义检索"
         case .network: return "多智能体委派协作"
-        case .mcp: return "工具注册表与 OpenCode 服务器"
+        case .mcp: return "工具服务"
         case .observability: return "Evals 质量评分与链路追踪"
         case .logs: return "服务端运行日志流"
         }
