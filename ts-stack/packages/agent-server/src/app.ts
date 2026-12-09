@@ -17,6 +17,7 @@ import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mcp/mastra-mcp.ts";
+import { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
@@ -45,6 +46,7 @@ export interface AgentServerRuntime {
   app: Hono;
   config: CoreConfig;
   store: PgVectorStore;
+  memoryEngine: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
@@ -97,13 +99,19 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   }
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
-  const memoryBridge = new MemoryBridge(store, bus);
 
   // Requests that timed out while the server was offline must not reappear as
   // pending after a restart. Do not block startup if the DB is still warming up.
   void store.expireStaleApprovals().catch(() => {});
 
   const telemetry = new MatrixTelemetry(store);
+  const memoryEngine = new MatrixMemoryEngine({
+    config,
+    embedder,
+    modelRouter,
+    telemetry,
+  });
+  const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
   const evalsEngine = new MatrixEvalsEngine({ store, telemetry, modelRouter });
   const voiceEngine = new MatrixVoiceEngine({
     config,
@@ -115,6 +123,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     modelRouter,
     store,
+    memoryEngine,
     mcpHub,
   });
 
@@ -129,6 +138,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
     store,
+    memoryEngine,
     mcpHub,
     ragEngine,
     evalsEngine,
@@ -141,6 +151,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     localModels,
     vlmModels,
     store,
+    memoryEngine,
     mcpHub,
     approvalGate,
     memoryBridge,
@@ -315,6 +326,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // ---------------------------------------------------------------------------
   registerMastraRoutes(app, {
     store,
+    memoryEngine,
     workflowEngine,
     ragEngine,
     networkEngine,
@@ -327,6 +339,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     embedder,
     store,
+    memoryEngine,
     modelRouter,
     mcpHub,
     imageGen,
@@ -395,5 +408,5 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     return { ok: true };
   };
 
-  return { app, config, store, mcpHub, bus, voiceEngine, authorizeWebSocketRequest };
+  return { app, config, store, memoryEngine, mcpHub, bus, voiceEngine, authorizeWebSocketRequest };
 }

@@ -17,11 +17,13 @@ import {
 } from "@matrix-agent/core-infra";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 
 export interface WorkflowDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
   store: PgVectorStore;
+  memoryEngine?: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
 }
 
@@ -307,7 +309,9 @@ export class MatrixWorkflowEngine {
         const [calRes, notesRes, workingMemory, gitRes] = await Promise.all([
           this.deps.mcpHub.invokeTool("apple.calendar.today", {}).catch((e) => ({ error: String(e) })),
           this.deps.mcpHub.invokeTool("apple.notes.list", { limit: 6 }).catch((e) => ({ error: String(e) })),
-          this.deps.store.getWorkingMemory().catch(() => ""),
+          this.deps.memoryEngine
+            ? this.deps.memoryEngine.getWorkingMemory().catch(() => "")
+            : this.deps.store.getWorkingMemory().catch(() => ""),
           this.deps.mcpHub.invokeTool("git.status", { workspacePath: ws }).catch((e) => ({ error: String(e) })),
         ]);
 
@@ -426,14 +430,22 @@ export class MatrixWorkflowEngine {
             savedToNotes = false;
           }
 
-          await this.deps.store
-            .saveMemory({
-              sourceMode: "chat",
-              kind: "summary",
-              content: `${finalTitle}\n${inputData.briefingMarkdown.slice(0, 1200)}`,
-              importance: 0.75,
-              metadata: { workflow: "daily-briefing" },
-            })
+          const savePromise = this.deps.memoryEngine
+            ? this.deps.memoryEngine.saveContextNote({
+                sourceMode: "chat",
+                kind: "summary",
+                content: `${finalTitle}\n${inputData.briefingMarkdown.slice(0, 1200)}`,
+                importance: 0.75,
+                metadata: { workflow: "daily-briefing" },
+              })
+            : this.deps.store.saveMemory({
+                sourceMode: "chat",
+                kind: "summary",
+                content: `${finalTitle}\n${inputData.briefingMarkdown.slice(0, 1200)}`,
+                importance: 0.75,
+                metadata: { workflow: "daily-briefing" },
+              });
+          await savePromise
             .then(() => {
               savedToMemory = true;
             })
@@ -561,15 +573,22 @@ export class MatrixWorkflowEngine {
           },
         );
 
-        await this.deps.store
-          .saveMemory({
-            sourceMode: "code",
-            kind: "code_context",
-            content: `Workspace Audit (${inputData.workspacePath}):\n${reportMarkdown.slice(0, 1200)}`,
-            importance: 0.7,
-            metadata: { workflow: "workspace-audit", workspacePath: inputData.workspacePath },
-          })
-          .catch(() => {});
+        const saveAuditPromise = this.deps.memoryEngine
+          ? this.deps.memoryEngine.saveContextNote({
+              sourceMode: "code",
+              kind: "code_context",
+              content: `Workspace Audit (${inputData.workspacePath}):\n${reportMarkdown.slice(0, 1200)}`,
+              importance: 0.7,
+              metadata: { workflow: "workspace-audit", workspacePath: inputData.workspacePath },
+            })
+          : this.deps.store.saveMemory({
+              sourceMode: "code",
+              kind: "code_context",
+              content: `Workspace Audit (${inputData.workspacePath}):\n${reportMarkdown.slice(0, 1200)}`,
+              importance: 0.7,
+              metadata: { workflow: "workspace-audit", workspacePath: inputData.workspacePath },
+            });
+        await saveAuditPromise.catch(() => {});
 
         return {
           workspacePath: inputData.workspacePath,

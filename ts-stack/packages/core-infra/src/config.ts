@@ -166,6 +166,14 @@ const EnvSchema = z.object({
   VOICE_REALTIME_API_KEY: z.string().optional(),
   VOICE_REALTIME_MODEL: z.string().default("gpt-4o-realtime-preview"),
   VOICE_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+
+  // Mastra Memory (@mastra/memory + @mastra/pg): automatic thread management,
+  // structured Working Memory, semantic recall, and Memory Processors.
+  MEMORY_RESOURCE_ID: z.string().default("matrix-default-user"),
+  MEMORY_LAST_MESSAGES: z.coerce.number().int().positive().default(20),
+  MEMORY_MAX_HISTORY_TOKENS: z.coerce.number().int().positive().default(12_000),
+  MEMORY_SUMMARIZE_THRESHOLD_TOKENS: z.coerce.number().int().positive().default(16_000),
+  MEMORY_FILTER_TOOL_STEPS: z.coerce.number().int().min(0).default(2),
 });
 
 export type CoreConfig = z.infer<typeof EnvSchema>;

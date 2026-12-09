@@ -1,6 +1,7 @@
 import type { InteractionMode } from "@matrix-agent/shared-types";
 import type { MemoryEntry, PgVectorStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 
 /**
  * Bidirectional Memory Bridge between Chat Mode (Mastra) and Code Mode (OpenCode V2).
@@ -8,15 +9,17 @@ import type { SSEEventBus } from "../bus/sse-bus.ts";
  * - Chat -> Code: surfaces user preferences, architectural decisions, and personal context
  *   captured in Mastra so OpenCode V2 stays aligned with user intent.
  * - Code -> Chat: distills workspace edits, build outcomes, and coding milestones into
- *   pgvector long-term memory so Chat Mode can answer follow-ups seamlessly.
+ *   `@mastra/memory` long-term memory so Chat Mode can answer follow-ups seamlessly.
  */
 export class MemoryBridge {
   private readonly store: PgVectorStore;
   private readonly bus: SSEEventBus;
+  private readonly memoryEngine?: MatrixMemoryEngine;
 
-  constructor(store: PgVectorStore, bus: SSEEventBus) {
+  constructor(store: PgVectorStore, bus: SSEEventBus, memoryEngine?: MatrixMemoryEngine) {
     this.store = store;
     this.bus = bus;
+    this.memoryEngine = memoryEngine;
   }
 
   /**
@@ -36,14 +39,27 @@ export class MemoryBridge {
         .map((m) => `[${m.role}] ${m.content.slice(0, 300)}`)
         .join("\n");
 
-      await this.store.saveMemory({
-        sessionId,
-        sourceMode: fromMode,
-        kind: fromMode === "code" ? "code_context" : "summary",
-        content: `Mode switch digest (${fromMode} -> ${toMode}):\n${digest}`,
-        importance: 0.7,
-        metadata: { fromMode, toMode, messageCount: modeMessages.length },
-      });
+      if (this.memoryEngine) {
+        await this.memoryEngine
+          .saveContextNote({
+            sessionId,
+            sourceMode: fromMode,
+            kind: fromMode === "code" ? "code_context" : "summary",
+            content: `Mode switch digest (${fromMode} -> ${toMode}):\n${digest}`,
+            importance: 0.7,
+            metadata: { fromMode, toMode, messageCount: modeMessages.length },
+          })
+          .catch(() => {});
+      } else {
+        await this.store.saveMemory({
+          sessionId,
+          sourceMode: fromMode,
+          kind: fromMode === "code" ? "code_context" : "summary",
+          content: `Mode switch digest (${fromMode} -> ${toMode}):\n${digest}`,
+          importance: 0.7,
+          metadata: { fromMode, toMode, messageCount: modeMessages.length },
+        });
+      }
     }
 
     const crossModeMemories = await this.store.listRecentMemories({

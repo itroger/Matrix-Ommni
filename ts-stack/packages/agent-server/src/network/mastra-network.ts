@@ -8,12 +8,14 @@ import type {
 import type { ModelTier } from "@matrix-agent/shared-types";
 import type { EvalRunRecord, MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export interface AgentNetworkDeps {
   modelRouter: ModelRouter;
   store: PgVectorStore;
+  memoryEngine?: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   ragEngine: MatrixRagEngine;
   evalsEngine: MatrixEvalsEngine;
@@ -146,8 +148,16 @@ export class MatrixAgentNetworkEngine {
               }),
               execute: async (context) => {
                 const [workingMemory, hits] = await Promise.all([
-                  this.deps.store.getWorkingMemory().catch(() => ""),
-                  this.deps.store.semanticRecall(context.query, { limit: context.limit }).catch(() => []),
+                  this.deps.memoryEngine
+                    ? this.deps.memoryEngine.getWorkingMemory().catch(() => "")
+                    : this.deps.store.getWorkingMemory().catch(() => ""),
+                  this.deps.memoryEngine
+                    ? this.deps.memoryEngine
+                        .recallSemantic(context.query, { topK: context.limit })
+                        .catch(() => [])
+                    : this.deps.store
+                        .semanticRecall(context.query, { limit: context.limit })
+                        .catch(() => []),
                 ]);
                 return {
                   workingMemory: workingMemory || "(empty)",

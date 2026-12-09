@@ -49,6 +49,7 @@ export function friendlyToolLabel(name: string): string {
     memory_recall: "回忆记忆",
     memory_save_fact: "保存记忆",
     memory_update_working_memory: "更新工作记忆",
+    updateworkingmemory: "更新工作记忆",
     rag_search_knowledge: "检索知识库",
     rag_ingest_path: "导入知识库",
     rag_list_documents: "列出知识库",

@@ -11,7 +11,6 @@ import type {
   TranscriptPart,
 } from "@matrix-agent/shared-types";
 import {
-  sanitizeConversationHistory,
   type CoreConfig,
   type ModelRouter,
   type PgVectorStore,
@@ -21,6 +20,7 @@ import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
@@ -36,6 +36,7 @@ export interface MastraEngineDeps {
   /** Vision channel manager (mlx_vlm.server :8083) for image attachments. */
   vlmModels: LocalMlxVlmManager;
   store: PgVectorStore;
+  memoryEngine: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   approvalGate: ApprovalGate;
   memoryBridge: MemoryBridge;
@@ -51,9 +52,11 @@ export interface MastraEngineDeps {
 /**
  * Chat Mode Engine powered by native Mastra (`Mastra` instance + `Agent.stream()`):
  * - Native `Agent.stream()` execution lifecycle with `toolsets`
- * - Persistent Working Memory (user profile & preferences stored in PostgreSQL)
- * - PostgreSQL 16 + `pgvector` semantic recall (2304-dim cosine similarity across sessions)
- * - Built-in Mastra Memory tools (`memory_update_working_memory`, `memory_save_fact`, `memory_recall`)
+ * - Native `@mastra/memory` (`PostgresStore` + `MatrixPgVector` halfvec):
+ *   - Automatic thread & message history management (`memory: { thread, resource }`)
+ *   - Structured resource-scoped Working Memory template (`WorkingMemory` processor + built-in `updateWorkingMemory` tool)
+ *   - Automatic pgvector Semantic Recall (`SemanticRecall` processor)
+ *   - Memory Input Processors (`ToolCallFilter`, `ConversationSummarizerProcessor`, `TokenLimiterProcessor`)
  * - All registered MCP tools (macOS AppleScript Browser / Apps / Notes / Calendar / Git)
  */
 
@@ -197,24 +200,11 @@ export class MastraChatEngine {
       this.deps.config.MLX_VLM_AUTO_IMAGE &&
       input.localModelId === this.deps.config.MLX_VLM_MODEL;
 
-    // 1. Load Working Memory (persistent user profile), pgvector Semantic Recall, and recent session history
-    const [workingMemory, recalledMemories, bridgeContext, history] = await Promise.all([
-      this.deps.store.getWorkingMemory().catch(() => ""),
-      this.deps.store.semanticRecall(input.content, { limit: 5, minSimilarity: 0.14 }).catch(() => []),
-      this.deps.memoryBridge.getPromptContext(session.id, "chat").catch(() => ""),
-      this.deps.store.listMessages(session.id, 30),
-    ]);
-
-    const workingMemorySection = workingMemory
-      ? `## Working Memory (Persistent User Profile)\n${workingMemory}`
-      : "## Working Memory\n(Empty — whenever the user shares their name, preferences, tech stack, habits, or ongoing goals, call `memory_update_working_memory` to remember them across all future sessions.)";
-
-    const recallSection =
-      recalledMemories.length > 0
-        ? `## Semantically Recalled Long-Term Memories (pgvector)\n${recalledMemories
-            .map((m) => `- [${m.kind}] ${m.content}`)
-            .join("\n")}`
-        : "";
+    // 1. Load cross-mode bridge context (Working Memory, Message History, and
+    // Semantic Recall are now managed natively by `@mastra/memory` processors).
+    const bridgeContext = pupAutoImage
+      ? ""
+      : await this.deps.memoryBridge.getPromptContext(session.id, "chat").catch(() => "");
 
     // In PUP auto-image mode the model is a captioner, not an assistant: skip
     // the agent persona, working memory, recall, and tools so its entire
@@ -225,11 +215,10 @@ export class MastraChatEngine {
           "You are Matrix Agent in Chat Mode (powered by Mastra).",
           "Be concise, helpful, and directly invoke the available macOS/MCP tools whenever the user asks to open Chrome, search the web, open an app, check Calendar, manage Notes, or inspect Git status.",
           "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
-          "Use `memory_update_working_memory` to maintain an accurate persistent profile of the user, `memory_save_fact` to store important facts/decisions, and `memory_recall` to search older conversations.",
+          "Whenever the user shares their name, preferences, tech stack, habits, or ongoing goals, use the built-in `updateWorkingMemory` tool to keep the structured User Profile up to date across sessions.",
+          "Use `memory_save_fact` to store standalone important facts/decisions, and `memory_recall` when you want to explicitly search past conversations beyond what was automatically recalled.",
           "Use `rag_search_knowledge` to search the local @mastra/rag pgvector knowledge base, `rag_ingest_path` to index local files or folders into the knowledge base, and `rag_list_documents` to inspect indexed documents.",
           "For complex multi-domain tasks that require combining knowledge base research, live workspace/calendar inspection, and structured report writing, invoke `network_collaborate` to delegate across the Mastra Agent Network.",
-          workingMemorySection,
-          recallSection,
           bridgeContext,
           input.context?.activeApp
             ? `[Active macOS Context] App: ${input.context.activeApp}${
@@ -250,13 +239,23 @@ export class MastraChatEngine {
       ? {}
       : this.buildMCPCoreTools(session.id, signal, deadline);
 
-    // 3. Instantiate a real Mastra runtime with the Chat Agent bound to the resolved model
+    // 3. Instantiate a real Mastra runtime with `@mastra/memory` + Memory Processors
+    //    bound directly to the Chat Agent (omitted in PUP auto-image mode).
     const chatAgent = new Agent({
       id: "matrix-chat-assistant",
       name: "matrix-chat-assistant",
       instructions,
       model: resolved.model,
       tools: memoryTools,
+      ...(!pupAutoImage
+        ? {
+            memory: this.deps.memoryEngine.getMemory(),
+            inputProcessors: this.deps.memoryEngine.buildInputProcessors({
+              isLocal: resolved.isLocal,
+              summarizerModel: resolved.model,
+            }),
+          }
+        : {}),
       ...(this.deps.voiceEngine ? { voice: this.deps.voiceEngine.getVoice() } : {}),
     });
 
@@ -313,25 +312,17 @@ export class MastraChatEngine {
         // created next to the tool builders (it must outlive the guard
         // callback so executeMCPTool can suspend it around tool calls).
         const combinedSignal = deadline.signal;
-        const sanitizedMessages = sanitizeConversationHistory(history);
-
-        // Rebuild the current turn's user message with attachment parts so the
-        // model actually receives uploaded files/images (chat mode previously
-        // dropped `input.attachments` entirely). The turn queue persists the
-        // user row right before runTurn, so the last sanitized message is
-        // always the current prompt.
-        const outgoingMessages: Array<
-          { role: "user"; content: string | UserContent } | { role: "assistant"; content: string }
-        > = sanitizedMessages.map((m) => ({ role: m.role, content: m.content }));
+        // Send ONLY the current turn's user message: `@mastra/memory`
+        // automatically loads thread history, injects structured Working Memory
+        // and Semantic Recall, runs Memory Processors (`ToolCallFilter`,
+        // `ConversationSummarizerProcessor`, `TokenLimiterProcessor`), and
+        // persists the turn back to PostgreSQL.
         const attachmentContent = this.buildUserContentWithAttachments(input, resolved.provider);
-        if (attachmentContent) {
-          const last = outgoingMessages[outgoingMessages.length - 1];
-          if (last && last.role === "user") {
-            last.content = attachmentContent;
-          } else {
-            outgoingMessages.push({ role: "user", content: attachmentContent });
-          }
-        }
+        const currentTurnInput:
+          | string
+          | Array<{ role: "user"; content: UserContent }> = attachmentContent
+          ? [{ role: "user", content: attachmentContent }]
+          : input.content;
 
         const maxTokens = resolved.isLocal
           ? this.deps.config.MLX_MAX_TOKENS
@@ -340,11 +331,15 @@ export class MastraChatEngine {
         const toolsets: ToolsetsInput =
           Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
 
-        // Stream natively through Mastra's `Agent.stream()` lifecycle
-        const result = await managedAgent.stream(outgoingMessages, {
+        // Stream natively through Mastra's `Agent.stream()` lifecycle with
+        // automatic thread management via `@mastra/memory`.
+        const result = await managedAgent.stream(currentTurnInput, {
           instructions,
           toolsets,
           maxSteps: 6,
+          ...(!pupAutoImage
+            ? { memory: this.deps.memoryEngine.getMemoryCallOptions(session) }
+            : {}),
           modelSettings: {
             maxOutputTokens: maxTokens,
             maxRetries: resolved.isLocal ? 0 : 2,
@@ -401,6 +396,31 @@ export class MastraChatEngine {
                 kind: "reasoning",
                 delta: part.payload.text,
               });
+            } else if (
+              part.type === "tool-call" &&
+              part.payload.toolName === "updateWorkingMemory" &&
+              !pupAutoImage
+            ) {
+              this.emitMastraToolStarted(
+                session.id,
+                part.payload.toolCallId,
+                "updateWorkingMemory",
+                typeof part.payload.args === "object" && part.payload.args !== null
+                  ? (part.payload.args as Record<string, unknown>)
+                  : {},
+              );
+            } else if (
+              part.type === "tool-result" &&
+              part.payload.toolName === "updateWorkingMemory" &&
+              !pupAutoImage
+            ) {
+              this.emitMastraToolResult(
+                session.id,
+                part.payload.toolCallId,
+                "updateWorkingMemory",
+                !part.payload.isError,
+                part.payload.result,
+              );
             } else if (part.type === "error") {
               if (!signal?.aborted) {
                 streamError = part.payload.error;
@@ -486,7 +506,7 @@ export class MastraChatEngine {
               engine: "mastra",
               modelId: resolved.modelId,
               provider: resolved.provider,
-              recalledMemoriesCount: recalledMemories.length,
+              memoryEngine: "@mastra/memory",
               usage: validUsage,
               ...(parts.length ? { parts, partsVersion: 1 } : {}),
               ...(fullReasoning || liveSnap?.reasoning
@@ -520,7 +540,6 @@ export class MastraChatEngine {
               modelId: resolved.modelId,
               input: input.content,
               output: fullText,
-              context: recalledMemories.map((m) => m.content).join("\n"),
             })
             .catch(() => {});
         }
@@ -700,40 +719,10 @@ export class MastraChatEngine {
     };
 
     return {
-      memory_update_working_memory: createTool({
-        id: "memory_update_working_memory",
-        description:
-          "Update the user's persistent Working Memory profile (Markdown summary of their name, preferences, tech stack, habits, and long-term goals).",
-        inputSchema: z.object({
-          profileMarkdown: z
-            .string()
-            .min(1)
-            .describe("Complete updated Markdown profile of the user"),
-        }),
-        execute: async (context) => {
-          const callId = emitCall("memory.update_working_memory", {
-            length: context.profileMarkdown.length,
-          });
-          try {
-            const saved = await this.deps.store.upsertWorkingMemory(
-              context.profileMarkdown,
-              sessionId,
-            );
-            const out = { ok: true, id: saved.id };
-            emitResult(callId, "memory.update_working_memory", true, out);
-            return out;
-          } catch (err) {
-            const out = { ok: false, error: err instanceof Error ? err.message : String(err) };
-            emitResult(callId, "memory.update_working_memory", false, out);
-            return out;
-          }
-        },
-      }),
-
       memory_save_fact: createTool({
         id: "memory_save_fact",
         description:
-          "Persist an important fact, preference, or decision into long-term pgvector semantic memory.",
+          "Persist an important fact, preference, or decision into @mastra/memory long-term pgvector semantic memory.",
         inputSchema: z.object({
           content: z.string().min(1).describe("Concise fact or decision to remember"),
           kind: z.enum(["fact", "preference", "decision", "summary"]).default("fact"),
@@ -745,7 +734,7 @@ export class MastraChatEngine {
             content: context.content.slice(0, 80),
           });
           try {
-            const saved = await this.deps.store.saveMemory({
+            const saved = await this.deps.memoryEngine.saveContextNote({
               sessionId,
               sourceMode: "chat",
               kind: context.kind,
@@ -766,7 +755,7 @@ export class MastraChatEngine {
       memory_recall: createTool({
         id: "memory_recall",
         description:
-          "Search long-term pgvector semantic memory across past sessions for relevant facts, preferences, or decisions.",
+          "Search @mastra/memory long-term pgvector semantic memory across past threads for relevant facts, preferences, or decisions.",
         inputSchema: z.object({
           query: z.string().min(1).describe("Natural language search query"),
           limit: z.number().int().min(1).max(15).default(6),
@@ -774,16 +763,17 @@ export class MastraChatEngine {
         execute: async (context) => {
           const callId = emitCall("memory.recall", { query: context.query });
           try {
-            const hits = await this.deps.store.semanticRecall(context.query, {
-              limit: context.limit,
-              minSimilarity: 0.08,
+            const hits = await this.deps.memoryEngine.recallSemantic(context.query, {
+              threadId: sessionId,
+              topK: context.limit,
+              threshold: 0.08,
             });
             const out = {
               count: hits.length,
               memories: hits.map((h) => ({
                 kind: h.kind,
                 content: h.content,
-                similarity: h.similarity,
+                threadId: h.threadId,
                 createdAt: h.createdAt,
               })),
             };

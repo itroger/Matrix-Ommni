@@ -12,6 +12,7 @@ import {
   VoiceTtsRequestSchema,
 } from "@matrix-agent/shared-types";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
@@ -20,6 +21,7 @@ import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
 export interface MastraRoutesDeps {
   store: PgVectorStore;
+  memoryEngine?: MatrixMemoryEngine;
   workflowEngine: MatrixWorkflowEngine;
   ragEngine: MatrixRagEngine;
   networkEngine: MatrixAgentNetworkEngine;
@@ -38,12 +40,34 @@ export interface MastraRoutesDeps {
  * - OpenTelemetry Traces (`/api/v1/telemetry/traces`)
  */
 export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
-  const { store, workflowEngine, ragEngine, networkEngine, evalsEngine, telemetry, voiceEngine } = deps;
+  const { store, memoryEngine, workflowEngine, ragEngine, networkEngine, evalsEngine, telemetry, voiceEngine } = deps;
 
   // ---------------------------------------------------------------------------
-  // Mastra Working Memory & pgvector Semantic Recall
+  // Mastra Memory (@mastra/memory — Working Memory, Semantic Recall, Threads, Processors)
   // ---------------------------------------------------------------------------
+  app.get("/api/v1/memory/status", (c) => {
+    if (!memoryEngine) {
+      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
+    }
+    return c.json(memoryEngine.getStatus());
+  });
+
   app.get("/api/v1/memory/working", async (c) => {
+    if (memoryEngine) {
+      const [workingMemory, template, recent] = await Promise.all([
+        memoryEngine.getWorkingMemory().catch(() => ""),
+        memoryEngine.getWorkingMemoryTemplate().catch(() => null),
+        memoryEngine.listRecentMessages({ limit: 20 }).catch(() => []),
+      ]);
+      return c.json({
+        content: workingMemory,
+        workingMemory,
+        template: template?.content ?? null,
+        scope: "resource",
+        recentCount: recent.length,
+        recent,
+      });
+    }
     const [workingMemory, recent] = await Promise.all([
       store.getWorkingMemory(),
       store.listRecentMemories({ limit: 20 }),
@@ -61,6 +85,16 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
+    if (memoryEngine) {
+      const saved = await memoryEngine.updateWorkingMemory(parsed.data.content);
+      return c.json({
+        saved: true,
+        id: saved.resourceId,
+        workingMemory: saved.workingMemory,
+        resourceId: saved.resourceId,
+        threadId: saved.threadId,
+      });
+    }
     const saved = await store.upsertWorkingMemory(parsed.data.content);
     return c.json({ saved: true, id: saved.id, workingMemory: saved.content, entry: saved });
   });
@@ -70,8 +104,64 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     const limitParam = Number(c.req.query("limit") ?? "10");
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 30) : 10;
     if (!q) return c.json({ query: "", results: [], memories: [] });
+    if (memoryEngine) {
+      const results = await memoryEngine.recallSemantic(q, { topK: limit, threshold: 0.08 });
+      return c.json({ query: q, results, memories: results });
+    }
     const results = await store.semanticRecall(q, { limit, minSimilarity: 0.08 });
     return c.json({ query: q, results, memories: results });
+  });
+
+  app.get("/api/v1/memory/threads", async (c) => {
+    if (!memoryEngine) {
+      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
+    }
+    const pageParam = Number(c.req.query("page") ?? "0");
+    const perPageParam = Number(c.req.query("perPage") ?? "50");
+    const page = Number.isFinite(pageParam) && pageParam >= 0 ? Math.trunc(pageParam) : 0;
+    const perPage =
+      Number.isFinite(perPageParam) && perPageParam > 0 ? Math.min(Math.trunc(perPageParam), 100) : 50;
+    const result = await memoryEngine.listThreads({ page, perPage });
+    return c.json(result);
+  });
+
+  app.post("/api/v1/memory/threads/:id/summarize", async (c) => {
+    if (!memoryEngine) {
+      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
+    }
+    const threadId = c.req.param("id");
+    const body = (await c.req.json().catch(() => ({}))) as {
+      modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
+      instructions?: string;
+      lastMessages?: number;
+    };
+    try {
+      const result = await memoryEngine.summarizeThread(threadId, {
+        modelTier: body.modelTier,
+        instructions: body.instructions,
+        lastMessages: body.lastMessages,
+      });
+      return c.json({
+        threadId,
+        summary: result.summary,
+        extracted: result.extracted,
+        usage: result.usage,
+      });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Failed to summarize thread" },
+        500,
+      );
+    }
+  });
+
+  app.delete("/api/v1/memory/threads/:id", async (c) => {
+    if (!memoryEngine) {
+      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
+    }
+    const threadId = c.req.param("id");
+    await memoryEngine.deleteThread(threadId);
+    return c.json({ deleted: true, threadId });
   });
 
   // ---------------------------------------------------------------------------

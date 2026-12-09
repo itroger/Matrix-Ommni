@@ -1,0 +1,624 @@
+import { describe, expect, test } from "bun:test";
+import { Hono } from "hono";
+import { Agent, type MastraDBMessage } from "@mastra/core/agent";
+import { MessageList } from "@mastra/core/agent/message-list";
+import { TokenLimiterProcessor, ToolCallFilter } from "@mastra/core/processors";
+import { InMemoryStore } from "@mastra/core/storage";
+import {
+  MastraVector,
+  type CreateIndexParams,
+  type DeleteIndexParams,
+  type DeleteVectorParams,
+  type DeleteVectorsParams,
+  type DescribeIndexParams,
+  type IndexStats,
+  type QueryResult,
+  type QueryVectorParams,
+  type UpdateVectorParams,
+  type UpsertVectorParams,
+} from "@mastra/core/vector";
+import { PgVector } from "@mastra/pg";
+import { EmbeddingProvider, loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
+import {
+  ConversationSummarizerProcessor,
+  MATRIX_WORKING_MEMORY_TEMPLATE,
+  MatrixMemoryEngine,
+  MatrixPgVector,
+  createMastraEmbeddingModel,
+} from "../src/memory/mastra-memory.ts";
+import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
+
+/**
+ * Lightweight in-memory `MastraVector` implementation for deterministic unit
+ * testing of `@mastra/memory`'s `SemanticRecall` without requiring PostgreSQL.
+ */
+class InMemoryTestVector extends MastraVector {
+  private readonly indexes = new Map<
+    string,
+    {
+      dimension: number;
+      metric: "cosine" | "euclidean" | "dotproduct";
+      rows: Map<string, { vector: number[]; metadata: Record<string, unknown> }>;
+    }
+  >();
+
+  constructor() {
+    super({ id: "test-in-memory-vector" });
+  }
+
+  async createIndex(params: CreateIndexParams): Promise<void> {
+    if (!this.indexes.has(params.indexName)) {
+      this.indexes.set(params.indexName, {
+        dimension: params.dimension,
+        metric: params.metric ?? "cosine",
+        rows: new Map(),
+      });
+    }
+  }
+
+  async listIndexes(): Promise<string[]> {
+    return Array.from(this.indexes.keys());
+  }
+
+  async describeIndex(params: DescribeIndexParams): Promise<IndexStats> {
+    const idx = this.indexes.get(params.indexName);
+    return {
+      dimension: idx?.dimension ?? 0,
+      count: idx?.rows.size ?? 0,
+      metric: idx?.metric ?? "cosine",
+    };
+  }
+
+  async deleteIndex(params: DeleteIndexParams): Promise<void> {
+    this.indexes.delete(params.indexName);
+  }
+
+  async upsert(params: UpsertVectorParams): Promise<string[]> {
+    const idx = this.indexes.get(params.indexName);
+    if (!idx) throw new Error(`Index not found: ${params.indexName}`);
+    const ids: string[] = [];
+    for (let i = 0; i < params.vectors.length; i++) {
+      const id = params.ids?.[i] ?? crypto.randomUUID();
+      idx.rows.set(id, {
+        vector: params.vectors[i]!,
+        metadata: (params.metadata?.[i] as Record<string, unknown>) ?? {},
+      });
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  async query(params: QueryVectorParams): Promise<QueryResult[]> {
+    const idx = this.indexes.get(params.indexName);
+    if (!idx) return [];
+    const filter = params.filter as Record<string, unknown> | undefined;
+    const scored: QueryResult[] = [];
+    for (const [id, row] of idx.rows.entries()) {
+      if (filter && !matchesSimpleFilter(row.metadata, filter)) continue;
+      const score = cosineSimilarity(params.queryVector, row.vector);
+      scored.push({
+        id,
+        score,
+        metadata: row.metadata,
+        ...(params.includeVector ? { vector: row.vector } : {}),
+      });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, params.topK ?? 10);
+  }
+
+  async updateVector(params: UpdateVectorParams): Promise<void> {
+    const idx = this.indexes.get(params.indexName);
+    if (!idx || !params.id) return;
+    const existing = idx.rows.get(params.id);
+    if (!existing) return;
+    idx.rows.set(params.id, {
+      vector: params.update.vector ?? existing.vector,
+      metadata: { ...existing.metadata, ...(params.update.metadata ?? {}) },
+    });
+  }
+
+  async deleteVector(params: DeleteVectorParams): Promise<void> {
+    this.indexes.get(params.indexName)?.rows.delete(params.id);
+  }
+
+  async deleteVectors(params: DeleteVectorsParams): Promise<void> {
+    const idx = this.indexes.get(params.indexName);
+    if (!idx) return;
+    if (params.ids) {
+      for (const id of params.ids) idx.rows.delete(id);
+    }
+    if (params.filter) {
+      const filter = params.filter as Record<string, unknown>;
+      for (const [id, row] of idx.rows.entries()) {
+        if (matchesSimpleFilter(row.metadata, filter)) {
+          idx.rows.delete(id);
+        }
+      }
+    }
+  }
+}
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    dot += av * bv;
+    normA += av * av;
+    normB += bv * bv;
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+function matchesSimpleFilter(
+  metadata: Record<string, unknown>,
+  filter: Record<string, unknown>,
+): boolean {
+  for (const [key, expected] of Object.entries(filter)) {
+    if (key === "$and" && Array.isArray(expected)) {
+      if (!expected.every((sub) => matchesSimpleFilter(metadata, sub as Record<string, unknown>))) {
+        return false;
+      }
+      continue;
+    }
+    if (key === "$or" && Array.isArray(expected)) {
+      if (!expected.some((sub) => matchesSimpleFilter(metadata, sub as Record<string, unknown>))) {
+        return false;
+      }
+      continue;
+    }
+    const actual = metadata[key];
+    if (expected && typeof expected === "object" && !Array.isArray(expected)) {
+      const ops = expected as Record<string, unknown>;
+      if ("$eq" in ops && actual !== ops.$eq) return false;
+      if ("$ne" in ops && actual === ops.$ne) return false;
+      if ("$in" in ops && Array.isArray(ops.$in) && !ops.$in.includes(actual)) return false;
+      continue;
+    }
+    if (actual !== expected) return false;
+  }
+  return true;
+}
+
+/**
+ * Deterministic AI SDK V2 mock LanguageModel that records every prompt it
+ * receives (including system messages injected by `@mastra/memory`) and returns
+ * a predictable reply.
+ */
+function createMockLanguageModel(replyFactory: (prompt: unknown[]) => string) {
+  const seenPrompts: unknown[][] = [];
+  const model = {
+    specificationVersion: "v2" as const,
+    provider: "mock-provider",
+    modelId: "mock-chat-model",
+    supportedUrls: {},
+    async doGenerate(options: { prompt: unknown[] }) {
+      seenPrompts.push(options.prompt);
+      const text = replyFactory(options.prompt);
+      return {
+        content: [{ type: "text" as const, text }],
+        finishReason: "stop" as const,
+        usage: { inputTokens: 42, outputTokens: 18, totalTokens: 60 },
+        warnings: [],
+      };
+    },
+    async doStream(options: { prompt: unknown[] }) {
+      seenPrompts.push(options.prompt);
+      const text = replyFactory(options.prompt);
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: "text-start", id: "t1" });
+          controller.enqueue({ type: "text-delta", id: "t1", delta: text });
+          controller.enqueue({ type: "text-end", id: "t1" });
+          controller.enqueue({
+            type: "finish",
+            finishReason: "stop",
+            usage: { inputTokens: 42, outputTokens: 18, totalTokens: 60 },
+          });
+          controller.close();
+        },
+      });
+      return { stream };
+    },
+  };
+  return { model: model as any, seenPrompts };
+}
+
+function createTestEngine() {
+  const config = loadCoreConfig({
+    EMBEDDING_BASE_URL: undefined,
+    EMBEDDING_API_KEY: undefined,
+    MEMORY_RESOURCE_ID: "test-user-roger",
+    MEMORY_LAST_MESSAGES: "12",
+    MEMORY_MAX_HISTORY_TOKENS: "8000",
+    MEMORY_SUMMARIZE_THRESHOLD_TOKENS: "4000",
+    MEMORY_FILTER_TOOL_STEPS: "1",
+  });
+  const embedder = new EmbeddingProvider({
+    EMBEDDING_BASE_URL: "",
+    EMBEDDING_API_KEY: "",
+  });
+  const storage = new InMemoryStore({ id: "test-memory-store" });
+  const vector = new InMemoryTestVector();
+  const engine = new MatrixMemoryEngine({
+    config,
+    embedder,
+    storage,
+    vector,
+  });
+  return { engine, config, embedder, storage, vector };
+}
+
+describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => {
+  test("provides structured Working Memory template and persists updates across threads", async () => {
+    const { engine } = createTestEngine();
+
+    const template = await engine.getWorkingMemoryTemplate();
+    expect(template).not.toBeNull();
+    expect(template?.content).toBe(MATRIX_WORKING_MEMORY_TEMPLATE.trim());
+    expect(template?.content).toContain("# User Profile");
+    expect(template?.content).toContain("## Tech Stack & Workspace");
+
+    const profile = `# User Profile\n\n## Identity\n- **Name**: Roger\n- **Preferred Language**: Chinese\n\n## Tech Stack & Workspace\n- **Primary Languages & Frameworks**: TypeScript, Swift 6, Next.js`;
+    const saved = await engine.updateWorkingMemory(profile, "thread-a");
+    expect(saved.workingMemory).toBe(profile);
+
+    // Resource-scoped: reading from a completely different thread returns the same profile
+    const loadedFromThreadB = await engine.getWorkingMemory("thread-b");
+    expect(loadedFromThreadB).toContain("Roger");
+    expect(loadedFromThreadB).toContain("Swift 6");
+  });
+
+  test("automatically manages threads, injects Working Memory into Agent system prompt, and loads multi-turn history", async () => {
+    const { engine } = createTestEngine();
+    await engine.updateWorkingMemory("# User Profile\n- **Name**: Roger\n- **Role**: Principal Engineer");
+
+    const { model, seenPrompts } = createMockLanguageModel(() => "Hello Roger, I remember your context!");
+
+    const agent = new Agent({
+      id: "test-chat-agent",
+      name: "test-chat-agent",
+      instructions: "You are Matrix Agent.",
+      model,
+      memory: engine.getMemory(),
+      inputProcessors: engine.buildInputProcessors({ isLocal: true, enableSummarizer: false }),
+    });
+
+    const callOptions = engine.getMemoryCallOptions({
+      id: "session-auto-1",
+      title: "Architecture Chat",
+      mode: "chat",
+      workspacePath: "/tmp/matrix",
+    });
+
+    // Turn 1: send ONLY the current user prompt; @mastra/memory auto-creates thread & injects Working Memory
+    const res1 = await agent.generate("Let's design the new memory pipeline.", {
+      memory: callOptions,
+    });
+    expect(res1.text).toContain("Hello Roger");
+
+    // Verify Working Memory was automatically injected by @mastra/memory's WorkingMemory processor
+    const firstPromptJson = JSON.stringify(seenPrompts[0]);
+    expect(firstPromptJson).toContain("Principal Engineer");
+
+    // Turn 2: send ONLY the follow-up message; @mastra/memory automatically loads Turn 1 history
+    await agent.generate("What did we just talk about?", {
+      memory: callOptions,
+    });
+    const secondPromptJson = JSON.stringify(seenPrompts[1]);
+    expect(secondPromptJson).toContain("Let's design the new memory pipeline.");
+    expect(secondPromptJson).toContain("Hello Roger, I remember your context!");
+
+    // Thread lifecycle: list, rename, delete
+    const listed = await engine.listThreads();
+    expect(listed.threads.some((t) => t.id === "session-auto-1")).toBe(true);
+
+    await engine.syncThreadTitle("session-auto-1", "Renamed Memory Thread");
+    const renamed = await engine.getThreadById("session-auto-1");
+    expect(renamed?.title).toBe("Renamed Memory Thread");
+
+    await engine.deleteThread("session-auto-1");
+    await engine.settled();
+    const afterDelete = await engine.getThreadById("session-auto-1");
+    expect(afterDelete).toBeNull();
+  });
+
+  test("indexes and retrieves cross-thread memories via @mastra/memory SemanticRecall", async () => {
+    const { engine } = createTestEngine();
+
+    await engine.saveContextNote({
+      sessionId: "session-alpha",
+      kind: "decision",
+      sourceMode: "chat",
+      content: "We decided to use PostgreSQL halfvec HNSW index for 2304-dim EmbeddingGemma vectors.",
+    });
+    await engine.saveContextNote({
+      sessionId: "session-beta",
+      kind: "fact",
+      sourceMode: "code",
+      content: "The iOS client uses APNs token-based authentication for approval notifications.",
+    });
+
+    const hits = await engine.recallSemantic("PostgreSQL halfvec 2304 EmbeddingGemma", {
+      threadId: "session-gamma",
+      topK: 3,
+      threshold: 0.01,
+    });
+
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.some((h) => h.content.includes("halfvec"))).toBe(true);
+  });
+
+  test("buildInputProcessors wires ToolCallFilter and TokenLimiterProcessor correctly", async () => {
+    const { engine } = createTestEngine();
+    const processors = engine.buildInputProcessors({
+      isLocal: true,
+      tokenLimit: 4096,
+      enableSummarizer: false,
+      filterAfterToolSteps: 1,
+    });
+
+    expect(processors.some((p) => p instanceof ToolCallFilter)).toBe(true);
+    expect(processors.some((p) => p instanceof TokenLimiterProcessor)).toBe(true);
+
+    // Exercise ToolCallFilter directly on a multi-step prompt with older tool calls
+    const filter = processors.find((p): p is ToolCallFilter => p instanceof ToolCallFilter)!;
+    const prompt: any[] = [
+      { role: "system", content: "You are Matrix Agent." },
+      { role: "user", content: [{ type: "text", text: "Generate an image" }] },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "old-call-1",
+            toolName: "image.generate",
+            input: { prompt: "sunset" },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "old-call-1",
+            toolName: "image.generate",
+            output: { type: "text", value: "large-image-payload" },
+          },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Generated!" }] },
+      { role: "user", content: [{ type: "text", text: "Now check git status" }] },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "recent-call-2",
+            toolName: "git.status",
+            input: {},
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "recent-call-2",
+            toolName: "git.status",
+            output: { type: "text", value: "clean" },
+          },
+        ],
+      },
+    ];
+
+    const filtered = await filter.processLLMRequest({
+      prompt,
+      steps: [],
+      abort: (() => {
+        throw new Error("aborted");
+      }) as any,
+      retryCount: 0,
+    });
+    const serialized = JSON.stringify(filtered.prompt);
+    expect(serialized).not.toContain("old-call-1");
+    expect(serialized).toContain("recent-call-2");
+  });
+
+  test("ConversationSummarizerProcessor condenses older turns via @mastra/memory summarizeConversation()", async () => {
+    const { model } = createMockLanguageModel(
+      () =>
+        "<observations>\nDate: 2026-12-10\n- User wants to migrate from custom PgVectorStore to @mastra/memory.\n- Decided to keep halfvec(2304) indexing.\n</observations>",
+    );
+
+    const processor = new ConversationSummarizerProcessor({
+      model,
+      thresholdTokens: 512,
+      keepRecentMessages: 2,
+    });
+
+    const messages: MastraDBMessage[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `msg-${idx + 1}`,
+      role: idx % 2 === 0 ? "user" : "assistant",
+      createdAt: new Date(Date.now() + idx * 1000),
+      threadId: "thread-sum",
+      resourceId: "test-user",
+      content: {
+        format: 2,
+        parts: [
+          {
+            type: "text",
+            text: `Turn ${idx + 1}: Detailed architecture discussion about Mastra memory processors, token trimming, and pgvector embeddings. `.repeat(
+              8,
+            ),
+          },
+        ],
+      },
+    }));
+
+    const messageList = new MessageList({ threadId: "thread-sum", resourceId: "test-user" });
+    messageList.add(messages, "memory");
+
+    await processor.processInput({
+      messages,
+      messageList,
+      systemMessages: [],
+      abort: (() => {
+        throw new Error("aborted");
+      }) as any,
+      retryCount: 0,
+    });
+
+    const remaining = messageList.get.all.db();
+    expect(remaining.length).toBe(2);
+    expect(remaining.map((m) => m.id)).toEqual(["msg-7", "msg-8"]);
+
+    const sysMessages = messageList.getAllSystemMessages();
+    expect(
+      sysMessages.some((m) => String(m.content).includes("Earlier Conversation Summary")),
+    ).toBe(true);
+  });
+
+  test("summarizeThread summarizes stored thread history via Memory.summarizeThread()", async () => {
+    const { engine } = createTestEngine();
+    await engine.saveContextNote({
+      sessionId: "thread-to-summarize",
+      content: "We reviewed the Mastra Memory migration plan and approved halfvec support.",
+    });
+
+    const { model } = createMockLanguageModel(
+      () => "<observations>\n- Approved Mastra Memory migration with halfvec support.\n</observations>",
+    );
+
+    const result = await engine.summarizeThread("thread-to-summarize", { model });
+    expect(result.summary).toContain("Approved Mastra Memory migration");
+  });
+
+  test("MatrixPgVector automatically selects halfvec when dimension > 2000", async () => {
+    const captured: Array<Record<string, unknown>> = [];
+    const originalCreateIndex = PgVector.prototype.createIndex;
+    PgVector.prototype.createIndex = async function (params: any) {
+      captured.push(params);
+    };
+
+    try {
+      const vec = new MatrixPgVector({
+        id: "test-pg-vec",
+        connectionString: "postgres://postgres:postgres@127.0.0.1:5432/omni_agent",
+      });
+      await vec.createIndex({ indexName: "idx_2304", dimension: 2304 });
+      await vec.createIndex({ indexName: "idx_1536", dimension: 1536 });
+      await vec.disconnect().catch(() => {});
+    } finally {
+      PgVector.prototype.createIndex = originalCreateIndex;
+    }
+
+    expect(captured[0]?.vectorType).toBe("halfvec");
+    expect(captured[1]?.vectorType).toBe("vector");
+  });
+
+  test("createMastraEmbeddingModel adapts EmbeddingProvider to AI SDK V2", async () => {
+    const embedder = new EmbeddingProvider({ EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "" });
+    const model = createMastraEmbeddingModel(embedder);
+    expect(model.specificationVersion).toBe("v2");
+    const res = await model.doEmbed({ values: ["hello mastra memory", "pgvector recall"] });
+    expect(res.embeddings.length).toBe(2);
+    expect(res.embeddings[0]?.length).toBe(2304);
+  });
+
+  test("REST routes expose /api/v1/memory/status, working, search, threads, and summarize", async () => {
+    const { engine } = createTestEngine();
+    const { model } = createMockLanguageModel(
+      () => "<observations>\n- Summarized thread via REST.\n</observations>",
+    );
+    const engineWithRouter = new MatrixMemoryEngine({
+      config: loadCoreConfig({
+        EMBEDDING_BASE_URL: undefined,
+        EMBEDDING_API_KEY: undefined,
+        MEMORY_RESOURCE_ID: "rest-user",
+      }),
+      embedder: new EmbeddingProvider({ EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "" }),
+      storage: new InMemoryStore({ id: "rest-store" }),
+      vector: new InMemoryTestVector(),
+      modelRouter: {
+        resolve: () => ({ model, modelId: "mock", provider: "mock", isLocal: true }),
+      } as any,
+    });
+
+    const app = new Hono();
+    registerMastraRoutes(app, {
+      store: {} as PgVectorStore,
+      memoryEngine: engineWithRouter,
+      workflowEngine: {} as any,
+      ragEngine: {} as any,
+      networkEngine: {} as any,
+      evalsEngine: {} as any,
+      telemetry: {} as any,
+    });
+
+    // Status
+    const statusRes = await app.request("/api/v1/memory/status");
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as any;
+    expect(statusJson.engine).toBe("@mastra/memory");
+    expect(statusJson.workingMemory.enabled).toBe(true);
+    expect(statusJson.processors.toolCallFilter.preserveModelOutput).toBe(true);
+
+    // PUT & GET working memory
+    const putRes = await app.request("/api/v1/memory/working", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "# User Profile\n- **Name**: Alice" }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const getRes = await app.request("/api/v1/memory/working");
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as any;
+    expect(getJson.workingMemory).toContain("Alice");
+    expect(getJson.template).toContain("# User Profile");
+
+    // Seed note & search
+    await engineWithRouter.saveContextNote({
+      sessionId: "rest-thread-1",
+      content: "Alice prefers Bun and TypeScript for backend services.",
+    });
+
+    const searchRes = await app.request("/api/v1/memory/search?q=Bun+TypeScript&limit=5");
+    expect(searchRes.status).toBe(200);
+    const searchJson = (await searchRes.json()) as any;
+    expect(searchJson.results.length).toBeGreaterThan(0);
+
+    // List threads
+    const threadsRes = await app.request("/api/v1/memory/threads");
+    expect(threadsRes.status).toBe(200);
+    const threadsJson = (await threadsRes.json()) as any;
+    expect(threadsJson.threads.some((t: any) => t.id === "rest-thread-1")).toBe(true);
+
+    // Summarize thread
+    const sumRes = await app.request("/api/v1/memory/threads/rest-thread-1/summarize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(sumRes.status).toBe(200);
+    const sumJson = (await sumRes.json()) as any;
+    expect(sumJson.summary).toContain("Summarized thread via REST");
+
+    // Delete thread
+    const delRes = await app.request("/api/v1/memory/threads/rest-thread-1", {
+      method: "DELETE",
+    });
+    expect(delRes.status).toBe(200);
+
+    // Keep unused engine variable referenced cleanly
+    expect(engine.getStatus().engine).toBe("@mastra/memory");
+  });
+});

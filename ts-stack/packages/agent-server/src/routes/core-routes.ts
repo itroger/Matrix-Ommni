@@ -30,12 +30,14 @@ import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../engines/opencode-engine.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../turns/turn-queue.ts";
 
 export interface CoreRoutesDeps {
   config: CoreConfig;
   embedder: EmbeddingProvider;
   store: PgVectorStore;
+  memoryEngine?: MatrixMemoryEngine;
   modelRouter: ModelRouter;
   mcpHub: MatrixMCPHub;
   imageGen: ImageGenProvider;
@@ -260,6 +262,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
       updated = await store.renameSession(sessionId, title);
       if (updated) {
         await opencodeEngine.syncSessionTitle(updated, title);
+        await deps.memoryEngine?.syncThreadTitle(sessionId, title).catch(() => {});
       }
     }
 
@@ -293,6 +296,9 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
         const removed = await store.deleteSession(sessionId);
         if (removed && session) {
           await opencodeEngine.removeRemoteSession(session);
+        }
+        if (removed) {
+          await deps.memoryEngine?.deleteThread(sessionId).catch(() => {});
         }
         return removed;
       });
