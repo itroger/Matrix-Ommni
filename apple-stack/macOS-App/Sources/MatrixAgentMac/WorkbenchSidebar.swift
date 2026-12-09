@@ -256,12 +256,16 @@ extension MainWorkbenchView {
         }
         .padding(12)
         .frame(width: 230, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 11))
+        // Elevated solid card: `surfaceHover` reads clearly over both the
+        // sidebar (#141311) and the chat canvas (#1a1916); a solid
+        // `borderStrong` outline separates it from the content beneath.
+        .background(palette.surfaceHover, in: RoundedRectangle(cornerRadius: 11))
         .overlay(
             RoundedRectangle(cornerRadius: 11)
-                .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
+                .strokeBorder(palette.borderStrong, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+        .compositingGroup()
     }
 
     private func statusRow(label: String, color: Color, text: String) -> some View {
@@ -273,11 +277,11 @@ extension MainWorkbenchView {
                 Text(label)
             }
             .font(.system(size: 10, design: .monospaced))
-            .foregroundStyle(palette.inkMuted)
+            .foregroundStyle(palette.ink)
             Spacer()
             Text(text)
                 .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(palette.inkDim)
+                .foregroundStyle(palette.inkMuted)
         }
     }
 
