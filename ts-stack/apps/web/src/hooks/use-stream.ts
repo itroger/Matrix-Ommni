@@ -112,13 +112,15 @@ export function useStream(
 
   const refreshTelemetry = useCallback(async () => {
     const store = useOmniWorkbenchStore.getState();
-    const [health, tools, approvals, list] = await Promise.all([
+    const isCode = store.mode === "code";
+    const workspace = store.workspacePath || undefined;
+    const [health, tools, approvals, list, commands, skills, references] = await Promise.all([
       client.getHealth().catch(() => null),
       // Code mode must mirror OpenCode's mcp.list (what CodeMcpPanel renders),
       // not the Matrix Chat registry — same branch as the CLI's refreshStatus.
-      store.mode === "code"
+      isCode
         ? client
-            .listOpenCodeMCP(store.workspacePath || undefined)
+            .listOpenCodeMCP(workspace)
             .then((servers): MCPToolSummary[] =>
               servers.map((server) => ({
                 name: server.title || server.name,
@@ -132,12 +134,18 @@ export function useStream(
         : client.listMCPTools().catch(() => [] as MCPToolSummary[]),
       client.listPendingApprovals().catch(() => []),
       client.listSessions().catch(() => null),
+      isCode ? client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
+      isCode ? client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
+      isCode ? client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
     ]);
     const latest = useOmniWorkbenchStore.getState();
     if (health) latest.setHealth(health);
     latest.setMcpTools(tools);
     latest.setPendingApprovals(approvals);
     if (list) latest.setSessions(list);
+    latest.setOpencodeCommands(commands);
+    latest.setOpencodeSkills(skills);
+    latest.setOpencodeReferences(references);
   }, [client]);
 
   const sendMessage = useCallback(
@@ -192,15 +200,30 @@ export function useStream(
 
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(true);
-        const { messageId } = await client.sendMessage(current.id, {
-          content,
-          platform: "web",
-          modelTier: latest.modelTierByMode[latest.mode],
-          ...(latest.modelTierByMode[latest.mode] === "local" && latest.localModelByMode[latest.mode]
-            ? { localModelId: latest.localModelByMode[latest.mode] }
-            : {}),
-          ...(attachments?.length ? { attachments } : {}),
-        });
+        const slashMatch =
+          current.mode === "code" ? content.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/) : null;
+        const matchedCommand = slashMatch
+          ? latest.opencodeCommands.find((cmd) => cmd.name === slashMatch[1])
+          : undefined;
+        const modelTier = latest.modelTierByMode[latest.mode];
+        const localModelId =
+          modelTier === "local" ? latest.localModelByMode[latest.mode] : undefined;
+        const { messageId } = matchedCommand
+          ? await client.runSessionCommand(current.id, {
+              name: matchedCommand.name,
+              text: (slashMatch?.[2] ?? "").trim(),
+              platform: "web",
+              modelTier,
+              ...(localModelId ? { localModelId } : {}),
+              ...(attachments?.length ? { attachments } : {}),
+            })
+          : await client.sendMessage(current.id, {
+              content,
+              platform: "web",
+              modelTier,
+              ...(localModelId ? { localModelId } : {}),
+              ...(attachments?.length ? { attachments } : {}),
+            });
         // Tag the optimistic bubble with the turn's reserved id so SSE
         // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
         // If the user switched sessions while the POST was in flight, skip
@@ -448,12 +471,88 @@ export function useStream(
     }
   }, [client, connectionState, deps.selectSession]);
 
+  const activateSkill = useCallback(
+    async (skillId: string, resume = false) => {
+      const store = useOmniWorkbenchStore.getState();
+      if (store.mode !== "code") {
+        store.notify("Skill 仅在 Code 模式下可用", "warn");
+        return;
+      }
+      const skill = store.opencodeSkills.find((s) => s.id === skillId || s.name === skillId);
+      const targetId = skill?.id ?? skillId;
+      try {
+        let current = store.activeSession;
+        if (!current) {
+          current = await client.createSession({
+            mode: "code",
+            title: `[skill] ${skill?.name ?? targetId}`.slice(0, 56),
+            workspacePath: store.workspacePath || undefined,
+            modelTier: store.modelTierByMode.code,
+          });
+          const after = useOmniWorkbenchStore.getState();
+          after.upsertSession(current);
+          after.setActiveSession(current);
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem("matrix-active-session-id", current.id);
+          }
+        }
+        const latest = useOmniWorkbenchStore.getState();
+        const modelTier = latest.modelTierByMode.code;
+        const localModelId = modelTier === "local" ? latest.localModelByMode.code : undefined;
+        if (resume) latest.setIsRunning(true);
+        await client.activateSessionSkill(current.id, {
+          id: targetId,
+          resume,
+          platform: "web",
+          modelTier,
+          ...(localModelId ? { localModelId } : {}),
+        });
+        useOmniWorkbenchStore
+          .getState()
+          .notify(
+            resume
+              ? `已激活并续跑 Skill: ${skill?.name ?? targetId}`
+              : `已激活 Skill: ${skill?.name ?? targetId}`,
+            "success",
+          );
+      } catch (err) {
+        const latest = useOmniWorkbenchStore.getState();
+        if (resume) latest.setIsRunning(false);
+        latest.notify(err instanceof Error ? err.message : "Skill 激活失败", "error");
+      }
+    },
+    [client],
+  );
+
+  const findOpenCodeFiles = useCallback(
+    async (query: string) => {
+      const store = useOmniWorkbenchStore.getState();
+      if (store.mode !== "code") return [];
+      const workspacePath = store.workspacePath || undefined;
+      try {
+        if (!query.trim()) {
+          return await client.listOpenCodeFiles({ workspacePath });
+        }
+        return await client.findOpenCodeFiles({
+          query: query.trim(),
+          limit: 12,
+          workspacePath,
+        });
+      } catch {
+        return [];
+      }
+    },
+    [client],
+  );
+
   return {
     isRunning,
     connectionState,
     handleSSEEvent,
     refreshTelemetry,
     sendMessage,
+    activateSkill,
+    findOpenCodeFiles,
     abortGeneration,
     recallMessage,
     regenerateMessage,

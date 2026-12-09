@@ -57,6 +57,9 @@ export function useOmniWorkbench() {
   // TranscriptView instead.
   const health = useOmniWorkbenchStore((s) => s.health);
   const mcpTools = useOmniWorkbenchStore((s) => s.mcpTools);
+  const opencodeCommands = useOmniWorkbenchStore((s) => s.opencodeCommands);
+  const opencodeSkills = useOmniWorkbenchStore((s) => s.opencodeSkills);
+  const opencodeReferences = useOmniWorkbenchStore((s) => s.opencodeReferences);
   const toast = useOmniWorkbenchStore((s) => s.toast);
   const modelTierByMode = useOmniWorkbenchStore((s) => s.modelTierByMode);
   const localModelByMode = useOmniWorkbenchStore((s) => s.localModelByMode);
@@ -201,6 +204,9 @@ export function useOmniWorkbench() {
     connectionState: streamApi.connectionState,
     health,
     mcpTools,
+    opencodeCommands,
+    opencodeSkills,
+    opencodeReferences,
     toast,
     refreshTelemetry: streamApi.refreshTelemetry,
     startNewSession: sessionsApi.startNewSession,
@@ -209,6 +215,8 @@ export function useOmniWorkbench() {
     selectSession: sessionsApi.selectSession,
     switchMode: sessionsApi.switchMode,
     sendMessage: streamApi.sendMessage,
+    activateSkill: streamApi.activateSkill,
+    findOpenCodeFiles: streamApi.findOpenCodeFiles,
     abortGeneration: streamApi.abortGeneration,
     recallMessage: streamApi.recallMessage,
     regenerateMessage: streamApi.regenerateMessage,

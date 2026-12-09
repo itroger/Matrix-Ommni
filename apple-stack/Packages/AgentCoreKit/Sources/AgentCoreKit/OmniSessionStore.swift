@@ -92,6 +92,9 @@ public final class OmniSessionStore {
     /// health on SSE (re)connect and via `refreshMcpCatalog()`.
     public private(set) var chatMcpTools: [MCPToolSummary] = []
     public private(set) var opencodeMcpServers: [OpenCodeMCPServer] = []
+    public private(set) var opencodeCommands: [OpenCodeCommandInfo] = []
+    public private(set) var opencodeSkills: [OpenCodeSkillInfo] = []
+    public private(set) var opencodeReferences: [OpenCodeReferenceInfo] = []
     /// True while the OpenCode MCP server catalog is being (re)fetched —
     /// drives the Web `McpPanel` "加载 OpenCode MCP 服务器中..." parity state.
     public private(set) var isLoadingMcpServers = true
@@ -222,15 +225,20 @@ public final class OmniSessionStore {
             async let healthStatus = client.getHealth()
             // Best-effort alongside the authoritative pulls: the MCP panel is
             // telemetry, a failed catalog fetch must not fail the resync.
+            let ws = workspacePath.isEmpty ? nil : workspacePath
             async let mcpTools = client.listMCPTools()
-            async let opencodeMcp = client.listOpenCodeMCP(
-                workspacePath: workspacePath.isEmpty ? nil : workspacePath
-            )
+            async let opencodeMcp = client.listOpenCodeMCP(workspacePath: ws)
+            async let commands = client.listOpenCodeCommands(workspacePath: ws)
+            async let skills = client.listOpenCodeSkills(workspacePath: ws)
+            async let references = client.listOpenCodeReferences(workspacePath: ws)
             self.sessions = try await list
             self.pendingApprovals = try await approvals
             self.health = try? await healthStatus
             self.chatMcpTools = (try? await mcpTools) ?? []
             self.opencodeMcpServers = (try? await opencodeMcp) ?? []
+            self.opencodeCommands = (try? await commands) ?? []
+            self.opencodeSkills = (try? await skills) ?? []
+            self.opencodeReferences = (try? await references) ?? []
             self.isLoadingMcpServers = false
             if workspacePath.isEmpty, let ws = try? await client.listWorkspaces() {
                 workspacePath = ws.defaultWorkspace
@@ -246,11 +254,80 @@ public final class OmniSessionStore {
     /// parity). On failure the lists reset to empty, matching the Web panel.
     public func refreshMcpCatalog() async {
         isLoadingMcpServers = true
+        let ws = workspacePath.isEmpty ? nil : workspacePath
         async let tools = client.listMCPTools()
-        async let servers = client.listOpenCodeMCP(workspacePath: workspacePath.isEmpty ? nil : workspacePath)
+        async let servers = client.listOpenCodeMCP(workspacePath: ws)
+        async let commands = client.listOpenCodeCommands(workspacePath: ws)
+        async let skills = client.listOpenCodeSkills(workspacePath: ws)
+        async let references = client.listOpenCodeReferences(workspacePath: ws)
         chatMcpTools = (try? await tools) ?? []
         opencodeMcpServers = (try? await servers) ?? []
+        opencodeCommands = (try? await commands) ?? []
+        opencodeSkills = (try? await skills) ?? []
+        opencodeReferences = (try? await references) ?? []
         isLoadingMcpServers = false
+    }
+
+    public func refreshOpenCodeCatalog() async {
+        let ws = workspacePath.isEmpty ? nil : workspacePath
+        async let commands = client.listOpenCodeCommands(workspacePath: ws)
+        async let skills = client.listOpenCodeSkills(workspacePath: ws)
+        async let references = client.listOpenCodeReferences(workspacePath: ws)
+        opencodeCommands = (try? await commands) ?? []
+        opencodeSkills = (try? await skills) ?? []
+        opencodeReferences = (try? await references) ?? []
+    }
+
+    public func activateSkill(id: String, resume: Bool = false) async {
+        guard mode == .code else {
+            lastError = "Skill 仅在 Code 模式下可用"
+            return
+        }
+        let skill = opencodeSkills.first { $0.id == id || $0.name == id }
+        let targetId = skill?.id ?? id
+        do {
+            let session: OmniSession
+            if let existing = activeSession {
+                session = existing
+            } else {
+                let created = try await client.createSession(
+                    mode: .code,
+                    title: String("[skill] \(skill?.name ?? targetId)".prefix(56)),
+                    workspacePath: workspacePath.isEmpty ? nil : workspacePath,
+                    modelTier: currentModelTier
+                )
+                activeSession = created
+                upsertSession(created)
+                session = created
+            }
+            if resume { isRunning = true }
+            _ = try await client.activateSessionSkill(
+                sessionId: session.id,
+                id: targetId,
+                resume: resume,
+                platform: platform,
+                modelTier: currentModelTier,
+                localModelId: currentModelTier == .local ? currentLocalModelId : nil
+            )
+        } catch {
+            if resume { isRunning = false }
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func findOpenCodeFiles(query: String) async -> [OpenCodeFsEntry] {
+        guard mode == .code else { return [] }
+        let ws = workspacePath.isEmpty ? nil : workspacePath
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return (try? await client.listOpenCodeFiles(workspacePath: ws)) ?? []
+        }
+        return (try? await client.findOpenCodeFiles(query: trimmed, limit: 12, workspacePath: ws)) ?? []
+    }
+
+    public func readOpenCodeFile(path: String) async throws -> OpenCodeFileReadResult {
+        let ws = workspacePath.isEmpty ? nil : workspacePath
+        return try await client.readOpenCodeFile(path: path, workspacePath: ws)
     }
 
     /// Cold-start recovery: if the app launched before the agent server
@@ -460,15 +537,35 @@ public final class OmniSessionStore {
             )
 
             isRunning = true
-            let messageId = try await client.sendMessage(
-                sessionId: session.id,
-                content: content,
-                platform: platform,
-                modelTier: currentModelTier,
-                localModelId: currentModelTier == .local ? currentLocalModelId : nil,
-                context: context,
-                attachments: outgoingAttachments
-            )
+            let messageId: String
+            if session.mode == .code,
+               content.hasPrefix("/"),
+               let spaceOrEnd = Optional(content.dropFirst()),
+               let cmdToken = spaceOrEnd.split(maxSplits: 1, whereSeparator: { $0.isWhitespace }).first,
+               opencodeCommands.contains(where: { $0.name == String(cmdToken) })
+            {
+                let cmdName = String(cmdToken)
+                let remainder = spaceOrEnd.dropFirst(cmdName.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                let cmdRes = try await client.runSessionCommand(
+                    sessionId: session.id,
+                    name: cmdName,
+                    text: remainder,
+                    platform: platform,
+                    modelTier: currentModelTier,
+                    localModelId: currentModelTier == .local ? currentLocalModelId : nil
+                )
+                messageId = cmdRes.messageId
+            } else {
+                messageId = try await client.sendMessage(
+                    sessionId: session.id,
+                    content: content,
+                    platform: platform,
+                    modelTier: currentModelTier,
+                    localModelId: currentModelTier == .local ? currentLocalModelId : nil,
+                    context: context,
+                    attachments: outgoingAttachments
+                )
+            }
             // Tag the optimistic bubble with the turn's reserved id so SSE
             // turn.queued/turn.started/turn.queue.cleared events can reconcile
             // it. If the queued echo already raced the HTTP response, drop the

@@ -1,8 +1,10 @@
+import type { OpenCodeCommandInfo } from "@matrix-agent/shared-types";
+
 export interface BuiltinSlashCommand {
   name: string;
   aliases: string[];
   usage: string;
-  category: "Session" | "Mode & Model" | "View & Theme" | "System";
+  category: "Session" | "Mode & Model" | "View & Theme" | "System" | "OpenCode";
   keybindHint?: string;
   description: string;
 }
@@ -89,6 +91,20 @@ export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
     description: "查看快捷键速查表与斜杠命令说明",
   },
   {
+    name: "skill",
+    aliases: ["skills"],
+    usage: "/skill [id|name] [--resume]",
+    category: "OpenCode",
+    description: "查看或激活 OpenCode Skill（Code 模式）",
+  },
+  {
+    name: "refs",
+    aliases: ["references"],
+    usage: "/refs",
+    category: "OpenCode",
+    description: "查看当前工作区 OpenCode References（Code 模式）",
+  },
+  {
     name: "quit",
     aliases: ["exit", "q"],
     usage: "/quit",
@@ -104,19 +120,33 @@ export interface SlashSuggestionItem {
   keybindHint?: string;
 }
 
-export function matchSlashSuggestions(input: string): SlashSuggestionItem[] {
+export function matchSlashSuggestions(
+  input: string,
+  opencodeCommands: OpenCodeCommandInfo[] = [],
+): SlashSuggestionItem[] {
   const trimmed = input.trimStart();
   if (!trimmed.startsWith("/")) return [];
   const afterSlash = trimmed.slice(1);
   if (afterSlash.includes(" ") || afterSlash.includes("\n")) return [];
   const token = afterSlash.toLowerCase();
 
-  const all = BUILTIN_SLASH_COMMANDS.map((cmd) => ({
-    command: `/${cmd.name}`,
-    aliases: cmd.aliases,
-    keybindHint: cmd.keybindHint,
-    description: cmd.description,
-  }));
+  const builtinNames = new Set(BUILTIN_SLASH_COMMANDS.map((c) => c.name));
+  const all = [
+    ...BUILTIN_SLASH_COMMANDS.map((cmd) => ({
+      command: `/${cmd.name}`,
+      aliases: cmd.aliases,
+      keybindHint: cmd.keybindHint,
+      description: cmd.description,
+    })),
+    ...opencodeCommands
+      .filter((cmd) => !builtinNames.has(cmd.name))
+      .map((cmd) => ({
+        command: `/${cmd.name}`,
+        aliases: [] as string[],
+        keybindHint: "opencode",
+        description: cmd.description || "OpenCode command",
+      })),
+  ];
 
   if (!token) return all.slice(0, 8);
 

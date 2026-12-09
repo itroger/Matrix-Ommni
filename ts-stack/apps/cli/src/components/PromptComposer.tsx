@@ -2,7 +2,8 @@ import os from "node:os";
 import type { KeyBinding, TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { formatModelDisplayName } from "@matrix-agent/shared-types";
-import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import type { OpenCodeFsEntry } from "@matrix-agent/shared-types";
 import { matchSlashSuggestions } from "../commands.ts";
 import { useApp } from "../state/app-context.tsx";
 import { isEscapeKey } from "../ui/keys.ts";
@@ -77,10 +78,62 @@ export function PromptComposer(props: PromptComposerProps) {
     }
   });
 
+  const [atFiles, setAtFiles] = createSignal<OpenCodeFsEntry[]>([]);
+
+  const activeAtQuery = createMemo(() => {
+    if (app.mode() !== "code") return null;
+    const current = draft();
+    if (!current || acDismissedForText() === current) return null;
+    const match = current.match(/(?:^|\s)@([^\s]*)$/);
+    return match ? match[1]! : null;
+  });
+
+  createEffect(() => {
+    const q = activeAtQuery();
+    if (q === null) {
+      setAtFiles([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void app.findWorkspaceFiles(q).then((entries) => {
+        if (!cancelled) setAtFiles(entries.slice(0, 8));
+      });
+    }, 100);
+    onCleanup(() => {
+      cancelled = true;
+      clearTimeout(timer);
+    });
+  });
+
   const slashSuggestions = createMemo(() => {
     const current = draft();
     if (!current || acDismissedForText() === current) return [];
-    return matchSlashSuggestions(current);
+    const atQ = activeAtQuery();
+    if (atQ !== null) {
+      const lower = atQ.toLowerCase();
+      const refMatches = app
+        .opencodeReferences()
+        .filter((r) => !r.hidden && (!lower || r.name.toLowerCase().includes(lower)))
+        .slice(0, 4)
+        .map((r) => ({
+          command: `@${r.name}`,
+          description: r.description || r.path,
+          keybindHint: "ref",
+          insertMode: "at" as const,
+        }));
+      const fileMatches = atFiles().map((f) => ({
+        command: `@${f.path}`,
+        description: f.type === "directory" ? "directory" : "file",
+        keybindHint: f.type,
+        insertMode: "at" as const,
+      }));
+      return [...refMatches, ...fileMatches].slice(0, 10);
+    }
+    return matchSlashSuggestions(
+      current,
+      app.mode() === "code" ? app.opencodeCommands() : [],
+    ).map((item) => ({ ...item, insertMode: "slash" as const }));
   });
 
   createEffect(() => {
@@ -98,7 +151,13 @@ export function PromptComposer(props: PromptComposerProps) {
     setLineCount(Math.max(1, Math.min(7, text.split("\n").length)));
   };
 
-  const applySuggestion = (command: string) => {
+  const applySuggestion = (command: string, insertMode: "slash" | "at" = "slash") => {
+    if (insertMode === "at") {
+      const next = draft().replace(/(^|\s)@([^\s]*)$/, `$1${command} `);
+      setEditorText(next);
+      setAcDismissedForText(next);
+      return;
+    }
     setEditorText(command);
     setAcDismissedForText(command);
     void submitCurrent();
@@ -141,15 +200,19 @@ export function PromptComposer(props: PromptComposerProps) {
         key.preventDefault?.();
         const item = suggestions[acCursor()];
         if (item) {
-          setEditorText(`${item.command} `);
-          setAcDismissedForText(`${item.command} `);
+          if (item.insertMode === "at") {
+            applySuggestion(item.command, "at");
+          } else {
+            setEditorText(`${item.command} `);
+            setAcDismissedForText(`${item.command} `);
+          }
         }
         return;
       }
       if (key.name === "return" || key.name === "kpenter") {
         key.preventDefault?.();
         const item = suggestions[acCursor()];
-        if (item) applySuggestion(item.command);
+        if (item) applySuggestion(item.command, item.insertMode);
         return;
       }
     }
@@ -244,7 +307,7 @@ export function PromptComposer(props: PromptComposerProps) {
                   paddingX={1}
                   backgroundColor={active() ? t().bgHighlight : "transparent"}
                   onMouseMove={() => setAcCursor(idx())}
-                  onMouseUp={() => applySuggestion(item.command)}
+                  onMouseUp={() => applySuggestion(item.command, item.insertMode)}
                 >
                   <text fg={active() ? t().primary : t().text} wrapMode="none" truncate={true}>
                     {active() ? "▸ " : "  "}

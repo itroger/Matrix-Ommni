@@ -280,6 +280,10 @@ public struct ClaudeComposerCard: View {
     @State private var attachmentError: String?
     @State private var dragActive = false
     @State private var hoveredAttachmentId: String?
+    @State private var acIndex: Int = 0
+    @State private var acDismissedFor: String?
+    @State private var atFiles: [OpenCodeFsEntry] = []
+    @State private var atSearchTask: Task<Void, Never>?
 
     // --- Voice input (Speech.framework, click-to-toggle, zh-CN) ---
     // Web `useSpeechRecognition` parity: while listening the text field
@@ -320,6 +324,10 @@ public struct ClaudeComposerCard: View {
 
     public var body: some View {
         VStack(spacing: 6) {
+            if store.mode == .code, !autocompleteItems.isEmpty {
+                opencodeAutocompletePanel
+            }
+
             if store.mode == .chat {
                 chatStackedCard
             } else {
@@ -329,6 +337,240 @@ public struct ClaudeComposerCard: View {
             statusStrip
         }
         .onAppear { isFocused = true }
+        .onChange(of: draft) { _, newValue in
+            acIndex = 0
+            refreshAtFileSearch(for: newValue)
+        }
+        .onChange(of: autocompleteItems.count) { _, newCount in
+            if newCount == 0 {
+                acIndex = 0
+            } else if acIndex >= newCount {
+                acIndex = newCount - 1
+            }
+        }
+    }
+
+    private enum OpenCodeACItem: Identifiable {
+        case command(OpenCodeCommandInfo)
+        case skill(OpenCodeSkillInfo)
+        case reference(OpenCodeReferenceInfo)
+        case file(OpenCodeFsEntry)
+
+        var id: String {
+            switch self {
+            case .command(let c): return "cmd:\(c.name)"
+            case .skill(let s): return "skill:\(s.id)"
+            case .reference(let r): return "ref:\(r.name)"
+            case .file(let f): return "file:\(f.path)"
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .command(let c): return "/\(c.name)"
+            case .skill(let s): return s.name
+            case .reference(let r): return "@\(r.name)"
+            case .file(let f): return "@\(f.path)"
+            }
+        }
+
+        var detail: String? {
+            switch self {
+            case .command(let c): return c.description
+            case .skill(let s): return s.description
+            case .reference(let r): return r.description ?? r.path
+            case .file: return nil
+            }
+        }
+
+        var badge: String {
+            switch self {
+            case .command: return "command"
+            case .skill: return "skill"
+            case .reference: return "ref"
+            case .file(let f): return f.type
+            }
+        }
+    }
+
+    private var slashQuery: String? {
+        guard store.mode == .code, acDismissedFor != draft else { return nil }
+        guard draft.hasPrefix("/"), !draft.contains(where: { $0.isWhitespace }) else { return nil }
+        return String(draft.dropFirst()).lowercased()
+    }
+
+    private var atQuery: String? {
+        guard store.mode == .code, acDismissedFor != draft else { return nil }
+        guard let atIdx = draft.lastIndex(of: "@") else { return nil }
+        if atIdx > draft.startIndex {
+            let prev = draft[draft.index(before: atIdx)]
+            if !prev.isWhitespace { return nil }
+        }
+        let tail = draft[draft.index(after: atIdx)...]
+        if tail.contains(where: { $0.isWhitespace }) { return nil }
+        return String(tail)
+    }
+
+    private var autocompleteItems: [OpenCodeACItem] {
+        if let q = slashQuery {
+            let cmds = store.opencodeCommands
+                .filter { q.isEmpty || $0.name.lowercased().contains(q) }
+                .prefix(8)
+                .map { OpenCodeACItem.command($0) }
+            let skills = store.opencodeSkills
+                .filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) }
+                .prefix(6)
+                .map { OpenCodeACItem.skill($0) }
+            return Array(cmds) + Array(skills)
+        }
+        if let q = atQuery {
+            let lower = q.lowercased()
+            let refs = store.opencodeReferences
+                .filter { $0.hidden != true && (lower.isEmpty || $0.name.lowercased().contains(lower)) }
+                .prefix(4)
+                .map { OpenCodeACItem.reference($0) }
+            let files = atFiles.prefix(8).map { OpenCodeACItem.file($0) }
+            return Array((Array(refs) + Array(files)).prefix(10))
+        }
+        return []
+    }
+
+    private func refreshAtFileSearch(for text: String) {
+        atSearchTask?.cancel()
+        guard let q = atQuery else {
+            atFiles = []
+            return
+        }
+        atSearchTask = Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            let entries = await store.findOpenCodeFiles(query: q)
+            guard !Task.isCancelled else { return }
+            atFiles = Array(entries.prefix(8))
+        }
+    }
+
+    private func applyAutocompleteItem(_ item: OpenCodeACItem) {
+        switch item {
+        case .command(let cmd):
+            let next = "/\(cmd.name) "
+            draft = next
+            acDismissedFor = next
+        case .skill(let skill):
+            draft = ""
+            acDismissedFor = nil
+            Task { await store.activateSkill(id: skill.id, resume: false) }
+        case .reference(let ref):
+            replaceTrailingAt(with: "@\(ref.name) ")
+        case .file(let file):
+            replaceTrailingAt(with: "@\(file.path) ")
+        }
+    }
+
+    private func replaceTrailingAt(with replacement: String) {
+        guard let atIdx = draft.lastIndex(of: "@") else { return }
+        let next = String(draft[..<atIdx]) + replacement
+        draft = next
+        acDismissedFor = next
+    }
+
+    private var clampedAcIndex: Int {
+        guard !autocompleteItems.isEmpty else { return 0 }
+        return min(max(0, acIndex), autocompleteItems.count - 1)
+    }
+
+    private func handleAcUpPress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down, !autocompleteItems.isEmpty else { return .ignored }
+        let count = autocompleteItems.count
+        acIndex = (clampedAcIndex - 1 + count) % count
+        return .handled
+    }
+
+    private func handleAcDownPress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down, !autocompleteItems.isEmpty else { return .ignored }
+        let count = autocompleteItems.count
+        acIndex = (clampedAcIndex + 1) % count
+        return .handled
+    }
+
+    private func handleCodeTabPress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down else { return .ignored }
+        if !autocompleteItems.isEmpty {
+            applyAutocompleteItem(autocompleteItems[clampedAcIndex])
+            return .handled
+        }
+        return handleTabPress(press)
+    }
+
+    private func handleCodeReturnPress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down, press.modifiers.isEmpty, !autocompleteItems.isEmpty else {
+            return .ignored
+        }
+        applyAutocompleteItem(autocompleteItems[clampedAcIndex])
+        return .handled
+    }
+
+    private var opencodeAutocompletePanel: some View {
+        let items = autocompleteItems
+        let selectedIdx = clampedAcIndex
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                        let isSelected = idx == selectedIdx
+                        Button {
+                            applyAutocompleteItem(item)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(item.label)
+                                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(isSelected ? palette.amber : palette.ink)
+                                    .lineLimit(1)
+                                if let detail = item.detail, !detail.isEmpty {
+                                    Text(detail)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isSelected ? palette.ink : palette.inkDim)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Text(item.badge)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(palette.amber)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                isSelected ? palette.surfaceActive : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(item.id)
+                        .onHover { hovering in
+                            if hovering { acIndex = idx }
+                        }
+                    }
+                }
+                .padding(6)
+            }
+            .onChange(of: selectedIdx) { _, newIdx in
+                guard newIdx < items.count else { return }
+                withAnimation(.easeOut(duration: 0.1)) {
+                    proxy.scrollTo(items[newIdx].id, anchor: .center)
+                }
+            }
+        }
+        .frame(maxHeight: 200)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(palette.border, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(isDark ? 0.35 : 0.12), radius: 12, y: 4)
     }
 
     // MARK: - Chat Mode (Web-aligned stacked card)
@@ -338,6 +580,10 @@ public struct ClaudeComposerCard: View {
     /// then aborts a running generation.
     private func handleEscapePress(_ press: KeyPress) -> KeyPress.Result {
         guard press.phase == .down else { return .ignored }
+        if !autocompleteItems.isEmpty {
+            acDismissedFor = draft
+            return .handled
+        }
         if speech.isRecording {
             speech.stopRecording()
             return .handled
@@ -539,7 +785,17 @@ public struct ClaudeComposerCard: View {
             .foregroundStyle(palette.ink)
             .lineLimit(isHero ? 3...10 : 2...10)
             .focused($isFocused)
-            .onSubmit(submitDraft)
+            .onSubmit {
+                if !autocompleteItems.isEmpty {
+                    applyAutocompleteItem(autocompleteItems[clampedAcIndex])
+                } else {
+                    submitDraft()
+                }
+            }
+            .onKeyPress(.upArrow, phases: .down, action: handleAcUpPress)
+            .onKeyPress(.downArrow, phases: .down, action: handleAcDownPress)
+            .onKeyPress(.tab, phases: .down, action: handleCodeTabPress)
+            .onKeyPress(.return, phases: .down, action: handleCodeReturnPress)
             .onKeyPress(.escape, phases: .down, action: handleEscapePress)
             .onKeyPress("v", phases: .down, action: handlePastePress)
             .padding(.horizontal, 16)

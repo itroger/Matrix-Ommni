@@ -11,6 +11,9 @@ import type {
   FormRequest,
   InteractionMode,
   ModelTier,
+  OpenCodeCommandInfo,
+  OpenCodeReferenceInfo,
+  OpenCodeSkillInfo,
   Session,
 } from "@matrix-agent/shared-types";
 import { create } from "zustand";
@@ -57,6 +60,9 @@ export interface OmniWorkbenchState {
   connectionState: ConnectionState;
   health: HealthStatus | null;
   mcpTools: MCPToolSummary[];
+  opencodeCommands: OpenCodeCommandInfo[];
+  opencodeSkills: OpenCodeSkillInfo[];
+  opencodeReferences: OpenCodeReferenceInfo[];
   toast: OmniToast | null;
 
   setSessions: (sessions: Session[]) => void;
@@ -83,6 +89,9 @@ export interface OmniWorkbenchState {
   setConnectionState: (state: ConnectionState) => void;
   setHealth: (health: HealthStatus | null) => void;
   setMcpTools: (tools: MCPToolSummary[]) => void;
+  setOpencodeCommands: (commands: OpenCodeCommandInfo[]) => void;
+  setOpencodeSkills: (skills: OpenCodeSkillInfo[]) => void;
+  setOpencodeReferences: (references: OpenCodeReferenceInfo[]) => void;
   notify: (text: string, tone?: OmniToastTone) => void;
   setToast: (toast: OmniToast | null) => void;
   /** Clears the conversation view (new session / mode switch / deleted session). */
@@ -109,6 +118,9 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   connectionState: "connecting",
   health: null,
   mcpTools: [],
+  opencodeCommands: [],
+  opencodeSkills: [],
+  opencodeReferences: [],
   toast: null,
 
   setSessions: (sessions) => set({ sessions }),
@@ -158,6 +170,9 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   setConnectionState: (connectionState) => set({ connectionState }),
   setHealth: (health) => set({ health }),
   setMcpTools: (mcpTools) => set({ mcpTools }),
+  setOpencodeCommands: (opencodeCommands) => set({ opencodeCommands }),
+  setOpencodeSkills: (opencodeSkills) => set({ opencodeSkills }),
+  setOpencodeReferences: (opencodeReferences) => set({ opencodeReferences }),
   notify: (text, tone = "info") => {
     if (toastTimer) clearTimeout(toastTimer);
     set({ toast: { text, tone } });

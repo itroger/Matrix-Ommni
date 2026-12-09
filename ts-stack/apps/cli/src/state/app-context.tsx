@@ -25,6 +25,10 @@ import type {
   InteractionMode,
   ModelTier,
   OmniSSEEvent,
+  OpenCodeCommandInfo,
+  OpenCodeFsEntry,
+  OpenCodeReferenceInfo,
+  OpenCodeSkillInfo,
   Session,
 } from "@matrix-agent/shared-types";
 import {
@@ -121,7 +125,12 @@ export interface AppContextValue {
   connectionState: () => ConnectionState;
   health: () => HealthStatus | null;
   mcpTools: () => MCPToolSummary[];
+  opencodeCommands: () => OpenCodeCommandInfo[];
+  opencodeSkills: () => OpenCodeSkillInfo[];
+  opencodeReferences: () => OpenCodeReferenceInfo[];
   refreshStatus: () => Promise<void>;
+  activateSkill: (skillIdOrName: string, resume?: boolean) => Promise<void>;
+  findWorkspaceFiles: (query: string) => Promise<OpenCodeFsEntry[]>;
 
   sidebarOpen: () => boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -182,6 +191,9 @@ export function AppProvider(props: {
   const [connectionState, setConnectionState] = createSignal<ConnectionState>("idle");
   const [health, setHealth] = createSignal<HealthStatus | null>(null);
   const [mcpTools, setMcpTools] = createSignal<MCPToolSummary[]>([]);
+  const [opencodeCommands, setOpencodeCommands] = createSignal<OpenCodeCommandInfo[]>([]);
+  const [opencodeSkills, setOpencodeSkills] = createSignal<OpenCodeSkillInfo[]>([]);
+  const [opencodeReferences, setOpencodeReferences] = createSignal<OpenCodeReferenceInfo[]>([]);
 
   const streamMetrics: OmniStreamMetrics = { startMs: 0, chars: 0 };
   const snapshotCutoff = new Map<string, number>();
@@ -397,11 +409,13 @@ export function AppProvider(props: {
   };
 
   const refreshStatus = async () => {
-    const [h, tools, approvals] = await Promise.all([
+    const workspace = activeSession()?.workspacePath ?? props.options.directory;
+    const isCode = mode() === "code";
+    const [h, tools, approvals, commands, skills, references] = await Promise.all([
       props.client.getHealth().catch(() => null),
-      mode() === "code"
+      isCode
         ? props.client
-            .listOpenCodeMCP()
+            .listOpenCodeMCP(workspace)
             .then((servers): MCPToolSummary[] =>
               servers.map((server) => ({
                 name: server.title || server.name,
@@ -414,10 +428,136 @@ export function AppProvider(props: {
             .catch(() => [])
         : props.client.listMCPTools().catch(() => []),
       props.client.listPendingApprovals().catch(() => []),
+      isCode ? props.client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
+      isCode ? props.client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
+      isCode ? props.client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
     ]);
     if (h) setHealth(h);
     setMcpTools(tools);
     setPendingApprovals(approvals);
+    setOpencodeCommands(commands);
+    setOpencodeSkills(skills);
+    setOpencodeReferences(references);
+  };
+
+  const ensureCodeSession = async (title: string): Promise<Session> => {
+    let current = activeSession();
+    if (!current) {
+      current = await props.client.createSession({
+        mode: "code",
+        title: title.slice(0, 56),
+        workspacePath: props.options.directory,
+        modelTier: modelTier(),
+      });
+      setActiveSession(current);
+      setSessions((prev) => [current!, ...prev]);
+    }
+    return current;
+  };
+
+  const activateSkill = async (skillIdOrName: string, resume = false) => {
+    if (mode() !== "code") {
+      showNotice("Skill 仅在 Code 模式下可用", "warn");
+      return;
+    }
+    const target =
+      opencodeSkills().find((s) => s.id === skillIdOrName || s.name === skillIdOrName) ?? null;
+    const skillId = target?.id ?? skillIdOrName;
+    try {
+      const current = await ensureCodeSession(`[skill] ${target?.name ?? skillId}`);
+      setRoute("session");
+      if (resume) setIsRunning(true);
+      await props.client.activateSessionSkill(current.id, {
+        id: skillId,
+        resume,
+        platform: "cli",
+        modelTier: modelTier(),
+        ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
+      });
+      showNotice(
+        resume
+          ? `已激活并续跑 Skill: ${target?.name ?? skillId}`
+          : `已激活 Skill: ${target?.name ?? skillId}`,
+        "success",
+      );
+    } catch (err) {
+      if (resume) setIsRunning(false);
+      showNotice(err instanceof Error ? err.message : "Skill 激活失败", "error");
+    }
+  };
+
+  const findWorkspaceFiles = async (query: string): Promise<OpenCodeFsEntry[]> => {
+    if (mode() !== "code") return [];
+    const workspace = activeSession()?.workspacePath ?? props.options.directory;
+    try {
+      if (!query.trim()) {
+        return await props.client.listOpenCodeFiles({ workspacePath: workspace });
+      }
+      return await props.client.findOpenCodeFiles({
+        query: query.trim(),
+        limit: 12,
+        workspacePath: workspace,
+      });
+    } catch {
+      return [];
+    }
+  };
+
+  const runOpenCodeCommand = async (
+    name: string,
+    text: string,
+    attachments?: ChatAttachment[],
+  ) => {
+    let localUserId: string | null = null;
+    const displayContent = text.trim() ? `/${name} ${text}` : `/${name}`;
+    try {
+      const current = await ensureCodeSession(displayContent);
+      setRoute("session");
+      localUserId = `user-${crypto.randomUUID()}`;
+      setTranscript((prev) => [
+        ...prev,
+        {
+          id: localUserId!,
+          role: "user" as const,
+          mode: current.mode,
+          content: displayContent,
+          tools: [],
+          parts: [],
+          diffs: [],
+          streaming: false,
+          pending: true,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setIsRunning(true);
+      const { messageId } = await props.client.runSessionCommand(current.id, {
+        name,
+        text,
+        platform: "cli",
+        modelTier: modelTier(),
+        ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+      });
+      if (activeSession()?.id !== current.id) return;
+      const echoedQueued = transcript().some((entry) => entry.id === `queued-${messageId}`);
+      setTranscript((prev) =>
+        echoedQueued
+          ? prev.filter((entry) => entry.id !== localUserId)
+          : prev.map((entry) =>
+              entry.id === localUserId
+                ? { ...entry, turnMessageId: messageId, pending: true }
+                : entry,
+            ),
+      );
+    } catch (err) {
+      if (localUserId) {
+        setTranscript((prev) => prev.filter((entry) => entry.id !== localUserId));
+      }
+      if (pendingTurns() === 0 && !transcript().some((entry) => entry.streaming)) {
+        setIsRunning(false);
+      }
+      showNotice(err instanceof Error ? err.message : `执行 /${name} 失败`, "error");
+    }
   };
 
   const refreshSessions = async () => {
@@ -646,14 +786,62 @@ export function AppProvider(props: {
       case "q":
         quitApp();
         return true;
+      case "skill":
+      case "skills": {
+        if (mode() !== "code") {
+          showNotice("Skill 仅在 Code 模式下可用", "warn");
+          return true;
+        }
+        if (!arg) {
+          const list = opencodeSkills();
+          if (list.length === 0) {
+            showNotice("当前工作区未发现 OpenCode Skill", "info");
+          } else {
+            showNotice(
+              `Skills (${list.length}): ${list.map((s) => s.name).join(", ")}`,
+              "info",
+              "OpenCode Skills",
+            );
+          }
+          return true;
+        }
+        const tokens = arg.split(/\s+/);
+        const resume = tokens.includes("--resume");
+        const target = tokens.find((tok) => tok !== "--resume") ?? "";
+        if (target) await activateSkill(target, resume);
+        return true;
+      }
+      case "refs":
+      case "references": {
+        if (mode() !== "code") {
+          showNotice("References 仅在 Code 模式下可用", "warn");
+          return true;
+        }
+        const refs = opencodeReferences();
+        if (refs.length === 0) {
+          showNotice("当前工作区未配置 OpenCode References", "info");
+        } else {
+          showNotice(
+            `References (${refs.length}): ${refs.map((r) => r.name).join(", ")}`,
+            "info",
+            "OpenCode References",
+          );
+        }
+        return true;
+      }
       case "stop":
       case "abort":
       case "interrupt":
         await interruptActiveSession();
         return true;
-      default:
+      default: {
+        if (mode() === "code" && opencodeCommands().some((c) => c.name === cmd)) {
+          await runOpenCodeCommand(cmd, arg);
+          return true;
+        }
         showNotice(`Unknown command: /${cmd}`, "warn");
         return true;
+      }
     }
   };
 
@@ -866,7 +1054,12 @@ export function AppProvider(props: {
     connectionState,
     health,
     mcpTools,
+    opencodeCommands,
+    opencodeSkills,
+    opencodeReferences,
     refreshStatus,
+    activateSkill,
+    findWorkspaceFiles,
     sidebarOpen,
     setSidebarOpen,
     toggleSidebar,

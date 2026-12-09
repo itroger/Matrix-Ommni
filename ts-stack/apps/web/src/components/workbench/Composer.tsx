@@ -2,7 +2,15 @@
 
 import type { WorkspaceListResponse } from "@matrix-agent/client-sdk";
 import { formatModelDisplayName } from "@matrix-agent/shared-types";
-import type { ChatAttachment, InteractionMode, ModelTier } from "@matrix-agent/shared-types";
+import type {
+  ChatAttachment,
+  InteractionMode,
+  ModelTier,
+  OpenCodeCommandInfo,
+  OpenCodeFsEntry,
+  OpenCodeReferenceInfo,
+  OpenCodeSkillInfo,
+} from "@matrix-agent/shared-types";
 import {
   type ClipboardEvent,
   type CSSProperties,
@@ -12,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -48,6 +57,9 @@ export interface ComposerProps {
   localModels: Array<{ id: string; role: "primary" | "fast" }>;
   localModelId?: string;
   workspacePath?: string;
+  opencodeCommands?: OpenCodeCommandInfo[];
+  opencodeSkills?: OpenCodeSkillInfo[];
+  opencodeReferences?: OpenCodeReferenceInfo[];
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   cloudModel?: string;
@@ -57,6 +69,8 @@ export interface ComposerProps {
   disabled?: boolean;
   externalDraft?: { text: string; seq: number } | null;
   onSend: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
+  onActivateSkill?: (skillId: string, resume?: boolean) => Promise<void>;
+  onFindFiles?: (query: string) => Promise<OpenCodeFsEntry[]>;
   onAbort: () => Promise<void>;
   onSelectModel: (tier: ModelTier, modelId?: string) => void;
   onSelectWorkspace?: (path: string) => Promise<void>;
@@ -100,6 +114,9 @@ export const Composer = memo(function Composer({
   localModels,
   localModelId,
   workspacePath = "",
+  opencodeCommands = [],
+  opencodeSkills = [],
+  opencodeReferences = [],
   modelLocked = false,
   cloudConfigured = false,
   cloudModel,
@@ -109,6 +126,8 @@ export const Composer = memo(function Composer({
   disabled,
   externalDraft,
   onSend,
+  onActivateSkill,
+  onFindFiles,
   onAbort,
   onSelectModel,
   onSelectWorkspace,
@@ -124,6 +143,9 @@ export const Composer = memo(function Composer({
   const [wsLoading, setWsLoading] = useState(false);
   const [wsManualInput, setWsManualInput] = useState("");
   const [dragActive, setDragActive] = useState(false);
+  const [acIndex, setAcIndex] = useState(0);
+  const [acDismissedFor, setAcDismissedFor] = useState<string | null>(null);
+  const [atFiles, setAtFiles] = useState<OpenCodeFsEntry[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
@@ -547,7 +569,149 @@ export const Composer = memo(function Composer({
     </button>
   ) : null;
 
+  // --- Code-mode `/` (commands + skills) and `@` (files + references) autocomplete ---
+  const slashQuery = useMemo(() => {
+    if (mode !== "code" || acDismissedFor === draft) return null;
+    const m = draft.match(/^\/([^\s]*)$/);
+    return m ? m[1]!.toLowerCase() : null;
+  }, [mode, draft, acDismissedFor]);
+
+  const atQuery = useMemo(() => {
+    if (mode !== "code" || acDismissedFor === draft) return null;
+    const m = draft.match(/(?:^|\s)@([^\s]*)$/);
+    return m ? m[1]! : null;
+  }, [mode, draft, acDismissedFor]);
+
+  useEffect(() => {
+    if (atQuery === null || !onFindFiles) {
+      setAtFiles([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void onFindFiles(atQuery).then((entries) => {
+        if (!cancelled) setAtFiles(entries.slice(0, 8));
+      });
+    }, 100);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [atQuery, onFindFiles]);
+
+  type AutocompleteItem =
+    | { kind: "command"; key: string; label: string; badge: string; description?: string; name: string }
+    | { kind: "skill"; key: string; label: string; badge: string; description?: string; id: string }
+    | { kind: "ref"; key: string; label: string; badge: string; description?: string; insert: string }
+    | { kind: "file"; key: string; label: string; badge: string; description?: string; insert: string };
+
+  const acItems = useMemo<AutocompleteItem[]>(() => {
+    if (slashQuery !== null) {
+      const cmdItems: AutocompleteItem[] = opencodeCommands
+        .filter((c) => !slashQuery || c.name.toLowerCase().includes(slashQuery))
+        .slice(0, 8)
+        .map((c) => ({
+          kind: "command",
+          key: `cmd:${c.name}`,
+          label: `/${c.name}`,
+          badge: "command",
+          description: c.description,
+          name: c.name,
+        }));
+      const skillItems: AutocompleteItem[] = opencodeSkills
+        .filter(
+          (s) =>
+            !slashQuery ||
+            s.name.toLowerCase().includes(slashQuery) ||
+            s.id.toLowerCase().includes(slashQuery),
+        )
+        .slice(0, 6)
+        .map((s) => ({
+          kind: "skill",
+          key: `skill:${s.id}`,
+          label: s.name,
+          badge: "skill",
+          description: s.description,
+          id: s.id,
+        }));
+      return [...cmdItems, ...skillItems];
+    }
+    if (atQuery !== null) {
+      const lower = atQuery.toLowerCase();
+      const refItems: AutocompleteItem[] = opencodeReferences
+        .filter((r) => !r.hidden && (!lower || r.name.toLowerCase().includes(lower)))
+        .slice(0, 4)
+        .map((r) => ({
+          kind: "ref",
+          key: `ref:${r.name}`,
+          label: `@${r.name}`,
+          badge: "ref",
+          description: r.description || r.path,
+          insert: `@${r.name}`,
+        }));
+      const fileItems: AutocompleteItem[] = atFiles.map((f) => ({
+        kind: "file",
+        key: `file:${f.path}`,
+        label: `@${f.path}`,
+        badge: f.type,
+        insert: `@${f.path}`,
+      }));
+      return [...refItems, ...fileItems].slice(0, 10);
+    }
+    return [];
+  }, [slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, atFiles]);
+
+  useEffect(() => {
+    if (acIndex >= acItems.length) {
+      setAcIndex(Math.max(0, acItems.length - 1));
+    }
+  }, [acIndex, acItems.length]);
+
+  const applyAutocompleteItem = useCallback(
+    (item: AutocompleteItem) => {
+      if (item.kind === "command") {
+        const next = `/${item.name} `;
+        setDraft(next);
+        setAcDismissedFor(next);
+        textareaRef.current?.focus();
+      } else if (item.kind === "skill") {
+        setDraft("");
+        setAcDismissedFor(null);
+        void onActivateSkill?.(item.id, false);
+      } else {
+        const next = draft.replace(/(^|\s)@([^\s]*)$/, `$1${item.insert} `);
+        setDraft(next);
+        setAcDismissedFor(next);
+        textareaRef.current?.focus();
+      }
+    },
+    [draft, onActivateSkill],
+  );
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (acItems.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setAcIndex((i) => (i + 1) % acItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setAcIndex((i) => (i - 1 + acItems.length) % acItems.length);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setAcDismissedFor(draft);
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        const selected = acItems[acIndex];
+        if (selected) applyAutocompleteItem(selected);
+        return;
+      }
+    }
     if (e.key === "Escape" && voice.listening) {
       e.preventDefault();
       voice.stop();
@@ -873,6 +1037,44 @@ export const Composer = memo(function Composer({
           )}
         >
           {dropOverlay}
+          {acItems.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="OpenCode 补全建议"
+              className="absolute right-2 bottom-full left-2 z-40 mb-1.5 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-lg"
+            >
+              {acItems.map((item, idx) => {
+                const active = idx === acIndex;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onMouseEnter={() => setAcIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyAutocompleteItem(item);
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                      active ? "bg-surface-hover text-ink" : "text-ink-dim hover:bg-surface-hover/60",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="shrink-0 font-mono font-medium text-ink">{item.label}</span>
+                      {item.description && (
+                        <span className="truncate text-[11px] text-ink-dim">{item.description}</span>
+                      )}
+                    </div>
+                    <span className="shrink-0 rounded bg-sidebar px-1.5 py-0.5 font-mono text-[10px] text-amber">
+                      {item.badge}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {attachmentBar}
           <textarea
             ref={textareaRef}
@@ -892,7 +1094,7 @@ export const Composer = memo(function Composer({
                   : "正在聆听……点击麦克风或按 Esc 结束"
                 : isRunning
                   ? "输入追问内容，或按 Esc 中断当前生成..."
-                  : "描述编码任务、审查工作区代码或执行终端命令..."
+                  : "描述编码任务、输入 / 调用命令与技能，或 @ 引用工作区文件..."
             }
             className={cn(
               "max-h-56 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-2 font-mono text-base leading-relaxed sm:px-4 sm:text-[13.5px] text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
