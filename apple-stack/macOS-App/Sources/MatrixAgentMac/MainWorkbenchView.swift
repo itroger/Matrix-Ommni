@@ -256,34 +256,36 @@ public struct MainWorkbenchView: View {
                 .buttonStyle(.wideHitPlain)
                 .help(activeScheme == .dark ? "切换至亮色主题" : "切换至暗色主题")
 
-                // Right Diff Inspector Toggle (Web parity: always visible in
-                // both modes — PanelRightIcon + amber diff count badge).
-                let active = codeInspectorVisible
-                let diffCount = latestSessionDiffs.count
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        codeInspectorVisible.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "sidebar.right")
-                            .font(.system(size: 12))
-                        if diffCount > 0 {
-                            Text("\(diffCount)")
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(palette.amber)
+                // Right Diff Inspector Toggle (Code Mode only, Web parity:
+                // PanelRightIcon + amber diff count badge).
+                if store.mode == .code {
+                    let active = codeInspectorVisible
+                    let diffCount = latestSessionDiffs.count
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            codeInspectorVisible.toggle()
                         }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sidebar.right")
+                                .font(.system(size: 12))
+                            if diffCount > 0 {
+                                Text("\(diffCount)")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(palette.amber)
+                            }
+                        }
+                        .foregroundStyle(active ? palette.ink : palette.inkMuted)
+                        .frame(width: diffCount > 0 ? nil : 28, height: 28)
+                        .padding(.horizontal, diffCount > 0 ? 8 : 0)
+                        .background(
+                            active ? palette.surfaceHover.opacity(0.6) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
                     }
-                    .foregroundStyle(active ? palette.ink : palette.inkMuted)
-                    .frame(width: diffCount > 0 ? nil : 28, height: 28)
-                    .padding(.horizontal, diffCount > 0 ? 8 : 0)
-                    .background(
-                        active ? palette.surfaceHover.opacity(0.6) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8)
-                    )
+                    .buttonStyle(.wideHitPlain)
+                    .help("切换右侧工作台面板 (⌘⇧D)")
                 }
-                .buttonStyle(.wideHitPlain)
-                .help("切换右侧工作台面板 (⌘⇧D)")
             }
             .padding(.horizontal, 18)
             .frame(height: 50)

@@ -312,20 +312,22 @@ export function Workbench() {
               )}
             </Button>
 
-            {/* Right Diff Inspector Toggle */}
-            <Button
-              variant={inspectorOpen ? "secondary" : "ghost"}
-              size={wb.sessionDiffs.length > 0 ? "sm" : "icon"}
-              onClick={() => setInspectorOpen((v) => !v)}
-              title="切换右侧工作台面板 (⌘⇧D)"
-            >
-              <PanelRightIcon className="h-4 w-4" />
-              {wb.sessionDiffs.length > 0 && (
-                <span className="font-mono text-[11px] text-amber">
-                  {wb.sessionDiffs.length}
-                </span>
-              )}
-            </Button>
+            {/* Right Diff Inspector Toggle (Code Mode only) */}
+            {wb.mode === "code" && (
+              <Button
+                variant={inspectorOpen ? "secondary" : "ghost"}
+                size={wb.sessionDiffs.length > 0 ? "sm" : "icon"}
+                onClick={() => setInspectorOpen((v) => !v)}
+                title="切换右侧工作台面板 (⌘⇧D)"
+              >
+                <PanelRightIcon className="h-4 w-4" />
+                {wb.sessionDiffs.length > 0 && (
+                  <span className="font-mono text-[11px] text-amber">
+                    {wb.sessionDiffs.length}
+                  </span>
+                )}
+              </Button>
+            )}
           </div>
         </header>
 

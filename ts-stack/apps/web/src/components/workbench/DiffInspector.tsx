@@ -252,12 +252,16 @@ export function DiffInspector({
             </div>
             )
           ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-              <DiffIcon className="h-6 w-6 text-ink-dim" />
-              <p className="text-xs font-medium text-ink-muted">No active diffs yet</p>
-              <p className="max-w-xs text-xs text-ink-dim">
-                Code Mode file changes appear here. OpenCode provides a unified patch, rendered directly when
-                before/after contents are unavailable.
+            /* Empty state aligned with the macOS CodeInspectorPanel UI
+               (icon + zh title + zh subtitle, 10px rhythm, centered). */
+            <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center">
+              <DiffIcon className="h-6.5 w-6.5 text-ink-dim" />
+              <p className="text-[13px] font-medium text-ink-muted">
+                当前会话暂无代码变更
+              </p>
+              <p className="max-w-xs text-[11.5px] leading-relaxed text-ink-dim">
+                OpenCode 修改工作区文件后，diff
+                会实时出现在这里。
               </p>
             </div>
           )}
