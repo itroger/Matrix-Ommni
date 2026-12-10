@@ -1,11 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
+import { RequestContext } from "@mastra/core/request-context";
 import { InMemoryStore } from "@mastra/core/storage";
 import { MockLanguageModelV2 } from "ai/test";
 import { Hono } from "hono";
 import { MatrixDurableLoopEngine } from "../src/durable/mastra-durable-loop.ts";
-import { MatrixMastraHarnessEngine } from "../src/harness/mastra-harness.ts";
+import {
+  BrowserContextProcessor,
+  Harness,
+  MastraBrowser,
+  MatrixMacOSBrowser,
+  MatrixMastraHarnessEngine,
+} from "../src/harness/mastra-harness.ts";
 import {
   AvailableHooks,
   MatrixOrchestrationEngine,
@@ -138,31 +145,116 @@ describe("Mastra Advanced Capabilities (Durable/Loop, Orchestration, Semantic, H
     expect(sem.getKnowledge().id).toBe("matrix-knowledge");
   });
 
-  test("MatrixMastraHarnessEngine exposes opt-in coding agent, harness tools, and browser viewport helpers", () => {
-    const harness = new MatrixMastraHarnessEngine({ basePath: process.cwd() });
-    const tools = harness.getHarnessTools();
+  test("MatrixMastraHarnessEngine instantiates Chat Mode Harness, MastraBrowser, BrowserContextProcessor, and opt-in coding agent", async () => {
+    const openedUrls: Array<{ url: string; browserApp?: string }> = [];
+    const storage = new InMemoryStore({ id: "harness-test-store" });
+    const mastra = new Mastra({ storage });
+
+    const harnessEngine = new MatrixMastraHarnessEngine({
+      basePath: process.cwd(),
+      mastra,
+      storage,
+      openExternalUrl: async (url, browserApp) => {
+        openedUrls.push({ url, browserApp });
+      },
+    });
+
+    // Concrete MastraBrowser instance + BrowserContextProcessor
+    const browser = harnessEngine.getBrowser();
+    expect(browser).toBeInstanceOf(MastraBrowser);
+    expect(browser).toBeInstanceOf(MatrixMacOSBrowser);
+    expect(harnessEngine.getBrowserContextProcessor()).toBeInstanceOf(BrowserContextProcessor);
+
+    // Navigate updates thread-scoped browser state and delegates to host opener
+    const nav = await browser.navigate({
+      url: "https://mastra.ai/docs",
+      title: "Mastra Docs",
+      threadId: "chat-session-1",
+      browserApp: "Google Chrome",
+    });
+    expect(nav.url).toBe("https://mastra.ai/docs");
+    expect(nav.tabCount).toBe(1);
+    expect(nav.openedInHost).toBe(true);
+    expect(openedUrls).toEqual([{ url: "https://mastra.ai/docs", browserApp: "Google Chrome" }]);
+    expect(await browser.getCurrentUrl("chat-session-1")).toBe("https://mastra.ai/docs");
+
+    // BrowserContextProcessor injects browser system context from RequestContext
+    const reqCtx = new RequestContext();
+    reqCtx.set("browser", harnessEngine.buildBrowserContext("chat-session-1"));
+    const procResult = harnessEngine.getBrowserContextProcessor().processInput({
+      messages: [],
+      systemMessages: [],
+      requestContext: reqCtx,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect("systemMessages" in procResult).toBe(true);
+    if ("systemMessages" in procResult) {
+      expect(
+        procResult.systemMessages.some((m) => String(m.content).includes("matrix-macos-browser")),
+      ).toBe(true);
+    }
+
+    // Bind Chat Agent -> instantiates real Mastra Harness (AgentController)
+    const chatAgent = new Agent({
+      id: "matrix-chat-test",
+      name: "Matrix Chat Test",
+      instructions: "Be concise.",
+      model: makeMockModel("Hello from Chat Harness"),
+      browser,
+    });
+    mastra.addAgent(chatAgent, "matrixChat");
+
+    const boundHarness = harnessEngine.bindChatAgent(chatAgent, mastra);
+    expect(boundHarness).toBeInstanceOf(Harness);
+    expect(harnessEngine.getHarness()).toBe(boundHarness);
+
+    // Materialize live Chat Harness session and switch mode (chat -> plan)
+    await harnessEngine.syncChatTurn("chat-session-1", "chat-session-1");
+    const switched = await harnessEngine.switchSessionMode("chat-session-1", "plan");
+    expect(switched.modeId).toBe("plan");
+
+    const status = harnessEngine.getStatus();
+    expect(status.harness.bound).toBe(true);
+    expect(status.harness.initialized).toBe(true);
+    expect(status.harness.activeSessions).toContain("chat-session-1");
+    expect(status.browser.provider).toBe("matrix-macos-browser");
+    expect(status.browser.tools).toContain("browser_navigate");
+
+    // Clean up session
+    const deleted = await harnessEngine.deleteChatSession("chat-session-1");
+    expect(deleted).toBe(true);
+
+    // Existing harness tools, viewport helper, and opt-in coding agent
+    const tools = harnessEngine.getHarnessTools();
     expect(Object.keys(tools)).toContain("taskWriteTool");
     expect(Object.keys(tools)).toContain("submitPlanTool");
 
-    const viewport = harness.resolveBrowserViewport(1280, 720);
+    const viewport = harnessEngine.resolveBrowserViewport(1280, 720);
     expect(viewport.width).toBe(1280);
     expect(viewport.height).toBe(720);
 
-    const codingAgent = harness.createOptInCodingAgent({
+    const codingAgent = harnessEngine.createOptInCodingAgent({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       model: makeMockModel("ok") as any,
     });
     expect(codingAgent.id).toBe("matrix-mastra-coding-agent");
   });
 
-  test("Extended REST routes serve durable, orchestration, semantic, and harness endpoints", async () => {
-    const mastra = new Mastra({
-      storage: new InMemoryStore({ id: "routes-test-store" }),
-    });
+  test("Extended REST routes serve durable, orchestration, semantic, and harness/browser endpoints", async () => {
+    const storage = new InMemoryStore({ id: "routes-test-store" });
+    const mastra = new Mastra({ storage });
     const durableLoopEngine = new MatrixDurableLoopEngine({ mastra });
     const orchestrationEngine = new MatrixOrchestrationEngine({ mastra });
     const semanticEngine = new MatrixSemanticEngine({ mastra });
-    const harnessEngine = new MatrixMastraHarnessEngine();
+    const harnessEngine = new MatrixMastraHarnessEngine({ mastra, storage });
+    const chatAgent = new Agent({
+      id: "routes-chat-agent",
+      name: "Routes Chat Agent",
+      instructions: "Be concise.",
+      model: makeMockModel("ok"),
+      browser: harnessEngine.getBrowser(),
+    });
+    harnessEngine.bindChatAgent(chatAgent, mastra);
 
     const app = new Hono();
     registerMastraExtendedRoutes(app, "/api/mastra/matrix", {
@@ -197,6 +289,56 @@ describe("Mastra Advanced Capabilities (Durable/Loop, Orchestration, Semantic, H
 
       const harnessRes = await app.request("/api/mastra/matrix/harness/status");
       expect(harnessRes.status).toBe(200);
+      const harnessJson = (await harnessRes.json()) as {
+        harness: { bound: boolean };
+        browser: { provider: string };
+      };
+      expect(harnessJson.harness.bound).toBe(true);
+      expect(harnessJson.browser.provider).toBe("matrix-macos-browser");
+
+      // Create a Harness session and switch its mode via REST
+      const createSessionRes = await app.request("/api/mastra/matrix/harness/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "rest-chat-1" }),
+      });
+      expect(createSessionRes.status).toBe(201);
+
+      const switchModeRes = await app.request("/api/mastra/matrix/harness/sessions/rest-chat-1/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modeId: "plan" }),
+      });
+      expect(switchModeRes.status).toBe(200);
+      const modeJson = (await switchModeRes.json()) as { modeId: string };
+      expect(modeJson.modeId).toBe("plan");
+
+      // Navigate, inspect state, and close MastraBrowser via REST
+      const navRes = await app.request("/api/mastra/matrix/harness/browser/navigate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: "https://example.com",
+          title: "Example",
+          threadId: "rest-chat-1",
+        }),
+      });
+      expect(navRes.status).toBe(200);
+
+      const stateRes = await app.request(
+        "/api/mastra/matrix/harness/browser/state?threadId=rest-chat-1",
+      );
+      expect(stateRes.status).toBe(200);
+      const stateJson = (await stateRes.json()) as { currentUrl: string; tabs: unknown[] };
+      expect(stateJson.currentUrl).toBe("https://example.com/");
+      expect(stateJson.tabs.length).toBe(1);
+
+      const closeRes = await app.request("/api/mastra/matrix/harness/browser/close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threadId: "rest-chat-1" }),
+      });
+      expect(closeRes.status).toBe(200);
     } finally {
       orchestrationEngine.dispose();
     }

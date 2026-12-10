@@ -27,10 +27,12 @@ import type { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-bac
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { BrowserContext } from "@mastra/core/browser";
 import type {
   GuardrailTripwireInfo,
   MatrixGuardrailsEngine,
 } from "../guardrails/mastra-guardrails.ts";
+import type { MatrixMastraHarnessEngine } from "../harness/mastra-harness.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
@@ -68,6 +70,8 @@ export interface MastraEngineDeps {
   voiceEngine?: MatrixVoiceEngine;
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
+  /** Chat-mode Mastra Harness (`@mastra/core/harness`) + `MastraBrowser` (`@mastra/core/browser`). */
+  harnessEngine?: MatrixMastraHarnessEngine;
   /** Mastra Background Tasks engine (`@mastra/core/background-tasks`). */
   backgroundTasksEngine?: MatrixBackgroundTasksEngine;
   /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
@@ -189,6 +193,7 @@ export interface ChatRequestContextValues {
   enableTools: boolean;
   disableMemoryProcessors?: boolean;
   disableGuardrails?: boolean;
+  browser?: BrowserContext;
   signal?: AbortSignal;
   deadline?: TurnDeadline;
 }
@@ -214,6 +219,7 @@ export interface VNextStreamCallOptions {
   errorStrategy?: "strict" | "warn" | "fallback";
   fallbackValue?: unknown;
   disableGuardrails?: boolean;
+  browser?: BrowserContext;
   signal?: AbortSignal;
 }
 
@@ -419,6 +425,9 @@ export class MastraChatEngine {
       ...(this.deps.chatWorkspaceEngine
         ? { workspace: this.deps.chatWorkspaceEngine.getWorkspace() }
         : {}),
+      ...(this.deps.harnessEngine
+        ? { browser: this.deps.harnessEngine.getBrowser() }
+        : {}),
     });
 
     if (deps.mastra) {
@@ -429,6 +438,10 @@ export class MastraChatEngine {
         agents: { matrixChat: this.chatAgent },
         mcpServers: this.deps.mcpHub.getMastraMCPServers(),
       });
+    }
+
+    if (this.deps.harnessEngine) {
+      this.deps.harnessEngine.bindChatAgent(this.chatAgent, this.mastra);
     }
 
     this.streamReplayRegistry =
@@ -466,6 +479,15 @@ export class MastraChatEngine {
     }
     if (values.disableGuardrails !== undefined) {
       requestContext.set("disableGuardrails", values.disableGuardrails);
+    }
+    if (!values.pupAutoImage && this.deps.harnessEngine) {
+      this.deps.harnessEngine.getBrowser().setCurrentThread(values.sessionId);
+      requestContext.set(
+        "browser",
+        values.browser ?? this.deps.harnessEngine.buildBrowserContext(values.sessionId),
+      );
+    } else if (values.browser) {
+      requestContext.set("browser", values.browser);
     }
     if (values.signal) {
       requestContext.set("signal", values.signal);
@@ -1041,6 +1063,9 @@ export class MastraChatEngine {
     // 2. Build per-turn RequestContext + MCP toolsets for the singleton Mastra
     //    runtime (skipped in PUP auto-image mode: the captioner carries no tools).
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
+    if (!pupAutoImage && this.deps.harnessEngine) {
+      await this.deps.harnessEngine.syncChatTurn(session.id, session.id).catch(() => {});
+    }
     const mcpTools = pupAutoImage
       ? {}
       : this.getMCPCoreTools();

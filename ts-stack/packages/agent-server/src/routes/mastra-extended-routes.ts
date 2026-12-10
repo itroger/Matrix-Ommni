@@ -570,10 +570,119 @@ export function registerMastraExtendedRoutes(
   }
 
   // ---------------------------------------------------------------------------
-  // 13. Opt-in Mastra Harness / Coding-Agent / Browser Suite
+  // 13. Chat Mode Mastra Harness / Browser + Opt-in Coding-Agent Suite
   // ---------------------------------------------------------------------------
   if (deps.harnessEngine) {
     const harness = deps.harnessEngine;
     app.get(`${basePath}/harness/status`, (c) => c.json(harness.getStatus()));
+
+    app.post(`${basePath}/harness/sessions`, async (c) => {
+      try {
+        const body = (await c.req.json()) as {
+          sessionId?: string;
+          resourceId?: string;
+          threadId?: string;
+          modeId?: "chat" | "plan";
+        };
+        const sessionId = body.sessionId?.trim();
+        if (!sessionId) {
+          return c.json({ error: "sessionId is required" }, 400);
+        }
+        const session = await harness.getOrCreateChatSession({
+          sessionId,
+          resourceId: body.resourceId,
+          threadId: body.threadId,
+          modeId: body.modeId,
+        });
+        const resolvedMode = session.mode.resolve();
+        return c.json(
+          {
+            sessionId: session.identity.getId(),
+            resourceId: session.identity.getResourceId(),
+            threadId: session.thread.getId(),
+            modeId: resolvedMode.id,
+            modeName: resolvedMode.name,
+          },
+          201,
+        );
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.post(`${basePath}/harness/sessions/:sessionId/mode`, async (c) => {
+      try {
+        const sessionId = c.req.param("sessionId");
+        const body = (await c.req.json()) as { modeId?: "chat" | "plan" };
+        if (body.modeId !== "chat" && body.modeId !== "plan") {
+          return c.json({ error: "modeId must be 'chat' or 'plan'" }, 400);
+        }
+        const updated = await harness.switchSessionMode(sessionId, body.modeId);
+        return c.json(updated);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.delete(`${basePath}/harness/sessions/:sessionId`, async (c) => {
+      const sessionId = c.req.param("sessionId");
+      const deleted = await harness.deleteChatSession(sessionId);
+      return c.json({ sessionId, deleted });
+    });
+
+    app.get(`${basePath}/harness/browser/state`, async (c) => {
+      const threadId = c.req.query("threadId") || undefined;
+      const browser = harness.getBrowser();
+      const state = await browser.getBrowserState(threadId);
+      const currentUrl = await browser.getCurrentUrl(threadId);
+      return c.json({
+        id: browser.id,
+        provider: browser.provider,
+        status: browser.status,
+        viewport: browser.getViewport(),
+        threadId: threadId ?? browser.getCurrentThread(),
+        isOpen: browser.isBrowserRunning(threadId),
+        currentUrl,
+        tabs: state?.tabs ?? [],
+        activeTabIndex: state?.activeTabIndex ?? 0,
+      });
+    });
+
+    app.post(`${basePath}/harness/browser/navigate`, async (c) => {
+      try {
+        const body = (await c.req.json()) as {
+          url?: string;
+          title?: string;
+          threadId?: string;
+          openInHost?: boolean;
+          browserApp?: string;
+        };
+        if (!body.url) {
+          return c.json({ error: "url is required" }, 400);
+        }
+        const result = await harness.getBrowser().navigate({
+          url: body.url,
+          title: body.title,
+          threadId: body.threadId,
+          openInHost: body.openInHost,
+          browserApp: body.browserApp,
+          source: "user",
+        });
+        return c.json(result);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.post(`${basePath}/harness/browser/close`, async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as { threadId?: string };
+      const browser = harness.getBrowser();
+      if (body.threadId) {
+        await browser.closeThreadSession(body.threadId);
+        return c.json({ closed: true, threadId: body.threadId });
+      }
+      await browser.close();
+      return c.json({ closed: true, status: browser.status });
+    });
   }
 }

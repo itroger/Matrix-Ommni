@@ -264,6 +264,18 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const semanticEngine = new MatrixSemanticEngine({ mastra });
   const harnessEngine = new MatrixMastraHarnessEngine({
     basePath: config.OPENCODE_DEFAULT_WORKSPACE || process.cwd(),
+    mastra,
+    storage: memoryEngine.getStorage() as unknown as NonNullable<
+      ConstructorParameters<typeof MatrixMastraHarnessEngine>[0]
+    >["storage"],
+    memory: memoryEngine.getMemory(),
+    workspace: chatWorkspaceEngine.getWorkspace(),
+    openExternalUrl: async (url, browserApp) => {
+      await mcpHub.invokeTool("apple.browser.open_url", {
+        url,
+        ...(browserApp ? { browser: browserApp } : {}),
+      });
+    },
   });
 
   const mastraEngine = new MastraChatEngine({
@@ -284,6 +296,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     guardrailsEngine,
     voiceEngine,
     chatWorkspaceEngine,
+    harnessEngine,
     backgroundTasksEngine,
     mastra,
   });
