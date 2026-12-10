@@ -284,6 +284,7 @@ public struct ClaudeComposerCard: View {
     @State private var acDismissedFor: String?
     @State private var atFiles: [OpenCodeFsEntry] = []
     @State private var atSearchTask: Task<Void, Never>?
+    @State private var selectedChatSkill: ChatWorkspaceSkillSummary?
 
     // --- Voice input (Speech.framework, click-to-toggle, zh-CN) ---
     // Web `useSpeechRecognition` parity: while listening the text field
@@ -314,7 +315,9 @@ public struct ClaudeComposerCard: View {
     }
 
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            !attachments.isEmpty ||
+            (store.mode == .chat && selectedChatSkill != nil)
     }
 
     private var workspaceDisplayName: String {
@@ -341,9 +344,12 @@ public struct ClaudeComposerCard: View {
             acIndex = 0
             refreshAtFileSearch(for: newValue)
         }
-        .onChange(of: store.mode) { _, _ in
+        .onChange(of: store.mode) { _, newMode in
             acDismissedFor = nil
             acIndex = 0
+            if newMode != .chat {
+                selectedChatSkill = nil
+            }
         }
         .onChange(of: autocompleteItems.count) { _, newCount in
             if newCount == 0 {
@@ -492,9 +498,10 @@ public struct ClaudeComposerCard: View {
             draft = next
             acDismissedFor = next
         case .chatSkill(let skill):
-            let next = "/skill \(skill.name) "
-            draft = next
-            acDismissedFor = next
+            selectedChatSkill = skill
+            draft = ""
+            acDismissedFor = nil
+            isFocused = true
         case .skill(let skill):
             draft = ""
             acDismissedFor = nil
@@ -736,6 +743,17 @@ public struct ClaudeComposerCard: View {
         return ingestPasteboard() ? .handled : .ignored
     }
 
+    /// Backspace on an empty Chat input removes the selected skill tag atomically.
+    private func handleDeletePress(_ press: KeyPress) -> KeyPress.Result {
+        guard press.phase == .down,
+              store.mode == .chat,
+              selectedChatSkill != nil,
+              draft.isEmpty
+        else { return .ignored }
+        selectedChatSkill = nil
+        return .handled
+    }
+
     private var chatPlaceholder: String {
         if speech.isRecording {
             return "正在聆听……点击麦克风或按 Esc 结束"
@@ -763,6 +781,7 @@ public struct ClaudeComposerCard: View {
             .onKeyPress(.downArrow, phases: .down, action: handleAcDownPress)
             .onKeyPress(.tab, phases: .down, action: handleCodeTabPress)
             .onKeyPress(.return, phases: .down, action: handleCodeReturnPress)
+            .onKeyPress(.delete, phases: .down, action: handleDeletePress)
             .onKeyPress(.escape, phases: .down, action: handleEscapePress)
             .onKeyPress("v", phases: .down, action: handlePastePress)
             .padding(.horizontal, 16)
@@ -770,9 +789,57 @@ public struct ClaudeComposerCard: View {
             .padding(.bottom, 10)
     }
 
+    @ViewBuilder
+    private var selectedSkillTagBar: some View {
+        if store.mode == .chat, let skill = selectedChatSkill {
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.terracotta)
+                    Text(skill.name)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.terracotta)
+                        .lineLimit(1)
+                    Text(skill.source == "workspace" ? "workspace" : "skill")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(palette.terracotta.opacity(0.85))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(palette.terracotta.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                    Button {
+                        selectedChatSkill = nil
+                        isFocused = true
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(palette.terracotta.opacity(0.8))
+                            .frame(width: 15, height: 15)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("移除 Skill \(skill.name)")
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .padding(.vertical, 3.5)
+                .background(palette.terracotta.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(palette.terracotta.opacity(0.30), lineWidth: 1)
+                )
+                .help(skill.description.isEmpty ? skill.name : skill.description)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+        }
+    }
+
     private var chatStackedCard: some View {
         VStack(spacing: 0) {
             attachmentBar
+            selectedSkillTagBar
 
             chatTextField
 
@@ -1224,13 +1291,21 @@ public struct ClaudeComposerCard: View {
     // MARK: - Send / Stop
 
     private func submitDraft() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawText = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
+        let activeSkill = store.mode == .chat ? selectedChatSkill : nil
+        let outgoingText: String
+        if let skill = activeSkill {
+            outgoingText = rawText.isEmpty ? "/skill \(skill.name)" : "/skill \(skill.name) \(rawText)"
+        } else {
+            outgoingText = rawText
+        }
         let outgoing = attachments.map(\.payload)
         draft = ""
+        selectedChatSkill = nil
         attachments = []
         attachmentError = nil
-        onSubmit(text, outgoing)
+        onSubmit(outgoingText, outgoing)
     }
 
     private var sendOrStopButton: some View {

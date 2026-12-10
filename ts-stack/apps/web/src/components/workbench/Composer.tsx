@@ -148,6 +148,7 @@ export const Composer = memo(function Composer({
   const [acIndex, setAcIndex] = useState(0);
   const [acDismissedFor, setAcDismissedFor] = useState<string | null>(null);
   const [atFiles, setAtFiles] = useState<OpenCodeFsEntry[]>([]);
+  const [selectedChatSkill, setSelectedChatSkill] = useState<ChatWorkspaceSkillSummary | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
@@ -353,8 +354,9 @@ export const Composer = memo(function Composer({
   }, [pickerOpen]);
 
   const handleSubmit = async () => {
-    const text = (voice.listening && voicePreview !== null ? voicePreview : draft).trim();
-    if ((!text && attachments.length === 0) || disabled) return;
+    const rawText = (voice.listening && voicePreview !== null ? voicePreview : draft).trim();
+    const activeSkill = mode === "chat" ? selectedChatSkill : null;
+    if ((!rawText && !activeSkill && attachments.length === 0) || disabled) return;
     if (voice.listening) {
       discardVoiceFinishRef.current = true;
       voice.stop();
@@ -362,13 +364,19 @@ export const Composer = memo(function Composer({
       setVoicePreview(null);
     }
     const outgoing = attachments;
+    const finalText = activeSkill
+      ? rawText
+        ? `/skill ${activeSkill.name} ${rawText}`
+        : `/skill ${activeSkill.name}`
+      : rawText || "请查看附件。";
     setDraft("");
+    setSelectedChatSkill(null);
     setAttachments([]);
     setAttachmentError(null);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-    await onSend(text || "请查看附件。", outgoing.length > 0 ? outgoing : undefined);
+    await onSend(finalText, outgoing.length > 0 ? outgoing : undefined);
   };
 
   const readFileAsAttachment = (file: File): Promise<ChatAttachment> =>
@@ -612,7 +620,7 @@ export const Composer = memo(function Composer({
   type AutocompleteItem =
     | { kind: "command"; key: string; label: string; badge: string; description?: string; name: string }
     | { kind: "skill"; key: string; label: string; badge: string; description?: string; id: string }
-    | { kind: "chat-skill"; key: string; label: string; badge: string; description?: string; name: string }
+    | { kind: "chat-skill"; key: string; label: string; badge: string; description?: string; skill: ChatWorkspaceSkillSummary }
     | { kind: "ref"; key: string; label: string; badge: string; description?: string; insert: string }
     | { kind: "file"; key: string; label: string; badge: string; description?: string; insert: string };
 
@@ -634,7 +642,7 @@ export const Composer = memo(function Composer({
             label: `/skill ${s.name}`,
             badge: s.source === "workspace" ? "workspace" : "skill",
             description: s.description,
-            name: s.name,
+            skill: s,
           }));
       }
       const cmdItems: AutocompleteItem[] = opencodeCommands
@@ -694,6 +702,9 @@ export const Composer = memo(function Composer({
   useEffect(() => {
     setAcDismissedFor(null);
     setAcIndex(0);
+    if (mode !== "chat") {
+      setSelectedChatSkill(null);
+    }
   }, [mode]);
 
   useEffect(() => {
@@ -710,9 +721,9 @@ export const Composer = memo(function Composer({
         setAcDismissedFor(next);
         textareaRef.current?.focus();
       } else if (item.kind === "chat-skill") {
-        const next = `/skill ${item.name} `;
-        setDraft(next);
-        setAcDismissedFor(next);
+        setSelectedChatSkill(item.skill);
+        setDraft("");
+        setAcDismissedFor(null);
         textareaRef.current?.focus();
       } else if (item.kind === "skill") {
         setDraft("");
@@ -752,6 +763,19 @@ export const Composer = memo(function Composer({
         return;
       }
     }
+    if (
+      e.key === "Backspace" &&
+      mode === "chat" &&
+      selectedChatSkill &&
+      !e.nativeEvent.isComposing
+    ) {
+      const el = e.currentTarget;
+      if (el.selectionStart === 0 && el.selectionEnd === 0) {
+        e.preventDefault();
+        setSelectedChatSkill(null);
+        return;
+      }
+    }
     if (e.key === "Escape" && voice.listening) {
       e.preventDefault();
       voice.stop();
@@ -783,7 +807,11 @@ export const Composer = memo(function Composer({
     cloudProvider,
     effectiveLocalModelId,
   );
-  const canSend = (draft.trim().length > 0 || attachments.length > 0) && !disabled;
+  const canSend =
+    (draft.trim().length > 0 ||
+      attachments.length > 0 ||
+      (mode === "chat" && selectedChatSkill !== null)) &&
+    !disabled;
 
   // Cloud tier always runs the provider-configured default model
   // (DeepSeek DEEPSEEK_MODEL).
@@ -1049,6 +1077,33 @@ export const Composer = memo(function Composer({
       </div>
     ) : null;
 
+  const selectedSkillTagBar =
+    mode === "chat" && selectedChatSkill ? (
+      <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-0.5 sm:px-4">
+        <span
+          title={selectedChatSkill.description || selectedChatSkill.name}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-terracotta/30 bg-terracotta/10 py-0.5 pr-1.5 pl-2 text-xs font-medium text-terracotta"
+        >
+          <SparkIcon className="h-3 w-3 shrink-0" />
+          <span className="truncate font-mono">{selectedChatSkill.name}</span>
+          <span className="shrink-0 rounded bg-terracotta/15 px-1 py-0.25 font-mono text-[10px] opacity-80">
+            {selectedChatSkill.source === "workspace" ? "workspace" : "skill"}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedChatSkill(null);
+              textareaRef.current?.focus();
+            }}
+            aria-label={`移除 Skill ${selectedChatSkill.name}`}
+            className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-terracotta/75 transition-colors hover:bg-terracotta/20 hover:text-terracotta cursor-pointer"
+          >
+            <XIcon className="h-2.5 w-2.5" />
+          </button>
+        </span>
+      </div>
+    ) : null;
+
   return (
     <div
       className={cn(
@@ -1074,6 +1129,7 @@ export const Composer = memo(function Composer({
           {dropOverlay}
           {autocompletePopover}
           {attachmentBar}
+          {selectedSkillTagBar}
           <textarea
             ref={textareaRef}
             rows={variant === "hero" ? 2 : 1}

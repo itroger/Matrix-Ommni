@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { KeyBinding, TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
+import type { ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
 import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { OpenCodeFsEntry } from "@matrix-agent/shared-types";
@@ -79,6 +80,15 @@ export function PromptComposer(props: PromptComposerProps) {
   });
 
   const [atFiles, setAtFiles] = createSignal<OpenCodeFsEntry[]>([]);
+  const [selectedChatSkill, setSelectedChatSkill] = createSignal<ChatWorkspaceSkillSummary | null>(
+    null,
+  );
+
+  createEffect(() => {
+    if (app.mode() !== "chat") {
+      setSelectedChatSkill(null);
+    }
+  });
 
   const activeAtQuery = createMemo(() => {
     if (app.mode() !== "code") return null;
@@ -121,19 +131,44 @@ export function PromptComposer(props: PromptComposerProps) {
           description: r.description || r.path,
           keybindHint: "ref",
           insertMode: "at" as const,
+          skill: undefined,
         }));
       const fileMatches = atFiles().map((f) => ({
         command: `@${f.path}`,
         description: f.type === "directory" ? "directory" : "file",
         keybindHint: f.type,
         insertMode: "at" as const,
+        skill: undefined,
       }));
       return [...refMatches, ...fileMatches].slice(0, 10);
+    }
+    if (app.mode() === "chat") {
+      const skillCmdMatch = current.match(/^\/skill(?:\s+([^\s]*))?$/i);
+      if (skillCmdMatch) {
+        const q = (skillCmdMatch[1] ?? "").toLowerCase();
+        const skillItems = app
+          .chatSkills()
+          .filter(
+            (s) =>
+              !q ||
+              s.name.toLowerCase().includes(q) ||
+              s.description.toLowerCase().includes(q),
+          )
+          .slice(0, 8)
+          .map((s) => ({
+            command: `/skill ${s.name}`,
+            description: s.description,
+            keybindHint: s.source === "workspace" ? "workspace" : "skill",
+            insertMode: "chat-skill" as const,
+            skill: s,
+          }));
+        if (skillItems.length > 0) return skillItems;
+      }
     }
     return matchSlashSuggestions(
       current,
       app.mode() === "code" ? app.opencodeCommands() : [],
-    ).map((item) => ({ ...item, insertMode: "slash" as const }));
+    ).map((item) => ({ ...item, insertMode: "slash" as const, skill: undefined }));
   });
 
   createEffect(() => {
@@ -151,7 +186,17 @@ export function PromptComposer(props: PromptComposerProps) {
     setLineCount(Math.max(1, Math.min(7, text.split("\n").length)));
   };
 
-  const applySuggestion = (command: string, insertMode: "slash" | "at" = "slash") => {
+  const applySuggestion = (
+    command: string,
+    insertMode: "slash" | "at" | "chat-skill" = "slash",
+    skill?: ChatWorkspaceSkillSummary,
+  ) => {
+    if (insertMode === "chat-skill" && skill) {
+      setSelectedChatSkill(skill);
+      setEditorText("");
+      setAcDismissedForText(undefined);
+      return;
+    }
     if (insertMode === "at") {
       const next = draft().replace(/(^|\s)@([^\s]*)$/, `$1${command} `);
       setEditorText(next);
@@ -167,12 +212,19 @@ export function PromptComposer(props: PromptComposerProps) {
     const currentText = (
       textareaRef && !textareaRef.isDestroyed ? textareaRef.plainText : draft()
     ).trim();
-    if (!currentText) return;
+    const activeSkill = app.mode() === "chat" ? selectedChatSkill() : null;
+    if (!currentText && !activeSkill) return;
+    const outgoing = activeSkill
+      ? currentText
+        ? `/skill ${activeSkill.name} ${currentText}`
+        : `/skill ${activeSkill.name}`
+      : currentText;
     setEditorText("");
+    setSelectedChatSkill(null);
     setHistoryIdx(-1);
     setSavedUnsentDraft("");
     setAcDismissedForText(undefined);
-    await app.submitPrompt(currentText);
+    await app.submitPrompt(outgoing);
   };
 
   useKeyboard((key) => {
@@ -200,7 +252,9 @@ export function PromptComposer(props: PromptComposerProps) {
         key.preventDefault?.();
         const item = suggestions[acCursor()];
         if (item) {
-          if (item.insertMode === "at") {
+          if (item.insertMode === "chat-skill") {
+            applySuggestion(item.command, "chat-skill", item.skill);
+          } else if (item.insertMode === "at") {
             applySuggestion(item.command, "at");
           } else {
             setEditorText(`${item.command} `);
@@ -212,9 +266,21 @@ export function PromptComposer(props: PromptComposerProps) {
       if (key.name === "return" || key.name === "kpenter") {
         key.preventDefault?.();
         const item = suggestions[acCursor()];
-        if (item) applySuggestion(item.command, item.insertMode);
+        if (item) applySuggestion(item.command, item.insertMode, item.skill);
         return;
       }
+    }
+
+    if (
+      key.name === "backspace" &&
+      app.mode() === "chat" &&
+      selectedChatSkill() !== null &&
+      draft() === ""
+    ) {
+      key.preventDefault?.();
+      key.stopPropagation?.();
+      setSelectedChatSkill(null);
+      return;
     }
 
     if (key.name === "tab") {
@@ -337,6 +403,18 @@ export function PromptComposer(props: PromptComposerProps) {
         paddingX={2}
         paddingY={1}
       >
+        <Show when={app.mode() === "chat" && selectedChatSkill()}>
+          {(skill) => (
+            <box width="100%" flexDirection="row" paddingBottom={1} gap={1} alignItems="center">
+              <text fg={app.activeModeColor()} wrapMode="none">
+                <b>{`[✦ ${skill().name}]`}</b>
+              </text>
+              <text fg={t().textDim} wrapMode="none">
+                {`${skill().source === "workspace" ? "workspace" : "skill"} · ⌫ 移除`}
+              </text>
+            </box>
+          )}
+        </Show>
         <textarea
           ref={(el) => {
             textareaRef = el;
