@@ -288,7 +288,7 @@ export function WorkflowsPanel({
     setResuming(true);
     setError(null);
     try {
-      const stepId = lastRun.suspendedSteps?.[0]?.[0] ?? "save-to-notes";
+      const stepId = lastRun.suspendedSteps?.[0]?.[0] ?? "approval-gate";
       const res = await client.resumeWorkflowStream(
         lastRun.workflowId,
         lastRun.runId,

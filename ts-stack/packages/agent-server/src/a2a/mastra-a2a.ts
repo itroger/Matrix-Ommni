@@ -103,7 +103,7 @@ export function parseA2APeersEnv(raw?: string): A2APeerConfig[] {
  *
  * - **Server**: Per-agent A2A cards and JSON-RPC 2.0 endpoints are served natively
  *   by `@mastra/hono` `MastraServer` at `{MASTRA_API_PREFIX}/.well-known/:agentId/agent-card.json`
- *   and `{MASTRA_API_PREFIX}/a2a/:agentId`. This hub provides root `/.well-known/agent.json`
+ *   and `{MASTRA_API_PREFIX}/a2a/:agentId`. This hub provides root `/.well-known/agent-card.json`
  *   card discovery and lists locally exposed agents.
  * - **Client**: Wraps `@mastra/core/a2a`'s `A2AAgent` to register, discover
  *   (`getAgentCard()`), and invoke (`generate()`) remote A2A-compatible agents.
@@ -167,7 +167,7 @@ export class MatrixA2AHub {
 
   /**
    * Builds an A2A v0.3 `AgentCard` for a specific local Mastra agent (or the
-   * default `matrixChat` / first registered agent for the root `/.well-known/agent.json`).
+   * default `matrixChat` / first registered agent for the root `/.well-known/agent-card.json`).
    */
   buildAgentCard(agentId?: string): AgentCard | null {
     const agents = this.mastra.listAgents() ?? {};

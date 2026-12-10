@@ -22,7 +22,7 @@ export const RunWorkflowRequestSchema = WorkflowInputDataSchema;
 export type RunWorkflowRequest = z.infer<typeof RunWorkflowRequestSchema>;
 
 export const ResumeWorkflowRequestSchema = z.object({
-  stepId: z.string().min(1).max(200).default("save-to-notes"),
+  stepId: z.string().min(1).max(200).default("approval-gate"),
   resumeData: WorkflowInputDataSchema.default({}),
 });
 export type ResumeWorkflowRequest = z.infer<typeof ResumeWorkflowRequestSchema>;

@@ -288,7 +288,6 @@ export function registerMastraExtendedRoutes(
       if (!card) return c.json({ error: "No A2A agents registered" }, 404);
       return c.json(card);
     };
-    app.get("/.well-known/agent.json", serveRootCard);
     app.get("/.well-known/agent-card.json", serveRootCard);
 
     app.get(`${basePath}/a2a/status`, (c) => c.json(a2a.getStatus()));

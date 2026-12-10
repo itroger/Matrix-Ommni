@@ -103,6 +103,7 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
       },
     });
     bus.emit(sid, "code.diff", {
+      messageId: "m-100",
       filePath: "src/app.ts",
       language: "typescript",
       originalContent: "const a = 1;",

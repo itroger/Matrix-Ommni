@@ -342,7 +342,6 @@ export class MatrixMCPHub {
       description:
         "Built-in macOS AppleScript, Git workspace inspection, and local FLUX 3 ImageGen tools.",
       tools: this.builtinTools,
-      legacy: "stateless",
     });
   }
 
@@ -697,11 +696,6 @@ export class MatrixMCPHub {
       throw new Error(discoveryError);
     }
     return registeredByServer[config.id] ?? [];
-  }
-
-  /** Convenience alias for mounting a stdio external MCP server via `MCPClient`. */
-  async mountStdioServer(config: ExternalStdioMCPServerConfig): Promise<string[]> {
-    return this.mountServer(config);
   }
 
   /** Disconnects and removes a mounted external MCP server. */
@@ -1120,12 +1114,9 @@ export class MatrixMCPHub {
         description: "查看本地工作区路径的 git 状态。",
         inputSchema: z.object({
           workspacePath: z.string().optional(),
-          cwd: z.string().optional(),
         }),
         execute: async (args) => {
-          // Callers historically passed either `workspacePath` or `cwd`.
-          const requested =
-            args.workspacePath !== undefined ? args.workspacePath : args.cwd;
+          const requested = args.workspacePath;
           // Fail closed: without configured roots there is no safe way to know
           // which directories this "read-only" tool may inspect.
           if (!this.allowedWorkspaceRoots || this.allowedWorkspaceRoots.length === 0) {

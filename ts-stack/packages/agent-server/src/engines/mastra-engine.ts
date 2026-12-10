@@ -1890,7 +1890,7 @@ export class MastraChatEngine {
             const res = await this.deps.workflowEngine.resumeWorkflow(
               "daily-briefing",
               context.runId,
-              "save-to-notes",
+              "approval-gate",
               { approved: context.approved, customTitle: context.customTitle },
             );
             emitResult(callId, "workflow.daily-briefing.resume", true, res);

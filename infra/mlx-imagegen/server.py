@@ -54,6 +54,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -111,7 +112,13 @@ _SENSITIVE_DIR_NAMES = {
 _SENSITIVE_FILE_PREFIXES = (".env", "id_")
 _SENSITIVE_FILE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".p8", ".kdbx")
 
-app = FastAPI(title="Matrix MLX Image Generation", version="1.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _startup_preload()
+    yield
+
+
+app = FastAPI(title="Matrix MLX Image Generation", version="1.0.0", lifespan=lifespan)
 
 _flux3 = None  # Flux3Image (mlx-vlm), lazy
 _pup = None  # Flux3PromptUpsampler (lazy)
@@ -239,7 +246,6 @@ def _preload_model() -> None:
         print(f"[mlx-imagegen] preload failed: {exc}", flush=True)
 
 
-@app.on_event("startup")
 def _startup_preload() -> None:
     if os.environ.get("MLX_IMAGE_PRELOAD", "0") == "1":
         threading.Thread(target=_preload_model, name="mlx-imagegen-preload", daemon=True).start()

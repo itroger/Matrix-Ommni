@@ -496,7 +496,7 @@ describe("A2A Protocol Discovery & Client (@mastra/core/a2a)", () => {
     const { app, a2aHub: a2a } = createTestHarness();
 
     // Root Agent Card discovery (per-agent cards & JSON-RPC are served natively by @mastra/hono)
-    const cardRes = await app.request("/.well-known/agent.json");
+    const cardRes = await app.request("/.well-known/agent-card.json");
     expect(cardRes.status).toBe(200);
     const card = (await cardRes.json()) as { name: string; protocolVersion: string; url: string };
     expect(card.name).toBe("Echo Agent");

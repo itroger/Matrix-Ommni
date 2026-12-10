@@ -121,8 +121,6 @@ jobs:
           export PATH="$PG_BIN_DIR:$PATH"
           createdb "$PG_DATABASE"
           psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/001_init.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_embedding_dim_2304.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_embedding_dim_2304.sql
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

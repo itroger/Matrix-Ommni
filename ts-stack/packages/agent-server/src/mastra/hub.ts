@@ -75,8 +75,8 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
   const backgroundTasksConfig = createMatrixBackgroundTasksConfig(deps.config);
 
   const mastra = new Mastra({
-    // Cast across bun's duplicate peer-dep `@mastra/core` `#private` nominal
-    // boundary when `storage` is a `@mastra/pg` `PostgresStore`.
+    // `@mastra/memory` resolves `@mastra/core` against zod 4 while agent-server
+    // resolves it against zod 3, producing nominally distinct `#private` brands.
     storage: storage as unknown as NonNullable<ConstructorParameters<typeof Mastra>[0]>["storage"],
     ...(observability ? { observability } : {}),
     logger: loggerBundle.logger,

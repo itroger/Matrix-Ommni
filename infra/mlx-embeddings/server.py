@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import threading
+from contextlib import asynccontextmanager
 from typing import List, Union
 
 import numpy as np
@@ -50,7 +51,13 @@ MAX_BODY_BYTES = int(os.environ.get("MLX_EMBEDDING_MAX_BODY_BYTES", str(2 * 1024
 MAX_INPUTS = int(os.environ.get("MLX_EMBEDDING_MAX_INPUTS", "64"))
 MAX_TEXT_CHARS = 200_000
 
-app = FastAPI(title="Matrix MLX Embeddings", version="1.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _startup_preload()
+    yield
+
+
+app = FastAPI(title="Matrix MLX Embeddings", version="1.0.0", lifespan=lifespan)
 
 _model = None
 _tokenizer = None
@@ -80,7 +87,6 @@ def _preload_model() -> None:
         print(f"[mlx-embeddings] preload failed: {exc}", flush=True)
 
 
-@app.on_event("startup")
 def _startup_preload() -> None:
     # Downloading/loading weights can take a while; do it in the background so
     # `/health` answers immediately and `start-all.sh` does not block.

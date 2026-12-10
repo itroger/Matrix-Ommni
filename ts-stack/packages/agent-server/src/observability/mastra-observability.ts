@@ -37,7 +37,7 @@ function resolveSamplingStrategy(config: CoreConfig): SamplingStrategy {
  *   domain (Postgres), powering Mastra Studio's Observability UI, the
  *   `@mastra/hono` `/observability/*` endpoints, and `scoreTraces`
  * - `OtelExporter` → any OTLP/HTTP-JSON collector (Jaeger, Tempo, SigNoz, …)
- *   when `OTEL_EXPORTER_OTLP_ENDPOINT` is set
+ *   when `OBSERVABILITY_OTLP_ENDPOINT` is set
  *
  * Configured from the `OBSERVABILITY_*` environment variables via `CoreConfig`.
  * Returns `undefined` when `OBSERVABILITY_ENABLED=false` so the Mastra runtime
@@ -56,17 +56,15 @@ export function createMatrixObservability(config: CoreConfig): Observability | u
     new MastraStorageExporter(),
   ];
 
-  // Optional external OTLP backend (http/json), mirroring the legacy
-  // MatrixTelemetry behavior of auto-appending `/v1/traces`.
-  const otlpEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
+  // Optional external OTLP backend (http/json). The endpoint is configured
+  // explicitly via `OBSERVABILITY_OTLP_ENDPOINT`; no `/v1/traces` is appended.
+  const otlpEndpoint = config.OBSERVABILITY_OTLP_ENDPOINT;
   if (otlpEndpoint) {
     exporters.push(
       new OtelExporter({
         provider: {
           custom: {
-            endpoint: otlpEndpoint.endsWith("/v1/traces")
-              ? otlpEndpoint
-              : `${otlpEndpoint.replace(/\/$/, "")}/v1/traces`,
+            endpoint: otlpEndpoint,
             protocol: "http/json",
             headers: {},
           },

@@ -1376,7 +1376,7 @@ public struct TelemetryOperationStats: Codable, Sendable, Equatable {
 public struct TelemetrySummary: Codable, Sendable, Equatable {
     public let serviceName: String
     public let otelEnabled: Bool
-    /// Null when OTEL_EXPORTER_OTLP_ENDPOINT is unset (spans stay local).
+    /// Null when OBSERVABILITY_OTLP_ENDPOINT is unset (spans stay local).
 
     public let otlpEndpoint: String?
     public let totalSpans: Int

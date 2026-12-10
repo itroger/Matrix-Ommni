@@ -552,7 +552,7 @@
       "properties": {
         "serviceName": { "type": "string" },
         "otelEnabled": { "type": "boolean" },
-        "otlpEndpoint": { "type": ["string", "null"], "description": "Null when OTEL_EXPORTER_OTLP_ENDPOINT is unset (spans stay local)." },
+        "otlpEndpoint": { "type": ["string", "null"], "description": "Null when OBSERVABILITY_OTLP_ENDPOINT is unset (spans stay local)." },
         "totalSpans": { "type": "integer" },
         "errorCount": { "type": "integer" },
         "avgDurationMs": { "type": "integer" },

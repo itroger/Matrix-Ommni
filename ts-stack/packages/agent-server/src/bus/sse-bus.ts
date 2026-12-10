@@ -144,10 +144,7 @@ export class SSEEventBus {
       }
       case "code.diff": {
         const snap = this.activeStreams.get(sessionId);
-        if (!snap) break;
-        // `code.diff` payloads may omit `messageId`; only reject clearly
-        // foreign ones so legacy emitters keep working.
-        if (event.payload.messageId && event.payload.messageId !== snap.messageId) break;
+        if (!snap || event.payload.messageId !== snap.messageId) break;
         snap.diffs = [
           event.payload,
           ...snap.diffs.filter((d) => d.filePath !== event.payload.filePath),

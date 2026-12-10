@@ -446,15 +446,13 @@ export class MatrixMemoryEngine {
     }
     this.observationalMemoryActive = Boolean(observationalMemoryOption);
 
-    // Cast storage/vector across bun's duplicate peer-dep `@mastra/core` `#private`
-    // nominal boundary (both resolve to identical `@mastra/core` runtime).
+    // `@mastra/memory` resolves its own `@mastra/core` against zod 4 while the
+    // agent-server resolves it against zod 3, so the two `#private` class brands
+    // are nominally distinct. Cast across that single peer-resolution boundary.
     this.memory = new Memory({
       storage: this.storage as unknown as NonNullable<ConstructorParameters<typeof Memory>[0]>["storage"],
       vector: this.vector as unknown as NonNullable<ConstructorParameters<typeof Memory>[0]>["vector"],
-      embedder: (deps.mastraEmbedder ??
-        createMastraEmbeddingModel(deps.embedder)) as unknown as NonNullable<
-        ConstructorParameters<typeof Memory>[0]
-      >["embedder"],
+      embedder: deps.mastraEmbedder ?? createMastraEmbeddingModel(deps.embedder),
       options: {
         lastMessages: deps.config.MEMORY_LAST_MESSAGES,
         messageHistory: {
@@ -504,7 +502,7 @@ export class MatrixMemoryEngine {
 
   /** Returns the shared `@mastra/pg` `MatrixPgVector` (auto-`halfvec`) store. */
   getVectorStore(): MastraVector {
-    return this.vector as unknown as MastraVector;
+    return this.vector;
   }
 
   /** Closes the underlying storage pool if owned by a `PostgresStore`. */

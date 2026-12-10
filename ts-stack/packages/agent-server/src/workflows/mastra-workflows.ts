@@ -173,9 +173,7 @@ export class MatrixWorkflowEngine {
         (deps.config.DATABASE_URL
           ? createMatrixMastraStorage(deps.config)
           : new InMemoryStore({ id: "matrix-workflow-storage" }));
-      this.mastra = new Mastra({
-        storage: storage as unknown as NonNullable<ConstructorParameters<typeof Mastra>[0]>["storage"],
-      });
+      this.mastra = new Mastra({ storage });
     }
 
     // Native Mastra Agent used by workflow steps so LLM calls inherit Mastra
@@ -1213,9 +1211,8 @@ export class MatrixWorkflowEngine {
       iterations: z.number().int(),
     });
 
-    // Keep step id "save-to-notes" for full backward compatibility with clients & mastra-engine.ts
     const approvalGateStep = createStep({
-      id: "save-to-notes",
+      id: "approval-gate",
       description: "Suspend for human approval before branching to archive sub-workflow",
       inputSchema: draftLoopSchema,
       outputSchema: approvalDecisionSchema,

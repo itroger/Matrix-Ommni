@@ -201,7 +201,7 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     });
 
     expect(started.status).toBe("suspended");
-    expect(started.suspendedSteps?.[0]?.[0]).toBe("save-to-notes");
+    expect(started.suspendedSteps?.[0]?.[0]).toBe("approval-gate");
     expect(started.suspendPayload?.suggestedTitle).toBeString();
     expect(getLlmCallCount()).toBe(2); // .dountil() ran twice!
 
@@ -209,7 +209,7 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     const resumed = await engine.resumeWorkflow(
       "daily-briefing",
       started.runId,
-      "save-to-notes",
+      "approval-gate",
       { approved: true, customTitle: "自定义晨报标题" },
     );
 
@@ -233,7 +233,7 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     const resumed = await engine.resumeWorkflow(
       "daily-briefing",
       started.runId,
-      "save-to-notes",
+      "approval-gate",
       { approved: false },
     );
 
@@ -261,7 +261,7 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     const resumed = await restarted.engine.resumeWorkflow(
       "daily-briefing",
       started.runId,
-      "save-to-notes",
+      "approval-gate",
       { approved: true, customTitle: "重启后恢复的晨报" },
     );
     expect(resumed.status).toBe("success");
@@ -374,7 +374,7 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     const resumeHandle = await engine.resumeWorkflowStream(
       "daily-briefing",
       handle.runId,
-      "save-to-notes",
+      "approval-gate",
       { approved: true },
     );
     const resumedEvents: WorkflowStreamEventEnvelope[] = [];

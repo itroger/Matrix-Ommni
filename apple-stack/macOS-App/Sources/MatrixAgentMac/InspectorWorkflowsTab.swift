@@ -221,7 +221,7 @@ extension SettingsDialog {
         resumingWorkflow = true
         panelError = nil
         defer { resumingWorkflow = false }
-        let stepId = run.suspendedSteps?.first?.first ?? "save-to-notes"
+        let stepId = run.suspendedSteps?.first?.first ?? "approval-gate"
         let title = customNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             lastWorkflowRun = try await store.client.resumeWorkflow(

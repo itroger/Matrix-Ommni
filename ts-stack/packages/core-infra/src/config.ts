@@ -285,6 +285,8 @@ const EnvSchema = z.object({
     .default("true")
     .transform((value) => value === "true" || value === "1"),
   OBSERVABILITY_MAX_STRING_LENGTH: z.coerce.number().int().min(256).max(524_288).default(16_384),
+  /** Full OTLP/HTTP-JSON traces endpoint (e.g. `http://localhost:4318/v1/traces`). */
+  OBSERVABILITY_OTLP_ENDPOINT: z.string().trim().url().optional(),
 
   // Mastra Observational Memory (@mastra/core/memory/om-events + @mastra/memory)
   MEMORY_OBSERVATIONAL_ENABLED: z
@@ -320,7 +322,7 @@ const EnvSchema = z.object({
     .transform((value) => value === "true" || value === "1"),
   MASTRA_AUTH_PUBLIC_PATHS: z
     .string()
-    .default("/health,/.well-known/agent.json,/.well-known/agent-card.json")
+    .default("/health,/.well-known/agent-card.json")
     .transform((v) =>
       v
         .split(",")

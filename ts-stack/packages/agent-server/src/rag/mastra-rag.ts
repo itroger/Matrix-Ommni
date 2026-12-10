@@ -78,6 +78,26 @@ function matchesVectorFilter(
       if (!String(metadata.source ?? "").startsWith(expected)) return false;
       continue;
     }
+    if (expected && typeof expected === "object" && !Array.isArray(expected)) {
+      const ops = expected as Record<string, unknown>;
+      if ("$ne" in ops) {
+        const target = ops.$ne;
+        if (target === null || target === undefined) {
+          if (metadata[key] === null || metadata[key] === undefined) return false;
+        } else if (metadata[key] === target) {
+          return false;
+        }
+        continue;
+      }
+      if ("$eq" in ops) {
+        if (metadata[key] !== ops.$eq) return false;
+        continue;
+      }
+      if ("$exists" in ops) {
+        if ((key in metadata) !== Boolean(ops.$exists)) return false;
+        continue;
+      }
+    }
     if (expected !== undefined && metadata[key] !== expected) {
       return false;
     }
@@ -797,7 +817,6 @@ export class MatrixRagEngine {
           ...chunk.metadata,
           // `@mastra/rag`'s rerank(), createVectorQueryTool(), and createGraphRAGTool() read `metadata.text`
           text: chunk.text,
-          content: chunk.text,
           title: input.title,
           source,
           docType,
@@ -1054,13 +1073,13 @@ export class MatrixRagEngine {
     sourcePrefix?: string;
   }): Promise<RagGraphStats> {
     const threshold = options?.threshold ?? this.graphThreshold;
-    const probeVector = new Array<number>(this.graphDimension).fill(0);
-    if (probeVector.length > 0) probeVector[0] = 1;
 
     await this.ensureVectorIndex(this.graphDimension);
+    // Metadata-only query (no query vector): fetches every indexed chunk
+    // instead of relying on an approximate HNSW nearest-neighbour probe.
     const hits = await this.vectorStore.query({
       indexName: MATRIX_RAG_INDEX_NAME,
-      queryVector: probeVector,
+      filter: { documentId: { $ne: null } },
       topK: options?.maxNodes ?? 1500,
       includeVector: true,
     });
@@ -1081,7 +1100,7 @@ export class MatrixRagEngine {
           title: String(meta.title ?? "Untitled"),
           docType: String(meta.docType ?? "text"),
           chunkIndex: Number(meta.chunkIndex ?? 0),
-          content: String(meta.text ?? meta.content ?? ""),
+          content: String(meta.text ?? ""),
           metadata: meta,
           embedding: hit.vector!,
         };
@@ -1289,7 +1308,7 @@ export class MatrixRagEngine {
             title: String(meta.title ?? ""),
             docType: String(meta.docType ?? "text"),
             chunkIndex: Number(meta.chunkIndex ?? 0),
-            content: String(meta.text ?? meta.content ?? ""),
+            content: String(meta.text ?? ""),
             similarity: hit.score,
             metadata: meta,
           };
@@ -1454,15 +1473,15 @@ export class MatrixRagEngine {
     }
 
     const dim = indexStats.dimension || probe.vector.length || EMBEDDING_DIM;
-    const probeVec = new Array<number>(dim).fill(0);
-    probeVec[0] = 1;
+    // Metadata-only query (no query vector): fetches every indexed chunk
+    // instead of relying on an approximate HNSW nearest-neighbour probe.
     const existing = await this.vectorStore.query({
       indexName: MATRIX_RAG_INDEX_NAME,
-      queryVector: probeVec,
+      filter: { documentId: { $ne: null } },
       topK: Math.min(Math.max(count, 1), 10_000),
     });
 
-    const texts = existing.map((hit) => String(hit.metadata?.text ?? hit.metadata?.content ?? ""));
+    const texts = existing.map((hit) => String(hit.metadata?.text ?? ""));
     if (texts.length === 0) {
       this.invalidateGraph();
       return { provider: probe.provider, model: probe.model, ragChunksUpdated: 0 };

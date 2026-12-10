@@ -31,7 +31,7 @@ export interface MatrixMastraAuthOptions {
   enabled?: boolean;
   /** Resource ID mapped to the authenticated local operator. */
   resourceId?: string;
-  /** Paths exempted from authentication (e.g. health, /.well-known/agent.json). */
+  /** Paths exempted from authentication (e.g. health, /.well-known/agent-card.json). */
   publicPaths?: string[];
   /** Paths protected by MastraServer native auth (defaults to `/api/*` + configured API prefix). */
   protectedPaths?: string[];
@@ -62,11 +62,7 @@ export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthentic
     super({
       name: "matrix-local-auth",
       ...(options.protectedPaths?.length ? { protected: options.protectedPaths } : {}),
-      public: options.publicPaths ?? [
-        "/health",
-        "/.well-known/agent.json",
-        "/.well-known/agent-card.json",
-      ],
+      public: options.publicPaths ?? ["/health", "/.well-known/agent-card.json"],
     });
     this.expectedToken = options.token?.trim() ?? "";
     this.enabled = Boolean(options.enabled && this.expectedToken.length > 0);

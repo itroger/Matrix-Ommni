@@ -70,7 +70,7 @@ describe("Request schema bounds (resource-exhaustion guards)", () => {
     const parsed = ResumeWorkflowRequestSchema.safeParse({});
     expect(parsed.success).toBe(true);
     if (parsed.success) {
-      expect(parsed.data.stepId).toBe("save-to-notes");
+      expect(parsed.data.stepId).toBe("approval-gate");
       expect(parsed.data.resumeData).toEqual({});
     }
   });

@@ -101,7 +101,7 @@ describe("MatrixMCPHub (@mastra/mcp MCPServer + MCPClient)", () => {
         hub.invokeTool("git.status", { workspacePath: join(repo, "..") }),
       ).rejects.toThrow(/outside allowed roots/);
       await expect(
-        hub.invokeTool("git.status", { cwd: "/etc" }),
+        hub.invokeTool("git.status", { workspacePath: "/etc" }),
       ).rejects.toThrow(/outside allowed roots/);
     } finally {
       rmSync(repo, { recursive: true, force: true });
@@ -179,7 +179,7 @@ await server.startStdio();
 
     const hub = new MatrixMCPHub({ enableAppleScripts: false });
     try {
-      const mounted = await hub.mountStdioServer({
+      const mounted = await hub.mountServer({
         id: "echo",
         command: process.execPath,
         args: ["-e", inlineServerCode],

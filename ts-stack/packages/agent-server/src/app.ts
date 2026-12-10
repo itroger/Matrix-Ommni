@@ -263,9 +263,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     basePath: config.OPENCODE_DEFAULT_WORKSPACE || process.cwd(),
     resourceId: memoryEngine.getResourceId(),
     mastra,
-    storage: memoryEngine.getStorage() as unknown as NonNullable<
-      ConstructorParameters<typeof MatrixMastraHarnessEngine>[0]
-    >["storage"],
+    storage: memoryEngine.getStorage(),
     memory: memoryEngine.getMemory(),
     workspace: chatWorkspaceEngine.getWorkspace(),
     openExternalUrl: async (url, browserApp) => {
