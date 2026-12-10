@@ -281,48 +281,6 @@ export class MatrixPinoLogger extends PinoLogger {
 }
 
 /**
- * `ConsoleLogger` subclass that mirrors every structured log call into
- * `MatrixRingBufferLogTransport` so the Matrix logs routes and Mastra Studio
- * can query recent logs by level or `runId` with zero extra dependencies.
- */
-export class MatrixConsoleLogger extends ConsoleLogger {
-  private readonly ringTransport: MatrixRingBufferLogTransport;
-
-  constructor(options: {
-    name?: string;
-    level?: LogLevel;
-    ringTransport: MatrixRingBufferLogTransport;
-  }) {
-    super({
-      name: options.name ?? "matrix-agent",
-      level: options.level ?? LogLevel.INFO,
-    });
-    this.ringTransport = options.ringTransport;
-    this.transports.set("memory", options.ringTransport);
-  }
-
-  override debug(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.DEBUG, message, args ? [args] : []);
-    super.debug(message, args);
-  }
-
-  override info(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.INFO, message, args ? [args] : []);
-    super.info(message, args);
-  }
-
-  override warn(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.WARN, message, args ? [args] : []);
-    super.warn(message, args);
-  }
-
-  override error(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.ERROR, message, args ? [args] : []);
-    super.error(message, args);
-  }
-}
-
-/**
  * Creates the unified `@mastra/loggers` `MatrixPinoLogger` (extending
  * `PinoLogger`) with a built-in `MatrixRingBufferLogTransport` and
  * Observability trace-correlation options for `new Mastra({ logger, loggerOptions })`.

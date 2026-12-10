@@ -310,8 +310,7 @@ export function registerMastraRoutes(
 
   app.post(`${basePath}/rag/reindex`, async (c) => {
     try {
-      const result = await store.reindexAllEmbeddings();
-      ragEngine.invalidateGraph();
+      const result = await ragEngine.reindexAllEmbeddings();
       return c.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

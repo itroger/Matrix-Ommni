@@ -15,7 +15,6 @@ import { EmbeddingProvider } from "./embedding-provider.ts";
 import type {
   RagDocument,
   RagChunkInput,
-  RagChunkWithEmbedding,
   RagSearchResult,
   RagStats,
 } from "./pgvector-types.ts";
@@ -41,17 +40,13 @@ import {
 } from "./pgvector-approvals.ts";
 import {
   clearRagCorpus as clearRagCorpusRows,
-  deleteRagChunk as deleteRagChunkRow,
   deleteRagDocument as deleteRagDocumentRow,
   ensureRagSchema as ensureRagSchemaRows,
   getRagDocumentBySource as getRagDocumentBySourceRow,
   getRagStats as getRagStatsRows,
-  listRagChunksWithEmbeddings as listRagChunksWithEmbeddingsRows,
   listRagDocuments as listRagDocumentRows,
-  queryRagChunksByVector as queryRagChunksByVectorRows,
   reindexAllEmbeddings as reindexAllEmbeddingRows,
   searchRagChunks as searchRagChunkRows,
-  updateRagChunk as updateRagChunkRow,
   upsertRagDocument as upsertRagDocumentRow,
 } from "./pgvector-rag.ts";
 import {
@@ -99,6 +94,10 @@ export class PgVectorStore {
         console.error("[pgvector] idle pool client error:", err);
       });
     }
+  }
+
+  getPool(): Pool {
+    return this.pool;
   }
 
   async healthCheck(): Promise<{ ok: boolean; error?: string }> {
@@ -312,39 +311,6 @@ export class PgVectorStore {
   async getRagStats(): Promise<RagStats> {
     await this.ensureRagSchema();
     return getRagStatsRows(this.pool);
-  }
-
-  async queryRagChunksByVector(options: {
-    queryVector: number[];
-    topK?: number;
-    minSimilarity?: number;
-    sourcePrefix?: string;
-    filter?: Record<string, unknown>;
-    includeVector?: boolean;
-  }): Promise<Array<RagSearchResult & { embedding?: number[] }>> {
-    await this.ensureRagSchema();
-    return queryRagChunksByVectorRows(this.pool, options);
-  }
-
-  async listRagChunksWithEmbeddings(options?: {
-    sourcePrefix?: string;
-    limit?: number;
-  }): Promise<RagChunkWithEmbedding[]> {
-    await this.ensureRagSchema();
-    return listRagChunksWithEmbeddingsRows(this.pool, options);
-  }
-
-  async updateRagChunk(
-    chunkId: string,
-    update: { vector?: number[]; metadata?: Record<string, unknown> },
-  ): Promise<boolean> {
-    await this.ensureRagSchema();
-    return updateRagChunkRow(this.pool, chunkId, update);
-  }
-
-  async deleteRagChunk(chunkId: string): Promise<boolean> {
-    await this.ensureRagSchema();
-    return deleteRagChunkRow(this.pool, chunkId);
   }
 
   async clearRagCorpus(): Promise<void> {

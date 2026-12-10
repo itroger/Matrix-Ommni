@@ -1387,30 +1387,68 @@ export class MatrixEvalsEngine {
   ): Promise<DirectScorerRunResult> {
     const startedAt = Date.now();
     const judge = this.resolveJudge();
-    const registry = this.buildScorerRegistry({
-      context: params.context,
-      sourceText: params.sourceText,
-      referenceTone: params.referenceTone,
-    });
+    const hasPerCallOverrides =
+      params.context !== undefined ||
+      params.sourceText !== undefined ||
+      params.referenceTone !== undefined;
 
-    let matchedEntry: (typeof registry)[number] | undefined;
     let matchedScorer: MastraScorer<any, any, any, any> | null = null;
+    let matchedKey = idOrKey;
+    let matchedRequiresJudge = false;
 
-    for (const entry of registry) {
-      const instance = entry.build(judge?.model);
-      if (entry.key === idOrKey || instance?.id === idOrKey) {
-        matchedEntry = entry;
-        matchedScorer = instance;
-        break;
+    // Fast path: reuse already-registered scorer from Mastra runtime when no per-call
+    // constructor overrides are supplied, avoiding rebuilding all scorers on every call.
+    if (!hasPerCallOverrides && this.mastra) {
+      try {
+        const registered = this.mastra.getScorer(idOrKey);
+        if (registered) {
+          matchedScorer = registered;
+          matchedKey = idOrKey;
+        }
+      } catch {
+        try {
+          const registeredById = this.mastra.getScorerById(idOrKey);
+          if (registeredById) {
+            matchedScorer = registeredById;
+            matchedKey = registeredById.id ?? idOrKey;
+          }
+        } catch {
+          // Fall through to registry lookup
+        }
       }
     }
 
-    if (!matchedEntry) {
-      throw new Error(`Scorer "${idOrKey}" not found`);
-    }
     if (!matchedScorer) {
-      throw new Error(`Scorer "${idOrKey}" requires an LLM judge model, but none is configured`);
+      const registry = this.buildScorerRegistry({
+        context: params.context,
+        sourceText: params.sourceText,
+        referenceTone: params.referenceTone,
+      });
+
+      let matchedEntry: (typeof registry)[number] | undefined;
+      for (const entry of registry) {
+        const instance = entry.build(judge?.model);
+        if (entry.key === idOrKey || instance?.id === idOrKey) {
+          matchedEntry = entry;
+          matchedScorer = instance;
+          matchedKey = entry.key;
+          matchedRequiresJudge = entry.requiresJudge;
+          break;
+        }
+      }
+
+      if (!matchedEntry) {
+        throw new Error(`Scorer "${idOrKey}" not found`);
+      }
+      if (!matchedScorer) {
+        throw new Error(`Scorer "${idOrKey}" requires an LLM judge model, but none is configured`);
+      }
     }
+
+    const matchedEntry = {
+      key: matchedKey,
+      requiresJudge: matchedRequiresJudge,
+    };
 
     const testRun = createAgentTestRun({
       inputMessages: [createTestMessage({ content: params.input, role: "user" })],

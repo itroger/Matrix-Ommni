@@ -29,31 +29,37 @@ export class MemoryBridge {
 
   /**
    * Synchronizes recent context when switching a session between `chat` and `code`.
+   *
+   * - `code -> chat`: OpenCode turns are not natively stored in `@mastra/memory`,
+   *   so we persist a compact digest of recent code-mode turns into `@mastra/memory`.
+   * - `chat -> code`: Chat turns are already natively persisted in `@mastra/memory`
+   *   by Mastra `Agent.stream()`, so we avoid re-writing duplicate digest messages.
    */
   async syncOnModeSwitch(
     sessionId: string,
     fromMode: InteractionMode,
     toMode: InteractionMode,
   ): Promise<{ bridgedContext: string; entriesSynced: number }> {
-    const recentMessages = await this.store.listMessages(sessionId, 12);
-    const modeMessages = recentMessages.filter((m) => m.mode === fromMode);
+    if (fromMode === "code" && this.memoryEngine) {
+      const recentMessages = await this.store.listMessages(sessionId, 12);
+      const codeMessages = recentMessages.filter((m) => m.mode === "code");
+      if (codeMessages.length > 0) {
+        const digest = codeMessages
+          .slice(-6)
+          .map((m) => `[${m.role}] ${m.content.slice(0, 300)}`)
+          .join("\n");
 
-    if (modeMessages.length > 0 && this.memoryEngine) {
-      const digest = modeMessages
-        .slice(-6)
-        .map((m) => `[${m.role}] ${m.content.slice(0, 300)}`)
-        .join("\n");
-
-      await this.memoryEngine
-        .saveContextNote({
-          sessionId,
-          sourceMode: fromMode,
-          kind: fromMode === "code" ? "code_context" : "summary",
-          content: `Mode switch digest (${fromMode} -> ${toMode}):\n${digest}`,
-          importance: 0.7,
-          metadata: { fromMode, toMode, messageCount: modeMessages.length },
-        })
-        .catch(() => {});
+        await this.memoryEngine
+          .saveContextNote({
+            sessionId,
+            sourceMode: "code",
+            kind: "code_context",
+            content: `Mode switch digest (code -> ${toMode}):\n${digest}`,
+            importance: 0.7,
+            metadata: { fromMode, toMode, messageCount: codeMessages.length },
+          })
+          .catch(() => {});
+      }
     }
 
     const crossModeMemories = await this.listCrossModeMemories(fromMode, 6);
@@ -71,9 +77,29 @@ export class MemoryBridge {
   }
 
   async getPromptContext(sessionId: string, targetMode: InteractionMode): Promise<string> {
-    const memories = await this.listCrossModeMemories(undefined, 8);
-    if (memories.length === 0) return "";
-    return `[Shared Cross-Mode Memory for ${targetMode.toUpperCase()} Mode]\n${this.formatMemoriesForPrompt(memories)}`;
+    if (!this.memoryEngine) return "";
+    // For Chat mode, Mastra's native Memory already injects chat history,
+    // working memory, and semantic recall — only surface Code-mode notes here.
+    if (targetMode === "chat") {
+      const codeMemories = await this.listCrossModeMemories("code", 6);
+      if (codeMemories.length === 0) return "";
+      return `[Shared Code-Mode Context]\n${this.formatMemoriesForPrompt(codeMemories)}`;
+    }
+
+    // For Code mode (OpenCode), surface Mastra's native Working Memory plus
+    // recent Chat-mode context so coding sessions stay aligned with user intent.
+    const [workingMemory, chatMemories] = await Promise.all([
+      this.memoryEngine.getWorkingMemory(sessionId).catch(() => null),
+      this.listCrossModeMemories("chat", 6),
+    ]);
+    const sections: string[] = [];
+    if (workingMemory?.trim()) {
+      sections.push(`[Mastra Working Memory]\n${workingMemory.trim()}`);
+    }
+    if (chatMemories.length > 0) {
+      sections.push(`[Recent Chat-Mode Context]\n${this.formatMemoriesForPrompt(chatMemories)}`);
+    }
+    return sections.join("\n\n");
   }
 
   /**

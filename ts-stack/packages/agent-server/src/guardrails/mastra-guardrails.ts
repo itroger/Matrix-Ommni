@@ -1,10 +1,12 @@
 import { TripWire } from "@mastra/core/agent";
 import { MessageList, type MastraDBMessage } from "@mastra/core/agent/message-list";
 import type { MastraModelConfig } from "@mastra/core/llm";
+import { ConsoleLogger } from "@mastra/core/logger";
 import {
   BatchPartsProcessor,
   ModerationProcessor,
   PIIDetector,
+  ProcessorRunner,
   PromptInjectionDetector,
   RegexFilterProcessor,
   SystemPromptScrubber,
@@ -151,21 +153,6 @@ const DEFAULT_SECRET_RULES: RegexRule[] = [
     replacement: "[GITHUB_TOKEN]",
   },
 ];
-
-/** Internal error thrown by dry-run `abort()` to simulate Mastra's TripWire halt. */
-class DryRunTripwireError extends Error {
-  readonly processorId: string;
-  readonly retry?: boolean;
-  readonly metadata?: unknown;
-
-  constructor(processorId: string, reason: string, retry?: boolean, metadata?: unknown) {
-    super(reason);
-    this.name = "DryRunTripwireError";
-    this.processorId = processorId;
-    this.retry = retry;
-    this.metadata = metadata;
-  }
-}
 
 function extractMessageText(message: MastraDBMessage | undefined): string {
   if (!message) return "";
@@ -578,101 +565,56 @@ export class MatrixGuardrailsEngine {
         params.phase === "input" ? "input" : "response",
       );
 
-      let currentMessages: MastraDBMessage[] = messageList.get.all.db();
-      const processorsRun: string[] = [];
+      const processorsRun = processors.map((p) => (p as Processor).id ?? "unknown-processor");
+      const runner = new ProcessorRunner({
+        inputProcessors: params.phase === "input" ? (processors as InputProcessorOrWorkflow[]) : [],
+        outputProcessors:
+          params.phase === "output" ? (processors as OutputProcessorOrWorkflow[]) : [],
+        logger: new ConsoleLogger({ name: "matrix-guardrails-dryrun", level: "error" }),
+        agentName: "matrix-guardrails-dryrun",
+      });
 
-      for (const proc of processors) {
-        const processor = proc as Processor;
-        const processorId = processor.id ?? "unknown-processor";
-        const abort = (reason?: string, opts?: { retry?: boolean; metadata?: unknown }): never => {
-          throw new DryRunTripwireError(
-            processorId,
-            reason ?? `Blocked by guardrail processor "${processorId}"`,
-            opts?.retry,
-            opts?.metadata,
-          );
-        };
-
-        try {
-          if (params.phase === "input" && typeof processor.processInput === "function") {
-            processorsRun.push(processorId);
-            const result = await processor.processInput({
-              messages: currentMessages,
-              messageList,
-              systemMessages: [],
-              abort,
-              retryCount: 0,
-              state: {},
-            });
-            if (Array.isArray(result)) {
-              currentMessages = result;
-            } else if (
-              result &&
-              typeof result === "object" &&
-              "messages" in result &&
-              Array.isArray((result as { messages?: unknown }).messages)
-            ) {
-              currentMessages = (result as { messages: MastraDBMessage[] }).messages;
-            } else {
-              currentMessages = messageList.get.all.db();
-            }
-          } else if (
-            params.phase === "output" &&
-            typeof processor.processOutputResult === "function"
-          ) {
-            processorsRun.push(processorId);
-            const result = await processor.processOutputResult({
-              messages: currentMessages,
-              messageList,
-              abort,
-              retryCount: 0,
-              state: {},
-            } as Parameters<NonNullable<Processor["processOutputResult"]>>[0]);
-            if (Array.isArray(result)) {
-              currentMessages = result;
-            } else {
-              currentMessages = messageList.get.all.db();
-            }
-          }
-        } catch (err) {
-          if (err instanceof DryRunTripwireError || err instanceof TripWire) {
-            const trippedProcessorId =
-              err instanceof DryRunTripwireError
-                ? err.processorId
-                : (err.processorId ?? processorId);
-            const retry = err instanceof DryRunTripwireError ? err.retry : err.options?.retry;
-            const metadata =
-              err instanceof DryRunTripwireError ? err.metadata : err.options?.metadata;
-            const tripwire: GuardrailTripwireInfo = {
-              reason: err.message,
-              processorId: trippedProcessorId,
-              ...(retry !== undefined ? { retry } : {}),
-              ...(metadata !== undefined ? { metadata } : {}),
-            };
-            this.recordEvent({
-              phase: params.phase,
-              kind: "tripwire",
-              processorId: trippedProcessorId,
-              sessionId: params.sessionId,
-              reason: err.message,
-              retry,
-              metadata,
-            });
-            return {
-              phase: params.phase,
-              allowed: false,
-              originalText: params.text,
-              transformedText: extractMessageText(currentMessages[0]),
-              modified: true,
-              tripwire,
-              processorsRun,
-              durationMs: Date.now() - startedAt,
-            };
-          }
-          throw err;
+      let resultMessageList: MessageList;
+      try {
+        resultMessageList =
+          params.phase === "input"
+            ? await runner.runInputProcessors(messageList)
+            : await runner.runOutputProcessors(messageList);
+      } catch (err) {
+        if (err instanceof TripWire) {
+          const trippedProcessorId = err.processorId ?? processorsRun[0] ?? "guardrails";
+          const retry = err.options?.retry;
+          const metadata = err.options?.metadata;
+          const tripwire: GuardrailTripwireInfo = {
+            reason: err.message,
+            processorId: trippedProcessorId,
+            ...(retry !== undefined ? { retry } : {}),
+            ...(metadata !== undefined ? { metadata } : {}),
+          };
+          this.recordEvent({
+            phase: params.phase,
+            kind: "tripwire",
+            processorId: trippedProcessorId,
+            sessionId: params.sessionId,
+            reason: err.message,
+            retry,
+            metadata,
+          });
+          return {
+            phase: params.phase,
+            allowed: false,
+            originalText: params.text,
+            transformedText: extractMessageText(messageList.get.all.db()[0]),
+            modified: true,
+            tripwire,
+            processorsRun,
+            durationMs: Date.now() - startedAt,
+          };
         }
+        throw err;
       }
 
+      const currentMessages = resultMessageList.get.all.db();
       const transformedText = extractMessageText(currentMessages[0]);
       const modified = transformedText !== params.text;
 

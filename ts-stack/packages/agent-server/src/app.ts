@@ -171,6 +171,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     embedder,
     modelRouter,
+    pool: store.getPool(),
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
   const evalsEngine = new MatrixEvalsEngine({ modelRouter });
@@ -426,14 +427,27 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     }),
   );
 
-  // Bearer token guard unified with `MatrixMastraAuthProvider` so `publicPaths`
-  // and `extraTokens` configured on Mastra Auth work consistently across both
-  // `/api/*` and `{MASTRA_API_PREFIX}/*`.
+  // Bearer token guard for custom Matrix routes. Native MastraServer routes
+  // under `{MASTRA_API_PREFIX}/*` (outside `{MASTRA_API_PREFIX}/matrix/*`) are
+  // authenticated directly by Mastra's own `server.auth` (`authProvider`) when
+  // enabled, avoiding duplicate token checks.
+  const matrixRoutePrefix = `${config.MASTRA_API_PREFIX.replace(/\/+$/, "")}/matrix`;
   const requireBearerAuth = async (c: Parameters<Parameters<typeof app.use>[1]>[0], next: Parameters<Parameters<typeof app.use>[1]>[1]) => {
     if (!authEnabled) {
       return next();
     }
-    if (authProvider.isPublicPath(c.req.path)) {
+    const reqPath = c.req.path;
+    if (authProvider.isPublicPath(reqPath, config.MASTRA_API_PREFIX)) {
+      return next();
+    }
+    // Let MastraServer handle auth for native Mastra API routes when authProvider is enabled
+    const isNativeMastraRoute =
+      authProvider.isEnabled() &&
+      (reqPath === config.MASTRA_API_PREFIX ||
+        (reqPath.startsWith(`${config.MASTRA_API_PREFIX}/`) &&
+          !reqPath.startsWith(`${matrixRoutePrefix}/`) &&
+          reqPath !== matrixRoutePrefix));
+    if (isNativeMastraRoute) {
       return next();
     }
     const authHeader = c.req.header("Authorization") ?? "";
@@ -563,9 +577,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       const authHeader = req.headers.get("authorization") ?? "";
       const url = new URL(req.url);
       const queryToken = url.searchParams.get("token") ?? "";
-      const headerMatch = tokensMatch(authHeader, `Bearer ${authResolution.token}`);
-      const queryMatch = queryToken.length > 0 && tokensMatch(queryToken, authResolution.token);
-      if (!headerMatch && !queryMatch) {
+      const authorized = authProvider.isEnabled()
+        ? authProvider.verifyTokenSync(authHeader) ||
+          (queryToken.length > 0 && authProvider.verifyTokenSync(queryToken))
+        : tokensMatch(authHeader, `Bearer ${authResolution.token}`) ||
+          (queryToken.length > 0 && tokensMatch(queryToken, authResolution.token));
+      if (!authorized) {
         return { ok: false, status: 401, error: "Unauthorized" };
       }
     }

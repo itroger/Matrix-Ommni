@@ -306,6 +306,6 @@ describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { delegatedAgents: string[]; finalAnswer: string };
     expect(body.delegatedAgents).toEqual(["researchAgent"]);
-    expect(body.finalAnswer).toContain("Matrix-AI");
+    expect(body.finalAnswer).toContain("多智能体协作结论：");
   });
 });

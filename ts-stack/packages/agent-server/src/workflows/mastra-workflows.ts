@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { Mastra } from "@mastra/core";
+import { Agent } from "@mastra/core/agent";
+import { RequestContext } from "@mastra/core/request-context";
 import { InMemoryStore, type MastraCompositeStore } from "@mastra/core/storage";
 import type { PostgresStore } from "@mastra/pg";
 import {
@@ -10,12 +12,12 @@ import {
   type Run,
   type WorkflowStreamEvent,
 } from "@mastra/core/workflows";
-import { generateText } from "ai";
 import { z } from "zod";
 import type {
   CoreConfig,
   ModelRouter,
   PgVectorStore,
+  ResolvedModel,
 } from "@matrix-agent/core-infra";
 import {
   assertPathInsideRoots,
@@ -154,6 +156,7 @@ type WorkflowDisplayMeta = Omit<WorkflowRegistration, "workflow">;
 export class MatrixWorkflowEngine {
   private readonly deps: WorkflowDeps;
   private readonly mastra: Mastra;
+  private readonly workflowStepAgent: Agent;
   /** Lightweight display metadata (UI labels/tags); workflows themselves live solely in `this.mastra`. */
   private readonly workflowMeta = new Map<string, WorkflowDisplayMeta>();
   private readonly activeRuns = new Map<string, ActiveRunEntry>();
@@ -174,6 +177,19 @@ export class MatrixWorkflowEngine {
         storage: storage as unknown as NonNullable<ConstructorParameters<typeof Mastra>[0]>["storage"],
       });
     }
+
+    // Native Mastra Agent used by workflow steps so LLM calls inherit Mastra
+    // telemetry, tracing, and RequestContext instead of calling raw generateText().
+    this.workflowStepAgent = new Agent({
+      id: "matrix-workflow-step-agent",
+      name: "Matrix Workflow Step Agent",
+      instructions: "You are a concise, structured workflow synthesis assistant.",
+      model: ({ requestContext }) => {
+        const ctxModel = requestContext?.get("resolvedModel") as ResolvedModel | undefined;
+        return (ctxModel ?? this.deps.modelRouter.resolve("local", "chat")).model as any;
+      },
+    });
+    this.workflowStepAgent.__registerMastra(this.mastra);
 
     // Reusable nested sub-workflows
     const contextCollectorSubWorkflow = this.createContextCollectorSubWorkflow();
@@ -253,8 +269,33 @@ export class MatrixWorkflowEngine {
     this.mastra.addWorkflow(workflow, registration.id);
   }
 
+  private async generateWorkflowText(
+    resolved: ResolvedModel,
+    prompt: string,
+    maxOutputTokens: number,
+  ): Promise<string> {
+    const requestContext = new RequestContext();
+    requestContext.set("resolvedModel", resolved);
+    const res = await this.workflowStepAgent.generate(prompt, {
+      requestContext,
+      modelSettings: { maxOutputTokens },
+    });
+    return (res.text ?? "").trim();
+  }
+
   unregisterWorkflow(workflowId: string): boolean {
-    return this.workflowMeta.delete(workflowId);
+    const deleted = this.workflowMeta.delete(workflowId);
+    const mastraAny = this.mastra as unknown as {
+      removeWorkflow?: (id: string) => void;
+    };
+    if (typeof mastraAny.removeWorkflow === "function") {
+      try {
+        mastraAny.removeWorkflow(workflowId);
+      } catch {
+        // Ignore if workflow was not present in Mastra
+      }
+    }
+    return deleted;
   }
 
   hasWorkflow(workflowId: string): boolean {
@@ -272,7 +313,9 @@ export class MatrixWorkflowEngine {
   listWorkflows(options?: { includeSubWorkflows?: boolean }): WorkflowSummary[] {
     const includeSub = options?.includeSubWorkflows ?? false;
     const summaries: WorkflowSummary[] = [];
+    const seen = new Set<string>();
     for (const meta of this.workflowMeta.values()) {
+      seen.add(meta.id);
       if (!includeSub && meta.isSubWorkflow) continue;
       summaries.push({
         id: meta.id,
@@ -281,6 +324,19 @@ export class MatrixWorkflowEngine {
         supportsSuspendResume: meta.supportsSuspendResume,
         controlFlow: [...meta.controlFlow],
         tags: meta.tags ? [...meta.tags] : undefined,
+      });
+    }
+    // Include any additional workflows registered directly on `this.mastra`
+    // (e.g. evented workflows) so callers see the unified Mastra registry.
+    for (const [id, wf] of Object.entries(this.getRegisteredWorkflows())) {
+      if (seen.has(id) || id.startsWith("__")) continue;
+      const wfObj = wf as unknown as { description?: string };
+      summaries.push({
+        id,
+        name: id,
+        description: wfObj?.description ?? "",
+        supportsSuspendResume: true,
+        controlFlow: [],
       });
     }
     return summaries;
@@ -694,22 +750,21 @@ export class MatrixWorkflowEngine {
     return outcome;
   }
 
-  /**
-   * Starts a workflow via Mastra's native `run.stream()` and yields real-time
-   * `WorkflowStreamEventEnvelope` items while also notifying `watchWorkflowRun()` listeners.
-   */
-  async startWorkflowStream(
+  private wrapRunStreamOutput(
     workflowId: string,
-    inputData: Record<string, unknown>,
-  ): Promise<WorkflowRunStreamHandle> {
-    const wf = this.resolveRegisteredWorkflow(workflowId);
-    this.sweepStaleActiveRuns();
-    const run = await wf.createRun();
-    const entry = this.createActiveRunEntry(workflowId, run);
-
+    runId: string,
+    entry: ActiveRunEntry,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const runOutput = run.stream({ inputData: inputData as any, closeOnSuspend: true });
-
+    runOutput: {
+      fullStream: {
+        getReader(): {
+          read(): Promise<{ done: boolean; value?: any }>;
+          releaseLock(): void;
+        };
+      };
+      result: Promise<any>;
+    },
+  ): WorkflowRunStreamHandle {
     let resolveOutcome!: (outcome: WorkflowRunOutcome) => void;
     let rejectOutcome!: (err: unknown) => void;
     const resultPromise = new Promise<WorkflowRunOutcome>((resolveFn, rejectFn) => {
@@ -725,19 +780,19 @@ export class MatrixWorkflowEngine {
           const { done, value } = await reader.read();
           if (done) break;
           if (!value) continue;
-          const envelope = self.normalizeStreamEvent(workflowId, run.runId, value);
+          const envelope = self.normalizeStreamEvent(workflowId, runId, value);
           self.recordRunEvent(entry, envelope);
           yield envelope;
         }
         const finalRaw = await runOutput.result;
-        const outcome = self.extractRunOutcome(workflowId, run.runId, finalRaw);
+        const outcome = self.extractRunOutcome(workflowId, runId, finalRaw);
         entry.status = outcome.status;
         entry.lastActiveAt = Date.now();
         resolveOutcome(outcome);
       } catch (err) {
         entry.status = "failed";
         const errEnvelope: WorkflowStreamEventEnvelope = {
-          runId: run.runId,
+          runId,
           workflowId,
           type: "workflow-error",
           status: "failed",
@@ -753,11 +808,29 @@ export class MatrixWorkflowEngine {
     }
 
     return {
-      runId: run.runId,
+      runId,
       workflowId,
       stream: eventGenerator(),
       result: resultPromise,
     };
+  }
+
+  /**
+   * Starts a workflow via Mastra's native `run.stream()` and yields real-time
+   * `WorkflowStreamEventEnvelope` items while also notifying `watchWorkflowRun()` listeners.
+   */
+  async startWorkflowStream(
+    workflowId: string,
+    inputData: Record<string, unknown>,
+  ): Promise<WorkflowRunStreamHandle> {
+    const wf = this.resolveRegisteredWorkflow(workflowId);
+    this.sweepStaleActiveRuns();
+    const run = await wf.createRun();
+    const entry = this.createActiveRunEntry(workflowId, run);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const runOutput = run.stream({ inputData: inputData as any, closeOnSuspend: true });
+    return this.wrapRunStreamOutput(workflowId, run.runId, entry, runOutput);
   }
 
   /**
@@ -823,55 +896,7 @@ export class MatrixWorkflowEngine {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       resumeData: resumeData as any,
     });
-
-    let resolveOutcome!: (outcome: WorkflowRunOutcome) => void;
-    let rejectOutcome!: (err: unknown) => void;
-    const resultPromise = new Promise<WorkflowRunOutcome>((resolveFn, rejectFn) => {
-      resolveOutcome = resolveFn;
-      rejectOutcome = rejectFn;
-    });
-
-    const self = this;
-    async function* eventGenerator(): AsyncGenerator<WorkflowStreamEventEnvelope, void, unknown> {
-      const reader = runOutput.fullStream.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-          const envelope = self.normalizeStreamEvent(workflowId, runId, value);
-          self.recordRunEvent(entry, envelope);
-          yield envelope;
-        }
-        const finalRaw = await runOutput.result;
-        const outcome = self.extractRunOutcome(workflowId, runId, finalRaw);
-        entry.status = outcome.status;
-        entry.lastActiveAt = Date.now();
-        resolveOutcome(outcome);
-      } catch (err) {
-        entry.status = "failed";
-        const errEnvelope: WorkflowStreamEventEnvelope = {
-          runId,
-          workflowId,
-          type: "workflow-error",
-          status: "failed",
-          timestamp: new Date().toISOString(),
-          payload: { message: err instanceof Error ? err.message : String(err) },
-        };
-        self.recordRunEvent(entry, errEnvelope);
-        yield errEnvelope;
-        rejectOutcome(err);
-      } finally {
-        reader.releaseLock();
-      }
-    }
-
-    return {
-      runId,
-      workflowId,
-      stream: eventGenerator(),
-      result: resultPromise,
-    };
+    return this.wrapRunStreamOutput(workflowId, runId, entry, runOutput);
   }
 
   /** Helper indicating whether a stream event represents a terminal state for SSE watch. */
@@ -1170,14 +1195,7 @@ export class MatrixWorkflowEngine {
         const text = await this.deps.modelRouter.executeWithGuard(
           resolved,
           "mastra:workflow:daily-briefing",
-          async () => {
-            const res = await generateText({
-              model: resolved.model,
-              prompt,
-              maxOutputTokens: 2048,
-            });
-            return res.text.trim();
-          },
+          async () => this.generateWorkflowText(resolved, prompt, 2048),
         );
 
         const briefingMarkdown = text || `# ${suggestedTitle}\n\n暂无待办事项。`;
@@ -1510,10 +1528,10 @@ export class MatrixWorkflowEngine {
         const reportMarkdown = await this.deps.modelRouter.executeWithGuard(
           resolved,
           "mastra:workflow:workspace-audit:deep",
-          async () => {
-            const res = await generateText({
-              model: resolved.model,
-              prompt: [
+          async () =>
+            this.generateWorkflowText(
+              resolved,
+              [
                 `请针对项目目录 ${inputData.workspacePath} 输出一份深度架构与健康度巡检报告（中文 Markdown，包含：模块结构评价、子模块清单分析、当前 Git 变更状态、潜在风险与优先级建议）。`,
                 `顶层目录：${inputData.topLevelEntries.join(", ")}`,
                 moduleLines ? `子模块扫描结果：\n${moduleLines}` : "",
@@ -1522,10 +1540,8 @@ export class MatrixWorkflowEngine {
               ]
                 .filter(Boolean)
                 .join("\n\n"),
-              maxOutputTokens: 2048,
-            });
-            return res.text.trim();
-          },
+              2048,
+            ),
         );
 
         return {
@@ -1549,18 +1565,16 @@ export class MatrixWorkflowEngine {
         const reportMarkdown = await this.deps.modelRouter.executeWithGuard(
           resolved,
           "mastra:workflow:workspace-audit:quick",
-          async () => {
-            const res = await generateText({
-              model: resolved.model,
-              prompt: [
+          async () =>
+            this.generateWorkflowText(
+              resolved,
+              [
                 `请针对项目目录 ${inputData.workspacePath} 输出一份精炼的快速健康度摘要（中文 Markdown，包含：结构概览、Git 状态与下一步建议）。`,
                 `顶层目录：${inputData.topLevelEntries.join(", ")}`,
                 `Git 状态：${inputData.gitStatus}`,
               ].join("\n\n"),
-              maxOutputTokens: 1024,
-            });
-            return res.text.trim();
-          },
+              1024,
+            ),
         );
 
         return {
@@ -1754,14 +1768,7 @@ export class MatrixWorkflowEngine {
         const text = await this.deps.modelRouter.executeWithGuard(
           resolved,
           "mastra:workflow:iterative-research",
-          async () => {
-            const res = await generateText({
-              model: resolved.model,
-              prompt,
-              maxOutputTokens: 2048,
-            });
-            return res.text.trim();
-          },
+          async () => this.generateWorkflowText(resolved, prompt, 2048),
         );
 
         const reportMarkdown = text || `# ${inputData.topic}\n\n暂无研究结论。`;

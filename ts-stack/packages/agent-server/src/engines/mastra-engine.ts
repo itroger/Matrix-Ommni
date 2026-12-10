@@ -6,7 +6,7 @@ import {
   type ToolsetsInput,
 } from "@mastra/core/agent";
 import { RequestContext } from "@mastra/core/request-context";
-import { smoothStream, type ChunkType } from "@mastra/core/stream";
+import type { ChunkType } from "@mastra/core/stream";
 import { createTool, type Tool } from "@mastra/core/tools";
 import type { UserContent } from "ai";
 import { z } from "zod";
@@ -1026,7 +1026,7 @@ export class MastraChatEngine {
           "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
           "Whenever the user shares their name, preferences, tech stack, habits, or ongoing goals, use the built-in `updateWorkingMemory` tool to keep the structured User Profile up to date across sessions.",
           "Use `memory_save_fact` to store standalone important facts/decisions, and `memory_recall` when you want to explicitly search past conversations beyond what was automatically recalled.",
-          "Use `rag_search_knowledge` (supports `mode: 'hybrid' | 'graph'` and `rerank: true`), `rag_vector_query` (`@mastra/rag` createVectorQueryTool with metadata filter + rerank), and `rag_graph_query` (`@mastra/rag` GraphRAG multi-hop traversal) to search the local knowledge base; use `rag_ingest_path` (supports LLM metadata extraction via `extract: true`) to index local files or folders, and `rag_list_documents` to inspect indexed documents.",
+          "Use `rag_vector_query` (`@mastra/rag` createVectorQueryTool with metadata filter + rerank) and `rag_graph_query` (`@mastra/rag` GraphRAG multi-hop traversal) to search the local knowledge base; use `rag_ingest_path` (supports LLM metadata extraction via `extract: true`) to index local files or folders, and `rag_list_documents` to inspect indexed documents.",
           "For complex multi-domain tasks that require combining knowledge base research, live workspace/calendar inspection, and structured report writing, invoke `network_collaborate` to delegate across the Mastra Agent Network.",
           bridgeContext,
           input.context?.activeApp
@@ -1168,28 +1168,35 @@ export class MastraChatEngine {
 
         const MAX_APPROVAL_RESUMES = 10;
         for (let approvalPass = 0; approvalPass <= MAX_APPROVAL_RESUMES; approvalPass++) {
-          let pendingApproval: {
+          const pendingApprovals: Array<{
             runId: string;
             toolCallId: string;
             toolName: string;
             args: Record<string, unknown>;
-          } | null = null;
+          }> = [];
 
-          const vnextSourceStream: ReadableStream<ChunkType<any>> =
-            this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage
-              ? (result.fullStream as unknown as ReadableStream<ChunkType<any>>).pipeThrough(
-                  smoothStream({
-                    delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
-                    chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
-                  }) as unknown as ReadableWritablePair<ChunkType<any>, ChunkType<any>>,
-                )
-              : (result.fullStream as unknown as ReadableStream<ChunkType<any>>);
+          const pipeline = buildVNextStreamPipeline(
+            result.fullStream as unknown as ReadableStream<ChunkType<any>>,
+            {
+              format: "mastra",
+              smooth:
+                this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage
+                  ? {
+                      delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
+                      chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
+                    }
+                  : false,
+              cacheForReplay: !pupAutoImage && approvalPass === 0,
+              replayRegistry: this.streamReplayRegistry,
+              runId: assistantMessageId,
+              modelId: resolved.modelId,
+              provider: resolved.provider,
+            },
+          );
 
-          const streamReader = vnextSourceStream.getReader();
           try {
-            while (true) {
-              const { done, value: part } = await streamReader.read();
-              if (done) break;
+            for await (const rawPart of pipeline.stream) {
+              const part = rawPart as ChunkType<any>;
               deadline.touch();
               if (signal?.aborted) break;
               // Translate & record Observational Memory `data-om-*` chunks via @mastra/core/memory/om-events
@@ -1264,12 +1271,20 @@ export class MastraChatEngine {
                   deadline.suspend();
                   this.emitMastraToolStarted(session.id, toolCallId, canonicalToolName, toolArgs);
                 }
-                pendingApproval = {
-                  runId: String(payload.runId ?? (part as { runId?: string }).runId ?? ""),
-                  toolCallId,
-                  toolName: canonicalToolName,
-                  args: toolArgs,
-                };
+                const approvalRunId = String(
+                  payload.runId ?? (part as { runId?: string }).runId ?? "",
+                );
+                if (
+                  approvalRunId &&
+                  !pendingApprovals.some((item) => item.toolCallId === toolCallId)
+                ) {
+                  pendingApprovals.push({
+                    runId: approvalRunId,
+                    toolCallId,
+                    toolName: canonicalToolName,
+                    args: toolArgs,
+                  });
+                }
               } else if (part.type === "tool-result" && !pupAutoImage) {
                 const canonicalToolName = this.deps.mcpHub.resolveToolName?.(part.payload.toolName) ?? part.payload.toolName;
                 if (activeToolCalls.delete(part.payload.toolCallId)) {
@@ -1364,65 +1379,69 @@ export class MastraChatEngine {
             if (!signal?.aborted) {
               streamError = err;
             }
-          } finally {
-            streamReader.releaseLock();
           }
 
-          if (!pendingApproval || signal?.aborted || !pendingApproval.runId) {
+          if (pendingApprovals.length === 0 || signal?.aborted) {
             break;
           }
 
-          // Bridge Mastra's native `tool-call-approval` suspension to the
-          // cross-device SSE/APNs approval gate, then resume natively via
+          // Bridge every Mastra native `tool-call-approval` suspension in this step
+          // to the cross-device SSE/APNs approval gate, then resume natively via
           // `approveToolCall()` or `declineToolCall()`.
-          const toolDef = this.deps.mcpHub.getTool(pendingApproval.toolName);
-          const { approved } = await this.deps.approvalGate.requireApproval({
-            sessionId: session.id,
-            engine: "mastra",
-            toolName: pendingApproval.toolName,
-            riskLevel: toolDef?.riskLevel ?? "high",
-            summary: `Execute MCP tool "${pendingApproval.toolName}" with args: ${JSON.stringify(pendingApproval.args).slice(0, 180)}`,
-            payload: {
-              args: pendingApproval.args,
-              runId: pendingApproval.runId,
-              toolCallId: pendingApproval.toolCallId,
-            },
-            scope: buildApprovalScope(pendingApproval.args),
-            signal,
-          });
+          for (const pendingApproval of pendingApprovals) {
+            if (signal?.aborted) break;
+            const toolDef = this.deps.mcpHub.getTool(pendingApproval.toolName);
+            const { approved } = await this.deps.approvalGate.requireApproval({
+              sessionId: session.id,
+              engine: "mastra",
+              toolName: pendingApproval.toolName,
+              riskLevel: toolDef?.riskLevel ?? "high",
+              summary: `Execute tool "${pendingApproval.toolName}" with args: ${JSON.stringify(pendingApproval.args).slice(0, 180)}`,
+              payload: {
+                args: pendingApproval.args,
+                runId: pendingApproval.runId,
+                toolCallId: pendingApproval.toolCallId,
+              },
+              scope: buildApprovalScope(pendingApproval.args),
+              signal,
+            });
 
+            if (signal?.aborted) {
+              break;
+            }
+
+            if (approved) {
+              result = await managedAgent.approveToolCall({
+                ...baseStreamOptions,
+                runId: pendingApproval.runId,
+                toolCallId: pendingApproval.toolCallId,
+              });
+            } else {
+              if (activeToolCalls.delete(pendingApproval.toolCallId)) {
+                deadline.resume();
+              }
+              const deniedResult = {
+                denied: true,
+                reason: "Rejected by user approval gate",
+              };
+              this.emitMastraToolResult(
+                session.id,
+                pendingApproval.toolCallId,
+                pendingApproval.toolName,
+                false,
+                deniedResult,
+              );
+              this.mastraToolParts.delete(`${session.id}:${pendingApproval.toolCallId}`);
+              result = await managedAgent.declineToolCall({
+                ...baseStreamOptions,
+                runId: pendingApproval.runId,
+                toolCallId: pendingApproval.toolCallId,
+                reason: "Rejected by user approval gate",
+              });
+            }
+          }
           if (signal?.aborted) {
             break;
-          }
-
-          if (approved) {
-            result = await managedAgent.approveToolCall({
-              ...baseStreamOptions,
-              runId: pendingApproval.runId,
-              toolCallId: pendingApproval.toolCallId,
-            });
-          } else {
-            if (activeToolCalls.delete(pendingApproval.toolCallId)) {
-              deadline.resume();
-            }
-            const deniedResult = {
-              denied: true,
-              reason: "Rejected by user approval gate",
-            };
-            this.emitMastraToolResult(
-              session.id,
-              pendingApproval.toolCallId,
-              pendingApproval.toolName,
-              false,
-              deniedResult,
-            );
-            this.mastraToolParts.delete(`${session.id}:${pendingApproval.toolCallId}`);
-            result = await managedAgent.declineToolCall({
-              ...baseStreamOptions,
-              runId: pendingApproval.runId,
-              toolCallId: pendingApproval.toolCallId,
-              reason: "Rejected by user approval gate",
-            });
           }
         }
 
@@ -1818,7 +1837,8 @@ export class MastraChatEngine {
       workflow_resume_daily_briefing: createTool({
         id: "workflow_resume_daily_briefing",
         description:
-          "Resume a suspended Daily Briefing workflow run. Saving to Apple Notes (approved=true) always requires explicit human approval via the approval gate.",
+          "Resume a suspended Daily Briefing workflow run. Protected by Mastra native requireApproval.",
+        requireApproval: true,
         inputSchema: z.object({
           runId: z.string().min(1),
           approved: z.boolean(),
@@ -1836,33 +1856,6 @@ export class MastraChatEngine {
           }
           deadline?.suspend();
           try {
-            if (context.approved) {
-              const { approved } = await this.deps.approvalGate.requireApproval({
-                sessionId,
-                engine: "mastra",
-                toolName: "apple.notes.create",
-                riskLevel: "medium",
-                summary: `Approve saving Daily Briefing (run ${context.runId}) to Apple Notes${context.customTitle ? ` as "${context.customTitle}"` : ""}`,
-                payload: {
-                  workflowId: "daily-briefing",
-                  runId: context.runId,
-                  customTitle: context.customTitle,
-                },
-                scope: `daily-briefing:${context.runId}`,
-                signal,
-              });
-              if (!approved || signal?.aborted) {
-                const denied = {
-                  denied: true,
-                  reason: signal?.aborted
-                    ? "Turn aborted before approval completed"
-                    : "Rejected by user approval gate",
-                };
-                emitResult(callId, "workflow.daily-briefing.resume", false, denied);
-                return denied;
-              }
-            }
-
             const res = await this.deps.workflowEngine.resumeWorkflow(
               "daily-briefing",
               context.runId,
@@ -1913,69 +1906,6 @@ export class MastraChatEngine {
           } finally {
             cleanupToolPart(callId);
             deadline?.resume();
-          }
-        },
-      }),
-
-      rag_search_knowledge: createTool({
-        id: "rag_search_knowledge",
-        description:
-          "Search the local @mastra/rag pgvector knowledge base using hybrid semantic+keyword or GraphRAG random-walk retrieval, with optional @mastra/rag rerank() reranking.",
-        inputSchema: z.object({
-          query: z.string().min(1).describe("Natural language query or technical keywords"),
-          topK: z.number().int().min(1).max(15).default(6),
-          sourcePrefix: z.string().optional().describe("Optional file path prefix filter"),
-          mode: z
-            .enum(["hybrid", "graph"])
-            .default("hybrid")
-            .describe("Retrieval mode: 'hybrid' (pgvector + lexical) or 'graph' (GraphRAG random walk)"),
-          rerank: z
-            .boolean()
-            .default(false)
-            .describe("Enable @mastra/rag LLM rerank() for higher relevance precision"),
-        }),
-        execute: async (context) => {
-          const callId = emitCall("rag.search", {
-            query: context.query,
-            topK: context.topK,
-            mode: context.mode,
-            rerank: context.rerank,
-          });
-          if (!this.deps.ragEngine) {
-            const out = { error: "RAG engine not initialized" };
-            emitResult(callId, "rag.search", false, out);
-            return out;
-          }
-          try {
-            const results = await this.deps.ragEngine.query({
-              query: context.query,
-              topK: context.topK,
-              sourcePrefix: context.sourcePrefix,
-              mode: context.mode,
-              rerank: context.rerank,
-              modelTier,
-            });
-            const out = {
-              mode: context.mode,
-              reranked: context.rerank,
-              count: results.length,
-              chunks: results.map((r) => ({
-                title: r.title,
-                source: r.source,
-                chunkIndex: r.chunkIndex,
-                similarity: r.similarity,
-                content: r.content,
-                ...(r.metadata?.documentTitle ? { documentTitle: r.metadata.documentTitle } : {}),
-                ...(r.metadata?.sectionSummary ? { sectionSummary: r.metadata.sectionSummary } : {}),
-                ...(r.metadata?.excerptKeywords ? { excerptKeywords: r.metadata.excerptKeywords } : {}),
-              })),
-            };
-            emitResult(callId, "rag.search", true, out);
-            return out;
-          } catch (err) {
-            const out = { error: err instanceof Error ? err.message : String(err) };
-            emitResult(callId, "rag.search", false, out);
-            return out;
           }
         },
       }),

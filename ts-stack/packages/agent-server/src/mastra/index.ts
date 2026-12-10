@@ -63,6 +63,7 @@ function bootstrapStandaloneMastra() {
     config,
     embedder,
     modelRouter,
+    pool: store.getPool(),
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
   const evalsEngine = new MatrixEvalsEngine({ modelRouter });

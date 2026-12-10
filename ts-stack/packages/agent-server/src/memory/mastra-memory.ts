@@ -20,6 +20,7 @@ import {
   type SummarizeModel,
 } from "@mastra/memory";
 import { PgVector, PostgresStore } from "@mastra/pg";
+import type { PgVectorStore } from "@matrix-agent/core-infra";
 import type {
   CoreConfig,
   EmbeddingProvider,
@@ -176,6 +177,8 @@ export interface MatrixMemoryEngineDeps {
   config: CoreConfig;
   embedder: EmbeddingProvider;
   modelRouter?: ModelRouter;
+  /** Optional shared `pg.Pool` (reused from `PgVectorStore` for `PostgresStore` to avoid opening duplicate pools). */
+  pool?: ReturnType<PgVectorStore["getPool"]>;
   /** Optional custom storage adapter (defaults to `@mastra/pg` `PostgresStore`). */
   storage?: MastraCompositeStore | PostgresStore;
   /** Optional custom vector adapter (defaults to `MatrixPgVector` extending `@mastra/pg` `PgVector`). */
@@ -191,7 +194,15 @@ export interface MatrixMemoryEngineDeps {
  */
 export function createMatrixMastraStorage(
   config: Pick<CoreConfig, "DATABASE_URL">,
+  pool?: ReturnType<PgVectorStore["getPool"]>,
 ): PostgresStore {
+  if (pool) {
+    return new PostgresStore({
+      id: "matrix-mastra-storage",
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      pool: pool as any,
+    });
+  }
   return new PostgresStore({
     id: "matrix-mastra-storage",
     connectionString: config.DATABASE_URL,
@@ -223,6 +234,7 @@ export class MatrixPgVector extends PgVector {
  */
 export function createMastraEmbeddingModel(
   embedder: EmbeddingProvider,
+  input: "passage" | "query" = "passage",
 ): MastraEmbeddingModelV2 {
   const info = embedder.getInfo();
   return {
@@ -232,7 +244,7 @@ export function createMastraEmbeddingModel(
     maxEmbeddingsPerCall: 32,
     supportsParallelCalls: true,
     async doEmbed({ values }: { values: string[] }) {
-      const batch = await embedder.embedBatch(values, { input: "passage" });
+      const batch = await embedder.embedBatch(values, { input });
       const estimatedTokens = values.reduce(
         (sum: number, value: string) => sum + Math.max(1, Math.ceil(value.length / 4)),
         0,
@@ -393,7 +405,7 @@ export class MatrixMemoryEngine {
     this.modelRouter = deps.modelRouter;
     this.resourceId = deps.config.MEMORY_RESOURCE_ID || "matrix-default-user";
 
-    this.storage = deps.storage ?? createMatrixMastraStorage(deps.config);
+    this.storage = deps.storage ?? createMatrixMastraStorage(deps.config, deps.pool);
     this.storageLabel =
       this.storage instanceof PostgresStore ? "@mastra/pg:PostgresStore" : "custom-storage";
 

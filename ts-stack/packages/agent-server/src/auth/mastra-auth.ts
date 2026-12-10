@@ -33,6 +33,8 @@ export interface MatrixMastraAuthOptions {
   resourceId?: string;
   /** Paths exempted from authentication (e.g. health, /.well-known/agent.json). */
   publicPaths?: string[];
+  /** Paths protected by MastraServer native auth (defaults to `/api/*` + configured API prefix). */
+  protectedPaths?: string[];
   /** Optional additional static tokens mapped to user identities. */
   extraTokens?: Record<string, Omit<MatrixAuthenticatedUser, "authSource">>;
 }
@@ -59,6 +61,7 @@ export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthentic
   constructor(options: MatrixMastraAuthOptions = {}) {
     super({
       name: "matrix-local-auth",
+      ...(options.protectedPaths?.length ? { protected: options.protectedPaths } : {}),
       public: options.publicPaths ?? [
         "/health",
         "/.well-known/agent.json",
@@ -77,18 +80,36 @@ export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthentic
 
   /**
    * Checks whether `pathname` matches one of the configured `public` paths
-   * (either exact match or path-prefix match, supporting string or RegExp entries).
+   * (exact match or RegExp match, avoiding overly permissive suffix matching).
    */
-  isPublicPath(pathname: string): boolean {
+  isPublicPath(pathname: string, apiPrefix = ""): boolean {
+    const normalizedPrefix = apiPrefix.replace(/\/+$/, "");
     const entries = this.public ?? [];
     for (const rule of entries) {
       if (typeof rule === "string") {
-        if (pathname === rule || pathname.endsWith(rule)) return true;
+        if (pathname === rule) return true;
+        if (normalizedPrefix && pathname === `${normalizedPrefix}${rule}`) return true;
       } else if (rule instanceof RegExp) {
         if (rule.test(pathname)) return true;
       } else if (Array.isArray(rule) && typeof rule[0] === "string") {
-        if (pathname === rule[0] || pathname.endsWith(rule[0])) return true;
+        if (pathname === rule[0]) return true;
+        if (normalizedPrefix && pathname === `${normalizedPrefix}${rule[0]}`) return true;
       }
+    }
+    return false;
+  }
+
+  /**
+   * Synchronous token verification used by WebSocket upgrades so WS auth
+   * honors the same primary token, `extraTokens`, and enabled flag as HTTP.
+   */
+  verifyTokenSync(rawToken: string): boolean {
+    if (!this.enabled) return true;
+    const clean = rawToken.replace(/^Bearer\s+/i, "").trim();
+    if (!clean) return false;
+    if (safeTokenEqual(clean, this.expectedToken)) return true;
+    for (const extraToken of this.extraTokens.keys()) {
+      if (safeTokenEqual(clean, extraToken)) return true;
     }
     return false;
   }
@@ -177,10 +198,19 @@ export function createMatrixMastraAuth(params: {
     Boolean(params.tokenPersisted ?? token.trim().length > 0) &&
     token.trim().length > 0;
 
+  const normalizedPrefix = params.config.MASTRA_API_PREFIX.replace(/\/+$/, "");
+  const protectedPaths = Array.from(
+    new Set([
+      "/api/*",
+      ...(normalizedPrefix ? [normalizedPrefix, `${normalizedPrefix}/*`] : []),
+    ]),
+  );
+
   return new MatrixMastraAuthProvider({
     token,
     enabled,
     resourceId: params.config.MEMORY_RESOURCE_ID,
     publicPaths: params.config.MASTRA_AUTH_PUBLIC_PATHS,
+    protectedPaths,
   });
 }

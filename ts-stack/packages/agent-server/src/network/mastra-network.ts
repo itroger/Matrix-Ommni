@@ -208,42 +208,7 @@ export class MatrixAgentNetworkEngine {
       requestContext?.get("resolved")?.model ??
       this.deps.modelRouter.resolve("local", "chat").model;
 
-    const ragTools: Record<string, any> = {
-      rag_search: createTool({
-        id: "rag_search",
-        description:
-          "Search the local @mastra/rag pgvector knowledge base using hybrid or GraphRAG retrieval with optional rerank() reranking.",
-        inputSchema: z.object({
-          query: z.string().min(1),
-          topK: z.number().int().min(1).max(10).default(5),
-          mode: z.enum(["hybrid", "graph"]).default("hybrid"),
-          rerank: z.boolean().default(true),
-        }),
-        execute: async (context, execCtx) => {
-          const tier =
-            (execCtx?.requestContext?.get("tier") as ModelTier | undefined) ?? "local";
-          const hits = await this.deps.ragEngine.query({
-            query: context.query,
-            topK: context.topK,
-            mode: context.mode,
-            rerank: context.rerank,
-            modelTier: tier,
-          });
-          return {
-            mode: context.mode,
-            reranked: context.rerank,
-            count: hits.length,
-            chunks: hits.map((h) => ({
-              title: h.title,
-              source: h.source,
-              similarity: h.similarity,
-              content: h.content,
-            })),
-          };
-        },
-      }),
-    };
-
+    const ragTools: Record<string, any> = {};
     try {
       if (typeof this.deps.ragEngine.createVectorQueryTool === "function") {
         ragTools.rag_vector_query = this.deps.ragEngine.createVectorQueryTool({
@@ -269,7 +234,7 @@ export class MatrixAgentNetworkEngine {
       description:
         "Gathers facts, architecture details, and user preferences from the local RAG knowledge base and long-term pgvector memory. Use for knowledge base / architecture docs / user memory lookups.",
       instructions:
-        "You are a specialist research agent. Use your RAG knowledge base tools (`rag_search`, `rag_vector_query`, `rag_graph_query`) and long-term memory recall tool (`memory_recall`) to gather accurate facts, architecture details, and user preferences relevant to the request. Return concise, factual bullet points with sources.",
+        "You are a specialist research agent. Use your `@mastra/rag` knowledge base tools (`rag_vector_query`, `rag_graph_query`) and long-term memory recall tool (`memory_recall`) to gather accurate facts, architecture details, and user preferences relevant to the request. Return concise, factual bullet points with sources.",
       model: resolveModelFromContext,
       tools: {
         ...ragTools,
@@ -304,6 +269,24 @@ export class MatrixAgentNetworkEngine {
       },
     });
 
+    // Reuse native Mastra `Tool` instances directly from `MatrixMCPHub` instead of
+    // hand-wrapping `mcpHub.invokeTool(...)` per tool.
+    const workspaceTools: Record<string, any> = {};
+    const mcpToolBindings: Array<[string, string]> = [
+      ["get_git_status", "git.status"],
+      ["get_calendar_today", "apple.calendar.today"],
+      ["list_recent_notes", "apple.notes.list"],
+    ];
+    for (const [alias, canonical] of mcpToolBindings) {
+      const nativeTool =
+        typeof this.deps.mcpHub.getMastraTool === "function"
+          ? this.deps.mcpHub.getMastraTool(canonical)
+          : undefined;
+      if (nativeTool) {
+        workspaceTools[alias] = nativeTool;
+      }
+    }
+
     const workspaceAgent = new Agent<any, any, any, NetworkRequestContextValues>({
       id: "workspace-agent",
       name: "Workspace Agent",
@@ -312,45 +295,7 @@ export class MatrixAgentNetworkEngine {
       instructions:
         "You are a specialist macOS workspace & schedule agent. Use your tools to inspect current Git status, today's Apple Calendar events, and recent Apple Notes. Return factual structured status.",
       model: resolveModelFromContext,
-      tools: {
-        get_git_status: createTool({
-          id: "get_git_status",
-          description: "Inspect Git branch and working tree status for the repository.",
-          inputSchema: z.object({
-            workspacePath: z.string().optional(),
-          }),
-          execute: async (context) => {
-            return this.deps.mcpHub
-              .invokeTool(
-                "git.status",
-                context.workspacePath ? { workspacePath: context.workspacePath } : {},
-              )
-              .catch((err: unknown) => ({ ok: false, error: String(err) }));
-          },
-        }),
-        get_calendar_today: createTool({
-          id: "get_calendar_today",
-          description: "Fetch today's macOS Apple Calendar events.",
-          inputSchema: z.object({}),
-          execute: async () => {
-            return this.deps.mcpHub
-              .invokeTool("apple.calendar.today", {})
-              .catch((err: unknown) => ({ ok: false, error: String(err) }));
-          },
-        }),
-        list_recent_notes: createTool({
-          id: "list_recent_notes",
-          description: "List recent macOS Apple Notes titles and previews.",
-          inputSchema: z.object({
-            limit: z.number().int().min(1).max(10).default(5),
-          }),
-          execute: async (context) => {
-            return this.deps.mcpHub
-              .invokeTool("apple.notes.list", { limit: context.limit })
-              .catch((err: unknown) => ({ ok: false, error: String(err) }));
-          },
-        }),
-      },
+      tools: workspaceTools,
     });
 
     const writerAgent = new Agent<any, any, any, NetworkRequestContextValues>({
@@ -362,6 +307,11 @@ export class MatrixAgentNetworkEngine {
         "You are a specialist technical writer and synthesizer. Given facts gathered by other agents, synthesize a clear, well-structured Chinese Markdown deliverable with actionable priorities and concise formatting.",
       model: resolveModelFromContext,
     });
+
+    const supervisorScorers =
+      typeof this.deps.evalsEngine?.buildAgentScorers === "function"
+        ? this.deps.evalsEngine.buildAgentScorers(0.25)
+        : undefined;
 
     const supervisor = new Agent<any, any, any, NetworkRequestContextValues>({
       id: "matrix-network-supervisor",
@@ -378,6 +328,7 @@ export class MatrixAgentNetworkEngine {
       ...(typeof this.deps.memoryEngine?.getMemory === "function"
         ? { memory: this.deps.memoryEngine.getMemory() }
         : {}),
+      ...(supervisorScorers ? { scorers: supervisorScorers } : {}),
       agents: { researchAgent, workspaceAgent, writerAgent },
     });
 
@@ -447,66 +398,23 @@ export class MatrixAgentNetworkEngine {
     task: string;
     modelTier?: ModelTier;
   }): Promise<AgentNetworkRunResult> {
-    const tier: ModelTier = params.modelTier ?? "cloud-fast";
-    const resolved = this.deps.modelRouter.resolve(tier, "chat");
-    const startedAt = Date.now();
-    const traceId = resolveNetworkTraceId();
-    const requestContext = this.createNetworkRequestContext(resolved, tier);
-    const { supervisor } = this.getOrCreateAgentSuite();
-
-    const response = await this.deps.modelRouter.executeWithGuard(
-      resolved,
-      `mastra:network:${traceId.slice(0, 8)}`,
-      async () => supervisor.generate(params.task, { maxSteps: 12, requestContext }),
-      { priority: "normal" },
-    );
-
-    const finalAnswer = response.text?.trim() || "(Agent Network returned empty output)";
-
-    // Rebuild an interaction history from the supervisor's delegation tool
-    // calls/results (successor of `AgentNetwork.getAgentInteractionHistory()`).
-    const callArgs = new Map<string, unknown>();
-    for (const call of response.toolCalls ?? []) {
-      if (call.payload?.toolName?.startsWith("agent-")) {
-        callArgs.set(call.payload.toolCallId, call.payload.args);
+    const handle = await this.streamTask(params);
+    let finalResult: AgentNetworkRunResult | undefined;
+    let streamError: string | undefined;
+    for await (const event of handle.stream) {
+      if (event.type === "network-result") {
+        finalResult = event.result as AgentNetworkRunResult;
+      } else if (event.type === "network-error") {
+        streamError = event.error;
       }
     }
-    const interactionHistory: AgentNetworkRunResult["interactionHistory"] = {};
-    for (const toolResult of response.toolResults ?? []) {
-      const { toolName, toolCallId, result } = toolResult.payload;
-      if (!toolName?.startsWith("agent-")) continue;
-      const agentKey = toolName.slice("agent-".length);
-      const args = callArgs.get(toolCallId);
-      const entries = interactionHistory[agentKey] ?? [];
-      entries.push({
-        input: serializePayload(args),
-        output: serializePayload(result),
-        timestamp: new Date().toISOString(),
-      });
-      interactionHistory[agentKey] = entries;
+    if (streamError) {
+      throw new Error(streamError);
     }
-    const { delegatedAgents, interactionSummary } =
-      summarizeInteractionHistory(interactionHistory);
-
-    const evaluation = await this.deps.evalsEngine.evaluateTurn({
-      source: "network",
-      input: params.task,
-      output: finalAnswer,
-      context: interactionSummary,
-      modelId: resolved.modelId,
-    });
-
-    return {
-      networkName: NETWORK_NAME,
-      traceId,
-      modelId: resolved.modelId,
-      durationMs: Date.now() - startedAt,
-      finalAnswer,
-      delegatedAgents,
-      interactionHistory,
-      interactionSummary,
-      evaluation,
-    };
+    if (!finalResult) {
+      throw new Error("Agent Network stream ended without a network-result event");
+    }
+    return finalResult;
   }
 
   /**

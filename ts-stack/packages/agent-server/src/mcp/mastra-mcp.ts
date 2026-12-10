@@ -318,6 +318,7 @@ export class MatrixMCPHub {
   private readonly externalTools = new Map<string, ExternalToolRecord>();
   private readonly externalErrors = new Map<string, string>();
   private cachedAgentTools: Record<string, Tool<any, any, any, any>> | null = null;
+  private cachedAgentToolsHasModelOutput = false;
   private readonly safeNameToCanonical = new Map<string, string>();
   private readonly instanceNonce = crypto.randomUUID().slice(0, 8);
 
@@ -377,10 +378,6 @@ export class MatrixMCPHub {
     if (safeOrCanonicalName in this.builtinTools || this.externalTools.has(safeOrCanonicalName)) {
       return safeOrCanonicalName;
     }
-    // Ensure safe-name map is populated
-    if (!this.cachedAgentTools) {
-      this.getAgentTools();
-    }
     return this.safeNameToCanonical.get(safeOrCanonicalName) ?? safeOrCanonicalName;
   }
 
@@ -392,7 +389,8 @@ export class MatrixMCPHub {
   getAgentTools(options?: {
     toModelOutput?: (output: unknown) => unknown;
   }): Record<string, Tool<any, any, any, any>> {
-    if (this.cachedAgentTools) {
+    const wantsModelOutput = Boolean(options?.toModelOutput);
+    if (this.cachedAgentTools && (!wantsModelOutput || this.cachedAgentToolsHasModelOutput)) {
       return this.cachedAgentTools;
     }
     const tools: Record<string, Tool<any, any, any, any>> = {};
@@ -424,6 +422,7 @@ export class MatrixMCPHub {
     }
 
     this.cachedAgentTools = tools;
+    this.cachedAgentToolsHasModelOutput = wantsModelOutput;
     return tools;
   }
 
@@ -517,7 +516,34 @@ export class MatrixMCPHub {
   }
 
   getTool(name: string): MCPToolDefinition | undefined {
-    return this.listTools().find((t) => t.name === name);
+    const canonical = this.resolveToolName(name);
+    const builtin = this.builtinTools[canonical];
+    if (builtin) {
+      const meta = this.builtinMeta.get(canonical) ?? {
+        serverId: this.mcpServer.id,
+        riskLevel: "low" as ApprovalRiskLevel,
+      };
+      return {
+        name: canonical,
+        serverId: meta.serverId,
+        description: builtin.description ?? "",
+        riskLevel: meta.riskLevel,
+        inputSchema: { type: "object", properties: {} },
+        execute: async (args) => this.invokeBuiltinTool(canonical, args),
+      };
+    }
+    const ext = this.externalTools.get(canonical);
+    if (ext) {
+      return {
+        name: ext.name,
+        serverId: ext.serverId,
+        description: ext.description,
+        riskLevel: ext.riskLevel,
+        inputSchema: ext.inputSchema,
+        execute: async (args) => this.invokeExternalTool(ext, args),
+      };
+    }
+    return undefined;
   }
 
   /** Returns the underlying native Mastra `Tool` for a built-in or external MCP tool. */
@@ -564,6 +590,7 @@ export class MatrixMCPHub {
     this.mountedExternalIds.clear();
     this.externalTools.clear();
     this.cachedAgentTools = null;
+    this.cachedAgentToolsHasModelOutput = false;
 
     if (previousClient) {
       await previousClient.disconnect().catch(() => {});
@@ -631,6 +658,10 @@ export class MatrixMCPHub {
           inputSchema,
           tool: mastraTool,
         });
+        this.safeNameToCanonical.set(
+          namespaced.replace(/[^a-zA-Z0-9_-]/g, "_"),
+          namespaced,
+        );
         registeredNames.push(namespaced);
       }
       registeredByServer[serverId] = registeredNames;
@@ -723,6 +754,7 @@ export class MatrixMCPHub {
     this.mountedExternalIds.clear();
     this.externalTools.clear();
     this.cachedAgentTools = null;
+    this.cachedAgentToolsHasModelOutput = false;
     await Promise.all([
       ...(client ? [client.disconnect().catch(() => {})] : []),
       this.mcpServer.close().catch(() => {}),
@@ -764,7 +796,12 @@ export class MatrixMCPHub {
     }
     this.builtinTools[mastraTool.id] = mastraTool;
     this.builtinMeta.set(mastraTool.id, { serverId, riskLevel });
+    this.safeNameToCanonical.set(
+      mastraTool.id.replace(/[^a-zA-Z0-9_-]/g, "_"),
+      mastraTool.id,
+    );
     this.cachedAgentTools = null;
+    this.cachedAgentToolsHasModelOutput = false;
   }
 
   // ---------------------------------------------------------------------------

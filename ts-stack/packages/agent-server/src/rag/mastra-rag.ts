@@ -30,6 +30,7 @@ import {
   type RerankConfig,
   type RerankResult,
 } from "@mastra/rag";
+import { createMastraEmbeddingModel } from "../memory/mastra-memory.ts";
 import {
   assertPathInsideRoots,
   EMBEDDING_DIM,
@@ -411,25 +412,7 @@ function inferDocType(filePath: string): RagDocType {
 export function createRagQueryEmbeddingModel(
   embedder: EmbeddingProvider,
 ): MastraEmbeddingModelV2 {
-  const info = embedder.getInfo();
-  return {
-    specificationVersion: "v2",
-    provider: info.provider,
-    modelId: info.model,
-    maxEmbeddingsPerCall: 32,
-    supportsParallelCalls: true,
-    async doEmbed({ values }: { values: string[] }) {
-      const batch = await embedder.embedBatch(values, { input: "query" });
-      const estimatedTokens = values.reduce(
-        (sum: number, value: string) => sum + Math.max(1, Math.ceil(value.length / 4)),
-        0,
-      );
-      return {
-        embeddings: batch.vectors,
-        usage: { tokens: estimatedTokens },
-      };
-    },
-  };
+  return createMastraEmbeddingModel(embedder, "query");
 }
 
 function normalizeExtractConfig(extract?: RagExtractInput): RagExtractConfig | null {
@@ -1207,12 +1190,14 @@ export class MatrixRagEngine {
     }
 
     if (queryVector.length !== this.graphDimension) {
-      // Fallback if the graph dimension differs from query vector dimension
-      return this.store.searchRagChunks({
+      // Fallback to native MastraVector query if the graph dimension differs from query vector dimension
+      return this.query({
         query,
         topK,
         minSimilarity,
         sourcePrefix: options.sourcePrefix,
+        filter: options.filter,
+        mode: "hybrid",
       });
     }
 
@@ -1430,6 +1415,82 @@ export class MatrixRagEngine {
   }
 
   async getStats(): Promise<RagStats> {
-    return this.store.getRagStats();
+    const storeStats = await this.store.getRagStats();
+    try {
+      const indexStats = await this.vectorStore.describeIndex({
+        indexName: MATRIX_RAG_INDEX_NAME,
+      });
+      return {
+        documentCount: storeStats.documentCount,
+        chunkCount: indexStats.count ?? storeStats.chunkCount,
+      };
+    } catch {
+      return storeStats;
+    }
+  }
+
+  /**
+   * Re-embeds all chunks in the `@mastra/rag` `MastraVector` index (`matrix_rag_chunks`)
+   * using the active `EmbeddingProvider`, refusing to write if a configured neural
+   * endpoint is currently unreachable.
+   */
+  async reindexAllEmbeddings(): Promise<{
+    provider: string;
+    model: string;
+    ragChunksUpdated: number;
+  }> {
+    if (!this.embedder) {
+      throw new Error("Reindexing requires an EmbeddingProvider.");
+    }
+    const probe = await this.embedder.embed("probe", { input: "passage" });
+    const info = this.embedder.getInfo();
+    if (info.mode === "neural" && probe.provider === "local-fallback") {
+      throw new Error(
+        `Refusing to reindex: neural embedding endpoint (${info.model}) is unreachable and fell back to local-fallback.`,
+      );
+    }
+
+    const indexStats = await this.vectorStore
+      .describeIndex({ indexName: MATRIX_RAG_INDEX_NAME })
+      .catch(() => ({ dimension: probe.vector.length, count: 0 }));
+    const count = indexStats.count ?? 0;
+    if (count === 0) {
+      this.invalidateGraph();
+      return { provider: probe.provider, model: probe.model, ragChunksUpdated: 0 };
+    }
+
+    const dim = indexStats.dimension || probe.vector.length || EMBEDDING_DIM;
+    const probeVec = new Array<number>(dim).fill(0);
+    probeVec[0] = 1;
+    const existing = await this.vectorStore.query({
+      indexName: MATRIX_RAG_INDEX_NAME,
+      queryVector: probeVec,
+      topK: Math.min(Math.max(count, 1), 10_000),
+    });
+
+    const texts = existing.map((hit) => String(hit.metadata?.text ?? hit.metadata?.content ?? ""));
+    if (texts.length === 0) {
+      this.invalidateGraph();
+      return { provider: probe.provider, model: probe.model, ragChunksUpdated: 0 };
+    }
+
+    const batch = await this.embedder.embedBatch(texts, { input: "passage" });
+    await this.ensureVectorIndex(batch.vectors[0]?.length || dim);
+    await this.vectorStore.upsert({
+      indexName: MATRIX_RAG_INDEX_NAME,
+      ids: existing.map((hit) => hit.id),
+      vectors: batch.vectors,
+      metadata: existing.map((hit) => ({
+        ...(hit.metadata ?? {}),
+        embeddingProvider: batch.provider,
+        embeddingModel: batch.model,
+      })),
+    });
+    this.invalidateGraph();
+    return {
+      provider: batch.provider,
+      model: batch.model,
+      ragChunksUpdated: existing.length,
+    };
   }
 }
