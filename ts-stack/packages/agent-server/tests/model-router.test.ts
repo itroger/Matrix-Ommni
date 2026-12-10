@@ -1,6 +1,121 @@
 import { describe, expect, test } from "bun:test";
-import { loadCoreConfig, MLXSerialQueue, ModelRouter } from "@matrix-agent/core-infra";
+import {
+  loadCoreConfig,
+  MLXSerialQueue,
+  mlxCompatFetch,
+  ModelRouter,
+  rewriteMlxSseLine,
+} from "@matrix-agent/core-infra";
 import { ModelTierSchema } from "@matrix-agent/shared-types";
+
+function sseResponse(chunks: string[]): Response {
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+describe("mlx SSE reasoning → reasoning_content rewrite", () => {
+  test("rewrites streaming delta.reasoning and drops the original key", () => {
+    const out = rewriteMlxSseLine(
+      'data: {"choices":[{"index":0,"delta":{"reasoning":"thinking"}}]}',
+    );
+    expect(out).toBe(
+      'data: {"choices":[{"index":0,"delta":{"reasoning_content":"thinking"}}]}',
+    );
+  });
+
+  test("rewrites non-streaming message.reasoning too", () => {
+    const out = rewriteMlxSseLine(
+      'data: {"choices":[{"message":{"role":"assistant","reasoning":"plan"}}]}',
+    );
+    expect(JSON.parse(out.slice(5))).toEqual({
+      choices: [{ message: { role: "assistant", reasoning_content: "plan" } }],
+    });
+  });
+
+  test("preserves an existing reasoning_content instead of clobbering it", () => {
+    const line =
+      'data: {"choices":[{"delta":{"reasoning":"ignored","reasoning_content":"kept"}}]}';
+    expect(rewriteMlxSseLine(line)).toBe(line);
+  });
+
+  test("passes through CRLF, DONE, non-data and malformed lines untouched", () => {
+    const crlf = 'data: {"choices":[{"delta":{"reasoning":"x"}}]}\r';
+    expect(rewriteMlxSseLine(crlf)).toBe(
+      'data: {"choices":[{"delta":{"reasoning_content":"x"}}]}\r',
+    );
+
+    for (const line of [
+      "data: [DONE]",
+      ": keep-alive comment",
+      "event: message",
+      'data: {"choices":[]}',
+      "data: {not json}",
+      "",
+    ]) {
+      expect(rewriteMlxSseLine(line)).toBe(line);
+    }
+  });
+
+  test("mlxCompatFetch rebuilds SSE lines split across network chunks", async () => {
+    const originalFetch = globalThis.fetch;
+    const payload =
+      'data: {"choices":[{"delta":{"reasoning":"split across chunks"}}]}\n\n' +
+      "data: [DONE]\n\n";
+    // Split in the middle of the JSON payload to exercise the line buffer.
+    const cut = 30;
+    globalThis.fetch = (async () =>
+      sseResponse([payload.slice(0, cut), payload.slice(cut)])) as typeof fetch;
+
+    try {
+      const res = await mlxCompatFetch("http://mlx.test/v1/chat/completions");
+      const text = await res.text();
+      expect(text).toContain('"reasoning_content":"split across chunks"');
+      expect(text).not.toContain('"reasoning":');
+      expect(text).toContain("data: [DONE]");
+      // Blank line separators survive the rewrite.
+      expect(text).toContain("}\n\ndata: [DONE]");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("mlxCompatFetch rewrites a final line that has no trailing newline", async () => {
+    const originalFetch = globalThis.fetch;
+    const payload = 'data: {"choices":[{"delta":{"reasoning":"tail"}}]}';
+    globalThis.fetch = (async () => sseResponse([payload])) as typeof fetch;
+
+    try {
+      const res = await mlxCompatFetch("http://mlx.test/v1/chat/completions");
+      const text = await res.text();
+      expect(text).toBe('data: {"choices":[{"delta":{"reasoning_content":"tail"}}]}');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("mlxCompatFetch leaves non-SSE responses untouched", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response('{"reasoning":"json-body"}', {
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+
+    try {
+      const res = await mlxCompatFetch("http://mlx.test/v1/models");
+      expect(await res.text()).toBe('{"reasoning":"json-body"}');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
 
 describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
   test("ModelTierSchema strictly excludes legacy auto tier", () => {

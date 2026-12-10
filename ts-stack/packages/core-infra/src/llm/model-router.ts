@@ -4,7 +4,7 @@ import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-t
 import type { CoreConfig } from "../config.ts";
 import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
 
-function rewriteMlxSseLine(line: string): string {
+export function rewriteMlxSseLine(line: string): string {
   const hasCarriageReturn = line.endsWith("\r");
   const cleanLine = hasCarriageReturn ? line.slice(0, -1) : line;
   if (!cleanLine.startsWith("data:")) return line;
@@ -44,7 +44,7 @@ function rewriteMlxSseLine(line: string): string {
  * Normalizes `mlx_lm.server` SSE chunks so `"reasoning":` (used by mlx-lm for Gemma 4 / QwQ)
  * is mapped to `"reasoning_content":` expected by `@ai-sdk/openai-compatible`.
  */
-const mlxCompatFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+export const mlxCompatFetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const res = await globalThis.fetch(input, init);
   const contentType = res.headers.get("content-type") ?? "";
   if (!res.body || !contentType.includes("text/event-stream")) {
