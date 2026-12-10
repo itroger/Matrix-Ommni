@@ -40,6 +40,8 @@ import {
   resolveApprovalRequest as resolveApprovalRequestRow,
 } from "./pgvector-approvals.ts";
 import {
+  clearRagCorpus as clearRagCorpusRows,
+  deleteRagChunk as deleteRagChunkRow,
   deleteRagDocument as deleteRagDocumentRow,
   ensureRagSchema as ensureRagSchemaRows,
   getRagDocumentBySource as getRagDocumentBySourceRow,
@@ -49,6 +51,7 @@ import {
   queryRagChunksByVector as queryRagChunksByVectorRows,
   reindexAllEmbeddings as reindexAllEmbeddingRows,
   searchRagChunks as searchRagChunkRows,
+  updateRagChunk as updateRagChunkRow,
   upsertRagDocument as upsertRagDocumentRow,
 } from "./pgvector-rag.ts";
 import {
@@ -327,5 +330,23 @@ export class PgVectorStore {
   }): Promise<RagChunkWithEmbedding[]> {
     await this.ensureRagSchema();
     return listRagChunksWithEmbeddingsRows(this.pool, options);
+  }
+
+  async updateRagChunk(
+    chunkId: string,
+    update: { vector?: number[]; metadata?: Record<string, unknown> },
+  ): Promise<boolean> {
+    await this.ensureRagSchema();
+    return updateRagChunkRow(this.pool, chunkId, update);
+  }
+
+  async deleteRagChunk(chunkId: string): Promise<boolean> {
+    await this.ensureRagSchema();
+    return deleteRagChunkRow(this.pool, chunkId);
+  }
+
+  async clearRagCorpus(): Promise<void> {
+    await this.ensureRagSchema();
+    return clearRagCorpusRows(this.pool);
   }
 }

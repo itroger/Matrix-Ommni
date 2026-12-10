@@ -519,6 +519,8 @@ export interface MatrixEvalsEngineOptions {
   modelRouter?: ModelRouter;
   judgeModel?: MastraModelConfig;
   defaultMetrics?: EvalMetricName[];
+  /** Optional Mastra instance whose storage `scores` domain persists eval runs. */
+  mastra?: Mastra;
 }
 
 /**
@@ -597,6 +599,7 @@ function computeAverages(records: EvalRunRecord[]): EvalAverages {
 }
 
 const MAX_EVAL_RECORDS = 100;
+const MATRIX_TURN_EVAL_SCORER_ID = "matrix-eval-turn";
 
 /**
  * Runs `@mastra/evals` LLM-as-a-judge & prebuilt scorers on Chat/Network turns,
@@ -606,7 +609,9 @@ export class MatrixEvalsEngine {
   private readonly modelRouter?: ModelRouter;
   private readonly explicitJudgeModel?: MastraModelConfig;
   private readonly defaultMetrics?: EvalMetricName[];
+  private mastra?: Mastra;
   private readonly records: EvalRunRecord[] = [];
+  private cachedScorersList?: RegisteredScorerInfo[];
   private readonly completenessScorer = createCompletenessScorer();
   private readonly defaultToneScorer = createToneConsistencyScorer();
 
@@ -614,6 +619,67 @@ export class MatrixEvalsEngine {
     this.modelRouter = options?.modelRouter;
     this.explicitJudgeModel = options?.judgeModel;
     this.defaultMetrics = options?.defaultMetrics;
+    this.mastra = options?.mastra;
+  }
+
+  /** Attaches the unified Mastra instance so eval runs persist to `scores` storage. */
+  attachMastra(mastra: Mastra): void {
+    this.mastra = mastra;
+  }
+
+  private async persistRecordToMastraStore(record: EvalRunRecord): Promise<void> {
+    if (!this.mastra) return;
+    try {
+      const scoresStore = await this.mastra.getStorage()?.getStore("scores");
+      if (!scoresStore) return;
+      await scoresStore.saveScore({
+        scorerId: MATRIX_TURN_EVAL_SCORER_ID,
+        entityId: record.sessionId ?? "matrix-chat",
+        entityType: "AGENT",
+        runId: record.id,
+        scorer: {
+          id: MATRIX_TURN_EVAL_SCORER_ID,
+          name: "Matrix Turn Evaluation",
+          description: "Composite turn evaluation across @mastra/evals metrics",
+        },
+        input: record.inputPreview,
+        output: record.outputPreview,
+        score: record.scores.overall,
+        reason: Object.entries(record.details ?? {})
+          .map(([metric, d]) => `${metric}:${typeof d?.score === "number" ? d.score.toFixed(2) : "n/a"}`)
+          .join(", "),
+        source: "LIVE",
+        entity: { id: record.sessionId ?? "matrix-chat", name: record.source },
+        metadata: {
+          matrixEvalRecord: record,
+        },
+      } as Parameters<typeof scoresStore.saveScore>[0]);
+    } catch {
+      // Storage may be unavailable in offline/mocked setups; in-memory records remain intact.
+    }
+  }
+
+  private async loadPersistedRecords(limit: number): Promise<EvalRunRecord[]> {
+    if (!this.mastra) return [];
+    try {
+      const scoresStore = await this.mastra.getStorage()?.getStore("scores");
+      if (!scoresStore) return [];
+      const res = await scoresStore.listScoresByScorerId({
+        scorerId: MATRIX_TURN_EVAL_SCORER_ID,
+        pagination: { page: 0, perPage: Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS) },
+      });
+      const scores = Array.isArray(res?.scores) ? res.scores : [];
+      const parsed: EvalRunRecord[] = [];
+      for (const row of scores) {
+        const meta = (row as { metadata?: { matrixEvalRecord?: EvalRunRecord } }).metadata;
+        if (meta?.matrixEvalRecord && typeof meta.matrixEvalRecord.id === "string") {
+          parsed.push(meta.matrixEvalRecord);
+        }
+      }
+      return parsed;
+    } catch {
+      return [];
+    }
   }
 
   /** Lists metadata for all `@mastra/evals` metrics supported by this engine. */
@@ -924,6 +990,7 @@ export class MatrixEvalsEngine {
         if (this.records.length > MAX_EVAL_RECORDS) {
           this.records.length = MAX_EVAL_RECORDS;
         }
+        await this.persistRecordToMastraStore(record);
       }
       return record;
     };
@@ -1247,6 +1314,8 @@ export class MatrixEvalsEngine {
    * instance so they are exposed in Mastra Studio / Playground and `@mastra/hono`.
    */
   registerOnMastra(mastra: Mastra): string[] {
+    this.mastra = mastra;
+    this.cachedScorersList = undefined;
     const scorers = this.getRegisteredScorers();
     const registeredKeys: string[] = [];
     for (const [key, scorer] of Object.entries(scorers)) {
@@ -1281,8 +1350,11 @@ export class MatrixEvalsEngine {
    * Lists metadata for all registered Mastra Scorers (prebuilt + custom `createScorer()`).
    */
   listScorers(): RegisteredScorerInfo[] {
+    if (this.cachedScorersList) {
+      return [...this.cachedScorersList];
+    }
     const judge = this.resolveJudge();
-    return this.buildScorerRegistry().map((entry) => {
+    const list = this.buildScorerRegistry().map((entry) => {
       const instance = entry.build(judge?.model);
       return {
         id: instance?.id ?? entry.key,
@@ -1295,6 +1367,8 @@ export class MatrixEvalsEngine {
         available: instance !== null,
       };
     });
+    this.cachedScorersList = list;
+    return [...list];
   }
 
   /**
@@ -1381,7 +1455,26 @@ export class MatrixEvalsEngine {
   }
 
   async getSummary(limit = 30): Promise<EvalSummary> {
-    const total = this.records.length;
+    const clampedLimit = Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS);
+    let combined = this.records;
+
+    if (combined.length < clampedLimit && this.mastra) {
+      const persisted = await this.loadPersistedRecords(MAX_EVAL_RECORDS);
+      if (persisted.length > 0) {
+        const seen = new Set(combined.map((r) => r.id));
+        const merged = [...combined];
+        for (const item of persisted) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+        merged.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+        combined = merged.slice(0, MAX_EVAL_RECORDS);
+      }
+    }
+
+    const total = combined.length;
     if (total === 0) {
       return {
         totalRuns: 0,
@@ -1392,8 +1485,8 @@ export class MatrixEvalsEngine {
 
     return {
       totalRuns: total,
-      averages: computeAverages(this.records),
-      recent: this.records.slice(0, Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS)),
+      averages: computeAverages(combined),
+      recent: combined.slice(0, clampedLimit),
     };
   }
 }

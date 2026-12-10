@@ -2,11 +2,6 @@ import { randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import type { Mastra } from "@mastra/core";
 import {
-  AgentChannels,
-  ChatChannelProcessor,
-  createChannelReplyTool,
-  createChannelTools,
-  formatToolApproval,
   MastraStateAdapter,
   type ChannelConnectResult,
   type ChannelInstallationInfo,
@@ -16,12 +11,7 @@ import {
 import type { ApiRoute } from "@mastra/core/server";
 
 export {
-  AgentChannels,
-  ChatChannelProcessor,
   MastraStateAdapter,
-  createChannelReplyTool,
-  createChannelTools,
-  formatToolApproval,
   type ChannelProvider,
   type ChannelPlatformInfo,
   type ChannelInstallationInfo,
@@ -44,6 +34,32 @@ export interface ChannelDispatchResult {
   threadId: string;
   replyText: string;
   timestamp: string;
+}
+
+const CHANNEL_DISPATCH_LIST_KEY = "matrix:channels:recent_dispatches";
+const MAX_RECENT_DISPATCHES = 100;
+
+async function generateWithOptionalMemory(
+  mastra: Mastra,
+  agentId: string,
+  text: string,
+  threadId: string,
+  resourceId: string,
+) {
+  const agent = mastra.getAgentById(agentId) ?? mastra.getAgent(agentId);
+  if (!agent) {
+    throw new Error(`Agent "${agentId}" is not registered on Mastra.`);
+  }
+  const hasMemory = Boolean(await agent.getMemory?.().catch(() => undefined));
+  if (hasMemory) {
+    return agent.generate(text, {
+      memory: {
+        thread: threadId,
+        resource: resourceId,
+      },
+    });
+  }
+  return agent.generate(text);
 }
 
 /**
@@ -134,16 +150,26 @@ export class MatrixWebhookChannelProvider implements ChannelProvider {
           if (!this.mastra) {
             return c.json({ error: "Mastra instance not attached" }, 503);
           }
-          const agent = this.mastra.getAgentById(agentId) ?? this.mastra.getAgent(agentId);
-          if (!agent) {
-            return c.json({ error: `Agent "${agentId}" not found` }, 404);
+          const threadId = body.threadId ?? `channel:${this.id}:${agentId}`;
+          const resourceId = body.userId ?? `channel-user:${this.id}`;
+          let generated;
+          try {
+            generated = await generateWithOptionalMemory(
+              this.mastra,
+              agentId,
+              body.text,
+              threadId,
+              resourceId,
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            return c.json({ error: msg }, msg.includes("not registered") ? 404 : 500);
           }
-          const generated = await agent.generate(body.text);
           return c.json({
             messageId: randomUUID(),
             channelId: this.id,
             agentId,
-            threadId: body.threadId ?? `channel:${this.id}:${agentId}`,
+            threadId,
             replyText: generated.text ?? "",
             timestamp: new Date().toISOString(),
           });
@@ -160,7 +186,7 @@ export interface MatrixChannelsEngineDeps {
 
 /**
  * Channels Engine wrapping Mastra's `@mastra/core/channels` (`ChannelProvider`,
- * `MastraStateAdapter`, `AgentChannels`, `formatToolApproval`).
+ * `MastraStateAdapter`).
  */
 export class MatrixChannelsEngine {
   private readonly mastra: Mastra;
@@ -211,8 +237,7 @@ export class MatrixChannelsEngine {
     if (!provider || !provider.connect) {
       throw new Error(`Channel provider "${providerId}" does not support connect().`);
     }
-    const result = await provider.connect(agentId, options);
-    return result;
+    return provider.connect(agentId, options);
   }
 
   async disconnectAgent(providerId: string, agentId: string): Promise<void> {
@@ -240,16 +265,18 @@ export class MatrixChannelsEngine {
 
   /**
    * Dispatches an inbound channel message directly to a registered Mastra agent,
-   * recording thread state in `MastraStateAdapter` and returning the reply.
+   * preserving conversation memory per `threadId` and persisting channel thread
+   * state in `MastraStateAdapter`.
    */
   async dispatchMessage(msg: ChannelDispatchMessage): Promise<ChannelDispatchResult> {
-    const agent =
-      this.mastra.getAgentById(msg.agentId) ?? this.mastra.getAgent(msg.agentId);
-    if (!agent) {
-      throw new Error(`Agent "${msg.agentId}" is not registered on Mastra.`);
-    }
-
-    const generated = await agent.generate(msg.text);
+    const resourceId = msg.userId ?? `channel-user:${msg.channelId}`;
+    const generated = await generateWithOptionalMemory(
+      this.mastra,
+      msg.agentId,
+      msg.text,
+      msg.threadId,
+      resourceId,
+    );
     const result: ChannelDispatchResult = {
       messageId: randomUUID(),
       channelId: msg.channelId,
@@ -259,12 +286,44 @@ export class MatrixChannelsEngine {
       timestamp: new Date().toISOString(),
     };
 
+    if (this.stateAdapter) {
+      try {
+        await this.stateAdapter.set(`channel:thread:${msg.channelId}:${msg.threadId}`, {
+          channelId: msg.channelId,
+          agentId: msg.agentId,
+          threadId: msg.threadId,
+          userId: resourceId,
+          lastMessageId: result.messageId,
+          lastTimestamp: result.timestamp,
+          ...(msg.metadata ? { metadata: msg.metadata } : {}),
+        });
+        await this.stateAdapter.appendToList(CHANNEL_DISPATCH_LIST_KEY, result, {
+          maxLength: MAX_RECENT_DISPATCHES,
+        });
+      } catch {
+        // Storage may be unavailable in offline/mocked setups; keep in-memory fallback.
+      }
+    }
+
     this.recentDispatches.push(result);
-    while (this.recentDispatches.length > 100) {
+    while (this.recentDispatches.length > MAX_RECENT_DISPATCHES) {
       this.recentDispatches.shift();
     }
 
     return result;
+  }
+
+  async getThreadState(channelId: string, threadId: string): Promise<Record<string, unknown> | null> {
+    if (!this.stateAdapter) return null;
+    try {
+      return (
+        (await this.stateAdapter.get<Record<string, unknown>>(
+          `channel:thread:${channelId}:${threadId}`,
+        )) ?? null
+      );
+    } catch {
+      return null;
+    }
   }
 
   getRecentDispatches(limit = 30): ChannelDispatchResult[] {
@@ -275,6 +334,7 @@ export class MatrixChannelsEngine {
     return {
       engine: "@mastra/core/channels",
       providers: this.listProviders(),
+      stateAdapterReady: Boolean(this.stateAdapter),
       recentDispatchCount: this.recentDispatches.length,
     };
   }

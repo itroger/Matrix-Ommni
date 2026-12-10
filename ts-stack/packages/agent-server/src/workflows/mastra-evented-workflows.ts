@@ -31,6 +31,8 @@ export interface MatrixEventedWorkflowsDeps {
 const EventedPipelineInputSchema = z.object({
   topic: z.string().min(1),
   items: z.array(z.string()).default([]),
+  /** Optional Mastra agent ID to synthesize items via LLM over PubSub; falls back to deterministic formatting when omitted. */
+  agentId: z.string().optional(),
   metadata: z.record(z.unknown()).optional(),
 });
 
@@ -38,6 +40,7 @@ const EventedPipelineOutputSchema = z.object({
   topic: z.string(),
   itemCount: z.number(),
   summary: z.string(),
+  synthesizedBy: z.string(),
   processedAt: z.string(),
   engineType: z.literal("evented"),
 });
@@ -45,7 +48,9 @@ const EventedPipelineOutputSchema = z.object({
 /**
  * Builds the default built-in Evented Workflow using `@mastra/core/workflows/evented`.
  * Each step is dispatched over `mastra.events` (PubSub), allowing decoupled,
- * event-driven step execution with durable workflow snapshots.
+ * event-driven step execution with durable workflow snapshots. When `agentId` is
+ * supplied (and registered on `mastra`), the synthesis step invokes that Mastra
+ * Agent to generate an intelligent briefing.
  */
 export function buildDefaultEventedWorkflow() {
   const normalizeStep = createEventedStep({
@@ -55,6 +60,7 @@ export function buildDefaultEventedWorkflow() {
     outputSchema: z.object({
       topic: z.string(),
       normalizedItems: z.array(z.string()),
+      agentId: z.string().optional(),
     }),
     execute: async ({ inputData }) => {
       const normalizedItems = inputData.items
@@ -63,27 +69,50 @@ export function buildDefaultEventedWorkflow() {
       return {
         topic: inputData.topic.trim(),
         normalizedItems,
+        ...(inputData.agentId ? { agentId: inputData.agentId } : {}),
       };
     },
   });
 
   const synthesizeStep = createEventedStep({
     id: "evented-synthesize",
-    description: "Produces a structured summary over the pubsub evented pipeline.",
+    description: "Produces a structured summary over the pubsub evented pipeline, optionally invoking a Mastra Agent.",
     inputSchema: z.object({
       topic: z.string(),
       normalizedItems: z.array(z.string()),
+      agentId: z.string().optional(),
     }),
     outputSchema: EventedPipelineOutputSchema,
-    execute: async ({ inputData }) => {
+    execute: async ({ inputData, mastra }) => {
       const bullets =
         inputData.normalizedItems.length > 0
           ? inputData.normalizedItems.map((item, idx) => `${idx + 1}. ${item}`).join("\n")
           : "(no items provided)";
+
+      if (inputData.agentId && mastra) {
+        const agent =
+          mastra.getAgentById(inputData.agentId) ?? mastra.getAgent(inputData.agentId);
+        if (agent) {
+          const prompt = `Summarize the following items for topic "${inputData.topic}" concisely:\n${bullets}`;
+          const res = await agent.generate(prompt);
+          if (res.text?.trim()) {
+            return {
+              topic: inputData.topic,
+              itemCount: inputData.normalizedItems.length,
+              summary: res.text.trim(),
+              synthesizedBy: `agent:${inputData.agentId}`,
+              processedAt: new Date().toISOString(),
+              engineType: "evented" as const,
+            };
+          }
+        }
+      }
+
       return {
         topic: inputData.topic,
         itemCount: inputData.normalizedItems.length,
         summary: `[Evented] ${inputData.topic}\n${bullets}`,
+        synthesizedBy: "deterministic",
         processedAt: new Date().toISOString(),
         engineType: "evented" as const,
       };
@@ -104,18 +133,14 @@ export function buildDefaultEventedWorkflow() {
 
 /**
  * Evented Workflows Engine managing `@mastra/core/workflows/evented` workflows
- * registered on the unified `Mastra` instance.
+ * registered on the unified `Mastra` instance (single source of truth via
+ * `mastra.getWorkflow()`).
  */
 export class MatrixEventedWorkflowsEngine {
   private readonly mastra: Mastra;
   private workersStarted = false;
-  private readonly workflows = new Map<
-    string,
-    {
-      summary: EventedWorkflowSummary;
-      workflow: EventedWorkflow<any, any, any, any, any, any, any, any>;
-    }
-  >();
+  /** Metadata index for evented workflow IDs registered on `this.mastra`. */
+  private readonly metadata = new Map<string, EventedWorkflowSummary>();
 
   constructor(deps: MatrixEventedWorkflowsDeps) {
     this.mastra = deps.mastra;
@@ -135,27 +160,38 @@ export class MatrixEventedWorkflowsEngine {
   ): void {
     const id = workflow.id;
     // Register onto the unified Mastra runtime so Studio, Schedules, and PubSub
-    // EventProcessor all see it automatically.
+    // EventProcessor all share the single authoritative instance.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     this.mastra.addWorkflow(workflow as any, id);
-    this.workflows.set(id, {
-      summary: {
-        id,
-        name: meta.name,
-        description: meta.description,
-        engineType: "evented",
-        steps: meta.steps ?? Object.keys(workflow.steps ?? {}),
-      },
-      workflow,
+    this.metadata.set(id, {
+      id,
+      name: meta.name,
+      description: meta.description,
+      engineType: "evented",
+      steps: meta.steps ?? Object.keys(workflow.steps ?? {}),
     });
   }
 
   listWorkflows(): EventedWorkflowSummary[] {
-    return Array.from(this.workflows.values()).map((entry) => entry.summary);
+    return Array.from(this.metadata.values());
   }
 
   getWorkflow(id: string) {
-    return this.workflows.get(id)?.workflow ?? null;
+    if (!this.metadata.has(id)) return null;
+    try {
+      return this.mastra.getWorkflow(id) as unknown as EventedWorkflow<
+        any,
+        any,
+        any,
+        any,
+        any,
+        any,
+        any,
+        any
+      >;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -176,12 +212,12 @@ export class MatrixEventedWorkflowsEngine {
     inputData: Record<string, unknown>,
     options?: { runId?: string; resourceId?: string },
   ) {
-    const entry = this.workflows.get(workflowId);
-    if (!entry) {
+    const workflow = this.getWorkflow(workflowId);
+    if (!workflow) {
       throw new Error(`Unknown evented workflow: ${workflowId}`);
     }
     await this.ensureWorkersStarted();
-    const run = await entry.workflow.createRun({
+    const run = await workflow.createRun({
       runId: options?.runId,
       resourceId: options?.resourceId,
     });

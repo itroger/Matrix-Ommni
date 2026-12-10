@@ -1021,12 +1021,44 @@ export class MatrixRagEngine {
       const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
       const fetchTopK = options.rerank ? Math.min(Math.max(topK * 3, 12), 30) : topK;
 
-      const baseResults = await this.store.searchRagChunks({
-        query: options.query,
-        topK: fetchTopK,
-        minSimilarity: options.minSimilarity,
-        sourcePrefix: options.sourcePrefix,
-      });
+      let baseResults: RagSearchResult[];
+      if (options.filter && Object.keys(options.filter).length > 0 && (this.embedder || this.mastraEmbedder)) {
+        const queryVector = this.embedder
+          ? (await this.embedder.embed(options.query, { input: "query" })).vector
+          : ((await this.mastraEmbedder!.doEmbed({ values: [options.query] })).embeddings[0] ?? []);
+        const vectorHits = await this.vectorStore.query({
+          indexName: MATRIX_RAG_INDEX_NAME,
+          queryVector,
+          topK: fetchTopK,
+          filter: {
+            ...(options.sourcePrefix ? { sourcePrefix: options.sourcePrefix } : {}),
+            ...options.filter,
+          },
+          minScore: options.minSimilarity ?? 0,
+        } as Parameters<MatrixRagVectorStore["query"]>[0]);
+
+        baseResults = vectorHits.map((hit) => {
+          const meta = (hit.metadata ?? {}) as Record<string, unknown>;
+          return {
+            chunkId: hit.id,
+            documentId: String(meta.documentId ?? ""),
+            source: String(meta.source ?? ""),
+            title: String(meta.title ?? ""),
+            docType: String(meta.docType ?? "text"),
+            chunkIndex: Number(meta.chunkIndex ?? 0),
+            content: String(meta.text ?? meta.content ?? ""),
+            similarity: hit.score,
+            metadata: meta,
+          };
+        });
+      } else {
+        baseResults = await this.store.searchRagChunks({
+          query: options.query,
+          topK: fetchTopK,
+          minSimilarity: options.minSimilarity,
+          sourcePrefix: options.sourcePrefix,
+        });
+      }
 
       if (options.rerank && baseResults.length > 1) {
         return this.rerankResults(baseResults, options.query, {

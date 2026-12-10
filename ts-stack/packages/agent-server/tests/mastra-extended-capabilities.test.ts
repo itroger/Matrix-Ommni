@@ -415,12 +415,34 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
     expect(startRes.status).toBe(200);
     const outcome = (await startRes.json()) as {
       status: string;
-      result?: { itemCount: number; summary: string; engineType: string };
+      result?: { itemCount: number; summary: string; synthesizedBy: string; engineType: string };
     };
     expect(outcome.status).toBe("success");
     expect(outcome.result?.itemCount).toBe(2);
     expect(outcome.result?.engineType).toBe("evented");
+    expect(outcome.result?.synthesizedBy).toBe("deterministic");
     expect(outcome.result?.summary).toContain("Release Checklist");
+
+    // Verify optional Mastra Agent synthesis over PubSub
+    const agentRes = await app.request("/api/mastra/matrix/workflows/evented/evented-task-pipeline/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        inputData: {
+          topic: "Agent Brief",
+          items: ["Check memory", "Ship release"],
+          agentId: "echoAgent",
+        },
+      }),
+    });
+    expect(agentRes.status).toBe(200);
+    const agentOutcome = (await agentRes.json()) as {
+      status: string;
+      result?: { synthesizedBy: string; summary: string };
+    };
+    expect(agentOutcome.status).toBe("success");
+    expect(agentOutcome.result?.synthesizedBy).toBe("agent:echoAgent");
+    expect(agentOutcome.result?.summary).toContain("Echo:");
   });
 
   test("Channels connect agent and dispatch messages via MatrixWebhookChannelProvider", async () => {
@@ -442,6 +464,11 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
     const dispatched = (await dispatchRes.json()) as { replyText: string; threadId: string };
     expect(dispatched.threadId).toBe("chan-thread-1");
     expect(dispatched.replyText).toContain("Echo:");
+
+    // Verify MastraStateAdapter persisted thread state
+    const threadState = await channelsEngine.getThreadState("matrix-webhook", "chan-thread-1");
+    expect(threadState?.agentId).toBe("echoAgent");
+    expect(threadState?.threadId).toBe("chan-thread-1");
   });
 });
 
@@ -485,11 +512,11 @@ describe("Mastra Auth & Logger (@mastra/core/auth, @mastra/core/logger)", () => 
   });
 });
 
-describe("A2A Protocol Server & Client (@mastra/core/a2a)", () => {
-  test("serves Agent Card, handles JSON-RPC message/send + tasks/get + message/stream, and manages A2AAgent peers", async () => {
+describe("A2A Protocol Discovery & Client (@mastra/core/a2a)", () => {
+  test("serves root Agent Card, lists exposed agents, and manages A2AAgent peers", async () => {
     const { app, a2aHub: a2a } = createTestHarness();
 
-    // Root Agent Card discovery
+    // Root Agent Card discovery (per-agent cards & JSON-RPC are served natively by @mastra/hono)
     const cardRes = await app.request("/.well-known/agent.json");
     expect(cardRes.status).toBe(200);
     const card = (await cardRes.json()) as { name: string; protocolVersion: string; url: string };
@@ -497,54 +524,8 @@ describe("A2A Protocol Server & Client (@mastra/core/a2a)", () => {
     expect(card.protocolVersion).toBe("0.3.0");
     expect(card.url).toContain("/api/mastra/a2a/echoAgent");
 
-    // JSON-RPC 2.0 message/send
-    // JSON-RPC handling is served natively at {prefix}/a2a/:agentId; call the hub here.
-    const sendJson = (await a2a.handleJsonRpc("echoAgent", {
-      jsonrpc: "2.0",
-      id: "rpc-1",
-      method: "message/send",
-      params: {
-        message: {
-          kind: "message",
-          messageId: "m-1",
-          role: "user",
-          parts: [{ kind: "text", text: "Ping via A2A" }],
-        },
-      },
-    })) as {
-      result?: { id: string; status: { state: string; message?: { parts: Array<{ text?: string }> } } };
-    };
-    expect(sendJson.result?.status.state).toBe("completed");
-    const taskId = sendJson.result!.id;
-    expect(sendJson.result?.status.message?.parts[0]?.text).toContain("Echo:");
-
-    // JSON-RPC 2.0 tasks/get
-    const taskJson = (await a2a.handleJsonRpc("echoAgent", {
-      jsonrpc: "2.0",
-      id: "rpc-2",
-      method: "tasks/get",
-      params: { id: taskId },
-    })) as { result?: { id: string; status: { state: string } } };
-    expect(taskJson.result?.id).toBe(taskId);
-    expect(taskJson.result?.status.state).toBe("completed");
-
-    // JSON-RPC 2.0 message/stream SSE
-    const streamed: unknown[] = [];
-    for await (const event of a2a.streamMessage("echoAgent", {
-      id: "rpc-3",
-      message: {
-        kind: "message",
-        messageId: "m-2",
-        role: "user",
-        parts: [{ kind: "text", text: "Stream via A2A" }],
-      } as Parameters<typeof a2a.streamMessage>[1]["message"],
-    })) {
-      streamed.push(event);
-    }
-    const sseBody = JSON.stringify(streamed);
-    expect(sseBody).toContain("artifact-update");
-    expect(sseBody).toContain("streamed-ok");
-    expect(sseBody).toContain('"final":true');
+    const exposed = a2a.listExposedAgents();
+    expect(exposed.some((agent) => agent.id === "echoAgent")).toBe(true);
 
     // A2A Client peer registry & env parser
     const parsedPeers = parseA2APeersEnv(

@@ -31,7 +31,7 @@
     "@mastra/voice-openai-realtime": "^0.14.12",
     "@matrix-agent/core-infra": "workspace:*",
     "@matrix-agent/shared-types": "workspace:*",
-    "@opencode/client": "2.4.6",
+    "@opencode/client": "2.5.1",
     "@opentelemetry/api": "^1.9.0",
     "@opentelemetry/exporter-logs-otlp-http": "^0.302.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.201.1",

@@ -799,6 +799,36 @@ export class MatrixMemoryEngine {
   }
 
   /**
+   * Truncates a `@mastra/memory` thread to its oldest `keepCount` messages so
+   * Chat mode history withdrawal/editing stays synchronized with the model's
+   * native Mastra memory context.
+   */
+  async truncateThreadMessages(threadId: string, keepCount: number): Promise<number> {
+    const safeKeep = Math.max(0, Math.trunc(keepCount));
+    const existing = await this.memory
+      .getThreadById({ threadId, resourceId: this.resourceId })
+      .catch(() => null);
+    if (!existing) return 0;
+
+    const { messages } = await this.memory.recall({
+      threadId,
+      resourceId: this.resourceId,
+      perPage: false,
+      orderBy: { field: "createdAt", direction: "ASC" },
+    });
+
+    if (messages.length <= safeKeep) return 0;
+    const toDelete = messages
+      .slice(safeKeep)
+      .map((m) => m.id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    if (toDelete.length === 0) return 0;
+
+    await this.memory.deleteMessages(toDelete);
+    return toDelete.length;
+  }
+
+  /**
    * Summarizes a conversation thread in one shot via `@mastra/memory`'s
    * `Memory.summarizeThread()`.
    */
@@ -945,6 +975,12 @@ export class MatrixMemoryEngine {
       meta.matrixSourceMode === "code" || meta.matrixSourceMode === "system"
         ? meta.matrixSourceMode
         : "chat";
+    const similarity =
+      typeof (msg as { score?: unknown }).score === "number"
+        ? ((msg as { score?: number }).score as number)
+        : typeof meta.similarity === "number"
+          ? meta.similarity
+          : undefined;
     return {
       id: msg.id,
       sessionId: msg.threadId ?? null,
@@ -954,6 +990,7 @@ export class MatrixMemoryEngine {
       kind,
       content: extractMastraMessageText(msg),
       importance: typeof meta.importance === "number" ? meta.importance : 0.7,
+      ...(similarity !== undefined ? { similarity } : {}),
       metadata: meta,
       createdAt:
         msg.createdAt instanceof Date ? msg.createdAt.toISOString() : String(msg.createdAt),

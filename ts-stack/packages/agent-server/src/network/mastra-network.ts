@@ -1,5 +1,7 @@
 import { Agent } from "@mastra/core/agent";
+import { RequestContext } from "@mastra/core/request-context";
 import { createTool } from "@mastra/core/tools";
+import { trace } from "@opentelemetry/api";
 import { z } from "zod";
 import type {
   ModelRouter,
@@ -126,11 +128,41 @@ async function* iterateReadable<T>(readable: ReadableStream<T>): AsyncGenerator<
  * subagent tools, records OTel trace spans, and evaluates final output via
  * Mastra scorers.
  */
+interface NetworkRequestContextValues {
+  resolved: ResolvedModel;
+  tier: ModelTier;
+}
+
+function resolveNetworkTraceId(): string {
+  const activeSpan = trace.getActiveSpan();
+  const otelTraceId = activeSpan?.spanContext()?.traceId;
+  if (otelTraceId && !/^0+$/.test(otelTraceId)) {
+    return otelTraceId;
+  }
+  return crypto.randomUUID().replace(/-/g, "");
+}
+
 export class MatrixAgentNetworkEngine {
   private readonly deps: AgentNetworkDeps;
+  private suite?: {
+    researchAgent: Agent<any, any, any, NetworkRequestContextValues>;
+    workspaceAgent: Agent<any, any, any, NetworkRequestContextValues>;
+    writerAgent: Agent<any, any, any, NetworkRequestContextValues>;
+    supervisor: Agent<any, any, any, NetworkRequestContextValues>;
+  };
 
   constructor(deps: AgentNetworkDeps) {
     this.deps = deps;
+  }
+
+  private createNetworkRequestContext(
+    resolved: ResolvedModel,
+    tier: ModelTier,
+  ): RequestContext<NetworkRequestContextValues> {
+    const ctx = new RequestContext<NetworkRequestContextValues>();
+    ctx.set("resolved", resolved);
+    ctx.set("tier", tier);
+    return ctx;
   }
 
   listSpecialists(): SpecialistAgentInfo[] {
@@ -165,15 +197,17 @@ export class MatrixAgentNetworkEngine {
     ];
   }
 
-  private buildAgentSuite(
-    resolved: ResolvedModel,
-    tier: ModelTier,
-  ): {
-    researchAgent: Agent;
-    workspaceAgent: Agent;
-    writerAgent: Agent;
-    supervisor: Agent;
-  } {
+  private getOrCreateAgentSuite(): NonNullable<MatrixAgentNetworkEngine["suite"]> {
+    if (this.suite) return this.suite;
+
+    const resolveModelFromContext = ({
+      requestContext,
+    }: {
+      requestContext?: RequestContext<NetworkRequestContextValues>;
+    }) =>
+      requestContext?.get("resolved")?.model ??
+      this.deps.modelRouter.resolve("local", "chat").model;
+
     const ragTools: Record<string, any> = {
       rag_search: createTool({
         id: "rag_search",
@@ -185,7 +219,9 @@ export class MatrixAgentNetworkEngine {
           mode: z.enum(["hybrid", "graph"]).default("hybrid"),
           rerank: z.boolean().default(true),
         }),
-        execute: async (context) => {
+        execute: async (context, execCtx) => {
+          const tier =
+            (execCtx?.requestContext?.get("tier") as ModelTier | undefined) ?? "local";
           const hits = await this.deps.ragEngine.query({
             query: context.query,
             topK: context.topK,
@@ -215,7 +251,6 @@ export class MatrixAgentNetworkEngine {
           enableFilter: true,
           includeSources: true,
           rerank: true,
-          modelTier: tier,
         });
       }
       if (typeof this.deps.ragEngine.createGraphRAGTool === "function") {
@@ -228,14 +263,14 @@ export class MatrixAgentNetworkEngine {
       // Optional when ragEngine is initialized without an embedder in unit tests
     }
 
-    const researchAgent = new Agent({
+    const researchAgent = new Agent<any, any, any, NetworkRequestContextValues>({
       id: "research-agent",
       name: "Research Agent",
       description:
         "Gathers facts, architecture details, and user preferences from the local RAG knowledge base and long-term pgvector memory. Use for knowledge base / architecture docs / user memory lookups.",
       instructions:
         "You are a specialist research agent. Use your RAG knowledge base tools (`rag_search`, `rag_vector_query`, `rag_graph_query`) and long-term memory recall tool (`memory_recall`) to gather accurate facts, architecture details, and user preferences relevant to the request. Return concise, factual bullet points with sources.",
-      model: resolved.model,
+      model: resolveModelFromContext,
       tools: {
         ...ragTools,
         memory_recall: createTool({
@@ -269,14 +304,14 @@ export class MatrixAgentNetworkEngine {
       },
     });
 
-    const workspaceAgent = new Agent({
+    const workspaceAgent = new Agent<any, any, any, NetworkRequestContextValues>({
       id: "workspace-agent",
       name: "Workspace Agent",
       description:
         "Inspects live macOS workspace state: Git status, today's Apple Calendar events, and recent Apple Notes. Use for live Git status, Calendar events, or Apple Notes.",
       instructions:
         "You are a specialist macOS workspace & schedule agent. Use your tools to inspect current Git status, today's Apple Calendar events, and recent Apple Notes. Return factual structured status.",
-      model: resolved.model,
+      model: resolveModelFromContext,
       tools: {
         get_git_status: createTool({
           id: "get_git_status",
@@ -318,21 +353,17 @@ export class MatrixAgentNetworkEngine {
       },
     });
 
-    const writerAgent = new Agent({
+    const writerAgent = new Agent<any, any, any, NetworkRequestContextValues>({
       id: "writer-agent",
       name: "Writer Agent",
       description:
         "Synthesizes gathered facts into a clear, well-structured Chinese Markdown deliverable. Use to polish or structure complex deliverables.",
       instructions:
         "You are a specialist technical writer and synthesizer. Given facts gathered by other agents, synthesize a clear, well-structured Chinese Markdown deliverable with actionable priorities and concise formatting.",
-      model: resolved.model,
+      model: resolveModelFromContext,
     });
 
-    // Supervisor agent: the vNext replacement for the deprecated
-    // `AgentNetwork` primitive. Subagents are exposed to the supervisor as
-    // `agent-<key>` delegation tools; the supervisor decides when and how
-    // to delegate, then synthesizes the final answer itself.
-    const supervisor = new Agent({
+    const supervisor = new Agent<any, any, any, NetworkRequestContextValues>({
       id: "matrix-network-supervisor",
       name: "Matrix Network Supervisor",
       instructions: [
@@ -343,36 +374,73 @@ export class MatrixAgentNetworkEngine {
         "- Use `Writer Agent` to polish or structure complex deliverables when needed.",
         "After gathering the necessary specialist outputs, provide a clear, concise final answer in Chinese.",
       ].join("\n"),
-      model: resolved.model,
+      model: resolveModelFromContext,
+      ...(typeof this.deps.memoryEngine?.getMemory === "function"
+        ? { memory: this.deps.memoryEngine.getMemory() }
+        : {}),
       agents: { researchAgent, workspaceAgent, writerAgent },
     });
 
-    return {
+    this.suite = {
       researchAgent,
       workspaceAgent,
       writerAgent,
       supervisor,
     };
-  }
-
-  private buildSupervisor(resolved: ResolvedModel, tier: ModelTier): Agent {
-    return this.buildAgentSuite(resolved, tier).supervisor;
+    return this.suite;
   }
 
   /**
-   * Builds the specialist & supervisor agents for registration on the unified
-   * `Mastra` instance so they can be inspected and tested in Mastra Studio.
+   * Returns the singleton specialist & supervisor agents for registration on the
+   * unified `Mastra` instance so Studio, A2A, and runtime executions share the
+   * exact same agent instances.
    */
-  getStudioAgents(tier: ModelTier = "local"): Record<string, Agent> {
-    const resolved = this.deps.modelRouter.resolve(tier, "chat");
+  getStudioAgents(_tier: ModelTier = "local"): Record<string, Agent> {
     const { researchAgent, workspaceAgent, writerAgent, supervisor } =
-      this.buildAgentSuite(resolved, tier);
+      this.getOrCreateAgentSuite();
     return {
-      researchAgent,
-      workspaceAgent,
-      writerAgent,
-      networkSupervisor: supervisor,
+      researchAgent: researchAgent as unknown as Agent,
+      workspaceAgent: workspaceAgent as unknown as Agent,
+      writerAgent: writerAgent as unknown as Agent,
+      networkSupervisor: supervisor as unknown as Agent,
     };
+  }
+
+  /**
+   * Invokes Mastra v1's native `Agent.network()` routing loop directly on the
+   * singleton supervisor agent.
+   */
+  async runNativeNetwork(params: {
+    task: string;
+    modelTier?: ModelTier;
+    maxSteps?: number;
+    threadId?: string;
+    resourceId?: string;
+  }) {
+    const tier: ModelTier = params.modelTier ?? "cloud-fast";
+    const resolved = this.deps.modelRouter.resolve(tier, "chat");
+    const requestContext = this.createNetworkRequestContext(resolved, tier);
+    const { supervisor } = this.getOrCreateAgentSuite();
+    const traceId = resolveNetworkTraceId();
+
+    return this.deps.modelRouter.executeWithGuard(
+      resolved,
+      `mastra:network:native:${traceId.slice(0, 8)}`,
+      async () =>
+        supervisor.network(params.task, {
+          maxSteps: params.maxSteps ?? 12,
+          requestContext,
+          ...(params.threadId
+            ? {
+                memory: {
+                  thread: params.threadId,
+                  resource: params.resourceId ?? "matrix-user",
+                },
+              }
+            : {}),
+        }),
+      { priority: "normal" },
+    );
   }
 
   async runTask(params: {
@@ -382,14 +450,14 @@ export class MatrixAgentNetworkEngine {
     const tier: ModelTier = params.modelTier ?? "cloud-fast";
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
     const startedAt = Date.now();
-    const traceId = crypto.randomUUID().replace(/-/g, "");
-
-    const supervisor = this.buildSupervisor(resolved, tier);
+    const traceId = resolveNetworkTraceId();
+    const requestContext = this.createNetworkRequestContext(resolved, tier);
+    const { supervisor } = this.getOrCreateAgentSuite();
 
     const response = await this.deps.modelRouter.executeWithGuard(
       resolved,
       `mastra:network:${traceId.slice(0, 8)}`,
-      async () => supervisor.generate(params.task, { maxSteps: 12 }),
+      async () => supervisor.generate(params.task, { maxSteps: 12, requestContext }),
       { priority: "normal" },
     );
 
@@ -454,7 +522,8 @@ export class MatrixAgentNetworkEngine {
   }): Promise<AgentNetworkStreamHandle> {
     const tier: ModelTier = params.modelTier ?? "cloud-fast";
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
-    const supervisor = this.buildSupervisor(resolved, tier);
+    const requestContext = this.createNetworkRequestContext(resolved, tier);
+    const { supervisor } = this.getOrCreateAgentSuite();
     const startedAt = Date.now();
 
     const internalAbort = new AbortController();
@@ -489,7 +558,7 @@ export class MatrixAgentNetworkEngine {
         };
 
         try {
-          const traceId = crypto.randomUUID().replace(/-/g, "");
+          const traceId = resolveNetworkTraceId();
           const now = () => new Date().toISOString();
           emit({
             type: "network-start",
@@ -512,6 +581,7 @@ export class MatrixAgentNetworkEngine {
               async () => {
                 const streamResult = await supervisor.stream(params.task, {
                   maxSteps: 12,
+                  requestContext,
                   abortSignal: internalAbort.signal,
                 });
 

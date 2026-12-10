@@ -78,6 +78,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     config,
     embedder,
     store,
+    memoryEngine,
     modelRouter,
     mcpHub,
     imageGen,
@@ -544,6 +545,14 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
         }
 
         const deletedCount = await store.truncateMessages(sessionId, keepCount);
+        if (session.mode === "chat" && memoryEngine) {
+          await memoryEngine.truncateThreadMessages(sessionId, keepCount).catch((err) => {
+            console.warn(
+              `[Matrix Agent] Mastra memory truncate failed for session ${sessionId}:`,
+              err,
+            );
+          });
+        }
         const remainingCount = await store.countMessages(sessionId);
         return { deletedCount, remainingCount, remoteRevert };
       });

@@ -23,7 +23,7 @@
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
     - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
-  - **Code 内核（OpenCode 2.4.6，唯一执行路径）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 DeepSeek 直连 provider（`deepseek-direct`）凭证；本地 MLX 也由 OpenCode 的 `mlx-local` provider 执行。Code 模式不再内置 `streamText` 降级引擎，OpenCode Serve 不可用时直接返回明确错误。
+  - **Code 内核（OpenCode 2.5.1，唯一执行路径）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 DeepSeek 直连 provider（`deepseek-direct`）凭证；本地 MLX 也由 OpenCode 的 `mlx-local` provider 执行。Code 模式不再内置 `streamText` 降级引擎，OpenCode Serve 不可用时直接返回明确错误。
   - **Code 模式优先复用 OpenCode 原生能力**：记忆/编辑器上下文通过 prompt file 附加，不污染用户消息；provider 的上下文/输出上限与输入模态优先从 `/models` 元数据读取，缺失时回退 `.env` 配置；权限请求透传 OpenCode action/resource，风险等级按 action + resource 共同判定（`external_directory`、敏感文件、工作区外读取一律高危，不再仅凭 read/list 动作名放行）；「本会话允许」映射为 OpenCode `once` 并由 `ApprovalGate` 以「action + resource 精确 scope」内存白名单承接本会话重复请求，绝不回 `always`（避免 OpenCode 持久化项目级 allow 规则、也避免整会话免审）；MCP 面板读取 OpenCode `mcp.list`；重命名同步 `session.update`；Diff 使用 OpenCode 的 additions/deletions/status；回合结束等待 `session.wait` 后再读取权威消息。
   - **Antigravity 风格执行折叠（四端 Code 模式）**：连续的 reasoning / tool 步骤折叠为可展开的「已工作 / Worked for …」执行组，默认收起、仅保留标题（执行中标题显示「正在执行…」，完成后显示耗时），点击即可展开；文字回答始终在折叠组外可见，避免中间步骤淹没最终答案。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。

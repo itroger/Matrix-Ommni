@@ -518,3 +518,43 @@ export async function listRagChunksWithEmbeddings(
     }))
     .filter((row) => row.embedding.length > 0);
 }
+
+export async function updateRagChunk(
+  pool: Pool,
+  chunkId: string,
+  update: { vector?: number[]; metadata?: Record<string, unknown> },
+): Promise<boolean> {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+
+  if (update.vector && update.vector.length > 0) {
+    params.push(formatVectorLiteral(update.vector));
+    sets.push(`embedding = $${params.length}::vector`);
+  }
+  if (update.metadata !== undefined) {
+    params.push(JSON.stringify(update.metadata));
+    sets.push(`metadata = $${params.length}::jsonb`);
+    if (typeof update.metadata.text === "string" && update.metadata.text.trim()) {
+      params.push(update.metadata.text);
+      sets.push(`content = $${params.length}`);
+    }
+  }
+  if (sets.length === 0) return false;
+
+  params.push(chunkId);
+  const res = await pool.query(
+    `UPDATE rag_chunks SET ${sets.join(", ")} WHERE id = $${params.length}`,
+    params,
+  );
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function deleteRagChunk(pool: Pool, chunkId: string): Promise<boolean> {
+  const res = await pool.query(`DELETE FROM rag_chunks WHERE id = $1`, [chunkId]);
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function clearRagCorpus(pool: Pool): Promise<void> {
+  await pool.query(`DELETE FROM rag_chunks`);
+  await pool.query(`DELETE FROM rag_documents`);
+}

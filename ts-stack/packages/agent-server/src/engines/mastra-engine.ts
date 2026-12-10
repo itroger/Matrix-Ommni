@@ -43,6 +43,7 @@ import {
 } from "../streaming/vnext-stream.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 
 export interface MastraEngineDeps {
@@ -64,6 +65,8 @@ export interface MastraEngineDeps {
   guardrailsEngine?: MatrixGuardrailsEngine;
   streamReplayRegistry?: VNextStreamReplayRegistry;
   voiceEngine?: MatrixVoiceEngine;
+  /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
+  chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
   /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
   mastra?: Mastra;
 }
@@ -333,8 +336,14 @@ export class MastraChatEngine {
     >({
       id: "matrix-chat-assistant",
       name: "matrix-chat-assistant",
-      instructions: ({ requestContext }) =>
-        requestContext?.get("instructions") ?? DEFAULT_CHAT_INSTRUCTIONS,
+      instructions: ({ requestContext }) => {
+        const base = requestContext?.get("instructions") ?? DEFAULT_CHAT_INSTRUCTIONS;
+        if (requestContext?.get("pupAutoImage") || !this.deps.chatWorkspaceEngine) {
+          return base;
+        }
+        const skillsAddendum = this.deps.chatWorkspaceEngine.buildInlineSkillsPrompt();
+        return skillsAddendum ? `${base}\n\n${skillsAddendum}` : base;
+      },
       model: ({ requestContext }) =>
         requestContext?.get("resolved")?.model ??
         this.deps.modelRouter.resolve("local", "chat").model,
@@ -396,6 +405,9 @@ export class MastraChatEngine {
           }
         : {}),
       ...(this.deps.voiceEngine ? { voice: this.deps.voiceEngine.getVoice() } : {}),
+      ...(this.deps.chatWorkspaceEngine
+        ? { workspace: this.deps.chatWorkspaceEngine.getWorkspace() }
+        : {}),
     });
 
     if (deps.mastra) {

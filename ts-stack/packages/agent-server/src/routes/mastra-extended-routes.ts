@@ -9,6 +9,7 @@ import type { MatrixMastraLoggerBundle } from "../logger/mastra-logger.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixSchedulesEngine } from "../schedules/mastra-schedules.ts";
 import type { MatrixEventedWorkflowsEngine } from "../workflows/mastra-evented-workflows.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 
 const ImportJsonlRequestSchema = z.object({
   rawJsonl: z.string().min(1),
@@ -60,6 +61,7 @@ export interface MastraExtendedRoutesDeps {
   authProvider?: MatrixMastraAuthProvider;
   loggerBundle?: MatrixMastraLoggerBundle;
   a2aHub?: MatrixA2AHub;
+  chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
 }
 
 /**
@@ -373,17 +375,6 @@ export function registerMastraExtendedRoutes(
     app.get(`${basePath}/a2a/status`, (c) => c.json(a2a.getStatus()));
     app.get(`${basePath}/a2a/agents`, (c) => c.json({ agents: a2a.listExposedAgents() }));
 
-    app.get(`${basePath}/a2a/tasks`, (c) => {
-      const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
-      return c.json({ tasks: a2a.listTasks(limit) });
-    });
-
-    app.get(`${basePath}/a2a/tasks/:taskId`, (c) => {
-      const task = a2a.getTask(c.req.param("taskId"));
-      if (!task) return c.json({ error: "A2A task not found" }, 404);
-      return c.json(task);
-    });
-
     app.get(`${basePath}/a2a/peers`, (c) => c.json({ peers: a2a.listPeers() }));
 
     app.post(`${basePath}/a2a/peers`, async (c) => {
@@ -422,6 +413,34 @@ export function registerMastraExtendedRoutes(
         return c.json(result);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. Chat-Mode-Only Mastra Workspace / Sandbox / Skills
+  //    (`@mastra/core/workspace`, `@mastra/core/skills`)
+  //    Code Mode intentionally remains powered exclusively by OpenCode 2.x.
+  // ---------------------------------------------------------------------------
+  if (deps.chatWorkspaceEngine) {
+    const chatWs = deps.chatWorkspaceEngine;
+
+    app.get(`${basePath}/chat/workspace/status`, (c) => c.json(chatWs.getStatus()));
+
+    app.get(`${basePath}/chat/workspace/skills`, async (c) => {
+      const skills = await chatWs.listSkills();
+      return c.json({ mode: "chat-only", skills });
+    });
+
+    app.post(`${basePath}/chat/workspace/init`, async (c) => {
+      try {
+        await chatWs.ensureInitialized();
+        return c.json({ ok: true, status: chatWs.getStatus() });
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
       }
     });
   }

@@ -76,6 +76,7 @@ import { SessionBusyError, SessionTurnQueue } from "./turns/turn-queue.ts";
 import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
 import { MatrixEventedWorkflowsEngine } from "./workflows/mastra-evented-workflows.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
+import { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
 
 export interface AgentServerRuntime {
   app: Hono;
@@ -102,6 +103,8 @@ export interface AgentServerRuntime {
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
+  /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
+  chatWorkspaceEngine: MatrixChatWorkspaceEngine;
   /** Validates Host, Origin, and Bearer token (header or ?token=) for WS upgrades. */
   authorizeWebSocketRequest: (req: Request) => { ok: true } | { ok: false; status: number; error: string };
 }
@@ -240,6 +243,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
   registerNetworkAgentsOnMastra(mastra, networkEngine);
 
+  const chatWorkspaceEngine = new MatrixChatWorkspaceEngine({ config });
+
   const mastraEngine = new MastraChatEngine({
     config,
     modelRouter,
@@ -257,6 +262,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     evalsEngine,
     guardrailsEngine,
     voiceEngine,
+    chatWorkspaceEngine,
     mastra,
   });
 
@@ -448,6 +454,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     authProvider,
     loggerBundle,
     a2aHub,
+    chatWorkspaceEngine,
   });
   registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub });
   registerCoreRoutes(app, matrixApiBase, {
@@ -549,6 +556,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     mcpHub,
     bus,
     voiceEngine,
+    chatWorkspaceEngine,
     authorizeWebSocketRequest,
   };
 }

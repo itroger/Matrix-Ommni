@@ -24,6 +24,7 @@ import { MatrixSchedulesEngine } from "../schedules/mastra-schedules.ts";
 import { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import { MatrixEventedWorkflowsEngine } from "../workflows/mastra-evented-workflows.ts";
 import { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
+import { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import {
   createUnifiedMastra,
   registerNetworkAgentsOnMastra,
@@ -103,6 +104,8 @@ function bootstrapStandaloneMastra() {
   });
   registerNetworkAgentsOnMastra(mastra, networkEngine);
 
+  const chatWorkspaceEngine = new MatrixChatWorkspaceEngine({ config });
+
   new MastraChatEngine({
     config,
     modelRouter,
@@ -120,6 +123,7 @@ function bootstrapStandaloneMastra() {
     evalsEngine,
     guardrailsEngine,
     voiceEngine,
+    chatWorkspaceEngine,
     mastra,
   });
 

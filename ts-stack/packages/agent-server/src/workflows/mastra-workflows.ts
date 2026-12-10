@@ -528,6 +528,135 @@ export class MatrixWorkflowEngine {
   }
 
   /**
+   * Lists workflow runs backed by Mastra's persistent `workflows` storage domain
+   * (`PostgresStore`), merged with live in-memory `activeRuns` state so run
+   * history survives server restarts.
+   */
+  async listPersistedRuns(workflowId?: string, limit = 50): Promise<WorkflowRunStateSummary[]> {
+    const merged = new Map<string, WorkflowRunStateSummary>();
+    for (const run of this.listRuns()) {
+      if (!workflowId || run.workflowId === workflowId) {
+        merged.set(run.runId, run);
+      }
+    }
+
+    try {
+      const wfStore = await this.mastra.getStorage()?.getStore("workflows");
+      if (wfStore) {
+        const stored = await wfStore.listWorkflowRuns({
+          ...(workflowId ? { workflowName: workflowId } : {}),
+          perPage: Math.min(Math.max(limit, 1), 100),
+          page: 0,
+        });
+        for (const row of stored?.runs ?? []) {
+          if (merged.has(row.runId)) continue;
+          const snap =
+            row.snapshot && typeof row.snapshot === "object"
+              ? (row.snapshot as {
+                  status?: string;
+                  context?: Record<string, { status?: string }>;
+                })
+              : undefined;
+          const stepStatuses: Record<string, string> = {};
+          if (snap?.context && typeof snap.context === "object") {
+            for (const [stepId, stepVal] of Object.entries(snap.context)) {
+              if (stepVal && typeof stepVal.status === "string") {
+                stepStatuses[stepId] = stepVal.status;
+              }
+            }
+          }
+          const createdAt =
+            row.createdAt instanceof Date
+              ? row.createdAt.toISOString()
+              : typeof row.createdAt === "string"
+                ? row.createdAt
+                : new Date().toISOString();
+          const updatedAt =
+            row.updatedAt instanceof Date
+              ? row.updatedAt.toISOString()
+              : typeof row.updatedAt === "string"
+                ? row.updatedAt
+                : createdAt;
+          merged.set(row.runId, {
+            runId: row.runId,
+            workflowId: row.workflowName,
+            status: (snap?.status as WorkflowRunStateSummary["status"]) ?? "running",
+            createdAt,
+            updatedAt,
+            eventCount: Object.keys(stepStatuses).length,
+            stepStatuses,
+          });
+        }
+      }
+    } catch {
+      // Storage may be unavailable in offline/mocked setups; return live in-memory runs.
+    }
+
+    return Array.from(merged.values()).sort((a, b) =>
+      b.updatedAt > a.updatedAt ? 1 : -1,
+    );
+  }
+
+  /**
+   * Returns run state for a specific `runId`, falling back to Mastra's persistent
+   * `workflows` storage domain if not currently in memory.
+   */
+  async getPersistedRunState(
+    runId: string,
+    workflowId?: string,
+  ): Promise<WorkflowRunStateSummary | null> {
+    const live = this.getRunState(runId);
+    if (live) return live;
+    try {
+      const wfStore = await this.mastra.getStorage()?.getStore("workflows");
+      if (!wfStore) return null;
+      const row = await wfStore.getWorkflowRunById({
+        runId,
+        ...(workflowId ? { workflowName: workflowId } : {}),
+      });
+      if (!row) return null;
+      const snap =
+        row.snapshot && typeof row.snapshot === "object"
+          ? (row.snapshot as {
+              status?: string;
+              context?: Record<string, { status?: string }>;
+            })
+          : undefined;
+      const stepStatuses: Record<string, string> = {};
+      if (snap?.context && typeof snap.context === "object") {
+        for (const [stepId, stepVal] of Object.entries(snap.context)) {
+          if (stepVal && typeof stepVal.status === "string") {
+            stepStatuses[stepId] = stepVal.status;
+          }
+        }
+      }
+      const createdAt =
+        row.createdAt instanceof Date
+          ? row.createdAt.toISOString()
+          : typeof row.createdAt === "string"
+            ? row.createdAt
+            : new Date().toISOString();
+      const updatedAt =
+        row.updatedAt instanceof Date
+          ? row.updatedAt.toISOString()
+          : typeof row.updatedAt === "string"
+            ? row.updatedAt
+            : createdAt;
+      return {
+        runId: row.runId,
+        workflowId: row.workflowName,
+        status: (snap?.status as WorkflowRunStateSummary["status"]) ?? "running",
+        createdAt,
+        updatedAt,
+        eventCount: Object.keys(stepStatuses).length,
+        stepStatuses,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Starts a workflow synchronously (awaits completion or suspension) while
    * attaching `run.watch()` so external subscribers can observe live progress.
    */

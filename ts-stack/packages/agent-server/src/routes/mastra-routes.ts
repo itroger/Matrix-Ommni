@@ -166,8 +166,9 @@ export function registerMastraRoutes(
   // Workflow listing, start/stream/resume/watch are served natively at
   // `{MASTRA_API_PREFIX}/workflows/*`.
   // ---------------------------------------------------------------------------
-  app.get(`${basePath}/workflows/runs`, (c) => {
-    return c.json({ runs: workflowEngine.listRuns() });
+  app.get(`${basePath}/workflows/runs`, async (c) => {
+    const workflowId = c.req.query("workflowId") || undefined;
+    return c.json({ runs: await workflowEngine.listPersistedRuns(workflowId) });
   });
 
   // ---------------------------------------------------------------------------

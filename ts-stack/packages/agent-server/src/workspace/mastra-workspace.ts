@@ -1,0 +1,276 @@
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve as resolvePath } from "node:path";
+import {
+  LocalFilesystem,
+  LocalSandbox,
+  Workspace,
+  type WorkspaceStatus,
+} from "@mastra/core/workspace";
+import { createSkill, type Skill } from "@mastra/core/skills";
+import {
+  getAllowedWorkspaceRoots,
+  type CoreConfig,
+} from "@matrix-agent/core-infra";
+
+export { LocalFilesystem, LocalSandbox, Workspace, createSkill };
+
+export interface ChatWorkspaceSkillSummary {
+  name: string;
+  description: string;
+  source: "inline" | "workspace";
+  path?: string;
+}
+
+export interface MatrixChatWorkspaceDeps {
+  config?: CoreConfig;
+  /** Optional explicit workspace root (must lie within `allowedRoots`). */
+  basePath?: string;
+  /** Allowed workspace roots; defaults to `getAllowedWorkspaceRoots(config)`. */
+  allowedRoots?: string[];
+  /** Relative skill search paths inside `basePath`. */
+  skillPaths?: string[];
+  /** Whether to attach `LocalSandbox` for Chat-mode sandboxed execution (default: true). */
+  enableSandbox?: boolean;
+  /** Extra inline skills created via `@mastra/core/skills` `createSkill()`. */
+  inlineSkills?: Skill[];
+}
+
+function isWithinRoot(candidate: string, root: string): boolean {
+  const normCandidate = resolvePath(candidate);
+  const normRoot = resolvePath(root);
+  if (normCandidate === normRoot) return true;
+  const prefix = normRoot.endsWith("/") ? normRoot : `${normRoot}/`;
+  return normCandidate.startsWith(prefix);
+}
+
+function resolveSafeBasePath(
+  requested: string | undefined,
+  allowedRoots: string[],
+): string {
+  const normalizedRoots = allowedRoots
+    .filter((r) => typeof r === "string" && r.trim().length > 0)
+    .map((r) => {
+      const abs = resolvePath(r);
+      try {
+        return existsSync(abs) ? realpathSync(abs) : abs;
+      } catch {
+        return abs;
+      }
+    });
+
+  const fallback = normalizedRoots[0] ?? resolvePath(homedir());
+  if (!requested || !requested.trim()) {
+    return fallback;
+  }
+
+  const candidateAbs = resolvePath(requested.trim());
+  let candidateReal = candidateAbs;
+  try {
+    if (existsSync(candidateAbs)) {
+      candidateReal = realpathSync(candidateAbs);
+    }
+  } catch {
+    return fallback;
+  }
+
+  if (normalizedRoots.length === 0) {
+    return candidateReal;
+  }
+
+  for (const root of normalizedRoots) {
+    if (isWithinRoot(candidateReal, root)) {
+      return candidateReal;
+    }
+  }
+
+  throw new Error(
+    `Chat Workspace basePath "${requested}" is outside allowed OMNI_WORKSPACE_ROOTS.`,
+  );
+}
+
+/**
+ * Default inline skills for Chat Mode (`@mastra/core/skills`).
+ * Strictly scoped to Chat Mode — Code Mode remains powered exclusively by OpenCode 2.x.
+ */
+function buildDefaultChatSkills(): Skill[] {
+  return [
+    createSkill({
+      name: "matrix-chat-workspace-assistant",
+      description:
+        "Safely inspect, search, and summarize local files inside the Chat Mode Mastra Workspace.",
+      instructions: [
+        "You are operating in Matrix Agent Chat Mode with an attached Mastra Workspace.",
+        "Prefer read-only inspection first; summarize findings concisely and cite relative file paths.",
+        "Never attempt to access paths outside the configured workspace root or sensitive credentials (.env, *.pem, id_*).",
+      ].join("\n"),
+    }),
+    createSkill({
+      name: "matrix-chat-sandbox-runner",
+      description:
+        "Run quick, bounded verification or data-processing commands in the Chat Mode LocalSandbox.",
+      instructions: [
+        "Use the Mastra LocalSandbox for lightweight, non-destructive verification or scripting tasks in Chat Mode.",
+        "Keep commands short, deterministic, and confined to the workspace directory.",
+        "For full repository coding sessions, remind the user that Code Mode (OpenCode) is dedicated to software engineering.",
+      ].join("\n"),
+    }),
+  ];
+}
+
+/**
+ * Chat-Mode-only Mastra Workspace / Sandbox / Skills engine powered by
+ * `@mastra/core/workspace` (`Workspace`, `LocalFilesystem`, `LocalSandbox`) and
+ * `@mastra/core/skills` (`createSkill`).
+ *
+ * Architectural boundary:
+ * - Mounted ONLY on Chat Mode (`MastraChatEngine` / `matrixChat` Agent).
+ * - Code Mode intentionally keeps OpenCode 2.x as its sole execution engine.
+ */
+export class MatrixChatWorkspaceEngine {
+  readonly mode = "chat-only" as const;
+  private readonly basePath: string;
+  private readonly skillPaths: string[];
+  private readonly enableSandbox: boolean;
+  private readonly workspace: Workspace;
+  private readonly inlineSkills: Map<string, Skill>;
+  private initPromise?: Promise<void>;
+
+  constructor(deps: MatrixChatWorkspaceDeps = {}) {
+    const allowedRoots =
+      deps.allowedRoots ??
+      (deps.config ? getAllowedWorkspaceRoots(deps.config) : [resolvePath(homedir())]);
+    this.basePath = resolveSafeBasePath(deps.basePath, allowedRoots);
+    this.skillPaths = deps.skillPaths ?? ["skills", ".agents/skills", ".mastra/skills"];
+    this.enableSandbox = deps.enableSandbox ?? true;
+
+    const filesystem = new LocalFilesystem({
+      basePath: this.basePath,
+      readOnly: false,
+    });
+    const sandbox = this.enableSandbox
+      ? new LocalSandbox({
+          workingDirectory: this.basePath,
+        })
+      : undefined;
+
+    this.workspace = new Workspace({
+      id: "matrix-chat-workspace",
+      name: "Matrix Chat Workspace",
+      filesystem,
+      ...(sandbox ? { sandbox } : {}),
+      skills: this.skillPaths,
+      autoSync: false,
+    });
+
+    this.inlineSkills = new Map<string, Skill>();
+    for (const skill of [...buildDefaultChatSkills(), ...(deps.inlineSkills ?? [])]) {
+      this.inlineSkills.set(skill.name, skill);
+    }
+  }
+
+  /** Returns the underlying `@mastra/core/workspace` `Workspace` instance for Chat Mode. */
+  getWorkspace(): Workspace {
+    return this.workspace;
+  }
+
+  getBasePath(): string {
+    return this.basePath;
+  }
+
+  /** Lazily initializes the Mastra Workspace (`LocalFilesystem` + `LocalSandbox`). */
+  async ensureInitialized(): Promise<void> {
+    if (this.workspace.status === "ready") return;
+    if (!this.initPromise) {
+      this.initPromise = this.workspace.init().catch((err) => {
+        this.initPromise = undefined;
+        throw err;
+      });
+    }
+    await this.initPromise;
+  }
+
+  registerInlineSkill(skill: Skill): void {
+    this.inlineSkills.set(skill.name, skill);
+  }
+
+  getInlineSkills(): Skill[] {
+    return Array.from(this.inlineSkills.values());
+  }
+
+  /**
+   * Lists both built-in `@mastra/core/skills` inline skills and any filesystem
+   * `SKILL.md` entries discovered by `Workspace.skills`.
+   */
+  async listSkills(): Promise<ChatWorkspaceSkillSummary[]> {
+    const results: ChatWorkspaceSkillSummary[] = Array.from(this.inlineSkills.values()).map(
+      (s) => ({
+        name: s.name,
+        description: s.description,
+        source: "inline" as const,
+      }),
+    );
+
+    try {
+      await this.ensureInitialized();
+      const wsSkills = (await this.workspace.skills?.list()) ?? [];
+      for (const s of wsSkills) {
+        if (!this.inlineSkills.has(s.name)) {
+          results.push({
+            name: s.name,
+            description: s.description,
+            source: "workspace" as const,
+            ...(s.path ? { path: s.path } : {}),
+          });
+        }
+      }
+    } catch {
+      // Optional skill directories may not exist yet inside basePath.
+    }
+
+    return results;
+  }
+
+  /**
+   * Builds a concise prompt addendum listing active Chat-mode inline skills
+   * so `matrixChat` can leverage them alongside Workspace tools.
+   */
+  buildInlineSkillsPrompt(): string {
+    const skills = this.getInlineSkills();
+    if (skills.length === 0) return "";
+    return [
+      "Active Chat Mode Skills (@mastra/core/skills):",
+      ...skills.map((s) => `- ${s.name}: ${s.description}`),
+    ].join("\n");
+  }
+
+  async destroy(): Promise<void> {
+    await this.workspace.destroy().catch(() => {});
+  }
+
+  getStatus(): {
+    mode: "chat-only";
+    engine: "@mastra/core/workspace";
+    skillsEngine: "@mastra/core/skills";
+    id: string;
+    basePath: string;
+    status: WorkspaceStatus;
+    hasFilesystem: boolean;
+    hasSandbox: boolean;
+    skillPaths: string[];
+    inlineSkillCount: number;
+  } {
+    return {
+      mode: this.mode,
+      engine: "@mastra/core/workspace",
+      skillsEngine: "@mastra/core/skills",
+      id: this.workspace.id,
+      basePath: this.basePath,
+      status: this.workspace.status,
+      hasFilesystem: Boolean(this.workspace.filesystem),
+      hasSandbox: Boolean(this.workspace.sandbox),
+      skillPaths: [...this.skillPaths],
+      inlineSkillCount: this.inlineSkills.size,
+    };
+  }
+}
