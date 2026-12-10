@@ -3,6 +3,7 @@ import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import { RequestContext } from "@mastra/core/request-context";
 import { InMemoryStore } from "@mastra/core/storage";
+import { Memory } from "@mastra/memory";
 import { MockLanguageModelV2 } from "ai/test";
 import { Hono } from "hono";
 import { MatrixDurableLoopEngine } from "../src/durable/mastra-durable-loop.ts";
@@ -303,6 +304,11 @@ describe("Mastra Advanced Capabilities (Durable/Loop, Orchestration, Semantic, H
         body: JSON.stringify({ sessionId: "rest-chat-1" }),
       });
       expect(createSessionRes.status).toBe(201);
+      const createSessionJson = (await createSessionRes.json()) as {
+        sessionId: string;
+        resourceId: string;
+      };
+      expect(createSessionJson.resourceId).toBe("matrix-chat");
 
       const switchModeRes = await app.request("/api/mastra/matrix/harness/sessions/rest-chat-1/mode", {
         method: "POST",
@@ -342,5 +348,46 @@ describe("Mastra Advanced Capabilities (Durable/Loop, Orchestration, Semantic, H
     } finally {
       orchestrationEngine.dispose();
     }
+  });
+
+  test("Chat Mode Harness syncChatTurn aligns thread resourceId with Agent memory stream", async () => {
+    const storage = new InMemoryStore({ id: "harness-memory-align-store" });
+    const memory = new Memory({
+      storage: storage as unknown as NonNullable<ConstructorParameters<typeof Memory>[0]>["storage"],
+    });
+    const mastra = new Mastra({ storage });
+    const resourceId = "matrix-chat";
+
+    const harnessEngine = new MatrixMastraHarnessEngine({
+      mastra,
+      storage,
+      memory: memory as unknown as NonNullable<
+        ConstructorParameters<typeof MatrixMastraHarnessEngine>[0]
+      >["memory"],
+      resourceId,
+    });
+
+    const chatAgent = new Agent({
+      id: "matrix-chat-align-test",
+      name: "Matrix Chat Align Test",
+      instructions: "Be concise.",
+      model: makeMockModel("Aligned reply"),
+      memory: memory as unknown as NonNullable<ConstructorParameters<typeof Agent>[0]>["memory"],
+      browser: harnessEngine.getBrowser(),
+    });
+    mastra.addAgent(chatAgent, "matrixChat");
+    harnessEngine.bindChatAgent(chatAgent, mastra);
+
+    const threadId = "98cd96a2-8890-426e-8890-e6aa042fc6d8";
+    await harnessEngine.syncChatTurn(threadId, threadId, resourceId);
+
+    const stream = await chatAgent.stream("Hello", {
+      memory: {
+        thread: { id: threadId, title: "Test Chat" },
+        resource: resourceId,
+      },
+    });
+    const reply = await stream.text;
+    expect(reply).toContain("Aligned reply");
   });
 });

@@ -403,7 +403,7 @@ export class MatrixMemoryEngine {
     this.config = deps.config;
     this.embedder = deps.embedder;
     this.modelRouter = deps.modelRouter;
-    this.resourceId = deps.config.MEMORY_RESOURCE_ID || "matrix-default-user";
+    this.resourceId = deps.config.MEMORY_RESOURCE_ID || "matrix-chat";
 
     this.storage = deps.storage ?? createMatrixMastraStorage(deps.config, deps.pool);
     this.storageLabel =

@@ -70,7 +70,7 @@ export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthentic
     });
     this.expectedToken = options.token?.trim() ?? "";
     this.enabled = Boolean(options.enabled && this.expectedToken.length > 0);
-    this.resourceId = options.resourceId ?? "matrix-default-user";
+    this.resourceId = options.resourceId ?? "matrix-chat";
     this.extraTokens = new Map(Object.entries(options.extraTokens ?? {}));
   }
 

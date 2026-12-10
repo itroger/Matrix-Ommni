@@ -264,6 +264,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const semanticEngine = new MatrixSemanticEngine({ mastra });
   const harnessEngine = new MatrixMastraHarnessEngine({
     basePath: config.OPENCODE_DEFAULT_WORKSPACE || process.cwd(),
+    resourceId: memoryEngine.getResourceId(),
     mastra,
     storage: memoryEngine.getStorage() as unknown as NonNullable<
       ConstructorParameters<typeof MatrixMastraHarnessEngine>[0]

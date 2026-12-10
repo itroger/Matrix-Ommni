@@ -58,7 +58,7 @@ public actor OmniAPIClient {
     /// Fixed identifiers used by the server's Matrix memory engine for the
     /// resource-scoped working-memory anchor thread.
     private static let matrixAgentId = "matrixChat"
-    private static let matrixResourceId = "matrix-default-user"
+    private static let matrixResourceId = "matrix-chat"
     private static let workingMemoryThreadId = "matrix-working-memory-anchor"
 
     public init(config: OmniServerConfiguration, session: URLSession = .shared) {

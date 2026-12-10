@@ -171,7 +171,7 @@ const EnvSchema = z.object({
 
   // Mastra Memory (@mastra/memory + @mastra/pg): automatic thread management,
   // structured Working Memory, semantic recall, and Memory Processors.
-  MEMORY_RESOURCE_ID: z.string().default("matrix-default-user"),
+  MEMORY_RESOURCE_ID: z.string().default("matrix-chat"),
   MEMORY_LAST_MESSAGES: z.coerce.number().int().positive().default(20),
   MEMORY_MAX_HISTORY_TOKENS: z.coerce.number().int().positive().default(12_000),
   MEMORY_SUMMARIZE_THRESHOLD_TOKENS: z.coerce.number().int().positive().default(16_000),

@@ -1072,7 +1072,14 @@ export class MastraChatEngine {
     //    runtime (skipped in PUP auto-image mode: the captioner carries no tools).
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
     if (!pupAutoImage && this.deps.harnessEngine) {
-      await this.deps.harnessEngine.syncChatTurn(session.id, session.id).catch(() => {});
+      const effectiveThreadId = session.mastraThreadId || session.id;
+      await this.deps.harnessEngine
+        .syncChatTurn(
+          session.id,
+          effectiveThreadId,
+          this.deps.memoryEngine.getResourceId(),
+        )
+        .catch(() => {});
     }
     const mcpTools = pupAutoImage
       ? {}

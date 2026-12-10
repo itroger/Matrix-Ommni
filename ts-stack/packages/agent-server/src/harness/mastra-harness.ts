@@ -338,6 +338,8 @@ export class MatrixMacOSBrowser extends MastraBrowser {
 
 export interface MatrixMastraHarnessOptions {
   basePath?: string;
+  /** Default memory resourceId shared with Chat Mode memory (defaults to "matrix-chat"). */
+  resourceId?: string;
   /** Unified Mastra instance shared with Chat Mode. */
   mastra?: Mastra;
   /** Storage backend for Chat Mode Harness sessions & threads. */
@@ -365,6 +367,7 @@ export interface MatrixMastraHarnessOptions {
  */
 export class MatrixMastraHarnessEngine {
   private readonly basePath: string;
+  private readonly resourceId: string;
   private mastra?: Mastra;
   private readonly storage?: MastraCompositeStore;
   private readonly memory?: MastraMemory;
@@ -378,6 +381,7 @@ export class MatrixMastraHarnessEngine {
 
   constructor(options: MatrixMastraHarnessOptions = {}) {
     this.basePath = options.basePath ?? process.cwd();
+    this.resourceId = options.resourceId ?? "matrix-chat";
     this.mastra = options.mastra;
     this.storage = options.storage;
     this.memory = options.memory;
@@ -430,7 +434,7 @@ export class MatrixMastraHarnessEngine {
 
     const harness = new Harness<{ activeMode?: MatrixChatHarnessModeId }>({
       id: "matrix-chat-harness",
-      resourceId: "matrix-chat",
+      resourceId: this.resourceId,
       agent: chatAgent,
       ...(this.storage ? { storage: this.storage } : {}),
       ...(this.memory ? { memory: this.memory } : {}),
@@ -503,7 +507,7 @@ export class MatrixMastraHarnessEngine {
     this.browser.setCurrentThread(params.threadId ?? params.sessionId);
     const session = await harness.createSession({
       id: params.sessionId,
-      resourceId: params.resourceId ?? "matrix-chat",
+      resourceId: params.resourceId ?? this.resourceId,
       threadId: params.threadId ?? params.sessionId,
       createInitialThread: true,
       browser: this.browser,
@@ -548,13 +552,18 @@ export class MatrixMastraHarnessEngine {
    * pointer at the start of a real Chat Mode turn. Best-effort so storage or
    * init errors never break chat replies.
    */
-  async syncChatTurn(sessionId: string, threadId?: string): Promise<void> {
+  async syncChatTurn(
+    sessionId: string,
+    threadId?: string,
+    resourceId?: string,
+  ): Promise<void> {
     const effectiveThreadId = threadId ?? sessionId;
     this.browser.setCurrentThread(effectiveThreadId);
     if (!this.harness) return;
     await this.getOrCreateChatSession({
       sessionId,
       threadId: effectiveThreadId,
+      resourceId: resourceId ?? this.resourceId,
     });
   }
 

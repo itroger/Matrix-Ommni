@@ -132,7 +132,7 @@ export interface ChatWorkspaceSkillSummary {
 const MATRIX_API = "/api/mastra/matrix";
 const NATIVE_API = "/api/mastra";
 const MATRIX_AGENT_ID = "matrixChat";
-const MATRIX_RESOURCE_ID = "matrix-default-user";
+const MATRIX_RESOURCE_ID = "matrix-chat";
 const WORKING_MEMORY_THREAD_ID = "matrix-working-memory-anchor";
 
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
