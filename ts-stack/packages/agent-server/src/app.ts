@@ -1,7 +1,6 @@
 import type { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
 import type { Observability } from "@mastra/observability";
-import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import {
@@ -123,13 +122,6 @@ function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 }
 
-function tokensMatch(actual: string, expected: string): boolean {
-  const actualBytes = Buffer.from(actual, "utf8");
-  const expectedBytes = Buffer.from(expected, "utf8");
-  if (actualBytes.length !== expectedBytes.length) return false;
-  return timingSafeEqual(actualBytes, expectedBytes);
-}
-
 export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime {
   const app = new Hono();
   const embedder = new EmbeddingProvider(config);
@@ -180,7 +172,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   const configuredToken = config.OMNI_AUTH_TOKEN?.trim() ?? "";
   const authResolution = resolveLocalAuthToken(configuredToken);
-  const authEnabled = authResolution.persisted && authResolution.token.length > 0;
+  const tokenPersisted = authResolution.persisted && authResolution.token.length > 0;
 
   const deployer = createMastraDeployer(config);
   const observability = createMatrixObservability(config);
@@ -190,6 +182,11 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     token: authResolution.token,
     tokenPersisted: authResolution.persisted,
   });
+  // Single source of truth for the local security boundary: the AuthProvider
+  // decides whether bearer auth is enforced (config flag + persisted token).
+  // Matrix routes and WebSocket upgrades must never re-derive it from the raw
+  // token, otherwise the two checks can diverge.
+  const authEnabled = authProvider.isEnabled();
   const channelProvider = new MatrixWebhookChannelProvider();
   const scheduleLifecycleLog: ScheduleLifecycleRecord[] = [];
 
@@ -387,21 +384,25 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // Never silently expose an unauthenticated API outside the loopback interface.
   if (!isLoopbackHost(config.OMNI_HOST) && !authEnabled) {
     throw new Error(
-      `Refusing to bind Matrix Agent to non-loopback host "${config.OMNI_HOST}" without a persisted auth token.`,
+      `Refusing to bind Matrix Agent to non-loopback host "${config.OMNI_HOST}" without enabled bearer authentication (check OMNI_AUTH_TOKEN / MASTRA_AUTH_ENABLED).`,
     );
   }
 
-  if (authEnabled && authResolution.source === "generated") {
+  if (tokenPersisted && authResolution.source === "generated") {
     console.info(
       `[Matrix Agent] Generated a local auth token in the macOS Keychain ` +
         `(service "${LOCAL_AUTH_KEYCHAIN_SERVICE}", account "${LOCAL_AUTH_KEYCHAIN_ACCOUNT}").`,
     );
   }
-  if (!authEnabled) {
+  if (!tokenPersisted) {
     console.warn(
       `[Matrix Agent] Could not persist an auth token to the macOS Keychain ` +
         `(${LOCAL_AUTH_KEYCHAIN_SERVICE} / ${LOCAL_AUTH_KEYCHAIN_ACCOUNT}); ` +
         `API access is limited to loopback + Host/Origin checks only.`,
+    );
+  } else if (!authEnabled) {
+    console.warn(
+      `[Matrix Agent] MASTRA_AUTH_ENABLED=false; local bearer authentication is disabled.`,
     );
   }
 
@@ -456,27 +457,20 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     }
     // Let MastraServer handle auth for native Mastra API routes when authProvider is enabled
     const isNativeMastraRoute =
-      authProvider.isEnabled() &&
-      (reqPath === config.MASTRA_API_PREFIX ||
-        (reqPath.startsWith(`${config.MASTRA_API_PREFIX}/`) &&
-          !reqPath.startsWith(`${matrixRoutePrefix}/`) &&
-          reqPath !== matrixRoutePrefix));
+      reqPath === config.MASTRA_API_PREFIX ||
+      (reqPath.startsWith(`${config.MASTRA_API_PREFIX}/`) &&
+        !reqPath.startsWith(`${matrixRoutePrefix}/`) &&
+        reqPath !== matrixRoutePrefix);
     if (isNativeMastraRoute) {
       return next();
     }
     const authHeader = c.req.header("Authorization") ?? "";
-    if (authProvider.isEnabled()) {
-      const user = await authProvider.authenticateToken(
-        authHeader,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        c.req.raw as any,
-      );
-      if (!user || !authProvider.authorizeUser(user, c.req.raw as any)) {
-        return c.json({ error: "Unauthorized" }, 401);
-      }
-      return next();
-    }
-    if (!tokensMatch(authHeader, `Bearer ${authResolution.token}`)) {
+    const user = await authProvider.authenticateToken(
+      authHeader,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      c.req.raw as any,
+    );
+    if (!user || !authProvider.authorizeUser(user, c.req.raw as any)) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     return next();
@@ -591,11 +585,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       const authHeader = req.headers.get("authorization") ?? "";
       const url = new URL(req.url);
       const queryToken = url.searchParams.get("token") ?? "";
-      const authorized = authProvider.isEnabled()
-        ? authProvider.verifyTokenSync(authHeader) ||
-          (queryToken.length > 0 && authProvider.verifyTokenSync(queryToken))
-        : tokensMatch(authHeader, `Bearer ${authResolution.token}`) ||
-          (queryToken.length > 0 && tokensMatch(queryToken, authResolution.token));
+      const authorized =
+        authProvider.verifyTokenSync(authHeader) ||
+        (queryToken.length > 0 && authProvider.verifyTokenSync(queryToken));
       if (!authorized) {
         return { ok: false, status: 401, error: "Unauthorized" };
       }
