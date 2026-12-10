@@ -44,7 +44,7 @@ export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSche
 export const InteractionModeSchema = z.enum(["chat", "code"]);
 export type InteractionMode = z.infer<typeof InteractionModeSchema>;
 
-/** No "auto" tier in the live protocol; legacy DB rows storing "auto" are normalized by the model router. */
+/** Explicit model routing tier (local MLX or DeepSeek cloud). */
 export const ModelTierSchema = z.enum(["local", "cloud-fast", "cloud-reasoning"]);
 export type ModelTier = z.infer<typeof ModelTierSchema>;
 

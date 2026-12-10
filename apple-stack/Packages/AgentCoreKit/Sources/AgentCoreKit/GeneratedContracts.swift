@@ -103,7 +103,7 @@ public enum ClientPlatform: String, Codable, Sendable, CaseIterable {
     case ios
 }
 
-/// No "auto" tier in the live protocol; legacy DB rows storing "auto" are normalized by the model router.
+/// Explicit model routing tier (local MLX or DeepSeek cloud).
 public enum ModelTier: String, Codable, Sendable, CaseIterable {
     case local
     case cloudFast = "cloud-fast"

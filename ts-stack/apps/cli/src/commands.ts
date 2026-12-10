@@ -37,7 +37,7 @@ export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
   {
     name: "tier",
     aliases: ["model", "m", "models"],
-    usage: "/tier [auto|local|cloud-fast|cloud-reasoning]",
+    usage: "/tier [local|cloud-fast|cloud-reasoning]",
     category: "Mode & Model",
     keybindHint: "ctrl+k",
     description: "切换模型路由档位（本地 MLX / DeepSeek / Claude）",

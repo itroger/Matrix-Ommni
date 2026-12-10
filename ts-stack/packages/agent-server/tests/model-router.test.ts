@@ -10,6 +10,11 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(ModelTierSchema.safeParse("auto").success).toBe(false);
   });
 
+  test("ModelRouter rejects the removed auto tier instead of normalizing it", () => {
+    const router = new ModelRouter(loadCoreConfig({}));
+    expect(() => router.normalizeTier("auto" as never, "code")).toThrow("Unsupported model tier");
+  });
+
   test("ModelRouter lists only explicit MLX and cloud models", () => {
     const config = loadCoreConfig({
       DEEPSEEK_API_KEY: "test-deepseek-key",

@@ -54,7 +54,7 @@ bun contracts/codegen/generate.ts --check
   - `mastra.ts`：保留跨字段 refine（workflow 输入必须为对象；RAG ingest 必须 path/content 二选一；`overlap < chunkSize`）及自由 record 的 `RunWorkflowRequest` / `ResumeWorkflowRequest`。
   - `model-display.ts`、`transcript-groups.ts`、`local-auth.ts`、`local-access.ts`：纯客户端逻辑，无线缆类型。
 - **Swift** `AgentCoreKit/Sources/AgentCoreKit/Contracts.swift`：
-  - 历史类型别名（`OmniSession = Session` 等）、宽容解码助手（`JSONValue`、`FormAnswerValue`）、`ModelTier` 未知值兜底 `init(from:)`、`ModelDisplayName`、`TranscriptGrouping`、`QuestionAnswers`、`OmniSSEEvent` 枚举（带 legacy 事件名兼容）、`ConnectionState`、计算型 `Identifiable` 扩展。
+  - 历史类型别名（`OmniSession = Session` 等）、宽容解码助手（`JSONValue`、`FormAnswerValue`）、`ModelDisplayName`、`TranscriptGrouping`、`QuestionAnswers`、`OmniSSEEvent` 枚举（带 legacy 事件名兼容）、`ConnectionState`、计算型 `Identifiable` 扩展。
 
 ## CI 守卫
 

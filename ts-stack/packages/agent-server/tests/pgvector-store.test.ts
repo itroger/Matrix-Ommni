@@ -35,7 +35,7 @@ function storeWith(pool: FakePool): PgVectorStore {
 const NOW = "2026-01-02T03:04:05.000Z";
 
 describe("PgVectorStore row mapping and SQL contract", () => {
-  test("createSession maps a session row and unknown tiers fall back per mode", async () => {
+  test("createSession maps the stored model tier without normalization", async () => {
     const sessionRow = {
       id: "session-1",
       mode: "code",
@@ -43,7 +43,7 @@ describe("PgVectorStore row mapping and SQL contract", () => {
       workspace_path: "/tmp/ws",
       mastra_thread_id: "mastra-1",
       opencode_session_id: "ses_1",
-      model_tier: "auto",
+      model_tier: "cloud-reasoning",
       created_at: NOW,
       updated_at: NOW,
     };
@@ -64,7 +64,7 @@ describe("PgVectorStore row mapping and SQL contract", () => {
       workspacePath: "/tmp/ws",
       mastraThreadId: "mastra-1",
       opencodeSessionId: "ses_1",
-      modelTier: "cloud-fast",
+      modelTier: "cloud-reasoning",
       createdAt: NOW,
       updatedAt: NOW,
     });

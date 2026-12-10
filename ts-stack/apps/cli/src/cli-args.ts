@@ -169,7 +169,7 @@ Options:
       --token <token>       Bearer auth token (env: OMNI_AUTH_TOKEN)
   -m, --mode <chat|code>    Initial mode: chat or code
       --code / --chat       Shorthand for --mode code / --mode chat
-      --tier <tier>         Model tier: auto | local | cloud-fast | cloud-reasoning
+      --tier <tier>         Model tier: local | cloud-fast | cloud-reasoning
   -C, --dir <path>          Workspace directory for Code Mode (default: cwd)
   -s, --session <id>        Resume an existing session ID
   -t, --theme <name>        Color theme: matrix | opencode | tokyonight | catppuccin
@@ -181,7 +181,7 @@ Options:
 Keybindings (Fullscreen OpenTUI):
   Tab                       Switch mode seamlessly (Chat <-> Code)
   Ctrl+P                    Open global Command Palette
-  Ctrl+K                    Switch Model Tier (auto / local MLX / DeepSeek / Claude)
+  Ctrl+K                    Switch Model Tier (local MLX / DeepSeek)
   Ctrl+S                    Switch / browse sessions
   Ctrl+B                    Toggle right context sidebar
   Ctrl+O                    Expand / collapse tool & diff details

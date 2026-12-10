@@ -333,14 +333,6 @@ extension InteractionMode {
 }
 
 extension ModelTier {
-    /// Legacy DB rows may still store `"auto"`; unknown tiers fall back to
-    /// `.local` instead of failing the whole event decode.
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = try container.decode(String.self)
-        self = ModelTier(rawValue: raw) ?? .local
-    }
-
     public var sourceBadge: String {
         switch self {
         case .local: return "MLX"

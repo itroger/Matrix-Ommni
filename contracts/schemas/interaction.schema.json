@@ -16,7 +16,7 @@
     "ModelTier": {
       "type": "string",
       "enum": ["local", "cloud-fast", "cloud-reasoning"],
-      "description": "No \"auto\" tier in the live protocol; legacy DB rows storing \"auto\" are normalized by the model router."
+      "description": "Explicit model routing tier (local MLX or DeepSeek cloud)."
     },
     "MessageRole": {
       "type": "string",

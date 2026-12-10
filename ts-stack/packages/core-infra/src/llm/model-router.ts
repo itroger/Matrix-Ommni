@@ -207,7 +207,7 @@ export class ModelRouter {
   }
 
   /**
-   * Lists explicitly selectable models across local MLX and the direct DeepSeek API (no "auto" tier).
+   * Lists explicitly selectable models across local MLX and the direct DeepSeek API.
    *
    * All configured MLX models are exposed (not just the mode's default) so
    * the UI can offer 12B / 26B / E4B in the same picker; `default` marks the one
@@ -244,18 +244,15 @@ export class ModelRouter {
     ];
   }
 
-  /**
-   * Normalizes a requested model tier into an explicit `"local"` or `"cloud-fast"` tier
-   * (also safely falling back if an older DB record still stores legacy `"auto"`).
-   */
-  normalizeTier(tier: ModelTier | string | undefined, mode: InteractionMode): "local" | "cloud-fast" {
-    if (tier === "cloud-fast" || tier === "cloud-reasoning") {
-      return this.cloudProvider ? "cloud-fast" : "local";
-    }
+  /** Resolves a contract model tier into the concrete `"local"` or `"cloud-fast"` route. */
+  normalizeTier(tier: ModelTier, _mode?: InteractionMode): "local" | "cloud-fast" {
     if (tier === "local") {
       return "local";
     }
-    return mode === "code" && this.cloudProvider ? "cloud-fast" : "local";
+    if (tier === "cloud-fast" || tier === "cloud-reasoning") {
+      return this.cloudProvider ? "cloud-fast" : "local";
+    }
+    throw new Error(`Unsupported model tier: ${String(tier)}`);
   }
 
   /**
@@ -268,7 +265,7 @@ export class ModelRouter {
    */
   resolve(
     tier: ModelTier,
-    mode: InteractionMode,
+    _mode: InteractionMode,
     overrideModelId?: string,
   ): ResolvedModel {
     if (overrideModelId && this.config.MLX_MODELS.includes(overrideModelId)) {
@@ -277,7 +274,7 @@ export class ModelRouter {
         : this.localModel(overrideModelId);
     }
 
-    const effectiveTier = this.normalizeTier(tier, mode);
+    const effectiveTier = this.normalizeTier(tier);
     if (effectiveTier === "cloud-fast" && this.cloudProvider && this.cloudSource) {
       return {
         provider: this.cloudSource,

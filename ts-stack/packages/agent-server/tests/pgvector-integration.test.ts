@@ -78,7 +78,7 @@ describe.skipIf(!enabled)("PgVectorStore against a live PostgreSQL + pgvector", 
     const session = await store.createSession({
       mode: "code",
       title: "CI approval session",
-      modelTier: "auto",
+      modelTier: "local",
     });
 
     const request = await store.createApprovalRequest({

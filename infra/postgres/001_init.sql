@@ -18,12 +18,20 @@ CREATE TABLE IF NOT EXISTS sessions (
     workspace_path      TEXT,
     mastra_thread_id    TEXT,
     opencode_session_id TEXT,
-    model_tier          TEXT NOT NULL CHECK (model_tier IN ('auto', 'local', 'cloud-fast', 'cloud-reasoning')) DEFAULT 'auto',
+    model_tier          TEXT NOT NULL CHECK (model_tier IN ('local', 'cloud-fast', 'cloud-reasoning')) DEFAULT 'local',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_updated_at ON sessions (updated_at DESC);
+
+-- Migrate databases initialized before the "auto" tier was removed: normalize
+-- legacy rows first, then align the column default and check constraint.
+UPDATE sessions SET model_tier = 'local' WHERE model_tier = 'auto';
+ALTER TABLE sessions ALTER COLUMN model_tier SET DEFAULT 'local';
+ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_model_tier_check;
+ALTER TABLE sessions ADD CONSTRAINT sessions_model_tier_check
+    CHECK (model_tier IN ('local', 'cloud-fast', 'cloud-reasoning'));
 
 -- 2. Unified conversation timeline across Chat Mode and Code Mode
 CREATE TABLE IF NOT EXISTS messages (

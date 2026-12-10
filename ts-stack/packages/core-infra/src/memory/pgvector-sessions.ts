@@ -12,13 +12,7 @@ import type {
 /** Maps a `sessions` row onto the public `Session` shape. */
 export function mapSessionRow(row: Record<string, unknown>): Session {
   const mode = row.mode as InteractionMode;
-  const rawTier = String(row.model_tier ?? "local");
-  const modelTier: ModelTier =
-    rawTier === "local" || rawTier === "cloud-fast" || rawTier === "cloud-reasoning"
-      ? rawTier
-      : mode === "code"
-        ? "cloud-fast"
-        : "local";
+  const modelTier = row.model_tier as ModelTier;
   return {
     id: String(row.id),
     mode,
