@@ -3,7 +3,6 @@ import type { OmniSSEEvent } from "@matrix-agent/shared-types";
 import { OmniClient } from "../src/index.ts";
 import {
   reduceOmniEvent,
-  webOmniReduceOptions,
   type OmniReduceContext,
   type OmniStreamState,
 } from "../src/omni-sse-reducer.ts";
@@ -157,7 +156,6 @@ describe("mode.switched SSE replay deduplication", () => {
       mode: "chat",
       metrics: { startMs: 0, chars: 0 },
       snapshotCutoff: new Map(),
-      options: webOmniReduceOptions,
     };
     const evt: OmniSSEEvent = {
       eventId: "mode-42",

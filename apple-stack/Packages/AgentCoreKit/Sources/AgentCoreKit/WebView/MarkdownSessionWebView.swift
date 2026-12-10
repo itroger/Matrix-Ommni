@@ -100,7 +100,7 @@ private struct WebViewRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
         // Re-assert transparency; AppKit can reset it on theme changes.
-        nsView.setValue(false, forKey: "drawsBackground")
+        nsView.underPageBackgroundColor = .clear
     }
 }
 #else

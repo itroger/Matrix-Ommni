@@ -39,22 +39,6 @@ final class SSEContractTests: XCTestCase {
         XCTAssertEqual(request.status, .pending)
     }
 
-    func testLegacyApprovalRequiredEventNameStillDecodes() throws {
-        let json = """
-        {
-          "eventId": "e-2",
-          "sessionId": "11111111-1111-4111-8111-111111111111",
-          "timestamp": "2026-12-04T00:00:00.000Z",
-          "type": "approval.required",
-          "payload": {"request": \(approvalRequestJSON)}
-        }
-        """
-
-        guard case .approvalRequired? = OmniSSEStream.decodeEvent(from: json) else {
-            return XCTFail("legacy approval.required should still decode")
-        }
-    }
-
     func testApprovalResolvedDecodesRequestPayload() throws {
         let json = """
         {
@@ -87,27 +71,6 @@ final class SSEContractTests: XCTestCase {
         }
         XCTAssertEqual(approvalId, "22222222-2222-4222-8222-222222222222")
         XCTAssertEqual(status, .approved)
-    }
-
-    func testApprovalResolvedSupportsLegacyPayload() throws {
-        let json = """
-        {
-          "eventId": "e-4",
-          "sessionId": "11111111-1111-4111-8111-111111111111",
-          "timestamp": "2026-12-04T00:00:00.000Z",
-          "type": "approval.resolved",
-          "payload": {
-            "approvalId": "22222222-2222-4222-8222-222222222222",
-            "status": "denied"
-          }
-        }
-        """
-
-        guard case .approvalResolved(_, let approvalId, let status)? = OmniSSEStream.decodeEvent(from: json) else {
-            return XCTFail("legacy approval.resolved payload should still decode")
-        }
-        XCTAssertEqual(approvalId, "22222222-2222-4222-8222-222222222222")
-        XCTAssertEqual(status, .denied)
     }
 
     func testMessagePartToolDecodes() throws {

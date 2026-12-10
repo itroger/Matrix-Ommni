@@ -16,7 +16,7 @@ import type {
 } from "@matrix-agent/shared-types";
 import { displayModelLabel } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { WebTranscriptEntry } from "../../hooks/use-omni-workbench.ts";
+import type { TranscriptEntry } from "@matrix-agent/client-sdk";
 import { cn } from "../../lib/cn.ts";
 import {
   ChatIcon,
@@ -131,7 +131,7 @@ function DiffChips({
  * a token delta re-renders exactly one row instead of the whole history.
  * Parents must keep the callback props referentially stable for this to hold.
  */
-const SystemRow = memo(function SystemRow({ entry }: { entry: WebTranscriptEntry }) {
+const SystemRow = memo(function SystemRow({ entry }: { entry: TranscriptEntry }) {
   return (
     <div className="flex items-center justify-center gap-3 py-1 font-mono text-[11px] text-ink-dim">
       <span className="h-px flex-1 bg-border/60" />
@@ -142,7 +142,7 @@ const SystemRow = memo(function SystemRow({ entry }: { entry: WebTranscriptEntry
 });
 
 interface UserRowProps {
-  entry: WebTranscriptEntry;
+  entry: TranscriptEntry;
   isRunning: boolean;
   onStartEdit: (idx: number, content: string) => void;
   onRecallMessage: (idx: number) => void;
@@ -180,7 +180,7 @@ const UserRow = memo(function UserRow({
 });
 
 interface AssistantRowProps {
-  entry: WebTranscriptEntry;
+  entry: TranscriptEntry;
   idx: number;
   isRunning: boolean;
   pendingForm: FormRequest | null;
@@ -326,7 +326,7 @@ const AssistantRow = memo(function AssistantRow({
 });
 
 export interface TranscriptViewProps {
-  entries: WebTranscriptEntry[];
+  entries: TranscriptEntry[];
   mode: InteractionMode;
   isRunning?: boolean;
   heroComposer?: ReactNode;

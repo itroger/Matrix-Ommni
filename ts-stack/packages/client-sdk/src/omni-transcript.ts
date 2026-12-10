@@ -143,17 +143,9 @@ export function reasoningFromParts(parts: TranscriptPart[]): string {
 export function assistantEntryIndex(
   entries: TranscriptEntry[],
   messageId: string | undefined,
-  fallbackOnUnmatched = false,
 ): number {
-  if (messageId) {
-    const index = entries.findIndex((entry) => entry.id === messageId);
-    if (index !== -1) return index;
-    if (!fallbackOnUnmatched) return -1;
-  }
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i]?.role === "assistant") return i;
-  }
-  return -1;
+  if (!messageId) return -1;
+  return entries.findIndex((entry) => entry.id === messageId);
 }
 
 export function finalizeRunningParts(

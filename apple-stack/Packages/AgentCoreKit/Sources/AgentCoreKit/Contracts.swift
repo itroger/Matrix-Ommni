@@ -9,19 +9,11 @@ import Foundation
 //     bun contracts/codegen/generate.ts
 //
 // This file only contains:
-//   - type aliases preserving the historical Omni* type names,
 //   - tolerant decoding helpers (JSONValue, FormAnswerValue),
 //   - display/grouping/question-answer client logic,
 //   - the OmniSSEEvent enum and its tolerant decode mapping,
 //   - pure UI enums (ConnectionState) and computed Identifiable ids.
 // ---------------------------------------------------------------------------
-
-// MARK: - Historical type aliases
-
-public typealias OmniSession = Session
-public typealias OmniMessage = Message
-public typealias OmniMessageMetadata = MessageMetadata
-public typealias OmniMessageError = MessageError
 
 // MARK: - Agent-server log streams
 //
@@ -796,10 +788,10 @@ public enum ConnectionState: String, Sendable, Equatable {
 
 /// Strongly-typed Swift 6 representation of Matrix Agent SSE events.
 /// The wire envelope/union is owned by contracts/schemas/sse-events.schema.json;
-/// this enum adds client tolerance (unknown event names, legacy aliases).
+/// this enum adds client tolerance for unknown event names.
 public enum OmniSSEEvent: Sendable {
     case heartbeat(sessionId: String, timestamp: String)
-    case sessionUpdated(session: OmniSession)
+    case sessionUpdated(session: Session)
     case messageStarted(sessionId: String, messageId: String, engine: EngineKind, modelId: String?)
     case messagePartStarted(
         sessionId: String,

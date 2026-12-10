@@ -18,21 +18,21 @@ describe("web model labels", () => {
 
   test("resolves local and cloud display metadata", () => {
     expect(
-      resolveModelDisplay("chat", "local", true, "deepseek-flash", undefined, "mlx/gemma-4-e4b"),
+      resolveModelDisplay("local", "deepseek-flash", "mlx/gemma-4-e4b"),
     ).toEqual({
       shortName: "Gemma 4 E4B OptiQ",
       fullModel: "mlx/gemma-4-e4b",
       source: "MLX",
     });
 
-    expect(resolveModelDisplay("chat", "cloud-fast", true, "deepseek-flash")).toEqual({
+    expect(resolveModelDisplay("cloud-fast", "deepseek-flash")).toEqual({
       shortName: "DeepSeek V4.1 Flash",
       fullModel: "deepseek-flash",
       source: "DeepSeek",
     });
 
     expect(
-      resolveModelDisplay("chat", "cloud-fast", true, "deepseek-v4-pro", "deepseek"),
+      resolveModelDisplay("cloud-fast", "deepseek-v4-pro"),
     ).toEqual({
       shortName: "DeepSeek V4 Pro",
       fullModel: "deepseek-v4-pro",

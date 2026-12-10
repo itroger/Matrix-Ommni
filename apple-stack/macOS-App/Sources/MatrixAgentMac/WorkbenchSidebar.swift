@@ -3,12 +3,12 @@ import SwiftUI
 
 extension MainWorkbenchView {
 
-    private var groupedSessions: [(bucket: HistoryBucket, items: [OmniSession])] {
+    private var groupedSessions: [(bucket: HistoryBucket, items: [Session])] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = store.modeSessions.filter {
             q.isEmpty || $0.title.lowercased().contains(q) || $0.id.lowercased().contains(q)
         }
-        var map: [HistoryBucket: [OmniSession]] = [:]
+        var map: [HistoryBucket: [Session]] = [:]
         for s in filtered {
             let b = HistoryBucket.bucket(for: s.updatedAt.isEmpty ? s.createdAt : s.updatedAt)
             map[b, default: []].append(s)
@@ -323,7 +323,7 @@ extension MainWorkbenchView {
         .buttonStyle(.wideHitPlain)
     }
 
-    private func sessionRow(_ session: OmniSession) -> some View {
+    private func sessionRow(_ session: Session) -> some View {
         let active = store.activeSession?.id == session.id
         let hovered = hoveredSessionId == session.id
         let isCode = session.mode == .code

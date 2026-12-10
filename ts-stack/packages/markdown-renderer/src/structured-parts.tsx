@@ -5,7 +5,7 @@ import { cn } from "./components.tsx";
 import { answerAtoms, resultText } from "./question-answers.ts";
 import { ChatIcon, CheckIcon, ChevronIcon, XIcon } from "./icons.tsx";
 
-/** Minimal tool shape shared by persisted parts and live `WebToolCall`s. */
+/** Minimal tool shape shared by persisted parts and live tool calls. */
 type ToolPart = Pick<Extract<TranscriptPart, { kind: "tool" }>, "args" | "result" | "status">;
 
 // ---------------------------------------------------------------------------

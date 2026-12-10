@@ -155,7 +155,7 @@ public struct OmniSSEStream: Sendable {
             return .heartbeat(sessionId: env.sessionId, timestamp: env.timestamp)
 
         case "session.updated":
-            struct P: Decodable { struct Body: Decodable { let session: OmniSession }; let payload: Body }
+            struct P: Decodable { struct Body: Decodable { let session: Session }; let payload: Body }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
             return .sessionUpdated(session: parsed.payload.session)
 
@@ -250,36 +250,19 @@ public struct OmniSSEStream: Sendable {
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
             return .codeDiff(sessionId: env.sessionId, diff: parsed.payload)
 
-        case "approval.requested", "approval.required":
+        case "approval.requested":
             struct P: Decodable { struct Body: Decodable { let request: ApprovalRequest }; let payload: Body }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
             return .approvalRequired(sessionId: env.sessionId, request: parsed.payload.request)
 
         case "approval.resolved":
-            struct P: Decodable {
-                struct Body: Decodable {
-                    let request: ApprovalRequest?
-                    let approvalId: String?
-                    let status: ApprovalStatus?
-                }
-                let payload: Body
-            }
+            struct P: Decodable { struct Body: Decodable { let request: ApprovalRequest }; let payload: Body }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
-            if let request = parsed.payload.request {
-                return .approvalResolved(
-                    sessionId: env.sessionId,
-                    approvalId: request.id,
-                    status: request.status
-                )
-            }
-            if let approvalId = parsed.payload.approvalId, let status = parsed.payload.status {
-                return .approvalResolved(
-                    sessionId: env.sessionId,
-                    approvalId: approvalId,
-                    status: status
-                )
-            }
-            return nil
+            return .approvalResolved(
+                sessionId: env.sessionId,
+                approvalId: parsed.payload.request.id,
+                status: parsed.payload.request.status
+            )
 
         case "form.requested":
             struct P: Decodable { struct Body: Decodable { let form: FormRequest }; let payload: Body }

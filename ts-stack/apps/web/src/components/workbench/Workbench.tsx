@@ -104,7 +104,6 @@ export function Workbench() {
 
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
   const cloudModel = wb.health?.services.cloud?.model;
-  const cloudProvider = wb.health?.services.cloud?.provider;
   const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
 
   const handleRecall = useCallback(
@@ -133,7 +132,6 @@ export function Workbench() {
       chatSkills: wb.chatSkills,
       cloudConfigured,
       cloudModel,
-      cloudProvider,
       mlxReady,
       externalDraft,
       onSend: wb.sendMessage,
@@ -157,7 +155,6 @@ export function Workbench() {
       wb.chatSkills,
       cloudConfigured,
       cloudModel,
-      cloudProvider,
       mlxReady,
       externalDraft,
       wb.sendMessage,

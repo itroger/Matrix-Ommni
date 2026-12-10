@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createAudioCaptureNode } from "../lib/audio-capture-worklet.ts";
 import { WhisperClient } from "../lib/whisper-client.ts";
 
 /**
@@ -17,7 +18,7 @@ import { WhisperClient } from "../lib/whisper-client.ts";
  */
 
 const TARGET_SAMPLE_RATE = 16000;
-const SCRIPT_BUFFER_SIZE = 4096;
+const CAPTURE_CHUNK_SIZE = 4096;
 /** Cap recorded PCM buffer at 5 minutes to prevent unbounded memory growth. */
 const MAX_RECORDING_SAMPLES = TARGET_SAMPLE_RATE * 60 * 5;
 /** Re-transcribe the full session buffer on this cadence (ms). */
@@ -64,7 +65,7 @@ interface MicSession {
   context: AudioContext;
   stream: MediaStream;
   mediaSource: MediaStreamAudioSourceNode;
-  processor: ScriptProcessorNode;
+  processor: AudioWorkletNode;
   mute: GainNode;
 }
 
@@ -124,7 +125,8 @@ export function useWhisperRecognition({
     const mic = micRef.current;
     micRef.current = null;
     if (!mic) return;
-    mic.processor.onaudioprocess = null;
+    mic.processor.port.postMessage("stop");
+    mic.processor.port.onmessage = null;
     try {
       mic.mediaSource.disconnect();
       mic.processor.disconnect();
@@ -225,7 +227,7 @@ export function useWhisperRecognition({
       .getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       })
-      .then((stream) => {
+      .then(async (stream) => {
         if (!listeningRef.current || seq !== sessionSeqRef.current) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -237,33 +239,53 @@ export function useWhisperRecognition({
         // downsample manually per chunk.
         const context = new AudioContextCtor({ sampleRate: TARGET_SAMPLE_RATE });
         const mediaSource = context.createMediaStreamSource(stream);
-        const processor = context.createScriptProcessor(SCRIPT_BUFFER_SIZE, 1, 1);
         const mute = context.createGain();
         mute.gain.value = 0;
-        mediaSource.connect(processor);
-        processor.connect(mute);
-        mute.connect(context.destination);
-        processor.onaudioprocess = (event) => {
-          if (!listeningRef.current) return;
-          const remaining = MAX_RECORDING_SAMPLES - chunkSamplesRef.current;
-          if (remaining <= 0) return;
-          const input = event.inputBuffer.getChannelData(0);
-          const rate = context.sampleRate;
-          const downsampled =
-            rate === TARGET_SAMPLE_RATE
-              ? new Float32Array(input)
-              : resampleLinear(input, rate, TARGET_SAMPLE_RATE);
-          if (downsampled.length === 0) return;
-          const bounded =
-            downsampled.length > remaining ? downsampled.subarray(0, remaining) : downsampled;
-          chunksRef.current.push(bounded);
-          chunkSamplesRef.current += bounded.length;
-        };
-        micRef.current = { context, stream, mediaSource, processor, mute };
+        try {
+          const processor = await createAudioCaptureNode(context, CAPTURE_CHUNK_SIZE);
+          if (!listeningRef.current || seq !== sessionSeqRef.current) {
+            processor.disconnect();
+            mediaSource.disconnect();
+            mute.disconnect();
+            stream.getTracks().forEach((track) => track.stop());
+            void context.close().catch(() => undefined);
+            return;
+          }
+          mediaSource.connect(processor);
+          processor.connect(mute);
+          mute.connect(context.destination);
+          processor.port.onmessage = (event: MessageEvent) => {
+            if (!listeningRef.current) return;
+            const remaining = MAX_RECORDING_SAMPLES - chunkSamplesRef.current;
+            if (remaining <= 0) return;
+            const input = event.data as Float32Array;
+            const rate = context.sampleRate;
+            const downsampled =
+              rate === TARGET_SAMPLE_RATE
+                ? new Float32Array(input)
+                : resampleLinear(input, rate, TARGET_SAMPLE_RATE);
+            if (downsampled.length === 0) return;
+            const bounded =
+              downsampled.length > remaining ? downsampled.subarray(0, remaining) : downsampled;
+            chunksRef.current.push(bounded);
+            chunkSamplesRef.current += bounded.length;
+          };
+          micRef.current = { context, stream, mediaSource, processor, mute };
+        } catch (error) {
+          mediaSource.disconnect();
+          mute.disconnect();
+          stream.getTracks().forEach((track) => track.stop());
+          void context.close().catch(() => undefined);
+          throw error;
+        }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (seq !== sessionSeqRef.current) return;
-        setError("麦克风权限被拒绝，请在浏览器地址栏允许麦克风后重试");
+        setError(
+          error instanceof Error && error.message.includes("AudioWorklet")
+            ? "当前浏览器不支持语音采集（AudioWorklet）"
+            : "麦克风权限被拒绝，请在浏览器地址栏允许麦克风后重试",
+        );
         void finishSession("error");
       });
 

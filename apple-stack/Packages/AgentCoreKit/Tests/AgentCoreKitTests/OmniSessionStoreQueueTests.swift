@@ -12,7 +12,7 @@ final class OmniSessionStoreQueueTests: XCTestCase {
         )
         let store = OmniSessionStore(configuration: config, platform: .macos)
         store.adoptSession(
-            OmniSession(
+            Session(
                 id: sessionId,
                 mode: .chat,
                 title: "queue",

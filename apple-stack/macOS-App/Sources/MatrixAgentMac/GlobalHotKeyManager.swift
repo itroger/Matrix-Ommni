@@ -1,9 +1,11 @@
 import AppKit
-import Carbon.HIToolbox
 
-/// Registers global macOS hotkeys via Carbon HIToolbox:
-/// - `Option + Space`       -> Open Launcher in Chat Mode
+/// Registers global macOS hotkeys via `NSEvent` monitors:
+/// - `Option + Space`         -> Open Launcher in Chat Mode
 /// - `Option + Shift + Space` -> Open Launcher in Code Mode
+///
+/// Global key monitoring requires the app to be trusted for Accessibility
+/// (the app already asks for it when reading the frontmost selection).
 @MainActor
 public final class GlobalHotKeyManager {
     public enum Trigger: Sendable {
@@ -11,85 +13,62 @@ public final class GlobalHotKeyManager {
         case code
     }
 
-    private var chatHotKeyRef: EventHotKeyRef?
-    private var codeHotKeyRef: EventHotKeyRef?
-    private var eventHandlerRef: EventHandlerRef?
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
     private var onTrigger: (@MainActor (Trigger) -> Void)?
-
-    private static weak var sharedInstance: GlobalHotKeyManager?
 
     public init() {}
 
     public func register(onTrigger: @escaping @MainActor (Trigger) -> Void) {
+        unregister()
         self.onTrigger = onTrigger
-        Self.sharedInstance = self
 
-        var eventSpec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-
-        let callback: EventHandlerUPP = { _, event, _ in
-            guard let event else { return noErr }
-            var hotKeyID = EventHotKeyID()
-            let status = GetEventParameter(
-                event,
-                EventParamName(kEventParamDirectObject),
-                EventParamType(typeEventHotKeyID),
-                nil,
-                MemoryLayout<EventHotKeyID>.size,
-                nil,
-                &hotKeyID
-            )
-            guard status == noErr else { return status }
-            let id = hotKeyID.id
-            Task { @MainActor in
-                if id == 1 {
-                    GlobalHotKeyManager.sharedInstance?.onTrigger?(.chat)
-                } else if id == 2 {
-                    GlobalHotKeyManager.sharedInstance?.onTrigger?(.code)
-                }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let isRepeat = event.isARepeat
+            MainActor.assumeIsolated {
+                _ = self?.handle(keyCode: keyCode, flags: flags, isRepeat: isRepeat)
             }
-            return noErr
         }
 
-        InstallEventHandler(
-            GetApplicationEventTarget(),
-            callback,
-            1,
-            &eventSpec,
-            nil,
-            &eventHandlerRef
-        )
-
-        let signature: OSType = 0x4D545831 // "MTX1"
-        let spaceKeyCode = UInt32(kVK_Space)
-
-        RegisterEventHotKey(
-            spaceKeyCode,
-            UInt32(optionKey),
-            EventHotKeyID(signature: signature, id: 1),
-            GetApplicationEventTarget(),
-            0,
-            &chatHotKeyRef
-        )
-
-        RegisterEventHotKey(
-            spaceKeyCode,
-            UInt32(optionKey | shiftKey),
-            EventHotKeyID(signature: signature, id: 2),
-            GetApplicationEventTarget(),
-            0,
-            &codeHotKeyRef
-        )
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let isRepeat = event.isARepeat
+            let handled = MainActor.assumeIsolated {
+                self?.handle(keyCode: keyCode, flags: flags, isRepeat: isRepeat) ?? false
+            }
+            return handled ? nil : event
+        }
     }
 
     public func unregister() {
-        if let ref = chatHotKeyRef { UnregisterEventHotKey(ref) }
-        if let ref = codeHotKeyRef { UnregisterEventHotKey(ref) }
-        if let handler = eventHandlerRef { RemoveEventHandler(handler) }
-        chatHotKeyRef = nil
-        codeHotKeyRef = nil
-        eventHandlerRef = nil
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        globalMonitor = nil
+        localMonitor = nil
+        onTrigger = nil
+    }
+
+    /// Returns true when the event matched a registered hotkey.
+    private func handle(
+        keyCode: UInt16,
+        flags: NSEvent.ModifierFlags,
+        isRepeat: Bool
+    ) -> Bool {
+        // Space (49) + only the modifiers we care about, so Caps Lock and
+        // other incidental flags do not block the shortcut.
+        let relevant = flags.intersection([.option, .shift, .command, .control])
+        guard !isRepeat, keyCode == 49 else { return false }
+        if relevant == [.option] {
+            onTrigger?(.chat)
+            return true
+        }
+        if relevant == [.option, .shift] {
+            onTrigger?(.code)
+            return true
+        }
+        return false
     }
 }

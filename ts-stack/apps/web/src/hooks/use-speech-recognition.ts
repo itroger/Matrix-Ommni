@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Voice input via the browser-native Web Speech API
- * (`SpeechRecognition` / `webkitSpeechRecognition`).
+ * Voice input via the browser-native Web Speech API (`SpeechRecognition`).
  *
  * Click-to-toggle interaction: `toggle()` starts a session; the recognized
  * text is streamed back through `onUpdate(committed, interim)` while
@@ -51,11 +50,8 @@ type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 function getRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+  return (window as unknown as { SpeechRecognition?: SpeechRecognitionCtor })
+    .SpeechRecognition ?? null;
 }
 
 function isRecognitionCtor(value: unknown): value is SpeechRecognitionCtor {

@@ -8,7 +8,6 @@ import {
   type OmniClient,
   type OmniStreamState,
   reduceOmniEvent,
-  webOmniReduceOptions,
 } from "@matrix-agent/client-sdk";
 import type { ChatAttachment, OmniSSEEvent } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useRef } from "react";
@@ -65,7 +64,6 @@ export function useStream(
       mode: store.mode,
       metrics: omniStreamControl.metrics,
       snapshotCutoff: omniStreamControl.snapshotCutoff,
-      options: webOmniReduceOptions,
     });
     const patch: Partial<OmniWorkbenchState> = result.state;
     if (event.type === "code.diff") {

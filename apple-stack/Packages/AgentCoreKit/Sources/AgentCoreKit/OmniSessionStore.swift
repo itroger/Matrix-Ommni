@@ -108,8 +108,8 @@ public final class OmniSessionStore {
     public var localModelByMode: [InteractionMode: String] = [:]
     public var workspacePath: String = ""
 
-    public private(set) var sessions: [OmniSession] = []
-    public private(set) var activeSession: OmniSession?
+    public private(set) var sessions: [Session] = []
+    public private(set) var activeSession: Session?
     public private(set) var transcript: [TranscriptEntry] = []
     public private(set) var pendingApprovals: [ApprovalRequest] = []
     public private(set) var pendingForms: [FormRequest] = []
@@ -167,7 +167,7 @@ public final class OmniSessionStore {
         }
     }
 
-    public var modeSessions: [OmniSession] {
+    public var modeSessions: [Session] {
         sessions.filter { $0.mode == mode }
     }
 
@@ -317,7 +317,7 @@ public final class OmniSessionStore {
         let skill = opencodeSkills.first { $0.id == id || $0.name == id }
         let targetId = skill?.id ?? id
         do {
-            let session: OmniSession
+            let session: Session
             if let existing = activeSession {
                 session = existing
             } else {
@@ -488,7 +488,7 @@ public final class OmniSessionStore {
         let optimisticId = "user-\(UUID().uuidString)"
 
         do {
-            let session: OmniSession
+            let session: Session
             if let existing = activeSession {
                 session = existing
             } else {
@@ -817,7 +817,7 @@ public final class OmniSessionStore {
         transcript.lastIndex(where: { $0.role == .assistant })
     }
 
-    private func upsertSession(_ session: OmniSession) {
+    private func upsertSession(_ session: Session) {
         if let idx = sessions.firstIndex(where: { $0.id == session.id }) {
             sessions[idx] = session
         } else {
@@ -827,7 +827,7 @@ public final class OmniSessionStore {
 
     /// Adopts `session` as the active session without a server round-trip
     /// (SwiftUI previews and tests).
-    public func adoptSession(_ session: OmniSession) {
+    public func adoptSession(_ session: Session) {
         activeSession = session
         mode = session.mode
     }

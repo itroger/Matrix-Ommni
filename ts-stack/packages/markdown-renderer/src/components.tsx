@@ -18,8 +18,8 @@ export function cn(...classes: Array<string | false | null | undefined>): string
 }
 
 // ---------------------------------------------------------------------------
-// Tool shape — a minimal structural type satisfied by WebToolCall (web) and
-// ChatMessageWire (native bridge) alike.
+// Tool shape — a minimal structural type satisfied by persisted transcript
+// parts and native bridge messages alike.
 // ---------------------------------------------------------------------------
 
 export interface ToolLike {
@@ -33,20 +33,10 @@ export interface ToolLike {
 }
 
 /**
- * OpenCode 2.4.x only reports the tool id in `session.tool.*` events, so older
- * persisted messages (and any client that missed `session.tool.input.started`)
- * may still carry the generic name "tool". Infer a readable label from args.
+ * Returns the tool name reported by the engine. Older clients that received
+ * the generic "tool" placeholder no longer get a guessed name.
  */
 export function displayToolName(tool: ToolLike): string {
-  if (tool.toolName && tool.toolName !== "tool") return tool.toolName;
-  const args = tool.args ?? {};
-  if (typeof args.command === "string") return "shell";
-  if (typeof args.pattern === "string") return "grep";
-  if (typeof args.path === "string") {
-    if ("content" in args || "oldString" in args || "newString" in args) return "edit";
-    return "read";
-  }
-  if (typeof args.query === "string") return "search";
   return tool.toolName || "tool";
 }
 

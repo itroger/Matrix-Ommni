@@ -63,14 +63,8 @@ export function useVoiceInput({
 
   // Feature detection once on the client (SSR-safe).
   useEffect(() => {
-    const w = window as unknown as {
-      SpeechRecognition?: unknown;
-      webkitSpeechRecognition?: unknown;
-    };
-    setNativeSupported(
-      typeof w.SpeechRecognition === "function" ||
-        typeof w.webkitSpeechRecognition === "function",
-    );
+    const w = window as unknown as { SpeechRecognition?: unknown };
+    setNativeSupported(typeof w.SpeechRecognition === "function");
   }, []);
 
   const useNative = !forceOffline && (nativeSupported ?? false);

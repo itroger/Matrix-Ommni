@@ -82,8 +82,8 @@ public actor OmniAPIClient {
         return try decoder.decode(OmniHealthStatus.self, from: data)
     }
 
-    public func listSessions(mode: InteractionMode? = nil) async throws -> [OmniSession] {
-        struct Response: Decodable { let sessions: [OmniSession] }
+    public func listSessions(mode: InteractionMode? = nil) async throws -> [Session] {
+        struct Response: Decodable { let sessions: [Session] }
         let queryItems = mode.map { [URLQueryItem(name: "mode", value: $0.rawValue)] }
         let url = try makeURL(path: "api/mastra/matrix/sessions", queryItems: queryItems)
         var request = URLRequest(url: url)
@@ -98,14 +98,14 @@ public actor OmniAPIClient {
     public func getSession(
         sessionId: String
     ) async throws -> (
-        session: OmniSession,
-        messages: [OmniMessage],
+        session: Session,
+        messages: [Message],
         activeStream: ActiveStreamSnapshot?,
         queuedTurns: [QueuedTurnSnapshot]?
     ) {
         struct Response: Decodable {
-            let session: OmniSession
-            let messages: [OmniMessage]
+            let session: Session
+            let messages: [Message]
             let activeStream: ActiveStreamSnapshot?
             let queuedTurns: [QueuedTurnSnapshot]?
         }
@@ -124,14 +124,14 @@ public actor OmniAPIClient {
         title: String? = nil,
         workspacePath: String? = nil,
         modelTier: ModelTier = .local
-    ) async throws -> OmniSession {
+    ) async throws -> Session {
         struct Payload: Encodable {
             let mode: InteractionMode
             let title: String?
             let workspacePath: String?
             let modelTier: ModelTier
         }
-        struct Response: Decodable { let session: OmniSession }
+        struct Response: Decodable { let session: Session }
 
         let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions")
         var request = URLRequest(url: url)
@@ -147,9 +147,9 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).session
     }
 
-    public func renameSession(sessionId: String, title: String) async throws -> OmniSession {
+    public func renameSession(sessionId: String, title: String) async throws -> Session {
         struct Payload: Encodable { let title: String }
-        struct Response: Decodable { let session: OmniSession }
+        struct Response: Decodable { let session: Session }
 
         let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)")
         var request = URLRequest(url: url)
@@ -163,9 +163,9 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).session
     }
 
-    public func updateSessionWorkspace(sessionId: String, workspacePath: String) async throws -> OmniSession {
+    public func updateSessionWorkspace(sessionId: String, workspacePath: String) async throws -> Session {
         struct Payload: Encodable { let workspacePath: String }
-        struct Response: Decodable { let session: OmniSession }
+        struct Response: Decodable { let session: Session }
 
         let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)")
         var request = URLRequest(url: url)

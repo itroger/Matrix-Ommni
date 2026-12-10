@@ -2,6 +2,7 @@
 
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createAudioCaptureNode } from "../lib/audio-capture-worklet.ts";
 
 // =============================================================================
 // 1. TTS Read-Aloud Hook (`POST /api/mastra/agents/matrixChat/voice/speak`)
@@ -190,7 +191,7 @@ export function useMastraRealtimeVoice(
   const wsRef = useRef<WebSocket | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const processorRef = useRef<AudioWorkletNode | null>(null);
   const playCtxRef = useRef<AudioContext | null>(null);
   const playQueueRef = useRef<Array<{ bytes: Uint8Array; mimeType: string }>>([]);
   const isPlayingRef = useRef(false);
@@ -275,6 +276,8 @@ export function useMastraRealtimeVoice(
 
   const stopMic = useCallback(() => {
     if (processorRef.current) {
+      processorRef.current.port.postMessage("stop");
+      processorRef.current.port.onmessage = null;
       processorRef.current.disconnect();
       processorRef.current = null;
     }
@@ -406,12 +409,16 @@ export function useMastraRealtimeVoice(
       const ctx = new AudioContext();
       micCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
-      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const processor = await createAudioCaptureNode(ctx, 4096);
+      if (micCtxRef.current !== ctx) {
+        processor.disconnect();
+        return;
+      }
       processorRef.current = processor;
 
-      processor.onaudioprocess = (event) => {
+      processor.port.onmessage = (event: MessageEvent) => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        const input = event.inputBuffer.getChannelData(0);
+        const input = event.data as Float32Array;
         const pcm16 = downsampleToPcm16(input, ctx.sampleRate, 16_000);
         ws.send(pcm16.buffer);
       };

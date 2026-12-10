@@ -12,13 +12,6 @@ import {
   useOmniWorkbenchStore,
 } from "../state/omni-workbench-store.ts";
 
-/**
- * Historical Web-side aliases for the shared client-sdk transcript types.
- * Kept so existing imports (e.g. TranscriptView) keep working unchanged.
- */
-export type { ToolCallItem as WebToolCall } from "@matrix-agent/client-sdk";
-export type { TranscriptEntry as WebTranscriptEntry } from "@matrix-agent/client-sdk";
-
 const DEFAULT_SERVER_URL =
   process.env.NEXT_PUBLIC_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
 

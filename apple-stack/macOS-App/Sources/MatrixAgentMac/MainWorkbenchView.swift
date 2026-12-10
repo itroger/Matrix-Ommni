@@ -27,9 +27,9 @@ public struct MainWorkbenchView: View {
     // all backend service states, click to refresh health).
     @State var runtimeStatusHovered = false
 
-    @State var renamingSession: OmniSession?
+    @State var renamingSession: Session?
     @State var renameText = ""
-    @State var deleteTarget: OmniSession?
+    @State var deleteTarget: Session?
     @FocusState var inputFocused: Bool
 
     /// Scene-level WKWebView bridge injected by `MatrixAgentMacApp`.
@@ -448,7 +448,7 @@ public struct MainWorkbenchView: View {
             await store.sendPrompt(text, attachments: attachments.isEmpty ? nil : attachments)
         }
     }
-    private func renameDialog(_ session: OmniSession) -> some View {
+    private func renameDialog(_ session: Session) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("重命名对话")
                 .font(.system(size: 15, weight: .semibold))
@@ -471,7 +471,7 @@ public struct MainWorkbenchView: View {
         .preferredColorScheme(activeScheme)
     }
 
-    private func commitRename(_ session: OmniSession) {
+    private func commitRename(_ session: Session) {
         let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         renamingSession = nil
         guard !trimmed.isEmpty, trimmed != session.title else { return }

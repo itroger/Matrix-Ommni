@@ -63,7 +63,6 @@ export interface ComposerProps {
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   cloudModel?: string;
-  cloudProvider?: string;
   mlxReady?: boolean;
   isRunning: boolean;
   disabled?: boolean;
@@ -121,7 +120,6 @@ export const Composer = memo(function Composer({
   modelLocked = false,
   cloudConfigured = false,
   cloudModel,
-  cloudProvider,
   mlxReady = false,
   isRunning,
   disabled,
@@ -877,11 +875,8 @@ export const Composer = memo(function Composer({
   const cloudSourceLabel = "DeepSeek";
   const cloudFallbackModel = "deepseek-flash";
   const modelDisplay = resolveModelDisplay(
-    mode,
     modelTier,
-    cloudConfigured,
     cloudModel,
-    cloudProvider,
     effectiveLocalModelId,
   );
   const canSend =

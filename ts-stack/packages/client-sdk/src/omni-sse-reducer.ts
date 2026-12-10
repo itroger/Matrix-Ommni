@@ -64,58 +64,9 @@ export interface OmniReduceContext {
    * are ignored. Keyed by messageId.
    */
   snapshotCutoff: Map<string, number>;
-  options?: OmniReduceOptions;
 }
 
-/**
- * The Web and CLI stream handlers are ~identical but diverge in a few
- * historical details. Rather than silently unifying them, the divergences
- * are parameterized here so each client keeps its exact prior behavior.
- */
-export interface OmniReduceOptions {
-  /**
-   * Web: when `message.started` replays for an entry that already exists,
-   * refresh its mode/engine/modelId. CLI keeps the original entry as-is.
-   */
-  refreshExistingOnMessageStarted?: boolean;
-  /**
-   * CLI: a `code.diff` whose messageId is not in the transcript still
-   * attaches to the last assistant entry. Web creates a new entry instead.
-   */
-  attachUnmatchedDiffToLastAssistant?: boolean;
-  /**
-   * CLI: the `error` event only finalizes the very last transcript entry
-   * (no backwards scan) and leaves completion timestamps unset.
-   * Web scans backwards for a streaming entry and stamps it.
-   */
-  errorFinalizesLastEntryOnly?: boolean;
-  /** Web: reset liveTps to 0 on the `error` event. CLI leaves it untouched. */
-  resetLiveTpsOnError?: boolean;
-  /**
-   * Reason recorded for tools that never returned a result when a turn
-   * completes (`message.completed` with no authoritative parts).
-   */
-  unreceivedToolResultMessage?: string;
-}
-
-/** Web workbench behavior. */
-export const webOmniReduceOptions: OmniReduceOptions = {
-  refreshExistingOnMessageStarted: true,
-  attachUnmatchedDiffToLastAssistant: false,
-  errorFinalizesLastEntryOnly: false,
-  resetLiveTpsOnError: true,
-  unreceivedToolResultMessage: "未收到工具结果（回合已结束或连接中断）",
-};
-
-/** CLI TUI behavior. */
-export const cliOmniReduceOptions: OmniReduceOptions = {
-  refreshExistingOnMessageStarted: false,
-  attachUnmatchedDiffToLastAssistant: true,
-  errorFinalizesLastEntryOnly: true,
-  resetLiveTpsOnError: false,
-  unreceivedToolResultMessage: "未收到工具结果（回合已结束）",
-};
-
+const UNRECEIVED_TOOL_RESULT_MESSAGE = "未收到工具结果（回合已结束或连接中断）";
 const ERROR_TOOL_RESULT_MESSAGE = "工具执行未完成（回合异常结束）";
 
 /**
@@ -160,7 +111,6 @@ export function reduceOmniEvent(
   event: OmniSSEEvent,
   ctx: OmniReduceContext,
 ): OmniReduceResult {
-  const options = ctx.options ?? {};
   const patch: Partial<OmniStreamState> = {};
   const effects: OmniStreamEffect[] = [];
 
@@ -238,7 +188,7 @@ export function reduceOmniEvent(
       patch.liveTps = 0;
       const { messageId, engine, modelId } = event.payload;
       const existing = state.transcript.findIndex((entry) => entry.id === messageId);
-      if (existing !== -1 && options.refreshExistingOnMessageStarted) {
+      if (existing !== -1) {
         patch.transcript = state.transcript.map((entry, index) =>
           index === existing
             ? {
@@ -250,7 +200,7 @@ export function reduceOmniEvent(
               }
             : entry,
         );
-      } else if (existing === -1) {
+      } else {
         patch.transcript = [
           ...state.transcript,
           {
@@ -374,8 +324,6 @@ export function reduceOmniEvent(
       } = event.payload;
       ctx.snapshotCutoff.delete(messageId);
       const authoritativeParts = Array.isArray(completedParts) ? completedParts : undefined;
-      const unreceivedMessage =
-        options.unreceivedToolResultMessage ?? webOmniReduceOptions.unreceivedToolResultMessage;
       const existing = state.transcript.findIndex((entry) => entry.id === messageId);
       if (existing === -1) {
         patch.transcript = [
@@ -412,7 +360,7 @@ export function reduceOmniEvent(
                 completedAtMs,
                 parts: authoritativeParts ?? finalizeRunningParts(
                   item.parts,
-                  unreceivedMessage!,
+                  UNRECEIVED_TOOL_RESULT_MESSAGE,
                   completedAtMs,
                 ),
                 ...(completedError ? { error: completedError.message } : {}),
@@ -488,11 +436,7 @@ export function reduceOmniEvent(
     case "code.diff": {
       const diff = event.payload;
       patch.sessionDiffs = dedupeDiffs([diff, ...state.sessionDiffs]);
-      const target = assistantEntryIndex(
-        state.transcript,
-        diff.messageId,
-        options.attachUnmatchedDiffToLastAssistant ?? false,
-      );
+      const target = assistantEntryIndex(state.transcript, diff.messageId);
       if (target !== -1) {
         patch.transcript = state.transcript.map((entry, index) =>
           index === target
@@ -522,45 +466,29 @@ export function reduceOmniEvent(
       // The queue keeps draining after an engine failure, so queued follow-ups
       // must keep the session in its running state.
       patch.isRunning = state.pendingTurns > 0;
-      if (options.resetLiveTpsOnError) patch.liveTps = 0;
+      patch.liveTps = 0;
       effects.push({ kind: "stream-error", code: event.payload.code, message: event.payload.message });
       const completedAtMs = Date.now();
-      if (options.errorFinalizesLastEntryOnly) {
-        const last = state.transcript[state.transcript.length - 1];
-        if (last && last.role === "assistant" && last.streaming) {
-          patch.transcript = [
-            ...state.transcript.slice(0, -1),
-            {
-              ...last,
-              streaming: false,
-              error: event.payload.message,
-              parts: finalizeRunningParts(last.parts, ERROR_TOOL_RESULT_MESSAGE),
-            },
-          ];
+      let streamingIndex = -1;
+      for (let i = state.transcript.length - 1; i >= 0; i--) {
+        if (state.transcript[i]?.role === "assistant" && state.transcript[i]?.streaming) {
+          streamingIndex = i;
           break;
         }
-      } else {
-        let streamingIndex = -1;
-        for (let i = state.transcript.length - 1; i >= 0; i--) {
-          if (state.transcript[i]?.role === "assistant" && state.transcript[i]?.streaming) {
-            streamingIndex = i;
-            break;
-          }
-        }
-        if (streamingIndex !== -1) {
-          patch.transcript = state.transcript.map((entry, index) =>
-            index === streamingIndex
-              ? {
-                  ...entry,
-                  streaming: false,
-                  completedAtMs,
-                  error: event.payload.message,
-                  parts: finalizeRunningParts(entry.parts, ERROR_TOOL_RESULT_MESSAGE, completedAtMs),
-                }
-              : entry,
-          );
-          break;
-        }
+      }
+      if (streamingIndex !== -1) {
+        patch.transcript = state.transcript.map((entry, index) =>
+          index === streamingIndex
+            ? {
+                ...entry,
+                streaming: false,
+                completedAtMs,
+                error: event.payload.message,
+                parts: finalizeRunningParts(entry.parts, ERROR_TOOL_RESULT_MESSAGE, completedAtMs),
+              }
+            : entry,
+        );
+        break;
       }
       patch.transcript = [
         ...state.transcript,

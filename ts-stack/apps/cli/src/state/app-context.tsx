@@ -3,7 +3,6 @@ import type { SyntaxStyle } from "@opentui/core";
 import {
   activeStreamToTranscriptEntry,
   type ChatWorkspaceSkillSummary,
-  cliOmniReduceOptions,
   type ConnectionState,
   dedupeDiffs,
   finalizeRunningParts,
@@ -323,7 +322,6 @@ export function AppProvider(props: {
         mode: mode(),
         metrics: streamMetrics,
         snapshotCutoff,
-        options: cliOmniReduceOptions,
       },
     );
 

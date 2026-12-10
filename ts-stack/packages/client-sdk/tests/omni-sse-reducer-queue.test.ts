@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OmniSSEEvent } from "@matrix-agent/shared-types";
 import type { OmniReduceContext, OmniStreamState } from "../src/omni-sse-reducer.ts";
-import { reduceOmniEvent, webOmniReduceOptions } from "../src/omni-sse-reducer.ts";
+import { reduceOmniEvent } from "../src/omni-sse-reducer.ts";
 import {
   countPersistedMessageRows,
   queuedTurnsToTranscriptEntries,
@@ -30,7 +30,6 @@ function ctx(overrides: Partial<OmniReduceContext> = {}): OmniReduceContext {
     mode: "chat",
     metrics: { startMs: 0, chars: 0 },
     snapshotCutoff: new Map(),
-    options: webOmniReduceOptions,
     ...overrides,
   };
 }

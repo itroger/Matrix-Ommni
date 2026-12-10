@@ -227,7 +227,7 @@ public final class MarkdownWebBridge: NSObject {
         #if canImport(AppKit)
         // Transparent so the web content blends into the SwiftUI window
         // background on macOS.
-        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = .clear
         #else
         webView.isOpaque = false
         webView.backgroundColor = .clear
