@@ -299,6 +299,69 @@ const EnvSchema = z.object({
     .default("true")
     .transform((value) => value === "true" || value === "1"),
   OBSERVABILITY_MAX_STRING_LENGTH: z.coerce.number().int().min(256).max(524_288).default(16_384),
+
+  // Mastra Observational Memory (@mastra/core/memory/om-events + @mastra/memory)
+  MEMORY_OBSERVATIONAL_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
+  MEMORY_OBSERVATIONAL_SCOPE: z.enum(["thread", "resource"]).default("thread"),
+  MEMORY_OBSERVATIONAL_MESSAGE_TOKENS: z.coerce.number().int().positive().default(30_000),
+  MEMORY_OBSERVATIONAL_OBSERVATION_TOKENS: z.coerce.number().int().positive().default(40_000),
+  MEMORY_OBSERVATIONAL_ASYNC_BUFFERING: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
+
+  // Mastra Schedules (@mastra/core/schedules)
+  MASTRA_SCHEDULER_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  MASTRA_SCHEDULER_POLL_INTERVAL_MS: z.coerce.number().int().min(1000).default(15_000),
+  MASTRA_SCHEDULER_TIMEZONE: z.string().trim().min(1).default("UTC"),
+
+  // Mastra Background Tasks (@mastra/core/background-tasks)
+  MASTRA_BG_TASKS_GLOBAL_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+  MASTRA_BG_TASKS_PER_AGENT_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
+  MASTRA_BG_TASKS_DEFAULT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(300_000),
+  MASTRA_BG_TASKS_BACKPRESSURE: z.enum(["queue", "reject"]).default("queue"),
+
+  // Mastra Auth (@mastra/core/auth)
+  MASTRA_AUTH_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  MASTRA_AUTH_PUBLIC_PATHS: z
+    .string()
+    .default("/health,/.well-known/agent.json,/.well-known/agent-card.json")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+
+  // Mastra Logger (@mastra/core/logger)
+  MASTRA_LOG_LEVEL: z.enum(["debug", "info", "warn", "error", "none"]).default("info"),
+  MASTRA_LOG_BUFFER_SIZE: z.coerce.number().int().min(50).max(10_000).default(500),
+  MASTRA_LOG_TRACE_CORRELATION: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  MASTRA_LOG_EXPORT_OBSERVABILITY: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+
+  // Mastra A2A Protocol (@mastra/core/a2a)
+  A2A_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  A2A_BASE_URL: z.string().url().optional(),
+  // Optional JSON array/record of remote A2A peer agents: [{ id, name, url, protocolVersion?, headers? }]
+  A2A_PEERS_JSON: z.string().optional(),
 });
 
 export type CoreConfig = z.infer<typeof EnvSchema>;

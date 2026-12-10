@@ -27,6 +27,11 @@ import type {
 } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
+import {
+  MatrixOmEventTracker,
+  type OmEvent,
+  type OmTrackerSnapshot,
+} from "./mastra-om-events.ts";
 
 /**
  * Structured Working Memory Markdown template used by `@mastra/memory`.
@@ -136,6 +141,14 @@ export interface MemoryEngineStatus {
       thresholdTokens: number;
       keepRecentMessages: number;
     };
+  };
+  observationalMemory: {
+    enabled: boolean;
+    scope: "thread" | "resource";
+    messageTokens: number;
+    observationTokens: number;
+    asyncBuffering: boolean;
+    trackedEvents: number;
   };
 }
 
@@ -360,6 +373,8 @@ export class MatrixMemoryEngine {
   private readonly resourceId: string;
   private readonly storageLabel: string;
   private readonly vectorLabel: string;
+  private readonly observationalMemoryActive: boolean;
+  readonly omEvents: MatrixOmEventTracker;
 
   constructor(deps: MatrixMemoryEngineDeps) {
     this.config = deps.config;
@@ -386,9 +401,35 @@ export class MatrixMemoryEngine {
 
     const maxHistoryTokens = deps.config.MEMORY_MAX_HISTORY_TOKENS;
     const atMaxRemoveTokens = Math.max(1024, Math.floor(maxHistoryTokens * 0.25));
+    this.omEvents = new MatrixOmEventTracker();
+
+    // Optional Observational Memory (@mastra/memory + @mastra/core/memory/om-events).
+    // Only enabled when explicitly configured AND an observer model is available.
+    let observationalMemoryOption: Record<string, unknown> | undefined;
+    if (deps.config.MEMORY_OBSERVATIONAL_ENABLED && deps.modelRouter) {
+      try {
+        const omModel = deps.modelRouter.resolve("local", "chat").model;
+        observationalMemoryOption = {
+          model: omModel,
+          scope: deps.config.MEMORY_OBSERVATIONAL_SCOPE,
+          observation: {
+            messageTokens: deps.config.MEMORY_OBSERVATIONAL_MESSAGE_TOKENS,
+            ...(deps.config.MEMORY_OBSERVATIONAL_ASYNC_BUFFERING
+              ? {}
+              : { bufferTokens: false }),
+          },
+          reflection: {
+            observationTokens: deps.config.MEMORY_OBSERVATIONAL_OBSERVATION_TOKENS,
+          },
+        };
+      } catch {
+        observationalMemoryOption = undefined;
+      }
+    }
+    this.observationalMemoryActive = Boolean(observationalMemoryOption);
 
     // Cast storage/vector across bun's duplicate peer-dep `@mastra/core` `#private`
-    // nominal boundary (both resolve to identical `@mastra/core@1.87.0` runtime).
+    // nominal boundary (both resolve to identical `@mastra/core` runtime).
     this.memory = new Memory({
       storage: this.storage as unknown as NonNullable<ConstructorParameters<typeof Memory>[0]>["storage"],
       vector: this.vector as unknown as NonNullable<ConstructorParameters<typeof Memory>[0]>["vector"],
@@ -417,6 +458,12 @@ export class MatrixMemoryEngine {
           scope: "resource",
           template: MATRIX_WORKING_MEMORY_TEMPLATE,
         },
+        ...(observationalMemoryOption
+          ? {
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              observationalMemory: observationalMemoryOption as any,
+            }
+          : {}),
         generateTitle: false,
       },
     });
@@ -742,11 +789,11 @@ export class MatrixMemoryEngine {
       maxInputTokens?: number;
     },
   ): Promise<SummarizeConversationResult> {
-    const model =
-      options?.model ??
-      (this.modelRouter
-        ? this.modelRouter.resolve(options?.modelTier ?? "local", "chat").model
-        : undefined);
+    let model: SummarizeModel | undefined = options?.model;
+    if (!model && this.modelRouter) {
+      model = this.modelRouter.resolve(options?.modelTier ?? "local", "chat")
+        .model as unknown as SummarizeModel;
+    }
     if (!model) {
       throw new Error("No language model available to summarize thread");
     }
@@ -825,7 +872,28 @@ export class MatrixMemoryEngine {
           keepRecentMessages: 6,
         },
       },
+      observationalMemory: {
+        enabled: this.observationalMemoryActive,
+        scope: this.config.MEMORY_OBSERVATIONAL_SCOPE,
+        messageTokens: this.config.MEMORY_OBSERVATIONAL_MESSAGE_TOKENS,
+        observationTokens: this.config.MEMORY_OBSERVATIONAL_OBSERVATION_TOKENS,
+        asyncBuffering: this.config.MEMORY_OBSERVATIONAL_ASYNC_BUFFERING,
+        trackedEvents: this.omEvents.getSnapshot().totalEvents,
+      },
     };
+  }
+
+  /**
+   * Translates and records any `data-om-*` Observational Memory stream chunk
+   * via `@mastra/core/memory/om-events` (`omEventFromChunk`).
+   */
+  processOmStreamChunk(chunk: unknown, fallbackThreadId?: string): OmEvent | undefined {
+    return this.omEvents.processChunk(chunk, fallbackThreadId);
+  }
+
+  /** Returns the current Observational Memory event & thread window snapshot. */
+  getObservationalMemorySnapshot(threadId?: string): OmTrackerSnapshot {
+    return this.omEvents.getSnapshot(threadId);
   }
 
   private mapThread(thread: StorageThreadType): MemoryThreadSummary {

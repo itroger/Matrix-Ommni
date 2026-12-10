@@ -1,0 +1,272 @@
+import { randomUUID } from "node:crypto";
+import type { Mastra } from "@mastra/core";
+import {
+  BACKGROUND_TASK_WORKFLOW_ID,
+  BackgroundTaskManager,
+  createBackgroundTask,
+  generateBackgroundTaskSystemPrompt,
+  isToolBackgroundEligible,
+  resolveBackgroundConfig,
+  type BackgroundPromptTool,
+  type BackgroundTask,
+  type BackgroundTaskEvent,
+  type BackgroundTaskManagerConfig,
+  type EnqueueResult,
+  type TaskFilter,
+  type TaskListResult,
+  type TaskPayload,
+  type ToolExecutor,
+} from "@mastra/core/background-tasks";
+import type { CoreConfig } from "@matrix-agent/core-infra";
+import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
+
+export {
+  BACKGROUND_TASK_WORKFLOW_ID,
+  BackgroundTaskManager,
+  createBackgroundTask,
+  generateBackgroundTaskSystemPrompt,
+  isToolBackgroundEligible,
+  resolveBackgroundConfig,
+  type BackgroundTask,
+  type BackgroundTaskEvent,
+  type BackgroundTaskManagerConfig,
+  type TaskFilter,
+  type TaskListResult,
+  type ToolExecutor,
+};
+
+export interface MatrixBackgroundTasksEngineDeps {
+  mastra: Mastra;
+  config: CoreConfig;
+  telemetry?: MatrixTelemetry;
+}
+
+export interface EnqueueBackgroundTaskParams {
+  toolName: string;
+  args: Record<string, unknown>;
+  agentId?: string;
+  threadId?: string;
+  resourceId?: string;
+  runId?: string;
+  toolCallId?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+  metadata?: Record<string, unknown>;
+  executor?: ToolExecutor;
+}
+
+/**
+ * Builds the `backgroundTasks` config passed into `new Mastra({ backgroundTasks })`.
+ */
+export function createMatrixBackgroundTasksConfig(
+  config: CoreConfig,
+): BackgroundTaskManagerConfig {
+  return {
+    enabled: true,
+    globalConcurrency: config.MASTRA_BG_TASKS_GLOBAL_CONCURRENCY,
+    perAgentConcurrency: config.MASTRA_BG_TASKS_PER_AGENT_CONCURRENCY,
+    defaultTimeoutMs: config.MASTRA_BG_TASKS_DEFAULT_TIMEOUT_MS,
+    backpressure: config.MASTRA_BG_TASKS_BACKPRESSURE,
+    recoverStaleTasksOnStart: true,
+  };
+}
+
+/**
+ * Background Tasks Engine backed by Mastra's `@mastra/core/background-tasks`
+ * (`BackgroundTaskManager`, `createBackgroundTask`, `resolveBackgroundConfig`).
+ *
+ * Supports:
+ * - Registering static tool executors for cross-process/API dispatch
+ * - Enqueuing, inspecting, listing, cancelling, resuming, and restarting tasks
+ * - Streaming live `BackgroundTaskEvent` updates over SSE
+ * - Generating background-task system prompt instructions for agents
+ */
+export class MatrixBackgroundTasksEngine {
+  private readonly mastra: Mastra;
+  private readonly config: CoreConfig;
+  private readonly telemetry?: MatrixTelemetry;
+  private readonly registeredExecutors = new Set<string>();
+  private initialized = false;
+
+  constructor(deps: MatrixBackgroundTasksEngineDeps) {
+    this.mastra = deps.mastra;
+    this.config = deps.config;
+    this.telemetry = deps.telemetry;
+
+    // Register a safe built-in echo/delay diagnostic executor so smoke tests and
+    // health checks can exercise the background task queue without external tools.
+    this.registerExecutor("matrix.background.noop", {
+      execute: async (args) => {
+        const delayMs =
+          typeof args.delayMs === "number" && Number.isFinite(args.delayMs)
+            ? Math.max(0, Math.min(30_000, args.delayMs))
+            : 0;
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        return {
+          ok: true,
+          echo: args.payload ?? args,
+          completedAt: new Date().toISOString(),
+        };
+      },
+    });
+  }
+
+  /** Returns the Mastra `BackgroundTaskManager` instance (lazily attached by `new Mastra({ backgroundTasks })`). */
+  getManager(): BackgroundTaskManager {
+    const manager = this.mastra.backgroundTaskManager;
+    if (!manager) {
+      throw new Error(
+        "BackgroundTaskManager is not configured on the unified Mastra instance.",
+      );
+    }
+    return manager;
+  }
+
+  async ensureInitialized(): Promise<BackgroundTaskManager> {
+    const manager = this.getManager();
+    if (!this.initialized) {
+      await manager.init(this.mastra.pubsub);
+      this.initialized = true;
+    }
+    return manager;
+  }
+
+  /**
+   * Registers a reusable static tool executor by tool name so API-triggered or
+   * recovered background tasks can execute it.
+   */
+  registerExecutor(toolName: string, executor: ToolExecutor): void {
+    const manager = this.mastra.backgroundTaskManager;
+    if (!manager) return;
+    manager.registerStaticExecutor(toolName, executor);
+    this.registeredExecutors.add(toolName);
+  }
+
+  unregisterExecutor(toolName: string): void {
+    const manager = this.mastra.backgroundTaskManager;
+    if (!manager) return;
+    manager.unregisterStaticExecutor(toolName);
+    this.registeredExecutors.delete(toolName);
+  }
+
+  async enqueue(params: EnqueueBackgroundTaskParams): Promise<EnqueueResult> {
+    const manager = await this.ensureInitialized();
+    const payload: TaskPayload = {
+      runId: params.runId ?? randomUUID(),
+      toolName: params.toolName,
+      toolCallId: params.toolCallId ?? `tc_${randomUUID()}`,
+      args: params.args,
+      agentId: params.agentId ?? "matrixChat",
+      threadId: params.threadId,
+      resourceId: params.resourceId,
+      timeoutMs: params.timeoutMs,
+      maxRetries: params.maxRetries,
+      metadata: params.metadata,
+    };
+
+    const result = await manager.enqueue(
+      payload,
+      params.executor ? { executor: params.executor } : undefined,
+    );
+
+    if (this.telemetry) {
+      await this.telemetry.withSpan(
+        "mastra.background_tasks.enqueue",
+        {
+          taskId: result.task.id,
+          toolName: payload.toolName,
+          agentId: payload.agentId,
+          status: result.task.status,
+        },
+        async () => {},
+      );
+    }
+    return result;
+  }
+
+  async getTask(taskId: string): Promise<BackgroundTask | null> {
+    const manager = await this.ensureInitialized();
+    return manager.getTask(taskId);
+  }
+
+  async listTasks(filter?: TaskFilter): Promise<TaskListResult> {
+    const manager = await this.ensureInitialized();
+    return manager.listTasks(filter);
+  }
+
+  async cancel(taskId: string): Promise<void> {
+    const manager = await this.ensureInitialized();
+    await manager.cancel(taskId);
+  }
+
+  async resume(taskId: string, resumeData?: unknown): Promise<BackgroundTask> {
+    const manager = await this.ensureInitialized();
+    return manager.resume(taskId, resumeData);
+  }
+
+  async restart(taskId: string): Promise<BackgroundTask> {
+    const manager = await this.ensureInitialized();
+    return manager.restart(taskId);
+  }
+
+  async waitForNextTask(taskIds: string[], timeoutMs?: number): Promise<BackgroundTask> {
+    const manager = await this.ensureInitialized();
+    return manager.waitForNextTask(taskIds, { timeoutMs });
+  }
+
+  /**
+   * Opens a live `ReadableStream<Record<string, unknown>>` from Mastra's
+   * `BackgroundTaskManager.stream()` suitable for SSE streaming.
+   */
+  async streamEvents(options?: {
+    agentId?: string;
+    runId?: string;
+    threadId?: string;
+    resourceId?: string;
+    taskId?: string;
+    abortSignal?: AbortSignal;
+    includeExisting?: boolean;
+    allResources?: boolean;
+  }): Promise<ReadableStream<Record<string, unknown>>> {
+    const manager = await this.ensureInitialized();
+    return manager.stream({
+      allResources: true,
+      ...options,
+    });
+  }
+
+  /**
+   * Generates system prompt instructions describing background-eligible tools
+   * via `@mastra/core/background-tasks`'s `generateBackgroundTaskSystemPrompt()`.
+   */
+  buildSystemPrompt(tools: Record<string, BackgroundPromptTool>): string {
+    return generateBackgroundTaskSystemPrompt(tools) ?? "";
+  }
+
+  async shutdown(): Promise<void> {
+    const manager = this.mastra.backgroundTaskManager;
+    if (manager && this.initialized) {
+      await manager.shutdown();
+      this.initialized = false;
+    }
+  }
+
+  getStatus() {
+    const manager = this.mastra.backgroundTaskManager;
+    return {
+      engine: "@mastra/core/background-tasks",
+      workflowId: BACKGROUND_TASK_WORKFLOW_ID,
+      initialized: this.initialized,
+      ownerId: manager?.ownerId ?? null,
+      registeredExecutors: Array.from(this.registeredExecutors),
+      config: {
+        globalConcurrency: this.config.MASTRA_BG_TASKS_GLOBAL_CONCURRENCY,
+        perAgentConcurrency: this.config.MASTRA_BG_TASKS_PER_AGENT_CONCURRENCY,
+        defaultTimeoutMs: this.config.MASTRA_BG_TASKS_DEFAULT_TIMEOUT_MS,
+        backpressure: this.config.MASTRA_BG_TASKS_BACKPRESSURE,
+      },
+    };
+  }
+}

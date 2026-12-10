@@ -1175,6 +1175,8 @@ export class MastraChatEngine {
             if (done) break;
             deadline.touch();
             if (signal?.aborted) break;
+            // Translate & record Observational Memory `data-om-*` chunks via @mastra/core/memory/om-events
+            this.deps.memoryEngine.processOmStreamChunk?.(part, session.id);
             if (part.type === "text-delta") {
               fullText += part.payload.text;
               // In auto-image mode PUP's caption is an internal model input,

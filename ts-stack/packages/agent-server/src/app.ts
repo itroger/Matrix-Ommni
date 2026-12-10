@@ -12,13 +12,28 @@ import {
   PgVectorStore,
   type CoreConfig,
 } from "@matrix-agent/core-infra";
+import { MatrixA2AHub } from "./a2a/mastra-a2a.ts";
 import { ApprovalGate } from "./approval/gate.ts";
+import {
+  createMatrixMastraAuth,
+  type MatrixMastraAuthProvider,
+} from "./auth/mastra-auth.ts";
+import { MatrixBackgroundTasksEngine } from "./background-tasks/mastra-background-tasks.ts";
 import { MemoryBridge } from "./bridge/memory-bridge.ts";
 import { SSEEventBus } from "./bus/sse-bus.ts";
+import {
+  MatrixChannelsEngine,
+  MatrixWebhookChannelProvider,
+} from "./channels/mastra-channels.ts";
+import { MatrixDatasetsEngine } from "./datasets/mastra-datasets.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
+import {
+  createMatrixMastraLogger,
+  type MatrixMastraLoggerBundle,
+} from "./logger/mastra-logger.ts";
 import { createMastraDeployer } from "./mastra/deployer.ts";
 import {
   createUnifiedMastra,
@@ -40,11 +55,16 @@ import {
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
+import { registerMastraExtendedRoutes } from "./routes/mastra-extended-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics-routes.ts";
 import { registerOpenCodeRoutes } from "./routes/opencode-routes.ts";
 import { registerPushRoutes } from "./routes/push-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
+import {
+  MatrixSchedulesEngine,
+  type ScheduleLifecycleRecord,
+} from "./schedules/mastra-schedules.ts";
 import {
   LOCAL_AUTH_KEYCHAIN_ACCOUNT,
   LOCAL_AUTH_KEYCHAIN_SERVICE,
@@ -57,6 +77,7 @@ import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
 import { SessionBusyError, SessionTurnQueue } from "./turns/turn-queue.ts";
 import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
+import { MatrixEventedWorkflowsEngine } from "./workflows/mastra-evented-workflows.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
 
 export interface AgentServerRuntime {
@@ -72,6 +93,14 @@ export interface AgentServerRuntime {
   mastraEngine: MastraChatEngine;
   guardrailsEngine: MatrixGuardrailsEngine;
   observability: MatrixObservability;
+  datasetsEngine: MatrixDatasetsEngine;
+  schedulesEngine: MatrixSchedulesEngine;
+  backgroundTasksEngine: MatrixBackgroundTasksEngine;
+  eventedWorkflowsEngine: MatrixEventedWorkflowsEngine;
+  channelsEngine: MatrixChannelsEngine;
+  authProvider: MatrixMastraAuthProvider;
+  loggerBundle: MatrixMastraLoggerBundle;
+  a2aHub: MatrixA2AHub;
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
@@ -145,8 +174,21 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     telemetry,
   });
 
+  const configuredToken = config.OMNI_AUTH_TOKEN?.trim() ?? "";
+  const authResolution = resolveLocalAuthToken(configuredToken);
+  const authEnabled = authResolution.persisted && authResolution.token.length > 0;
+
   const deployer = createMastraDeployer(config);
   const observability = createMatrixObservability({ config, telemetry });
+  const loggerBundle = createMatrixMastraLogger(config);
+  const authProvider = createMatrixMastraAuth({
+    config,
+    token: authResolution.token,
+    tokenPersisted: authResolution.persisted,
+  });
+  const channelProvider = new MatrixWebhookChannelProvider();
+  const scheduleLifecycleLog: ScheduleLifecycleRecord[] = [];
+
   const mastra = createUnifiedMastra({
     config,
     store,
@@ -154,8 +196,32 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     deployer,
     telemetry,
     observability,
+    authProvider,
+    loggerBundle,
+    channelProvider,
+    scheduleLifecycleLog,
   });
   registerScorersOnMastra(mastra, evalsEngine);
+
+  const datasetsEngine = new MatrixDatasetsEngine({ mastra, evalsEngine, telemetry });
+  const schedulesEngine = new MatrixSchedulesEngine({
+    mastra,
+    config,
+    telemetry,
+    lifecycleLog: scheduleLifecycleLog,
+  });
+  const backgroundTasksEngine = new MatrixBackgroundTasksEngine({
+    mastra,
+    config,
+    telemetry,
+  });
+  const eventedWorkflowsEngine = new MatrixEventedWorkflowsEngine({ mastra, telemetry });
+  const channelsEngine = new MatrixChannelsEngine({
+    mastra,
+    defaultProvider: channelProvider,
+    telemetry,
+  });
+  const a2aHub = new MatrixA2AHub({ mastra, config, telemetry });
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -291,10 +357,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // ---------------------------------------------------------------------------
   // Local API security boundary
   // ---------------------------------------------------------------------------
-  const configuredToken = config.OMNI_AUTH_TOKEN?.trim() ?? "";
-  const authResolution = resolveLocalAuthToken(configuredToken);
-  const authEnabled = authResolution.persisted && authResolution.token.length > 0;
-
   // Never silently expose an unauthenticated API outside the loopback interface.
   if (!isLoopbackHost(config.OMNI_HOST) && !authEnabled) {
     throw new Error(
@@ -387,6 +449,17 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     observability,
     voiceEngine,
   });
+  registerMastraExtendedRoutes(app, {
+    memoryEngine,
+    datasetsEngine,
+    schedulesEngine,
+    backgroundTasksEngine,
+    eventedWorkflowsEngine,
+    channelsEngine,
+    authProvider,
+    loggerBundle,
+    a2aHub,
+  });
   registerWorkspaceRoutes(app, { config, mcpHub });
   registerCoreRoutes(app, {
     config,
@@ -476,6 +549,14 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     mastraEngine,
     guardrailsEngine,
     observability,
+    datasetsEngine,
+    schedulesEngine,
+    backgroundTasksEngine,
+    eventedWorkflowsEngine,
+    channelsEngine,
+    authProvider,
+    loggerBundle,
+    a2aHub,
     mcpHub,
     bus,
     voiceEngine,
