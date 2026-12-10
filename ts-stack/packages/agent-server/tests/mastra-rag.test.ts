@@ -104,8 +104,8 @@ function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
       title: string;
       docType: string;
       contentHash: string;
+      chunkCount: number;
       metadata?: Record<string, unknown>;
-      chunks: RagChunkInput[];
     }): Promise<RagDocument> {
       const now = new Date().toISOString();
       const existing = docs.get(input.source);
@@ -116,105 +116,13 @@ function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
         title: input.title,
         docType: input.docType,
         contentHash: input.contentHash,
-        chunkCount: input.chunks.length,
+        chunkCount: input.chunkCount,
         metadata: input.metadata ?? {},
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
       docs.set(input.source, doc);
-
-      const { embeddings } = await embedder.doEmbed({
-        values: input.chunks.map((c) => c.content),
-      });
-      const storedChunks: RagChunkWithEmbedding[] = input.chunks.map((c, idx) => ({
-        chunkId: `${id}-chunk-${idx}`,
-        documentId: id,
-        source: input.source,
-        title: input.title,
-        docType: input.docType,
-        chunkIndex: c.chunkIndex,
-        content: c.content,
-        similarity: 1,
-        metadata: c.metadata ?? {},
-        embedding: embeddings[idx]!,
-      }));
-      chunksByDoc.set(id, storedChunks);
       return doc;
-    },
-    async searchRagChunks(options: {
-      query: string;
-      topK?: number;
-      minSimilarity?: number;
-      sourcePrefix?: string;
-    }): Promise<RagSearchResult[]> {
-      const { embeddings } = await embedder.doEmbed({ values: [options.query] });
-      const qv = embeddings[0]!;
-      const all = Array.from(chunksByDoc.values()).flat();
-      return all
-        .filter((c) => !options.sourcePrefix || c.source.startsWith(options.sourcePrefix))
-        .map((c) => ({
-          chunkId: c.chunkId,
-          documentId: c.documentId,
-          source: c.source,
-          title: c.title,
-          docType: c.docType,
-          chunkIndex: c.chunkIndex,
-          content: c.content,
-          similarity: Number(Math.max(0, cosine(qv, c.embedding)).toFixed(4)),
-          metadata: c.metadata,
-        }))
-        .filter((c) => c.similarity >= (options.minSimilarity ?? 0))
-        .sort((a, b) => b.similarity - a.similarity)
-        .slice(0, options.topK ?? 6);
-    },
-    async queryRagChunksByVector(options: {
-      queryVector: number[];
-      topK?: number;
-      minSimilarity?: number;
-      sourcePrefix?: string;
-      filter?: Record<string, unknown>;
-      includeVector?: boolean;
-    }): Promise<Array<RagSearchResult & { embedding?: number[] }>> {
-      const all = Array.from(chunksByDoc.values()).flat();
-      return all
-        .filter((c) => {
-          if (options.sourcePrefix && !c.source.startsWith(options.sourcePrefix)) return false;
-          if (options.filter) {
-            for (const [k, v] of Object.entries(options.filter)) {
-              if (k === "docType" && c.docType !== v) return false;
-              else if (k === "source" && c.source !== v) return false;
-              else if (k === "title" && c.title !== v) return false;
-              else if (k !== "docType" && k !== "source" && k !== "title" && c.metadata[k] !== v) {
-                return false;
-              }
-            }
-          }
-          return true;
-        })
-        .map((c) => ({
-          chunkId: c.chunkId,
-          documentId: c.documentId,
-          source: c.source,
-          title: c.title,
-          docType: c.docType,
-          chunkIndex: c.chunkIndex,
-          content: c.content,
-          similarity: Number(Math.max(0, cosine(options.queryVector, c.embedding)).toFixed(4)),
-          metadata: c.metadata,
-          ...(options.includeVector ? { embedding: c.embedding } : {}),
-        }))
-        .filter((c) => c.similarity >= (options.minSimilarity ?? 0))
-        .sort((a, b) => b.similarity - a.similarity)
-        .slice(0, options.topK ?? 10);
-    },
-    async listRagChunksWithEmbeddings(options?: {
-      sourcePrefix?: string;
-      limit?: number;
-    }): Promise<RagChunkWithEmbedding[]> {
-      const all = Array.from(chunksByDoc.values()).flat();
-      return all
-        .filter((c) => !options?.sourcePrefix || c.source.startsWith(options.sourcePrefix))
-        .slice(0, options?.limit ?? 1500);
     },
     async listRagDocuments(limit = 100): Promise<RagDocument[]> {
       return Array.from(docs.values()).slice(0, limit);
@@ -232,14 +140,7 @@ function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
     async getRagStats(): Promise<RagStats> {
       return {
         documentCount: docs.size,
-        chunkCount: Array.from(chunksByDoc.values()).reduce((sum, list) => sum + list.length, 0),
-      };
-    },
-    async reindexAllEmbeddings() {
-      return {
-        provider: "mock-embedder",
-        model: "mock-embed-8d",
-        ragChunksUpdated: 0,
+        chunkCount: Array.from(docs.values()).reduce((sum, doc) => sum + doc.chunkCount, 0),
       };
     },
   };
@@ -253,7 +154,7 @@ function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
 describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
   test("MDocument.chunk({ extract }) runs LLM metadata extraction (title, summary, keywords, Q&A)", async () => {
     const embedder = makeMockEmbedder([["mastra", [1, 0, 0, 0, 0, 0, 0, 0]]]);
-    const { store, getStoredChunks } = createFakeRagStore(embedder);
+    const { store } = createFakeRagStore(embedder);
 
     const extractModel = makeMockLanguageModel((prompt) => {
       const lower = prompt.toLowerCase();
@@ -299,11 +200,11 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     expect(res.extractedMetadata?.chunksWithKeywords).toBeGreaterThanOrEqual(1);
     expect(res.extractedMetadata?.chunksWithQuestions).toBeGreaterThanOrEqual(1);
 
-    const stored = getStoredChunks();
-    expect(stored[0]?.metadata.documentTitle).toBe("Matrix RAG Architecture Guide");
-    expect(String(stored[0]?.metadata.sectionSummary ?? "")).toContain("pgvector");
-    expect(String(stored[0]?.metadata.excerptKeywords ?? "")).toContain("GraphRAG");
-    expect(String(stored[0]?.metadata.questionsThisExcerptCanAnswer ?? "")).toContain("2304-dim");
+    const queried = await engine.query({ query: "Matrix RAG", topK: 5, minSimilarity: 0 });
+    expect(queried[0]?.metadata.documentTitle).toBe("Matrix RAG Architecture Guide");
+    expect(String(queried[0]?.metadata.sectionSummary ?? "")).toContain("pgvector");
+    expect(String(queried[0]?.metadata.excerptKeywords ?? "")).toContain("GraphRAG");
+    expect(String(queried[0]?.metadata.questionsThisExcerptCanAnswer ?? "")).toContain("2304-dim");
   });
 
   test("MDocument.chunk({ extract }) falls back to plain chunking when LLM extraction fails", async () => {

@@ -564,34 +564,23 @@ describe("Mastra VNext Streaming (@mastra/core/stream)", () => {
     expect(uiTextDeltas.map((c) => c.delta).join("")).toBe("Hello smooth VNext streaming world!");
   });
 
-  test("POST /api/mastra/matrix/agent/vnext-stream with cacheForReplay streams SSE and replays via GET /api/mastra/matrix/agent/streams/:runId/replay", async () => {
-    const { app } = createHarness({
+  test("engine.streamVNext with cacheForReplay caches chunks and replays via GET /api/mastra/matrix/agent/streams/:runId/replay", async () => {
+    const { app, mastraEngine } = createHarness({
       responder: () => "Replayable VNext output text.",
     });
 
-    const streamRes = await app.request("/api/mastra/matrix/agent/vnext-stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt: "Test replayable VNext stream",
-        format: "mastra",
-        cacheForReplay: true,
-      }),
+    const handle = await mastraEngine.streamVNext({
+      prompt: "Test replayable VNext stream",
+      format: "mastra",
+      cacheForReplay: true,
     });
-
-    expect(streamRes.status).toBe(200);
-    const frames = parseSseFrames(await streamRes.text());
-
-    const startFrame = frames.find((f) => f.event === "stream-start");
-    expect(startFrame).toBeDefined();
-    expect(startFrame!.data.cached).toBe(true);
-    const runId = startFrame!.data.runId as string;
-    expect(typeof runId).toBe("string");
-
-    const completeFrame = frames.find((f) => f.event === "stream-complete");
-    expect(completeFrame).toBeDefined();
-    expect(completeFrame!.data.text).toBe("Replayable VNext output text.");
-    expect(completeFrame!.data.finishReason).toBe("stop");
+    expect(handle.cached).toBe(true);
+    for await (const _chunk of handle.stream) {
+      // drain to populate Mastra server cache
+    }
+    expect(await handle.text).toBe("Replayable VNext output text.");
+    expect(await handle.finishReason).toBe("stop");
+    const runId = handle.runId;
 
     // Now replay the cached stream from Mastra's server cache!
     const replayRes = await app.request(`/api/mastra/matrix/agent/streams/${runId}/replay?format=aisdk-v5`);

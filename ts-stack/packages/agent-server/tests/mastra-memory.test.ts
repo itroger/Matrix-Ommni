@@ -538,7 +538,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(res.embeddings[0]?.length).toBe(2304);
   });
 
-  test("REST routes expose /api/mastra/matrix/memory/status and /memory/threads/:id/summarize", async () => {
+  test("REST routes expose /api/mastra/matrix/memory/threads/:id/summarize (status served natively by @mastra/hono)", async () => {
     const { engine } = createTestEngine();
     const { model } = createMockLanguageModel(
       () => "<observations>\n- Summarized thread via REST.\n</observations>",
@@ -567,10 +567,8 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       evalsEngine: {} as any,
     });
 
-    // Status
-    const statusRes = await app.request("/api/mastra/matrix/memory/status");
-    expect(statusRes.status).toBe(200);
-    const statusJson = (await statusRes.json()) as any;
+    // Engine status (HTTP /memory/status is served natively by @mastra/hono)
+    const statusJson = engineWithRouter.getStatus();
     expect(statusJson.engine).toBe("@mastra/memory");
     expect(statusJson.workingMemory.enabled).toBe(true);
     expect(statusJson.processors.toolCallFilter.preserveModelOutput).toBe(true);

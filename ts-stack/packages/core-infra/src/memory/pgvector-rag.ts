@@ -1,12 +1,5 @@
 import type { Pool } from "pg";
-import type { EmbeddingProvider } from "./embedding-provider.ts";
-import { formatVectorLiteral } from "./pgvector-vector.ts";
-import type {
-  RagChunkInput,
-  RagDocument,
-  RagSearchResult,
-  RagStats,
-} from "./pgvector-types.ts";
+import type { RagDocument, RagStats } from "./pgvector-types.ts";
 
 /** Maps a `rag_documents` row onto the public `RagDocument` shape. */
 export function mapRagDocumentRow(row: Record<string, unknown>): RagDocument {
@@ -24,8 +17,8 @@ export function mapRagDocumentRow(row: Record<string, unknown>): RagDocument {
 }
 
 /**
- * Creates the RAG tables and their pgvector/HNSW indexes if missing. Callers
- * are expected to cache the result (idempotent DDL, safe to re-run).
+ * Creates the `rag_documents` catalog table if missing. Chunk vectors live in
+ * `@mastra/pg` `PgVector` (`MatrixPgVector`), not in a custom `rag_chunks` table.
  */
 export async function ensureRagSchema(pool: Pool): Promise<void> {
   await pool.query(`
@@ -40,25 +33,6 @@ export async function ensureRagSchema(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-  `);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS rag_chunks (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      document_id UUID NOT NULL REFERENCES rag_documents(id) ON DELETE CASCADE,
-      chunk_index INTEGER NOT NULL,
-      content TEXT NOT NULL,
-      embedding vector(2304) NOT NULL,
-      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_id ON rag_chunks (document_id);
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw
-      ON rag_chunks USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
-      WITH (m = 16, ef_construction = 64);
   `);
 }
 
@@ -75,273 +49,36 @@ export async function getRagDocumentBySource(
 
 export async function upsertRagDocument(
   pool: Pool,
-  embedder: EmbeddingProvider,
   input: {
     source: string;
     title: string;
     docType: string;
     contentHash: string;
+    chunkCount: number;
     metadata?: Record<string, unknown>;
-    chunks: RagChunkInput[];
-    /**
-     * When true, vectors are managed externally by `@mastra/pg` `PgVector`
-     * (`MatrixPgVector`); only the `rag_documents` catalog row is upserted
-     * without re-embedding or writing to the legacy `rag_chunks` table.
-     */
-    skipChunkVectors?: boolean;
-    chunkCount?: number;
   },
 ): Promise<RagDocument> {
-  const skipVectors = Boolean(input.skipChunkVectors);
-  const effectiveChunkCount = input.chunkCount ?? input.chunks.length;
-  // Batch-embed all chunks before opening the DB transaction only when writing
-  // legacy `rag_chunks` rows directly.
-  const batch = skipVectors
-    ? null
-    : await embedder.embedBatch(
-        input.chunks.map((c) => c.content),
-        { input: "passage" },
-      );
-  const client = await pool.connect();
-  let releaseErr: Error | undefined;
-  try {
-    await client.query("BEGIN");
-    const { rows } = await client.query(
-      `INSERT INTO rag_documents (source, title, doc_type, content_hash, chunk_count, metadata)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-       ON CONFLICT (source) DO UPDATE
-         SET title = EXCLUDED.title,
-             doc_type = EXCLUDED.doc_type,
-             content_hash = EXCLUDED.content_hash,
-             chunk_count = EXCLUDED.chunk_count,
-             metadata = EXCLUDED.metadata,
-             updated_at = NOW()
-       RETURNING *`,
-      [
-        input.source,
-        input.title,
-        input.docType,
-        input.contentHash,
-        effectiveChunkCount,
-        JSON.stringify({
-          ...(input.metadata ?? {}),
-          ...(batch
-            ? {
-                embeddingProvider: batch.provider,
-                embeddingModel: batch.model,
-              }
-            : {}),
-        }),
-      ],
-    );
-    const doc = mapRagDocumentRow(rows[0]);
-
-    if (!skipVectors && batch) {
-      await client.query(`DELETE FROM rag_chunks WHERE document_id = $1`, [doc.id]);
-
-      for (let i = 0; i < input.chunks.length; i++) {
-        const chunk = input.chunks[i]!;
-        const embeddingLiteral = formatVectorLiteral(batch.vectors[i]!);
-        await client.query(
-          `INSERT INTO rag_chunks (document_id, chunk_index, content, embedding, metadata)
-           VALUES ($1, $2, $3, $4::vector, $5::jsonb)`,
-          [
-            doc.id,
-            chunk.chunkIndex,
-            chunk.content,
-            embeddingLiteral,
-            JSON.stringify(chunk.metadata ?? {}),
-          ],
-        );
-      }
-    }
-
-    await client.query("COMMIT");
-    return doc;
-  } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollbackErr) {
-      releaseErr = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
-    }
-    throw err;
-  } finally {
-    client.release(releaseErr);
-  }
-}
-
-/**
- * Re-embeds all existing `rag_chunks` using the active EmbeddingProvider
- * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/embeddinggemma-2-8bit`).
- *
- * Safety guarantees:
- * - Refuses to run when a neural endpoint is configured but currently unreachable
- *   (provider in `local-fallback` mode). Overwriting neural vectors with
- *   feature-hash vectors would silently corrupt the entire index, since the two
- *   embeddings live in completely unrelated vector spaces.
- * - Embeds everything BEFORE writing and verifies no batch silently degraded to
- *   the local fallback mid-flight.
- * - Applies all row updates inside a single transaction, so a mid-reindex
- *   failure cannot leave the corpus half-migrated between vector spaces.
- */
-export async function reindexAllEmbeddings(
-  pool: Pool,
-  embedder: EmbeddingProvider,
-): Promise<{
-  provider: string;
-  model: string;
-  ragChunksUpdated: number;
-}> {
-  const info = embedder.getInfo();
-
-  if (info.endpoint) {
-    // Probe the provider first: a transient :8081 timeout must abort the
-    // reindex instead of overwriting the whole index with hash vectors.
-    const probe = await embedder.embed("reindex probe", { input: "passage" });
-    if (probe.provider === "local-fallback") {
-      throw new Error(
-        "Refusing to reindex: embedding endpoint is configured but currently unreachable " +
-          "(provider fell back to local feature-hash vectors). Overwriting neural vectors " +
-          "with hash vectors would corrupt the index. Retry once the embedding server is healthy.",
-      );
-    }
-  }
-
-  const { rows: chunkRows } = await pool.query<{ id: string; content: string }>(
-    `SELECT id, content FROM rag_chunks ORDER BY created_at ASC`,
-  );
-
-  const chunkBatch = await embedder.embedBatch(
-    chunkRows.map((r) => r.content),
-    { input: "passage" },
-  );
-
-  if (info.endpoint && chunkBatch.provider === "local-fallback") {
-    throw new Error(
-      "Refusing to reindex: embedding degraded to local-fallback mid-flight; " +
-        "no rows were written.",
-    );
-  }
-
-  const client = await pool.connect();
-  let releaseErr: Error | undefined;
-  try {
-    await client.query("BEGIN");
-    for (let i = 0; i < chunkRows.length; i++) {
-      await client.query(`UPDATE rag_chunks SET embedding = $2::vector WHERE id = $1`, [
-        chunkRows[i]!.id,
-        formatVectorLiteral(chunkBatch.vectors[i]!),
-      ]);
-    }
-    await client.query("COMMIT");
-  } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollbackErr) {
-      releaseErr = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
-    }
-    throw err;
-  } finally {
-    client.release(releaseErr);
-  }
-
-  return {
-    // Report the provider/model that actually produced the vectors, not the
-    // possibly-stale live info.
-    provider: chunkBatch.provider,
-    model: chunkBatch.model,
-    ragChunksUpdated: chunkRows.length,
-  };
-}
-
-export async function searchRagChunks(
-  pool: Pool,
-  embedder: EmbeddingProvider,
-  options: {
-    query: string;
-    topK?: number;
-    minSimilarity?: number;
-    sourcePrefix?: string;
-  },
-): Promise<RagSearchResult[]> {
-  const query = options.query.trim();
-  if (!query) return [];
-
-  const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
-  const minSimilarity = options.minSimilarity ?? 0.08;
-  // Retrieval query → E5 "query: " prefix (stored chunks use "passage: ").
-  const { vector } = await embedder.embed(query, { input: "query" });
-  const vectorLiteral = formatVectorLiteral(vector);
-
-  // Extract up to 6 meaningful keywords for hybrid lexical boost alongside pgvector cosine similarity
-  const keywords = Array.from(
-    new Set(
-      query
-        .toLowerCase()
-        .split(/[\s,，。！？、;；:：()（）[\]【】/\\]+/)
-        .filter((token) => token.length >= 2),
-    ),
-  ).slice(0, 6);
-
-  const params: unknown[] = [vectorLiteral];
-  const conditions: string[] = [];
-
-  if (options.sourcePrefix) {
-    const escapedPrefix = options.sourcePrefix.replace(/[\\%_]/g, "\\$&");
-    params.push(`${escapedPrefix}%`);
-    conditions.push(`d.source LIKE $${params.length} ESCAPE '\\'`);
-  }
-
-  const candidateLimit = Math.max(topK * 4, 24);
-  params.push(candidateLimit);
-
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   const { rows } = await pool.query(
-    `SELECT
-       c.id AS chunk_id,
-       c.document_id,
-       d.source,
-       d.title,
-       d.doc_type,
-       c.chunk_index,
-       c.content,
-       c.metadata,
-       (1 - (c.embedding::halfvec(2304) <=> $1::halfvec(2304))) AS cosine_similarity
-     FROM rag_chunks c
-     JOIN rag_documents d ON d.id = c.document_id
-     ${whereClause}
-     ORDER BY c.embedding::halfvec(2304) <=> $1::halfvec(2304) ASC
-     LIMIT $${params.length}`,
-    params,
+    `INSERT INTO rag_documents (source, title, doc_type, content_hash, chunk_count, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+     ON CONFLICT (source) DO UPDATE
+       SET title = EXCLUDED.title,
+           doc_type = EXCLUDED.doc_type,
+           content_hash = EXCLUDED.content_hash,
+           chunk_count = EXCLUDED.chunk_count,
+           metadata = EXCLUDED.metadata,
+           updated_at = NOW()
+     RETURNING *`,
+    [
+      input.source,
+      input.title,
+      input.docType,
+      input.contentHash,
+      input.chunkCount,
+      JSON.stringify(input.metadata ?? {}),
+    ],
   );
-
-  const scored = rows.map((row) => {
-    const baseSim = Number(row.cosine_similarity ?? 0);
-    const haystack = `${String(row.title)} ${String(row.source)} ${String(row.content)}`.toLowerCase();
-    let lexicalHits = 0;
-    for (const kw of keywords) {
-      if (haystack.includes(kw)) lexicalHits += 1;
-    }
-    const lexicalBoost = keywords.length > 0 ? (lexicalHits / keywords.length) * 0.25 : 0;
-    const finalScore = Math.min(1, baseSim + lexicalBoost);
-
-    return {
-      chunkId: String(row.chunk_id),
-      documentId: String(row.document_id),
-      source: String(row.source),
-      title: String(row.title),
-      docType: String(row.doc_type),
-      chunkIndex: Number(row.chunk_index),
-      content: String(row.content),
-      similarity: Number(finalScore.toFixed(4)),
-      metadata: (row.metadata as Record<string, unknown>) ?? {},
-    } satisfies RagSearchResult;
-  });
-
-  return scored
-    .filter((item) => item.similarity >= minSimilarity)
-    .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, topK);
+  return mapRagDocumentRow(rows[0]);
 }
 
 export async function listRagDocuments(pool: Pool, limit = 100): Promise<RagDocument[]> {
@@ -363,16 +100,12 @@ export async function deleteRagDocument(pool: Pool, idOrSource: string): Promise
 export async function getRagStats(pool: Pool): Promise<RagStats> {
   const { rows } = await pool.query<{ doc_count: string; chunk_count: string }>(`
     SELECT
-      (SELECT COUNT(*)::text FROM rag_documents) AS doc_count,
-      (SELECT COUNT(*)::text FROM rag_chunks) AS chunk_count
+      COUNT(*)::text AS doc_count,
+      COALESCE(SUM(chunk_count), 0)::text AS chunk_count
+    FROM rag_documents
   `);
   return {
     documentCount: Number(rows[0]?.doc_count ?? 0),
     chunkCount: Number(rows[0]?.chunk_count ?? 0),
   };
-}
-
-export async function clearRagCorpus(pool: Pool): Promise<void> {
-  await pool.query(`DELETE FROM rag_chunks`);
-  await pool.query(`DELETE FROM rag_documents`);
 }

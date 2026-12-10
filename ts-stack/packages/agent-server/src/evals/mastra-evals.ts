@@ -9,6 +9,8 @@ import {
   type ScoringSamplingConfig,
 } from "@mastra/core/evals";
 import type { MastraModelConfig } from "@mastra/core/llm";
+import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { z } from "zod";
 import {
   createAnswerRelevancyScorer as createPrebuiltAnswerRelevancyScorer,
   createAnswerSimilarityScorer as createPrebuiltAnswerSimilarityScorer,
@@ -999,26 +1001,31 @@ export class MatrixEvalsEngine {
   }
 
   /**
-   * Batch Evaluation Dataset Pipeline:
+   * Batch Evaluation Dataset Pipeline powered by native `@mastra/core/evals` `runEvals()`:
    * Evaluates a dataset of `(input, output, context?, sourceText?, referenceTone?, groundTruth?)` items
-   * with bounded concurrency, aggregates per-metric averages, and checks optional pass/fail thresholds.
+   * with Mastra's built-in `runEvals` concurrency & item-completion pipeline, aggregates per-metric
+   * averages, and checks optional pass/fail thresholds.
    */
   async evaluateDataset(params: EvaluateDatasetParams): Promise<EvalBatchResult> {
-    const runBatch = async (): Promise<EvalBatchResult> => {
-      const startedAt = Date.now();
-      const runId = crypto.randomUUID();
-      const datasetName = params.datasetName?.trim() || "unnamed-dataset";
-      const judge = this.resolveJudge();
-      const defaultConcurrency = judge?.resolved?.isLocal ? 1 : 3;
-      const concurrency = Math.max(1, Math.min(params.concurrency ?? defaultConcurrency, 10));
+    const startedAt = Date.now();
+    const runId = crypto.randomUUID();
+    const datasetName = params.datasetName?.trim() || "unnamed-dataset";
+    const judge = this.resolveJudge();
+    const defaultConcurrency = judge?.resolved?.isLocal ? 1 : 3;
+    const concurrency = Math.max(1, Math.min(params.concurrency ?? defaultConcurrency, 10));
 
-      const results: EvalBatchItemResult[] = new Array(params.items.length);
-      let cursor = 0;
+    const results: EvalBatchItemResult[] = new Array(params.items.length);
 
-      const worker = async () => {
-        while (true) {
-          const index = cursor++;
-          if (index >= params.items.length) return;
+    if (params.items.length > 0) {
+      const evaluateStep = createStep({
+        id: "evaluate-dataset-item",
+        inputSchema: z.object({ index: z.number().int().nonnegative() }),
+        outputSchema: z.object({
+          index: z.number().int().nonnegative(),
+          status: z.enum(["completed", "failed"]),
+        }),
+        execute: async ({ inputData }) => {
+          const index = inputData.index;
           const item = params.items[index]!;
           const itemId = item.id?.trim() || `item-${index + 1}`;
           try {
@@ -1034,84 +1041,111 @@ export class MatrixEvalsEngine {
               metrics: params.metrics,
               persist: params.persist ?? true,
             });
-            const entry: EvalBatchItemResult = {
+            results[index] = {
               itemId,
               index,
               status: "completed",
               evaluation,
             };
-            results[index] = entry;
-            await params.onItemComplete?.(entry);
+            return { index, status: "completed" as const };
           } catch (err) {
-            const entry: EvalBatchItemResult = {
+            results[index] = {
               itemId,
               index,
               status: "failed",
               error: err instanceof Error ? err.message : String(err),
             };
-            results[index] = entry;
+            return { index, status: "failed" as const };
+          }
+        },
+      });
+
+      const batchWorkflow = createWorkflow({
+        id: `matrix-eval-batch-${runId}`,
+        inputSchema: z.object({ index: z.number().int().nonnegative() }),
+        outputSchema: z.object({
+          index: z.number().int().nonnegative(),
+          status: z.enum(["completed", "failed"]),
+        }),
+      })
+        .then(evaluateStep)
+        .commit();
+
+      const batchOverallScorer = createScorer({
+        id: "matrix-batch-overall",
+        description: "Reports the per-item overall Matrix evaluation score.",
+      }).generateScore(({ run }) => {
+        const idx = (run.input as { index?: number } | undefined)?.index;
+        const entry = typeof idx === "number" ? results[idx] : undefined;
+        return entry?.evaluation?.scores.overall ?? 0;
+      });
+
+      await runEvals({
+        target: batchWorkflow,
+        data: params.items.map((item, index) => ({
+          input: { index },
+          ...(item.groundTruth !== undefined ? { groundTruth: item.groundTruth } : {}),
+        })),
+        scorers: [batchOverallScorer],
+        concurrency,
+        onItemComplete: async ({ item }) => {
+          const index = (item.input as { index: number }).index;
+          const entry = results[index];
+          if (entry) {
             await params.onItemComplete?.(entry);
           }
-        }
-      };
+        },
+      });
+    }
 
-      await Promise.all(
-        Array.from({ length: Math.min(concurrency, Math.max(params.items.length, 1)) }, () =>
-          worker(),
-        ),
-      );
+    const completedRecords = results
+      .filter((r): r is EvalBatchItemResult & { evaluation: EvalRunRecord } =>
+        r.status === "completed" && Boolean(r.evaluation),
+      )
+      .map((r) => r.evaluation);
+    const failedItems = results.filter((r) => r.status === "failed").length;
+    const averages = computeAverages(completedRecords);
 
-      const completedRecords = results
-        .filter((r): r is EvalBatchItemResult & { evaluation: EvalRunRecord } =>
-          r.status === "completed" && Boolean(r.evaluation),
-        )
-        .map((r) => r.evaluation);
-      const failedItems = results.filter((r) => r.status === "failed").length;
-      const averages = computeAverages(completedRecords);
+    let thresholdResults: EvalBatchThresholdResult[] | undefined;
+    if (params.thresholds && Object.keys(params.thresholds).length > 0) {
+      thresholdResults = Object.entries(params.thresholds).map(([metric, threshold]) => {
+        const polarity = getMetricPolarity(metric);
+        const avgValue = (averages as Record<string, number | undefined>)[metric];
+        const averageScore = typeof avgValue === "number" ? avgValue : 0;
+        const passed =
+          avgValue !== undefined &&
+          (polarity === "higher-is-better"
+            ? averageScore >= threshold
+            : averageScore <= threshold);
+        return {
+          metric,
+          averageScore,
+          threshold,
+          polarity,
+          passed,
+        };
+      });
+    }
 
-      let thresholdResults: EvalBatchThresholdResult[] | undefined;
-      if (params.thresholds && Object.keys(params.thresholds).length > 0) {
-        thresholdResults = Object.entries(params.thresholds).map(([metric, threshold]) => {
-          const polarity = getMetricPolarity(metric);
-          const avgValue = (averages as Record<string, number | undefined>)[metric];
-          const averageScore = typeof avgValue === "number" ? avgValue : 0;
-          const passed =
-            avgValue !== undefined &&
-            (polarity === "higher-is-better"
-              ? averageScore >= threshold
-              : averageScore <= threshold);
-          return {
-            metric,
-            averageScore,
-            threshold,
-            polarity,
-            passed,
-          };
-        });
-      }
+    const verdict: EvalBatchResult["verdict"] =
+      failedItems > 0 || (thresholdResults && thresholdResults.some((t) => !t.passed))
+        ? "failed"
+        : thresholdResults && thresholdResults.length > 0
+          ? "passed"
+          : "scored";
 
-      const verdict: EvalBatchResult["verdict"] =
-        failedItems > 0 || (thresholdResults && thresholdResults.some((t) => !t.passed))
-          ? "failed"
-          : thresholdResults && thresholdResults.length > 0
-            ? "passed"
-            : "scored";
-
-      return {
-        runId,
-        datasetName,
-        totalItems: params.items.length,
-        completedItems: completedRecords.length,
-        failedItems,
-        durationMs: Date.now() - startedAt,
-        verdict,
-        averages,
-        ...(thresholdResults ? { thresholdResults } : {}),
-        items: results,
-      };
+    return {
+      runId,
+      datasetName,
+      totalItems: params.items.length,
+      completedItems: completedRecords.length,
+      failedItems,
+      durationMs: Date.now() - startedAt,
+      verdict,
+      averages,
+      ...(thresholdResults ? { thresholdResults } : {}),
+      items: results,
     };
-
-    return runBatch();
   }
 
   /**

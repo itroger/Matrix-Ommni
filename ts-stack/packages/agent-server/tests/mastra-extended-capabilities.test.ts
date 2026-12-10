@@ -391,7 +391,7 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
   });
 
   test("Evented Workflows execute multi-step pipeline over Mastra PubSub", async () => {
-    const { app } = createTestHarness();
+    const { app, eventedWorkflowsEngine } = createTestHarness();
 
     const listRes = await app.request("/api/mastra/matrix/workflows/evented");
     expect(listRes.status).toBe(200);
@@ -402,18 +402,11 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
     expect(status.engine).toBe("@mastra/core/workflows/evented");
     expect(status.workflows.some((w) => w.id === "evented-task-pipeline")).toBe(true);
 
-    const startRes = await app.request("/api/mastra/matrix/workflows/evented/evented-task-pipeline/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        inputData: {
-          topic: "Release Checklist",
-          items: ["  Build ", "Test", ""],
-        },
-      }),
-    });
-    expect(startRes.status).toBe(200);
-    const outcome = (await startRes.json()) as {
+    // Workflow start/resume/cancel are served natively by @mastra/hono; exercise via engine.
+    const outcome = (await eventedWorkflowsEngine.start("evented-task-pipeline", {
+      topic: "Release Checklist",
+      items: ["  Build ", "Test", ""],
+    })) as {
       status: string;
       result?: { itemCount: number; summary: string; synthesizedBy: string; engineType: string };
     };
@@ -424,19 +417,11 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
     expect(outcome.result?.summary).toContain("Release Checklist");
 
     // Verify optional Mastra Agent synthesis over PubSub
-    const agentRes = await app.request("/api/mastra/matrix/workflows/evented/evented-task-pipeline/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        inputData: {
-          topic: "Agent Brief",
-          items: ["Check memory", "Ship release"],
-          agentId: "echoAgent",
-        },
-      }),
-    });
-    expect(agentRes.status).toBe(200);
-    const agentOutcome = (await agentRes.json()) as {
+    const agentOutcome = (await eventedWorkflowsEngine.start("evented-task-pipeline", {
+      topic: "Agent Brief",
+      items: ["Check memory", "Ship release"],
+      agentId: "echoAgent",
+    })) as {
       status: string;
       result?: { synthesizedBy: string; summary: string };
     };
@@ -446,22 +431,17 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
   });
 
   test("Channels connect agent and dispatch messages via MatrixWebhookChannelProvider", async () => {
-    const { app, channelsEngine } = createTestHarness();
+    const { channelsEngine } = createTestHarness();
 
-    // Installation/connect is served natively by @mastra/hono; connect via engine.
+    // Installation/connect/webhook dispatch are served natively by @mastra/hono; exercise via engine.
     await channelsEngine.connectAgent("matrix-webhook", "echoAgent");
 
-    const dispatchRes = await app.request("/api/mastra/matrix/channels/matrix-webhook/dispatch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        agentId: "echoAgent",
-        threadId: "chan-thread-1",
-        text: "Hello from webhook channel",
-      }),
+    const dispatched = await channelsEngine.dispatchMessage({
+      channelId: "matrix-webhook",
+      agentId: "echoAgent",
+      threadId: "chan-thread-1",
+      text: "Hello from webhook channel",
     });
-    expect(dispatchRes.status).toBe(200);
-    const dispatched = (await dispatchRes.json()) as { replyText: string; threadId: string };
     expect(dispatched.threadId).toBe("chan-thread-1");
     expect(dispatched.replyText).toContain("Echo:");
 

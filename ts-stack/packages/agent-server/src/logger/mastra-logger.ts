@@ -84,12 +84,13 @@ export class MatrixRingBufferLogTransport extends LoggerTransport {
 
   private normalizeChunk(chunk: unknown): BaseLogMessage | null {
     if (!chunk) return null;
-    if (typeof chunk === "string") {
+    const raw = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : chunk;
+    if (typeof raw === "string") {
       try {
-        const parsed = JSON.parse(chunk) as Record<string, unknown>;
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
         return {
           ...parsed,
-          msg: typeof parsed.msg === "string" ? parsed.msg : chunk,
+          msg: typeof parsed.msg === "string" ? parsed.msg : raw,
           level: this.normalizeLevel(parsed.level),
           time: this.normalizeTime(parsed.time),
           pid: typeof parsed.pid === "number" ? parsed.pid : process.pid,
@@ -99,7 +100,7 @@ export class MatrixRingBufferLogTransport extends LoggerTransport {
         };
       } catch {
         return {
-          msg: chunk,
+          msg: raw,
           level: LogLevel.INFO,
           time: new Date(),
           pid: process.pid,
@@ -108,8 +109,8 @@ export class MatrixRingBufferLogTransport extends LoggerTransport {
         };
       }
     }
-    if (typeof chunk === "object") {
-      const record = chunk as Record<string, unknown>;
+    if (typeof raw === "object") {
+      const record = raw as Record<string, unknown>;
       return {
         ...record,
         msg: typeof record.msg === "string" ? record.msg : String(record.message ?? ""),
@@ -192,28 +193,6 @@ export class MatrixRingBufferLogTransport extends LoggerTransport {
     return entries.reverse();
   }
 
-  /** Directly pushes a structured log entry into the ring buffer. */
-  record(level: LogLevel, message: string, args: unknown[] = []): void {
-    const firstObj =
-      args.length > 0 && args[0] && typeof args[0] === "object"
-        ? (args[0] as Record<string, unknown>)
-        : {};
-    const entry: BaseLogMessage = {
-      ...firstObj,
-      msg: message,
-      level,
-      time: new Date(),
-      pid: process.pid,
-      hostname: "localhost",
-      name: "matrix-agent",
-      runId: typeof firstObj.runId === "string" ? firstObj.runId : undefined,
-    };
-    this.buffer.push(entry);
-    while (this.buffer.length > this.maxEntries) {
-      this.buffer.shift();
-    }
-  }
-
   getSize(): number {
     return this.buffer.length;
   }
@@ -239,50 +218,8 @@ export interface MatrixMastraLoggerBundle {
 }
 
 /**
- * `@mastra/loggers` `PinoLogger` subclass that mirrors every structured log
- * call into `MatrixRingBufferLogTransport` so Matrix log APIs & Mastra Studio
- * can query recent structured logs by level or `runId`.
- */
-export class MatrixPinoLogger extends PinoLogger {
-  private readonly ringTransport: MatrixRingBufferLogTransport;
-
-  constructor(options: {
-    name?: string;
-    level?: LogLevel;
-    ringTransport: MatrixRingBufferLogTransport;
-  }) {
-    super({
-      name: options.name ?? "matrix-agent",
-      level: options.level ?? LogLevel.INFO,
-    });
-    this.ringTransport = options.ringTransport;
-    this.transports.set("memory", options.ringTransport);
-  }
-
-  override debug(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.DEBUG, message, args ? [args] : []);
-    super.debug(message, args);
-  }
-
-  override info(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.INFO, message, args ? [args] : []);
-    super.info(message, args);
-  }
-
-  override warn(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.WARN, message, args ? [args] : []);
-    super.warn(message, args);
-  }
-
-  override error(message: string, args?: Record<string, unknown>): void {
-    this.ringTransport.record(LogLevel.ERROR, message, args ? [args] : []);
-    super.error(message, args);
-  }
-}
-
-/**
- * Creates the unified `@mastra/loggers` `MatrixPinoLogger` (extending
- * `PinoLogger`) with a built-in `MatrixRingBufferLogTransport` and
+ * Creates the unified `@mastra/loggers` `PinoLogger` wired directly to
+ * `MatrixRingBufferLogTransport` via Pino's native `transports` pipeline, plus
  * Observability trace-correlation options for `new Mastra({ logger, loggerOptions })`.
  */
 export function createMatrixMastraLogger(config: CoreConfig): MatrixMastraLoggerBundle {
@@ -291,10 +228,12 @@ export function createMatrixMastraLogger(config: CoreConfig): MatrixMastraLogger
     maxEntries: config.MASTRA_LOG_BUFFER_SIZE,
   });
 
-  const logger = new MatrixPinoLogger({
+  const logger = new PinoLogger({
     name: "matrix-agent",
     level,
-    ringTransport: transport,
+    transports: {
+      memory: transport,
+    },
   });
 
   const loggerOptions: Partial<LoggerAdapterOptions> = {

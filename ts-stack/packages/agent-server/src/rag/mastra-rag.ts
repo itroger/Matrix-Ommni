@@ -259,7 +259,7 @@ export interface RagQueryOptions {
   topK?: number;
   minSimilarity?: number;
   sourcePrefix?: string;
-  /** Retrieval mode: `"hybrid"` (pgvector + lexical boost) or `"graph"` (`@mastra/rag` GraphRAG random walk). */
+  /** Retrieval mode: `"hybrid"` (`@mastra/rag` `MastraVector` semantic retrieval) or `"graph"` (`@mastra/rag` GraphRAG random walk). */
   mode?: RagQueryMode;
   /** Enable `@mastra/rag` `rerank()` semantic + vector + position reranking. */
   rerank?: boolean;
@@ -771,12 +771,6 @@ export class MatrixRagEngine {
       docType,
       contentHash,
       metadata: baseMeta,
-      chunks: rawChunks.map((chunk, idx) => ({
-        chunkIndex: idx,
-        content: chunk.text,
-        metadata: chunk.metadata,
-      })),
-      skipChunkVectors: true,
       chunkCount: rawChunks.length,
     });
 
@@ -1444,7 +1438,7 @@ export class MatrixRagEngine {
     }
     const probe = await this.embedder.embed("probe", { input: "passage" });
     const info = this.embedder.getInfo();
-    if (info.mode === "neural" && probe.provider === "local-fallback") {
+    if ((info.endpoint || info.mode === "neural") && probe.provider === "local-fallback") {
       throw new Error(
         `Refusing to reindex: neural embedding endpoint (${info.model}) is unreachable and fell back to local-fallback.`,
       );
@@ -1475,6 +1469,11 @@ export class MatrixRagEngine {
     }
 
     const batch = await this.embedder.embedBatch(texts, { input: "passage" });
+    if ((info.endpoint || info.mode === "neural") && batch.provider === "local-fallback") {
+      throw new Error(
+        "Refusing to reindex: embedding degraded to local-fallback mid-flight; no vectors were written.",
+      );
+    }
     await this.ensureVectorIndex(batch.vectors[0]?.length || dim);
     await this.vectorStore.upsert({
       indexName: MATRIX_RAG_INDEX_NAME,

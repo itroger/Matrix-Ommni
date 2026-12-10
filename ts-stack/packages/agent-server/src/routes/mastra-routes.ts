@@ -37,39 +37,12 @@ const RunScorerRequestSchema = z.object({
   referenceTone: z.string().max(500).optional(),
 });
 
-const AgentVNextStreamRequestSchema = z.object({
-  prompt: z.string().trim().min(1).max(100_000),
-  instructions: z.string().max(20_000).optional(),
-  modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).optional(),
-  localModelId: z.string().trim().min(1).optional(),
-  sessionId: z.string().trim().min(1).optional(),
-  enableTools: z.boolean().optional(),
-  maxSteps: z.number().int().min(1).max(10).optional(),
-  format: z.enum(["mastra", "aisdk-v5", "ui-message"]).default("mastra"),
-  smooth: z
-    .union([
-      z.boolean(),
-      z.object({
-        delayInMs: z.number().int().min(0).max(200).nullable().optional(),
-        chunking: z.enum(["word", "line"]).optional(),
-      }),
-    ])
-    .optional(),
-  cacheForReplay: z.boolean().optional(),
-  disableGuardrails: z.boolean().optional(),
-  outputSchema: z.record(z.unknown()).optional(),
-  structuredInstructions: z.string().max(10_000).optional(),
-  jsonPromptInjection: z.union([z.boolean(), z.enum(["system", "inline", "auto"])]).optional(),
-  errorStrategy: z.enum(["strict", "warn", "fallback"]).optional(),
-  fallbackValue: z.unknown().optional(),
-});
-
 export interface MastraRoutesDeps {
   store: PgVectorStore;
   memoryEngine?: MatrixMemoryEngine;
   mastraEngine?: MastraChatEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
-  workflowEngine: MatrixWorkflowEngine;
+  workflowEngine?: MatrixWorkflowEngine;
   ragEngine: MatrixRagEngine;
   networkEngine: MatrixAgentNetworkEngine;
   evalsEngine: MatrixEvalsEngine;
@@ -81,16 +54,15 @@ export interface MastraRoutesDeps {
  * (default `/api/mastra/matrix/*`).
  *
  * Capabilities that overlap the native `@mastra/hono` `MastraServer` surface
- * (agents generate/stream, memory working-memory/search/threads, workflow
- * run/stream/resume/watch, voice speakers/stt/tts, scorer listing) are served
- * natively at `{MASTRA_API_PREFIX}/agents|memory|workflows|scores` and are
- * intentionally NOT re-registered here. What remains are the Matrix-only
+ * (agents generate/stream/vnext/network, memory status/working-memory/search/threads,
+ * workflow listing/runs/start/stream/resume/watch/cancel, voice speakers/stt/tts,
+ * scorer listing) are served natively at `{MASTRA_API_PREFIX}/agents|memory|workflows|scores`
+ * and are intentionally NOT re-registered here. What remains are the Matrix-only
  * semantics:
- * - VNext streaming with replay cache (`{basePath}/agent/*`)
- * - Memory engine status & thread summarize (`{basePath}/memory/*`)
- * - Global in-memory workflow run registry (`{basePath}/workflows/runs`)
+ * - Cached VNext stream replay (`{basePath}/agent/streams/*`)
+ * - Thread summarization (`{basePath}/memory/threads/:id/summarize`)
  * - RAG Knowledge Base (`{basePath}/rag/*`)
- * - Agent Network (`{basePath}/network/*`)
+ * - Agent Network Matrix orchestration (`{basePath}/network/agents|run|stream`)
  * - Evals pipeline (`{basePath}/evals/*`)
  * - Voice engine status (`{basePath}/voice/status`)
  * - Guardrails (`{basePath}/guardrails/*`)
@@ -106,11 +78,9 @@ export function registerMastraRoutes(
   deps: MastraRoutesDeps,
 ): void {
   const {
-    store,
     memoryEngine,
     mastraEngine,
     guardrailsEngine,
-    workflowEngine,
     ragEngine,
     networkEngine,
     evalsEngine,
@@ -118,18 +88,11 @@ export function registerMastraRoutes(
   } = deps;
 
   // ---------------------------------------------------------------------------
-  // Mastra Memory (@mastra/memory — engine status, thread summarization)
+  // Mastra Memory (@mastra/memory — thread summarization)
   //
-  // Working Memory reads/writes, semantic recall, thread listing, and thread
-  // deletion are served natively at `{MASTRA_API_PREFIX}/memory/*`.
+  // Memory status, Working Memory reads/writes, semantic recall, thread listing,
+  // and thread deletion are served natively at `{MASTRA_API_PREFIX}/memory/*`.
   // ---------------------------------------------------------------------------
-  app.get(`${basePath}/memory/status`, (c) => {
-    if (!memoryEngine) {
-      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
-    }
-    return c.json(memoryEngine.getStatus());
-  });
-
   app.post(`${basePath}/memory/threads/:id/summarize`, async (c) => {
     if (!memoryEngine) {
       return c.json({ error: "@mastra/memory engine is not configured" }, 503);
@@ -158,17 +121,6 @@ export function registerMastraRoutes(
         500,
       );
     }
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra vNext Workflows — global in-memory run registry.
-  //
-  // Workflow listing, start/stream/resume/watch are served natively at
-  // `{MASTRA_API_PREFIX}/workflows/*`.
-  // ---------------------------------------------------------------------------
-  app.get(`${basePath}/workflows/runs`, async (c) => {
-    const workflowId = c.req.query("workflowId") || undefined;
-    return c.json({ runs: await workflowEngine.listPersistedRuns(workflowId) });
   });
 
   // ---------------------------------------------------------------------------
@@ -408,43 +360,8 @@ export function registerMastraRoutes(
     });
   });
 
-  // Native Mastra v1 `supervisor.network()` routing loop over SSE
-  app.post(`${basePath}/network/native`, async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      task?: string;
-      modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
-      maxSteps?: number;
-      threadId?: string;
-      resourceId?: string;
-    };
-    const parsed = NetworkRunRequestSchema.safeParse({
-      task: body.task,
-      modelTier: body.modelTier,
-    });
-    if (!parsed.success) {
-      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
-    }
-
-    try {
-      const networkStream = await networkEngine.runNativeNetwork({
-        task: parsed.data.task,
-        modelTier: parsed.data.modelTier,
-        maxSteps: body.maxSteps,
-        threadId: body.threadId,
-        resourceId: body.resourceId,
-      });
-      return streamSSE(c, async (sse) => {
-        for await (const chunk of networkStream) {
-          await sse.writeSSE({
-            event: String((chunk as { type?: string }).type ?? "network-chunk"),
-            data: JSON.stringify(chunk),
-          });
-        }
-      });
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
-    }
-  });
+  // Native `POST {MASTRA_API_PREFIX}/agents/networkSupervisor/network` serves
+  // the raw Mastra `supervisor.network()` routing loop.
 
   // ---------------------------------------------------------------------------
   // Mastra Evals (@mastra/evals LLM-Judge Metrics & Batch Dataset Pipeline)
@@ -572,124 +489,10 @@ export function registerMastraRoutes(
   // ---------------------------------------------------------------------------
   // Mastra VNext Streaming (`fullStream`, `smoothStream`, AI SDK v5 / UI Message, Replay)
   //
-  // Native `POST /agents/matrixChat/stream/vnext` covers the plain case; this
-  // route adds Matrix-only semantics: `format` adaptation, `smooth`,
-  // `cacheForReplay`, `disableGuardrails`, tripwire reporting, and named
-  // `stream-start` / `stream-complete` SSE events.
+  // Native `POST {MASTRA_API_PREFIX}/agents/:agentId/stream/vnext` covers
+  // VNext streaming; Matrix only exposes the server-cache replay endpoints.
   // ---------------------------------------------------------------------------
   if (mastraEngine) {
-    app.post(`${basePath}/agent/vnext-stream`, async (c) => {
-      const parsed = AgentVNextStreamRequestSchema.safeParse(
-        await c.req.json().catch(() => ({})),
-      );
-      if (!parsed.success) {
-        return c.json({ error: "Invalid VNext stream request", details: parsed.error.flatten() }, 400);
-      }
-
-      const body = parsed.data;
-      const session = body.sessionId ? await store.getSession(body.sessionId) : null;
-      if (body.sessionId && !session) {
-        return c.json({ error: `Session "${body.sessionId}" not found` }, 404);
-      }
-
-      const abortController = new AbortController();
-      const onReqAbort = () => abortController.abort();
-      c.req.raw.signal.addEventListener("abort", onReqAbort, { once: true });
-
-      let handle: Awaited<ReturnType<MastraChatEngine["streamVNext"]>>;
-      try {
-        handle = await mastraEngine.streamVNext({
-          prompt: body.prompt,
-          instructions: body.instructions,
-          modelTier: body.modelTier,
-          localModelId: body.localModelId,
-          session: session ?? undefined,
-          enableTools: body.enableTools,
-          maxSteps: body.maxSteps,
-          format: body.format,
-          smooth: body.smooth,
-          cacheForReplay: body.cacheForReplay,
-          disableGuardrails: body.disableGuardrails,
-          output: body.outputSchema,
-          structuredInstructions: body.structuredInstructions,
-          jsonPromptInjection: body.jsonPromptInjection,
-          errorStrategy: body.errorStrategy,
-          fallbackValue: body.fallbackValue,
-          signal: abortController.signal,
-        });
-      } catch (err) {
-        c.req.raw.signal.removeEventListener("abort", onReqAbort);
-        return c.json(
-          { error: err instanceof Error ? err.message : String(err) },
-          500,
-        );
-      }
-
-      return streamSSE(c, async (sse) => {
-        sse.onAbort(() => {
-          abortController.abort();
-        });
-        try {
-          await sse.writeSSE({
-            event: "stream-start",
-            data: JSON.stringify({
-              runId: handle.runId,
-              format: handle.format,
-              cached: handle.cached,
-              modelId: handle.modelId,
-              provider: handle.provider,
-            }),
-          });
-
-          for await (const chunk of handle.stream) {
-            if (abortController.signal.aborted) break;
-            const eventName =
-              typeof chunk === "object" && chunk !== null && "type" in chunk
-                ? String((chunk as { type: unknown }).type)
-                : "chunk";
-            await sse.writeSSE({
-              event: eventName,
-              data: JSON.stringify(chunk),
-            });
-          }
-
-          if (!abortController.signal.aborted) {
-            const [text, usage, finishReason] = await Promise.all([
-              handle.text,
-              handle.usage,
-              handle.finishReason,
-            ]);
-            const tripwire = handle.tripwire();
-            await sse.writeSSE({
-              event: "stream-complete",
-              data: JSON.stringify({
-                runId: handle.runId,
-                format: handle.format,
-                cached: handle.cached,
-                text,
-                usage,
-                finishReason,
-                ...(tripwire ? { tripwire } : {}),
-                modelId: handle.modelId,
-                provider: handle.provider,
-              }),
-            });
-          }
-        } catch (err) {
-          if (!abortController.signal.aborted) {
-            await sse.writeSSE({
-              event: "error",
-              data: JSON.stringify({
-                message: err instanceof Error ? err.message : String(err),
-              }),
-            });
-          }
-        } finally {
-          c.req.raw.signal.removeEventListener("abort", onReqAbort);
-        }
-      });
-    });
-
     app.get(`${basePath}/agent/streams/:runId/replay`, async (c) => {
       const runId = c.req.param("runId");
       const offsetParam = Number(c.req.query("offset") ?? "0");

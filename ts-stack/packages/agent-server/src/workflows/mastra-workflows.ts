@@ -577,59 +577,80 @@ export class MatrixWorkflowEngine {
     }));
   }
 
+  private mapStoredRunRow(row: {
+    runId: string;
+    workflowName: string;
+    snapshot?: unknown;
+    createdAt?: Date | string;
+    updatedAt?: Date | string;
+  }): WorkflowRunStateSummary {
+    const snap =
+      row.snapshot && typeof row.snapshot === "object"
+        ? (row.snapshot as {
+            status?: string;
+            context?: Record<string, { status?: string }>;
+          })
+        : undefined;
+    const stepStatuses: Record<string, string> = {};
+    if (snap?.context && typeof snap.context === "object") {
+      for (const [stepId, stepVal] of Object.entries(snap.context)) {
+        if (stepVal && typeof stepVal.status === "string") {
+          stepStatuses[stepId] = stepVal.status;
+        }
+      }
+    }
+    const createdAt =
+      row.createdAt instanceof Date
+        ? row.createdAt.toISOString()
+        : typeof row.createdAt === "string"
+          ? row.createdAt
+          : new Date().toISOString();
+    const updatedAt =
+      row.updatedAt instanceof Date
+        ? row.updatedAt.toISOString()
+        : typeof row.updatedAt === "string"
+          ? row.updatedAt
+          : createdAt;
+    return {
+      runId: row.runId,
+      workflowId: row.workflowName,
+      status: (snap?.status as WorkflowRunStateSummary["status"]) ?? "running",
+      createdAt,
+      updatedAt,
+      eventCount: Object.keys(stepStatuses).length,
+      stepStatuses,
+    };
+  }
+
   /**
-   * Lists workflow runs directly from Mastra's persistent `workflows` storage
-   * domain (`PostgresStore`) as the primary source of truth, supplemented by
-   * any in-flight `activeRuns` not yet flushed to storage.
+   * Lists workflow runs via Mastra's native `workflow.listWorkflowRuns()` (or
+   * `workflows` storage domain when listing across all workflows), supplemented
+   * by any in-flight `activeRuns` not yet flushed to storage.
    */
   async listPersistedRuns(workflowId?: string, limit = 50): Promise<WorkflowRunStateSummary[]> {
     const merged = new Map<string, WorkflowRunStateSummary>();
+    const perPage = Math.min(Math.max(limit, 1), 100);
 
     try {
-      const wfStore = await this.mastra.getStorage()?.getStore("workflows");
-      if (wfStore) {
-        const stored = await wfStore.listWorkflowRuns({
-          ...(workflowId ? { workflowName: workflowId } : {}),
-          perPage: Math.min(Math.max(limit, 1), 100),
-          page: 0,
-        });
+      if (workflowId) {
+        const workflow = this.workflowMeta.has(workflowId)
+          ? this.mastra.getWorkflow(workflowId)
+          : undefined;
+        const stored = workflow
+          ? await workflow.listWorkflowRuns({ perPage, page: 0 })
+          : await (await this.mastra.getStorage()?.getStore("workflows"))?.listWorkflowRuns({
+              workflowName: workflowId,
+              perPage,
+              page: 0,
+            });
         for (const row of stored?.runs ?? []) {
-          const snap =
-            row.snapshot && typeof row.snapshot === "object"
-              ? (row.snapshot as {
-                  status?: string;
-                  context?: Record<string, { status?: string }>;
-                })
-              : undefined;
-          const stepStatuses: Record<string, string> = {};
-          if (snap?.context && typeof snap.context === "object") {
-            for (const [stepId, stepVal] of Object.entries(snap.context)) {
-              if (stepVal && typeof stepVal.status === "string") {
-                stepStatuses[stepId] = stepVal.status;
-              }
-            }
-          }
-          const createdAt =
-            row.createdAt instanceof Date
-              ? row.createdAt.toISOString()
-              : typeof row.createdAt === "string"
-                ? row.createdAt
-                : new Date().toISOString();
-          const updatedAt =
-            row.updatedAt instanceof Date
-              ? row.updatedAt.toISOString()
-              : typeof row.updatedAt === "string"
-                ? row.updatedAt
-                : createdAt;
-          merged.set(row.runId, {
-            runId: row.runId,
-            workflowId: row.workflowName,
-            status: (snap?.status as WorkflowRunStateSummary["status"]) ?? "running",
-            createdAt,
-            updatedAt,
-            eventCount: Object.keys(stepStatuses).length,
-            stepStatuses,
-          });
+          merged.set(row.runId, this.mapStoredRunRow(row));
+        }
+      } else {
+        const wfStore = await this.mastra.getStorage()?.getStore("workflows");
+        const stored = await wfStore?.listWorkflowRuns({ perPage, page: 0 });
+        for (const row of stored?.runs ?? []) {
+          merged.set(row.runId, this.mapStoredRunRow(row));
         }
       }
     } catch {
@@ -649,8 +670,8 @@ export class MatrixWorkflowEngine {
   }
 
   /**
-   * Returns run state for a specific `runId`, falling back to Mastra's persistent
-   * `workflows` storage domain if not currently in memory.
+   * Returns run state for a specific `runId`, delegating to Mastra's native
+   * `workflow.getWorkflowRunById()` when not currently in memory.
    */
   async getPersistedRunState(
     runId: string,
@@ -659,49 +680,17 @@ export class MatrixWorkflowEngine {
     const live = this.getRunState(runId);
     if (live) return live;
     try {
-      const wfStore = await this.mastra.getStorage()?.getStore("workflows");
-      if (!wfStore) return null;
-      const row = await wfStore.getWorkflowRunById({
-        runId,
-        ...(workflowId ? { workflowName: workflowId } : {}),
-      });
-      if (!row) return null;
-      const snap =
-        row.snapshot && typeof row.snapshot === "object"
-          ? (row.snapshot as {
-              status?: string;
-              context?: Record<string, { status?: string }>;
-            })
+      const workflow =
+        workflowId && this.workflowMeta.has(workflowId)
+          ? this.mastra.getWorkflow(workflowId)
           : undefined;
-      const stepStatuses: Record<string, string> = {};
-      if (snap?.context && typeof snap.context === "object") {
-        for (const [stepId, stepVal] of Object.entries(snap.context)) {
-          if (stepVal && typeof stepVal.status === "string") {
-            stepStatuses[stepId] = stepVal.status;
-          }
-        }
-      }
-      const createdAt =
-        row.createdAt instanceof Date
-          ? row.createdAt.toISOString()
-          : typeof row.createdAt === "string"
-            ? row.createdAt
-            : new Date().toISOString();
-      const updatedAt =
-        row.updatedAt instanceof Date
-          ? row.updatedAt.toISOString()
-          : typeof row.updatedAt === "string"
-            ? row.updatedAt
-            : createdAt;
-      return {
-        runId: row.runId,
-        workflowId: row.workflowName,
-        status: (snap?.status as WorkflowRunStateSummary["status"]) ?? "running",
-        createdAt,
-        updatedAt,
-        eventCount: Object.keys(stepStatuses).length,
-        stepStatuses,
-      };
+      const row = workflow
+        ? await workflow.getWorkflowRunById(runId)
+        : await (await this.mastra.getStorage()?.getStore("workflows"))?.getWorkflowRunById({
+            runId,
+            ...(workflowId ? { workflowName: workflowId } : {}),
+          });
+      return row ? this.mapStoredRunRow(row) : null;
     } catch {
       return null;
     }

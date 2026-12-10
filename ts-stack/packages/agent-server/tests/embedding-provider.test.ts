@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { Pool } from "pg";
-import { EmbeddingProvider, loadCoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
+import { EmbeddingProvider, loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
+import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
 
 describe("EmbeddingProvider — mlx-embeddings local endpoint", () => {
   test("defaults to the local mlx-embeddings server on :8081", () => {
@@ -111,29 +111,14 @@ describe("reindexAllEmbeddings — vector-space safety guard", () => {
   });
 
   test("refuses to reindex while the neural endpoint is down and writes nothing", async () => {
-    const calls: Array<{ text: string }> = [];
-    const fakePool = {
-      query: async (text: string) => {
-        calls.push({ text });
-        return { rows: [] };
-      },
-      connect: async () => {
-        throw new Error("connect must not be called when reindex is refused");
-      },
-    };
-    const store = new PgVectorStore(
-      "postgres://unused",
-      unreachableProvider,
-      fakePool as unknown as Pool,
-    );
+    const fakeStore = {
+      embedder: unreachableProvider,
+    } as unknown as PgVectorStore;
+    const engine = new MatrixRagEngine(fakeStore, { embedder: unreachableProvider });
 
     // Warm the circuit breaker so the probe fails fast without network waits.
     await unreachableProvider.embed("warm-up");
 
-    await expect(store.reindexAllEmbeddings()).rejects.toThrow(/Refusing to reindex/);
-    // No row was ever written: only idempotent schema DDL ran before the guard.
-    for (const call of calls) {
-      expect(call.text).not.toContain("UPDATE rag_chunks");
-    }
+    await expect(engine.reindexAllEmbeddings()).rejects.toThrow(/Refusing to reindex/);
   });
 });

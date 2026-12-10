@@ -152,6 +152,9 @@ export class MatrixEventedWorkflowsEngine {
         "PubSub-driven multi-step pipeline powered by @mastra/core/workflows/evented.",
       steps: ["evented-normalize", "evented-synthesize"],
     });
+    // Eagerly start Mastra's evented workflow workers so native @mastra/hono
+    // `/workflows/evented-task-pipeline/*` routes work out of the box.
+    void this.ensureWorkersStarted().catch(() => {});
   }
 
   register(

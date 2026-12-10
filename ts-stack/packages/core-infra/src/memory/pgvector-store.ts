@@ -12,12 +12,7 @@ import type {
   Session,
 } from "@matrix-agent/shared-types";
 import { EmbeddingProvider } from "./embedding-provider.ts";
-import type {
-  RagDocument,
-  RagChunkInput,
-  RagSearchResult,
-  RagStats,
-} from "./pgvector-types.ts";
+import type { RagDocument, RagStats } from "./pgvector-types.ts";
 import {
   appendMessage as appendMessageRow,
   countMessages as countMessageRows,
@@ -39,14 +34,11 @@ import {
   resolveApprovalRequest as resolveApprovalRequestRow,
 } from "./pgvector-approvals.ts";
 import {
-  clearRagCorpus as clearRagCorpusRows,
   deleteRagDocument as deleteRagDocumentRow,
   ensureRagSchema as ensureRagSchemaRows,
   getRagDocumentBySource as getRagDocumentBySourceRow,
   getRagStats as getRagStatsRows,
   listRagDocuments as listRagDocumentRows,
-  reindexAllEmbeddings as reindexAllEmbeddingRows,
-  searchRagChunks as searchRagChunkRows,
   upsertRagDocument as upsertRagDocumentRow,
 } from "./pgvector-rag.ts";
 import {
@@ -243,7 +235,7 @@ export class PgVectorStore {
   }
 
   // ---------------------------------------------------------------------------
-  // RAG Knowledge Base (pgvector document chunks)
+  // RAG Document Catalog (chunk vectors live in `@mastra/pg` `PgVector`)
   // ---------------------------------------------------------------------------
 
   async ensureRagSchema(): Promise<void> {
@@ -262,40 +254,11 @@ export class PgVectorStore {
     title: string;
     docType: string;
     contentHash: string;
+    chunkCount: number;
     metadata?: Record<string, unknown>;
-    chunks: RagChunkInput[];
-    skipChunkVectors?: boolean;
-    chunkCount?: number;
   }): Promise<RagDocument> {
     await this.ensureRagSchema();
-    return upsertRagDocumentRow(this.pool, this.embedder, input);
-  }
-
-  /**
-   * Re-embeds all existing `rag_chunks` using the active EmbeddingProvider
-   * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/embeddinggemma-2-8bit`).
-   * Long-term memory embeddings are owned by `@mastra/memory` + `@mastra/pg`.
-   * Throws (and writes nothing) if a neural endpoint is configured but currently
-   * unreachable, so a transient outage can never overwrite the index with
-   * feature-hash vectors from a different vector space.
-   */
-  async reindexAllEmbeddings(): Promise<{
-    provider: string;
-    model: string;
-    ragChunksUpdated: number;
-  }> {
-    await this.ensureRagSchema();
-    return reindexAllEmbeddingRows(this.pool, this.embedder);
-  }
-
-  async searchRagChunks(options: {
-    query: string;
-    topK?: number;
-    minSimilarity?: number;
-    sourcePrefix?: string;
-  }): Promise<RagSearchResult[]> {
-    await this.ensureRagSchema();
-    return searchRagChunkRows(this.pool, this.embedder, options);
+    return upsertRagDocumentRow(this.pool, input);
   }
 
   async listRagDocuments(limit = 100): Promise<RagDocument[]> {
@@ -311,10 +274,5 @@ export class PgVectorStore {
   async getRagStats(): Promise<RagStats> {
     await this.ensureRagSchema();
     return getRagStatsRows(this.pool);
-  }
-
-  async clearRagCorpus(): Promise<void> {
-    await this.ensureRagSchema();
-    return clearRagCorpusRows(this.pool);
   }
 }

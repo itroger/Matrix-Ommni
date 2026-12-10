@@ -393,29 +393,11 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     expect(state?.eventCount).toBeGreaterThan(0);
   });
 
-  test("REST route GET /api/mastra/matrix/workflows/runs exposes the global run registry", async () => {
+  test("Engine listPersistedRuns exposes workflow runs (REST served natively by @mastra/hono)", async () => {
     const { engine } = createHarness();
-    const app = new Hono();
-    registerMastraRoutes(app, "/api/mastra/matrix", {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      store: {} as any,
-      workflowEngine: engine,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ragEngine: {} as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      networkEngine: {} as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      evalsEngine: {} as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    });
 
-    // Workflow listing, /stream, /resume-stream, and /watch are covered
-    // natively by @mastra/hono at /api/mastra/workflows/*; the Matrix routes
-    // were deleted. The engine-level streaming semantics remain covered by
-    // the startWorkflowStream/resumeWorkflowStream/watchWorkflowRun test above.
-
-    // Start a stream run directly through the engine, then find it in the
-    // global run registry via REST.
+    // Workflow listing, runs, /stream, /resume-stream, and /watch are served
+    // natively by @mastra/hono at /api/mastra/workflows/*.
     const handle = await engine.startWorkflowStream("daily-briefing", {
       modelTier: "local",
     });
@@ -425,9 +407,7 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     const outcome = await handle.result;
     expect(outcome.status).toBe("suspended");
 
-    const runsRes = await app.request("/api/mastra/matrix/workflows/runs");
-    expect(runsRes.status).toBe(200);
-    const runsJson = (await runsRes.json()) as { runs: Array<{ runId: string; status: string }> };
-    expect(runsJson.runs.some((r) => r.runId === handle.runId)).toBe(true);
+    const runs = await engine.listPersistedRuns();
+    expect(runs.some((r) => r.runId === handle.runId)).toBe(true);
   });
 });

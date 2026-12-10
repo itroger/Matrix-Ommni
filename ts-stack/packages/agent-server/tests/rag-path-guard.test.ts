@@ -41,9 +41,9 @@ describe("RAG ingest path guard", () => {
     // Minimal store stub so recursive ingestion can mark files as "indexed".
     const store = {
       getRagDocumentBySource: async () => null,
-      upsertRagDocument: async (doc: Record<string, unknown> & { chunks: unknown[] }) => ({
+      upsertRagDocument: async (doc: Record<string, unknown> & { chunkCount: number }) => ({
         ...doc,
-        chunkCount: doc.chunks.length,
+        chunkCount: doc.chunkCount,
       }),
     } as unknown as PgVectorStore;
     try {

@@ -97,18 +97,13 @@ export function registerMastraExtendedRoutes(
   deps: MastraExtendedRoutesDeps,
 ): void {
   // ---------------------------------------------------------------------------
-  // 1. Observational Memory (@mastra/core/memory/om-events)
+  // 1. Observational Memory event buffer (@mastra/core/memory/om-events)
+  //
+  // Observational memory status/buffer-status are served natively at
+  // `{MASTRA_API_PREFIX}/memory/observational-memory*`.
   // ---------------------------------------------------------------------------
   if (deps.memoryEngine) {
     const memory = deps.memoryEngine;
-
-    app.get(`${basePath}/memory/om/status`, (c) => {
-      const threadId = c.req.query("threadId") || undefined;
-      return c.json({
-        config: memory.getStatus().observationalMemory,
-        snapshot: memory.getObservationalMemorySnapshot(threadId),
-      });
-    });
 
     app.get(`${basePath}/memory/om/events`, (c) => {
       const threadId = c.req.query("threadId") || undefined;
@@ -263,101 +258,27 @@ export function registerMastraExtendedRoutes(
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Evented Workflows (@mastra/core/workflows/evented)
+  // 5. Evented Workflows status (@mastra/core/workflows/evented)
+  //
+  // Workflow start/resume/cancel are served natively at
+  // `{MASTRA_API_PREFIX}/workflows/:workflowId/*`.
   // ---------------------------------------------------------------------------
   if (deps.eventedWorkflowsEngine) {
     const evented = deps.eventedWorkflowsEngine;
 
     app.get(`${basePath}/workflows/evented`, (c) => c.json(evented.getStatus()));
-
-    app.post(`${basePath}/workflows/evented/:id/start`, async (c) => {
-      const body = (await c.req.json().catch(() => ({}))) as {
-        inputData?: Record<string, unknown>;
-        runId?: string;
-        resourceId?: string;
-      };
-      try {
-        const outcome = await evented.start(
-          c.req.param("id"),
-          body.inputData ?? (body as Record<string, unknown>),
-          { runId: body.runId, resourceId: body.resourceId },
-        );
-        return c.json(outcome);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    });
-
-    app.post(`${basePath}/workflows/evented/:id/resume`, async (c) => {
-      const body = (await c.req.json().catch(() => ({}))) as {
-        runId?: string;
-        step?: string | string[];
-        resumeData?: Record<string, unknown>;
-      };
-      if (!body.runId) {
-        return c.json({ error: "runId is required" }, 400);
-      }
-      try {
-        const outcome = await evented.resume(c.req.param("id"), body.runId, {
-          step: body.step,
-          resumeData: body.resumeData,
-        });
-        return c.json(outcome);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    });
-
-    app.post(`${basePath}/workflows/evented/:id/cancel`, async (c) => {
-      const body = (await c.req.json().catch(() => ({}))) as { runId?: string };
-      if (!body.runId) {
-        return c.json({ error: "runId is required" }, 400);
-      }
-      try {
-        const outcome = await evented.cancel(c.req.param("id"), body.runId);
-        return c.json(outcome);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    });
   }
 
   // ---------------------------------------------------------------------------
-  // 6. Channels — Matrix dispatch (`@mastra/core/channels`)
+  // 6. Channels status (`@mastra/core/channels`)
   //
-  // Installation listing, connect, and disconnect are served natively at
-  // `{MASTRA_API_PREFIX}/channels/*`.
+  // Installation listing, connect, disconnect, and webhook dispatch are served
+  // natively at `{MASTRA_API_PREFIX}/channels/*`.
   // ---------------------------------------------------------------------------
   if (deps.channelsEngine) {
     const channels = deps.channelsEngine;
 
     app.get(`${basePath}/channels`, (c) => c.json(channels.getStatus()));
-
-    app.post(`${basePath}/channels/:providerId/dispatch`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as {
-        agentId?: string;
-        threadId?: string;
-        userId?: string;
-        text?: string;
-        metadata?: Record<string, unknown>;
-      } | null;
-      if (!body?.agentId || !body.text) {
-        return c.json({ error: "Missing required fields: agentId, text" }, 400);
-      }
-      try {
-        const result = await channels.dispatchMessage({
-          channelId: c.req.param("providerId"),
-          agentId: body.agentId,
-          threadId: body.threadId ?? `channel:${c.req.param("providerId")}:${body.agentId}`,
-          userId: body.userId,
-          text: body.text,
-          metadata: body.metadata,
-        });
-        return c.json(result);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    });
   }
 
   // ---------------------------------------------------------------------------
