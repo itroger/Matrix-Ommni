@@ -8,6 +8,7 @@ import {
   type IMastraLogger,
   type LoggerAdapterOptions,
 } from "@mastra/core/logger";
+import { PinoLogger } from "@mastra/loggers";
 import type { CoreConfig } from "@matrix-agent/core-infra";
 
 export {
@@ -15,6 +16,7 @@ export {
   LoggerTransport,
   LogLevel,
   MultiLogger,
+  PinoLogger,
   createLogger,
   type BaseLogMessage,
   type IMastraLogger,
@@ -222,18 +224,60 @@ export class MatrixRingBufferLogTransport extends LoggerTransport {
 }
 
 export interface MatrixMastraLoggerBundle {
-  logger: ConsoleLogger;
+  logger: IMastraLogger;
   transport: MatrixRingBufferLogTransport;
   loggerOptions: Partial<LoggerAdapterOptions>;
   level: LogLevel;
   getStatus: () => {
-    engine: "@mastra/core/logger";
+    engine: "@mastra/loggers:PinoLogger" | "@mastra/core/logger";
     name: string;
     level: LogLevel;
     bufferedEntries: number;
     correlation: boolean;
     exportToObservability: boolean;
   };
+}
+
+/**
+ * `@mastra/loggers` `PinoLogger` subclass that mirrors every structured log
+ * call into `MatrixRingBufferLogTransport` so Matrix log APIs & Mastra Studio
+ * can query recent structured logs by level or `runId`.
+ */
+export class MatrixPinoLogger extends PinoLogger {
+  private readonly ringTransport: MatrixRingBufferLogTransport;
+
+  constructor(options: {
+    name?: string;
+    level?: LogLevel;
+    ringTransport: MatrixRingBufferLogTransport;
+  }) {
+    super({
+      name: options.name ?? "matrix-agent",
+      level: options.level ?? LogLevel.INFO,
+    });
+    this.ringTransport = options.ringTransport;
+    this.transports.set("memory", options.ringTransport);
+  }
+
+  override debug(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.DEBUG, message, args ? [args] : []);
+    super.debug(message, args);
+  }
+
+  override info(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.INFO, message, args ? [args] : []);
+    super.info(message, args);
+  }
+
+  override warn(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.WARN, message, args ? [args] : []);
+    super.warn(message, args);
+  }
+
+  override error(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.ERROR, message, args ? [args] : []);
+    super.error(message, args);
+  }
 }
 
 /**
@@ -257,30 +301,30 @@ export class MatrixConsoleLogger extends ConsoleLogger {
     this.transports.set("memory", options.ringTransport);
   }
 
-  override debug(message: string, ...args: unknown[]): void {
-    this.ringTransport.record(LogLevel.DEBUG, message, args);
-    super.debug(message, ...args);
+  override debug(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.DEBUG, message, args ? [args] : []);
+    super.debug(message, args);
   }
 
-  override info(message: string, ...args: unknown[]): void {
-    this.ringTransport.record(LogLevel.INFO, message, args);
-    super.info(message, ...args);
+  override info(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.INFO, message, args ? [args] : []);
+    super.info(message, args);
   }
 
-  override warn(message: string, ...args: unknown[]): void {
-    this.ringTransport.record(LogLevel.WARN, message, args);
-    super.warn(message, ...args);
+  override warn(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.WARN, message, args ? [args] : []);
+    super.warn(message, args);
   }
 
-  override error(message: string, ...args: unknown[]): void {
-    this.ringTransport.record(LogLevel.ERROR, message, args);
-    super.error(message, ...args);
+  override error(message: string, args?: Record<string, unknown>): void {
+    this.ringTransport.record(LogLevel.ERROR, message, args ? [args] : []);
+    super.error(message, args);
   }
 }
 
 /**
- * Creates the unified `@mastra/core/logger` `MatrixConsoleLogger` (extending
- * `ConsoleLogger`) with a built-in `MatrixRingBufferLogTransport` and
+ * Creates the unified `@mastra/loggers` `MatrixPinoLogger` (extending
+ * `PinoLogger`) with a built-in `MatrixRingBufferLogTransport` and
  * Observability trace-correlation options for `new Mastra({ logger, loggerOptions })`.
  */
 export function createMatrixMastraLogger(config: CoreConfig): MatrixMastraLoggerBundle {
@@ -289,7 +333,7 @@ export function createMatrixMastraLogger(config: CoreConfig): MatrixMastraLogger
     maxEntries: config.MASTRA_LOG_BUFFER_SIZE,
   });
 
-  const logger = new MatrixConsoleLogger({
+  const logger = new MatrixPinoLogger({
     name: "matrix-agent",
     level,
     ringTransport: transport,
@@ -306,7 +350,7 @@ export function createMatrixMastraLogger(config: CoreConfig): MatrixMastraLogger
     loggerOptions,
     level,
     getStatus: () => ({
-      engine: "@mastra/core/logger",
+      engine: "@mastra/loggers:PinoLogger",
       name: "matrix-agent",
       level,
       bufferedEntries: transport.getSize(),

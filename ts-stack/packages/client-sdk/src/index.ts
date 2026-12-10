@@ -210,12 +210,50 @@ export interface OmniClientOptions {
   fetch?: FetchLike;
 }
 
+import {
+  MastraClient,
+  MastraClientError,
+  RequestContext as MastraRequestContext,
+  createTool as createMastraClientTool,
+} from "@mastra/client-js";
+
+export {
+  MastraClient,
+  MastraClientError,
+  MastraRequestContext,
+  createMastraClientTool,
+};
+
+/**
+ * Creates a typed official `@mastra/client-js` `MastraClient` pre-configured
+ * for Matrix Agent's `@mastra/hono` MastraServer endpoint (`/api/mastra`).
+ */
+export function createMatrixMastraClient(options: {
+  baseUrl: string;
+  authToken?: string;
+  apiPrefix?: string;
+}): MastraClient {
+  const cleanBase = options.baseUrl.replace(/\/+$/, "");
+  return new MastraClient({
+    baseUrl: cleanBase,
+    apiPrefix: options.apiPrefix ?? NATIVE_API,
+    ...(options.authToken
+      ? {
+          headers: {
+            Authorization: `Bearer ${options.authToken}`,
+          },
+        }
+      : {}),
+  });
+}
+
 export class OmniClient {
   public readonly baseUrl: string;
   private readonly authToken?: string;
   private readonly reconnectBaseDelayMs: number;
   private readonly maxReconnectDelayMs: number;
   private readonly fetchImpl: FetchLike;
+  private mastraClient?: MastraClient;
 
   constructor(options: OmniClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -223,6 +261,20 @@ export class OmniClient {
     this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1000;
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 15000;
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  /**
+   * Returns a cached official `@mastra/client-js` `MastraClient` bound to this
+   * server's `/api/mastra` endpoint with Bearer auth headers wired automatically.
+   */
+  getMastraClient(): MastraClient {
+    if (!this.mastraClient) {
+      this.mastraClient = createMatrixMastraClient({
+        baseUrl: this.baseUrl,
+        authToken: this.authToken,
+      });
+    }
+    return this.mastraClient;
   }
 
   private headers(): Record<string, string> {

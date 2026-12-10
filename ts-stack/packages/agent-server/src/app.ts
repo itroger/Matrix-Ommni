@@ -27,10 +27,12 @@ import {
   MatrixWebhookChannelProvider,
 } from "./channels/mastra-channels.ts";
 import { MatrixDatasetsEngine } from "./datasets/mastra-datasets.ts";
+import { MatrixDurableLoopEngine } from "./durable/mastra-durable-loop.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
+import { MatrixMastraHarnessEngine } from "./harness/mastra-harness.ts";
 import {
   createMatrixMastraLogger,
   type MatrixMastraLoggerBundle,
@@ -50,8 +52,10 @@ import { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { createMatrixObservability } from "./observability/mastra-observability.ts";
+import { MatrixOrchestrationEngine } from "./orchestration/mastra-orchestration.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
+import { MatrixSemanticEngine } from "./semantic/mastra-semantic.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerMastraExtendedRoutes } from "./routes/mastra-extended-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
@@ -105,6 +109,10 @@ export interface AgentServerRuntime {
   voiceEngine: MatrixVoiceEngine;
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine: MatrixChatWorkspaceEngine;
+  durableLoopEngine: MatrixDurableLoopEngine;
+  orchestrationEngine: MatrixOrchestrationEngine;
+  semanticEngine: MatrixSemanticEngine;
+  harnessEngine: MatrixMastraHarnessEngine;
   /** Validates Host, Origin, and Bearer token (header or ?token=) for WS upgrades. */
   authorizeWebSocketRequest: (req: Request) => { ok: true } | { ok: false; status: number; error: string };
 }
@@ -250,6 +258,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   registerNetworkAgentsOnMastra(mastra, networkEngine);
 
   const chatWorkspaceEngine = new MatrixChatWorkspaceEngine({ config });
+  const durableLoopEngine = new MatrixDurableLoopEngine({ mastra });
+  const orchestrationEngine = new MatrixOrchestrationEngine({ mastra });
+  const semanticEngine = new MatrixSemanticEngine({ mastra });
+  const harnessEngine = new MatrixMastraHarnessEngine({
+    basePath: config.OPENCODE_DEFAULT_WORKSPACE || process.cwd(),
+  });
 
   const mastraEngine = new MastraChatEngine({
     config,
@@ -476,6 +490,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     loggerBundle,
     a2aHub,
     chatWorkspaceEngine,
+    durableLoopEngine,
+    orchestrationEngine,
+    semanticEngine,
+    harnessEngine,
   });
   registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub });
   registerCoreRoutes(app, matrixApiBase, {
@@ -578,6 +596,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     bus,
     voiceEngine,
     chatWorkspaceEngine,
+    durableLoopEngine,
+    orchestrationEngine,
+    semanticEngine,
+    harnessEngine,
     authorizeWebSocketRequest,
   };
 }

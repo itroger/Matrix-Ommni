@@ -6,9 +6,13 @@ import type { MatrixMastraAuthProvider } from "../auth/mastra-auth.ts";
 import type { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-background-tasks.ts";
 import type { MatrixChannelsEngine } from "../channels/mastra-channels.ts";
 import type { MatrixDatasetsEngine } from "../datasets/mastra-datasets.ts";
+import type { MatrixDurableLoopEngine } from "../durable/mastra-durable-loop.ts";
+import type { MatrixMastraHarnessEngine } from "../harness/mastra-harness.ts";
 import type { MatrixMastraLoggerBundle } from "../logger/mastra-logger.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import type { MatrixOrchestrationEngine } from "../orchestration/mastra-orchestration.ts";
 import type { MatrixSchedulesEngine } from "../schedules/mastra-schedules.ts";
+import type { MatrixSemanticEngine } from "../semantic/mastra-semantic.ts";
 import type { MatrixEventedWorkflowsEngine } from "../workflows/mastra-evented-workflows.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 
@@ -63,6 +67,10 @@ export interface MastraExtendedRoutesDeps {
   loggerBundle?: MatrixMastraLoggerBundle;
   a2aHub?: MatrixA2AHub;
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
+  durableLoopEngine?: MatrixDurableLoopEngine;
+  orchestrationEngine?: MatrixOrchestrationEngine;
+  semanticEngine?: MatrixSemanticEngine;
+  harnessEngine?: MatrixMastraHarnessEngine;
 }
 
 /**
@@ -515,5 +523,136 @@ export function registerMastraExtendedRoutes(
         );
       }
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 10. Durable & Loop Agents (`@mastra/core/agent/durable`, `tool-loop-agent`, `loop`)
+  // ---------------------------------------------------------------------------
+  if (deps.durableLoopEngine) {
+    const durable = deps.durableLoopEngine;
+
+    app.get(`${basePath}/durable/status`, (c) => c.json(durable.getStatus()));
+
+    app.post(`${basePath}/durable/agents/:agentId/run`, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as { prompt?: string } | null;
+      if (!body?.prompt || typeof body.prompt !== "string") {
+        return c.json({ error: "Missing required field: prompt" }, 400);
+      }
+      try {
+        const result = await durable.runDurable(c.req.param("agentId"), body.prompt);
+        return c.json(result);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 11. Events, Signals, Hooks, Notifications, Workflow Builder & Worker
+  // ---------------------------------------------------------------------------
+  if (deps.orchestrationEngine) {
+    const orch = deps.orchestrationEngine;
+
+    app.get(`${basePath}/orchestration/status`, (c) => c.json(orch.getStatus()));
+    app.get(`${basePath}/orchestration/hooks`, (c) =>
+      c.json({ events: orch.listHookEvents(Number(c.req.query("limit") ?? 50)) }),
+    );
+    app.get(`${basePath}/orchestration/signals`, (c) =>
+      c.json({ signals: orch.listSignals(Number(c.req.query("limit") ?? 50)) }),
+    );
+    app.post(`${basePath}/orchestration/signals`, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        source?: string;
+        content?: string;
+        metadata?: Record<string, unknown>;
+      } | null;
+      if (!body?.source || !body?.content) {
+        return c.json({ error: "Missing required fields: source, content" }, 400);
+      }
+      const signal = orch.emitSignal({
+        source: body.source,
+        content: body.content,
+        metadata: body.metadata,
+      });
+      return c.json({ signal }, 201);
+    });
+    app.post(`${basePath}/orchestration/notifications`, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        threadId?: string;
+        resourceId?: string;
+        content?: string;
+        scheduledAt?: string;
+      } | null;
+      if (!body?.threadId || !body?.content) {
+        return c.json({ error: "Missing required fields: threadId, content" }, 400);
+      }
+      try {
+        const record = await orch.createNotification({
+          threadId: body.threadId,
+          resourceId: body.resourceId ?? "matrix-user",
+          content: body.content,
+          ...(body.scheduledAt ? { scheduledAt: new Date(body.scheduledAt) } : {}),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        return c.json({ notification: record }, 201);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+    app.get(`${basePath}/orchestration/notifications/:threadId`, async (c) => {
+      const notifications = await orch.listNotifications(
+        c.req.param("threadId"),
+        Number(c.req.query("limit") ?? 50),
+      );
+      return c.json({ notifications });
+    });
+    app.post(`${basePath}/orchestration/workflows/preflight`, async (c) => {
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ error: "Invalid workflow definition JSON" }, 400);
+      }
+      try {
+        return c.json(orch.preflightWorkflow(body));
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 12. Semantic Knowledge, Classifier, Predicate, Reasoning & Storage Domains
+  // ---------------------------------------------------------------------------
+  if (deps.semanticEngine) {
+    const sem = deps.semanticEngine;
+
+    app.get(`${basePath}/semantic/status`, (c) => c.json(sem.getStatus()));
+    app.post(`${basePath}/semantic/predicate/evaluate`, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        predicate?: unknown;
+        context?: Record<string, unknown>;
+        allowedRoots?: string[];
+      } | null;
+      if (!body?.predicate) {
+        return c.json({ error: "Missing required field: predicate" }, 400);
+      }
+      try {
+        return c.json(sem.evaluatePredicate(body.predicate, body.context ?? {}, body.allowedRoots));
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+    app.get(`${basePath}/semantic/reasoning`, (c) => {
+      const provider = c.req.query("provider") ?? "anthropic";
+      const modelId = c.req.query("modelId") ?? "claude-sonnet-4-5";
+      return c.json(sem.inspectModelReasoning(provider, modelId));
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 13. Opt-in Mastra Harness / Coding-Agent / Browser Suite
+  // ---------------------------------------------------------------------------
+  if (deps.harnessEngine) {
+    const harness = deps.harnessEngine;
+    app.get(`${basePath}/harness/status`, (c) => c.json(harness.getStatus()));
   }
 }

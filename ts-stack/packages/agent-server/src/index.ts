@@ -74,6 +74,7 @@ const shutdown = async () => {
   console.log("[Matrix Agent] Shutting down gracefully...");
   server.stop();
   await runtime.mastra.stopWorkers().catch(() => {});
+  runtime.orchestrationEngine.dispose();
   await runtime.chatWorkspaceEngine.destroy();
   await runtime.backgroundTasksEngine.shutdown();
   await runtime.observability?.shutdown();

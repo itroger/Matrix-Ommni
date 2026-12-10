@@ -24,6 +24,7 @@ import {
   createMatrixSchedulesConfig,
   type ScheduleLifecycleRecord,
 } from "../schedules/mastra-schedules.ts";
+import { createMatrixAISdkApiRoutes } from "../streaming/mastra-ai-sdk.ts";
 import { createMastraDeployer } from "./deployer.ts";
 
 export interface UnifiedMastraDeps {
@@ -95,6 +96,7 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
       host: deps.config.OMNI_HOST,
       port: deps.config.OMNI_PORT,
       apiPrefix: deps.config.MASTRA_API_PREFIX,
+      apiRoutes: createMatrixAISdkApiRoutes(),
       ...(authProvider.isEnabled() ? { auth: authProvider } : {}),
     },
   });
