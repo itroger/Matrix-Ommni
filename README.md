@@ -11,7 +11,7 @@
   - **本地嵌入（mlx-embeddings）**：`infra/mlx-embeddings/server.py` 在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/embeddinggemma-2-8bit`（原生 2304 维，与 pgvector `vector(2304)` 一致）；模型不可用时自动回落本地哈希。
   - **本地文生图 / 图片编辑（mlx-imagegen）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 mflux 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
-  - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/v1/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
+  - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/mastra/matrix/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
   - **同对话自由切换模型，Chat / Code 模式严格隔离**：历史记录按当前模式隔离展示，同一会话内随时可切换本地 MLX（12B / 26B / E4B，按需加载）与云端模型。
 
 - **同构双核后端（`ts-stack/packages/agent-server`）**
@@ -95,11 +95,11 @@ cd ts-stack && bun install
 - 本地模式也会生成 Bearer token：首次启动写入 macOS 钥匙串（service `com.matrix-agent.server`，account `local-api-token`），`/api/*` 与 SSE 均需携带；CLI/Web/macOS 会自动读取，也可用非占位 `OMNI_AUTH_TOKEN` 覆盖。旧版本写在 `~/Library/Logs/matrix-agent/auth-token` 的 token 会在下次启动时自动迁移进钥匙串并删除该文件（日志目录会被 sysdiagnose / 日志清理工具收集，不适合放密钥）。
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
 - RAG 入库与工作区浏览器共用同一套允许目录（`OMNI_WORKSPACE_ROOTS`，默认 `$HOME`），没有独立的 RAG 白名单；`.env*`、`*.pem`、`id_*` 等敏感文件会被拒绝入库，防止私密内容经检索泄露。
-- Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/v1/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
-- 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/v1/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `rag_chunks` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。从旧版 `vector(1536)` schema（multilingual-e5-small）升级到 EmbeddingGemma-2 的 `vector(2304)` 时，需先执行 `psql -d omni_agent -f infra/postgres/002_embedding_dim_2304.sql` 迁移列宽，再调用 reindex 重建全部向量。
+- Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/mastra/matrix/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
+- 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/mastra/matrix/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `rag_chunks` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。从旧版 `vector(1536)` schema（multilingual-e5-small）升级到 EmbeddingGemma-2 的 `vector(2304)` 时，需先执行 `psql -d omni_agent -f infra/postgres/002_embedding_dim_2304.sql` 迁移列宽，再调用 reindex 重建全部向量。
 - 长期记忆、工作流快照、eval 运行与遥测数据统一由 `@mastra/pg` `PostgresStore`（经 `MatrixMemoryEngine`）持久化；自建的 `memory_entries` / `eval_runs` 双轨表已删除，存量库执行 `psql -d omni_agent -f infra/postgres/003_drop_legacy_mastra_tables.sql` 清理旧表。
 - Code 模式的文件/shell 工具由 OpenCode Serve 在会话项目目录内执行；OpenCode 的 `permission.asked` 事件会桥接到 `ApprovalGate`，由任一端审批。
-- **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/v1/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
+- **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。
 - Code 模式（含本地 MLX）必须通过 OpenCode 2.x Serve 执行；OpenCode 不可用时不会回退到内置引擎。
 
@@ -167,28 +167,34 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 
 ---
 
-## Mastra 核心 REST API
+## REST API（`MASTRA_API_PREFIX`，默认 `/api/mastra`）
+
+服务端只暴露两个命名空间：`@mastra/hono` MastraServer 的**原生 Mastra 路由**（`{MASTRA_API_PREFIX}/*`）与自定义 **Matrix 路由**（`{MASTRA_API_PREFIX}/matrix/*`），旧的 `/api/v1` 命名空间已删除。
 
 | 模块 | 接口 | 说明 |
 | :--- | :--- | :--- |
-| **Memory** | `GET/PUT /api/v1/memory/working` · `GET /api/v1/memory/search` | 读写 Working Memory 用户画像、检索 `pgvector` 长期记忆 |
-| **Workflows** | `GET /api/v1/workflows` · `POST /api/v1/workflows/:id/run` · `POST .../resume` | 运行工作流并恢复 `suspend()` 人工审批节点 |
-| **RAG** | `GET /api/v1/rag/documents` · `POST /api/v1/rag/ingest` · `POST /api/v1/rag/query` · `DELETE .../documents/:id` | `@mastra/rag` 文档切片入库与混合语义检索 |
-| **Network** | `GET /api/v1/network/agents` · `POST /api/v1/network/run` · `POST /api/v1/network/stream` | 专家列表与多智能体协同任务执行（非流式 & SSE 流式推送） |
-| **Observability** | `GET /api/v1/evals` · `POST /api/v1/evals/run` · `GET /api/mastra/observability/traces` | Mastra Evals 质量评分与原生 Observability 链路追踪（`@mastra/observability`，Studio 可视化，可选 OTLP 导出） |
-| **Studio / Hono** | `GET /studio/` · `/api/mastra/*` · `GET /api/mastra/openapi.json` · `GET /api/v1/mastra/studio/info` | 内嵌 Mastra Studio 调试台与 `@mastra/hono` 适配器（受同一 Host / Origin / Bearer 鉴权保护），或 `bun run studio` 独立启动（`:4111`） |
+| **Agents** | `POST /api/mastra/agents/matrixChat/generate` · `POST .../stream` | 原生 Mastra agent 生成与非流式/SSE 流式回答 |
+| **Memory** | `/api/mastra/memory/*`（原生） · `GET /api/mastra/matrix/memory/status` · `POST /api/mastra/matrix/memory/threads/:id/summarize` | Working Memory 用户画像、`pgvector` 长期记忆检索与线程摘要 |
+| **Workflows** | `GET /api/mastra/workflows` · `POST /api/mastra/workflows/*` | 运行工作流并恢复 `suspend()` 人工审批节点 |
+| **RAG** | `GET /api/mastra/matrix/rag/documents` · `POST /api/mastra/matrix/rag/ingest` · `POST /api/mastra/matrix/rag/query` · `DELETE .../rag/documents/:id` | `@mastra/rag` 文档切片入库与混合语义检索 |
+| **Network** | `GET /api/mastra/matrix/network/agents` · `POST /api/mastra/matrix/network/run` · `POST /api/mastra/matrix/network/stream` | 专家列表与多智能体协同任务执行（非流式 & SSE 流式推送） |
+| **Evals / Guardrails** | `GET /api/mastra/matrix/evals` · `POST /api/mastra/matrix/evals/run` · `GET /api/mastra/scores/scorers` | Mastra Evals 质量评分与原生 scorers 能力 |
+| **Observability** | `GET /api/mastra/observability/traces` · `GET /api/mastra/logs` | 原生 Observability 链路追踪（`@mastra/observability`，Studio 可视化，可选 OTLP 导出）与日志查询 |
+| **Sessions / Approvals / Events** | `POST /api/mastra/matrix/sessions/:id/messages` · `POST .../abort` · `GET /api/mastra/matrix/events`（SSE） | 会话、审批门控与全局 SSE 事件总线 |
+| **A2A** | `GET /api/mastra/.well-known/:agentId/agent-card.json` · `/api/mastra/a2a/:agentId` · `/api/mastra/matrix/a2a/peers` | Agent-to-Agent 协议端点与 Matrix A2A hub |
+| **Studio / Hono** | `GET /studio/` · `GET /api/mastra/openapi.json` | 内嵌 Mastra Studio 调试台与 `@mastra/hono` 适配器（受同一 Host / Origin / Bearer 鉴权保护），或 `bun run studio` 独立启动（`:4111`） |
 | **Deployers** | `MASTRA_DEPLOYER=none\|vercel\|cloudflare\|netlify` · `bun run mastra:build` | 通过 `src/mastra/index.ts` 与 `@mastra/deployer-vercel` / `-cloudflare` / `-netlify` 打包部署（默认自建 Bun + Hono） |
 
 ---
 
 ## 会话回合与中断语义
 
-- 同一会话的请求按 **FIFO 串行**执行：上一回合结束前，`POST /api/v1/sessions/:id/messages` 返回 `202` 并进入队列，避免同一 OpenCode Session 的流互相串台。
+- 同一会话的请求按 **FIFO 串行**执行：上一回合结束前，`POST /api/mastra/matrix/sessions/:id/messages` 返回 `202` 并进入队列，避免同一 OpenCode Session 的流互相串台。
 - **Code 模式的最终回答以 OpenCode 权威 assistant message 为准**：回合结束后读取 `session.context`，把 `content[]` 映射为有序 `text / reasoning / tool` parts，随 `message.completed.parts` 下发并持久化；SSE delta 仅用于实时预览，不再作为最终文本来源。没有文本回答时不再写入占位符，而是保留 parts 并标记 `finish / error / interrupted`。
 - **Code 模式撤回/重做同步 OpenCode 历史**：`POST /sessions/:id/truncate` 会在截断 Matrix 消息前调用 OpenCode 的 `session.revert.stage` + `session.revert.commit`，确保模型不再看到 UI 已撤回的回合。默认保留工作区文件改动；设置 `OPENCODE_REVERT_FILES=true` 或请求体 `restoreFiles: true` 可同时恢复文件。
 - **实时 parts 流式渲染**：服务端在回合进行中发送 `message.part.started / delta / updated`，四端按 `partId` 增量渲染 `reasoning / tool / text` 的真实顺序；回合结束时再用 OpenCode 权威 `parts` 做最终校准。
 - **会话删除清理远端**：删除 Matrix Code 会话时 best-effort 调用 OpenCode `session.remove`，避免遗留孤儿会话。
-- `POST /api/v1/sessions/:id/abort` 会中断当前回合并**丢弃尚未开始的排队消息**；中断期间新的发送/截断/删除请求返回 `409 SESSION_BUSY`，完成后再重试。
+- `POST /api/mastra/matrix/sessions/:id/abort` 会中断当前回合并**丢弃尚未开始的排队消息**；中断期间新的发送/截断/删除请求返回 `409 SESSION_BUSY`，完成后再重试。
 - 删除或截断会话会先停止当前回合并等待其落盘，再执行破坏性操作；删除/截断不会把中断产生的半成品答案写回会话。
 - SSE 断点续传只使用可回放的真实事件 ID；心跳帧不再携带 SSE `id`，避免覆盖客户端 `Last-Event-ID`。
 

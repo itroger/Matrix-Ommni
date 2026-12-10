@@ -153,7 +153,7 @@ function resolveRequestOriginParts(
  * (default `/studio`).
  *
  * `MastraServer` is mounted on a scoped Hono sub-app so its internal context
- * middleware never interferes with Matrix Agent's `/api/v1/*`, OpenCode, or SSE routes,
+ * middleware never interferes with Matrix Agent's custom routes, OpenCode, or SSE routes,
  * while still inheriting the root app's Host, Origin/CORS, and Bearer token guards.
  */
 export function mountMastraStudioAndAdapter(
@@ -181,6 +181,12 @@ export function mountMastraStudioAndAdapter(
     openapiPath: "/openapi.json",
   });
   const ready = mastraServer.init();
+
+  // Expose status endpoint on the inner sub-app (the outer catch-all
+  // `app.all(apiPrefix/*)` forwarding is registered first and would swallow
+  // any later outer-app route under the prefix). Auth is inherited from the
+  // root app's Bearer guard.
+  mastraApiApp.get(`${apiPrefix}/matrix/mastra/studio/info`, (c) => c.json(getInfo()));
 
   const forwardToMastraApi = async (c: Context) => {
     await ready;
@@ -332,9 +338,6 @@ export function mountMastraStudioAndAdapter(
       },
     };
   };
-
-  // Expose status endpoint under Matrix's /api/v1 namespace (protected by Bearer auth)
-  app.get("/api/v1/mastra/studio/info", (c) => c.json(getInfo()));
 
   return {
     mastraServer,

@@ -15,7 +15,7 @@ const server = Bun.serve<VoiceRealtimeSocketData>({
   idleTimeout: 0, // Required for long-lived SSE & WebSocket connections
   fetch(req, bunServer) {
     const url = new URL(req.url);
-    if (url.pathname === "/api/v1/voice/realtime") {
+    if (url.pathname === `${runtime.config.MASTRA_API_PREFIX}/matrix/voice/realtime`) {
       const auth = runtime.authorizeWebSocketRequest(req);
       if (!auth.ok) {
         return Response.json({ error: auth.error }, { status: auth.status });

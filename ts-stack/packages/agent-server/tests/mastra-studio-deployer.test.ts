@@ -238,7 +238,7 @@ describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integrat
 
       // 5. Studio & deployer info endpoint
       const infoRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/api/v1/mastra/studio/info", {
+        new Request("http://127.0.0.1:3000/api/mastra/matrix/mastra/studio/info", {
           headers: {
             Host: "127.0.0.1:3000",
             Authorization: `Bearer ${TEST_TOKEN}`,

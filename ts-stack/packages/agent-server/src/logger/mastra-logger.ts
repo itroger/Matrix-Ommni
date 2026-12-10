@@ -32,7 +32,7 @@ const LEVEL_MAP: Record<CoreConfig["MASTRA_LOG_LEVEL"], LogLevel> = {
 /**
  * In-memory ring-buffer `LoggerTransport` extending `@mastra/core/logger`'s
  * `LoggerTransport` (`stream.Transform`) so both Mastra Studio (`/logs`) and
- * Matrix's `/api/v1/mastra/logs` endpoint can query recent structured logs by
+ * Matrix's logs endpoints can query recent structured logs by
  * level or `runId`.
  */
 export class MatrixRingBufferLogTransport extends LoggerTransport {
@@ -238,7 +238,7 @@ export interface MatrixMastraLoggerBundle {
 
 /**
  * `ConsoleLogger` subclass that mirrors every structured log call into
- * `MatrixRingBufferLogTransport` so `/api/v1/mastra/logs` and Mastra Studio
+ * `MatrixRingBufferLogTransport` so the Matrix logs routes and Mastra Studio
  * can query recent logs by level or `runId` with zero extra dependencies.
  */
 export class MatrixConsoleLogger extends ConsoleLogger {

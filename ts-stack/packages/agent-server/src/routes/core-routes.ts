@@ -68,8 +68,12 @@ async function readJsonBody(c: Context): Promise<{ ok: true; data: unknown } | {
  * Core HTTP API: health/models, sessions, mode switching, message dispatch,
  * forms, approvals and SSE. Kept out of `app.ts` so the server entrypoint only
  * owns wiring and the security boundary.
+ *
+ * All non-health endpoints live under the dynamic `basePath` prefix (default
+ * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`); `GET /health`
+ * stays at the root.
  */
-export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
+export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutesDeps): void {
   const {
     config,
     embedder,
@@ -114,7 +118,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
         imageGen.checkHealth(),
         // Best-effort: listMcpServers already swallows errors and returns [].
         // Scoped to the default workspace so the count matches what clients
-        // see on /api/v1/opencode/mcp without a workspace param.
+        // see on ${basePath}/opencode/mcp without a workspace param.
         opencodeEngine.listMcpServers(defaultWorkspace),
       ]);
 
@@ -141,7 +145,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     });
   });
 
-  app.get("/api/v1/models", async (c) => {
+  app.get(`${basePath}/models`, async (c) => {
     const rawMode = c.req.query("mode");
     const mode = rawMode === "code" ? "code" : "chat";
     const models = modelRouter.listSelectableModels(mode);
@@ -153,7 +157,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
 
   // OpenCode-native MCP servers (Code mode). The Matrix MCP registry below is
   // intentionally Chat-only; Code mode tools live inside OpenCode.
-  app.get("/api/v1/opencode/mcp", async (c) => {
+  app.get(`${basePath}/opencode/mcp`, async (c) => {
     const rawWorkspace = c.req.query("workspace")?.trim();
     // Without this check the endpoint would load OpenCode config for arbitrary
     // directories (e.g. /etc), letting a client probe paths outside the roots
@@ -169,14 +173,14 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // ---------------------------------------------------------------------------
   // OpenCode Forms (question / permission prompts)
   // ---------------------------------------------------------------------------
-  app.get("/api/v1/sessions/:id/forms", async (c) => {
+  app.get(`${basePath}/sessions/:id/forms`, async (c) => {
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
     const forms = await opencodeEngine.listForms(session);
     return c.json({ forms });
   });
 
-  app.post("/api/v1/sessions/:id/forms/:formId/reply", async (c) => {
+  app.post(`${basePath}/sessions/:id/forms/:formId/reply`, async (c) => {
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
     const parsed = FormReplyRequestSchema.safeParse(await c.req.json().catch(() => ({})));
@@ -187,7 +191,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     return c.json({ replied: true });
   });
 
-  app.post("/api/v1/sessions/:id/forms/:formId/cancel", async (c) => {
+  app.post(`${basePath}/sessions/:id/forms/:formId/cancel`, async (c) => {
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
     const parsed = CancelFormRequestSchema.safeParse(await c.req.json().catch(() => ({})));
@@ -201,7 +205,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // ---------------------------------------------------------------------------
   // Sessions & Mode Switching (Chat <-> Code)
   // ---------------------------------------------------------------------------
-  app.post("/api/v1/sessions", async (c) => {
+  app.post(`${basePath}/sessions`, async (c) => {
     const body = await readJsonBody(c);
     if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
     const parsed = CreateSessionRequestSchema.safeParse(body.data);
@@ -231,14 +235,14 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     return c.json({ session }, 201);
   });
 
-  app.get("/api/v1/sessions", async (c) => {
+  app.get(`${basePath}/sessions`, async (c) => {
     const rawMode = c.req.query("mode");
     const modeFilter = rawMode === "chat" || rawMode === "code" ? rawMode : undefined;
     const sessions = await store.listSessions(50, modeFilter);
     return c.json({ sessions });
   });
 
-  app.get("/api/v1/sessions/:id", async (c) => {
+  app.get(`${basePath}/sessions/:id`, async (c) => {
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messages = await store.listMessages(session.id, 100);
@@ -249,7 +253,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     return c.json({ session, messages, activeStream, queuedTurns });
   });
 
-  app.patch("/api/v1/sessions/:id", async (c) => {
+  app.patch(`${basePath}/sessions/:id`, async (c) => {
     const sessionId = c.req.param("id");
     const parsed = UpdateSessionRequestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
@@ -285,7 +289,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     return c.json({ session: updated });
   });
 
-  app.delete("/api/v1/sessions/:id", async (c) => {
+  app.delete(`${basePath}/sessions/:id`, async (c) => {
     const sessionId = c.req.param("id");
     const session = await store.getSession(sessionId);
     const discardsPartial = !discardPartialOnStop.has(sessionId);
@@ -317,7 +321,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     }
   });
 
-  app.patch("/api/v1/sessions/:id/mode", async (c) => {
+  app.patch(`${basePath}/sessions/:id/mode`, async (c) => {
     const sessionId = c.req.param("id");
     const body = await readJsonBody(c);
     if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
@@ -407,7 +411,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // ---------------------------------------------------------------------------
   // Unified Message Dispatch (Mastra vs OpenCode V2)
   // ---------------------------------------------------------------------------
-  app.post("/api/v1/sessions/:id/messages", async (c) => {
+  app.post(`${basePath}/sessions/:id/messages`, async (c) => {
     const sessionId = c.req.param("id");
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
@@ -466,7 +470,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     return c.json({ accepted: true, messageId: assistantMessageId, mode: session.mode }, 202);
   });
 
-  app.post("/api/v1/sessions/:id/abort", async (c) => {
+  app.post(`${basePath}/sessions/:id/abort`, async (c) => {
     try {
       const aborted = await turns.abort(c.req.param("id"));
       return c.json({ aborted });
@@ -481,7 +485,7 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     }
   });
 
-  app.post("/api/v1/sessions/:id/truncate", async (c) => {
+  app.post(`${basePath}/sessions/:id/truncate`, async (c) => {
     const sessionId = c.req.param("id");
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
@@ -560,12 +564,12 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
   // ---------------------------------------------------------------------------
   // High-Risk Permission Approval Endpoints
   // ---------------------------------------------------------------------------
-  app.get("/api/v1/approvals/pending", async (c) => {
+  app.get(`${basePath}/approvals/pending`, async (c) => {
     const approvals = await store.listPendingApprovals();
     return c.json({ approvals });
   });
 
-  app.post("/api/v1/approvals/:id/decision", async (c) => {
+  app.post(`${basePath}/approvals/:id/decision`, async (c) => {
     const approvalId = c.req.param("id");
     const body = await readJsonBody(c);
     if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
@@ -667,6 +671,6 @@ export function registerCoreRoutes(app: Hono, deps: CoreRoutesDeps): void {
     });
   };
 
-  app.get("/api/v1/events", (c) => handleSSE(c, null));
-  app.get("/api/v1/sessions/:id/events", (c) => handleSSE(c, c.req.param("id")));
+  app.get(`${basePath}/events`, (c) => handleSSE(c, null));
+  app.get(`${basePath}/sessions/:id/events`, (c) => handleSSE(c, c.req.param("id")));
 }

@@ -45,7 +45,8 @@ function safeSend(ws: ServerWebSocket<VoiceRealtimeSocketData>, payload: Record<
 
 /**
  * Creates Bun `WebSocketHandler` callbacks bound to `MatrixVoiceEngine` for
- * bidirectional realtime voice streaming over `/api/v1/voice/realtime`.
+ * bidirectional realtime voice streaming over
+ * `{MASTRA_API_PREFIX}/matrix/voice/realtime`.
  */
 export function createVoiceRealtimeWebSocketHandler(voiceEngine: MatrixVoiceEngine) {
   return {

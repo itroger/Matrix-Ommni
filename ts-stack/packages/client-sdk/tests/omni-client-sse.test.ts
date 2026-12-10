@@ -133,8 +133,8 @@ describe("OmniClient SSE framing & lifecycle", () => {
     await client.abortSession("sess/with space?x=1");
     await client.submitApprovalDecision("appr/1#2", { decision: "approve_once", platform: "web" });
 
-    expect(seenUrls[0]).toBe("http://localhost:3000/api/v1/sessions/sess%2Fwith%20space%3Fx%3D1/abort");
-    expect(seenUrls[1]).toBe("http://localhost:3000/api/v1/approvals/appr%2F1%232/decision");
+    expect(seenUrls[0]).toBe("http://localhost:3000/api/mastra/matrix/sessions/sess%2Fwith%20space%3Fx%3D1/abort");
+    expect(seenUrls[1]).toBe("http://localhost:3000/api/mastra/matrix/approvals/appr%2F1%232/decision");
   });
 });
 

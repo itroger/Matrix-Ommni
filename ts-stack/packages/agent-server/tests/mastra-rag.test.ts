@@ -512,7 +512,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     expect(graphResult.sources.length).toBeGreaterThanOrEqual(1);
   });
 
-  test("REST routes /api/v1/rag/* accept extract, mode=graph, rerank, and /graph endpoints", async () => {
+  test("REST routes /api/mastra/matrix/rag/* accept extract, mode=graph, rerank, and /graph endpoints", async () => {
     const embedder = makeMockEmbedder([
       ["graph-doc", [1, 0, 0, 0, 0, 0, 0, 0]],
       ["graph-peer", [0.95, 0.31, 0, 0, 0, 0, 0, 0]],
@@ -531,7 +531,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     });
 
     const app = new Hono();
-    registerMastraRoutes(app, {
+    registerMastraRoutes(app, "/api/mastra/matrix", {
       store,
       memoryEngine: {} as never,
       workflowEngine: {} as never,
@@ -541,7 +541,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     });
 
     // Ingest with extract config
-    const ingestRes = await app.request("/api/v1/rag/ingest", {
+    const ingestRes = await app.request("/api/mastra/matrix/rag/ingest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -567,7 +567,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     });
 
     // Rebuild graph via REST
-    const rebuildRes = await app.request("/api/v1/rag/graph/rebuild", {
+    const rebuildRes = await app.request("/api/mastra/matrix/rag/graph/rebuild", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ threshold: 0.5 }),
@@ -579,13 +579,13 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     expect(rebuildJson.dirty).toBe(false);
 
     // Inspect graph stats via REST
-    const graphStatsRes = await app.request("/api/v1/rag/graph");
+    const graphStatsRes = await app.request("/api/mastra/matrix/rag/graph");
     expect(graphStatsRes.status).toBe(200);
     const graphStatsJson = (await graphStatsRes.json()) as { nodeCount: number };
     expect(graphStatsJson.nodeCount).toBe(2);
 
     // Query with mode=graph and rerank=true
-    const queryRes = await app.request("/api/v1/rag/query", {
+    const queryRes = await app.request("/api/mastra/matrix/rag/query", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

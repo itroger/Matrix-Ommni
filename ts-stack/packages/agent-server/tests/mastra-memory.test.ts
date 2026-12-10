@@ -538,7 +538,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(res.embeddings[0]?.length).toBe(2304);
   });
 
-  test("REST routes expose /api/v1/memory/status, working, search, threads, and summarize", async () => {
+  test("REST routes expose /api/mastra/matrix/memory/status and /memory/threads/:id/summarize", async () => {
     const { engine } = createTestEngine();
     const { model } = createMockLanguageModel(
       () => "<observations>\n- Summarized thread via REST.\n</observations>",
@@ -558,7 +558,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     });
 
     const app = new Hono();
-    registerMastraRoutes(app, {
+    registerMastraRoutes(app, "/api/mastra/matrix", {
       store: {} as PgVectorStore,
       memoryEngine: engineWithRouter,
       workflowEngine: {} as any,
@@ -568,46 +568,24 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     });
 
     // Status
-    const statusRes = await app.request("/api/v1/memory/status");
+    const statusRes = await app.request("/api/mastra/matrix/memory/status");
     expect(statusRes.status).toBe(200);
     const statusJson = (await statusRes.json()) as any;
     expect(statusJson.engine).toBe("@mastra/memory");
     expect(statusJson.workingMemory.enabled).toBe(true);
     expect(statusJson.processors.toolCallFilter.preserveModelOutput).toBe(true);
 
-    // PUT & GET working memory
-    const putRes = await app.request("/api/v1/memory/working", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: "# User Profile\n- **Name**: Alice" }),
-    });
-    expect(putRes.status).toBe(200);
+    // (Working-memory PUT/GET, semantic search, thread listing, and thread
+    // deletion are covered natively by @mastra/hono at /api/mastra/memory/*;
+    // the Matrix routes were deleted.)
 
-    const getRes = await app.request("/api/v1/memory/working");
-    expect(getRes.status).toBe(200);
-    const getJson = (await getRes.json()) as any;
-    expect(getJson.workingMemory).toContain("Alice");
-    expect(getJson.template).toContain("# User Profile");
-
-    // Seed note & search
+    // Seed a thread with stored history, then summarize it via REST
     await engineWithRouter.saveContextNote({
       sessionId: "rest-thread-1",
       content: "Alice prefers Bun and TypeScript for backend services.",
     });
 
-    const searchRes = await app.request("/api/v1/memory/search?q=Bun+TypeScript&limit=5");
-    expect(searchRes.status).toBe(200);
-    const searchJson = (await searchRes.json()) as any;
-    expect(searchJson.results.length).toBeGreaterThan(0);
-
-    // List threads
-    const threadsRes = await app.request("/api/v1/memory/threads");
-    expect(threadsRes.status).toBe(200);
-    const threadsJson = (await threadsRes.json()) as any;
-    expect(threadsJson.threads.some((t: any) => t.id === "rest-thread-1")).toBe(true);
-
-    // Summarize thread
-    const sumRes = await app.request("/api/v1/memory/threads/rest-thread-1/summarize", {
+    const sumRes = await app.request("/api/mastra/matrix/memory/threads/rest-thread-1/summarize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
@@ -615,12 +593,6 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(sumRes.status).toBe(200);
     const sumJson = (await sumRes.json()) as any;
     expect(sumJson.summary).toContain("Summarized thread via REST");
-
-    // Delete thread
-    const delRes = await app.request("/api/v1/memory/threads/rest-thread-1", {
-      method: "DELETE",
-    });
-    expect(delRes.status).toBe(200);
 
     // Keep unused engine variable referenced cleanly
     expect(engine.getStatus().engine).toBe("@mastra/memory");

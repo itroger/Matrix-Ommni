@@ -230,10 +230,10 @@ describe("workspace browser allowlist", () => {
         OMNI_WORKSPACE_ROOTS: root,
       });
       const mcpHub = { listTools: () => [], listServers: () => [] } as unknown as MatrixMCPHub;
-      registerWorkspaceRoutes(app, { config, mcpHub });
+      registerWorkspaceRoutes(app, "/api/mastra/matrix", { config, mcpHub });
 
       const inside = await app.request(
-        `/api/v1/workspaces?dir=${encodeURIComponent(root)}`,
+        `/api/mastra/matrix/workspaces?dir=${encodeURIComponent(root)}`,
       );
       expect(inside.status).toBe(200);
       const insideBody = (await inside.json()) as {
@@ -244,7 +244,7 @@ describe("workspace browser allowlist", () => {
       expect(insideBody.parentDir).toBeNull();
 
       const denied = await app.request(
-        `/api/v1/workspaces?dir=${encodeURIComponent(outside)}`,
+        `/api/mastra/matrix/workspaces?dir=${encodeURIComponent(outside)}`,
       );
       expect(denied.status).toBe(403);
 
@@ -252,7 +252,7 @@ describe("workspace browser allowlist", () => {
       const link = join(root, "escape");
       symlinkSync(outside, link, "dir");
       const viaLink = await app.request(
-        `/api/v1/workspaces?dir=${encodeURIComponent(link)}`,
+        `/api/mastra/matrix/workspaces?dir=${encodeURIComponent(link)}`,
       );
       expect(viaLink.status).toBe(403);
     } finally {
@@ -342,10 +342,10 @@ describe("session workspace allowlist", () => {
         discardPartialOnStop: new Set<string>(),
       };
 
-      registerCoreRoutes(app, deps as never);
+      registerCoreRoutes(app, "/api/mastra/matrix", deps as never);
 
       // Unset workspace falls back to the (allowed) default workspace.
-      const fallback = await app.request("/api/v1/sessions", {
+      const fallback = await app.request("/api/mastra/matrix/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "code" }),
@@ -354,7 +354,7 @@ describe("session workspace allowlist", () => {
       expect(createdWorkspaces.at(-1)).toBe(root);
 
       // An allowed explicit workspace is stored resolved.
-      const ok = await app.request("/api/v1/sessions", {
+      const ok = await app.request("/api/mastra/matrix/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "code", workspacePath: project }),
@@ -363,7 +363,7 @@ describe("session workspace allowlist", () => {
       expect(createdWorkspaces.at(-1)).toBe(project);
 
       // Creating a session outside the roots is denied.
-      const deniedCreate = await app.request("/api/v1/sessions", {
+      const deniedCreate = await app.request("/api/mastra/matrix/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "code", workspacePath: outside }),
@@ -371,7 +371,7 @@ describe("session workspace allowlist", () => {
       expect(deniedCreate.status).toBe(403);
 
       // Patching an existing session to an outside directory is denied.
-      const deniedPatch = await app.request(`/api/v1/sessions/${session.id}`, {
+      const deniedPatch = await app.request(`/api/mastra/matrix/sessions/${session.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspacePath: "/etc" }),
@@ -380,7 +380,7 @@ describe("session workspace allowlist", () => {
       expect(patchedWorkspaces).toHaveLength(0);
 
       // Patching to an allowed directory still works.
-      const okPatch = await app.request(`/api/v1/sessions/${session.id}`, {
+      const okPatch = await app.request(`/api/mastra/matrix/sessions/${session.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspacePath: project }),
@@ -393,7 +393,7 @@ describe("session workspace allowlist", () => {
     }
   });
 
-  test("GET /api/v1/opencode/mcp rejects workspaces outside the roots", async () => {
+  test("GET /api/mastra/matrix/opencode/mcp rejects workspaces outside the roots", async () => {
     const root = mkdtempSync(join(tmpdir(), "matrix-mcp-api-root-"));
     const outside = mkdtempSync(join(tmpdir(), "matrix-mcp-api-outside-"));
 
@@ -424,16 +424,16 @@ describe("session workspace allowlist", () => {
         discardPartialOnStop: new Set<string>(),
       };
 
-      registerCoreRoutes(app, deps as never);
+      registerCoreRoutes(app, "/api/mastra/matrix", deps as never);
 
       // No workspace query -> OpenCode default location, never an attacker path.
-      const noArg = await app.request("/api/v1/opencode/mcp");
+      const noArg = await app.request("/api/mastra/matrix/opencode/mcp");
       expect(noArg.status).toBe(200);
       expect(listedWorkspaces.at(-1)).toBeUndefined();
 
       // Allowed workspace is forwarded.
       const ok = await app.request(
-        `/api/v1/opencode/mcp?workspace=${encodeURIComponent(root)}`,
+        `/api/mastra/matrix/opencode/mcp?workspace=${encodeURIComponent(root)}`,
       );
       expect(ok.status).toBe(200);
       expect(listedWorkspaces.at(-1)).toBe(root);
@@ -441,11 +441,11 @@ describe("session workspace allowlist", () => {
       // Outside directories (and traversal like /etc) are rejected 403 and
       // never reach the OpenCode client.
       const denied = await app.request(
-        `/api/v1/opencode/mcp?workspace=${encodeURIComponent(outside)}`,
+        `/api/mastra/matrix/opencode/mcp?workspace=${encodeURIComponent(outside)}`,
       );
       expect(denied.status).toBe(403);
       const deniedEtc = await app.request(
-        `/api/v1/opencode/mcp?workspace=${encodeURIComponent("/etc")}`,
+        `/api/mastra/matrix/opencode/mcp?workspace=${encodeURIComponent("/etc")}`,
       );
       expect(deniedEtc.status).toBe(403);
       expect(listedWorkspaces).toHaveLength(2);

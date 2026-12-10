@@ -55,6 +55,12 @@ public actor OmniAPIClient {
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
+    /// Fixed identifiers used by the server's Matrix memory engine for the
+    /// resource-scoped working-memory anchor thread.
+    private static let matrixAgentId = "matrixChat"
+    private static let matrixResourceId = "matrix-default-user"
+    private static let workingMemoryThreadId = "matrix-working-memory-anchor"
+
     public init(config: OmniServerConfiguration, session: URLSession = .shared) {
         self.config = config
         self.session = session
@@ -79,7 +85,7 @@ public actor OmniAPIClient {
     public func listSessions(mode: InteractionMode? = nil) async throws -> [OmniSession] {
         struct Response: Decodable { let sessions: [OmniSession] }
         let queryItems = mode.map { [URLQueryItem(name: "mode", value: $0.rawValue)] }
-        let url = try makeURL(path: "api/v1/sessions", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/sessions", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -103,7 +109,7 @@ public actor OmniAPIClient {
             let activeStream: ActiveStreamSnapshot?
             let queuedTurns: [QueuedTurnSnapshot]?
         }
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -127,7 +133,7 @@ public actor OmniAPIClient {
         }
         struct Response: Decodable { let session: OmniSession }
 
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -145,7 +151,7 @@ public actor OmniAPIClient {
         struct Payload: Encodable { let title: String }
         struct Response: Decodable { let session: OmniSession }
 
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)")
         var request = URLRequest(url: url)
         request.httpMethod = "PATCH"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -161,7 +167,7 @@ public actor OmniAPIClient {
         struct Payload: Encodable { let workspacePath: String }
         struct Response: Decodable { let session: OmniSession }
 
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)")
         var request = URLRequest(url: url)
         request.httpMethod = "PATCH"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -174,7 +180,7 @@ public actor OmniAPIClient {
     }
 
     public func deleteSession(sessionId: String) async throws {
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)")
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         applyAuth(&request)
@@ -204,7 +210,7 @@ public actor OmniAPIClient {
             let messageId: String
         }
 
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)/messages")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)/messages")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -226,7 +232,7 @@ public actor OmniAPIClient {
     }
 
     public func abortSession(sessionId: String) async throws {
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)/abort")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)/abort")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         applyAuth(&request)
@@ -236,7 +242,7 @@ public actor OmniAPIClient {
 
     public func truncateSession(sessionId: String, keepCount: Int) async throws {
         struct Payload: Encodable { let keepCount: Int }
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)/truncate")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)/truncate")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -248,7 +254,7 @@ public actor OmniAPIClient {
 
     public func listWorkspaces(dir: String? = nil) async throws -> WorkspaceListResponse {
         let queryItems = dir.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "dir", value: $0)] }
-        let url = try makeURL(path: "api/v1/workspaces", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/workspaces", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -259,7 +265,7 @@ public actor OmniAPIClient {
 
     public func listPendingApprovals() async throws -> [ApprovalRequest] {
         struct Response: Decodable { let approvals: [ApprovalRequest] }
-        let url = config.baseURL.appendingPathComponent("api/v1/approvals/pending")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/approvals/pending")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -281,7 +287,7 @@ public actor OmniAPIClient {
         }
         struct Response: Decodable { let approval: ApprovalRequest }
 
-        let url = config.baseURL.appendingPathComponent("api/v1/approvals/\(approvalId)/decision")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/approvals/\(approvalId)/decision")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -301,7 +307,7 @@ public actor OmniAPIClient {
     /// client-sdk `listMCPTools`.
     public func listMCPTools() async throws -> [MCPToolSummary] {
         struct Response: Decodable { let tools: [MCPToolSummary] }
-        let url = config.baseURL.appendingPathComponent("api/v1/mcp/tools")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/mcp/tools")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -315,7 +321,7 @@ public actor OmniAPIClient {
     public func listOpenCodeMCP(workspacePath: String? = nil) async throws -> [OpenCodeMCPServer] {
         struct Response: Decodable { let servers: [OpenCodeMCPServer] }
         let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
-        let url = try makeURL(path: "api/v1/opencode/mcp", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/opencode/mcp", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -327,7 +333,7 @@ public actor OmniAPIClient {
     public func listOpenCodeCommands(workspacePath: String? = nil) async throws -> [OpenCodeCommandInfo] {
         struct Response: Decodable { let commands: [OpenCodeCommandInfo] }
         let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
-        let url = try makeURL(path: "api/v1/opencode/commands", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/opencode/commands", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -339,7 +345,7 @@ public actor OmniAPIClient {
     public func listOpenCodeSkills(workspacePath: String? = nil) async throws -> [OpenCodeSkillInfo] {
         struct Response: Decodable { let skills: [OpenCodeSkillInfo] }
         let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
-        let url = try makeURL(path: "api/v1/opencode/skills", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/opencode/skills", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -358,7 +364,7 @@ public actor OmniAPIClient {
             queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
         }
         let encodedId = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? skillId
-        let url = try makeURL(path: "api/v1/opencode/skills/\(encodedId)/file", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/opencode/skills/\(encodedId)/file", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -370,7 +376,7 @@ public actor OmniAPIClient {
     public func listOpenCodeReferences(workspacePath: String? = nil) async throws -> [OpenCodeReferenceInfo] {
         struct Response: Decodable { let references: [OpenCodeReferenceInfo] }
         let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
-        let url = try makeURL(path: "api/v1/opencode/references", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/opencode/references", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -396,7 +402,7 @@ public actor OmniAPIClient {
         if let workspacePath, !workspacePath.isEmpty {
             queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
         }
-        let url = try makeURL(path: "api/v1/opencode/fs/find", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/opencode/fs/find", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -418,7 +424,7 @@ public actor OmniAPIClient {
             queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
         }
         let url = try makeURL(
-            path: "api/v1/opencode/fs/list",
+            path: "api/mastra/matrix/opencode/fs/list",
             queryItems: queryItems.isEmpty ? nil : queryItems
         )
         var request = URLRequest(url: url)
@@ -437,7 +443,7 @@ public actor OmniAPIClient {
         if let workspacePath, !workspacePath.isEmpty {
             queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
         }
-        let url = try makeURL(path: "api/v1/opencode/fs/read", queryItems: queryItems)
+        let url = try makeURL(path: "api/mastra/matrix/opencode/fs/read", queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -458,7 +464,7 @@ public actor OmniAPIClient {
             let content: String
             let encoding: String
         }
-        let url = try makeURL(path: "api/v1/opencode/fs/write")
+        let url = try makeURL(path: "api/mastra/matrix/opencode/fs/write")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -487,7 +493,7 @@ public actor OmniAPIClient {
             let localModelId: String?
         }
         let encodedId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        let url = try makeURL(path: "api/v1/sessions/\(encodedId)/command")
+        let url = try makeURL(path: "api/mastra/matrix/sessions/\(encodedId)/command")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -522,7 +528,7 @@ public actor OmniAPIClient {
             let localModelId: String?
         }
         let encodedId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        let url = try makeURL(path: "api/v1/sessions/\(encodedId)/skill")
+        let url = try makeURL(path: "api/mastra/matrix/sessions/\(encodedId)/skill")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -559,7 +565,7 @@ public actor OmniAPIClient {
             let deviceToken: String
             let liveActivityToken: String?
         }
-        let url = config.baseURL.appendingPathComponent("api/v1/push/device-token")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/push/device-token")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -580,7 +586,7 @@ public actor OmniAPIClient {
 
     public func listForms(sessionId: String) async throws -> [FormRequest] {
         struct Response: Decodable { let forms: [FormRequest] }
-        let url = config.baseURL.appendingPathComponent("api/v1/sessions/\(sessionId)/forms")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)/forms")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -596,7 +602,7 @@ public actor OmniAPIClient {
     ) async throws {
         struct Payload: Encodable { let answer: [String: FormAnswerValue] }
         let url = config.baseURL
-            .appendingPathComponent("api/v1/sessions/\(sessionId)/forms/\(formId)/reply")
+            .appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)/forms/\(formId)/reply")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -609,7 +615,7 @@ public actor OmniAPIClient {
 
     public func cancelForm(sessionId: String, formId: String) async throws {
         let url = config.baseURL
-            .appendingPathComponent("api/v1/sessions/\(sessionId)/forms/\(formId)/cancel")
+            .appendingPathComponent("api/mastra/matrix/sessions/\(sessionId)/forms/\(formId)/cancel")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -622,35 +628,55 @@ public actor OmniAPIClient {
 
     // MARK: - Mastra Memory (Working Memory + pgvector Semantic Recall)
 
+    // Working memory + semantic recall are served natively at
+    // `/api/mastra/memory/*`; the working-memory anchor thread and resource id
+    // are fixed by the server's Matrix memory engine.
+
     public func getWorkingMemory() async throws -> String {
-        struct Response: Decodable { let content: String? }
-        let url = config.baseURL.appendingPathComponent("api/v1/memory/working")
+        struct Response: Decodable { let workingMemory: String? }
+        let url = try makeURL(
+            path: "api/mastra/memory/threads/\(Self.workingMemoryThreadId)/working-memory",
+            queryItems: [
+                URLQueryItem(name: "agentId", value: Self.matrixAgentId),
+                URLQueryItem(name: "resourceId", value: Self.matrixResourceId),
+            ]
+        )
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response, data: data)
-        return try decoder.decode(Response.self, from: data).content ?? ""
+        return try decoder.decode(Response.self, from: data).workingMemory ?? ""
     }
 
     public func updateWorkingMemory(_ content: String) async throws {
-        struct Payload: Encodable { let content: String }
-        let url = config.baseURL.appendingPathComponent("api/v1/memory/working")
+        struct Payload: Encodable { let workingMemory: String; let resourceId: String }
+        let url = try makeURL(
+            path: "api/mastra/memory/threads/\(Self.workingMemoryThreadId)/working-memory",
+            queryItems: [
+                URLQueryItem(name: "agentId", value: Self.matrixAgentId),
+                URLQueryItem(name: "resourceId", value: Self.matrixResourceId),
+            ]
+        )
         var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
+        request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(&request)
-        request.httpBody = try encoder.encode(Payload(content: content))
+        request.httpBody = try encoder.encode(
+            Payload(workingMemory: content, resourceId: Self.matrixResourceId)
+        )
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response, data: data)
     }
 
     public func searchMemories(query: String, limit: Int = 8) async throws -> [MemorySearchHit] {
-        struct Response: Decodable { let memories: [MemorySearchHit]? }
+        struct Response: Decodable { let results: [MemorySearchHit]? }
         let url = try makeURL(
-            path: "api/v1/memory/search",
+            path: "api/mastra/memory/search",
             queryItems: [
-                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "agentId", value: Self.matrixAgentId),
+                URLQueryItem(name: "searchQuery", value: query),
+                URLQueryItem(name: "resourceId", value: Self.matrixResourceId),
                 URLQueryItem(name: "limit", value: String(limit)),
             ]
         )
@@ -659,20 +685,33 @@ public actor OmniAPIClient {
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response, data: data)
-        return try decoder.decode(Response.self, from: data).memories ?? []
+        return try decoder.decode(Response.self, from: data).results ?? []
     }
 
     // MARK: - Mastra vNext Workflows (with suspend/resume)
 
+    // Workflow orchestration is served natively at `/api/mastra/workflows/*`:
+    // create-run → start/resume (fire-and-forget) → poll the run result.
+
+    /// Native `GET /workflows` returns a record keyed by workflow id; map it to
+    /// the Matrix `WorkflowSummary` shape.
     public func listWorkflows() async throws -> [WorkflowSummary] {
-        struct Response: Decodable { let workflows: [WorkflowSummary]? }
-        let url = config.baseURL.appendingPathComponent("api/v1/workflows")
+        struct Info: Decodable { let name: String?; let description: String? }
+        let url = config.baseURL.appendingPathComponent("api/mastra/workflows")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response, data: data)
-        return try decoder.decode(Response.self, from: data).workflows ?? []
+        let record = try decoder.decode([String: Info].self, from: data)
+        return record.map { id, info in
+            WorkflowSummary(
+                id: id,
+                name: info.name ?? id,
+                description: info.description ?? "",
+                supportsSuspendResume: true
+            )
+        }
     }
 
     public func runWorkflow(
@@ -680,21 +719,38 @@ public actor OmniAPIClient {
         modelTier: ModelTier,
         workspacePath: String? = nil
     ) async throws -> WorkflowRunResult {
-        struct Payload: Encodable {
-            let modelTier: ModelTier
-            let workspacePath: String?
-        }
-        let url = config.baseURL.appendingPathComponent("api/v1/workflows/\(id)/run")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        applyAuth(&request)
-        request.httpBody = try encoder.encode(
-            Payload(modelTier: modelTier, workspacePath: workspacePath)
+        struct CreateRunResponse: Decodable { let runId: String }
+        struct InputData: Encodable { let modelTier: ModelTier; let workspacePath: String? }
+        struct StartPayload: Encodable { let inputData: InputData }
+
+        // 1. Create a run to obtain its id.
+        let createURL = config.baseURL.appendingPathComponent("api/mastra/workflows/\(id)/create-run")
+        var createRequest = URLRequest(url: createURL)
+        createRequest.httpMethod = "POST"
+        createRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&createRequest)
+        createRequest.httpBody = Data("{}".utf8)
+        let (createData, createResponse) = try await session.data(for: createRequest)
+        try validateHTTP(createResponse, data: createData)
+        let runId = try decoder.decode(CreateRunResponse.self, from: createData).runId
+
+        // 2. Start the run (native `start` is fire-and-forget).
+        let startURL = try makeURL(
+            path: "api/mastra/workflows/\(id)/start",
+            queryItems: [URLQueryItem(name: "runId", value: runId)]
         )
-        let (data, response) = try await session.data(for: request)
-        try validateHTTP(response, data: data)
-        return try decoder.decode(WorkflowRunResult.self, from: data)
+        var startRequest = URLRequest(url: startURL)
+        startRequest.httpMethod = "POST"
+        startRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuth(&startRequest)
+        startRequest.httpBody = try encoder.encode(
+            StartPayload(inputData: InputData(modelTier: modelTier, workspacePath: workspacePath))
+        )
+        let (startData, startResponse) = try await session.data(for: startRequest)
+        try validateHTTP(startResponse, data: startData)
+
+        // 3. Poll until the run reaches a terminal/suspended state.
+        return try await pollWorkflowRun(id: id, runId: runId)
     }
 
     public func resumeWorkflow(
@@ -709,20 +765,76 @@ public actor OmniAPIClient {
             let customTitle: String?
         }
         struct Payload: Encodable {
-            let stepId: String
+            let step: String
             let resumeData: ResumeData
         }
-        let url = config.baseURL.appendingPathComponent("api/v1/workflows/\(id)/runs/\(runId)/resume")
+        let url = try makeURL(
+            path: "api/mastra/workflows/\(id)/resume",
+            queryItems: [URLQueryItem(name: "runId", value: runId)]
+        )
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(&request)
         request.httpBody = try encoder.encode(
-            Payload(stepId: stepId, resumeData: ResumeData(approved: approved, customTitle: customTitle))
+            Payload(step: stepId, resumeData: ResumeData(approved: approved, customTitle: customTitle))
         )
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response, data: data)
-        return try decoder.decode(WorkflowRunResult.self, from: data)
+        return try await pollWorkflowRun(id: id, runId: runId)
+    }
+
+    /// Polls `GET /workflows/:id/runs/:runId` until the run leaves the running
+    /// state, then maps the native run record onto `WorkflowRunResult`.
+    private func pollWorkflowRun(
+        id: String,
+        runId: String,
+        attempts: Int = 120,
+        intervalNanos: UInt64 = 500_000_000
+    ) async throws -> WorkflowRunResult {
+        struct NativeRun: Decodable {
+            let runId: String?
+            let status: String?
+            let result: WorkflowRunOutput?
+            let payload: WorkflowSuspendPayload?
+            let error: String?
+        }
+        let url = config.baseURL
+            .appendingPathComponent("api/mastra/workflows/\(id)/runs/\(runId)")
+        var last: NativeRun?
+        for attempt in 0..<attempts {
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            applyAuth(&request)
+            let (data, response) = try await session.data(for: request)
+            try validateHTTP(response, data: data)
+            let run = try decoder.decode(NativeRun.self, from: data)
+            last = run
+            let status = run.status ?? ""
+            let terminal = ["success", "failed", "canceled", "cancelled",
+                            "suspended", "paused", "waiting", "pending"]
+            if terminal.contains(status) && status != "pending" && status != "waiting" {
+                return WorkflowRunResult(
+                    runId: run.runId ?? runId,
+                    workflowId: id,
+                    status: status,
+                    suspendPayload: run.payload,
+                    result: run.result,
+                    error: run.error
+                )
+            }
+            if attempt < attempts - 1 {
+                try await Task.sleep(nanoseconds: intervalNanos)
+            }
+        }
+        return WorkflowRunResult(
+            runId: last?.runId ?? runId,
+            workflowId: id,
+            status: last?.status ?? "running",
+            suspendPayload: last?.payload,
+            result: last?.result,
+            error: last?.error
+        )
     }
 
     // MARK: - Mastra RAG Knowledge Base
@@ -733,7 +845,7 @@ public actor OmniAPIClient {
             let documents: [RagDocumentSummary]
         }
         let url = try makeURL(
-            path: "api/v1/rag/documents",
+            path: "api/mastra/matrix/rag/documents",
             queryItems: [URLQueryItem(name: "limit", value: String(limit))]
         )
         var request = URLRequest(url: url)
@@ -751,7 +863,7 @@ public actor OmniAPIClient {
             let recursive: Bool
             let maxFiles: Int
         }
-        let url = config.baseURL.appendingPathComponent("api/v1/rag/ingest")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/rag/ingest")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -768,7 +880,7 @@ public actor OmniAPIClient {
             let content: String
             let docType: String
         }
-        let url = config.baseURL.appendingPathComponent("api/v1/rag/ingest")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/rag/ingest")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -787,7 +899,7 @@ public actor OmniAPIClient {
         struct Response: Decodable {
             let results: [RagSearchHit]
         }
-        let url = config.baseURL.appendingPathComponent("api/v1/rag/query")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/rag/query")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -816,7 +928,7 @@ public actor OmniAPIClient {
         let basePath = components.percentEncodedPath.hasSuffix("/")
             ? String(components.percentEncodedPath.dropLast())
             : components.percentEncodedPath
-        components.percentEncodedPath = "\(basePath)/api/v1/rag/documents/\(encoded)"
+        components.percentEncodedPath = "\(basePath)/api/mastra/matrix/rag/documents/\(encoded)"
         guard let url = components.url else {
             throw URLError(.badURL)
         }
@@ -831,7 +943,7 @@ public actor OmniAPIClient {
 
     public func listNetworkAgents() async throws -> [SpecialistAgentInfo] {
         struct Response: Decodable { let agents: [SpecialistAgentInfo] }
-        let url = config.baseURL.appendingPathComponent("api/v1/network/agents")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/network/agents")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -845,7 +957,7 @@ public actor OmniAPIClient {
             let task: String
             let modelTier: ModelTier
         }
-        let url = config.baseURL.appendingPathComponent("api/v1/network/run")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/network/run")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -858,7 +970,7 @@ public actor OmniAPIClient {
 
     public func getEvalsSummary(limit: Int = 20) async throws -> EvalSummary {
         let url = try makeURL(
-            path: "api/v1/evals",
+            path: "api/mastra/matrix/evals",
             queryItems: [URLQueryItem(name: "limit", value: String(limit))]
         )
         var request = URLRequest(url: url)
@@ -869,22 +981,71 @@ public actor OmniAPIClient {
         return try decoder.decode(EvalSummary.self, from: data)
     }
 
+    /// Native observability traces (`GET /api/mastra/observability/traces`).
+    /// The Matrix telemetry summary is derived client-side from the root spans.
     public func getTelemetryTraces(limit: Int = 30) async throws -> (summary: TelemetrySummary, spans: [TelemetrySpanRecord]) {
-        struct Response: Decodable {
-            let summary: TelemetrySummary
-            let spans: [TelemetrySpanRecord]
+        struct NativeSpan: Decodable {
+            let traceId: String?
+            let spanId: String?
+            let name: String?
+            let spanType: String?
+            let status: String?
+            let startedAt: String?
+            let endedAt: String?
+            let error: String?
+            let attributes: [String: JSONValue]?
         }
+        struct Response: Decodable { let spans: [NativeSpan]? }
+
         let url = try makeURL(
-            path: "api/v1/telemetry/traces",
-            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+            path: "api/mastra/observability/traces",
+            queryItems: [URLQueryItem(name: "perPage", value: String(limit))]
         )
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
         try validateHTTP(response, data: data)
-        let decoded = try decoder.decode(Response.self, from: data)
-        return (decoded.summary, decoded.spans)
+        let native = try decoder.decode(Response.self, from: data).spans ?? []
+
+        let spans: [TelemetrySpanRecord] = native.map { span in
+            TelemetrySpanRecord(
+                traceId: span.traceId ?? "",
+                spanId: span.spanId ?? "",
+                name: span.name ?? span.spanType ?? "span",
+                status: span.status ?? (span.error == nil ? "ok" : "error"),
+                startTime: span.startedAt ?? "",
+                durationMs: Self.durationMs(start: span.startedAt, end: span.endedAt),
+                attributes: span.attributes ?? [:],
+                errorMessage: span.error
+            )
+        }
+        let errorCount = native.filter { $0.error != nil }.count
+        let avgDurationMs = spans.isEmpty
+            ? 0
+            : spans.map(\.durationMs).reduce(0, +) / spans.count
+        let summary = TelemetrySummary(
+            serviceName: "matrix-agent",
+            otelEnabled: false,
+            otlpEndpoint: nil,
+            totalSpans: spans.count,
+            errorCount: errorCount,
+            avgDurationMs: avgDurationMs,
+            byOperation: [:]
+        )
+        return (summary, spans)
+    }
+
+    /// Parses ISO-8601 span timestamps and returns the duration in milliseconds.
+    private static func durationMs(start: String?, end: String?) -> Int {
+        guard let start, let end else { return 0 }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let fallback = ISO8601DateFormatter()
+        let startDate = formatter.date(from: start) ?? fallback.date(from: start)
+        let endDate = formatter.date(from: end) ?? fallback.date(from: end)
+        guard let startDate, let endDate else { return 0 }
+        return max(0, Int(endDate.timeIntervalSince(startDate) * 1000))
     }
 
     // MARK: - Agent-server Log Streams (~/Library/Logs/matrix-agent)
@@ -892,7 +1053,7 @@ public actor OmniAPIClient {
     /// Catalog of agent-server log files (manual-start combined log plus the
     /// launchd stdout/stderr pair). Mirrors client-sdk `getLogsCatalog`.
     public func getLogsCatalog() async throws -> LogsCatalog {
-        let url = config.baseURL.appendingPathComponent("api/v1/logs")
+        let url = config.baseURL.appendingPathComponent("api/mastra/matrix/logs")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyAuth(&request)
@@ -905,7 +1066,7 @@ public actor OmniAPIClient {
     /// (at most 5000 lines, at least 50). Mirrors client-sdk `getLogTail`.
     public func getLogTail(stream: String, lines: Int = 500) async throws -> LogTailResponse {
         let url = try makeURL(
-            path: "api/v1/logs/tail",
+            path: "api/mastra/matrix/logs/tail",
             queryItems: [
                 URLQueryItem(name: "stream", value: stream),
                 URLQueryItem(name: "lines", value: String(lines)),

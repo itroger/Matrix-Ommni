@@ -41,7 +41,7 @@ public struct OmniSSEStream: Sendable {
 
                     onStateChange?(lastEventId == nil ? .connecting : .reconnecting)
 
-                    let path = sessionId.map { "api/v1/sessions/\($0)/events" } ?? "api/v1/events"
+                    let path = sessionId.map { "api/mastra/matrix/sessions/\($0)/events" } ?? "api/mastra/matrix/events"
                     let url = config.baseURL.appendingPathComponent(path)
                     var request = URLRequest(url: url)
                     request.httpMethod = "GET"

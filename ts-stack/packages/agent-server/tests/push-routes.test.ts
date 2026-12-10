@@ -26,17 +26,17 @@ function createFakeStore() {
 function createApp() {
   const { store, upserts } = createFakeStore();
   const app = new Hono();
-  registerPushRoutes(app, { store });
+  registerPushRoutes(app, "/api/mastra/matrix", { store });
   return { app, upserts };
 }
 
 const VALID_TOKEN = "a".repeat(64);
 const VALID_LIVE_TOKEN = "b".repeat(64);
 
-describe("POST /api/v1/push/device-token", () => {
+describe("POST /api/mastra/matrix/push/device-token", () => {
   test("registers a device token (lowercased)", async () => {
     const { app, upserts } = createApp();
-    const res = await app.request("/api/v1/push/device-token", {
+    const res = await app.request("/api/mastra/matrix/push/device-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ platform: "ios", deviceToken: VALID_TOKEN.toUpperCase() }),
@@ -52,7 +52,7 @@ describe("POST /api/v1/push/device-token", () => {
 
   test("registers the live-activity token and lowercases it", async () => {
     const { app, upserts } = createApp();
-    const res = await app.request("/api/v1/push/device-token", {
+    const res = await app.request("/api/mastra/matrix/push/device-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -68,7 +68,7 @@ describe("POST /api/v1/push/device-token", () => {
 
   test("accepts explicit null liveActivityToken (clears a stored token)", async () => {
     const { app, upserts } = createApp();
-    const res = await app.request("/api/v1/push/device-token", {
+    const res = await app.request("/api/mastra/matrix/push/device-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -84,7 +84,7 @@ describe("POST /api/v1/push/device-token", () => {
 
   test("rejects a short (invalid) token with 400", async () => {
     const { app } = createApp();
-    const res = await app.request("/api/v1/push/device-token", {
+    const res = await app.request("/api/mastra/matrix/push/device-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ platform: "ios", deviceToken: "tooshort" }),
@@ -97,7 +97,7 @@ describe("POST /api/v1/push/device-token", () => {
 
   test("rejects an unknown platform with 400", async () => {
     const { app } = createApp();
-    const res = await app.request("/api/v1/push/device-token", {
+    const res = await app.request("/api/mastra/matrix/push/device-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ platform: "vision-pro", deviceToken: VALID_TOKEN }),
@@ -108,7 +108,7 @@ describe("POST /api/v1/push/device-token", () => {
 
   test("strips unexpected extra properties instead of trusting them", async () => {
     const { app, upserts } = createApp();
-    const res = await app.request("/api/v1/push/device-token", {
+    const res = await app.request("/api/mastra/matrix/push/device-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

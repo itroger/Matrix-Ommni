@@ -15,11 +15,12 @@ export interface PushRoutesDeps {
  * delivers approval events over APNs while the app is suspended — the SSE
  * stream only lives in the foreground.
  *
- * Route is under `/api/*`, so the global bearer-token guard in `app.ts`
- * already covers it.
+ * The route lives under the dynamic `basePath` prefix (default
+ * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`), which is still
+ * under `/api/*`, so the global bearer-token guard in `app.ts` covers it.
  */
-export function registerPushRoutes(app: Hono, deps: PushRoutesDeps): void {
-  app.post("/api/v1/push/device-token", async (c) => {
+export function registerPushRoutes(app: Hono, basePath: string, deps: PushRoutesDeps): void {
+  app.post(`${basePath}/push/device-token`, async (c) => {
     let rawBody: unknown;
     try {
       rawBody = await c.req.json();

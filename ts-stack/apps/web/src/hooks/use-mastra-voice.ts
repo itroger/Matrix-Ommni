@@ -4,7 +4,7 @@ import type { OmniClient } from "@matrix-agent/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // =============================================================================
-// 1. TTS Read-Aloud Hook (`POST /api/v1/voice/tts`)
+// 1. TTS Read-Aloud Hook (`POST /api/mastra/agents/matrixChat/voice/speak`)
 // =============================================================================
 
 export interface UseMastraTtsResult {
@@ -101,7 +101,7 @@ export function useMastraTts(client: OmniClient): UseMastraTtsResult {
 }
 
 // =============================================================================
-// 2. Realtime Voice Stream Hook (`WS /api/v1/voice/realtime`)
+// 2. Realtime Voice Stream Hook (`WS /api/mastra/matrix/voice/realtime`)
 // =============================================================================
 
 export interface RealtimeTranscriptItem {

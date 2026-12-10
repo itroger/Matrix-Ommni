@@ -1124,7 +1124,7 @@ export class MatrixVoiceEngine {
         model: hasUpstreamRealtime
           ? this.config.VOICE_REALTIME_MODEL
           : this.config.MLX_DEFAULT_MODEL,
-        wsPath: "/api/v1/voice/realtime",
+        wsPath: `${this.config.MASTRA_API_PREFIX}/matrix/voice/realtime`,
       },
       defaultSpeaker: this.getDefaultSpeaker(),
       speakers,
@@ -1207,7 +1207,8 @@ export class MatrixVoiceEngine {
 
   /**
    * Creates an isolated per-connection RealtimeVoiceProvider instance for a
-   * WebSocket client on `/api/v1/voice/realtime`.
+   * WebSocket client on
+   * `{MASTRA_API_PREFIX}/matrix/voice/realtime`.
    */
   createRealtimeSession(options?: RealtimeSessionOptions): RealtimeVoiceProvider {
     return new RealtimeVoiceProvider(

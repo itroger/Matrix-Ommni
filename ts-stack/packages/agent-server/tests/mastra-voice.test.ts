@@ -98,30 +98,16 @@ describe("MatrixVoiceEngine (@mastra/core/voice)", () => {
     expect(calls.length).toBe(2);
   });
 
-  test("REST routes /api/v1/voice/* validate inputs and stream audio responses", async () => {
-    const mockFetch = (async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.endsWith("/audio/transcriptions")) {
-        return Response.json({ text: "REST STT OK" });
-      }
-      if (url.endsWith("/audio/speech")) {
-        return new Response(Buffer.from([0x52, 0x49, 0x46, 0x46]), {
-          status: 200,
-          headers: { "Content-Type": "audio/wav" },
-        });
-      }
-      return new Response("Not found", { status: 404 });
-    }) as typeof globalThis.fetch;
-
+  test("REST route GET /api/mastra/matrix/voice/status reports STT/TTS configuration", async () => {
     const config = loadCoreConfig({
       VOICE_STT_BASE_URL: "http://127.0.0.1:8084/v1",
       VOICE_TTS_BASE_URL: "http://127.0.0.1:8084/v1",
       VOICE_TTS_FALLBACK_MACOS_SAY: "false",
     });
-    const voiceEngine = new MatrixVoiceEngine({ config, fetchImpl: mockFetch });
+    const voiceEngine = new MatrixVoiceEngine({ config });
 
     const app = new Hono();
-    registerMastraRoutes(app, {
+    registerMastraRoutes(app, "/api/mastra/matrix", {
       store: {} as never,
       workflowEngine: {} as never,
       ragEngine: {} as never,
@@ -130,53 +116,14 @@ describe("MatrixVoiceEngine (@mastra/core/voice)", () => {
       voiceEngine,
     });
 
-    // GET /api/v1/voice/status
-    const statusRes = await app.request("/api/v1/voice/status");
+    // GET /api/mastra/matrix/voice/status
+    // (GET speakers + POST stt/tts are covered natively by @mastra/hono at
+    // /api/mastra/agents/matrixChat/voice/*; the Matrix routes were deleted.)
+    const statusRes = await app.request("/api/mastra/matrix/voice/status");
     expect(statusRes.status).toBe(200);
     const statusBody = (await statusRes.json()) as { stt: { enabled: boolean }; tts: { enabled: boolean } };
     expect(statusBody.stt.enabled).toBe(true);
     expect(statusBody.tts.enabled).toBe(true);
-
-    // GET /api/v1/voice/speakers
-    const speakersRes = await app.request("/api/v1/voice/speakers");
-    expect(speakersRes.status).toBe(200);
-    const speakersBody = (await speakersRes.json()) as { speakers: Array<{ voiceId: string }> };
-    expect(speakersBody.speakers.some((s) => s.voiceId === "alloy")).toBe(true);
-
-    // POST /api/v1/voice/stt (JSON base64)
-    const sttRes = await app.request("/api/v1/voice/stt", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        audioBase64: Buffer.from("fake-audio").toString("base64"),
-        filename: "clip.wav",
-        mimeType: "audio/wav",
-        language: "zh",
-      }),
-    });
-    expect(sttRes.status).toBe(200);
-    const sttJson = (await sttRes.json()) as { text: string };
-    expect(sttJson.text).toBe("REST STT OK");
-
-    // POST /api/v1/voice/tts (invalid empty text -> 400)
-    const badTts = await app.request("/api/v1/voice/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "   " }),
-    });
-    expect(badTts.status).toBe(400);
-
-    // POST /api/v1/voice/tts (valid -> binary audio)
-    const ttsRes = await app.request("/api/v1/voice/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Hello voice", format: "wav" }),
-    });
-    expect(ttsRes.status).toBe(200);
-    expect(ttsRes.headers.get("content-type")).toBe("audio/wav");
-    expect(ttsRes.headers.get("x-voice-provider")).toBe("openai-compatible");
-    const bytes = new Uint8Array(await ttsRes.arrayBuffer());
-    expect(bytes.length).toBe(4);
   });
 
   test("RealtimeVoiceProvider emits error cleanly when committing empty buffer or unconfigured STT", async () => {

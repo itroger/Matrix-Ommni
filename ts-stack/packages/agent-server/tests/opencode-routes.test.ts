@@ -147,7 +147,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     });
 
     const app = new Hono();
-    registerOpenCodeRoutes(app, { config, store, opencodeEngine, turns });
+    registerOpenCodeRoutes(app, "/api/mastra/matrix", { config, store, opencodeEngine, turns });
 
     const client = new OmniClient({
       baseUrl: "http://127.0.0.1:3000",
@@ -211,26 +211,26 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     const { app } = buildTestApp();
 
     const outsideQs = `workspace=${encodeURIComponent(outsideDir)}`;
-    expect((await app.request(`/api/v1/opencode/commands?${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/v1/opencode/skills?${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/v1/opencode/references?${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/v1/opencode/fs/find?query=a&${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/v1/opencode/fs/list?${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/v1/opencode/fs/read?path=README.md&${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/commands?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/skills?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/references?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/fs/find?query=a&${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/fs/list?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/fs/read?path=README.md&${outsideQs}`)).status).toBe(403);
 
     // Path traversal blocked on fs/list, fs/read, fs/write, and skills/:id/file
-    expect((await app.request("/api/v1/opencode/fs/list?path=../../outside")).status).toBe(403);
-    expect((await app.request("/api/v1/opencode/fs/read?path=../../outside/a.txt")).status).toBe(403);
+    expect((await app.request("/api/mastra/matrix/opencode/fs/list?path=../../outside")).status).toBe(403);
+    expect((await app.request("/api/mastra/matrix/opencode/fs/read?path=../../outside/a.txt")).status).toBe(403);
     expect(
-      (await app.request("/api/v1/opencode/skills/skill-1/file?path=../secret.txt")).status,
+      (await app.request("/api/mastra/matrix/opencode/skills/skill-1/file?path=../secret.txt")).status,
     ).toBe(403);
 
     // Sensitive files (.env) blocked on read & write
-    expect((await app.request("/api/v1/opencode/fs/read?path=.env")).status).toBe(403);
-    expect((await app.request("/api/v1/opencode/skills/skill-1/file?path=.env")).status).toBe(403);
+    expect((await app.request("/api/mastra/matrix/opencode/fs/read?path=.env")).status).toBe(403);
+    expect((await app.request("/api/mastra/matrix/opencode/skills/skill-1/file?path=.env")).status).toBe(403);
     expect(
       (
-        await app.request("/api/v1/opencode/fs/write", {
+        await app.request("/api/mastra/matrix/opencode/fs/write", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ path: ".env", content: "HACK=1" }),
@@ -240,13 +240,13 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
 
     // NotFound error mapping
     expect(
-      (await app.request("/api/v1/opencode/skills/missing/file?path=SKILL.md")).status,
+      (await app.request("/api/mastra/matrix/opencode/skills/missing/file?path=SKILL.md")).status,
     ).toBe(404);
 
     // Validation errors
-    expect((await app.request("/api/v1/opencode/fs/find")).status).toBe(400);
-    expect((await app.request("/api/v1/opencode/fs/find?query=a&limit=999")).status).toBe(400);
-    expect((await app.request("/api/v1/opencode/fs/read")).status).toBe(400);
+    expect((await app.request("/api/mastra/matrix/opencode/fs/find")).status).toBe(400);
+    expect((await app.request("/api/mastra/matrix/opencode/fs/find?query=a&limit=999")).status).toBe(400);
+    expect((await app.request("/api/mastra/matrix/opencode/fs/read")).status).toBe(400);
   });
 
   test("dispatches session.command and session.skill (immediate & resume) on Code sessions", async () => {
@@ -256,7 +256,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     // Chat-mode sessions are rejected
     expect(
       (
-        await app.request("/api/v1/sessions/chat-sess/command", {
+        await app.request("/api/mastra/matrix/sessions/chat-sess/command", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: "review", text: "" }),
@@ -265,7 +265,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     ).toBe(400);
     expect(
       (
-        await app.request("/api/v1/sessions/chat-sess/skill", {
+        await app.request("/api/mastra/matrix/sessions/chat-sess/skill", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: "skill-1" }),
@@ -276,7 +276,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     // Missing session returns 404
     expect(
       (
-        await app.request("/api/v1/sessions/unknown/command", {
+        await app.request("/api/mastra/matrix/sessions/unknown/command", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: "review" }),

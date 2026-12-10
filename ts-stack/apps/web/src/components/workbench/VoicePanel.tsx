@@ -1,6 +1,6 @@
 "use client";
 
-import type { OmniClient, VoiceStatus, VoiceSttResult } from "@matrix-agent/client-sdk";
+import type { OmniClient, VoiceStatus } from "@matrix-agent/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMastraRealtimeVoice, useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { cn } from "../../lib/cn.ts";
@@ -16,9 +16,9 @@ export interface VoicePanelProps {
 /**
  * Mastra Voice (@mastra/core/voice) Settings & Interactive Playground:
  * - Provider Status (STT / TTS / Realtime mode)
- * - TTS synthesis & playback (`POST /api/v1/voice/tts`)
- * - STT microphone / file transcription (`POST /api/v1/voice/stt`)
- * - Realtime Voice Stream (`WS /api/v1/voice/realtime`) with streaming audio playback & barge-in
+ * - TTS synthesis & playback (`POST /api/mastra/agents/matrixChat/voice/speak`)
+ * - STT microphone / file transcription (`POST /api/mastra/agents/matrixChat/voice/listen`)
+ * - Realtime Voice Stream (`WS /api/mastra/matrix/voice/realtime`) with streaming audio playback & barge-in
  */
 export function VoicePanel({ client, modelTier }: VoicePanelProps) {
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null);
@@ -33,7 +33,8 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
   // STT state
   const [sttRecording, setSttRecording] = useState(false);
   const [sttBusy, setSttBusy] = useState(false);
-  const [sttResult, setSttResult] = useState<VoiceSttResult | null>(null);
+  // Native Mastra listen route returns only {text}
+  const [sttResult, setSttResult] = useState<{ text: string } | null>(null);
   const [sttError, setSttError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
@@ -205,7 +206,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
           <div>
             <h3 className="text-xs font-semibold text-ink">语音合成（TTS）</h3>
             <p className="mt-0.5 text-[11px] text-ink-dim">
-              调用 <span className="font-mono">POST /api/v1/voice/tts</span>，助手回复也支持一键朗读
+              调用 <span className="font-mono">POST /api/mastra/agents/matrixChat/voice/speak</span>，助手回复也支持一键朗读
             </p>
           </div>
           {speakers.length > 0 && (
@@ -261,7 +262,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
           <div>
             <h3 className="text-xs font-semibold text-ink">服务端语音识别（STT）</h3>
             <p className="mt-0.5 text-[11px] text-ink-dim">
-              调用 <span className="font-mono">POST /api/v1/voice/stt</span>（需配置{" "}
+              调用 <span className="font-mono">POST /api/mastra/agents/matrixChat/voice/listen</span>（需配置{" "}
               <span className="font-mono">VOICE_STT_BASE_URL</span> 或 <span className="font-mono">OPENAI_API_KEY</span>）
             </p>
           </div>
@@ -313,9 +314,6 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
         {sttResult && (
           <div className="mt-1.5 rounded-lg border border-border bg-canvas/60 p-2.5 text-xs text-ink">
             <p className="whitespace-pre-wrap leading-relaxed">{sttResult.text || "（空结果）"}</p>
-            <p className="mt-1 font-mono text-[10px] text-ink-dim">
-              {sttResult.provider} · {sttResult.model} · {sttResult.durationMs}ms
-            </p>
           </div>
         )}
       </section>

@@ -71,8 +71,11 @@ function classifyOpenCodeErrorStatus(err: unknown): 404 | 409 | 502 | 503 {
  * Registers OpenCode 2.x capability discovery & filesystem endpoints
  * (`command`, `skill`, `reference`, `fs`) plus session-scoped `session.command`
  * and `session.skill` actions.
+ *
+ * All endpoints live under the dynamic `basePath` prefix (default
+ * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`).
  */
-export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): void {
+export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCodeRoutesDeps): void {
   const { config, store, opencodeEngine, turns } = deps;
 
   const allowedRoots = getAllowedWorkspaceRoots(config);
@@ -92,7 +95,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
   // ---------------------------------------------------------------------------
   // Command, Skill & Reference Discovery
   // ---------------------------------------------------------------------------
-  app.get("/api/v1/opencode/commands", async (c) => {
+  app.get(`${basePath}/opencode/commands`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
     if (!ws.ok) {
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
@@ -101,7 +104,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
     return c.json({ commands });
   });
 
-  app.get("/api/v1/opencode/skills", async (c) => {
+  app.get(`${basePath}/opencode/skills`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
     if (!ws.ok) {
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
@@ -110,7 +113,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
     return c.json({ skills });
   });
 
-  app.get("/api/v1/opencode/skills/:skillId/file", async (c) => {
+  app.get(`${basePath}/opencode/skills/:skillId/file`, async (c) => {
     const skillId = c.req.param("skillId")?.trim();
     if (!skillId) {
       return c.json({ error: "skillId is required" }, 400);
@@ -141,7 +144,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
     }
   });
 
-  app.get("/api/v1/opencode/references", async (c) => {
+  app.get(`${basePath}/opencode/references`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
     if (!ws.ok) {
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
@@ -153,7 +156,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
   // ---------------------------------------------------------------------------
   // OpenCode Filesystem (`fs.find`, `fs.list`, `fs.read`, `fs.write`)
   // ---------------------------------------------------------------------------
-  app.get("/api/v1/opencode/fs/find", async (c) => {
+  app.get(`${basePath}/opencode/fs/find`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
     if (!ws.ok) {
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
@@ -198,7 +201,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
     }
   });
 
-  app.get("/api/v1/opencode/fs/list", async (c) => {
+  app.get(`${basePath}/opencode/fs/list`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
     if (!ws.ok) {
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
@@ -227,7 +230,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
     }
   });
 
-  app.get("/api/v1/opencode/fs/read", async (c) => {
+  app.get(`${basePath}/opencode/fs/read`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
     if (!ws.ok) {
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
@@ -258,7 +261,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
     }
   });
 
-  app.post("/api/v1/opencode/fs/write", async (c) => {
+  app.post(`${basePath}/opencode/fs/write`, async (c) => {
     const body = await readJsonBody(c);
     if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
     const parsed = OpenCodeFsWriteRequestSchema.safeParse(body.data);
@@ -309,7 +312,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
   // ---------------------------------------------------------------------------
   // Session-Scoped OpenCode Actions (`session.command`, `session.skill`)
   // ---------------------------------------------------------------------------
-  app.post("/api/v1/sessions/:id/command", async (c) => {
+  app.post(`${basePath}/sessions/:id/command`, async (c) => {
     const sessionId = c.req.param("id");
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
@@ -404,7 +407,7 @@ export function registerOpenCodeRoutes(app: Hono, deps: OpenCodeRoutesDeps): voi
     );
   });
 
-  app.post("/api/v1/sessions/:id/skill", async (c) => {
+  app.post(`${basePath}/sessions/:id/skill`, async (c) => {
     const sessionId = c.req.param("id");
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);

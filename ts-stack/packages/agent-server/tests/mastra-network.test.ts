@@ -189,7 +189,7 @@ function createHarness(options?: { failStream?: boolean }) {
   });
 
   const app = new Hono();
-  registerMastraRoutes(app, {
+  registerMastraRoutes(app, "/api/mastra/matrix", {
     store: {} as any,
     workflowEngine: {} as any,
     ragEngine: {} as any,
@@ -258,11 +258,11 @@ describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
     expect(events.some((e) => e.type === "network-result")).toBe(false);
   });
 
-  test("POST /api/v1/network/stream streams SSE events and rejects invalid payloads", async () => {
+  test("POST /api/mastra/matrix/network/stream streams SSE events and rejects invalid payloads", async () => {
     const { app } = createHarness();
 
     // Invalid payload returns 400
-    const badRes = await app.request("/api/v1/network/stream", {
+    const badRes = await app.request("/api/mastra/matrix/network/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ task: "" }),
@@ -270,7 +270,7 @@ describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
     expect(badRes.status).toBe(400);
 
     // Valid streaming request returns text/event-stream
-    const streamRes = await app.request("/api/v1/network/stream", {
+    const streamRes = await app.request("/api/mastra/matrix/network/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ task: "分析项目架构", modelTier: "cloud-fast" }),
@@ -296,9 +296,9 @@ describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
     expect(resultEvent?.result?.finalAnswer).toContain("多智能体协作结论：");
   });
 
-  test("POST /api/v1/network/run remains backwards compatible", async () => {
+  test("POST /api/mastra/matrix/network/run remains backwards compatible", async () => {
     const { app } = createHarness();
-    const res = await app.request("/api/v1/network/run", {
+    const res = await app.request("/api/mastra/matrix/network/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ task: "非流式兼容测试", modelTier: "cloud-fast" }),

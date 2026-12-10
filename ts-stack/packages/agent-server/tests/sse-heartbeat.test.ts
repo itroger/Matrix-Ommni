@@ -33,7 +33,7 @@ describe("SSE heartbeat frames", () => {
     const runtime = createAgentServer(loadCoreConfig(TEST_CONFIG));
 
     try {
-      const response = await runtime.app.request("http://127.0.0.1/api/v1/events", {
+      const response = await runtime.app.request("http://127.0.0.1/api/mastra/matrix/events", {
         headers: requestHeaders(),
       });
       expect(response.status).toBe(200);
@@ -64,7 +64,7 @@ describe("SSE heartbeat frames", () => {
       // 1. Connect and read the initial heartbeat, capturing its payload id the
       //    way an older client would have treated it as Last-Event-ID.
       const firstStream = await runtime.app.request(
-        `http://127.0.0.1/api/v1/sessions/${sessionId}/events`,
+        `http://127.0.0.1/api/mastra/matrix/sessions/${sessionId}/events`,
         { headers: requestHeaders() },
       );
       const firstReader = firstStream.body!.getReader();
@@ -83,7 +83,7 @@ describe("SSE heartbeat frames", () => {
       // 3. Resume from the heartbeat id: the bus must fall back to sequence
       //    replay because that id was never stored in history.
       const resumed = await runtime.app.request(
-        `http://127.0.0.1/api/v1/sessions/${sessionId}/events`,
+        `http://127.0.0.1/api/mastra/matrix/sessions/${sessionId}/events`,
         { headers: requestHeaders({ "Last-Event-ID": heartbeatId }) },
       );
       const resumedReader = resumed.body!.getReader();

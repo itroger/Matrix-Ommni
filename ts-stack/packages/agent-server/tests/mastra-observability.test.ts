@@ -271,7 +271,7 @@ describe("Mastra v1 native Observability (@mastra/observability, MastraStorageEx
     mastra.addAgent(agent, "httpObsAgent");
 
     const app = new Hono();
-    registerMastraRoutes(app, {
+    registerMastraRoutes(app, "/api/mastra/matrix", {
       store: fakeStore,
       workflowEngine: {} as never,
       ragEngine: {} as never,

@@ -17,8 +17,11 @@ export interface WorkspaceRoutesDeps {
 /**
  * Registers local workspace directory discovery, native macOS Finder picker,
  * and MCP tool/server discovery endpoints.
+ *
+ * All endpoints live under the dynamic `basePath` prefix (default
+ * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`).
  */
-export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): void {
+export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: WorkspaceRoutesDeps): void {
   const { config, mcpHub } = deps;
 
   // The browser may only traverse $HOME by default. Deployments that keep
@@ -32,7 +35,7 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
     ? configuredDefaultWorkspace
     : allowedRoots[0]!;
 
-  app.get("/api/v1/workspaces", (c) => {
+  app.get(`${basePath}/workspaces`, (c) => {
     const rawDir = c.req.query("dir")?.trim();
     let initialDir: string;
 
@@ -80,7 +83,7 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
     });
   });
 
-  app.post("/api/v1/workspaces/pick", async (c) => {
+  app.post(`${basePath}/workspaces/pick`, async (c) => {
     if (process.platform !== "darwin") {
       return c.json({ error: "Native folder picker is only supported on macOS" }, 400);
     }
@@ -140,7 +143,7 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
     }
   });
 
-  app.get("/api/v1/mcp/tools", (c) => {
+  app.get(`${basePath}/mcp/tools`, (c) => {
     const tools = mcpHub.listTools().map((t) => ({
       name: t.name,
       serverId: t.serverId,
@@ -151,7 +154,7 @@ export function registerWorkspaceRoutes(app: Hono, deps: WorkspaceRoutesDeps): v
     return c.json({ tools });
   });
 
-  app.get("/api/v1/mcp/servers", (c) => {
+  app.get(`${basePath}/mcp/servers`, (c) => {
     return c.json({ servers: mcpHub.listServers() });
   });
 }

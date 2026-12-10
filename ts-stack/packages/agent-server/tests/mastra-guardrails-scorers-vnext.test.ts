@@ -208,7 +208,7 @@ function createHarness(options?: {
   });
 
   const app = new Hono();
-  registerMastraRoutes(app, {
+  registerMastraRoutes(app, "/api/mastra/matrix", {
     store: store as any,
     memoryEngine: memoryEngine as any,
     mastraEngine,
@@ -383,7 +383,7 @@ describe("Mastra Guardrails (@mastra/core/processors Input & Output Processors)"
     expect(guardrailsEngine.getStatus().stats.tripwires).toBeGreaterThanOrEqual(1);
   });
 
-  test("REST routes expose GET /api/v1/guardrails/status and POST /api/v1/guardrails/check", async () => {
+  test("REST routes expose GET /api/mastra/matrix/guardrails/status and POST /api/mastra/matrix/guardrails/check", async () => {
     const { app } = createHarness({
       env: {
         GUARDRAILS_ENABLED: "true",
@@ -392,7 +392,7 @@ describe("Mastra Guardrails (@mastra/core/processors Input & Output Processors)"
       },
     });
 
-    const statusRes = await app.request("/api/v1/guardrails/status");
+    const statusRes = await app.request("/api/mastra/matrix/guardrails/status");
     expect(statusRes.status).toBe(200);
     const statusBody = (await statusRes.json()) as any;
     expect(statusBody.enabled).toBe(true);
@@ -402,7 +402,7 @@ describe("Mastra Guardrails (@mastra/core/processors Input & Output Processors)"
     expect(statusBody.activeInputProcessors.some((p: any) => p.id === "regex-filter")).toBe(true);
     expect(statusBody.activeOutputProcessors.some((p: any) => p.id === "regex-filter")).toBe(true);
 
-    const checkRes = await app.request("/api/v1/guardrails/check", {
+    const checkRes = await app.request("/api/mastra/matrix/guardrails/check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -480,18 +480,13 @@ describe("Mastra New Scorers (@mastra/core/evals & @mastra/evals)", () => {
     expect(ratioSampling.responseConciseness?.sampling).toEqual({ type: "ratio", rate: 0.25 });
   });
 
-  test("REST routes expose GET /api/v1/scorers and POST /api/v1/scorers/:id/run", async () => {
+  test("REST route POST /api/mastra/matrix/scorers/:id/run executes a manual scorer run", async () => {
     const { app } = createHarness();
 
-    const listRes = await app.request("/api/v1/scorers");
-    expect(listRes.status).toBe(200);
-    const listBody = (await listRes.json()) as any;
-    expect(Array.isArray(listBody.scorers)).toBe(true);
-    expect(listBody.scorers.some((s: any) => s.key === "responseConciseness")).toBe(true);
-    expect(listBody.scorers.some((s: any) => s.key === "codeBlockValidity")).toBe(true);
-    expect(listBody.scorers.some((s: any) => s.key === "keywordCoverage")).toBe(true);
+    // Scorer listing (GET /api/v1/scorers) is covered natively by @mastra/hono
+    // at /api/mastra/scores/scorers; the Matrix listing route was deleted.
 
-    const runRes = await app.request("/api/v1/scorers/codeBlockValidity/run", {
+    const runRes = await app.request("/api/mastra/matrix/scorers/codeBlockValidity/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -504,7 +499,7 @@ describe("Mastra New Scorers (@mastra/core/evals & @mastra/evals)", () => {
     expect(runBody.scorerId).toBe("matrix-code-block-validity");
     expect(runBody.score).toBe(1);
 
-    const notFoundRes = await app.request("/api/v1/scorers/does-not-exist/run", {
+    const notFoundRes = await app.request("/api/mastra/matrix/scorers/does-not-exist/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ input: "hi", output: "hello" }),
@@ -569,12 +564,12 @@ describe("Mastra VNext Streaming (@mastra/core/stream)", () => {
     expect(uiTextDeltas.map((c) => c.delta).join("")).toBe("Hello smooth VNext streaming world!");
   });
 
-  test("POST /api/v1/agent/vnext-stream with cacheForReplay streams SSE and replays via GET /api/v1/agent/streams/:runId/replay", async () => {
+  test("POST /api/mastra/matrix/agent/vnext-stream with cacheForReplay streams SSE and replays via GET /api/mastra/matrix/agent/streams/:runId/replay", async () => {
     const { app } = createHarness({
       responder: () => "Replayable VNext output text.",
     });
 
-    const streamRes = await app.request("/api/v1/agent/vnext-stream", {
+    const streamRes = await app.request("/api/mastra/matrix/agent/vnext-stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -599,7 +594,7 @@ describe("Mastra VNext Streaming (@mastra/core/stream)", () => {
     expect(completeFrame!.data.finishReason).toBe("stop");
 
     // Now replay the cached stream from Mastra's server cache!
-    const replayRes = await app.request(`/api/v1/agent/streams/${runId}/replay?format=aisdk-v5`);
+    const replayRes = await app.request(`/api/mastra/matrix/agent/streams/${runId}/replay?format=aisdk-v5`);
     expect(replayRes.status).toBe(200);
     const replayFrames = parseSseFrames(await replayRes.text());
 
@@ -613,7 +608,7 @@ describe("Mastra VNext Streaming (@mastra/core/stream)", () => {
     expect(replayedText).toBe("Replayable VNext output text.");
 
     // Unknown runId returns 404
-    const missingRes = await app.request("/api/v1/agent/streams/non-existent-run/replay");
+    const missingRes = await app.request("/api/mastra/matrix/agent/streams/non-existent-run/replay");
     expect(missingRes.status).toBe(404);
   });
 });

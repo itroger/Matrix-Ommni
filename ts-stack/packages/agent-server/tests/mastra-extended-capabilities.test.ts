@@ -128,7 +128,7 @@ function createTestHarness() {
   const a2aHub = new MatrixA2AHub({ mastra, config });
 
   const app = new Hono();
-  registerMastraExtendedRoutes(app, {
+  registerMastraExtendedRoutes(app, "/api/mastra/matrix", {
     datasetsEngine,
     schedulesEngine,
     backgroundTasksEngine,
@@ -264,19 +264,13 @@ describe("Datasets & Experiments (@mastra/core/datasets)", () => {
   test("supports dataset CRUD, JSONL import, snapshots, experiments, and comparison", async () => {
     const { app, datasetsEngine } = createTestHarness();
 
-    // Create dataset via REST
-    const createRes = await app.request("/api/v1/datasets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "qa-golden-set",
-        description: "Golden Q&A dataset",
-        targetType: "agent",
-        targetIds: ["echoAgent"],
-      }),
+    // Dataset CRUD is served natively by @mastra/hono; create via the engine here.
+    const { dataset } = await datasetsEngine.createDataset({
+      name: "qa-golden-set",
+      description: "Golden Q&A dataset",
+      targetType: "agent",
+      targetIds: ["echoAgent"],
     });
-    expect(createRes.status).toBe(201);
-    const { dataset } = (await createRes.json()) as { dataset: { id: string; name: string } };
     expect(dataset.name).toBe("qa-golden-set");
 
     // Import JSONL items into versioned Mastra Dataset
@@ -284,7 +278,7 @@ describe("Datasets & Experiments (@mastra/core/datasets)", () => {
       JSON.stringify({ input: "What is Mastra?", output: "A TypeScript AI framework.", groundTruth: "TypeScript AI framework" }),
       JSON.stringify({ input: "What is A2A?", output: "Agent-to-Agent protocol.", groundTruth: "Agent-to-Agent protocol" }),
     ].join("\n");
-    const importRes = await app.request(`/api/v1/datasets/${dataset.id}/import-jsonl`, {
+    const importRes = await app.request(`/api/mastra/matrix/datasets/${dataset.id}/import-jsonl`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ rawJsonl: jsonl }),
@@ -320,7 +314,7 @@ describe("Datasets & Experiments (@mastra/core/datasets)", () => {
       scorerIds: ["nonEmptyScorer"],
     });
 
-    const compareRes = await app.request("/api/v1/datasets/experiments/compare", {
+    const compareRes = await app.request("/api/mastra/matrix/datasets/experiments/compare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -339,46 +333,38 @@ describe("Datasets & Experiments (@mastra/core/datasets)", () => {
 });
 
 describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
-  test("Schedules CRUD (agent + workflow schedules, pause, resume, delete)", async () => {
-    const { app } = createTestHarness();
+  test("Schedules CRUD (agent schedules, pause, resume, delete) via engine", async () => {
+    // Schedule CRUD is served natively by @mastra/hono; exercise the engine here.
+    const { schedulesEngine } = createTestHarness();
 
-    const createAgentSched = await app.request("/api/v1/schedules", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        agentId: "echoAgent",
-        prompt: "Generate daily status summary",
-        cron: "0 9 * * *",
-        name: "daily-briefing",
-      }),
-    });
-    expect(createAgentSched.status).toBe(201);
-    const created = (await createAgentSched.json()) as { id: string; status: string };
+    const created = await schedulesEngine.create({
+      agentId: "echoAgent",
+      prompt: "Generate daily status summary",
+      cron: "0 9 * * *",
+      name: "daily-briefing",
+    } as never);
     expect(created.id.startsWith("agent_")).toBe(true);
     expect(created.status).toBe("active");
 
-    const pauseRes = await app.request(`/api/v1/schedules/${created.id}/pause`, { method: "POST" });
-    expect(pauseRes.status).toBe(200);
-    expect(((await pauseRes.json()) as { status: string }).status).toBe("paused");
+    const paused = await schedulesEngine.pause(created.id);
+    expect(paused.status).toBe("paused");
 
-    const resumeRes = await app.request(`/api/v1/schedules/${created.id}/resume`, { method: "POST" });
-    expect(resumeRes.status).toBe(200);
-    expect(((await resumeRes.json()) as { status: string }).status).toBe("active");
+    const resumed = await schedulesEngine.resume(created.id);
+    expect(resumed.status).toBe("active");
 
-    const listRes = await app.request("/api/v1/schedules");
-    expect(listRes.status).toBe(200);
-    const listed = (await listRes.json()) as { schedules: Array<{ id: string }> };
-    expect(listed.schedules.some((s) => s.id === created.id)).toBe(true);
+    const listed = await schedulesEngine.list({});
+    expect(listed.some((s: { id: string }) => s.id === created.id)).toBe(true);
 
-    const delRes = await app.request(`/api/v1/schedules/${created.id}`, { method: "DELETE" });
-    expect(delRes.status).toBe(200);
+    await schedulesEngine.delete(created.id);
+    const afterDelete = await schedulesEngine.list({});
+    expect(afterDelete.some((s: { id: string }) => s.id === created.id)).toBe(false);
   });
 
   test("Background Tasks enqueue, execute static executor, and complete", async () => {
     const { app, backgroundTasksEngine } = createTestHarness();
 
     try {
-      const enqueueRes = await app.request("/api/v1/background-tasks", {
+      const enqueueRes = await app.request("/api/mastra/matrix/background-tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -407,7 +393,7 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
   test("Evented Workflows execute multi-step pipeline over Mastra PubSub", async () => {
     const { app } = createTestHarness();
 
-    const listRes = await app.request("/api/v1/workflows/evented");
+    const listRes = await app.request("/api/mastra/matrix/workflows/evented");
     expect(listRes.status).toBe(200);
     const status = (await listRes.json()) as {
       engine: string;
@@ -416,7 +402,7 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
     expect(status.engine).toBe("@mastra/core/workflows/evented");
     expect(status.workflows.some((w) => w.id === "evented-task-pipeline")).toBe(true);
 
-    const startRes = await app.request("/api/v1/workflows/evented/evented-task-pipeline/start", {
+    const startRes = await app.request("/api/mastra/matrix/workflows/evented/evented-task-pipeline/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -438,16 +424,12 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
   });
 
   test("Channels connect agent and dispatch messages via MatrixWebhookChannelProvider", async () => {
-    const { app } = createTestHarness();
+    const { app, channelsEngine } = createTestHarness();
 
-    const connectRes = await app.request("/api/v1/channels/matrix-webhook/connect", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: "echoAgent" }),
-    });
-    expect(connectRes.status).toBe(201);
+    // Installation/connect is served natively by @mastra/hono; connect via engine.
+    await channelsEngine.connectAgent("matrix-webhook", "echoAgent");
 
-    const dispatchRes = await app.request("/api/v1/channels/matrix-webhook/dispatch", {
+    const dispatchRes = await app.request("/api/mastra/matrix/channels/matrix-webhook/dispatch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -467,7 +449,7 @@ describe("Mastra Auth & Logger (@mastra/core/auth, @mastra/core/logger)", () => 
   test("verifies bearer tokens via MatrixMastraAuthProvider and queries ring-buffer logs", async () => {
     const { app, loggerBundle } = createTestHarness();
 
-    const okAuth = await app.request("/api/v1/mastra/auth/verify", {
+    const okAuth = await app.request("/api/mastra/matrix/mastra/auth/verify", {
       method: "POST",
       headers: { Authorization: "Bearer test-secret-token-1234" },
     });
@@ -481,7 +463,7 @@ describe("Mastra Auth & Logger (@mastra/core/auth, @mastra/core/logger)", () => 
     expect(okJson.authorized).toBe(true);
     expect(okJson.resourceId).toBe("operator-test");
 
-    const badAuth = await app.request("/api/v1/mastra/auth/verify", {
+    const badAuth = await app.request("/api/mastra/matrix/mastra/auth/verify", {
       method: "POST",
       headers: { Authorization: "Bearer wrong-token" },
     });
@@ -492,12 +474,12 @@ describe("Mastra Auth & Logger (@mastra/core/auth, @mastra/core/logger)", () => 
     // Flush transform stream tick
     await new Promise((r) => setTimeout(r, 20));
 
-    const logsRes = await app.request("/api/v1/mastra/logs?runId=run-log-42");
-    expect(logsRes.status).toBe(200);
-    const logsJson = (await logsRes.json()) as {
-      logs: Array<{ msg: string; runId?: string }>;
-      total: number;
-    };
+    // Log listing is served natively at {prefix}/logs; query the transport here.
+    const logsJson = await loggerBundle.transport.listLogsByRunId({
+      runId: "run-log-42",
+      page: 1,
+      perPage: 50,
+    });
     expect(logsJson.total).toBeGreaterThanOrEqual(1);
     expect(logsJson.logs[0]?.runId).toBe("run-log-42");
   });
@@ -505,7 +487,7 @@ describe("Mastra Auth & Logger (@mastra/core/auth, @mastra/core/logger)", () => 
 
 describe("A2A Protocol Server & Client (@mastra/core/a2a)", () => {
   test("serves Agent Card, handles JSON-RPC message/send + tasks/get + message/stream, and manages A2AAgent peers", async () => {
-    const { app } = createTestHarness();
+    const { app, a2aHub: a2a } = createTestHarness();
 
     // Root Agent Card discovery
     const cardRes = await app.request("/.well-known/agent.json");
@@ -513,28 +495,23 @@ describe("A2A Protocol Server & Client (@mastra/core/a2a)", () => {
     const card = (await cardRes.json()) as { name: string; protocolVersion: string; url: string };
     expect(card.name).toBe("Echo Agent");
     expect(card.protocolVersion).toBe("0.3.0");
-    expect(card.url).toContain("/api/v1/a2a/echoAgent");
+    expect(card.url).toContain("/api/mastra/a2a/echoAgent");
 
     // JSON-RPC 2.0 message/send
-    const sendRes = await app.request("/api/v1/a2a/echoAgent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: "rpc-1",
-        method: "message/send",
-        params: {
-          message: {
-            kind: "message",
-            messageId: "m-1",
-            role: "user",
-            parts: [{ kind: "text", text: "Ping via A2A" }],
-          },
+    // JSON-RPC handling is served natively at {prefix}/a2a/:agentId; call the hub here.
+    const sendJson = (await a2a.handleJsonRpc("echoAgent", {
+      jsonrpc: "2.0",
+      id: "rpc-1",
+      method: "message/send",
+      params: {
+        message: {
+          kind: "message",
+          messageId: "m-1",
+          role: "user",
+          parts: [{ kind: "text", text: "Ping via A2A" }],
         },
-      }),
-    });
-    expect(sendRes.status).toBe(200);
-    const sendJson = (await sendRes.json()) as {
+      },
+    })) as {
       result?: { id: string; status: { state: string; message?: { parts: Array<{ text?: string }> } } };
     };
     expect(sendJson.result?.status.state).toBe("completed");
@@ -542,64 +519,52 @@ describe("A2A Protocol Server & Client (@mastra/core/a2a)", () => {
     expect(sendJson.result?.status.message?.parts[0]?.text).toContain("Echo:");
 
     // JSON-RPC 2.0 tasks/get
-    const getTaskRes = await app.request("/api/v1/a2a/echoAgent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: "rpc-2",
-        method: "tasks/get",
-        params: { id: taskId },
-      }),
-    });
-    expect(getTaskRes.status).toBe(200);
-    const taskJson = (await getTaskRes.json()) as { result?: { id: string; status: { state: string } } };
+    const taskJson = (await a2a.handleJsonRpc("echoAgent", {
+      jsonrpc: "2.0",
+      id: "rpc-2",
+      method: "tasks/get",
+      params: { id: taskId },
+    })) as { result?: { id: string; status: { state: string } } };
     expect(taskJson.result?.id).toBe(taskId);
     expect(taskJson.result?.status.state).toBe("completed");
 
     // JSON-RPC 2.0 message/stream SSE
-    const streamRes = await app.request("/api/v1/a2a/echoAgent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: "rpc-3",
-        method: "message/stream",
-        params: {
-          message: {
-            kind: "message",
-            messageId: "m-2",
-            role: "user",
-            parts: [{ kind: "text", text: "Stream via A2A" }],
-          },
-        },
-      }),
-    });
-    expect(streamRes.status).toBe(200);
-    const sseBody = await streamRes.text();
+    const streamed: unknown[] = [];
+    for await (const event of a2a.streamMessage("echoAgent", {
+      id: "rpc-3",
+      message: {
+        kind: "message",
+        messageId: "m-2",
+        role: "user",
+        parts: [{ kind: "text", text: "Stream via A2A" }],
+      } as Parameters<typeof a2a.streamMessage>[1]["message"],
+    })) {
+      streamed.push(event);
+    }
+    const sseBody = JSON.stringify(streamed);
     expect(sseBody).toContain("artifact-update");
     expect(sseBody).toContain("streamed-ok");
     expect(sseBody).toContain('"final":true');
 
     // A2A Client peer registry & env parser
     const parsedPeers = parseA2APeersEnv(
-      JSON.stringify([{ id: "peer-1", url: "http://127.0.0.1:4200/api/v1/a2a/helper" }]),
+      JSON.stringify([{ id: "peer-1", url: "http://127.0.0.1:4200/api/mastra/a2a/helper" }]),
     );
     expect(parsedPeers.length).toBe(1);
     expect(parsedPeers[0]?.id).toBe("peer-1");
 
-    const regPeerRes = await app.request("/api/v1/a2a/peers", {
+    const regPeerRes = await app.request("/api/mastra/matrix/a2a/peers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: "remote-coder",
         name: "Remote Coder",
-        url: "http://127.0.0.1:4200/api/v1/a2a/coder",
+        url: "http://127.0.0.1:4200/api/mastra/a2a/coder",
       }),
     });
     expect(regPeerRes.status).toBe(201);
 
-    const peersRes = await app.request("/api/v1/a2a/peers");
+    const peersRes = await app.request("/api/mastra/matrix/a2a/peers");
     expect(peersRes.status).toBe(200);
     const peersJson = (await peersRes.json()) as { peers: Array<{ id: string }> };
     expect(peersJson.peers.some((p) => p.id === "remote-coder")).toBe(true);

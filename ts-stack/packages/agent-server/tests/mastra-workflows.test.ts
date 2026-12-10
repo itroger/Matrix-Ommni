@@ -393,10 +393,10 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     expect(state?.eventCount).toBeGreaterThan(0);
   });
 
-  test("REST routes expose /workflows, /workflows/:id/stream, /runs/:runId/resume-stream, and /runs/:runId/watch", async () => {
+  test("REST route GET /api/mastra/matrix/workflows/runs exposes the global run registry", async () => {
     const { engine } = createHarness();
     const app = new Hono();
-    registerMastraRoutes(app, {
+    registerMastraRoutes(app, "/api/mastra/matrix", {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       store: {} as any,
       workflowEngine: engine,
@@ -409,58 +409,25 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     });
 
-    // 1. GET /api/v1/workflows
-    const listRes = await app.request("/api/v1/workflows");
-    expect(listRes.status).toBe(200);
-    const listJson = (await listRes.json()) as { workflows: Array<{ id: string; controlFlow?: string[] }> };
-    expect(listJson.workflows.length).toBeGreaterThanOrEqual(3);
-    expect(listJson.workflows.find((w) => w.id === "daily-briefing")?.controlFlow).toContain("dountil");
+    // Workflow listing, /stream, /resume-stream, and /watch are covered
+    // natively by @mastra/hono at /api/mastra/workflows/*; the Matrix routes
+    // were deleted. The engine-level streaming semantics remain covered by
+    // the startWorkflowStream/resumeWorkflowStream/watchWorkflowRun test above.
 
-    // 2. POST /api/v1/workflows/daily-briefing/stream
-    const streamRes = await app.request("/api/v1/workflows/daily-briefing/stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelTier: "local" }),
+    // Start a stream run directly through the engine, then find it in the
+    // global run registry via REST.
+    const handle = await engine.startWorkflowStream("daily-briefing", {
+      modelTier: "local",
     });
-    expect(streamRes.status).toBe(200);
-    expect(streamRes.headers.get("content-type")).toContain("text/event-stream");
-    const sseText = await streamRes.text();
-    expect(sseText).toContain("event: workflow-start");
-    expect(sseText).toContain("event: workflow-outcome");
-
-    // Extract runId from workflow-outcome frame
-    const outcomeMatch = sseText.match(/event: workflow-outcome\ndata: (.+)/);
-    expect(outcomeMatch).not.toBeNull();
-    const outcome = JSON.parse(outcomeMatch![1]!) as { runId: string; status: string };
+    for await (const _evt of handle.stream) {
+      // drain until suspension
+    }
+    const outcome = await handle.result;
     expect(outcome.status).toBe("suspended");
 
-    // 3. GET /api/v1/workflows/runs
-    const runsRes = await app.request("/api/v1/workflows/runs");
+    const runsRes = await app.request("/api/mastra/matrix/workflows/runs");
     expect(runsRes.status).toBe(200);
-    const runsJson = (await runsRes.json()) as { runs: Array<{ runId: string }> };
-    expect(runsJson.runs.some((r) => r.runId === outcome.runId)).toBe(true);
-
-    // 4. POST /api/v1/workflows/daily-briefing/runs/:runId/resume-stream
-    const resumeStreamRes = await app.request(
-      `/api/v1/workflows/daily-briefing/runs/${outcome.runId}/resume-stream`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stepId: "save-to-notes", resumeData: { approved: false } }),
-      },
-    );
-    expect(resumeStreamRes.status).toBe(200);
-    const resumeText = await resumeStreamRes.text();
-    expect(resumeText).toContain("event: workflow-finish");
-    expect(resumeText).toContain("event: workflow-outcome");
-
-    // 5. GET /api/v1/workflows/daily-briefing/runs/:runId/watch (replays finished run events)
-    const watchRes = await app.request(
-      `/api/v1/workflows/daily-briefing/runs/${outcome.runId}/watch`,
-    );
-    expect(watchRes.status).toBe(200);
-    const watchText = await watchRes.text();
-    expect(watchText).toContain("event: workflow-start");
-    expect(watchText).toContain("event: workflow-finish");
+    const runsJson = (await runsRes.json()) as { runs: Array<{ runId: string; status: string }> };
+    expect(runsJson.runs.some((r) => r.runId === handle.runId)).toBe(true);
   });
 });

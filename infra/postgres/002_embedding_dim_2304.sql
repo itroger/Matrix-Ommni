@@ -11,7 +11,7 @@
 -- Queries must cast the comparison vector to halfvec(2304) to hit the index.
 --
 -- AFTER running this file, rebuild all vectors with the active EmbeddingProvider:
---   POST /api/v1/rag/reindex
+--   POST /api/mastra/matrix/rag/reindex
 -- ============================================================================
 
 -- Idempotent widening: only drop and recreate an embedding column if its
@@ -24,7 +24,7 @@ DECLARE
 BEGIN
     -- rag_chunks.embedding
     -- When widening an older vector(1536) column, it is recreated nullable so
-    -- existing rows keep their content until POST /api/v1/rag/reindex backfills
+    -- existing rows keep their content until POST /api/mastra/matrix/rag/reindex backfills
     -- fresh 2304-dim vectors (fresh installs from 001_init.sql already have
     -- vector(2304) NOT NULL and skip this branch).
     -- (Long-term memory embeddings are owned by `@mastra/pg` and need no

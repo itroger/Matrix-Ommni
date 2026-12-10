@@ -232,18 +232,18 @@ await server.startStdio();
     expect(fromRecord).toEqual([{ id: "github", url: "https://api.github.com/mcp" }]);
   });
 
-  test("GET /api/v1/mcp/tools and /api/v1/mcp/servers expose MCPServer catalog", async () => {
+  test("GET /api/mastra/matrix/mcp/tools and /api/mastra/matrix/mcp/servers expose MCPServer catalog", async () => {
     const app = new Hono();
     const config = loadCoreConfig({});
     const mcpHub = new MatrixMCPHub({ enableAppleScripts: false });
-    registerWorkspaceRoutes(app, { config, mcpHub });
+    registerWorkspaceRoutes(app, "/api/mastra/matrix", { config, mcpHub });
 
-    const toolsRes = await app.request("/api/v1/mcp/tools");
+    const toolsRes = await app.request("/api/mastra/matrix/mcp/tools");
     expect(toolsRes.status).toBe(200);
     const toolsBody = (await toolsRes.json()) as { tools: Array<{ name: string }> };
     expect(toolsBody.tools.some((t) => t.name === "git.status")).toBe(true);
 
-    const serversRes = await app.request("/api/v1/mcp/servers");
+    const serversRes = await app.request("/api/mastra/matrix/mcp/servers");
     expect(serversRes.status).toBe(200);
     const serversBody = (await serversRes.json()) as {
       servers: Array<{ id: string; kind: string; connected: boolean }>;

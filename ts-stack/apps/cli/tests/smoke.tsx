@@ -44,7 +44,7 @@ async function runSmokeTest() {
     const method = init?.method?.toUpperCase() || "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 
-    if (u.pathname === "/api/v1/events" || u.pathname.endsWith("/events")) {
+    if (u.pathname === "/api/mastra/matrix/events" || u.pathname.endsWith("/events")) {
       const stream = new ReadableStream<Uint8Array>({
         start(ctrl) {
           sseController = ctrl;
@@ -90,13 +90,13 @@ async function runSmokeTest() {
       });
     }
 
-    if (u.pathname === "/api/v1/opencode/mcp") {
+    if (u.pathname === "/api/mastra/matrix/opencode/mcp") {
       return json({
         servers: [{ name: "opencode-git", title: "opencode-git", status: "connected" }],
       });
     }
 
-    if (u.pathname === "/api/v1/mcp/tools") {
+    if (u.pathname === "/api/mastra/matrix/mcp/tools") {
       return json({
         tools: [
           { name: "apple.notes.list", serverId: "builtin-apple", description: "List notes", riskLevel: "low", inputSchema: {} },
@@ -107,21 +107,21 @@ async function runSmokeTest() {
       });
     }
 
-    if (u.pathname === "/api/v1/approvals/pending") {
+    if (u.pathname === "/api/mastra/matrix/approvals/pending") {
       return json({ approvals: [] });
     }
 
-    if (u.pathname === "/api/v1/sessions" && method === "GET") {
+    if (u.pathname === "/api/mastra/matrix/sessions" && method === "GET") {
       return json({ sessions: [sessionObj] });
     }
 
-    if (u.pathname === "/api/v1/sessions" && method === "POST") {
+    if (u.pathname === "/api/mastra/matrix/sessions" && method === "POST") {
       sessionObj.mode = body?.mode ?? "chat";
       sessionObj.title = body?.title ?? sessionObj.title;
       return json({ session: sessionObj }, 201);
     }
 
-    if (u.pathname === `/api/v1/sessions/${sessionId}/mode` && method === "PATCH") {
+    if (u.pathname === `/api/mastra/matrix/sessions/${sessionId}/mode` && method === "PATCH") {
       const from = sessionObj.mode;
       sessionObj.mode = body?.mode ?? "code";
       setTimeout(() => {
@@ -134,7 +134,7 @@ async function runSmokeTest() {
       return json({ session: sessionObj, bridgedMemoryCount: 2 });
     }
 
-    if (u.pathname === `/api/v1/sessions/${sessionId}/messages` && method === "POST") {
+    if (u.pathname === `/api/mastra/matrix/sessions/${sessionId}/messages` && method === "POST") {
       const msgId = "msg-asst-001";
       setTimeout(() => {
         pushEvent({
@@ -236,12 +236,12 @@ async function runSmokeTest() {
       return json({ accepted: true, messageId: msgId, mode: sessionObj.mode }, 202);
     }
 
-    if (u.pathname === `/api/v1/sessions/${sessionId}/abort` && method === "POST") {
+    if (u.pathname === `/api/mastra/matrix/sessions/${sessionId}/abort` && method === "POST") {
       aborted = true;
       return json({ aborted: true });
     }
 
-    if (u.pathname === `/api/v1/approvals/${approvalId}/decision` && method === "POST") {
+    if (u.pathname === `/api/mastra/matrix/approvals/${approvalId}/decision` && method === "POST") {
       approvedDecision = body?.decision ?? null;
       return json({
         approval: {

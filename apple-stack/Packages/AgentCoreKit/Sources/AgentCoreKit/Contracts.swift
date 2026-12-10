@@ -81,7 +81,7 @@ public struct LogTailResponse: Codable, Sendable, Equatable {
 // MARK: - MCP Catalog (Web workbench `McpPanel` parity)
 
 /// Matrix Chat MCP registry tool — mirrors client-sdk `MCPToolSummary`
-/// (`GET /api/v1/mcp/tools`). `inputSchema` is present on the wire but not
+/// (`GET /api/mastra/matrix/mcp/tools`). `inputSchema` is present on the wire but not
 /// decoded: neither client renders it in the MCP panel.
 public struct MCPToolSummary: Codable, Sendable, Equatable, Identifiable {
     public let name: String
@@ -100,7 +100,7 @@ public struct MCPToolSummary: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// OpenCode-native MCP server (Code mode's tool source) — mirrors
-/// client-sdk `OpenCodeMCPServer` (`GET /api/v1/opencode/mcp`).
+/// client-sdk `OpenCodeMCPServer` (`GET /api/mastra/matrix/opencode/mcp`).
 public struct OpenCodeMCPServer: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let title: String?
@@ -115,7 +115,7 @@ public struct OpenCodeMCPServer: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// OpenCode slash command — mirrors `GET /api/v1/opencode/commands`.
+/// OpenCode slash command — mirrors `GET /api/mastra/matrix/opencode/commands`.
 public struct OpenCodeCommandInfo: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let description: String?
@@ -128,7 +128,7 @@ public struct OpenCodeCommandInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// OpenCode skill — mirrors `GET /api/v1/opencode/skills`.
+/// OpenCode skill — mirrors `GET /api/mastra/matrix/opencode/skills`.
 public struct OpenCodeSkillInfo: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
@@ -197,7 +197,7 @@ public enum OpenCodeReferenceSource: Codable, Sendable, Equatable {
     }
 }
 
-/// OpenCode reference — mirrors `GET /api/v1/opencode/references`.
+/// OpenCode reference — mirrors `GET /api/mastra/matrix/opencode/references`.
 public struct OpenCodeReferenceInfo: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let path: String
@@ -250,7 +250,7 @@ public struct OpenCodeFileReadResult: Codable, Sendable, Equatable {
     }
 }
 
-/// OpenCode file write result — mirrors `POST /api/v1/opencode/fs/write`.
+/// OpenCode file write result — mirrors `POST /api/mastra/matrix/opencode/fs/write`.
 public struct OpenCodeFsWriteResult: Codable, Sendable, Equatable {
     public let path: String
 
@@ -259,7 +259,7 @@ public struct OpenCodeFsWriteResult: Codable, Sendable, Equatable {
     }
 }
 
-/// Response for `POST /api/v1/sessions/:id/command`.
+/// Response for `POST /api/mastra/matrix/sessions/:id/command`.
 public struct SessionCommandResponse: Codable, Sendable, Equatable {
     public let accepted: Bool
     public let messageId: String
@@ -274,7 +274,7 @@ public struct SessionCommandResponse: Codable, Sendable, Equatable {
     }
 }
 
-/// Response for `POST /api/v1/sessions/:id/skill`.
+/// Response for `POST /api/mastra/matrix/sessions/:id/skill`.
 public struct SessionSkillResponse: Codable, Sendable, Equatable {
     public let activated: Bool
     public let skillId: String

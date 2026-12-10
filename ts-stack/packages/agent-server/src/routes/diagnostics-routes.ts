@@ -57,23 +57,25 @@ function describeLogFile(logDir: string, stream: { id: LogStreamId; file: string
 /**
  * Registers agent-server diagnostics endpoints for the Web workbench and
  * native clients: the log-file catalog and a bounded tail reader. Both live
- * under `/api/*` so the global Bearer-token guard applies.
+ * under the dynamic `basePath` prefix (default `/api/mastra/matrix`, derived
+ * from `MASTRA_API_PREFIX`) — still under `/api/*`, so the global
+ * Bearer-token guard applies.
  */
-export function registerDiagnosticsRoutes(app: Hono, deps: DiagnosticsRoutesDeps = {}): void {
+export function registerDiagnosticsRoutes(app: Hono, basePath: string, deps: DiagnosticsRoutesDeps = {}): void {
   const logDir = deps.logDir
     ? deps.logDir
     : process.env.OMNI_LOG_DIR?.trim()
       ? expandUserPath(process.env.OMNI_LOG_DIR)
       : expandUserPath(DEFAULT_LOG_DIR);
 
-  app.get("/api/v1/logs", (c) => {
+  app.get(`${basePath}/logs`, (c) => {
     const streams = LOG_STREAMS.map((stream) => describeLogFile(logDir, stream)).filter(
       (entry): entry is NonNullable<typeof entry> => entry !== null,
     );
     return c.json({ dir: logDir, streams });
   });
 
-  app.get("/api/v1/logs/tail", async (c) => {
+  app.get(`${basePath}/logs/tail`, async (c) => {
     const stream = findLogStream((c.req.query("stream") ?? "").trim());
     if (!stream) {
       return c.json(

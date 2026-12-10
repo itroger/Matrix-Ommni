@@ -225,7 +225,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   // RAG ingestion must be bounded by the exact same roots as the workspace
   // browser (`OMNI_WORKSPACE_ROOTS`, defaulting to `$HOME`). A separate RAG
-  // allowlist would let /api/v1/rag/ingest vectorize files the rest of the
+  // allowlist would let the RAG ingest endpoint vectorize files the rest of the
   // server refuses to read.
   const ragEngine = new MatrixRagEngine(store, {
     allowedRoots: getAllowedWorkspaceRoots(config),
@@ -424,7 +424,13 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // ---------------------------------------------------------------------------
   // Health & Observability
   // ---------------------------------------------------------------------------
-  registerMastraRoutes(app, {
+  // Custom Matrix routes live under the dynamic Mastra prefix (default
+  // `/api/mastra/matrix`) instead of the deleted `/api/v1` namespace; native
+  // Mastra capabilities (agents, memory, workflows, scores, datasets,
+  // schedules, background-tasks, channels, a2a, logs, observability) are
+  // served by the `@mastra/hono` MastraServer at `{MASTRA_API_PREFIX}/*`.
+  const matrixApiBase = `${config.MASTRA_API_PREFIX}/matrix`;
+  registerMastraRoutes(app, matrixApiBase, {
     store,
     memoryEngine,
     mastraEngine,
@@ -435,7 +441,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     evalsEngine,
     voiceEngine,
   });
-  registerMastraExtendedRoutes(app, {
+  registerMastraExtendedRoutes(app, matrixApiBase, {
     memoryEngine,
     datasetsEngine,
     schedulesEngine,
@@ -446,8 +452,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     loggerBundle,
     a2aHub,
   });
-  registerWorkspaceRoutes(app, { config, mcpHub });
-  registerCoreRoutes(app, {
+  registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub });
+  registerCoreRoutes(app, matrixApiBase, {
     config,
     embedder,
     store,
@@ -462,14 +468,14 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     turns,
     discardPartialOnStop,
   });
-  registerOpenCodeRoutes(app, {
+  registerOpenCodeRoutes(app, matrixApiBase, {
     config,
     store,
     opencodeEngine,
     turns,
   });
-  registerPushRoutes(app, { store });
-  registerDiagnosticsRoutes(app);
+  registerPushRoutes(app, matrixApiBase, { store });
+  registerDiagnosticsRoutes(app, matrixApiBase);
 
   // Mount @mastra/hono MastraServer + optional embedded Mastra Studio / Playground UI
   const mastraStudio = mountMastraStudioAndAdapter(app, { mastra, config });
@@ -478,7 +484,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // APNs push bridge
   //
   // iOS clients register their APNs device / live-activity tokens through
-  // POST /api/v1/push/device-token. While the app is foreground the SSE bus
+  // POST /api/mastra/matrix/push/device-token. While the app is foreground the SSE bus
   // drives its state directly; while suspended, this global subscriber
   // mirrors approval.requested / approval.resolved over APNs so lock-screen
   // actionable notifications and the Dynamic Island keep working.

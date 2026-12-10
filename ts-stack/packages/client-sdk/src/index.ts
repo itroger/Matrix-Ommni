@@ -117,6 +117,17 @@ export type {
   SessionSkillResponse,
 } from "@matrix-agent/shared-types";
 
+/**
+ * Route namespaces. Matrix-specific endpoints live under the custom
+ * `${MASTRA_API_PREFIX}/matrix` namespace; Mastra-native capabilities are
+ * served by the `@mastra/hono` MastraServer at `${MASTRA_API_PREFIX}`.
+ */
+const MATRIX_API = "/api/mastra/matrix";
+const NATIVE_API = "/api/mastra";
+const MATRIX_AGENT_ID = "matrixChat";
+const MATRIX_RESOURCE_ID = "matrix-default-user";
+const WORKING_MEMORY_THREAD_ID = "matrix-working-memory-anchor";
+
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
 
 export interface HealthStatus {
@@ -238,7 +249,7 @@ export class OmniClient {
    * (DeepSeek `DEEPSEEK_MODEL`).
    */
   async getModels(mode: "chat" | "code"): Promise<ModelsCatalog> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/models?mode=${mode}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/models?mode=${mode}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getModels failed: ${res.status}`);
@@ -246,7 +257,7 @@ export class OmniClient {
   }
 
   async listMCPTools(): Promise<MCPToolSummary[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/mcp/tools`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/mcp/tools`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listMCPTools failed: ${res.status}`);
@@ -256,7 +267,7 @@ export class OmniClient {
 
   async listOpenCodeMCP(workspacePath?: string): Promise<OpenCodeMCPServer[]> {
     const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/mcp${query}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/mcp${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listOpenCodeMCP failed: ${res.status}`);
@@ -266,7 +277,7 @@ export class OmniClient {
 
   async listOpenCodeCommands(workspacePath?: string): Promise<OpenCodeCommandInfo[]> {
     const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/commands${query}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/commands${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listOpenCodeCommands failed: ${res.status}`);
@@ -276,7 +287,7 @@ export class OmniClient {
 
   async listOpenCodeSkills(workspacePath?: string): Promise<OpenCodeSkillInfo[]> {
     const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/skills${query}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/skills${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listOpenCodeSkills failed: ${res.status}`);
@@ -292,7 +303,7 @@ export class OmniClient {
     const params = new URLSearchParams({ path });
     if (workspacePath) params.set("workspace", workspacePath);
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/opencode/skills/${encodeURIComponent(skillId)}/file?${params.toString()}`,
+      `${this.baseUrl}${MATRIX_API}/opencode/skills/${encodeURIComponent(skillId)}/file?${params.toString()}`,
       { headers: this.headers() },
     );
     if (!res.ok) throw new Error(`readOpenCodeSkillFile failed: ${res.status} ${await res.text()}`);
@@ -301,7 +312,7 @@ export class OmniClient {
 
   async listOpenCodeReferences(workspacePath?: string): Promise<OpenCodeReferenceInfo[]> {
     const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/references${query}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/references${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listOpenCodeReferences failed: ${res.status}`);
@@ -319,7 +330,7 @@ export class OmniClient {
     if (options.type) params.set("type", options.type);
     if (options.limit !== undefined) params.set("limit", String(options.limit));
     if (options.workspacePath) params.set("workspace", options.workspacePath);
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/find?${params.toString()}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/find?${params.toString()}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`findOpenCodeFiles failed: ${res.status} ${await res.text()}`);
@@ -335,7 +346,7 @@ export class OmniClient {
     if (options?.path) params.set("path", options.path);
     if (options?.workspacePath) params.set("workspace", options.workspacePath);
     const qs = params.toString();
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/list${qs ? `?${qs}` : ""}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/list${qs ? `?${qs}` : ""}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listOpenCodeFiles failed: ${res.status} ${await res.text()}`);
@@ -346,7 +357,7 @@ export class OmniClient {
   async readOpenCodeFile(path: string, workspacePath?: string): Promise<OpenCodeFileReadResult> {
     const params = new URLSearchParams({ path });
     if (workspacePath) params.set("workspace", workspacePath);
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/read?${params.toString()}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/read?${params.toString()}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`readOpenCodeFile failed: ${res.status} ${await res.text()}`);
@@ -354,7 +365,7 @@ export class OmniClient {
   }
 
   async writeOpenCodeFile(input: OpenCodeFsWriteRequest): Promise<OpenCodeFsWriteResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/opencode/fs/write`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/write`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -368,7 +379,7 @@ export class OmniClient {
     input: Partial<Omit<SessionCommandRequest, "name">> & { name: string },
   ): Promise<SessionCommandResponse> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/command`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/command`,
       {
         method: "POST",
         headers: this.headers(),
@@ -384,7 +395,7 @@ export class OmniClient {
     input: Partial<Omit<SessionSkillRequest, "id">> & { id: string },
   ): Promise<SessionSkillResponse> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/skill`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/skill`,
       {
         method: "POST",
         headers: this.headers(),
@@ -397,7 +408,7 @@ export class OmniClient {
 
   async listForms(sessionId: string): Promise<FormRequest[]> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/forms`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/forms`,
       {
         headers: this.headers(),
       },
@@ -413,7 +424,7 @@ export class OmniClient {
     answer: Record<string, string | number | boolean | string[]>,
   ): Promise<void> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/forms/${encodeURIComponent(formId)}/reply`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/forms/${encodeURIComponent(formId)}/reply`,
       {
         method: "POST",
         headers: this.headers(),
@@ -425,7 +436,7 @@ export class OmniClient {
 
   async cancelForm(sessionId: string, formId: string, message?: string): Promise<void> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/forms/${encodeURIComponent(formId)}/cancel`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/forms/${encodeURIComponent(formId)}/cancel`,
       {
         method: "POST",
         headers: this.headers(),
@@ -436,7 +447,7 @@ export class OmniClient {
   }
 
   async createSession(input: CreateSessionRequest): Promise<Session> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/sessions`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -448,7 +459,7 @@ export class OmniClient {
 
   async listSessions(mode?: "chat" | "code"): Promise<Session[]> {
     const query = mode ? `?mode=${encodeURIComponent(mode)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/sessions${query}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/sessions${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listSessions failed: ${res.status}`);
@@ -464,7 +475,7 @@ export class OmniClient {
     queuedTurns?: QueuedTurnSnapshot[];
   }> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`,
       {
         headers: this.headers(),
       },
@@ -480,7 +491,7 @@ export class OmniClient {
 
   async renameSession(sessionId: string, title: string): Promise<Session> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`,
       {
         method: "PATCH",
         headers: this.headers(),
@@ -494,7 +505,7 @@ export class OmniClient {
 
   async updateSessionWorkspace(sessionId: string, workspacePath: string): Promise<Session> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`,
       {
         method: "PATCH",
         headers: this.headers(),
@@ -508,7 +519,7 @@ export class OmniClient {
 
   async listWorkspaces(dir?: string): Promise<WorkspaceListResponse> {
     const query = dir ? `?dir=${encodeURIComponent(dir)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workspaces${query}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/workspaces${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listWorkspaces failed: ${res.status}`);
@@ -516,7 +527,7 @@ export class OmniClient {
   }
 
   async pickWorkspaceFolder(): Promise<{ path: string | null; cancelled: boolean }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workspaces/pick`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/workspaces/pick`, {
       method: "POST",
       headers: this.headers(),
     });
@@ -526,7 +537,7 @@ export class OmniClient {
 
   async deleteSession(sessionId: string): Promise<{ deleted: boolean; sessionId: string }> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`,
       {
         method: "DELETE",
         headers: this.headers(),
@@ -538,7 +549,7 @@ export class OmniClient {
 
   async switchMode(sessionId: string, input: SwitchModeRequest): Promise<Session> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/mode`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/mode`,
       {
         method: "PATCH",
         headers: this.headers(),
@@ -552,7 +563,7 @@ export class OmniClient {
 
   async sendMessage(sessionId: string, input: SendMessageRequest): Promise<{ accepted: boolean; messageId: string }> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/messages`,
       {
         method: "POST",
         headers: this.headers(),
@@ -565,7 +576,7 @@ export class OmniClient {
 
   async abortSession(sessionId: string): Promise<{ aborted: boolean }> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/abort`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/abort`,
       {
         method: "POST",
         headers: this.headers(),
@@ -593,7 +604,7 @@ export class OmniClient {
     remoteRevert?: { reverted: boolean; error?: string };
   }> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/truncate`,
+      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/truncate`,
       {
       method: "POST",
       headers: this.headers(),
@@ -612,7 +623,7 @@ export class OmniClient {
   }
 
   async listPendingApprovals(): Promise<ApprovalRequest[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/approvals/pending`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/approvals/pending`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listPendingApprovals failed: ${res.status}`);
@@ -622,7 +633,7 @@ export class OmniClient {
 
   async submitApprovalDecision(approvalId: string, input: ApprovalDecisionRequest): Promise<ApprovalRequest> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/approvals/${encodeURIComponent(approvalId)}/decision`,
+      `${this.baseUrl}${MATRIX_API}/approvals/${encodeURIComponent(approvalId)}/decision`,
       {
         method: "POST",
         headers: this.headers(),
@@ -636,58 +647,219 @@ export class OmniClient {
 
   // ---------------------------------------------------------------------------
   // Mastra Memory (Working Memory + pgvector Semantic Recall)
+  //
+  // Served natively at `${MASTRA_API_PREFIX}/memory/*`. The working-memory
+  // anchor thread and resource id are fixed by the server's Matrix memory
+  // engine, so clients must pass the same identifiers.
   // ---------------------------------------------------------------------------
 
   async getWorkingMemory(): Promise<string> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/memory/working`, {
-      headers: this.headers(),
+    const params = new URLSearchParams({
+      agentId: MATRIX_AGENT_ID,
+      resourceId: MATRIX_RESOURCE_ID,
     });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}${NATIVE_API}/memory/threads/${WORKING_MEMORY_THREAD_ID}/working-memory?${params.toString()}`,
+      { headers: this.headers() },
+    );
     if (!res.ok) throw new Error(`getWorkingMemory failed: ${res.status}`);
-    const data = (await res.json()) as { content?: string };
-    return data.content ?? "";
+    const data = (await res.json()) as { workingMemory?: unknown };
+    if (typeof data.workingMemory === "string") return data.workingMemory;
+    if (data.workingMemory == null) return "";
+    return JSON.stringify(data.workingMemory);
   }
 
   async updateWorkingMemory(content: string): Promise<{ saved: boolean; id?: string }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/memory/working`, {
-      method: "PUT",
-      headers: this.headers(),
-      body: JSON.stringify({ content }),
+    const params = new URLSearchParams({
+      agentId: MATRIX_AGENT_ID,
+      resourceId: MATRIX_RESOURCE_ID,
     });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}${NATIVE_API}/memory/threads/${WORKING_MEMORY_THREAD_ID}/working-memory?${params.toString()}`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({ workingMemory: content, resourceId: MATRIX_RESOURCE_ID }),
+      },
+    );
     if (!res.ok) throw new Error(`updateWorkingMemory failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as { saved: boolean; id?: string };
+    return { saved: true, id: MATRIX_RESOURCE_ID };
   }
 
   async searchMemories(query: string, limit = 8): Promise<MemorySearchHit[]> {
-    const params = new URLSearchParams({ q: query, limit: String(limit) });
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/memory/search?${params.toString()}`, {
-      headers: this.headers(),
+    const params = new URLSearchParams({
+      agentId: MATRIX_AGENT_ID,
+      searchQuery: query,
+      resourceId: MATRIX_RESOURCE_ID,
+      limit: String(limit),
     });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}${NATIVE_API}/memory/search?${params.toString()}`,
+      { headers: this.headers() },
+    );
     if (!res.ok) throw new Error(`searchMemories failed: ${res.status}`);
-    const data = (await res.json()) as { memories?: MemorySearchHit[] };
-    return data.memories ?? [];
+    const data = (await res.json()) as { results?: MemorySearchHit[] };
+    return data.results ?? [];
   }
 
   // ---------------------------------------------------------------------------
-  // Mastra vNext Workflows (with suspend/resume)
+  // Mastra vNext Workflows (native `/workflows/*` with suspend/resume)
+  //
+  // Native semantics differ from the old Matrix routes:
+  // - A run must first be created (`POST /workflows/:id/create-run` → runId);
+  // - `stream` / `resume-stream` / `observe` take `?runId=` and emit anonymous
+  //   SSE `data:` frames (Mastra full-stream chunks) terminated by `[DONE]`;
+  // - the final run state is read back from `GET /workflows/:id/runs/:runId`.
   // ---------------------------------------------------------------------------
 
   async listWorkflows(): Promise<WorkflowSummary[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workflows`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${NATIVE_API}/workflows`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listWorkflows failed: ${res.status}`);
-    const data = (await res.json()) as { workflows?: WorkflowSummary[] };
-    return data.workflows ?? [];
+    // Native response is a record keyed by workflow id.
+    const data = (await res.json()) as Record<
+      string,
+      { name?: string; description?: string } | undefined
+    >;
+    return Object.entries(data).map(([id, info]) => ({
+      id,
+      name: info?.name ?? id,
+      description: info?.description ?? "",
+      supportsSuspendResume: true,
+    }));
+  }
+
+  private async createWorkflowRun(workflowId: string, signal?: AbortSignal): Promise<string> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}${NATIVE_API}/workflows/${encodeURIComponent(workflowId)}/create-run`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({}),
+        signal,
+      },
+    );
+    if (!res.ok) throw new Error(`createWorkflowRun failed: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { runId?: string };
+    if (!data.runId) throw new Error("createWorkflowRun returned no runId");
+    return data.runId;
+  }
+
+  private async getWorkflowRun(workflowId: string, runId: string): Promise<WorkflowRunResult> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}${NATIVE_API}/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) {
+      return { runId, workflowId, status: "failed", error: `Failed to load run: ${res.status}` };
+    }
+    const run = (await res.json()) as {
+      runId?: string;
+      status?: string;
+      result?: unknown;
+      error?: unknown;
+      payload?: unknown;
+      activeStepsPath?: Record<string, number[]>;
+    };
+    return {
+      runId: run.runId ?? runId,
+      workflowId,
+      status: run.status ?? "unknown",
+      ...(run.result !== undefined ? { result: run.result as WorkflowRunResult["result"] } : {}),
+      ...(run.error !== undefined
+        ? { error: typeof run.error === "string" ? run.error : JSON.stringify(run.error) }
+        : {}),
+      ...(run.payload !== undefined
+        ? { suspendPayload: run.payload as WorkflowRunResult["suspendPayload"] }
+        : {}),
+      ...(run.activeStepsPath
+        ? { suspendedSteps: Object.keys(run.activeStepsPath).map((step) => [step]) }
+        : {}),
+    };
+  }
+
+  private async consumeAnonymousSSE(
+    res: Response,
+    onEvent?: (event: WorkflowStreamEventEnvelope) => void,
+  ): Promise<void> {
+    if (!res.body) return;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          const dataLines: string[] = [];
+          for (const rawLine of block.split("\n")) {
+            const line = rawLine.trimEnd();
+            if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length === 0) continue;
+          const rawData = dataLines.join("\n");
+          if (rawData === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(rawData);
+            onEvent?.(parsed as WorkflowStreamEventEnvelope);
+          } catch {
+            // Ignore malformed SSE frame
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  private async executeWorkflowStream(
+    workflowId: string,
+    opts: {
+      mode: "start" | "resume" | "observe";
+      runId: string;
+      input?: Record<string, unknown>;
+      stepId?: string;
+      resumeData?: Record<string, unknown>;
+      onEvent?: (event: WorkflowStreamEventEnvelope) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<WorkflowRunResult> {
+    const route =
+      opts.mode === "start"
+        ? `workflows/${encodeURIComponent(workflowId)}/stream`
+        : opts.mode === "resume"
+          ? `workflows/${encodeURIComponent(workflowId)}/resume-stream`
+          : `workflows/${encodeURIComponent(workflowId)}/observe`;
+    const query = new URLSearchParams({ runId: opts.runId });
+    const body =
+      opts.mode === "start"
+        ? JSON.stringify({ inputData: opts.input ?? {}, closeOnSuspend: false })
+        : opts.mode === "resume"
+          ? JSON.stringify({ step: opts.stepId, resumeData: opts.resumeData ?? {} })
+          : undefined;
+    const res = await this.fetchImpl(
+      `${this.baseUrl}${NATIVE_API}/${route}?${query.toString()}`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        ...(body ? { body } : {}),
+        signal: opts.signal,
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`workflow ${opts.mode} stream failed: ${res.status} ${await res.text()}`);
+    }
+    await this.consumeAnonymousSSE(res, opts.onEvent);
+    return this.getWorkflowRun(workflowId, opts.runId);
   }
 
   async runWorkflow(workflowId: string, input: Record<string, unknown> = {}): Promise<WorkflowRunResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/run`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) throw new Error(`runWorkflow failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as WorkflowRunResult;
+    const runId = await this.createWorkflowRun(workflowId);
+    return this.executeWorkflowStream(workflowId, { mode: "start", runId, input });
   }
 
   async resumeWorkflow(
@@ -697,65 +869,15 @@ export class OmniClient {
     resumeData: Record<string, unknown>,
   ): Promise<WorkflowRunResult> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/resume`,
+      `${this.baseUrl}${NATIVE_API}/workflows/${encodeURIComponent(workflowId)}/resume?${new URLSearchParams({ runId }).toString()}`,
       {
         method: "POST",
         headers: this.headers(),
-        body: JSON.stringify({ stepId, resumeData }),
+        body: JSON.stringify({ step: stepId, resumeData }),
       },
     );
     if (!res.ok) throw new Error(`resumeWorkflow failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as WorkflowRunResult;
-  }
-
-  private async consumeWorkflowSSE(
-    res: Response,
-    onEvent?: (event: WorkflowStreamEventEnvelope) => void,
-  ): Promise<WorkflowRunResult | null> {
-    if (!res.body) return null;
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let outcome: WorkflowRunResult | null = null;
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-
-        for (const block of blocks) {
-          let eventName = "";
-          const dataLines: string[] = [];
-          for (const rawLine of block.split("\n")) {
-            const line = rawLine.trimEnd();
-            if (line.startsWith("event:")) {
-              eventName = line.slice(6).trim();
-            } else if (line.startsWith("data:")) {
-              dataLines.push(line.slice(5).trim());
-            }
-          }
-          if (dataLines.length === 0) continue;
-          const rawData = dataLines.join("\n");
-          try {
-            const parsed = JSON.parse(rawData);
-            if (eventName === "workflow-outcome") {
-              outcome = parsed as WorkflowRunResult;
-            } else if (onEvent) {
-              onEvent(parsed as WorkflowStreamEventEnvelope);
-            }
-          } catch {
-            // Ignore malformed SSE frame
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-
-    return outcome;
+    return this.getWorkflowRun(workflowId, runId);
   }
 
   async streamWorkflow(
@@ -764,21 +886,14 @@ export class OmniClient {
     onEvent?: (event: WorkflowStreamEventEnvelope) => void,
     signal?: AbortSignal,
   ): Promise<WorkflowRunResult> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/stream`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify(input),
-        signal,
-      },
-    );
-    if (!res.ok) throw new Error(`streamWorkflow failed: ${res.status} ${await res.text()}`);
-    const outcome = await this.consumeWorkflowSSE(res, onEvent);
-    if (!outcome) {
-      throw new Error("streamWorkflow ended without receiving workflow-outcome");
-    }
-    return outcome;
+    const runId = await this.createWorkflowRun(workflowId, signal);
+    return this.executeWorkflowStream(workflowId, {
+      mode: "start",
+      runId,
+      input,
+      onEvent,
+      signal,
+    });
   }
 
   async resumeWorkflowStream(
@@ -789,21 +904,14 @@ export class OmniClient {
     onEvent?: (event: WorkflowStreamEventEnvelope) => void,
     signal?: AbortSignal,
   ): Promise<WorkflowRunResult> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/resume-stream`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify({ stepId, resumeData }),
-        signal,
-      },
-    );
-    if (!res.ok) throw new Error(`resumeWorkflowStream failed: ${res.status} ${await res.text()}`);
-    const outcome = await this.consumeWorkflowSSE(res, onEvent);
-    if (!outcome) {
-      throw new Error("resumeWorkflowStream ended without receiving workflow-outcome");
-    }
-    return outcome;
+    return this.executeWorkflowStream(workflowId, {
+      mode: "resume",
+      runId,
+      stepId,
+      resumeData,
+      onEvent,
+      signal,
+    });
   }
 
   async watchWorkflowRun(
@@ -812,16 +920,12 @@ export class OmniClient {
     onEvent: (event: WorkflowStreamEventEnvelope) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/watch`,
-      {
-        method: "GET",
-        headers: this.headers(),
-        signal,
-      },
-    );
-    if (!res.ok) throw new Error(`watchWorkflowRun failed: ${res.status} ${await res.text()}`);
-    await this.consumeWorkflowSSE(res, onEvent);
+    await this.executeWorkflowStream(workflowId, {
+      mode: "observe",
+      runId,
+      onEvent,
+      signal,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -829,7 +933,7 @@ export class OmniClient {
   // ---------------------------------------------------------------------------
 
   async listRagDocuments(limit = 100): Promise<{ stats: RagStats; documents: RagDocumentSummary[] }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/documents?limit=${limit}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/documents?limit=${limit}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listRagDocuments failed: ${res.status}`);
@@ -851,7 +955,7 @@ export class OmniClient {
     };
     force?: boolean;
   }): Promise<RagIngestPathResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/ingest`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/ingest`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -876,7 +980,7 @@ export class OmniClient {
     };
     force?: boolean;
   }): Promise<RagIngestTextResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/ingest`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/ingest`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -904,7 +1008,7 @@ export class OmniClient {
     count: number;
     results: RagSearchHit[];
   }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/query`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/query`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -927,7 +1031,7 @@ export class OmniClient {
     dirty: boolean;
     builtAt: string | null;
   }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/graph`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/graph`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getRagGraphStats failed: ${res.status}`);
@@ -953,7 +1057,7 @@ export class OmniClient {
     dirty: boolean;
     builtAt: string | null;
   }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/graph/rebuild`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/graph/rebuild`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(options ?? {}),
@@ -970,7 +1074,7 @@ export class OmniClient {
   }
 
   async deleteRagDocument(id: string): Promise<{ deleted: boolean; id: string }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/documents/${encodeURIComponent(id)}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/documents/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers: this.headers(),
     });
@@ -983,7 +1087,7 @@ export class OmniClient {
   // ---------------------------------------------------------------------------
 
   async listNetworkAgents(): Promise<{ networkName: string; agents: SpecialistAgentInfo[] }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/network/agents`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/network/agents`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listNetworkAgents failed: ${res.status}`);
@@ -991,7 +1095,7 @@ export class OmniClient {
   }
 
   async runNetworkTask(input: { task: string; modelTier?: string }): Promise<AgentNetworkRunResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/network/run`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/network/run`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -1005,7 +1109,7 @@ export class OmniClient {
     onEvent?: (event: AgentNetworkStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<AgentNetworkRunResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/network/stream`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/network/stream`, {
       method: "POST",
       headers: {
         ...this.headers(),
@@ -1076,7 +1180,7 @@ export class OmniClient {
   }
 
   async getEvalsSummary(limit = 30): Promise<EvalSummary> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals?limit=${limit}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/evals?limit=${limit}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getEvalsSummary failed: ${res.status}`);
@@ -1084,7 +1188,7 @@ export class OmniClient {
   }
 
   async listEvalMetrics(): Promise<{ metrics: EvalMetricInfo[] }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals/metrics`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/evals/metrics`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`listEvalMetrics failed: ${res.status}`);
@@ -1092,7 +1196,7 @@ export class OmniClient {
   }
 
   async runEval(input: EvalsRunRequest): Promise<{ evaluation: EvalRunRecord }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals/run`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/evals/run`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -1102,7 +1206,7 @@ export class OmniClient {
   }
 
   async runEvalBatch(input: EvalsBatchRequest): Promise<EvalBatchResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/evals/batch`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/evals/batch`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
@@ -1116,7 +1220,7 @@ export class OmniClient {
    * launchd stdout/stderr pair) under ~/Library/Logs/matrix-agent.
    */
   async getLogsCatalog(): Promise<LogsCatalog> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/logs`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/logs`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getLogsCatalog failed: ${res.status}`);
@@ -1129,7 +1233,7 @@ export class OmniClient {
    */
   async getLogTail(stream: LogStreamSummary["id"], lines = 500): Promise<LogTailResponse> {
     const res = await this.fetchImpl(
-      `${this.baseUrl}/api/v1/logs/tail?stream=${stream}&lines=${lines}`,
+      `${this.baseUrl}${MATRIX_API}/logs/tail?stream=${stream}&lines=${lines}`,
       { headers: this.headers() },
     );
     if (!res.ok) throw new Error(`getLogTail failed: ${res.status}`);
@@ -1141,21 +1245,34 @@ export class OmniClient {
   // ---------------------------------------------------------------------------
 
   async getVoiceStatus(): Promise<VoiceStatus> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/status`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/mastra/matrix/voice/status`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getVoiceStatus failed: ${res.status}`);
     return (await res.json()) as VoiceStatus;
   }
 
+  /**
+   * Native Mastra voice route (`GET /api/mastra/agents/:agentId/voice/speakers`)
+   * returns a plain speaker array; this adapts it to the `{defaultSpeaker,
+   * speakers}` wrapper shape callers expect (default = first speaker).
+   */
   async getVoiceSpeakers(): Promise<{ defaultSpeaker: string; speakers: VoiceSpeaker[] }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/speakers`, {
-      headers: this.headers(),
-    });
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/mastra/agents/matrixChat/voice/speakers`,
+      { headers: this.headers() },
+    );
     if (!res.ok) throw new Error(`getVoiceSpeakers failed: ${res.status}`);
-    return (await res.json()) as { defaultSpeaker: string; speakers: VoiceSpeaker[] };
+    const speakers = (await res.json()) as VoiceSpeaker[];
+    const list = Array.isArray(speakers) ? speakers : [];
+    return { defaultSpeaker: list[0]?.voiceId ?? "", speakers: list };
   }
 
+  /**
+   * Native Mastra voice STT (`POST /api/mastra/agents/:agentId/voice/listen`).
+   * Accepts a JSON body only ({audio: base64, options}) — no multipart — and
+   * returns `{text}`.
+   */
   async transcribeAudio(
     audio: Blob | ArrayBuffer | Uint8Array,
     options?: {
@@ -1164,57 +1281,79 @@ export class OmniClient {
       language?: string;
       prompt?: string;
     },
-  ): Promise<VoiceSttResult> {
-    const filename = options?.filename ?? "recording.webm";
-    const mimeType = options?.mimeType ?? (audio instanceof Blob && audio.type ? audio.type : "audio/webm");
-    const blob =
+  ): Promise<{ text: string }> {
+    const bytes =
       audio instanceof Blob
-        ? audio
-        : new Blob([audio instanceof Uint8Array ? new Uint8Array(audio) : audio], { type: mimeType });
+        ? new Uint8Array(await audio.arrayBuffer())
+        : audio instanceof Uint8Array
+          ? audio
+          : new Uint8Array(audio);
 
-    const form = new FormData();
-    form.append("audio", blob, filename);
-    if (options?.language) form.append("language", options.language);
-    if (options?.prompt) form.append("prompt", options.prompt);
-
-    const headers: Record<string, string> = {};
-    if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
-
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/stt`, {
-      method: "POST",
-      headers,
-      body: form,
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(body?.error ?? `transcribeAudio failed: ${res.status}`);
+    // base64-encode in chunks to avoid call-stack limits on long recordings
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
     }
-    return (await res.json()) as VoiceSttResult;
-  }
+    const base64 = btoa(binary);
 
-  async synthesizeSpeech(
-    input: VoiceTtsRequest,
-    signal?: AbortSignal,
-  ): Promise<{ blob: Blob; contentType: string; provider: string; speaker: string }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/voice/tts`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-      signal,
-    });
+    const voiceOptions: Record<string, string> = {};
+    if (options?.language) voiceOptions.language = options.language;
+    if (options?.prompt) voiceOptions.prompt = options.prompt;
+
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/mastra/agents/matrixChat/voice/listen`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({ audio: base64, options: voiceOptions }),
+      },
+    );
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(body?.error ?? `synthesizeSpeech failed: ${res.status}`);
+      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      throw new Error(body?.message ?? body?.error ?? `transcribeAudio failed: ${res.status}`);
     }
-    const contentType = res.headers.get("content-type") ?? "audio/wav";
-    const provider = res.headers.get("x-voice-provider") ?? "unknown";
-    const speaker = decodeURIComponent(res.headers.get("x-voice-speaker") ?? input.speaker ?? "");
-    const blob = await res.blob();
-    return { blob, contentType, provider, speaker };
+    return (await res.json()) as { text: string };
   }
 
   /**
-   * Builds the authenticated WebSocket URL for `/api/v1/voice/realtime`.
+   * Native Mastra voice TTS (`POST /api/mastra/agents/:agentId/voice/speak`).
+   * Body: `{text, speakerId?, options?}`; response is a raw audio stream
+   * (content-type set by the server, e.g. audio/mpeg — no X-Voice-* headers).
+   */
+  async synthesizeSpeech(
+    input: VoiceTtsRequest,
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; contentType: string }> {
+    const nativeOptions: Record<string, unknown> = {};
+    if (input.speaker) nativeOptions.speaker = input.speaker;
+    if (input.format) nativeOptions.encoding = input.format;
+    if (input.speed) nativeOptions.speed = input.speed;
+
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/mastra/agents/matrixChat/voice/speak`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({
+          text: input.text,
+          ...(input.speaker ? { speakerId: input.speaker } : {}),
+          ...(Object.keys(nativeOptions).length > 0 ? { options: nativeOptions } : {}),
+        }),
+        signal,
+      },
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      throw new Error(body?.message ?? body?.error ?? `synthesizeSpeech failed: ${res.status}`);
+    }
+    const contentType = res.headers.get("content-type") ?? "audio/mpeg";
+    const blob = await res.blob();
+    return { blob, contentType };
+  }
+
+  /**
+   * Builds the authenticated WebSocket URL for `/api/mastra/matrix/voice/realtime`.
    */
   getVoiceRealtimeUrl(params?: {
     sessionId?: string;
@@ -1224,7 +1363,7 @@ export class OmniClient {
     sampleRate?: number;
   }): string {
     const wsBase = this.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "");
-    const url = new URL(`${wsBase}/api/v1/voice/realtime`);
+    const url = new URL(`${wsBase}/api/mastra/matrix/voice/realtime`);
     if (this.authToken) url.searchParams.set("token", this.authToken);
     if (params?.sessionId) url.searchParams.set("sessionId", params.sessionId);
     if (params?.speaker) url.searchParams.set("speaker", params.speaker);
@@ -1260,8 +1399,8 @@ export class OmniClient {
       controller = new AbortController();
 
       const endpoint = sessionId
-        ? `${this.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/events`
-        : `${this.baseUrl}/api/v1/events`;
+        ? `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/events`
+        : `${this.baseUrl}${MATRIX_API}/events`;
 
       const headers: Record<string, string> = {
         Accept: "text/event-stream",

@@ -7,7 +7,7 @@ import { registerDiagnosticsRoutes } from "../src/routes/diagnostics-routes.ts";
 
 function createApp(logDir: string) {
   const app = new Hono();
-  registerDiagnosticsRoutes(app, { logDir });
+  registerDiagnosticsRoutes(app, "/api/mastra/matrix", { logDir });
   return app;
 }
 
@@ -22,7 +22,7 @@ afterAll(() => {
   rmSync(LOG_DIR, { recursive: true, force: true });
 });
 
-describe("GET /api/v1/logs", () => {
+describe("GET /api/mastra/matrix/logs", () => {
   test("lists only the allowlisted log files that exist", async () => {
     writeFileSync(
       join(LOG_DIR, "agent-server.log"),
@@ -33,7 +33,7 @@ describe("GET /api/v1/logs", () => {
     writeFileSync(join(LOG_DIR, "auth-token"), "secret");
 
     const app = createApp(LOG_DIR);
-    const res = await app.request("/api/v1/logs");
+    const res = await app.request("/api/mastra/matrix/logs");
     expect(res.status).toBe(200);
     const json = (await res.json()) as {
       dir: string;
@@ -48,14 +48,14 @@ describe("GET /api/v1/logs", () => {
     const emptyDir = join(LOG_DIR, "empty");
     mkdirSync(emptyDir);
     const app = createApp(emptyDir);
-    const res = await app.request("/api/v1/logs");
+    const res = await app.request("/api/mastra/matrix/logs");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { streams: unknown[] };
     expect(json.streams).toEqual([]);
   });
 });
 
-describe("GET /api/v1/logs/tail", () => {
+describe("GET /api/mastra/matrix/logs/tail", () => {
   test("returns the last N lines (truncating large files)", async () => {
     // ~90KB+ of content so the trailing-window read (lines*512 + 64KB slack)
     // cannot cover the whole file for lines=50.
@@ -63,7 +63,7 @@ describe("GET /api/v1/logs/tail", () => {
     writeFileSync(join(LOG_DIR, "agent-server.log"), `${lines.join("\n")}\n`);
 
     const app = createApp(LOG_DIR);
-    const res = await app.request("/api/v1/logs/tail?stream=combined&lines=50");
+    const res = await app.request("/api/mastra/matrix/logs/tail?stream=combined&lines=50");
     expect(res.status).toBe(200);
     const json = (await res.json()) as {
       stream: string;
@@ -80,19 +80,19 @@ describe("GET /api/v1/logs/tail", () => {
 
   test("clamps the line window into [50, 5000]", async () => {
     const app = createApp(LOG_DIR);
-    const tiny = await app.request("/api/v1/logs/tail?stream=combined&lines=1");
+    const tiny = await app.request("/api/mastra/matrix/logs/tail?stream=combined&lines=1");
     expect(tiny.status).toBe(200);
     const tinyJson = (await tiny.json()) as { lines: number };
     expect(tinyJson.lines).toBeLessThanOrEqual(300);
     expect(tinyJson.lines).toBeGreaterThanOrEqual(1);
 
-    const huge = await app.request("/api/v1/logs/tail?stream=combined&lines=999999");
+    const huge = await app.request("/api/mastra/matrix/logs/tail?stream=combined&lines=999999");
     expect(huge.status).toBe(200);
   });
 
   test("rejects an unknown stream id with 400", async () => {
     const app = createApp(LOG_DIR);
-    const res = await app.request("/api/v1/logs/tail?stream=auth-token");
+    const res = await app.request("/api/mastra/matrix/logs/tail?stream=auth-token");
     expect(res.status).toBe(400);
     const json = (await res.json()) as { error: string };
     expect(json.error).toContain("Unknown log stream");
@@ -102,14 +102,14 @@ describe("GET /api/v1/logs/tail", () => {
     const emptyDir = join(LOG_DIR, "no-files");
     mkdirSync(emptyDir);
     const app = createApp(emptyDir);
-    const res = await app.request("/api/v1/logs/tail?stream=stdout");
+    const res = await app.request("/api/mastra/matrix/logs/tail?stream=stdout");
     expect(res.status).toBe(404);
   });
 
   test("reports a fully-read small file as not truncated", async () => {
     writeFileSync(join(LOG_DIR, "agent-server.stdout.log"), "hello\nworld\n");
     const app = createApp(LOG_DIR);
-    const res = await app.request("/api/v1/logs/tail?stream=stdout&lines=500");
+    const res = await app.request("/api/mastra/matrix/logs/tail?stream=stdout&lines=500");
     expect(res.status).toBe(200);
     const json = (await res.json()) as { truncated: boolean; content: string };
     expect(json.truncated).toBe(false);

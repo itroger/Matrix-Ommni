@@ -71,7 +71,7 @@ export function translateOmChunk(
  * across active agent streams and threads:
  * - Translates raw `data-om-*` chunks via `omEventFromChunk()`
  * - Maintains per-thread OM window status (`om_status`) & counters
- * - Retains a bounded ring buffer for inspection via `/api/v1/memory/om/events`
+ * - Retains a bounded ring buffer for inspection via `{MASTRA_API_PREFIX}/matrix/memory/om/events`
  * - Notifies live subscribers (e.g., SSE bus)
  */
 export class MatrixOmEventTracker {

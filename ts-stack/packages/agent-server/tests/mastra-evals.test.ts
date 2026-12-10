@@ -371,12 +371,12 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
     expect(failedBatch.thresholdResults?.[0]?.polarity).toBe("lower-is-better");
   });
 
-  test("REST routes expose GET /api/v1/evals/metrics and POST /api/v1/evals/batch", async () => {
+  test("REST routes expose GET /api/mastra/matrix/evals/metrics and POST /api/mastra/matrix/evals/batch", async () => {
     const app = new Hono();
     const evalsEngine = new MatrixEvalsEngine({
       judgeModel: createMockJudgeModel(),
     });
-    registerMastraRoutes(app, {
+    registerMastraRoutes(app, "/api/mastra/matrix", {
       store: {} as never,
       workflowEngine: {} as never,
       ragEngine: {} as never,
@@ -384,12 +384,12 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
       evalsEngine,
     });
 
-    const metricsRes = await app.request("/api/v1/evals/metrics");
+    const metricsRes = await app.request("/api/mastra/matrix/evals/metrics");
     expect(metricsRes.status).toBe(200);
     const metricsJson = (await metricsRes.json()) as { metrics: Array<{ id: string }> };
     expect(metricsJson.metrics.length).toBe(8);
 
-    const batchRes = await app.request("/api/v1/evals/batch", {
+    const batchRes = await app.request("/api/mastra/matrix/evals/batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

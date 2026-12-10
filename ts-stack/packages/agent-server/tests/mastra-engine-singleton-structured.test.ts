@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { Hono } from "hono";
 import { InMemoryStore } from "@mastra/core/storage";
 import { Memory } from "@mastra/memory";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
-import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 import { z } from "zod";
 
 interface MockCallRecord {
@@ -389,94 +387,7 @@ describe("MastraChatEngine Zod structured output (generateStructured / streamStr
   });
 });
 
-describe("Mastra structured output HTTP routes (/api/v1/agent/generate & /api/v1/agent/stream)", () => {
-  function createRouteApp() {
-    const harness = createTestHarness({
-      localResponse: () => JSON.stringify({ summary: "All green", confidence: 0.92 }),
-    });
-    const app = new Hono();
-    registerMastraRoutes(app, {
-      store: harness.store as any,
-      mastraEngine: harness.engine,
-      workflowEngine: {} as any,
-      ragEngine: {} as any,
-      networkEngine: {} as any,
-      evalsEngine: {} as any,
-    });
-    return { app, harness };
-  }
-
-  test("POST /api/v1/agent/generate returns structured JSON validated against outputSchema", async () => {
-    const { app } = createRouteApp();
-    const res = await app.request("/api/v1/agent/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt: "Summarize build health",
-        outputSchema: {
-          type: "object",
-          properties: {
-            summary: { type: "string" },
-            confidence: { type: "number" },
-          },
-          required: ["summary", "confidence"],
-        },
-        jsonPromptInjection: true,
-      }),
-    });
-
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as any;
-    expect(body.object).toEqual({ summary: "All green", confidence: 0.92 });
-    expect(body.modelId).toBe("local-qwen");
-  });
-
-  test("POST /api/v1/agent/generate returns 400 on invalid payload and 404 on unknown sessionId", async () => {
-    const { app } = createRouteApp();
-
-    const badRes = await app.request("/api/v1/agent/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: "" }),
-    });
-    expect(badRes.status).toBe(400);
-
-    const missingSessionRes = await app.request("/api/v1/agent/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt: "Hello",
-        outputSchema: { type: "object" },
-        sessionId: "non-existent",
-      }),
-    });
-    expect(missingSessionRes.status).toBe(404);
-  });
-
-  test("POST /api/v1/agent/stream emits object-delta and object-complete SSE events", async () => {
-    const { app } = createRouteApp();
-    const res = await app.request("/api/v1/agent/stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt: "Stream build health",
-        outputSchema: {
-          type: "object",
-          properties: {
-            summary: { type: "string" },
-            confidence: { type: "number" },
-          },
-          required: ["summary", "confidence"],
-        },
-        jsonPromptInjection: true,
-      }),
-    });
-
-    expect(res.status).toBe(200);
-    const rawSse = await res.text();
-    expect(rawSse).toContain("event: object-delta");
-    expect(rawSse).toContain("event: object-complete");
-    expect(rawSse).toContain('"summary":"All green"');
-    expect(rawSse).toContain('"confidence":0.92');
-  });
-});
+// HTTP routes /api/v1/agent/generate & /api/v1/agent/stream were deleted; the
+// structured-output-on-singleton semantics are covered natively by @mastra/hono
+// at POST /api/mastra/agents/matrixChat/generate|stream. The engine methods
+// (generateStructured / streamStructured) remain covered by the tests above.

@@ -163,7 +163,7 @@ function makeRpcError(
  * Agent-to-Agent (A2A) Protocol Hub powered by `@mastra/core/a2a`:
  *
  * - **Server**: Exposes standard A2A Agent Cards (`/.well-known/agent.json` &
- *   `/api/v1/a2a/:agentId/.well-known/agent.json`) and JSON-RPC 2.0 endpoints
+ *   `{MASTRA_API_PREFIX}/.well-known/:agentId/agent-card.json`) and JSON-RPC 2.0 endpoints
  *   (`message/send`, `message/stream`, `tasks/get`, `tasks/cancel`) backed by
  *   Mastra's registered agents and an in-memory A2A task store.
  * - **Client**: Wraps `@mastra/core/a2a`'s `A2AAgent` to register, discover
@@ -223,8 +223,8 @@ export class MatrixA2AHub {
     return Object.entries(agents).map(([key, agent]) => ({
       id: key,
       name: agent.name ?? key,
-      cardUrl: `${baseUrl}/api/v1/a2a/${encodeURIComponent(key)}/.well-known/agent.json`,
-      rpcUrl: `${baseUrl}/api/v1/a2a/${encodeURIComponent(key)}`,
+      cardUrl: `${baseUrl}${this.config.MASTRA_API_PREFIX}/.well-known/${encodeURIComponent(key)}/agent-card.json`,
+      rpcUrl: `${baseUrl}${this.config.MASTRA_API_PREFIX}/a2a/${encodeURIComponent(key)}`,
     }));
   }
 
@@ -243,7 +243,7 @@ export class MatrixA2AHub {
 
     const { key, agent } = resolved;
     const baseUrl = this.getBaseUrl();
-    const rpcUrl = `${baseUrl}/api/v1/a2a/${encodeURIComponent(key)}`;
+    const rpcUrl = `${baseUrl}${this.config.MASTRA_API_PREFIX}/a2a/${encodeURIComponent(key)}`;
 
     return {
       name: agent.name || key,
