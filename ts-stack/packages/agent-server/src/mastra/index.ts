@@ -77,7 +77,7 @@ function bootstrapStandaloneMastra() {
   registerScorersOnMastra(mastra, evalsEngine);
   new MatrixDatasetsEngine({ mastra, evalsEngine });
   new MatrixSchedulesEngine({ mastra, config });
-  new MatrixBackgroundTasksEngine({ mastra, config });
+  const backgroundTasksEngine = new MatrixBackgroundTasksEngine({ mastra, config });
   new MatrixEventedWorkflowsEngine({ mastra });
   new MatrixA2AHub({ mastra, config });
 
@@ -94,6 +94,11 @@ function bootstrapStandaloneMastra() {
     embedder,
     modelRouter,
     vectorStore: memoryEngine.getVectorStore(),
+  });
+  backgroundTasksEngine.registerDefaultExecutors({
+    workflowEngine,
+    ragEngine,
+    mcpHub,
   });
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
@@ -125,6 +130,7 @@ function bootstrapStandaloneMastra() {
     guardrailsEngine,
     voiceEngine,
     chatWorkspaceEngine,
+    backgroundTasksEngine,
     mastra,
   });
 

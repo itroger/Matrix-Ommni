@@ -288,6 +288,59 @@ export class MatrixA2AHub {
     return entry.agent.generate(prompt);
   }
 
+  /**
+   * Streams a response from a registered A2A peer agent via `A2AAgent.stream()`.
+   */
+  async streamToPeer(peerId: string, prompt: string) {
+    const entry = this.peers.get(peerId);
+    if (!entry) {
+      throw new Error(`Unknown A2A peer: "${peerId}"`);
+    }
+    return entry.agent.stream(prompt);
+  }
+
+  private async rpcCallPeer(
+    peerId: string,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const entry = this.peers.get(peerId);
+    if (!entry) {
+      throw new Error(`Unknown A2A peer: "${peerId}"`);
+    }
+    const res = await fetch(entry.config.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(entry.config.headers ?? {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: crypto.randomUUID(),
+        method,
+        params,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`A2A peer "${peerId}" RPC ${method} failed (${res.status})`);
+    }
+    const payload = (await res.json()) as { result?: unknown; error?: { message?: string } };
+    if (payload.error) {
+      throw new Error(payload.error.message ?? `A2A RPC ${method} returned error`);
+    }
+    return payload.result;
+  }
+
+  /** Fetches the status/artifacts of an A2A task from a peer via JSON-RPC `tasks/get`. */
+  async getPeerTask(peerId: string, taskId: string): Promise<unknown> {
+    return this.rpcCallPeer(peerId, "tasks/get", { id: taskId });
+  }
+
+  /** Cancels an active A2A task on a peer via JSON-RPC `tasks/cancel`. */
+  async cancelPeerTask(peerId: string, taskId: string): Promise<unknown> {
+    return this.rpcCallPeer(peerId, "tasks/cancel", { id: taskId });
+  }
+
   getStatus() {
     return {
       engine: "@mastra/core/a2a",

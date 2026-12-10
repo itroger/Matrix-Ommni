@@ -71,15 +71,53 @@ async function generateWithOptionalMemory(
 export class MatrixWebhookChannelProvider implements ChannelProvider {
   readonly id = "matrix-webhook";
   private mastra?: Mastra;
+  private stateAdapter?: MastraStateAdapter;
   private readonly installations = new Map<string, ChannelInstallationInfo>();
+  private hydrated = false;
   private configured = true;
+  private readonly stateKey = "channel:matrix-webhook:installations";
 
   __attach(mastra: Mastra): void {
     this.mastra = mastra;
+    const memoryStore = mastra.getStorage()?.stores?.memory;
+    if (memoryStore) {
+      this.stateAdapter = new MastraStateAdapter(memoryStore);
+    }
+  }
+
+  private async hydrateInstallations(): Promise<void> {
+    if (this.hydrated || !this.stateAdapter) return;
+    this.hydrated = true;
+    try {
+      const saved = await this.stateAdapter.get<
+        Array<Omit<ChannelInstallationInfo, "installedAt"> & { installedAt?: string | Date }>
+      >(this.stateKey);
+      if (Array.isArray(saved)) {
+        for (const item of saved) {
+          if (item?.agentId && !this.installations.has(item.agentId)) {
+            this.installations.set(item.agentId, {
+              ...item,
+              installedAt: item.installedAt ? new Date(item.installedAt) : new Date(),
+            });
+          }
+        }
+      }
+    } catch {
+      // Storage may not be initialized in offline unit tests.
+    }
+  }
+
+  private async persistInstallations(): Promise<void> {
+    if (!this.stateAdapter) return;
+    try {
+      await this.stateAdapter.set(this.stateKey, Array.from(this.installations.values()));
+    } catch {
+      // Non-fatal in unit tests without live DB tables.
+    }
   }
 
   async initialize(): Promise<void> {
-    // Ready immediately; installations are managed in-memory / via storage.
+    await this.hydrateInstallations();
   }
 
   configure(credentials: Record<string, unknown> | null): void {
@@ -95,6 +133,7 @@ export class MatrixWebhookChannelProvider implements ChannelProvider {
   }
 
   async connect(agentId: string, options?: Record<string, unknown>): Promise<ChannelConnectResult> {
+    await this.hydrateInstallations();
     const id = `${this.id}:${agentId}`;
     const info: ChannelInstallationInfo = {
       id,
@@ -105,6 +144,7 @@ export class MatrixWebhookChannelProvider implements ChannelProvider {
       installedAt: new Date(),
     };
     this.installations.set(agentId, info);
+    await this.persistInstallations();
     return {
       type: "immediate",
       installationId: id,
@@ -112,10 +152,13 @@ export class MatrixWebhookChannelProvider implements ChannelProvider {
   }
 
   async disconnect(agentId: string): Promise<void> {
+    await this.hydrateInstallations();
     this.installations.delete(agentId);
+    await this.persistInstallations();
   }
 
   async listInstallations(): Promise<ChannelInstallationInfo[]> {
+    await this.hydrateInstallations();
     return Array.from(this.installations.values());
   }
 

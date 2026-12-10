@@ -23,6 +23,7 @@ import {
   type ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
+import type { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-background-tasks.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
@@ -67,6 +68,8 @@ export interface MastraEngineDeps {
   voiceEngine?: MatrixVoiceEngine;
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
+  /** Mastra Background Tasks engine (`@mastra/core/background-tasks`). */
+  backgroundTasksEngine?: MatrixBackgroundTasksEngine;
   /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
   mastra?: Mastra;
 }
@@ -338,11 +341,19 @@ export class MastraChatEngine {
       name: "matrix-chat-assistant",
       instructions: ({ requestContext }) => {
         const base = requestContext?.get("instructions") ?? DEFAULT_CHAT_INSTRUCTIONS;
-        if (requestContext?.get("pupAutoImage") || !this.deps.chatWorkspaceEngine) {
+        if (requestContext?.get("pupAutoImage")) {
           return base;
         }
-        const skillsAddendum = this.deps.chatWorkspaceEngine.buildInlineSkillsPrompt();
-        return skillsAddendum ? `${base}\n\n${skillsAddendum}` : base;
+        const parts = [base];
+        const skillsAddendum = this.deps.chatWorkspaceEngine?.buildInlineSkillsPrompt();
+        if (skillsAddendum) {
+          parts.push(skillsAddendum);
+        }
+        const bgPrompt = this.deps.backgroundTasksEngine?.buildSystemPrompt();
+        if (bgPrompt) {
+          parts.push(bgPrompt);
+        }
+        return parts.join("\n\n");
       },
       model: ({ requestContext }) =>
         requestContext?.get("resolved")?.model ??
@@ -1107,6 +1118,11 @@ export class MastraChatEngine {
 
         const toolsets: ToolsetsInput =
           Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
+
+        // Ensure Chat Workspace (`LocalFilesystem` + `LocalSandbox`) is initialized before streaming.
+        if (!pupAutoImage && this.deps.chatWorkspaceEngine) {
+          await this.deps.chatWorkspaceEngine.ensureInitialized().catch(() => {});
+        }
 
         // Stream natively through Mastra's `Agent.stream()` lifecycle with
         // automatic thread management via `@mastra/memory`, per-turn

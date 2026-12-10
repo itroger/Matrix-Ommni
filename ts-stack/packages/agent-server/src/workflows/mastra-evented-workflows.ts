@@ -230,9 +230,77 @@ export class MatrixEventedWorkflowsEngine {
     };
   }
 
+  /**
+   * Streams an evented workflow run via `run.stream()` over the Mastra PubSub bus.
+   */
+  async stream(
+    workflowId: string,
+    inputData: Record<string, unknown>,
+    options?: { runId?: string; resourceId?: string },
+  ) {
+    const workflow = this.getWorkflow(workflowId);
+    if (!workflow) {
+      throw new Error(`Unknown evented workflow: ${workflowId}`);
+    }
+    await this.ensureWorkersStarted();
+    const run = await workflow.createRun({
+      runId: options?.runId,
+      resourceId: options?.resourceId,
+    });
+    const output = run.stream({ inputData });
+    return {
+      runId: run.runId,
+      workflowId,
+      engineType: "evented" as const,
+      stream: output.fullStream,
+      result: output.result,
+    };
+  }
+
+  /**
+   * Resumes a suspended evented workflow run via `run.resume()`.
+   */
+  async resume(
+    workflowId: string,
+    runId: string,
+    options: { step?: string | string[]; resumeData?: Record<string, unknown> },
+  ) {
+    const workflow = this.getWorkflow(workflowId);
+    if (!workflow) {
+      throw new Error(`Unknown evented workflow: ${workflowId}`);
+    }
+    await this.ensureWorkersStarted();
+    const run = await workflow.createRun({ runId });
+    const outcome = await run.resume({
+      ...(options.step ? { step: options.step } : {}),
+      resumeData: options.resumeData ?? {},
+    });
+    return {
+      runId: run.runId,
+      workflowId,
+      engineType: "evented" as const,
+      ...outcome,
+    };
+  }
+
+  /**
+   * Cancels an active evented workflow run via `run.cancel()`.
+   */
+  async cancel(workflowId: string, runId: string): Promise<{ canceled: true; runId: string }> {
+    const workflow = this.getWorkflow(workflowId);
+    if (!workflow) {
+      throw new Error(`Unknown evented workflow: ${workflowId}`);
+    }
+    await this.ensureWorkersStarted();
+    const run = await workflow.createRun({ runId });
+    await run.cancel();
+    return { canceled: true, runId };
+  }
+
   getStatus() {
     return {
       engine: "@mastra/core/workflows/evented",
+      workersStarted: this.workersStarted,
       pubsub: this.mastra.pubsub.constructor?.name ?? "EventEmitterPubSub",
       workflows: this.listWorkflows(),
     };

@@ -130,6 +130,90 @@ export class MatrixBackgroundTasksEngine {
   }
 
   /**
+   * Registers real Matrix runtime executors (`matrix.workflow.run`,
+   * `matrix.rag.ingest`, `matrix.mcp.invoke`) so background tasks can run
+   * long-running workflows, RAG ingestion, and MCP tools asynchronously.
+   */
+  registerDefaultExecutors(deps: {
+    workflowEngine?: {
+      startWorkflow: (workflowId: string, inputData: Record<string, unknown>) => Promise<unknown>;
+    };
+    ragEngine?: {
+      ingestText: (input: {
+        title: string;
+        content: string;
+        source?: string;
+        docType?: "markdown" | "text" | "json" | "html";
+        force?: boolean;
+      }) => Promise<unknown>;
+      ingestPath: (input: {
+        targetPath: string;
+        recursive?: boolean;
+        maxFiles?: number;
+        force?: boolean;
+      }) => Promise<unknown>;
+    };
+    mcpHub?: {
+      invokeTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+    };
+  }): void {
+    if (deps.workflowEngine) {
+      const wfEngine = deps.workflowEngine;
+      this.registerExecutor("matrix.workflow.run", {
+        execute: async (args) => {
+          const workflowId = String(args.workflowId ?? "").trim();
+          if (!workflowId) throw new Error("workflowId is required");
+          const inputData =
+            args.inputData && typeof args.inputData === "object"
+              ? (args.inputData as Record<string, unknown>)
+              : {};
+          return wfEngine.startWorkflow(workflowId, inputData);
+        },
+      });
+    }
+
+    if (deps.ragEngine) {
+      const rag = deps.ragEngine;
+      this.registerExecutor("matrix.rag.ingest", {
+        execute: async (args) => {
+          if (typeof args.targetPath === "string" && args.targetPath.trim()) {
+            return rag.ingestPath({
+              targetPath: args.targetPath.trim(),
+              recursive: typeof args.recursive === "boolean" ? args.recursive : true,
+              ...(typeof args.maxFiles === "number" ? { maxFiles: args.maxFiles } : {}),
+              ...(typeof args.force === "boolean" ? { force: args.force } : {}),
+            });
+          }
+          const title = String(args.title ?? "Background Ingest").trim();
+          const content = String(args.content ?? "");
+          if (!content) throw new Error("Either targetPath or content is required");
+          return rag.ingestText({
+            title,
+            content,
+            ...(typeof args.source === "string" ? { source: args.source } : {}),
+            ...(typeof args.force === "boolean" ? { force: args.force } : {}),
+          });
+        },
+      });
+    }
+
+    if (deps.mcpHub) {
+      const hub = deps.mcpHub;
+      this.registerExecutor("matrix.mcp.invoke", {
+        execute: async (args) => {
+          const toolName = String(args.toolName ?? "").trim();
+          if (!toolName) throw new Error("toolName is required");
+          const toolArgs =
+            args.args && typeof args.args === "object"
+              ? (args.args as Record<string, unknown>)
+              : {};
+          return hub.invokeTool(toolName, toolArgs);
+        },
+      });
+    }
+  }
+
+  /**
    * Registers a reusable static tool executor by tool name so API-triggered or
    * recovered background tasks can execute it.
    */
@@ -224,9 +308,19 @@ export class MatrixBackgroundTasksEngine {
   /**
    * Generates system prompt instructions describing background-eligible tools
    * via `@mastra/core/background-tasks`'s `generateBackgroundTaskSystemPrompt()`.
+   * When `tools` is omitted, synthesizes entries from registered static executors.
    */
-  buildSystemPrompt(tools: Record<string, BackgroundPromptTool>): string {
-    return generateBackgroundTaskSystemPrompt(tools) ?? "";
+  buildSystemPrompt(tools?: Record<string, BackgroundPromptTool>): string {
+    const targetTools: Record<string, BackgroundPromptTool> =
+      tools ??
+      Object.fromEntries(
+        Array.from(this.registeredExecutors).map((name) => [
+          name,
+          { id: name, background: { mode: "async" } } as unknown as BackgroundPromptTool,
+        ]),
+      );
+    if (Object.keys(targetTools).length === 0) return "";
+    return generateBackgroundTaskSystemPrompt(targetTools) ?? "";
   }
 
   async shutdown(): Promise<void> {

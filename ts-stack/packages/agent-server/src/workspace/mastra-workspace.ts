@@ -232,15 +232,20 @@ export class MatrixChatWorkspaceEngine {
   }
 
   /**
-   * Builds a concise prompt addendum listing active Chat-mode inline skills
-   * so `matrixChat` can leverage them alongside Workspace tools.
+   * Builds a prompt addendum listing active Chat-mode inline skills along with
+   * their full `instructions` body so `matrixChat` actually follows them.
    */
   buildInlineSkillsPrompt(): string {
     const skills = this.getInlineSkills();
     if (skills.length === 0) return "";
     return [
       "Active Chat Mode Skills (@mastra/core/skills):",
-      ...skills.map((s) => `- ${s.name}: ${s.description}`),
+      ...skills.map((s) => {
+        const body = s.instructions?.trim();
+        return body
+          ? `- **${s.name}**: ${s.description}\n  ${body.replace(/\n/g, "\n  ")}`
+          : `- **${s.name}**: ${s.description}`;
+      }),
     ].join("\n");
   }
 

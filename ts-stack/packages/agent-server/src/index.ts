@@ -7,6 +7,18 @@ import {
 
 const runtime = createAgentServer();
 await runtime.ready;
+if (runtime.config.MASTRA_SCHEDULER_ENABLED) {
+  await runtime.mastra.startWorkers().catch((err) => {
+    console.warn(
+      `[Mastra Workers] Failed to start scheduler/evented workers at boot: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+}
+void runtime.chatWorkspaceEngine.ensureInitialized().catch((err) => {
+  console.warn(
+    `[Chat Workspace] Deferred workspace init failed: ${err instanceof Error ? err.message : String(err)}`,
+  );
+});
 const voiceRealtimeWs = createVoiceRealtimeWebSocketHandler(runtime.voiceEngine);
 
 const server = Bun.serve<VoiceRealtimeSocketData>({
@@ -61,6 +73,8 @@ console.log(
 const shutdown = async () => {
   console.log("[Matrix Agent] Shutting down gracefully...");
   server.stop();
+  await runtime.mastra.stopWorkers().catch(() => {});
+  await runtime.chatWorkspaceEngine.destroy();
   await runtime.backgroundTasksEngine.shutdown();
   await runtime.observability?.shutdown();
   await runtime.mcpHub.closeAll();

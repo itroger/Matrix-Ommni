@@ -409,6 +409,44 @@ export function registerMastraRoutes(
     });
   });
 
+  // Native Mastra v1 `supervisor.network()` routing loop over SSE
+  app.post(`${basePath}/network/native`, async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      task?: string;
+      modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
+      maxSteps?: number;
+      threadId?: string;
+      resourceId?: string;
+    };
+    const parsed = NetworkRunRequestSchema.safeParse({
+      task: body.task,
+      modelTier: body.modelTier,
+    });
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    try {
+      const networkStream = await networkEngine.runNativeNetwork({
+        task: parsed.data.task,
+        modelTier: parsed.data.modelTier,
+        maxSteps: body.maxSteps,
+        threadId: body.threadId,
+        resourceId: body.resourceId,
+      });
+      return streamSSE(c, async (sse) => {
+        for await (const chunk of networkStream) {
+          await sse.writeSSE({
+            event: String((chunk as { type?: string }).type ?? "network-chunk"),
+            data: JSON.stringify(chunk),
+          });
+        }
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
   // ---------------------------------------------------------------------------
   // Mastra Evals (@mastra/evals LLM-Judge Metrics & Batch Dataset Pipeline)
   // ---------------------------------------------------------------------------

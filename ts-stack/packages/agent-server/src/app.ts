@@ -233,6 +233,11 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     modelRouter,
     vectorStore: memoryEngine.getVectorStore(),
   });
+  backgroundTasksEngine.registerDefaultExecutors({
+    workflowEngine,
+    ragEngine,
+    mcpHub,
+  });
 
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
@@ -264,6 +269,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     guardrailsEngine,
     voiceEngine,
     chatWorkspaceEngine,
+    backgroundTasksEngine,
     mastra,
   });
 
@@ -406,14 +412,28 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     }),
   );
 
-  // Bearer token guard. A token is always in place for local-only use (generated
-  // on first start and persisted with mode 0600) so other local processes cannot
-  // call the API without reading the token file.
+  // Bearer token guard unified with `MatrixMastraAuthProvider` so `publicPaths`
+  // and `extraTokens` configured on Mastra Auth work consistently across both
+  // `/api/*` and `{MASTRA_API_PREFIX}/*`.
   const requireBearerAuth = async (c: Parameters<Parameters<typeof app.use>[1]>[0], next: Parameters<Parameters<typeof app.use>[1]>[1]) => {
     if (!authEnabled) {
       return next();
     }
+    if (authProvider.isPublicPath(c.req.path)) {
+      return next();
+    }
     const authHeader = c.req.header("Authorization") ?? "";
+    if (authProvider.isEnabled()) {
+      const user = await authProvider.authenticateToken(
+        authHeader,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        c.req.raw as any,
+      );
+      if (!user || !authProvider.authorizeUser(user, c.req.raw as any)) {
+        return c.json({ error: "Unauthorized" }, 401);
+      }
+      return next();
+    }
     if (!tokensMatch(authHeader, `Bearer ${authResolution.token}`)) {
       return c.json({ error: "Unauthorized" }, 401);
     }

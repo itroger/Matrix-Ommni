@@ -75,6 +75,24 @@ export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthentic
     return this.enabled;
   }
 
+  /**
+   * Checks whether `pathname` matches one of the configured `public` paths
+   * (either exact match or path-prefix match, supporting string or RegExp entries).
+   */
+  isPublicPath(pathname: string): boolean {
+    const entries = this.public ?? [];
+    for (const rule of entries) {
+      if (typeof rule === "string") {
+        if (pathname === rule || pathname.endsWith(rule)) return true;
+      } else if (rule instanceof RegExp) {
+        if (rule.test(pathname)) return true;
+      } else if (Array.isArray(rule) && typeof rule[0] === "string") {
+        if (pathname === rule[0] || pathname.endsWith(rule[0])) return true;
+      }
+    }
+    return false;
+  }
+
   override async authenticateToken(
     token: string,
     _request: MastraAuthRequest,

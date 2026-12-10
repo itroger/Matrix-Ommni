@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { MatrixA2AHub } from "../a2a/mastra-a2a.ts";
 import type { MatrixMastraAuthProvider } from "../auth/mastra-auth.ts";
@@ -278,6 +279,39 @@ export function registerMastraExtendedRoutes(
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
     });
+
+    app.post(`${basePath}/workflows/evented/:id/resume`, async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as {
+        runId?: string;
+        step?: string | string[];
+        resumeData?: Record<string, unknown>;
+      };
+      if (!body.runId) {
+        return c.json({ error: "runId is required" }, 400);
+      }
+      try {
+        const outcome = await evented.resume(c.req.param("id"), body.runId, {
+          step: body.step,
+          resumeData: body.resumeData,
+        });
+        return c.json(outcome);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.post(`${basePath}/workflows/evented/:id/cancel`, async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as { runId?: string };
+      if (!body.runId) {
+        return c.json({ error: "runId is required" }, 400);
+      }
+      try {
+        const outcome = await evented.cancel(c.req.param("id"), body.runId);
+        return c.json(outcome);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -411,6 +445,44 @@ export function registerMastraExtendedRoutes(
       try {
         const result = await a2a.sendToPeer(c.req.param("peerId"), body.prompt);
         return c.json(result);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.post(`${basePath}/a2a/peers/:peerId/stream`, async (c) => {
+      const body = (await c.req.json().catch(() => null)) as { prompt?: string } | null;
+      if (!body?.prompt || typeof body.prompt !== "string") {
+        return c.json({ error: "Missing required field: prompt" }, 400);
+      }
+      try {
+        const output = await a2a.streamToPeer(c.req.param("peerId"), body.prompt);
+        return streamSSE(c, async (sse) => {
+          for await (const chunk of output.fullStream) {
+            await sse.writeSSE({
+              event: chunk.type,
+              data: JSON.stringify(chunk),
+            });
+          }
+        });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.get(`${basePath}/a2a/peers/:peerId/tasks/:taskId`, async (c) => {
+      try {
+        const task = await a2a.getPeerTask(c.req.param("peerId"), c.req.param("taskId"));
+        return c.json({ task });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.post(`${basePath}/a2a/peers/:peerId/tasks/:taskId/cancel`, async (c) => {
+      try {
+        const result = await a2a.cancelPeerTask(c.req.param("peerId"), c.req.param("taskId"));
+        return c.json({ canceled: true, result });
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
