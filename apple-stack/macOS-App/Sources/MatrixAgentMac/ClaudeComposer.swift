@@ -282,9 +282,27 @@ public struct ClaudeComposerCard: View {
     @State private var hoveredAttachmentId: String?
     @State private var acIndex: Int = 0
     @State private var acDismissedFor: String?
+    private struct CodeComposerTag: Identifiable, Equatable {
+        enum Kind: Equatable {
+            case command
+            case skill
+            case file
+            case ref
+        }
+        let id: String
+        let kind: Kind
+        let label: String
+        let badge: String
+        let detail: String?
+        let commandName: String?
+        let skillId: String?
+        let insert: String?
+    }
+
     @State private var atFiles: [OpenCodeFsEntry] = []
     @State private var atSearchTask: Task<Void, Never>?
     @State private var selectedChatSkill: ChatWorkspaceSkillSummary?
+    @State private var selectedCodeTags: [CodeComposerTag] = []
 
     // --- Voice input (Speech.framework, click-to-toggle, zh-CN) ---
     // Web `useSpeechRecognition` parity: while listening the text field
@@ -317,7 +335,8 @@ public struct ClaudeComposerCard: View {
     private var canSend: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
             !attachments.isEmpty ||
-            (store.mode == .chat && selectedChatSkill != nil)
+            (store.mode == .chat && selectedChatSkill != nil) ||
+            (store.mode == .code && !selectedCodeTags.isEmpty)
     }
 
     private var workspaceDisplayName: String {
@@ -349,6 +368,9 @@ public struct ClaudeComposerCard: View {
             acIndex = 0
             if newMode != .chat {
                 selectedChatSkill = nil
+            }
+            if newMode != .code {
+                selectedCodeTags = []
             }
         }
         .onChange(of: autocompleteItems.count) { _, newCount in
@@ -410,10 +432,6 @@ public struct ClaudeComposerCard: View {
 
     private var slashQuery: String? {
         guard acDismissedFor != draft else { return nil }
-        if store.mode == .code {
-            guard draft.hasPrefix("/"), !draft.contains(where: { $0.isWhitespace }) else { return nil }
-            return String(draft.dropFirst()).lowercased()
-        }
         guard draft.hasPrefix("/") else { return nil }
         let body = String(draft.dropFirst())
         let lower = body.lowercased()
@@ -454,15 +472,20 @@ public struct ClaudeComposerCard: View {
                     .prefix(10)
                     .map { OpenCodeACItem.chatSkill($0) }
             }
-            let cmds = store.opencodeCommands
-                .filter { q.isEmpty || $0.name.lowercased().contains(q) }
-                .prefix(8)
-                .map { OpenCodeACItem.command($0) }
+            let lowerDraft = draft.lowercased()
+            let isSkillPrefix = lowerDraft == "/skill" || lowerDraft.hasPrefix("/skill ")
+            let showAllSkills = isSkillPrefix ? q.isEmpty : (q.isEmpty || "skill".hasPrefix(q))
+            let cmds: [OpenCodeACItem] = isSkillPrefix
+                ? []
+                : store.opencodeCommands
+                    .filter { q.isEmpty || $0.name.lowercased().contains(q) }
+                    .prefix(8)
+                    .map { OpenCodeACItem.command($0) }
             let skills = store.opencodeSkills
-                .filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) }
+                .filter { showAllSkills || $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) }
                 .prefix(6)
                 .map { OpenCodeACItem.skill($0) }
-            return Array(cmds) + Array(skills)
+            return cmds + Array(skills)
         }
         if let q = atQuery {
             let lower = q.lowercased()
@@ -494,30 +517,82 @@ public struct ClaudeComposerCard: View {
     private func applyAutocompleteItem(_ item: OpenCodeACItem) {
         switch item {
         case .command(let cmd):
-            let next = "/\(cmd.name) "
-            draft = next
-            acDismissedFor = next
+            let tag = CodeComposerTag(
+                id: "cmd:\(cmd.name)",
+                kind: .command,
+                label: "/\(cmd.name)",
+                badge: "command",
+                detail: cmd.description,
+                commandName: cmd.name,
+                skillId: nil,
+                insert: nil
+            )
+            selectedCodeTags.removeAll { $0.kind == .command }
+            selectedCodeTags.insert(tag, at: 0)
+            draft = ""
+            acDismissedFor = nil
+            isFocused = true
         case .chatSkill(let skill):
             selectedChatSkill = skill
             draft = ""
             acDismissedFor = nil
             isFocused = true
         case .skill(let skill):
+            let tag = CodeComposerTag(
+                id: "skill:\(skill.id)",
+                kind: .skill,
+                label: skill.name,
+                badge: "skill",
+                detail: skill.description,
+                commandName: nil,
+                skillId: skill.id,
+                insert: nil
+            )
+            if !selectedCodeTags.contains(where: { $0.id == tag.id }) {
+                selectedCodeTags.append(tag)
+            }
             draft = ""
             acDismissedFor = nil
-            Task { await store.activateSkill(id: skill.id, resume: false) }
+            isFocused = true
         case .reference(let ref):
-            replaceTrailingAt(with: "@\(ref.name) ")
+            let tag = CodeComposerTag(
+                id: "ref:\(ref.name)",
+                kind: .ref,
+                label: "@\(ref.name)",
+                badge: "ref",
+                detail: ref.description ?? ref.path,
+                commandName: nil,
+                skillId: nil,
+                insert: "@\(ref.name)"
+            )
+            if !selectedCodeTags.contains(where: { $0.id == tag.id }) {
+                selectedCodeTags.append(tag)
+            }
+            stripTrailingAt()
+            isFocused = true
         case .file(let file):
-            replaceTrailingAt(with: "@\(file.path) ")
+            let tag = CodeComposerTag(
+                id: "file:\(file.path)",
+                kind: .file,
+                label: "@\(file.path)",
+                badge: file.type,
+                detail: file.path,
+                commandName: nil,
+                skillId: nil,
+                insert: "@\(file.path)"
+            )
+            if !selectedCodeTags.contains(where: { $0.id == tag.id }) {
+                selectedCodeTags.append(tag)
+            }
+            stripTrailingAt()
+            isFocused = true
         }
     }
 
-    private func replaceTrailingAt(with replacement: String) {
+    private func stripTrailingAt() {
         guard let atIdx = draft.lastIndex(of: "@") else { return }
-        let next = String(draft[..<atIdx]) + replacement
-        draft = next
-        acDismissedFor = next
+        draft = String(draft[..<atIdx])
+        acDismissedFor = nil
     }
 
     private var clampedAcIndex: Int {
@@ -743,15 +818,18 @@ public struct ClaudeComposerCard: View {
         return ingestPasteboard() ? .handled : .ignored
     }
 
-    /// Backspace on an empty Chat input removes the selected skill tag atomically.
+    /// Backspace on an empty input removes the trailing skill/file tag atomically.
     private func handleDeletePress(_ press: KeyPress) -> KeyPress.Result {
-        guard press.phase == .down,
-              store.mode == .chat,
-              selectedChatSkill != nil,
-              draft.isEmpty
-        else { return .ignored }
-        selectedChatSkill = nil
-        return .handled
+        guard press.phase == .down, draft.isEmpty else { return .ignored }
+        if store.mode == .chat, selectedChatSkill != nil {
+            selectedChatSkill = nil
+            return .handled
+        }
+        if store.mode == .code, !selectedCodeTags.isEmpty {
+            selectedCodeTags.removeLast()
+            return .handled
+        }
+        return .ignored
     }
 
     private var chatPlaceholder: String {
@@ -879,9 +957,57 @@ public struct ClaudeComposerCard: View {
 
     // MARK: - Code Mode
 
+    @ViewBuilder
+    private var selectedCodeTagBar: some View {
+        if store.mode == .code, !selectedCodeTags.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(selectedCodeTags) { tag in
+                        HStack(spacing: 5) {
+                            Text(tag.label)
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(palette.amber)
+                                .lineLimit(1)
+                            Text(tag.badge)
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(palette.amber.opacity(0.85))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(palette.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                            Button {
+                                selectedCodeTags.removeAll { $0.id == tag.id }
+                                isFocused = true
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(palette.amber.opacity(0.8))
+                                    .frame(width: 15, height: 15)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("移除 \(tag.label)")
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 6)
+                        .padding(.vertical, 3.5)
+                        .background(palette.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(palette.amber.opacity(0.35), lineWidth: 1)
+                        )
+                        .help(tag.detail ?? tag.label)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+            }
+        }
+    }
+
     private var codeWorkspaceCard: some View {
         VStack(spacing: 0) {
             attachmentBar
+            selectedCodeTagBar
 
             TextField(
                 speech.isRecording
@@ -908,6 +1034,7 @@ public struct ClaudeComposerCard: View {
             .onKeyPress(.downArrow, phases: .down, action: handleAcDownPress)
             .onKeyPress(.tab, phases: .down, action: handleCodeTabPress)
             .onKeyPress(.return, phases: .down, action: handleCodeReturnPress)
+            .onKeyPress(.delete, phases: .down, action: handleDeletePress)
             .onKeyPress(.escape, phases: .down, action: handleEscapePress)
             .onKeyPress("v", phases: .down, action: handlePastePress)
             .padding(.horizontal, 16)
@@ -1291,17 +1418,46 @@ public struct ClaudeComposerCard: View {
         let rawText = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         let activeSkill = store.mode == .chat ? selectedChatSkill : nil
+        let activeCodeTags = store.mode == .code ? selectedCodeTags : []
+        let outgoing = attachments.map(\.payload)
+        draft = ""
+        selectedChatSkill = nil
+        selectedCodeTags = []
+        attachments = []
+        attachmentError = nil
+
+        if store.mode == .code, !activeCodeTags.isEmpty {
+            let commandName = activeCodeTags.first(where: { $0.kind == .command })?.commandName
+            let commandPrefix = commandName.map { "/\($0)" } ?? ""
+            let skillIds = activeCodeTags.compactMap { $0.kind == .skill ? $0.skillId : nil }
+            let mentionPrefix = activeCodeTags
+                .compactMap { ($0.kind == .file || $0.kind == .ref) ? $0.insert : nil }
+                .joined(separator: " ")
+            let combinedText = [commandPrefix, mentionPrefix, rawText]
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !skillIds.isEmpty {
+                Task {
+                    for skillId in skillIds {
+                        await store.activateSkill(id: skillId, resume: false)
+                    }
+                    if !combinedText.isEmpty || !outgoing.isEmpty {
+                        onSubmit(combinedText, outgoing)
+                    }
+                }
+                return
+            }
+            onSubmit(combinedText, outgoing)
+            return
+        }
+
         let outgoingText: String
         if let skill = activeSkill {
             outgoingText = rawText.isEmpty ? "/skill \(skill.name)" : "/skill \(skill.name) \(rawText)"
         } else {
             outgoingText = rawText
         }
-        let outgoing = attachments.map(\.payload)
-        draft = ""
-        selectedChatSkill = nil
-        attachments = []
-        attachmentError = nil
         onSubmit(outgoingText, outgoing)
     }
 

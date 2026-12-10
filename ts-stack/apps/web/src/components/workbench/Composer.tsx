@@ -148,6 +148,18 @@ export const Composer = memo(function Composer({
   const [acDismissedFor, setAcDismissedFor] = useState<string | null>(null);
   const [atFiles, setAtFiles] = useState<OpenCodeFsEntry[]>([]);
   const [selectedChatSkill, setSelectedChatSkill] = useState<ChatWorkspaceSkillSummary | null>(null);
+  const [selectedCodeTags, setSelectedCodeTags] = useState<
+    Array<{
+      kind: "command" | "skill" | "file" | "ref";
+      key: string;
+      label: string;
+      badge: string;
+      description?: string;
+      id?: string;
+      name?: string;
+      insert?: string;
+    }>
+  >([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
@@ -355,7 +367,10 @@ export const Composer = memo(function Composer({
   const handleSubmit = async () => {
     const rawText = (voice.listening && voicePreview !== null ? voicePreview : draft).trim();
     const activeSkill = mode === "chat" ? selectedChatSkill : null;
-    if ((!rawText && !activeSkill && attachments.length === 0) || disabled) return;
+    const activeCodeTags = mode === "code" ? selectedCodeTags : [];
+    if ((!rawText && !activeSkill && activeCodeTags.length === 0 && attachments.length === 0) || disabled) {
+      return;
+    }
     if (voice.listening) {
       discardVoiceFinishRef.current = true;
       voice.stop();
@@ -363,18 +378,36 @@ export const Composer = memo(function Composer({
       setVoicePreview(null);
     }
     const outgoing = attachments;
-    const finalText = activeSkill
-      ? rawText
-        ? `/skill ${activeSkill.name} ${rawText}`
-        : `/skill ${activeSkill.name}`
-      : rawText || "请查看附件。";
     setDraft("");
     setSelectedChatSkill(null);
+    setSelectedCodeTags([]);
     setAttachments([]);
     setAttachmentError(null);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
+    if (mode === "code" && activeCodeTags.length > 0) {
+      const commandTag = activeCodeTags.find((tag) => tag.kind === "command" && tag.name);
+      const skillTags = activeCodeTags.filter((tag) => tag.kind === "skill" && tag.id);
+      const mentionPrefix = activeCodeTags
+        .filter((tag) => (tag.kind === "file" || tag.kind === "ref") && tag.insert)
+        .map((tag) => tag.insert!)
+        .join(" ");
+      for (const skillTag of skillTags) {
+        await onActivateSkill?.(skillTag.id!, false);
+      }
+      const commandPrefix = commandTag?.name ? `/${commandTag.name}` : "";
+      const combinedText = [commandPrefix, mentionPrefix, rawText].filter(Boolean).join(" ").trim();
+      if (combinedText || outgoing.length > 0) {
+        await onSend(combinedText || "请查看附件。", outgoing.length > 0 ? outgoing : undefined);
+      }
+      return;
+    }
+    const finalText = activeSkill
+      ? rawText
+        ? `/skill ${activeSkill.name} ${rawText}`
+        : `/skill ${activeSkill.name}`
+      : rawText || "请查看附件。";
     await onSend(finalText, outgoing.length > 0 ? outgoing : undefined);
   };
 
@@ -581,17 +614,13 @@ export const Composer = memo(function Composer({
   // --- `/` (Code: commands + skills; Chat: /skill workspace skills) and `@` (Code: files + references) autocomplete ---
   const slashQuery = useMemo(() => {
     if (acDismissedFor === draft) return null;
-    if (mode === "code") {
-      const m = draft.match(/^\/([^\s]*)$/);
-      return m ? m[1]!.toLowerCase() : null;
-    }
     const skillCmdMatch = draft.match(/^\/skill(?:\s+([^\s]*))?$/i);
     if (skillCmdMatch) {
       return (skillCmdMatch[1] ?? "").toLowerCase();
     }
     const bareMatch = draft.match(/^\/([^\s]*)$/);
     return bareMatch ? bareMatch[1]!.toLowerCase() : null;
-  }, [mode, draft, acDismissedFor]);
+  }, [draft, acDismissedFor]);
 
   const atQuery = useMemo(() => {
     if (mode !== "code" || acDismissedFor === draft) return null;
@@ -644,21 +673,25 @@ export const Composer = memo(function Composer({
             skill: s,
           }));
       }
-      const cmdItems: AutocompleteItem[] = opencodeCommands
-        .filter((c) => !slashQuery || c.name.toLowerCase().includes(slashQuery))
-        .slice(0, 8)
-        .map((c) => ({
-          kind: "command",
-          key: `cmd:${c.name}`,
-          label: `/${c.name}`,
-          badge: "command",
-          description: c.description,
-          name: c.name,
-        }));
+      const isSkillPrefix = /^\/skill(?:\s|$)/i.test(draft);
+      const showAllSkills = isSkillPrefix ? !slashQuery : !slashQuery || "skill".startsWith(slashQuery);
+      const cmdItems: AutocompleteItem[] = isSkillPrefix
+        ? []
+        : opencodeCommands
+            .filter((c) => !slashQuery || c.name.toLowerCase().includes(slashQuery))
+            .slice(0, 8)
+            .map((c) => ({
+              kind: "command",
+              key: `cmd:${c.name}`,
+              label: `/${c.name}`,
+              badge: "command",
+              description: c.description,
+              name: c.name,
+            }));
       const skillItems: AutocompleteItem[] = opencodeSkills
         .filter(
           (s) =>
-            !slashQuery ||
+            showAllSkills ||
             s.name.toLowerCase().includes(slashQuery) ||
             s.id.toLowerCase().includes(slashQuery),
         )
@@ -696,13 +729,16 @@ export const Composer = memo(function Composer({
       return [...refItems, ...fileItems].slice(0, 10);
     }
     return [];
-  }, [mode, slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, chatSkills, atFiles]);
+  }, [mode, draft, slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, chatSkills, atFiles]);
 
   useEffect(() => {
     setAcDismissedFor(null);
     setAcIndex(0);
     if (mode !== "chat") {
       setSelectedChatSkill(null);
+    }
+    if (mode !== "code") {
+      setSelectedCodeTags([]);
     }
   }, [mode]);
 
@@ -715,9 +751,19 @@ export const Composer = memo(function Composer({
   const applyAutocompleteItem = useCallback(
     (item: AutocompleteItem) => {
       if (item.kind === "command") {
-        const next = `/${item.name} `;
-        setDraft(next);
-        setAcDismissedFor(next);
+        setSelectedCodeTags((prev) => [
+          {
+            kind: "command",
+            key: item.key,
+            label: item.label,
+            badge: item.badge,
+            description: item.description,
+            name: item.name,
+          },
+          ...prev.filter((t) => t.kind !== "command"),
+        ]);
+        setDraft("");
+        setAcDismissedFor(null);
         textareaRef.current?.focus();
       } else if (item.kind === "chat-skill") {
         setSelectedChatSkill(item.skill);
@@ -725,17 +771,47 @@ export const Composer = memo(function Composer({
         setAcDismissedFor(null);
         textareaRef.current?.focus();
       } else if (item.kind === "skill") {
+        setSelectedCodeTags((prev) =>
+          prev.some((t) => t.key === item.key)
+            ? prev
+            : [
+                ...prev,
+                {
+                  kind: "skill",
+                  key: item.key,
+                  label: item.label,
+                  badge: item.badge,
+                  description: item.description,
+                  id: item.id,
+                },
+              ],
+        );
         setDraft("");
         setAcDismissedFor(null);
-        void onActivateSkill?.(item.id, false);
+        textareaRef.current?.focus();
       } else {
-        const next = draft.replace(/(^|\s)@([^\s]*)$/, `$1${item.insert} `);
+        setSelectedCodeTags((prev) =>
+          prev.some((t) => t.key === item.key)
+            ? prev
+            : [
+                ...prev,
+                {
+                  kind: item.kind,
+                  key: item.key,
+                  label: item.label,
+                  badge: item.badge,
+                  description: item.description,
+                  insert: item.insert,
+                },
+              ],
+        );
+        const next = draft.replace(/(^|\s)@([^\s]*)$/, "$1");
         setDraft(next);
-        setAcDismissedFor(next);
+        setAcDismissedFor(null);
         textareaRef.current?.focus();
       }
     },
-    [draft, onActivateSkill],
+    [draft],
   );
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -762,17 +838,19 @@ export const Composer = memo(function Composer({
         return;
       }
     }
-    if (
-      e.key === "Backspace" &&
-      mode === "chat" &&
-      selectedChatSkill &&
-      !e.nativeEvent.isComposing
-    ) {
+    if (e.key === "Backspace" && !e.nativeEvent.isComposing) {
       const el = e.currentTarget;
       if (el.selectionStart === 0 && el.selectionEnd === 0) {
-        e.preventDefault();
-        setSelectedChatSkill(null);
-        return;
+        if (mode === "chat" && selectedChatSkill) {
+          e.preventDefault();
+          setSelectedChatSkill(null);
+          return;
+        }
+        if (mode === "code" && selectedCodeTags.length > 0) {
+          e.preventDefault();
+          setSelectedCodeTags((prev) => prev.slice(0, -1));
+          return;
+        }
       }
     }
     if (e.key === "Escape" && voice.listening) {
@@ -809,7 +887,8 @@ export const Composer = memo(function Composer({
   const canSend =
     (draft.trim().length > 0 ||
       attachments.length > 0 ||
-      (mode === "chat" && selectedChatSkill !== null)) &&
+      (mode === "chat" && selectedChatSkill !== null) ||
+      (mode === "code" && selectedCodeTags.length > 0)) &&
     !disabled;
 
   // Cloud tier always runs the provider-configured default model
@@ -1102,6 +1181,35 @@ export const Composer = memo(function Composer({
       </div>
     ) : null;
 
+  const selectedCodeTagBar =
+    mode === "code" && selectedCodeTags.length > 0 ? (
+      <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-0.5 sm:px-4">
+        {selectedCodeTags.map((tag) => (
+          <span
+            key={tag.key}
+            title={tag.description || tag.label}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-amber/35 bg-amber/10 py-0.5 pr-1.5 pl-2 text-xs font-medium text-amber"
+          >
+            <span className="truncate font-mono">{tag.label}</span>
+            <span className="shrink-0 rounded bg-amber/15 px-1 py-0.25 font-mono text-[10px] opacity-80">
+              {tag.badge}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCodeTags((prev) => prev.filter((item) => item.key !== tag.key));
+                textareaRef.current?.focus();
+              }}
+              aria-label={`移除 ${tag.label}`}
+              className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-amber/75 transition-colors hover:bg-amber/20 hover:text-amber cursor-pointer"
+            >
+              <XIcon className="h-2.5 w-2.5" />
+            </button>
+          </span>
+        ))}
+      </div>
+    ) : null;
+
   return (
     <div
       className={cn(
@@ -1174,6 +1282,7 @@ export const Composer = memo(function Composer({
           {dropOverlay}
           {autocompletePopover}
           {attachmentBar}
+          {selectedCodeTagBar}
           <textarea
             ref={textareaRef}
             rows={variant === "hero" ? 3 : 2}

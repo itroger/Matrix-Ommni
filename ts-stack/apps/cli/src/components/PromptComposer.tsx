@@ -83,10 +83,23 @@ export function PromptComposer(props: PromptComposerProps) {
   const [selectedChatSkill, setSelectedChatSkill] = createSignal<ChatWorkspaceSkillSummary | null>(
     null,
   );
+  const [selectedCodeTags, setSelectedCodeTags] = createSignal<
+    Array<{
+      kind: "skill" | "file" | "ref";
+      key: string;
+      label: string;
+      badge: string;
+      id?: string;
+      insert?: string;
+    }>
+  >([]);
 
   createEffect(() => {
     if (app.mode() !== "chat") {
       setSelectedChatSkill(null);
+    }
+    if (app.mode() !== "code") {
+      setSelectedCodeTags([]);
     }
   });
 
@@ -132,6 +145,8 @@ export function PromptComposer(props: PromptComposerProps) {
           keybindHint: "ref",
           insertMode: "at" as const,
           skill: undefined,
+          codeSkillId: undefined,
+          tagKind: "ref" as const,
         }));
       const fileMatches = atFiles().map((f) => ({
         command: `@${f.path}`,
@@ -139,6 +154,8 @@ export function PromptComposer(props: PromptComposerProps) {
         keybindHint: f.type,
         insertMode: "at" as const,
         skill: undefined,
+        codeSkillId: undefined,
+        tagKind: "file" as const,
       }));
       return [...refMatches, ...fileMatches].slice(0, 10);
     }
@@ -161,14 +178,72 @@ export function PromptComposer(props: PromptComposerProps) {
             keybindHint: s.source === "workspace" ? "workspace" : "skill",
             insertMode: "chat-skill" as const,
             skill: s,
+            codeSkillId: undefined,
+            tagKind: undefined,
           }));
         if (skillItems.length > 0) return skillItems;
       }
     }
-    return matchSlashSuggestions(
+    const baseSlash = matchSlashSuggestions(
       current,
       app.mode() === "code" ? app.opencodeCommands() : [],
-    ).map((item) => ({ ...item, insertMode: "slash" as const, skill: undefined }));
+    ).map((item) => ({
+      ...item,
+      insertMode: "slash" as const,
+      skill: undefined,
+      codeSkillId: undefined,
+      tagKind: undefined,
+    }));
+    if (app.mode() === "code") {
+      const skillCmdMatch = current.match(/^\/skill(?:\s+([^\s]*))?$/i);
+      if (skillCmdMatch) {
+        const q = (skillCmdMatch[1] ?? "").toLowerCase();
+        const codeSkillItems = app
+          .opencodeSkills()
+          .filter(
+            (s) =>
+              !q ||
+              s.name.toLowerCase().includes(q) ||
+              s.id.toLowerCase().includes(q),
+          )
+          .slice(0, 8)
+          .map((s) => ({
+            command: s.name,
+            description: s.description || s.path,
+            keybindHint: "skill",
+            insertMode: "code-skill" as const,
+            skill: undefined,
+            codeSkillId: s.id,
+            tagKind: "skill" as const,
+          }));
+        if (codeSkillItems.length > 0) return codeSkillItems;
+      }
+      const codeSlashMatch = current.match(/^\/([^\s]*)$/);
+      if (codeSlashMatch) {
+        const q = (codeSlashMatch[1] ?? "").toLowerCase();
+        const showAllSkills = !q || "skill".startsWith(q);
+        const codeSkillItems = app
+          .opencodeSkills()
+          .filter(
+            (s) =>
+              showAllSkills ||
+              s.name.toLowerCase().includes(q) ||
+              s.id.toLowerCase().includes(q),
+          )
+          .slice(0, 6)
+          .map((s) => ({
+            command: s.name,
+            description: s.description || s.path,
+            keybindHint: "skill",
+            insertMode: "code-skill" as const,
+            skill: undefined,
+            codeSkillId: s.id,
+            tagKind: "skill" as const,
+          }));
+        return [...baseSlash, ...codeSkillItems];
+      }
+    }
+    return baseSlash;
   });
 
   createEffect(() => {
@@ -188,19 +263,60 @@ export function PromptComposer(props: PromptComposerProps) {
 
   const applySuggestion = (
     command: string,
-    insertMode: "slash" | "at" | "chat-skill" = "slash",
-    skill?: ChatWorkspaceSkillSummary,
+    insertMode: "slash" | "at" | "chat-skill" | "code-skill" = "slash",
+    options?: {
+      skill?: ChatWorkspaceSkillSummary;
+      codeSkillId?: string;
+      badge?: string;
+      tagKind?: "skill" | "file" | "ref";
+    },
   ) => {
-    if (insertMode === "chat-skill" && skill) {
-      setSelectedChatSkill(skill);
+    if (insertMode === "chat-skill" && options?.skill) {
+      setSelectedChatSkill(options.skill);
+      setEditorText("");
+      setAcDismissedForText(undefined);
+      return;
+    }
+    if (insertMode === "code-skill" && options?.codeSkillId) {
+      const key = `skill:${options.codeSkillId}`;
+      setSelectedCodeTags((prev) =>
+        prev.some((t) => t.key === key)
+          ? prev
+          : [
+              ...prev,
+              {
+                kind: "skill",
+                key,
+                label: command,
+                badge: "skill",
+                id: options.codeSkillId,
+              },
+            ],
+      );
       setEditorText("");
       setAcDismissedForText(undefined);
       return;
     }
     if (insertMode === "at") {
-      const next = draft().replace(/(^|\s)@([^\s]*)$/, `$1${command} `);
+      const kind = options?.tagKind === "ref" ? "ref" : "file";
+      const key = `${kind}:${command}`;
+      setSelectedCodeTags((prev) =>
+        prev.some((t) => t.key === key)
+          ? prev
+          : [
+              ...prev,
+              {
+                kind,
+                key,
+                label: command,
+                badge: options?.badge || kind,
+                insert: command,
+              },
+            ],
+      );
+      const next = draft().replace(/(^|\s)@([^\s]*)$/, "$1");
       setEditorText(next);
-      setAcDismissedForText(next);
+      setAcDismissedForText(undefined);
       return;
     }
     setEditorText(command);
@@ -213,17 +329,37 @@ export function PromptComposer(props: PromptComposerProps) {
       textareaRef && !textareaRef.isDestroyed ? textareaRef.plainText : draft()
     ).trim();
     const activeSkill = app.mode() === "chat" ? selectedChatSkill() : null;
-    if (!currentText && !activeSkill) return;
+    const activeCodeTags = app.mode() === "code" ? selectedCodeTags() : [];
+    if (!currentText && !activeSkill && activeCodeTags.length === 0) return;
+
+    setEditorText("");
+    setSelectedChatSkill(null);
+    setSelectedCodeTags([]);
+    setHistoryIdx(-1);
+    setSavedUnsentDraft("");
+    setAcDismissedForText(undefined);
+
+    if (app.mode() === "code" && activeCodeTags.length > 0) {
+      const skillTags = activeCodeTags.filter((tag) => tag.kind === "skill" && tag.id);
+      const mentionPrefix = activeCodeTags
+        .filter((tag) => tag.kind !== "skill" && tag.insert)
+        .map((tag) => tag.insert!)
+        .join(" ");
+      for (const skillTag of skillTags) {
+        await app.activateSkill(skillTag.id!, false);
+      }
+      const combined = [mentionPrefix, currentText].filter(Boolean).join(" ").trim();
+      if (combined) {
+        await app.submitPrompt(combined);
+      }
+      return;
+    }
+
     const outgoing = activeSkill
       ? currentText
         ? `/skill ${activeSkill.name} ${currentText}`
         : `/skill ${activeSkill.name}`
       : currentText;
-    setEditorText("");
-    setSelectedChatSkill(null);
-    setHistoryIdx(-1);
-    setSavedUnsentDraft("");
-    setAcDismissedForText(undefined);
     await app.submitPrompt(outgoing);
   };
 
@@ -252,10 +388,13 @@ export function PromptComposer(props: PromptComposerProps) {
         key.preventDefault?.();
         const item = suggestions[acCursor()];
         if (item) {
-          if (item.insertMode === "chat-skill") {
-            applySuggestion(item.command, "chat-skill", item.skill);
-          } else if (item.insertMode === "at") {
-            applySuggestion(item.command, "at");
+          if (item.insertMode === "chat-skill" || item.insertMode === "code-skill" || item.insertMode === "at") {
+            applySuggestion(item.command, item.insertMode, {
+              skill: item.skill,
+              codeSkillId: item.codeSkillId,
+              badge: item.keybindHint,
+              tagKind: item.tagKind,
+            });
           } else {
             setEditorText(`${item.command} `);
             setAcDismissedForText(`${item.command} `);
@@ -266,21 +405,31 @@ export function PromptComposer(props: PromptComposerProps) {
       if (key.name === "return" || key.name === "kpenter") {
         key.preventDefault?.();
         const item = suggestions[acCursor()];
-        if (item) applySuggestion(item.command, item.insertMode, item.skill);
+        if (item) {
+          applySuggestion(item.command, item.insertMode, {
+            skill: item.skill,
+            codeSkillId: item.codeSkillId,
+            badge: item.keybindHint,
+            tagKind: item.tagKind,
+          });
+        }
         return;
       }
     }
 
-    if (
-      key.name === "backspace" &&
-      app.mode() === "chat" &&
-      selectedChatSkill() !== null &&
-      draft() === ""
-    ) {
-      key.preventDefault?.();
-      key.stopPropagation?.();
-      setSelectedChatSkill(null);
-      return;
+    if (key.name === "backspace" && draft() === "") {
+      if (app.mode() === "chat" && selectedChatSkill() !== null) {
+        key.preventDefault?.();
+        key.stopPropagation?.();
+        setSelectedChatSkill(null);
+        return;
+      }
+      if (app.mode() === "code" && selectedCodeTags().length > 0) {
+        key.preventDefault?.();
+        key.stopPropagation?.();
+        setSelectedCodeTags((prev) => prev.slice(0, -1));
+        return;
+      }
     }
 
     if (key.name === "tab") {
@@ -414,6 +563,20 @@ export function PromptComposer(props: PromptComposerProps) {
               </text>
             </box>
           )}
+        </Show>
+        <Show when={app.mode() === "code" && selectedCodeTags().length > 0}>
+          <box width="100%" flexDirection="row" flexWrap="wrap" paddingBottom={1} gap={1} alignItems="center">
+            <For each={selectedCodeTags()}>
+              {(tag) => (
+                <text fg={app.activeModeColor()} wrapMode="none">
+                  <b>{`[${tag.label}]`}</b>
+                </text>
+              )}
+            </For>
+            <text fg={t().textDim} wrapMode="none">
+              ⌫ 移除
+            </text>
+          </box>
         </Show>
         <textarea
           ref={(el) => {
