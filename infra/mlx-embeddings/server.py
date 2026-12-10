@@ -21,14 +21,20 @@ Environment variables:
 from __future__ import annotations
 
 import os
+import sys
 import threading
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import List, Union
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, field_validator
+
+# Running this file directly (`python3 server.py`) does not put the repo root on
+# sys.path, so import the shared guardrails explicitly.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from infra.common.security import install_guard  # noqa: E402
 
 MODEL_ID = os.environ.get("MLX_EMBEDDING_MODEL", "mlx-community/embeddinggemma-2-8bit")
 HOST = os.environ.get("MLX_EMBEDDING_HOST", "127.0.0.1")
@@ -58,6 +64,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Matrix MLX Embeddings", version="1.0.0", lifespan=lifespan)
+install_guard(app, allowed_hosts=ALLOWED_HOSTS, max_body_bytes=MAX_BODY_BYTES)
 
 _model = None
 _tokenizer = None
@@ -92,57 +99,6 @@ def _startup_preload() -> None:
     # `/health` answers immediately and `start-all.sh` does not block.
     if os.environ.get("MLX_EMBEDDING_PRELOAD", "1") != "0":
         threading.Thread(target=_preload_model, name="mlx-embedding-preload", daemon=True).start()
-
-
-def _host_without_port(host: str) -> str:
-    """Strips `:port` from a Host header, keeping IPv6 brackets intact."""
-    host = host.strip().lower()
-    if host.startswith("["):
-        return host.split("]", 1)[0] + "]"
-    return host.rsplit(":", 1)[0] if ":" in host else host
-
-
-@app.middleware("http")
-async def guard_request(request: Request, call_next):
-    # Host check: reject DNS-rebinding / non-loopback origins. This server is
-    # unauthenticated and should never be reachable via a public hostname.
-    host = _host_without_port(request.headers.get("host") or "")
-    if host not in ALLOWED_HOSTS:
-        return JSONResponse(
-            status_code=421,
-            content={"error": f"host {host!r} is not allowed"},
-        )
-
-    # Body size check: reject declared oversized bodies up front so a rogue
-    # client cannot exhaust memory before validation runs.
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            declared = int(content_length)
-        except ValueError:
-            return JSONResponse(status_code=400, content={"error": "invalid content-length"})
-        if declared > MAX_BODY_BYTES:
-            return JSONResponse(
-                status_code=413,
-                content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
-            )
-
-    # Also enforce MAX_BODY_BYTES on the actual streamed body so chunked
-    # Transfer-Encoding requests without Content-Length cannot bypass the cap.
-    if request.method in ("POST", "PUT", "PATCH"):
-        chunks: list[bytes] = []
-        total_bytes = 0
-        async for chunk in request.stream():
-            total_bytes += len(chunk)
-            if total_bytes > MAX_BODY_BYTES:
-                return JSONResponse(
-                    status_code=413,
-                    content={"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
-                )
-            chunks.append(chunk)
-        request._body = b"".join(chunks)
-
-    return await call_next(request)
 
 
 def _fit_dimensions(vec: np.ndarray, target: int) -> np.ndarray:

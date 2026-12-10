@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@mastra/client-js": "^1.65.0",
-    "@matrix-agent/shared-types": "workspace:*"
+    "@matrix-agent/shared-types": "workspace:*",
+    "eventsource-parser": "^4.1.3"
   }
 }

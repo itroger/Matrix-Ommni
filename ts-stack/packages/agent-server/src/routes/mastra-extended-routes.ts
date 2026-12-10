@@ -40,6 +40,73 @@ const RegisterA2APeerRequestSchema = z.object({
   headers: z.record(z.string()).optional(),
 });
 
+const OmEventIngestRequestSchema = z.object({
+  chunk: z.unknown().refine((value) => value !== undefined && value !== null, {
+    message: "Missing required field: chunk",
+  }),
+  threadId: z.string().trim().min(1).optional(),
+});
+
+const AuthVerifyRequestSchema = z.object({
+  token: z.string().optional(),
+});
+
+const PromptRequestSchema = z.object({
+  prompt: z.string().trim().min(1),
+});
+
+const EmitSignalRequestSchema = z.object({
+  source: z.string().trim().min(1),
+  content: z.string().trim().min(1),
+  metadata: z.record(z.unknown()).optional(),
+});
+
+const CreateNotificationRequestSchema = z.object({
+  threadId: z.string().trim().min(1),
+  resourceId: z.string().trim().min(1).optional(),
+  content: z.string().trim().min(1),
+  scheduledAt: z.string().trim().min(1).optional(),
+});
+
+const WorkflowPreflightRequestSchema = z.record(z.unknown());
+
+const PredicateEvaluateRequestSchema = z.object({
+  predicate: z.unknown().refine((value) => value !== undefined && value !== null, {
+    message: "Missing required field: predicate",
+  }),
+  context: z.record(z.unknown()).default({}),
+  allowedRoots: z.array(z.string()).optional(),
+});
+
+const HarnessSessionRequestSchema = z.object({
+  sessionId: z.string().trim().min(1),
+  resourceId: z.string().trim().min(1).optional(),
+  threadId: z.string().trim().min(1).optional(),
+  modeId: z.enum(["chat", "plan"]).optional(),
+});
+
+const HarnessModeRequestSchema = z.object({
+  modeId: z.enum(["chat", "plan"]),
+});
+
+const BrowserNavigateRequestSchema = z.object({
+  url: z.string().trim().min(1),
+  title: z.string().optional(),
+  threadId: z.string().optional(),
+  openInHost: z.boolean().optional(),
+  browserApp: z.string().optional(),
+});
+
+const BrowserCloseRequestSchema = z.object({
+  threadId: z.string().optional(),
+});
+
+function parseQueryLimit(raw: string | undefined, fallback = 50, max?: number): number {
+  const value = z.coerce.number().int().positive().safeParse(raw ?? fallback);
+  if (!value.success) return fallback;
+  return max ? Math.min(max, value.data) : value.data;
+}
+
 export interface MastraExtendedRoutesDeps {
   memoryEngine?: MatrixMemoryEngine;
   datasetsEngine?: MatrixDatasetsEngine;
@@ -91,22 +158,20 @@ export function registerMastraExtendedRoutes(
 
     app.get(`${basePath}/memory/om/events`, (c) => {
       const threadId = c.req.query("threadId") || undefined;
-      const limitRaw = Number(c.req.query("limit") ?? 50);
-      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(256, limitRaw) : 50;
+      const limit = parseQueryLimit(c.req.query("limit"), 50, 256);
       return c.json({
         events: memory.omEvents.getRecentEvents({ threadId, limit }),
       });
     });
 
     app.post(`${basePath}/memory/om/events/ingest`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as {
-        chunk?: unknown;
-        threadId?: string;
-      } | null;
-      if (!body || !body.chunk) {
-        return c.json({ error: "Missing required field: chunk" }, 400);
+      const parsed = OmEventIngestRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
       }
-      const translated = memory.processOmStreamChunk(body.chunk, body.threadId);
+      const translated = memory.processOmStreamChunk(parsed.data.chunk, parsed.data.threadId);
       if (!translated) {
         return c.json({ translated: false, event: null }, 200);
       }
@@ -250,8 +315,13 @@ export function registerMastraExtendedRoutes(
     app.get(`${basePath}/mastra/auth/status`, (c) => c.json(auth.getStatus()));
 
     app.post(`${basePath}/mastra/auth/verify`, async (c) => {
-      const body = (await c.req.json().catch(() => ({}))) as { token?: string };
-      const token = body.token ?? c.req.header("Authorization") ?? "";
+      const parsed = AuthVerifyRequestSchema.safeParse(
+        await c.req.json().catch(() => ({})),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const token = parsed.data.token ?? c.req.header("Authorization") ?? "";
       const user = await auth.authenticateToken(token, c.req.raw);
       if (!user) {
         return c.json({ authenticated: false, authorized: false, user: null }, 401);
@@ -322,12 +392,14 @@ export function registerMastraExtendedRoutes(
     });
 
     app.post(`${basePath}/a2a/peers/:peerId/send`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as { prompt?: string } | null;
-      if (!body?.prompt || typeof body.prompt !== "string") {
-        return c.json({ error: "Missing required field: prompt" }, 400);
+      const parsed = PromptRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
       }
       try {
-        const result = await a2a.sendToPeer(c.req.param("peerId"), body.prompt);
+        const result = await a2a.sendToPeer(c.req.param("peerId"), parsed.data.prompt);
         return c.json(result);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -335,12 +407,14 @@ export function registerMastraExtendedRoutes(
     });
 
     app.post(`${basePath}/a2a/peers/:peerId/stream`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as { prompt?: string } | null;
-      if (!body?.prompt || typeof body.prompt !== "string") {
-        return c.json({ error: "Missing required field: prompt" }, 400);
+      const parsed = PromptRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
       }
       try {
-        const output = await a2a.streamToPeer(c.req.param("peerId"), body.prompt);
+        const output = await a2a.streamToPeer(c.req.param("peerId"), parsed.data.prompt);
         return streamSSE(c, async (sse) => {
           for await (const chunk of output.fullStream) {
             await sse.writeSSE({
@@ -410,12 +484,14 @@ export function registerMastraExtendedRoutes(
     app.get(`${basePath}/durable/status`, (c) => c.json(durable.getStatus()));
 
     app.post(`${basePath}/durable/agents/:agentId/run`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as { prompt?: string } | null;
-      if (!body?.prompt || typeof body.prompt !== "string") {
-        return c.json({ error: "Missing required field: prompt" }, 400);
+      const parsed = PromptRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
       }
       try {
-        const result = await durable.runDurable(c.req.param("agentId"), body.prompt);
+        const result = await durable.runDurable(c.req.param("agentId"), parsed.data.prompt);
         return c.json(result);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -431,43 +507,36 @@ export function registerMastraExtendedRoutes(
 
     app.get(`${basePath}/orchestration/status`, (c) => c.json(orch.getStatus()));
     app.get(`${basePath}/orchestration/hooks`, (c) =>
-      c.json({ events: orch.listHookEvents(Number(c.req.query("limit") ?? 50)) }),
+      c.json({ events: orch.listHookEvents(parseQueryLimit(c.req.query("limit"))) }),
     );
     app.get(`${basePath}/orchestration/signals`, (c) =>
-      c.json({ signals: orch.listSignals(Number(c.req.query("limit") ?? 50)) }),
+      c.json({ signals: orch.listSignals(parseQueryLimit(c.req.query("limit"))) }),
     );
     app.post(`${basePath}/orchestration/signals`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as {
-        source?: string;
-        content?: string;
-        metadata?: Record<string, unknown>;
-      } | null;
-      if (!body?.source || !body?.content) {
-        return c.json({ error: "Missing required fields: source, content" }, 400);
+      const parsed = EmitSignalRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
       }
-      const signal = orch.emitSignal({
-        source: body.source,
-        content: body.content,
-        metadata: body.metadata,
-      });
+      const signal = orch.emitSignal(parsed.data);
       return c.json({ signal }, 201);
     });
     app.post(`${basePath}/orchestration/notifications`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as {
-        threadId?: string;
-        resourceId?: string;
-        content?: string;
-        scheduledAt?: string;
-      } | null;
-      if (!body?.threadId || !body?.content) {
-        return c.json({ error: "Missing required fields: threadId, content" }, 400);
+      const parsed = CreateNotificationRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
       }
       try {
         const record = await orch.createNotification({
-          threadId: body.threadId,
-          resourceId: body.resourceId ?? "matrix-user",
-          content: body.content,
-          ...(body.scheduledAt ? { scheduledAt: new Date(body.scheduledAt) } : {}),
+          threadId: parsed.data.threadId,
+          resourceId: parsed.data.resourceId ?? "matrix-user",
+          content: parsed.data.content,
+          ...(parsed.data.scheduledAt
+            ? { scheduledAt: new Date(parsed.data.scheduledAt) }
+            : {}),
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
         } as any);
         return c.json({ notification: record }, 201);
@@ -478,17 +547,19 @@ export function registerMastraExtendedRoutes(
     app.get(`${basePath}/orchestration/notifications/:threadId`, async (c) => {
       const notifications = await orch.listNotifications(
         c.req.param("threadId"),
-        Number(c.req.query("limit") ?? 50),
+        parseQueryLimit(c.req.query("limit")),
       );
       return c.json({ notifications });
     });
     app.post(`${basePath}/orchestration/workflows/preflight`, async (c) => {
-      const body = await c.req.json().catch(() => null);
-      if (!body || typeof body !== "object") {
+      const parsed = WorkflowPreflightRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
         return c.json({ error: "Invalid workflow definition JSON" }, 400);
       }
       try {
-        return c.json(orch.preflightWorkflow(body));
+        return c.json(orch.preflightWorkflow(parsed.data));
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
@@ -503,16 +574,20 @@ export function registerMastraExtendedRoutes(
 
     app.get(`${basePath}/semantic/status`, (c) => c.json(sem.getStatus()));
     app.post(`${basePath}/semantic/predicate/evaluate`, async (c) => {
-      const body = (await c.req.json().catch(() => null)) as {
-        predicate?: unknown;
-        context?: Record<string, unknown>;
-        allowedRoots?: string[];
-      } | null;
-      if (!body?.predicate) {
-        return c.json({ error: "Missing required field: predicate" }, 400);
+      const parsed = PredicateEvaluateRequestSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
       }
       try {
-        return c.json(sem.evaluatePredicate(body.predicate, body.context ?? {}, body.allowedRoots));
+        return c.json(
+          sem.evaluatePredicate(
+            parsed.data.predicate,
+            parsed.data.context,
+            parsed.data.allowedRoots,
+          ),
+        );
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
@@ -533,22 +608,13 @@ export function registerMastraExtendedRoutes(
 
     app.post(`${basePath}/harness/sessions`, async (c) => {
       try {
-        const body = (await c.req.json()) as {
-          sessionId?: string;
-          resourceId?: string;
-          threadId?: string;
-          modeId?: "chat" | "plan";
-        };
-        const sessionId = body.sessionId?.trim();
-        if (!sessionId) {
-          return c.json({ error: "sessionId is required" }, 400);
+        const parsed = HarnessSessionRequestSchema.safeParse(
+          await c.req.json().catch(() => null),
+        );
+        if (!parsed.success) {
+          return c.json({ error: parsed.error.flatten() }, 400);
         }
-        const session = await harness.getOrCreateChatSession({
-          sessionId,
-          resourceId: body.resourceId,
-          threadId: body.threadId,
-          modeId: body.modeId,
-        });
+        const session = await harness.getOrCreateChatSession(parsed.data);
         const resolvedMode = session.mode.resolve();
         return c.json(
           {
@@ -568,11 +634,13 @@ export function registerMastraExtendedRoutes(
     app.post(`${basePath}/harness/sessions/:sessionId/mode`, async (c) => {
       try {
         const sessionId = c.req.param("sessionId");
-        const body = (await c.req.json()) as { modeId?: "chat" | "plan" };
-        if (body.modeId !== "chat" && body.modeId !== "plan") {
-          return c.json({ error: "modeId must be 'chat' or 'plan'" }, 400);
+        const parsed = HarnessModeRequestSchema.safeParse(
+          await c.req.json().catch(() => null),
+        );
+        if (!parsed.success) {
+          return c.json({ error: parsed.error.flatten() }, 400);
         }
-        const updated = await harness.switchSessionMode(sessionId, body.modeId);
+        const updated = await harness.switchSessionMode(sessionId, parsed.data.modeId);
         return c.json(updated);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -605,22 +673,14 @@ export function registerMastraExtendedRoutes(
 
     app.post(`${basePath}/harness/browser/navigate`, async (c) => {
       try {
-        const body = (await c.req.json()) as {
-          url?: string;
-          title?: string;
-          threadId?: string;
-          openInHost?: boolean;
-          browserApp?: string;
-        };
-        if (!body.url) {
-          return c.json({ error: "url is required" }, 400);
+        const parsed = BrowserNavigateRequestSchema.safeParse(
+          await c.req.json().catch(() => null),
+        );
+        if (!parsed.success) {
+          return c.json({ error: parsed.error.flatten() }, 400);
         }
         const result = await harness.getBrowser().navigate({
-          url: body.url,
-          title: body.title,
-          threadId: body.threadId,
-          openInHost: body.openInHost,
-          browserApp: body.browserApp,
+          ...parsed.data,
           source: "user",
         });
         return c.json(result);
@@ -630,11 +690,16 @@ export function registerMastraExtendedRoutes(
     });
 
     app.post(`${basePath}/harness/browser/close`, async (c) => {
-      const body = (await c.req.json().catch(() => ({}))) as { threadId?: string };
+      const parsed = BrowserCloseRequestSchema.safeParse(
+        await c.req.json().catch(() => ({})),
+      );
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
       const browser = harness.getBrowser();
-      if (body.threadId) {
-        await browser.closeThreadSession(body.threadId);
-        return c.json({ closed: true, threadId: body.threadId });
+      if (parsed.data.threadId) {
+        await browser.closeThreadSession(parsed.data.threadId);
+        return c.json({ closed: true, threadId: parsed.data.threadId });
       }
       await browser.close();
       return c.json({ closed: true, status: browser.status });

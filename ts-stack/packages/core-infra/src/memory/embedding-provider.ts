@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { embedMany, type EmbeddingModel } from "ai";
 import type { CoreConfig } from "../config.ts";
 import { computeLocalEmbedding, EMBEDDING_DIM } from "./local-embedder.ts";
 
@@ -35,10 +36,7 @@ export interface BatchEmbeddingResult {
   model: string;
 }
 
-const MAX_CACHE_ENTRIES = 256;
-const BATCH_CHUNK_SIZE = 32;
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
-const FAILURE_COOLDOWN_MS = 30_000;
 
 function normalizeL2(vec: number[]): number[] {
   let normSq = 0;
@@ -63,28 +61,26 @@ function fitDimensions(vec: number[], targetDim = EMBEDDING_DIM): number[] {
 
 /**
  * Dual-mode Embedding Provider:
- * 1. Uses a real neural OpenAI-compatible `/embeddings` endpoint when a custom
- *    `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` is configured.
- * 2. Automatically falls back to zero-dependency 2304-dim `computeLocalEmbedding`
- *    when no endpoint is configured, offline, or on transient API error
- *    (with a 30s circuit-breaker cooldown).
+ * 1. Uses a real neural OpenAI-compatible `/embeddings` endpoint through
+ *    `createOpenAICompatible(...).textEmbeddingModel()` + AI SDK `embedMany`
+ *    (which owns batching and request serialization).
+ * 2. Falls back to the zero-dependency 2304-dim `computeLocalEmbedding` hash
+ *    embedder when no endpoint is configured or a request fails.
  *
  * The default endpoint is the bundled `infra/mlx-embeddings/server.py` on
  * `:8081`, serving `mlx-community/embeddinggemma-2-8bit` (native 2304 dims).
  * mlx-embeddings applies EmbeddingGemma's task prompts server-side; DeepSeek
  * itself has no embeddings API, so none of the chat traffic is reused for
- * embeddings; when the local server is unavailable the provider falls back to
- * the built-in hash embedder.
+ * embeddings.
  */
 export class EmbeddingProvider {
   private readonly endpoint: string | null;
-  private readonly apiKey: string | null;
   private readonly model: string;
   private readonly providerName: string;
   private readonly dimensions: number;
   private readonly timeoutMs: number;
-  private readonly cache = new Map<string, number[]>();
-  private circuitOpenUntil = 0;
+  private readonly remoteModel: EmbeddingModel<string> | null;
+  private readonly usesE5Prefix: boolean;
 
   constructor(config?: Partial<CoreConfig>) {
     this.dimensions = config?.EMBEDDING_DIMENSIONS ?? EMBEDDING_DIM;
@@ -95,21 +91,25 @@ export class EmbeddingProvider {
     const hasCustomEndpoint = Boolean(customBase) && Boolean(customKey);
 
     if (hasCustomEndpoint && customBase) {
-      this.endpoint = `${customBase.replace(/\/+$/, "")}/embeddings`;
-      this.apiKey = customKey ?? null;
-      this.model = config?.EMBEDDING_MODEL?.trim() || "text-embedding-3-small";
+      const baseURL = customBase.replace(/\/+$/, "");
+      const modelId = config?.EMBEDDING_MODEL?.trim() || "text-embedding-3-small";
+      this.endpoint = `${baseURL}/embeddings`;
+      this.model = modelId;
       this.providerName = "custom-embeddings";
+      this.remoteModel = createOpenAICompatible({
+        name: "matrix-embeddings",
+        baseURL,
+        apiKey: customKey,
+      }).textEmbeddingModel(modelId);
     } else {
       this.endpoint = null;
-      this.apiKey = null;
       this.model = "local-feature-hash-2304";
       this.providerName = "local-fallback";
+      this.remoteModel = null;
     }
     // E5 models need "query: " / "passage: " prefixes (see EmbeddingInputKind).
     this.usesE5Prefix = /(^|[^a-z0-9])e5([^a-z0-9]|$)/i.test(this.model);
   }
-
-  private readonly usesE5Prefix: boolean;
 
   /**
    * Prepends the E5 instruction prefix when the active model requires it.
@@ -122,7 +122,7 @@ export class EmbeddingProvider {
   }
 
   getInfo(): EmbeddingInfo {
-    const neuralActive = Boolean(this.endpoint) && Date.now() >= this.circuitOpenUntil;
+    const neuralActive = Boolean(this.remoteModel);
     return {
       mode: neuralActive ? "neural" : "local-fallback",
       provider: neuralActive ? this.providerName : "local-fallback",
@@ -132,16 +132,29 @@ export class EmbeddingProvider {
     };
   }
 
-  private cacheKey(text: string): string {
-    return createHash("sha256").update(`${this.model}:${text}`).digest("hex");
-  }
-
-  private setCache(key: string, vec: number[]): void {
-    this.cache.set(key, vec);
-    if (this.cache.size > MAX_CACHE_ENTRIES) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest !== undefined) this.cache.delete(oldest);
-    }
+  /**
+   * Exposes this provider as an AI SDK `EmbeddingModelV2<string>` so Mastra
+   * (`@mastra/memory`) can consume it without a bespoke adapter. The only
+   * Matrix-specific logic is the E5 prefix and the local fallback, both of
+   * which `embedBatch` already owns.
+   */
+  asEmbeddingModel(input: EmbeddingInputKind = "passage"): EmbeddingModel<string> {
+    const info = this.getInfo();
+    return {
+      specificationVersion: "v2",
+      provider: info.provider,
+      modelId: info.model,
+      maxEmbeddingsPerCall: 32,
+      supportsParallelCalls: true,
+      doEmbed: async ({ values }: { values: string[] }) => {
+        const batch = await this.embedBatch(values, { input });
+        const tokens = values.reduce(
+          (sum, value) => sum + Math.max(1, Math.ceil(value.length / 4)),
+          0,
+        );
+        return { embeddings: batch.vectors, usage: { tokens } };
+      },
+    };
   }
 
   async embed(text: string, options?: EmbeddingOptions): Promise<EmbeddingResult> {
@@ -163,101 +176,37 @@ export class EmbeddingProvider {
       return { vectors: [], provider: info.provider, model: info.model };
     }
 
-    const canCallRemote =
-      Boolean(this.endpoint) && Boolean(this.apiKey) && Date.now() >= this.circuitOpenUntil;
+    const localFallback = (): BatchEmbeddingResult => ({
+      vectors: texts.map((text) => computeLocalEmbedding(text)),
+      provider: "local-fallback",
+      model: "local-feature-hash-2304",
+    });
 
-    if (!canCallRemote || !this.endpoint || !this.apiKey) {
-      return {
-        vectors: texts.map((t) => computeLocalEmbedding(t)),
-        provider: "local-fallback",
-        model: "local-feature-hash-2304",
-      };
-    }
+    if (!this.remoteModel) return localFallback();
 
-    const results: Array<number[] | null> = new Array(texts.length).fill(null);
-    const missingIndices: number[] = [];
-    const missingTexts: string[] = [];
-
-    for (let i = 0; i < texts.length; i++) {
-      const text = (texts[i] ?? "").slice(0, 8000);
-      // The E5 prefix is part of the remote input (and therefore of the cache
-      // key), so "query:" and "passage:" variants never collide.
-      const inputText = this.applyE5Prefix(text, kind);
-      const key = this.cacheKey(inputText);
-      const cached = this.cache.get(key);
-      if (cached) {
-        results[i] = cached;
-      } else {
-        missingIndices.push(i);
-        missingTexts.push(inputText || " ");
-      }
-    }
-
-    if (missingTexts.length === 0) {
-      return {
-        vectors: results.map((v, idx) => v ?? computeLocalEmbedding(texts[idx] ?? "")),
-        provider: this.providerName,
-        model: this.model,
-      };
-    }
+    // The E5 prefix is part of the remote input, so "query:" and "passage:"
+    // variants never collide.
+    const values = texts.map((text) => this.applyE5Prefix((text ?? "").slice(0, 8000) || " ", kind));
 
     try {
-      for (let start = 0; start < missingTexts.length; start += BATCH_CHUNK_SIZE) {
-        const chunkTexts = missingTexts.slice(start, start + BATCH_CHUNK_SIZE);
-        const chunkIndices = missingIndices.slice(start, start + BATCH_CHUNK_SIZE);
-
-        const response = await fetch(this.endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${this.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: this.model,
-            input: chunkTexts,
-          }),
-          signal: AbortSignal.timeout(this.timeoutMs),
-        });
-
-        if (!response.ok) {
-          throw new Error(`Embeddings HTTP ${response.status}`);
-        }
-
-        const payload = (await response.json()) as {
-          data?: Array<{ index?: number; embedding?: number[] }>;
-        };
-        const data = payload.data ?? [];
-        if (data.length !== chunkTexts.length) {
-          throw new Error(`Embeddings length mismatch: expected ${chunkTexts.length}, got ${data.length}`);
-        }
-
-        // OpenAI-compatible responses include `index`
-        const sorted = [...data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-        for (let j = 0; j < sorted.length; j++) {
-          const rawVec = sorted[j]?.embedding;
-          const originalIdx = chunkIndices[j]!;
-          const rawText = chunkTexts[j]!;
-          if (!Array.isArray(rawVec) || rawVec.length === 0) {
-            throw new Error("Invalid embedding vector returned");
-          }
-          const fitted = fitDimensions(rawVec, this.dimensions);
-          results[originalIdx] = fitted;
-          this.setCache(this.cacheKey(rawText), fitted);
-        }
+      const { embeddings } = await embedMany({
+        model: this.remoteModel,
+        values,
+        // A failed remote call degrades immediately to the local hash embedder
+        // instead of blocking a chat turn on long retry backoff.
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (embeddings.length !== texts.length) {
+        return localFallback();
       }
-
       return {
-        vectors: results.map((v, idx) => v ?? computeLocalEmbedding(texts[idx] ?? "")),
+        vectors: embeddings.map((vector) => fitDimensions(vector, this.dimensions)),
         provider: this.providerName,
         model: this.model,
       };
     } catch {
-      this.circuitOpenUntil = Date.now() + FAILURE_COOLDOWN_MS;
-      return {
-        vectors: texts.map((t) => computeLocalEmbedding(t)),
-        provider: "local-fallback",
-        model: "local-feature-hash-2304",
-      };
+      return localFallback();
     }
   }
 }

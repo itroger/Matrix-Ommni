@@ -30,7 +30,10 @@ let package = Package(
                 // NOTE: Resources/WebAssets is a pure build artifact
                 // (git-ignored) — WebViewBundlePlugin regenerates it as a
                 // prebuild command so it can never silently go stale.
-                .copy("Resources/WebAssets")
+                .copy("Resources/WebAssets"),
+                // Brand logos (Gemma / DeepSeek / FLUX) as native vector
+                // assets, so SwiftUI no longer parses SVG path data at runtime.
+                .process("Resources/BrandLogos.xcassets")
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

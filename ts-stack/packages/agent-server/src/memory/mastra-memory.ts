@@ -8,14 +8,11 @@ import {
   TokenLimiterProcessor,
   ToolCallFilter,
   type InputProcessorOrWorkflow,
-  type ProcessInputArgs,
-  type Processor,
 } from "@mastra/core/processors";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import type { MastraVector } from "@mastra/core/vector";
 import {
   Memory,
-  summarizeConversation,
   type SummarizeConversationResult,
   type SummarizeModel,
 } from "@mastra/memory";
@@ -136,11 +133,6 @@ export interface MemoryEngineStatus {
       defaultLocalLimit: number;
       defaultCloudLimit: number;
     };
-    conversationSummarizer: {
-      enabled: boolean;
-      thresholdTokens: number;
-      keepRecentMessages: number;
-    };
   };
   observationalMemory: {
     enabled: boolean;
@@ -236,25 +228,7 @@ export function createMastraEmbeddingModel(
   embedder: EmbeddingProvider,
   input: "passage" | "query" = "passage",
 ): MastraEmbeddingModelV2 {
-  const info = embedder.getInfo();
-  return {
-    specificationVersion: "v2",
-    provider: info.provider,
-    modelId: info.model,
-    maxEmbeddingsPerCall: 32,
-    supportsParallelCalls: true,
-    async doEmbed({ values }: { values: string[] }) {
-      const batch = await embedder.embedBatch(values, { input });
-      const estimatedTokens = values.reduce(
-        (sum: number, value: string) => sum + Math.max(1, Math.ceil(value.length / 4)),
-        0,
-      );
-      return {
-        embeddings: batch.vectors,
-        usage: { tokens: estimatedTokens },
-      };
-    },
-  };
+  return embedder.asEmbeddingModel(input) as unknown as MastraEmbeddingModelV2;
 }
 
 /**
@@ -281,99 +255,6 @@ export function extractMastraMessageText(message: MastraDBMessage): string {
   return "";
 }
 
-function estimateMessageTokens(message: MastraDBMessage): number {
-  const text = extractMastraMessageText(message);
-  return Math.max(4, Math.ceil(text.length / 3.5) + 8);
-}
-
-export interface ConversationSummarizerOptions {
-  /** Model used by `@mastra/memory`'s `summarizeConversation()`. */
-  model: SummarizeModel;
-  /** Trigger summarization when remembered messages exceed this token estimate. */
-  thresholdTokens: number;
-  /** Number of most recent messages to preserve verbatim after summarizing older turns. */
-  keepRecentMessages?: number;
-  /** Extra guidance appended to the summarizer's system prompt. */
-  instructions?: string;
-}
-
-/**
- * Custom Mastra Input Processor that condenses older conversation history into
- * a compact summary system message using `@mastra/memory`'s `summarizeConversation()`
- * when a thread's estimated history tokens cross `thresholdTokens`.
- *
- * Runs before `TokenLimiterProcessor` so older context is summarized rather
- * than abruptly dropped when approaching the model's context window.
- */
-export class ConversationSummarizerProcessor implements Processor<"conversation-summarizer"> {
-  readonly id = "conversation-summarizer" as const;
-  readonly name = "Conversation Summarizer";
-  private readonly model: SummarizeModel;
-  private readonly thresholdTokens: number;
-  private readonly keepRecentMessages: number;
-  private readonly instructions?: string;
-
-  constructor(options: ConversationSummarizerOptions) {
-    this.model = options.model;
-    this.thresholdTokens = Math.max(512, options.thresholdTokens);
-    this.keepRecentMessages = Math.max(2, options.keepRecentMessages ?? 6);
-    this.instructions = options.instructions;
-  }
-
-  async processInput({
-    messages,
-    messageList,
-    abortSignal,
-  }: ProcessInputArgs): Promise<typeof messageList> {
-    const nonSystem = messages.filter((m) => m.role !== "system");
-    if (nonSystem.length <= this.keepRecentMessages + 1) {
-      return messageList;
-    }
-
-    const totalTokens = nonSystem.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
-    if (totalTokens <= this.thresholdTokens) {
-      return messageList;
-    }
-
-    const splitIndex = nonSystem.length - this.keepRecentMessages;
-    const olderMessages = nonSystem.slice(0, splitIndex);
-    if (olderMessages.length === 0) {
-      return messageList;
-    }
-
-    try {
-      const result = await summarizeConversation({
-        model: this.model,
-        messages: olderMessages,
-        instructions:
-          this.instructions ??
-          "Condense the earlier turns of this conversation into concise bullet points preserving key facts, decisions, user preferences, and unresolved tasks.",
-        abortSignal,
-      });
-
-      const summaryText = result.summary?.trim();
-      if (!summaryText) {
-        return messageList;
-      }
-
-      const idsToDrop = olderMessages.map((m) => m.id).filter(Boolean);
-      if (idsToDrop.length > 0 && typeof messageList.removeByIds === "function") {
-        messageList.removeByIds(idsToDrop);
-      }
-
-      messageList.addSystem(
-        `## Earlier Conversation Summary (Auto-Condensed)\n${summaryText}`,
-        "conversation-summary",
-      );
-    } catch {
-      // Non-fatal: if summarization fails (e.g. local model busy or offline),
-      // TokenLimiterProcessor downstream will safely trim to fit the window.
-    }
-
-    return messageList;
-  }
-}
-
 /**
  * Unified Memory Engine powered by `@mastra/memory` + `@mastra/pg` +
  * `@mastra/core/processors`.
@@ -383,8 +264,14 @@ export class ConversationSummarizerProcessor implements Processor<"conversation-
  * - Automatic thread & message history lifecycle (`Memory` + `PostgresStore`)
  * - Structured Working Memory template (`scope: "resource"`, built-in `WorkingMemory` processor & `updateWorkingMemory` tool)
  * - Automatic pgvector Semantic Recall (`MatrixPgVector` + `EmbeddingProvider` V2 adapter)
- * - Input Processor pipeline (`ToolCallFilter`, `ConversationSummarizerProcessor`, `TokenLimiterProcessor`)
+ * - Input Processor pipeline (`ToolCallFilter`, `TokenLimiterProcessor`)
+ * - Native Observational Memory for older-turn condensation
  * - Thread summarization (`Memory.summarizeThread()`)
+ *
+ * Transcript ownership: `PgVectorStore`'s `sessions`/`messages` tables are the
+ * single primary transcript (API/UI history). Mastra threads/messages are a
+ * derived recall index kept in sync here; this engine is never used to serve
+ * `GET /sessions/:id`.
  */
 export class MatrixMemoryEngine {
   private readonly config: CoreConfig;
@@ -552,17 +439,16 @@ export class MatrixMemoryEngine {
    * Builds the Memory Input Processors pipeline attached to the Chat Agent:
    * 1. `ToolCallFilter` — strips verbose historical tool calls/results while
    *    preserving recent tool steps and compact model outputs.
-   * 2. `ConversationSummarizerProcessor` (optional, when a summarization model
-   *    is provided) — condenses older turns via `@mastra/memory`'s
-   *    `summarizeConversation()` before token truncation occurs.
-   * 3. `TokenLimiterProcessor` — enforces the model's context token budget at
+   * 2. `TokenLimiterProcessor` — enforces the model's context token budget at
    *    the provider prompt stage without mutating stored messages.
+   *
+   * Older-turn condensation is owned by `@mastra/memory`'s native
+   * Observational Memory (configured in the constructor), not a bespoke
+   * summarization processor.
    */
   buildInputProcessors(options?: {
     tokenLimit?: number;
     isLocal?: boolean;
-    summarizerModel?: SummarizeModel;
-    enableSummarizer?: boolean;
     filterAfterToolSteps?: number;
     excludedTools?: string[];
   }): InputProcessorOrWorkflow[] {
@@ -583,26 +469,6 @@ export class MatrixMemoryEngine {
         preserveModelOutput: true,
       }),
     ];
-
-    // Avoid double-summarizing when `@mastra/memory`'s native Observational
-    // Memory is active, unless the caller explicitly forces `enableSummarizer: true`.
-    const shouldAttachSummarizer =
-      options?.summarizerModel &&
-      (options.enableSummarizer === true ||
-        (options.enableSummarizer !== false && !this.observationalMemoryActive));
-
-    if (shouldAttachSummarizer && options?.summarizerModel) {
-      processors.push(
-        new ConversationSummarizerProcessor({
-          model: options.summarizerModel,
-          thresholdTokens: Math.min(
-            this.config.MEMORY_SUMMARIZE_THRESHOLD_TOKENS,
-            Math.max(2048, Math.floor(tokenLimit * 0.75)),
-          ),
-          keepRecentMessages: 6,
-        }),
-      );
-    }
 
     processors.push(
       new TokenLimiterProcessor({
@@ -937,11 +803,6 @@ export class MatrixMemoryEngine {
             16_384,
             Math.min(128_000, Math.floor(this.config.DEEPSEEK_CONTEXT_WINDOW * 0.25)),
           ),
-        },
-        conversationSummarizer: {
-          enabled: true,
-          thresholdTokens: this.config.MEMORY_SUMMARIZE_THRESHOLD_TOKENS,
-          keepRecentMessages: 6,
         },
       },
       observationalMemory: {

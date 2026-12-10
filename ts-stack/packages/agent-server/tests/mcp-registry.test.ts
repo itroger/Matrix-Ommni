@@ -182,7 +182,9 @@ await server.startStdio();
       const mounted = await hub.mountServer({
         id: "echo",
         command: process.execPath,
-        args: ["-e", inlineServerCode],
+        // `bun -e` resolves bare imports from its cwd, so pin it to the
+        // agent-server package regardless of where the test runner started.
+        args: ["--cwd", join(import.meta.dir, ".."), "-e", inlineServerCode],
       });
       expect(mounted).toEqual(["echo.ping"]);
 

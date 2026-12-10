@@ -57,6 +57,13 @@ export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
  * PostgreSQL-backed persistence for Matrix sessions, messages, approval
  * requests, RAG documents, and APNs push devices.
  *
+ * Transcript ownership is explicit: `sessions` + `messages` in this class are
+ * the SINGLE primary transcript store (ordered parts, attachments, platform,
+ * code-mode history). `@mastra/pg`'s `mastra_threads` / `mastra_messages` are a
+ * derived semantic-recall + working-memory index that never feeds
+ * `GET /sessions/:id`; `MatrixMemoryEngine` mirrors session lifecycle into that
+ * index so semantic recall stays consistent.
+ *
  * Long-term memory, workflow snapshots, evals, and telemetry are owned by
  * `@mastra/pg` `PostgresStore` via `MatrixMemoryEngine` — they intentionally
  * have no mirror in this class.

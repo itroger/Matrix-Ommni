@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
-import { Agent, type MastraDBMessage } from "@mastra/core/agent";
-import { MessageList } from "@mastra/core/agent/message-list";
+import { Agent } from "@mastra/core/agent";
 import { TokenLimiterProcessor, ToolCallFilter } from "@mastra/core/processors";
 import { InMemoryStore } from "@mastra/core/storage";
 import {
@@ -20,7 +19,6 @@ import {
 import { PgVector } from "@mastra/pg";
 import { EmbeddingProvider, loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
 import {
-  ConversationSummarizerProcessor,
   MATRIX_WORKING_MEMORY_TEMPLATE,
   MatrixMemoryEngine,
   MatrixPgVector,
@@ -359,7 +357,6 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     const processors = engine.buildInputProcessors({
       isLocal: true,
       tokenLimit: 4096,
-      enableSummarizer: false,
       filterAfterToolSteps: 1,
     });
 
@@ -434,61 +431,6 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     const serialized = JSON.stringify(filtered!.prompt);
     expect(serialized).not.toContain("old-call-1");
     expect(serialized).toContain("recent-call-2");
-  });
-
-  test("ConversationSummarizerProcessor condenses older turns via @mastra/memory summarizeConversation()", async () => {
-    const { model } = createMockLanguageModel(
-      () =>
-        "<observations>\nDate: 2026-12-10\n- User wants to migrate from custom PgVectorStore to @mastra/memory.\n- Decided to keep halfvec(2304) indexing.\n</observations>",
-    );
-
-    const processor = new ConversationSummarizerProcessor({
-      model,
-      thresholdTokens: 512,
-      keepRecentMessages: 2,
-    });
-
-    const messages: MastraDBMessage[] = Array.from({ length: 8 }, (_, idx) => ({
-      id: `msg-${idx + 1}`,
-      role: idx % 2 === 0 ? "user" : "assistant",
-      createdAt: new Date(Date.now() + idx * 1000),
-      threadId: "thread-sum",
-      resourceId: "test-user",
-      content: {
-        format: 2,
-        parts: [
-          {
-            type: "text",
-            text: `Turn ${idx + 1}: Detailed architecture discussion about Mastra memory processors, token trimming, and pgvector embeddings. `.repeat(
-              8,
-            ),
-          },
-        ],
-      },
-    }));
-
-    const messageList = new MessageList({ threadId: "thread-sum", resourceId: "test-user" });
-    messageList.add(messages, "memory");
-
-    await processor.processInput({
-      messages,
-      messageList,
-      systemMessages: [],
-      state: {},
-      abort: (() => {
-        throw new Error("aborted");
-      }) as any,
-      retryCount: 0,
-    });
-
-    const remaining = messageList.get.all.db();
-    expect(remaining.length).toBe(2);
-    expect(remaining.map((m) => m.id)).toEqual(["msg-7", "msg-8"]);
-
-    const sysMessages = messageList.getAllSystemMessages();
-    expect(
-      sysMessages.some((m) => String(m.content).includes("Earlier Conversation Summary")),
-    ).toBe(true);
   });
 
   test("summarizeThread summarizes stored thread history via Memory.summarizeThread()", async () => {

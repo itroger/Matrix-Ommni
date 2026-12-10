@@ -1,4 +1,31 @@
-import type { SVGProps } from "react";
+import {
+  ArrowUp,
+  AudioWaveform,
+  Cpu,
+  Ellipsis,
+  FileDiff,
+  Folder,
+  Globe,
+  Lock,
+  type LucideProps,
+  MessageSquare,
+  Mic,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  Square,
+  Sun,
+  Trash2,
+  Undo2,
+  Volume2,
+  X,
+} from "lucide-react";
+import type { ComponentType, SVGProps } from "react";
 
 // Shared transcript icons live in @matrix-agent/markdown-renderer so the
 // WKWebView render bundle renders pixel-identical UI; re-export here for the
@@ -14,182 +41,34 @@ export {
 
 type IconProps = SVGProps<SVGSVGElement>;
 
-export function MicIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} {...props}>
-      <path d="M12 15.5a3.75 3.75 0 0 0 3.75-3.75v-5a3.75 3.75 0 1 0-7.5 0v5A3.75 3.75 0 0 0 12 15.5Z" />
-      <path strokeLinecap="round" d="M19 11.75a7 7 0 0 1-14 0" />
-      <path strokeLinecap="round" d="M12 18.75V21.5" />
-    </svg>
-  );
+/** Wraps a Lucide glyph so existing `IconProps` call sites keep working. */
+function lucide(Icon: ComponentType<LucideProps>, strokeWidth = 1.7) {
+  return function LucideIcon(props: IconProps) {
+    return <Icon size={24} strokeWidth={strokeWidth} {...props} />;
+  };
 }
 
-export function PlusIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} {...props}>
-      <path strokeLinecap="round" d="M12 5v14M5 12h14" />
-    </svg>
-  );
-}
-
-export function SearchIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <circle cx="11" cy="11" r="6.5" />
-      <path strokeLinecap="round" d="m16 16 4.2 4.2" />
-    </svg>
-  );
-}
-
-export function SidebarIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="2.5" />
-      <path d="M9 4v16" />
-    </svg>
-  );
-}
-
-export function PanelRightIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="2.5" />
-      <path d="M15 4v16" />
-    </svg>
-  );
-}
-
-export function SendIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m0 0-5.5 5.5M12 5l5.5 5.5" />
-    </svg>
-  );
-}
+export const MicIcon = lucide(Mic);
+export const PlusIcon = lucide(Plus);
+export const SearchIcon = lucide(Search);
+export const SidebarIcon = lucide(PanelLeft, 1.6);
+export const PanelRightIcon = lucide(PanelRight, 1.6);
+export const SendIcon = lucide(ArrowUp, 2);
+export const DiffIcon = lucide(FileDiff, 1.6);
+export const ChatIcon = lucide(MessageSquare, 1.6);
+export const LockIcon = lucide(Lock);
+export const UndoIcon = lucide(Undo2);
+export const RefreshIcon = lucide(RefreshCw, 1.65);
+export const PencilIcon = lucide(Pencil, 1.65);
+export const TrashIcon = lucide(Trash2, 1.65);
+export const MoreHorizontalIcon = lucide(Ellipsis);
+export const FolderIcon = lucide(Folder, 1.65);
+export const ArrowUpIcon = lucide(ArrowUp);
+export const CpuIcon = lucide(Cpu, 1.6);
+export const GlobeIcon = lucide(Globe, 1.6);
 
 export function StopIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
-      <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
-    </svg>
-  );
-}
-
-export function DiffIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h8M8 12h5M8 17h8M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13Z" />
-    </svg>
-  );
-}
-
-export function ChatIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M5 18.5V6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H9l-4 2.5Z" />
-    </svg>
-  );
-}
-
-export function LockIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path strokeLinecap="round" d="M8 11V8a4 4 0 0 1 8 0v3" />
-    </svg>
-  );
-}
-
-export function UndoIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M9 14 4 9l5-5" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-    </svg>
-  );
-}
-
-export function RefreshIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v5h5" />
-    </svg>
-  );
-}
-
-export function PencilIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} {...props}>
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M16.862 3.487a2.1 2.1 0 0 1 2.97 2.97L8.25 18.04 4 19.25l1.21-4.25L16.862 3.487Z"
-      />
-    </svg>
-  );
-}
-
-export function TrashIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M10 11v6M14 11v6" />
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7"
-      />
-    </svg>
-  );
-}
-
-export function MoreHorizontalIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
-      <circle cx="6" cy="12" r="1.5" />
-      <circle cx="12" cy="12" r="1.5" />
-      <circle cx="18" cy="12" r="1.5" />
-    </svg>
-  );
-}
-
-export function FolderIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} {...props}>
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M3.75 7.5A2.25 2.25 0 0 1 6 5.25h3.879a2.25 2.25 0 0 1 1.59.659l1.122 1.122a2.25 2.25 0 0 0 1.59.659H18A2.25 2.25 0 0 1 20.25 9.94v6.81A2.25 2.25 0 0 1 18 19H6a2.25 2.25 0 0 1-2.25-2.25V7.5Z"
-      />
-    </svg>
-  );
-}
-
-export function ArrowUpIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m0 0-5 5m5-5 5 5" />
-    </svg>
-  );
-}
-
-export function CpuIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <rect x="6" y="6" width="12" height="12" rx="2" />
-      <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
-      <path strokeLinecap="round" d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" />
-    </svg>
-  );
-}
-
-export function GlobeIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.8 12h16.4M12 3.5c2.4 2.4 3.7 5.4 3.7 8.5s-1.3 6.1-3.7 8.5c-2.4-2.4-3.7-5.4-3.7-8.5s1.3-6.1 3.7-8.5Z" />
-    </svg>
-  );
+  return <Square size={24} fill="currentColor" strokeWidth={0} {...props} />;
 }
 
 // Brand icons for model sources — official vendor logos (see the brand-icon
@@ -416,37 +295,9 @@ export function modelBrandIcon(
   return source === "MLX" ? GemmaIcon : DeepSeekIcon;
 }
 
-export function XIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l12 12M18 6 6 18" />
-    </svg>
-  );
-}
-
-export function SunIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <circle cx="12" cy="12" r="4" />
-      <path
-        strokeLinecap="round"
-        d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
-      />
-    </svg>
-  );
-}
-
-export function MoonIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"
-      />
-    </svg>
-  );
-}
+export const XIcon = lucide(X, 2);
+export const SunIcon = lucide(Sun);
+export const MoonIcon = lucide(Moon);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Settings dialog section icons — the exact Apple SF Symbol vector outlines
@@ -523,37 +374,6 @@ export function SFTerminalIcon(props: IconProps) {
   );
 }
 
-export function SettingsIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"
-      />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-export function VolumeIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" strokeLinejoin="round" />
-      <path strokeLinecap="round" d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-      <path strokeLinecap="round" d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-    </svg>
-  );
-}
-
-export function WaveformIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} {...props}>
-      <path strokeLinecap="round" d="M4 10v4" />
-      <path strokeLinecap="round" d="M8 6v12" />
-      <path strokeLinecap="round" d="M12 3v18" />
-      <path strokeLinecap="round" d="M16 7v10" />
-      <path strokeLinecap="round" d="M20 10v4" />
-    </svg>
-  );
-}
+export const SettingsIcon = lucide(Settings);
+export const VolumeIcon = lucide(Volume2);
+export const WaveformIcon = lucide(AudioWaveform, 1.8);

@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { buffer as consumeStreamBuffer } from "node:stream/consumers";
 import { CompositeVoice, MastraVoice, type IMastraVoice } from "@mastra/core/voice";
 import { OpenAIVoice, type OpenAIConfig } from "@mastra/voice-openai";
 import { OpenAIRealtimeVoice } from "@mastra/voice-openai-realtime";
@@ -68,18 +69,7 @@ export async function streamToBuffer(
   if (input instanceof Uint8Array) {
     return Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   }
-
-  const chunks: Buffer[] = [];
-  for await (const chunk of input as AsyncIterable<Buffer | Uint8Array | string>) {
-    if (typeof chunk === "string") {
-      chunks.push(Buffer.from(chunk, "utf8"));
-    } else if (Buffer.isBuffer(chunk)) {
-      chunks.push(chunk);
-    } else {
-      chunks.push(Buffer.from(chunk));
-    }
-  }
-  return Buffer.concat(chunks);
+  return consumeStreamBuffer(input as NodeJS.ReadableStream);
 }
 
 function normalizeBaseUrl(url: string): string {

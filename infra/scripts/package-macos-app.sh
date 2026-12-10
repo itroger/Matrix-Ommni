@@ -86,80 +86,16 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "==> [3/4] Generating Matrix AppIcon.icns..."
-ICON_TMP="$(mktemp -d)"
-trap 'rm -rf "$ICON_TMP"' EXIT
-ICONSET_DIR="$ICON_TMP/AppIcon.iconset"
-mkdir -p "$ICONSET_DIR"
-
-swift -e '
-import AppKit
-
-let size: CGFloat = 1024
-let image = NSImage(size: NSSize(width: size, height: size))
-image.lockFocus()
-let ctx = NSGraphicsContext.current!.cgContext
-
-// Warm Obsidian rounded app icon background
-let bgRect = CGRect(x: 44, y: 44, width: size - 88, height: size - 88)
-let bgPath = CGPath(roundedRect: bgRect, cornerWidth: 210, cornerHeight: 210, transform: nil)
-ctx.setFillColor(CGColor(red: 0.102, green: 0.098, blue: 0.086, alpha: 1.0))
-ctx.addPath(bgPath)
-ctx.fillPath()
-
-// Subtle warm border
-ctx.setStrokeColor(CGColor(red: 0.29, green: 0.27, blue: 0.235, alpha: 0.8))
-ctx.setLineWidth(6)
-ctx.addPath(bgPath)
-ctx.strokePath()
-
-// Flip to top-left coordinates for Matrix 120x120 geometry
-ctx.translateBy(x: 112, y: size - 112)
-let s: CGFloat = 800.0 / 120.0
-ctx.scaleBy(x: s, y: -s)
-
-let ink = CGColor(red: 0.925, green: 0.906, blue: 0.875, alpha: 1.0)
-let accent = CGColor(red: 0.851, green: 0.467, blue: 0.341, alpha: 1.0)
-
-ctx.setFillColor(ink)
-// Left bracket
-ctx.addPath(CGPath(roundedRect: CGRect(x: 18, y: 20, width: 12, height: 80), cornerWidth: 4, cornerHeight: 4, transform: nil))
-ctx.fillPath()
-ctx.fill(CGRect(x: 24, y: 20, width: 18, height: 12))
-ctx.fill(CGRect(x: 24, y: 88, width: 18, height: 12))
-
-// Right bracket
-ctx.addPath(CGPath(roundedRect: CGRect(x: 90, y: 20, width: 12, height: 80), cornerWidth: 4, cornerHeight: 4, transform: nil))
-ctx.fillPath()
-ctx.fill(CGRect(x: 78, y: 20, width: 18, height: 12))
-ctx.fill(CGRect(x: 78, y: 88, width: 18, height: 12))
-
-// 2x2 Matrix blocks
-ctx.addPath(CGPath(roundedRect: CGRect(x: 42, y: 42, width: 15, height: 15), cornerWidth: 3, cornerHeight: 3, transform: nil))
-ctx.addPath(CGPath(roundedRect: CGRect(x: 42, y: 63, width: 15, height: 15), cornerWidth: 3, cornerHeight: 3, transform: nil))
-ctx.addPath(CGPath(roundedRect: CGRect(x: 63, y: 63, width: 15, height: 15), cornerWidth: 3, cornerHeight: 3, transform: nil))
-ctx.fillPath()
-
-// Top-right Terracotta accent block
-ctx.setFillColor(accent)
-ctx.addPath(CGPath(roundedRect: CGRect(x: 63, y: 42, width: 15, height: 15), cornerWidth: 3, cornerHeight: 3, transform: nil))
-ctx.fillPath()
-
-image.unlockFocus()
-if let tiff = image.tiffRepresentation,
-   let rep = NSBitmapImageRep(data: tiff),
-   let png = rep.representation(using: .png, properties: [:]) {
-  try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
-}
-' "$ICON_TMP/base.png"
-
-for sz in 16 32 128 256 512; do
-  sips -z "$sz" "$sz" "$ICON_TMP/base.png" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
-  double=$((sz * 2))
-  sips -z "$double" "$double" "$ICON_TMP/base.png" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
-done
-
-iconutil -c icns "$ICONSET_DIR" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+echo "==> [3/4] Installing Matrix AppIcon.icns..."
+# Committed vector-derived asset (apple-stack/macOS-App/Assets/AppIcon.icns)
+# replaces the previous inline Swift/CoreGraphics drawing step, so packaging
+# no longer compiles a throwaway icon renderer on every run.
+ICON_SOURCE="$MAC_PKG_DIR/Assets/AppIcon.icns"
+if [[ ! -f "$ICON_SOURCE" ]]; then
+  echo "Error: missing app icon asset at $ICON_SOURCE" >&2
+  exit 1
+fi
+cp "$ICON_SOURCE" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
 echo "==> [4/4] Ad-hoc signing $APP_NAME..."
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true

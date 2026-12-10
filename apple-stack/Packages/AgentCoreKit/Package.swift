@@ -13,9 +13,17 @@ let package = Package(
             targets: ["AgentCoreKit"]
         )
     ],
+    dependencies: [
+        // Spec-compliant SSE parsing over `URLSession.AsyncBytes` (line
+        // framing, CR/LF/CRLF, multi-line data, comments, reconnect ids).
+        .package(url: "https://github.com/mattt/EventSource.git", from: "1.4.0")
+    ],
     targets: [
         .target(
             name: "AgentCoreKit",
+            dependencies: [
+                .product(name: "EventSource", package: "EventSource")
+            ],
             swiftSettings: [
                 // Swift 6 strict concurrency: all models are Sendable; UI
                 // state stays isolated to @MainActor.

@@ -93,8 +93,8 @@ function fakeTransport(sends: ApnsSendInput[]) {
 }
 
 describe("createProviderToken", () => {
-  test("produces a decodable ES256 JWT with a raw 64-byte signature", () => {
-    const token = createProviderToken({
+  test("produces a decodable ES256 JWT with a raw 64-byte signature", async () => {
+    const token = await createProviderToken({
       keyId: "KEYID123",
       teamId: "TEAMID456",
       privateKeyPem: testKeyPem,

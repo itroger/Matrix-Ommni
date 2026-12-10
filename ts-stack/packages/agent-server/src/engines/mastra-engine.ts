@@ -86,7 +86,8 @@ export interface MastraEngineDeps {
  *   - Automatic thread & message history management (`memory: { thread, resource }`)
  *   - Structured resource-scoped Working Memory template (`WorkingMemory` processor + built-in `updateWorkingMemory` tool)
  *   - Automatic pgvector Semantic Recall (`SemanticRecall` processor)
- *   - Memory Input Processors (`ToolCallFilter`, `ConversationSummarizerProcessor`, `TokenLimiterProcessor`)
+ *   - Memory Input Processors (`ToolCallFilter`, `TokenLimiterProcessor`) with
+ *     native Observational Memory for older-turn condensation
  * - All registered MCP tools (macOS AppleScript Browser / Apps / Notes / Calendar / Git)
  */
 
@@ -395,7 +396,6 @@ export class MastraChatEngine {
           !pupAutoImage && !disableMemory
             ? this.deps.memoryEngine.buildInputProcessors({
                 isLocal: resolved.isLocal,
-                summarizerModel: resolved.model,
               })
             : [];
 
@@ -1144,8 +1144,8 @@ export class MastraChatEngine {
         // Send ONLY the current turn's user message: `@mastra/memory`
         // automatically loads thread history, injects structured Working Memory
         // and Semantic Recall, runs Memory Processors (`ToolCallFilter`,
-        // `ConversationSummarizerProcessor`, `TokenLimiterProcessor`), and
-        // persists the turn back to PostgreSQL.
+        // `TokenLimiterProcessor`) plus native Observational Memory, and
+        // persists the recall index back to PostgreSQL.
         const attachmentContent = this.buildUserContentWithAttachments(input, resolved.provider);
         const currentTurnInput:
           | string

@@ -1,4 +1,4 @@
-import { createSign } from "node:crypto";
+import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ClientHttp2Session } from "node:http2";
 import { connect as connectHttp2 } from "node:http2";
@@ -46,50 +46,41 @@ function base64Url(input: Buffer | string): string {
 }
 
 /**
- * Converts a DER-encoded ECDSA signature (SEQUENCE { r INTEGER, s INTEGER })
- * into the IEEE P1363 `r || s` form JOSE / APNs require (64 bytes for P-256).
- */
-function derSignatureToP1363(der: Buffer): Buffer {
-  // SEQUENCE (2 bytes header: 0x30 + length)
-  if (der[0] !== 0x30) throw new Error("Unexpected DER signature format");
-  let offset = 2;
-  const readInteger = (): Buffer => {
-    if (der[offset] !== 0x02) throw new Error("Unexpected DER signature format");
-    const length = der[offset + 1]!;
-    offset += 2;
-    let value = der.subarray(offset, offset + length);
-    offset += length;
-    // DER integers are signed: leading 0x00 padding byte must be stripped.
-    if (value[0] === 0) value = value.subarray(1);
-    // P-256 coordinates are exactly 32 bytes; left-pad shorter values.
-    return Buffer.concat([Buffer.alloc(32 - value.length), value]);
-  };
-  const r = readInteger();
-  const s = readInteger();
-  return Buffer.concat([r, s]);
-}
-
-/**
  * Builds the short-lived APNs provider JWT (`alg: ES256`).
  *
- * Apple requires the signature in IEEE P1363 `r || s` form; node:crypto
- * emits DER, so the signature is converted (`dsaEncoding: "ieee-p488"`
- * is unavailable under Bun's node:crypto shim).
+ * WebCrypto's ECDSA `sign()` already emits the IEEE P1363 `r || s` form JOSE
+ * requires (64 bytes for P-256), so no DER → P1363 conversion is needed.
+ * The .p8 key is PKCS#8, but tests (and some tooling) hand us SEC1 keys, so
+ * normalize through `createPrivateKey` before importing.
  */
-export function createProviderToken(input: {
+export async function createProviderToken(input: {
   keyId: string;
   teamId: string;
   privateKeyPem: string;
   issuedAt: number;
-}): string {
+}): Promise<string> {
   const header = base64Url(JSON.stringify({ alg: "ES256", kid: input.keyId }));
   const payload = base64Url(JSON.stringify({ iss: input.teamId, iat: input.issuedAt }));
+  const signingInput = `${header}.${payload}`;
 
-  const signer = createSign("SHA256");
-  signer.update(`${header}.${payload}`);
-  const signature = derSignatureToP1363(signer.sign(input.privateKeyPem));
+  const pkcs8 = createPrivateKey(input.privateKeyPem).export({
+    type: "pkcs8",
+    format: "der",
+  });
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pkcs8,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    key,
+    new TextEncoder().encode(signingInput),
+  );
 
-  return `${header}.${payload}.${signature.toString("base64url")}`;
+  return `${signingInput}.${Buffer.from(signature).toString("base64url")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +316,7 @@ export class ApnsPushService {
       devices.map(async (device) => {
         try {
           const headers: Record<string, string> = {
-            authorization: `bearer ${this.providerToken()}`,
+            authorization: `bearer ${await this.providerToken()}`,
             "apns-topic": this.topic,
             "apns-push-type": opts.pushType,
             "apns-priority": String(opts.priority),
@@ -414,7 +405,7 @@ export class ApnsPushService {
             host: this.host,
             path: `/3/device/${device.liveActivityToken}`,
             headers: {
-              authorization: `bearer ${this.providerToken()}`,
+              authorization: `bearer ${await this.providerToken()}`,
               "apns-topic": liveActivityTopic,
               "apns-push-type": "liveactivity",
               "apns-priority": "10",
@@ -439,13 +430,13 @@ export class ApnsPushService {
     );
   }
 
-  private providerToken(): string {
+  private async providerToken(): Promise<string> {
     // Apple allows provider tokens up to 1h; refresh at 45min.
     if (this.cachedToken && this.now() - this.cachedToken.issuedAt < 45 * 60) {
       return this.cachedToken.token;
     }
     const issuedAt = this.now();
-    const token = createProviderToken({
+    const token = await createProviderToken({
       keyId: this.keyId,
       teamId: this.teamId,
       privateKeyPem: this.loadPrivateKey(),

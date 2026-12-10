@@ -89,53 +89,54 @@ export function parseExternalMCPServersEnv(raw?: string): ExternalMCPServerConfi
     return [];
   }
 
-  const normalizeEntry = (id: string, entry: unknown): ExternalMCPServerConfig | null => {
-    if (!entry || typeof entry !== "object") return null;
-    const obj = entry as Record<string, unknown>;
-    const serverId = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : id.trim();
-    if (!serverId) return null;
-    const risk =
-      obj.defaultRiskLevel === "low" ||
-      obj.defaultRiskLevel === "medium" ||
-      obj.defaultRiskLevel === "high"
-        ? obj.defaultRiskLevel
-        : undefined;
-    const timeout =
-      typeof obj.timeout === "number" && Number.isFinite(obj.timeout) && obj.timeout > 0
-        ? obj.timeout
-        : undefined;
+  const stringMap = z
+    .record(z.unknown())
+    .optional()
+    .transform((value) =>
+      value
+        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, String(item)]))
+        : undefined,
+    );
 
-    if (typeof obj.command === "string" && obj.command.trim()) {
+  const ServerEntrySchema = z.object({
+    id: z.string().trim().min(1).optional(),
+    command: z.string().trim().min(1).optional(),
+    args: z
+      .array(z.unknown())
+      .optional()
+      .transform((value) => (value ?? []).map(String)),
+    env: stringMap,
+    url: z.string().trim().min(1).optional(),
+    headers: stringMap,
+    defaultRiskLevel: z.enum(["low", "medium", "high"]).optional(),
+    timeout: z.number().finite().positive().optional(),
+  });
+
+  const normalizeEntry = (id: string, entry: unknown): ExternalMCPServerConfig | null => {
+    const parsedEntry = ServerEntrySchema.safeParse(entry);
+    if (!parsedEntry.success) return null;
+    const server = parsedEntry.data;
+    const serverId = server.id ?? id.trim();
+    if (!serverId) return null;
+
+    if (server.command) {
       return {
         id: serverId,
-        command: obj.command.trim(),
-        args: Array.isArray(obj.args) ? obj.args.map(String) : [],
-        env:
-          obj.env && typeof obj.env === "object"
-            ? Object.fromEntries(
-                Object.entries(obj.env as Record<string, unknown>).map(([k, v]) => [k, String(v)]),
-              )
-            : undefined,
-        defaultRiskLevel: risk,
-        timeout,
+        command: server.command,
+        args: server.args,
+        env: server.env,
+        defaultRiskLevel: server.defaultRiskLevel,
+        timeout: server.timeout,
       };
     }
 
-    if (typeof obj.url === "string" && obj.url.trim()) {
+    if (server.url) {
       return {
         id: serverId,
-        url: obj.url.trim(),
-        headers:
-          obj.headers && typeof obj.headers === "object"
-            ? Object.fromEntries(
-                Object.entries(obj.headers as Record<string, unknown>).map(([k, v]) => [
-                  k,
-                  String(v),
-                ]),
-              )
-            : undefined,
-        defaultRiskLevel: risk,
-        timeout,
+        url: server.url,
+        headers: server.headers,
+        defaultRiskLevel: server.defaultRiskLevel,
+        timeout: server.timeout,
       };
     }
 

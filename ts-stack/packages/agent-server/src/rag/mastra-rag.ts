@@ -492,6 +492,14 @@ export class MatrixRagEngine {
     this.mastraEmbedder =
       options?.mastraEmbedder ??
       (options?.embedder ? createRagQueryEmbeddingModel(options.embedder) : undefined);
+    if (!options?.vectorStore && process.env.NODE_ENV === "production") {
+      // Production must share the PostgreSQL pgvector store; silently falling
+      // back to a per-process Map would make ingested knowledge vanish on
+      // restart and diverge between instances.
+      throw new Error(
+        "MatrixRagEngine requires a persistent MastraVector (pgvector) in production",
+      );
+    }
     this.vectorStore =
       options?.vectorStore ?? new InMemoryRagVectorStore(this.graphDimension);
     this.extractModelOverride = options?.extractModel;

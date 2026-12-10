@@ -1,0 +1,15 @@
+{
+  "originHash" : "a15b7671560e7e5b9995caa0c5b2d46c5ad01565dffa067ca81dea927dc80cc4",
+  "pins" : [
+    {
+      "identity" : "eventsource",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mattt/EventSource.git",
+      "state" : {
+        "revision" : "c3c9534a38895f13a6fd929ea18619c97f889631",
+        "version" : "1.6.1"
+      }
+    }
+  ],
+  "version" : 3
+}

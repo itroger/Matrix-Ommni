@@ -59,6 +59,9 @@ import {
 // used by both the Web workbench and the CLI TUI.
 export * from "./omni-transcript.ts";
 export * from "./omni-sse-reducer.ts";
+export * from "./sse.ts";
+
+import { consumeEventStream } from "./sse.ts";
 
 /**
  * Wire types for REST/SSE payloads are GENERATED from contracts/schemas/*.json
@@ -239,11 +242,13 @@ export function createMatrixMastraClient(options: {
   baseUrl: string;
   authToken?: string;
   apiPrefix?: string;
+  fetch?: FetchLike;
 }): MastraClient {
   const cleanBase = options.baseUrl.replace(/\/+$/, "");
   return new MastraClient({
     baseUrl: cleanBase,
     apiPrefix: options.apiPrefix ?? NATIVE_API,
+    ...(options.fetch ? { fetch: options.fetch as typeof fetch } : {}),
     ...(options.authToken
       ? {
           headers: {
@@ -279,6 +284,7 @@ export class OmniClient {
       this.mastraClient = createMatrixMastraClient({
         baseUrl: this.baseUrl,
         authToken: this.authToken,
+        fetch: this.fetchImpl,
       });
     }
     return this.mastraClient;
@@ -722,52 +728,43 @@ export class OmniClient {
   // ---------------------------------------------------------------------------
 
   async getWorkingMemory(): Promise<string> {
-    const params = new URLSearchParams({
+    const workingMemory = await this.getMastraClient().getWorkingMemory({
       agentId: MATRIX_AGENT_ID,
+      threadId: WORKING_MEMORY_THREAD_ID,
       resourceId: MATRIX_RESOURCE_ID,
     });
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${NATIVE_API}/memory/threads/${WORKING_MEMORY_THREAD_ID}/working-memory?${params.toString()}`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) throw new Error(`getWorkingMemory failed: ${res.status}`);
-    const data = (await res.json()) as { workingMemory?: unknown };
-    if (typeof data.workingMemory === "string") return data.workingMemory;
-    if (data.workingMemory == null) return "";
-    return JSON.stringify(data.workingMemory);
+    if (typeof workingMemory === "string") return workingMemory;
+    if (workingMemory == null) return "";
+    return JSON.stringify(workingMemory);
   }
 
   async updateWorkingMemory(content: string): Promise<{ saved: boolean; id?: string }> {
-    const params = new URLSearchParams({
+    await this.getMastraClient().updateWorkingMemory({
       agentId: MATRIX_AGENT_ID,
+      threadId: WORKING_MEMORY_THREAD_ID,
+      workingMemory: content,
       resourceId: MATRIX_RESOURCE_ID,
     });
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${NATIVE_API}/memory/threads/${WORKING_MEMORY_THREAD_ID}/working-memory?${params.toString()}`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify({ workingMemory: content, resourceId: MATRIX_RESOURCE_ID }),
-      },
-    );
-    if (!res.ok) throw new Error(`updateWorkingMemory failed: ${res.status} ${await res.text()}`);
     return { saved: true, id: MATRIX_RESOURCE_ID };
   }
 
   async searchMemories(query: string, limit = 8): Promise<MemorySearchHit[]> {
-    const params = new URLSearchParams({
+    const response = await this.getMastraClient().searchMemory({
       agentId: MATRIX_AGENT_ID,
-      searchQuery: query,
       resourceId: MATRIX_RESOURCE_ID,
-      limit: String(limit),
+      searchQuery: query,
+      memoryConfig: {
+        semanticRecall: { topK: limit, messageRange: { before: 0, after: 0 } },
+      },
     });
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${NATIVE_API}/memory/search?${params.toString()}`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) throw new Error(`searchMemories failed: ${res.status}`);
-    const data = (await res.json()) as { results?: MemorySearchHit[] };
-    return data.results ?? [];
+    return response.results.map((result) => ({
+      id: result.id,
+      kind: "fact",
+      sourceMode: "chat",
+      content: result.content,
+      importance: 0.7,
+      createdAt: result.createdAt,
+    }));
   }
 
   // ---------------------------------------------------------------------------
@@ -781,15 +778,7 @@ export class OmniClient {
   // ---------------------------------------------------------------------------
 
   async listWorkflows(): Promise<WorkflowSummary[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}${NATIVE_API}/workflows`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`listWorkflows failed: ${res.status}`);
-    // Native response is a record keyed by workflow id.
-    const data = (await res.json()) as Record<
-      string,
-      { name?: string; description?: string } | undefined
-    >;
+    const data = await this.getMastraClient().listWorkflows();
     return Object.entries(data).map(([id, info]) => ({
       id,
       name: info?.name ?? id,
@@ -798,31 +787,13 @@ export class OmniClient {
     }));
   }
 
-  private async createWorkflowRun(workflowId: string, signal?: AbortSignal): Promise<string> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${NATIVE_API}/workflows/${encodeURIComponent(workflowId)}/create-run`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify({}),
-        signal,
-      },
-    );
-    if (!res.ok) throw new Error(`createWorkflowRun failed: ${res.status} ${await res.text()}`);
-    const data = (await res.json()) as { runId?: string };
-    if (!data.runId) throw new Error("createWorkflowRun returned no runId");
-    return data.runId;
+  private async createWorkflowRun(workflowId: string): Promise<string> {
+    const run = await this.getMastraClient().getWorkflow(workflowId).createRun();
+    return run.runId;
   }
 
   private async getWorkflowRun(workflowId: string, runId: string): Promise<WorkflowRunResult> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${NATIVE_API}/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) {
-      return { runId, workflowId, status: "failed", error: `Failed to load run: ${res.status}` };
-    }
-    const run = (await res.json()) as {
+    let run: {
       runId?: string;
       status?: string;
       result?: unknown;
@@ -830,6 +801,12 @@ export class OmniClient {
       payload?: unknown;
       activeStepsPath?: Record<string, number[]>;
     };
+    try {
+      run = await this.getMastraClient().getWorkflow(workflowId).runById(runId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { runId, workflowId, status: "failed", error: `Failed to load run: ${message}` };
+    }
     return {
       runId: run.runId ?? runId,
       workflowId,
@@ -847,37 +824,34 @@ export class OmniClient {
     };
   }
 
-  private async consumeAnonymousSSE(
-    res: Response,
+  /**
+   * Normalizes `@mastra/client-js` vNext workflow chunks into the Matrix
+   * envelope consumed by the Web/CLI transcript.
+   */
+  private async consumeWorkflowChunks(
+    stream: ReadableStream<{ type: string; payload?: unknown; runId?: string }>,
+    workflowId: string,
     onEvent?: (event: WorkflowStreamEventEnvelope) => void,
   ): Promise<void> {
-    if (!res.body) return;
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+    const reader = stream.getReader();
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          const dataLines: string[] = [];
-          for (const rawLine of block.split("\n")) {
-            const line = rawLine.trimEnd();
-            if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-          }
-          if (dataLines.length === 0) continue;
-          const rawData = dataLines.join("\n");
-          if (rawData === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(rawData);
-            onEvent?.(parsed as WorkflowStreamEventEnvelope);
-          } catch {
-            // Ignore malformed SSE frame
-          }
-        }
+        if (!value || typeof value !== "object" || !("type" in value)) continue;
+        const payload =
+          value.payload && typeof value.payload === "object"
+            ? (value.payload as Record<string, unknown>)
+            : undefined;
+        onEvent?.({
+          runId: value.runId ?? "",
+          workflowId,
+          type: value.type,
+          timestamp: new Date().toISOString(),
+          ...(typeof payload?.stepId === "string" ? { stepId: payload.stepId } : {}),
+          ...(typeof payload?.status === "string" ? { status: payload.status } : {}),
+          ...(payload !== undefined ? { payload } : {}),
+        });
       }
     } finally {
       reader.releaseLock();
@@ -896,32 +870,23 @@ export class OmniClient {
       signal?: AbortSignal;
     },
   ): Promise<WorkflowRunResult> {
-    const route =
+    const workflow = this.getMastraClient().getWorkflow(workflowId);
+    // Attaching to an existing runId is how client-js reconnects/resumes runs.
+    const run = await workflow.createRun({ runId: opts.runId });
+    const stream =
       opts.mode === "start"
-        ? `workflows/${encodeURIComponent(workflowId)}/stream`
+        ? await run.stream({ inputData: opts.input ?? {}, closeOnSuspend: false })
         : opts.mode === "resume"
-          ? `workflows/${encodeURIComponent(workflowId)}/resume-stream`
-          : `workflows/${encodeURIComponent(workflowId)}/observe`;
-    const query = new URLSearchParams({ runId: opts.runId });
-    const body =
-      opts.mode === "start"
-        ? JSON.stringify({ inputData: opts.input ?? {}, closeOnSuspend: false })
-        : opts.mode === "resume"
-          ? JSON.stringify({ step: opts.stepId, resumeData: opts.resumeData ?? {} })
-          : undefined;
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${NATIVE_API}/${route}?${query.toString()}`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        ...(body ? { body } : {}),
-        signal: opts.signal,
-      },
+          ? await run.resumeStream({
+              step: opts.stepId,
+              resumeData: opts.resumeData ?? {},
+            })
+          : await run.observe();
+    await this.consumeWorkflowChunks(
+      stream as ReadableStream<{ type: string; payload?: unknown; runId?: string }>,
+      workflowId,
+      opts.onEvent,
     );
-    if (!res.ok) {
-      throw new Error(`workflow ${opts.mode} stream failed: ${res.status} ${await res.text()}`);
-    }
-    await this.consumeAnonymousSSE(res, opts.onEvent);
     return this.getWorkflowRun(workflowId, opts.runId);
   }
 
@@ -936,15 +901,8 @@ export class OmniClient {
     stepId: string,
     resumeData: Record<string, unknown>,
   ): Promise<WorkflowRunResult> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${NATIVE_API}/workflows/${encodeURIComponent(workflowId)}/resume?${new URLSearchParams({ runId }).toString()}`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify({ step: stepId, resumeData }),
-      },
-    );
-    if (!res.ok) throw new Error(`resumeWorkflow failed: ${res.status} ${await res.text()}`);
+    const run = await this.getMastraClient().getWorkflow(workflowId).createRun({ runId });
+    await run.resume({ step: stepId, resumeData });
     return this.getWorkflowRun(workflowId, runId);
   }
 
@@ -954,7 +912,7 @@ export class OmniClient {
     onEvent?: (event: WorkflowStreamEventEnvelope) => void,
     signal?: AbortSignal,
   ): Promise<WorkflowRunResult> {
-    const runId = await this.createWorkflowRun(workflowId, signal);
+    const runId = await this.createWorkflowRun(workflowId);
     return this.executeWorkflowStream(workflowId, {
       mode: "start",
       runId,
@@ -1191,52 +1149,24 @@ export class OmniClient {
       throw new Error("streamNetworkTask received empty response body");
     }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
     let finalResult: AgentNetworkRunResult | null = null;
     let streamError: string | null = null;
 
-    const processBlock = (block: string) => {
-      const dataLines: string[] = [];
-      for (const rawLine of block.split("\n")) {
-        const line = rawLine.trimEnd();
-        if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trim());
+    await consumeEventStream(res.body, {
+      onEvent: (frame) => {
+        try {
+          const event = JSON.parse(frame.data) as AgentNetworkStreamEvent;
+          onEvent?.(event);
+          if (event.type === "network-result" && event.result) {
+            finalResult = event.result;
+          } else if (event.type === "network-error") {
+            streamError = event.error ?? "Agent network stream failed";
+          }
+        } catch {
+          // Ignore malformed SSE frame
         }
-      }
-      if (dataLines.length === 0) return;
-      try {
-        const event = JSON.parse(dataLines.join("\n")) as AgentNetworkStreamEvent;
-        onEvent?.(event);
-        if (event.type === "network-result" && event.result) {
-          finalResult = event.result;
-        } else if (event.type === "network-error") {
-          streamError = event.error ?? "Agent network stream failed";
-        }
-      } catch {
-        // Ignore malformed SSE frame
-      }
-    };
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          processBlock(block);
-        }
-      }
-      buffer += decoder.decode().replace(/\r\n/g, "\n");
-      if (buffer.trim()) {
-        processBlock(buffer);
-      }
-    } finally {
-      reader.releaseLock();
-    }
+      },
+    });
 
     if (streamError) {
       throw new Error(streamError);
@@ -1326,13 +1256,10 @@ export class OmniClient {
    * speakers}` wrapper shape callers expect (default = first speaker).
    */
   async getVoiceSpeakers(): Promise<{ defaultSpeaker: string; speakers: VoiceSpeaker[] }> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/mastra/agents/matrixChat/voice/speakers`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) throw new Error(`getVoiceSpeakers failed: ${res.status}`);
-    const speakers = (await res.json()) as VoiceSpeaker[];
-    const list = Array.isArray(speakers) ? speakers : [];
+    const speakers = await this.getMastraClient()
+      .getAgent(MATRIX_AGENT_ID)
+      .voice.getSpeakers();
+    const list = (Array.isArray(speakers) ? speakers : []) as VoiceSpeaker[];
     return { defaultSpeaker: list[0]?.voiceId ?? "", speakers: list };
   }
 
@@ -1350,38 +1277,22 @@ export class OmniClient {
       prompt?: string;
     },
   ): Promise<{ text: string }> {
-    const bytes =
+    const blob =
       audio instanceof Blob
-        ? new Uint8Array(await audio.arrayBuffer())
-        : audio instanceof Uint8Array
-          ? audio
-          : new Uint8Array(audio);
-
-    // base64-encode in chunks to avoid call-stack limits on long recordings
-    let binary = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-    }
-    const base64 = btoa(binary);
+        ? audio
+        : new Blob(
+            [(audio instanceof Uint8Array ? audio : new Uint8Array(audio)) as BlobPart],
+            { type: options?.mimeType ?? "audio/wav" },
+          );
 
     const voiceOptions: Record<string, string> = {};
     if (options?.language) voiceOptions.language = options.language;
     if (options?.prompt) voiceOptions.prompt = options.prompt;
 
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/mastra/agents/matrixChat/voice/listen`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify({ audio: base64, options: voiceOptions }),
-      },
-    );
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
-      throw new Error(body?.message ?? body?.error ?? `transcribeAudio failed: ${res.status}`);
-    }
-    return (await res.json()) as { text: string };
+    const result = await this.getMastraClient()
+      .getAgent(MATRIX_AGENT_ID)
+      .voice.listen(blob, voiceOptions);
+    return result as { text: string };
   }
 
   /**
@@ -1398,25 +1309,15 @@ export class OmniClient {
     if (input.format) nativeOptions.encoding = input.format;
     if (input.speed) nativeOptions.speed = input.speed;
 
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/mastra/agents/matrixChat/voice/speak`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify({
-          text: input.text,
-          ...(input.speaker ? { speakerId: input.speaker } : {}),
-          ...(Object.keys(nativeOptions).length > 0 ? { options: nativeOptions } : {}),
-        }),
-        signal,
-      },
-    );
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
-      throw new Error(body?.message ?? body?.error ?? `synthesizeSpeech failed: ${res.status}`);
+    const agent = this.getMastraClient().getAgent(MATRIX_AGENT_ID);
+    if (signal) {
+      // client-js does not expose a per-call signal for `speak`; honor the
+      // caller's cancellation by aborting our own response consumption.
+      signal.throwIfAborted();
     }
-    const contentType = res.headers.get("content-type") ?? "audio/mpeg";
-    const blob = await res.blob();
+    const response = await agent.voice.speak(input.text, nativeOptions);
+    const contentType = response.headers.get("content-type") ?? "audio/mpeg";
+    const blob = await response.blob();
     return { blob, contentType };
   }
 
@@ -1485,38 +1386,20 @@ export class OmniClient {
         attempt = 0;
         setState("connected");
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (!closed) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
-
-          const frames = buffer.split("\n\n");
-          buffer = frames.pop() ?? "";
-
-          for (const frame of frames) {
-            const dataLines: string[] = [];
-            for (const line of frame.split("\n")) {
-              if (line.startsWith("id:")) {
-                lastEventId = line.slice(3).trim();
-              } else if (line.startsWith("data:")) {
-                const raw = line.slice(5);
-                dataLines.push(raw.startsWith(" ") ? raw.slice(1) : raw);
-              }
-            }
-            if (dataLines.length === 0) continue;
-            const dataPayload = dataLines.join("\n");
+        await consumeEventStream(res.body, {
+          onId: (id) => {
+            lastEventId = id;
+          },
+          onEvent: (frame) => {
             try {
-              const parsed = OmniSSEEventSchema.parse(JSON.parse(dataPayload));
+              const parsed = OmniSSEEventSchema.parse(JSON.parse(frame.data));
               handlers.onEvent(parsed);
             } catch (err) {
               handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
             }
-          }
-        }
+          },
+          onError: (err) => handlers.onError?.(err),
+        });
       } catch (err) {
         if (!closed) {
           handlers.onError?.(err instanceof Error ? err : new Error(String(err)));

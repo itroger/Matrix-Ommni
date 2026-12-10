@@ -1,3 +1,4 @@
+import EventSource
 import Foundation
 
 /// Swift 6 Strict-Concurrency SSE frame parser and auto-reconnecting stream.
@@ -74,47 +75,15 @@ public struct OmniSSEStream: Sendable {
                         onStateChange?(.connected)
                         retryDelaySeconds = 1.0
 
-                        var currentId: String?
-                        var dataLines: [String] = []
-                        var lineBuffer: [UInt8] = []
-                        lineBuffer.reserveCapacity(1024)
-
-                        // Note: Foundation's `bytes.lines` strips blank lines, which breaks SSE framing (`\n\n`).
-                        // Read raw bytes and split on `\n` (0x0A) so empty delimiter lines are preserved accurately.
-                        for try await byte in bytes {
+                        // `EventSource` owns SSE framing (LF/CRLF/CR, multi-line
+                        // data, comments) and surfaces one message at a time.
+                        for try await message in bytes.events {
                             if Task.isCancelled { break }
-                            if byte == 0x0A { // '\n'
-                                if lineBuffer.last == 0x0D { // strip trailing '\r'
-                                    lineBuffer.removeLast()
-                                }
-                                let line = String(decoding: lineBuffer, as: UTF8.self)
-                                lineBuffer.removeAll(keepingCapacity: true)
-
-                                if line.isEmpty {
-                                    if !dataLines.isEmpty {
-                                        let rawJSON = dataLines.joined(separator: "\n")
-                                        if let id = currentId { lastEventId = id }
-                                        if let event = Self.decodeEvent(from: rawJSON) {
-                                            continuation.yield(event)
-                                        }
-                                        dataLines.removeAll(keepingCapacity: true)
-                                        currentId = nil
-                                    }
-                                    continue
-                                }
-                                if line.hasPrefix(":") { continue }
-                                if line.hasPrefix("id:") {
-                                    currentId = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                                } else if line.hasPrefix("data:") {
-                                    let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                                    dataLines.append(payload)
-                                }
-                            } else {
-                                if lineBuffer.count >= Self.maxLineBytes {
-                                    lineBuffer.removeAll(keepingCapacity: false)
-                                    throw URLError(.dataLengthExceedsMaximum)
-                                }
-                                lineBuffer.append(byte)
+                            if let id = message.id, !id.isEmpty {
+                                lastEventId = id
+                            }
+                            if let event = Self.decodeEvent(from: message.data) {
+                                continuation.yield(event)
                             }
                         }
                     } catch {

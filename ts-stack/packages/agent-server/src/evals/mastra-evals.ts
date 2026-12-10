@@ -657,7 +657,8 @@ export class MatrixEvalsEngine {
         },
       } as Parameters<typeof scoresStore.saveScore>[0]);
     } catch {
-      // Storage may be unavailable in offline/mocked setups; in-memory records remain intact.
+      // Storage may be unavailable in offline/mocked setups; the in-memory
+      // ring buffer remains the fallback only when no Mastra instance exists.
     }
   }
 
@@ -1528,23 +1529,12 @@ export class MatrixEvalsEngine {
 
   async getSummary(limit = 30): Promise<EvalSummary> {
     const clampedLimit = Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS);
-    let combined = this.records;
-
-    if (combined.length < clampedLimit && this.mastra) {
-      const persisted = await this.loadPersistedRecords(MAX_EVAL_RECORDS);
-      if (persisted.length > 0) {
-        const seen = new Set(combined.map((r) => r.id));
-        const merged = [...combined];
-        for (const item of persisted) {
-          if (!seen.has(item.id)) {
-            seen.add(item.id);
-            merged.push(item);
-          }
-        }
-        merged.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
-        combined = merged.slice(0, MAX_EVAL_RECORDS);
-      }
-    }
+    // When a Mastra instance is attached, the `scores` storage domain is the
+    // single history source. The in-memory ring buffer is only a fallback for
+    // offline/mocked setups where no storage exists at all.
+    const combined = this.mastra
+      ? await this.loadPersistedRecords(MAX_EVAL_RECORDS)
+      : this.records;
 
     const total = combined.length;
     if (total === 0) {

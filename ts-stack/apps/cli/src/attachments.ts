@@ -1,26 +1,7 @@
 import path from "node:path";
 import type { ChatAttachment } from "@matrix-agent/shared-types";
 
-const MIME_BY_EXT: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".pdf": "application/pdf",
-  ".md": "text/markdown",
-  ".txt": "text/plain",
-  ".json": "application/json",
-  ".ts": "text/typescript",
-  ".tsx": "text/typescript",
-  ".js": "text/javascript",
-  ".jsx": "text/javascript",
-  ".html": "text/html",
-  ".css": "text/css",
-  ".sh": "text/x-shellscript",
-  ".yaml": "text/yaml",
-  ".yml": "text/yaml",
-};
+const FALLBACK_MIME = "application/octet-stream";
 
 export async function loadChatAttachments(paths: string[]): Promise<ChatAttachment[]> {
   const attachments: ChatAttachment[] = [];
@@ -32,10 +13,12 @@ export async function loadChatAttachments(paths: string[]): Promise<ChatAttachme
         console.warn(`[Matrix Agent] Skipping attachment over 10MB: ${filePath}`);
         continue;
       }
+      // Bun resolves the MIME type from extension/content natively.
+      const mime = file.type || FALLBACK_MIME;
       const bytes = new Uint8Array(await file.arrayBuffer());
       attachments.push({
         name: path.basename(filePath),
-        mime: MIME_BY_EXT[path.extname(filePath).toLowerCase()] ?? "application/octet-stream",
+        mime,
         data: Buffer.from(bytes).toString("base64"),
         size: file.size,
       });

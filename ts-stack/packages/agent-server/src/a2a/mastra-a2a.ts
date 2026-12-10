@@ -10,6 +10,7 @@ import {
   type TaskState,
 } from "@mastra/core/a2a";
 import type { CoreConfig } from "@matrix-agent/core-infra";
+import { z } from "zod";
 
 export {
   A2AAgent,
@@ -57,42 +58,45 @@ export function parseA2APeersEnv(raw?: string): A2APeerConfig[] {
     return [];
   }
 
+  const PeerEntrySchema = z.object({
+    id: z.string().optional(),
+    name: z.string().optional(),
+    url: z.string(),
+    protocolVersion: z.enum(["0.3", "1.0"]).optional(),
+    headers: z
+      .record(z.unknown())
+      .optional()
+      .transform((value) =>
+        value
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, String(item)]))
+          : undefined,
+      ),
+  });
+
+  const toPeer = (id: string, entry: unknown): A2APeerConfig | null => {
+    const peer = PeerEntrySchema.safeParse(entry);
+    if (!peer.success) return null;
+    const peerId = (peer.data.id ?? id).trim();
+    if (!peerId || !peer.data.url.trim()) return null;
+    return {
+      id: peerId,
+      name: peer.data.name?.trim(),
+      url: peer.data.url.trim(),
+      protocolVersion: peer.data.protocolVersion ?? "0.3",
+      headers: peer.data.headers,
+    };
+  };
+
   const results: A2APeerConfig[] = [];
   if (Array.isArray(parsed)) {
     for (const item of parsed) {
-      if (item && typeof item === "object") {
-        const rec = item as Record<string, unknown>;
-        if (typeof rec.id === "string" && typeof rec.url === "string") {
-          results.push({
-            id: rec.id.trim(),
-            name: typeof rec.name === "string" ? rec.name.trim() : undefined,
-            url: rec.url.trim(),
-            protocolVersion: rec.protocolVersion === "1.0" ? "1.0" : "0.3",
-            headers:
-              rec.headers && typeof rec.headers === "object"
-                ? (rec.headers as Record<string, string>)
-                : undefined,
-          });
-        }
-      }
+      const peer = toPeer("", item);
+      if (peer) results.push(peer);
     }
   } else if (parsed && typeof parsed === "object") {
     for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (value && typeof value === "object") {
-        const rec = value as Record<string, unknown>;
-        if (typeof rec.url === "string") {
-          results.push({
-            id: id.trim(),
-            name: typeof rec.name === "string" ? rec.name.trim() : undefined,
-            url: rec.url.trim(),
-            protocolVersion: rec.protocolVersion === "1.0" ? "1.0" : "0.3",
-            headers:
-              rec.headers && typeof rec.headers === "object"
-                ? (rec.headers as Record<string, string>)
-                : undefined,
-          });
-        }
-      }
+      const peer = toPeer(id, value);
+      if (peer) results.push(peer);
     }
   }
   return results;
