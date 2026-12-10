@@ -81,7 +81,6 @@ export {
   PencilIcon,
   RefreshIcon,
   UndoIcon,
-  SparkIcon,
   TerminalIcon,
   DownloadIcon,
   ExpandIcon,

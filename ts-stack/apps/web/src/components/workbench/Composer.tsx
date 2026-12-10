@@ -45,7 +45,6 @@ import {
   OpenAIIcon,
   OpenCodeIcon,
   PlusIcon,
-  SparkIcon,
   StopIcon,
   XIcon,
 } from "../icons.tsx";
@@ -1084,7 +1083,6 @@ export const Composer = memo(function Composer({
           title={selectedChatSkill.description || selectedChatSkill.name}
           className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-terracotta/30 bg-terracotta/10 py-0.5 pr-1.5 pl-2 text-xs font-medium text-terracotta"
         >
-          <SparkIcon className="h-3 w-3 shrink-0" />
           <span className="truncate font-mono">{selectedChatSkill.name}</span>
           <span className="shrink-0 rounded bg-terracotta/15 px-1 py-0.25 font-mono text-[10px] opacity-80">
             {selectedChatSkill.source === "workspace" ? "workspace" : "skill"}

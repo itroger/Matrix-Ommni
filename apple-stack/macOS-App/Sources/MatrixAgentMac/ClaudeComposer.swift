@@ -794,9 +794,6 @@ public struct ClaudeComposerCard: View {
         if store.mode == .chat, let skill = selectedChatSkill {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(palette.terracotta)
                     Text(skill.name)
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(palette.terracotta)

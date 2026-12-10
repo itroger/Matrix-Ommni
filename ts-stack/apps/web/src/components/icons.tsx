@@ -9,7 +9,6 @@ export {
   ChevronIcon,
   CopyIcon,
   MatrixLogoIcon,
-  SparkIcon,
   TerminalIcon,
 } from "@matrix-agent/markdown-renderer";
 

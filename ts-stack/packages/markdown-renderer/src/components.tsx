@@ -9,7 +9,7 @@
 import type { ActivityPart } from "@matrix-agent/shared-types";
 import { summarizeActivity } from "@matrix-agent/shared-types";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ChevronIcon, CopyIcon, CheckIcon, MatrixLogoIcon, SparkIcon, TerminalIcon } from "./icons.tsx";
+import { ChevronIcon, CopyIcon, CheckIcon, MatrixLogoIcon, TerminalIcon } from "./icons.tsx";
 import { LiveDuration } from "./live-duration.tsx";
 import { ReasoningMarkdown, reasoningTail } from "./streamdown.tsx";
 
@@ -298,10 +298,8 @@ export function ReasoningBlock({
               : "border-border/80 bg-surface/60 hover:border-border-strong hover:bg-surface-hover/80",
           )}
         >
-          {streaming ? (
+          {streaming && (
             <MatrixLogoIcon animated className="h-4.5 w-4.5 shrink-0 text-ink-muted" aria-hidden />
-          ) : (
-            <SparkIcon className="h-3.5 w-3.5 shrink-0 text-terracotta/70" />
           )}
           <span
             className={cn(
@@ -555,7 +553,6 @@ export function ActivityGroup({
                   className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 px-3.5 py-2.5"
                 >
                   <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-ink-dim/75">
-                    <SparkIcon className="h-3 w-3 text-terracotta/60" />
                     思考过程
                   </div>
                   <ReasoningMarkdown text={part.text.trim()} />

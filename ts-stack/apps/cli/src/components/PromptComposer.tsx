@@ -407,7 +407,7 @@ export function PromptComposer(props: PromptComposerProps) {
           {(skill) => (
             <box width="100%" flexDirection="row" paddingBottom={1} gap={1} alignItems="center">
               <text fg={app.activeModeColor()} wrapMode="none">
-                <b>{`[✦ ${skill().name}]`}</b>
+                <b>{`[${skill().name}]`}</b>
               </text>
               <text fg={t().textDim} wrapMode="none">
                 {`${skill().source === "workspace" ? "workspace" : "skill"} · ⌫ 移除`}
