@@ -272,6 +272,33 @@ const EnvSchema = z.object({
     .transform((value) => value === "true" || value === "1"),
   MASTRA_STREAM_SMOOTH_DELAY_MS: z.coerce.number().int().min(0).max(200).default(10),
   MASTRA_STREAM_SMOOTH_CHUNKING: z.enum(["word", "line"]).default("word"),
+
+  // Mastra Observability (@mastra/core/observability, new Mastra({ observability }), scoreTraces)
+  OBSERVABILITY_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  OBSERVABILITY_SERVICE_NAME: z.string().trim().min(1).default("matrix-agent-mastra"),
+  OBSERVABILITY_SAMPLING: z.enum(["always", "never", "ratio"]).default("always"),
+  OBSERVABILITY_SAMPLING_RATIO: z.coerce.number().min(0).max(1).default(1),
+  OBSERVABILITY_INCLUDE_INTERNAL_SPANS: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
+  OBSERVABILITY_EXCLUDE_SPAN_TYPES: z
+    .string()
+    .default("model_chunk")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  OBSERVABILITY_REDACT_SENSITIVE_DATA: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  OBSERVABILITY_MAX_STRING_LENGTH: z.coerce.number().int().min(256).max(524_288).default(16_384),
 });
 
 export type CoreConfig = z.infer<typeof EnvSchema>;

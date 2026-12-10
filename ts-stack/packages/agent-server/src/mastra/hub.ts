@@ -1,9 +1,12 @@
 import { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
+import type { ObservabilityEntrypoint } from "@mastra/core/observability";
 import type { CoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
+import { createMatrixObservability } from "../observability/mastra-observability.ts";
+import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { createPostgresWorkflowStorage } from "../workflows/mastra-workflows.ts";
 import { createMastraDeployer } from "./deployer.ts";
 
@@ -12,6 +15,8 @@ export interface UnifiedMastraDeps {
   store: PgVectorStore;
   mcpHub: MatrixMCPHub;
   deployer?: IDeployer;
+  telemetry?: MatrixTelemetry;
+  observability?: ObservabilityEntrypoint;
 }
 
 /**
@@ -20,15 +25,23 @@ export interface UnifiedMastraDeps {
  * - `MatrixWorkflowEngine` (all registered vNext workflows + sub-workflows)
  * - `MatrixAgentNetworkEngine` (`researchAgent`, `workspaceAgent`, `writerAgent`, `networkSupervisor`)
  * - `MatrixMCPHub` (`mcpServers`)
+ * - `MatrixObservability` (`@mastra/core/observability` tracing + `scoreTraces`)
  * - `@mastra/hono` (`MastraServer`) + Mastra Studio / Playground
  * - Optional `@mastra/deployer-*` (`VercelDeployer` / `CloudflareDeployer` / `NetlifyDeployer`)
  */
 export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
   const storage = createPostgresWorkflowStorage(deps.store);
   const deployer = deps.deployer ?? createMastraDeployer(deps.config);
+  const observability =
+    deps.observability ??
+    createMatrixObservability({
+      config: deps.config,
+      telemetry: deps.telemetry,
+    });
 
   return new Mastra({
     storage,
+    observability,
     mcpServers: deps.mcpHub.getMastraMCPServers(),
     ...(deployer ? { deployer } : {}),
     server: {

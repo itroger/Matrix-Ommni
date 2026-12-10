@@ -33,6 +33,10 @@ import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mcp/mastra-mcp.ts";
 import { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
+import {
+  createMatrixObservability,
+  type MatrixObservability,
+} from "./observability/mastra-observability.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
@@ -67,6 +71,7 @@ export interface AgentServerRuntime {
   memoryEngine: MatrixMemoryEngine;
   mastraEngine: MastraChatEngine;
   guardrailsEngine: MatrixGuardrailsEngine;
+  observability: MatrixObservability;
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
@@ -141,7 +146,15 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
 
   const deployer = createMastraDeployer(config);
-  const mastra = createUnifiedMastra({ config, store, mcpHub, deployer });
+  const observability = createMatrixObservability({ config, telemetry });
+  const mastra = createUnifiedMastra({
+    config,
+    store,
+    mcpHub,
+    deployer,
+    telemetry,
+    observability,
+  });
   registerScorersOnMastra(mastra, evalsEngine);
 
   const workflowEngine = new MatrixWorkflowEngine({
@@ -371,6 +384,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     networkEngine,
     evalsEngine,
     telemetry,
+    observability,
     voiceEngine,
   });
   registerWorkspaceRoutes(app, { config, mcpHub });
@@ -461,6 +475,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     memoryEngine,
     mastraEngine,
     guardrailsEngine,
+    observability,
     mcpHub,
     bus,
     voiceEngine,

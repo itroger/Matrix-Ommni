@@ -66,7 +66,7 @@ function bootstrapStandaloneMastra() {
   const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter, telemetry });
   const voiceEngine = new MatrixVoiceEngine({ config, modelRouter, telemetry });
 
-  const mastra = createUnifiedMastra({ config, store, mcpHub });
+  const mastra = createUnifiedMastra({ config, store, mcpHub, telemetry });
   registerScorersOnMastra(mastra, evalsEngine);
 
   const workflowEngine = new MatrixWorkflowEngine({

@@ -128,6 +128,14 @@ export class MatrixTelemetry {
     });
   }
 
+  /**
+   * Records a span captured by an external subsystem (such as Mastra's native
+   * Observability exporter) into the local ring buffer and PostgreSQL telemetry table.
+   */
+  recordExternalSpan(record: TelemetrySpanRecord): void {
+    this.recordSpan(record);
+  }
+
   private recordSpan(record: TelemetrySpanRecord): void {
     this.spans.unshift(record);
     if (this.spans.length > MAX_SPANS) {

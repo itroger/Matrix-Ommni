@@ -63,6 +63,7 @@ if (studioInfo.studio.enabled) {
 const shutdown = async () => {
   console.log("[Matrix Agent] Shutting down gracefully...");
   server.stop();
+  await runtime.observability.shutdown();
   await runtime.mcpHub.closeAll();
   await runtime.store.close();
   process.exit(0);

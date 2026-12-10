@@ -18,6 +18,7 @@ import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
+import type { MatrixObservability } from "../observability/mastra-observability.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import { adaptVNextChunk, type VNextStreamFormat } from "../streaming/vnext-stream.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
@@ -85,6 +86,24 @@ const AgentStructuredOutputRequestSchema = z.object({
   fallbackValue: z.unknown().optional(),
 });
 
+const ScoreTracesRequestSchema = z.object({
+  scorerId: z.string().trim().min(1),
+  targets: z
+    .array(
+      z.object({
+        traceId: z.string().trim().min(1),
+        spanId: z.string().trim().min(1).optional(),
+        datasetItemId: z.string().trim().min(1).optional(),
+      }),
+    )
+    .min(1)
+    .max(100),
+  mode: z.enum(["batch", "workflow"]).default("batch"),
+  batchId: z.string().trim().min(1).optional(),
+  datasetId: z.string().trim().min(1).optional(),
+  concurrency: z.number().int().min(1).max(10).optional(),
+});
+
 export interface MastraRoutesDeps {
   store: PgVectorStore;
   memoryEngine?: MatrixMemoryEngine;
@@ -95,6 +114,7 @@ export interface MastraRoutesDeps {
   networkEngine: MatrixAgentNetworkEngine;
   evalsEngine: MatrixEvalsEngine;
   telemetry: MatrixTelemetry;
+  observability?: MatrixObservability;
   voiceEngine?: MatrixVoiceEngine;
 }
 
@@ -118,6 +138,7 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     networkEngine,
     evalsEngine,
     telemetry,
+    observability,
     voiceEngine,
   } = deps;
 
@@ -1258,6 +1279,110 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
           data: JSON.stringify({ runId, format }),
         });
       });
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mastra Observability Subsystem (@mastra/core/observability & scoreTraces)
+  // ---------------------------------------------------------------------------
+  if (observability) {
+    app.get("/api/v1/observability/status", (c) => {
+      return c.json(observability.getStatus());
+    });
+
+    app.get("/api/v1/observability/traces", async (c) => {
+      const pageParam = Number(c.req.query("page") ?? "0");
+      const perPageParam = Number(c.req.query("perPage") ?? "20");
+      const page = Number.isFinite(pageParam) && pageParam >= 0 ? Math.trunc(pageParam) : 0;
+      const perPage =
+        Number.isFinite(perPageParam) && perPageParam > 0
+          ? Math.min(Math.trunc(perPageParam), 100)
+          : 20;
+      const entityName = c.req.query("entityName")?.trim() || undefined;
+      const entityId = c.req.query("entityId")?.trim() || undefined;
+      const statusParam = c.req.query("status")?.trim();
+      const status =
+        statusParam === "running" || statusParam === "success" || statusParam === "error"
+          ? statusParam
+          : undefined;
+      const tagsParam = c.req.query("tags")?.trim();
+      const tags = tagsParam
+        ? tagsParam
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : undefined;
+
+      try {
+        const result = await observability.listTraces({
+          page,
+          perPage,
+          entityName,
+          entityId,
+          status,
+          tags,
+        });
+        return c.json(result);
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
+      }
+    });
+
+    app.post("/api/v1/observability/traces/score", async (c) => {
+      const parsed = ScoreTracesRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid scoreTraces request", details: parsed.error.flatten() },
+          400,
+        );
+      }
+
+      try {
+        const result = await observability.scoreTraces(parsed.data);
+        return c.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const status = message.includes("not found") ? 404 : 500;
+        return c.json({ error: message }, status);
+      }
+    });
+
+    app.get("/api/v1/observability/traces/:traceId", async (c) => {
+      const traceId = c.req.param("traceId");
+      try {
+        const trace = await observability.getTraceDetails(traceId);
+        if (!trace) {
+          return c.json({ error: `Trace "${traceId}" not found` }, 404);
+        }
+        return c.json(trace);
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
+      }
+    });
+
+    app.get("/api/v1/observability/traces/:traceId/scores", async (c) => {
+      const traceId = c.req.param("traceId");
+      const spanId = c.req.query("spanId")?.trim() || undefined;
+      try {
+        const scores = await observability.listScoresByTrace(traceId, spanId);
+        return c.json({ traceId, spanId, count: scores.length, scores });
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
+      }
+    });
+
+    app.post("/api/v1/observability/flush", async (c) => {
+      await observability.flush();
+      return c.json({ flushed: true, status: observability.getStatus() });
     });
   }
 }
