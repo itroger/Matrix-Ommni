@@ -173,7 +173,7 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 | **Memory** | `GET/PUT /api/v1/memory/working` · `GET /api/v1/memory/search` | 读写 Working Memory 用户画像、检索 `pgvector` 长期记忆 |
 | **Workflows** | `GET /api/v1/workflows` · `POST /api/v1/workflows/:id/run` · `POST .../resume` | 运行工作流并恢复 `suspend()` 人工审批节点 |
 | **RAG** | `GET /api/v1/rag/documents` · `POST /api/v1/rag/ingest` · `POST /api/v1/rag/query` · `DELETE .../documents/:id` | `@mastra/rag` 文档切片入库与混合语义检索 |
-| **Network** | `GET /api/v1/network/agents` · `POST /api/v1/network/run` | 专家列表与多智能体协同任务执行 |
+| **Network** | `GET /api/v1/network/agents` · `POST /api/v1/network/run` · `POST /api/v1/network/stream` | 专家列表与多智能体协同任务执行（非流式 & SSE 流式推送） |
 | **Observability** | `GET /api/v1/evals` · `POST /api/v1/evals/run` · `GET /api/v1/telemetry/traces` | Mastra Evals 质量评分与 OpenTelemetry 链路追踪 |
 
 ---

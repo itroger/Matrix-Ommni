@@ -2,6 +2,7 @@
 
 import type {
   AgentNetworkRunResult,
+  AgentNetworkStreamEvent,
   EvalSummary,
   LogStreamSummary,
   LogsCatalog,
@@ -863,9 +864,19 @@ export function NetworkPanel({
   const [loading, setLoading] = useState(true);
   const [task, setTask] = useState("");
   const [running, setRunning] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
+  const [liveDelegations, setLiveDelegations] = useState<
+    Array<{
+      id: string;
+      agent: string;
+      status: "running" | "done";
+      preview: string;
+    }>
+  >([]);
   const [result, setResult] = useState<AgentNetworkRunResult | null>(null);
   const [showTrace, setShowTrace] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadAgents = useCallback(async () => {
     setLoading(true);
@@ -882,19 +893,83 @@ export function NetworkPanel({
 
   useEffect(() => {
     void loadAgents();
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [loadAgents]);
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
 
   const handleRun = async () => {
     const trimmed = task.trim();
     if (!trimmed) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setRunning(true);
     setError(null);
+    setResult(null);
+    setStreamingText("");
+    setLiveDelegations([]);
+
     try {
-      const res = await client.runNetworkTask({ task: trimmed, modelTier });
+      const res = await client.streamNetworkTask(
+        { task: trimmed, modelTier },
+        (event: AgentNetworkStreamEvent) => {
+          if (event.type === "text-delta" && event.delta) {
+            setStreamingText((prev) => prev + event.delta);
+          } else if (event.type === "agent-delegation-start" && event.agent) {
+            const id = event.toolCallId ?? `${event.agent}-${event.timestamp}`;
+            setLiveDelegations((prev) => [
+              ...prev,
+              {
+                id,
+                agent: event.agent!,
+                status: "running",
+                preview: "",
+              },
+            ]);
+          } else if (event.type === "agent-delegation-delta" && event.delta) {
+            setLiveDelegations((prev) =>
+              prev.map((item) =>
+                (event.toolCallId && item.id === event.toolCallId) ||
+                (!event.toolCallId && item.agent === event.agent && item.status === "running")
+                  ? { ...item, preview: item.preview + event.delta }
+                  : item,
+              ),
+            );
+          } else if (event.type === "agent-delegation-finish" && event.agent) {
+            setLiveDelegations((prev) =>
+              prev.map((item) =>
+                (event.toolCallId && item.id === event.toolCallId) ||
+                (!event.toolCallId && item.agent === event.agent && item.status === "running")
+                  ? {
+                      ...item,
+                      status: "done",
+                      preview: event.output ?? item.preview,
+                    }
+                  : item,
+              ),
+            );
+          } else if (event.type === "network-result" && event.result) {
+            setResult(event.result);
+          }
+        },
+        controller.signal,
+      );
       setResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "多智能体协作执行失败");
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "多智能体协作执行失败");
+      }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setRunning(false);
     }
   };
@@ -953,18 +1028,68 @@ export function NetworkPanel({
         />
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="font-mono text-[10px] text-ink-dim">
-            自动记录 OTel Trace 与 Evals 质量评分
+            实时 SSE 流式推送委派过程 · 自动记录 OTel Trace 与 Evals 评分
           </span>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={running || !task.trim()}
-            onClick={() => void handleRun()}
-          >
-            {running ? "协作执行中..." : "启动协作"}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {running && (
+              <Button variant="secondary" size="sm" onClick={handleStop}>
+                停止
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={running || !task.trim()}
+              onClick={() => void handleRun()}
+            >
+              {running ? "流式协作中..." : "启动协作"}
+            </Button>
+          </div>
         </div>
       </section>
+
+      {/* Live Streaming Progress */}
+      {running && !result && (
+        <section className="rounded-xl border border-amber/30 bg-surface p-3">
+          <div className="flex items-center justify-between gap-2">
+            <Badge variant="chat">流式推送中</Badge>
+            <span className="font-mono text-[10px] text-ink-dim">
+              {liveDelegations.length > 0
+                ? `已委派 ${liveDelegations.length} 次专家调用`
+                : "正在规划专家路由..."}
+            </span>
+          </div>
+
+          {liveDelegations.length > 0 && (
+            <div className="mt-2 space-y-1.5">
+              {liveDelegations.map((d) => (
+                <div
+                  key={d.id}
+                  className="rounded-lg border border-border bg-canvas/70 px-2.5 py-1.5 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-medium text-ink">{d.agent}</span>
+                    <Badge variant={d.status === "done" ? "success" : "muted"}>
+                      {d.status === "done" ? "已完成" : "执行中"}
+                    </Badge>
+                  </div>
+                  {d.preview && (
+                    <p className="mt-1 line-clamp-2 font-mono text-[10px] text-ink-muted">
+                      {d.preview}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {streamingText && (
+            <pre className="mt-2.5 max-h-[340px] overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-canvas p-2.5 font-sans text-xs leading-relaxed text-ink">
+              {streamingText}
+            </pre>
+          )}
+        </section>
+      )}
 
       {/* Run Result */}
       {result && (

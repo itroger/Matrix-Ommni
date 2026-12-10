@@ -730,6 +730,63 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     }
   });
 
+  app.post("/api/v1/network/stream", async (c) => {
+    const parsed = NetworkRunRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+    }
+
+    const abortController = new AbortController();
+    const onReqAbort = () => abortController.abort();
+    c.req.raw.signal.addEventListener("abort", onReqAbort, { once: true });
+
+    let handle: Awaited<ReturnType<MatrixAgentNetworkEngine["streamTask"]>>;
+    try {
+      handle = await networkEngine.streamTask({
+        task: parsed.data.task,
+        modelTier: parsed.data.modelTier,
+        signal: abortController.signal,
+      });
+    } catch (err) {
+      c.req.raw.signal.removeEventListener("abort", onReqAbort);
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        500,
+      );
+    }
+
+    return streamSSE(c, async (sse) => {
+      sse.onAbort(() => {
+        abortController.abort();
+      });
+      try {
+        for await (const event of handle.stream) {
+          if (abortController.signal.aborted) break;
+          await sse.writeSSE({
+            event: event.type,
+            data: JSON.stringify(event),
+          });
+        }
+      } catch (err) {
+        if (!abortController.signal.aborted) {
+          await sse.writeSSE({
+            event: "network-error",
+            data: JSON.stringify({
+              type: "network-error",
+              traceId: "",
+              networkName: handle.networkName,
+              modelId: handle.modelId,
+              error: err instanceof Error ? err.message : String(err),
+              timestamp: new Date().toISOString(),
+            }),
+          });
+        }
+      } finally {
+        c.req.raw.signal.removeEventListener("abort", onReqAbort);
+      }
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // Mastra Evals (@mastra/evals LLM-Judge Metrics & Batch Dataset Pipeline)
   // ---------------------------------------------------------------------------

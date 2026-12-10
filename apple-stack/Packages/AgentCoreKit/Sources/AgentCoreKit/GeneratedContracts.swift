@@ -1264,6 +1264,68 @@ public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
     }
 }
 
+public enum AgentNetworkStreamEventType: String, Codable, Sendable, CaseIterable {
+    case networkStart = "network-start"
+    case stepStart = "step-start"
+    case agentDelegationStart = "agent-delegation-start"
+    case agentDelegationDelta = "agent-delegation-delta"
+    case agentDelegationFinish = "agent-delegation-finish"
+    case reasoningDelta = "reasoning-delta"
+    case textDelta = "text-delta"
+    case stepFinish = "step-finish"
+    case networkResult = "network-result"
+    case networkError = "network-error"
+}
+
+public struct AgentNetworkStreamEvent: Codable, Sendable, Equatable {
+    public let type: AgentNetworkStreamEventType
+    public let traceId: String
+    public let networkName: String
+    public let timestamp: String
+    public let modelId: String?
+    public let agent: String?
+    public let toolCallId: String?
+    public let delta: String?
+    public let input: String?
+    public let output: String?
+    public let stepIndex: Int?
+    public let finishReason: String?
+    public let result: AgentNetworkRunResult?
+    public let error: String?
+
+    public init(
+        type: AgentNetworkStreamEventType,
+        traceId: String,
+        networkName: String,
+        timestamp: String,
+        modelId: String? = nil,
+        agent: String? = nil,
+        toolCallId: String? = nil,
+        delta: String? = nil,
+        input: String? = nil,
+        output: String? = nil,
+        stepIndex: Int? = nil,
+        finishReason: String? = nil,
+        result: AgentNetworkRunResult? = nil,
+        error: String? = nil
+    ) {
+        self.type = type
+        self.traceId = traceId
+        self.networkName = networkName
+        self.timestamp = timestamp
+        self.modelId = modelId
+        self.agent = agent
+        self.toolCallId = toolCallId
+        self.delta = delta
+        self.input = input
+        self.output = output
+        self.stepIndex = stepIndex
+        self.finishReason = finishReason
+        self.result = result
+        self.error = error
+    }
+}
+
 public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
     public let traceId: String
     public let spanId: String

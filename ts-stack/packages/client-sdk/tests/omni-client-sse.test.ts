@@ -181,3 +181,66 @@ describe("mode.switched SSE replay deduplication", () => {
     expect(replay.state.mode).toBe("code");
   });
 });
+
+describe("OmniClient.streamNetworkTask SSE consumption", () => {
+  test("streams AgentNetworkStreamEvent frames and resolves final AgentNetworkRunResult", async () => {
+    const encoder = new TextEncoder();
+    const finalResult = {
+      networkName: "matrix-collaborative-network",
+      traceId: "trace-1234",
+      modelId: "deepseek-chat",
+      durationMs: 420,
+      finalAnswer: "协作完成结果",
+      delegatedAgents: ["researchAgent"],
+      interactionHistory: {
+        researchAgent: [
+          { input: "{\"prompt\":\"lookup\"}", output: "facts", timestamp: "2026-12-10T00:00:00.000Z" },
+        ],
+      },
+      interactionSummary: "researchAgent: facts",
+      evaluation: {
+        id: "eval-1",
+        timestamp: "2026-12-10T00:00:00.000Z",
+        source: "network" as const,
+        modelId: "deepseek-chat",
+        inputPreview: "test",
+        outputPreview: "协作完成结果",
+        scores: { completeness: 0.9, relevancy: 0.9, faithfulness: 0.9, overall: 0.9 },
+        verdict: "pass" as const,
+      },
+    };
+
+    const frames = [
+      `event: network-start\ndata: ${JSON.stringify({ type: "network-start", traceId: "trace-1234", networkName: "matrix-collaborative-network", modelId: "deepseek-chat", timestamp: "2026-12-10T00:00:00.000Z" })}\n\n`,
+      `event: text-delta\ndata: ${JSON.stringify({ type: "text-delta", traceId: "trace-1234", networkName: "matrix-collaborative-network", delta: "协作完成", timestamp: "2026-12-10T00:00:00.100Z" })}\n\n`,
+      `event: text-delta\ndata: ${JSON.stringify({ type: "text-delta", traceId: "trace-1234", networkName: "matrix-collaborative-network", delta: "结果", timestamp: "2026-12-10T00:00:00.200Z" })}\n\n`,
+      `event: network-result\ndata: ${JSON.stringify({ type: "network-result", traceId: "trace-1234", networkName: "matrix-collaborative-network", result: finalResult, timestamp: "2026-12-10T00:00:00.300Z" })}\n\n`,
+    ];
+
+    const client = new OmniClient({
+      baseUrl: "http://localhost:3000",
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const frame of frames) {
+                controller.enqueue(encoder.encode(frame));
+              }
+              controller.close();
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        ),
+    });
+
+    const seenTypes: string[] = [];
+    const result = await client.streamNetworkTask(
+      { task: "test", modelTier: "cloud-fast" },
+      (ev) => seenTypes.push(ev.type),
+    );
+
+    expect(seenTypes).toEqual(["network-start", "text-delta", "text-delta", "network-result"]);
+    expect(result.finalAnswer).toBe("协作完成结果");
+    expect(result.delegatedAgents).toEqual(["researchAgent"]);
+  });
+});

@@ -1,6 +1,8 @@
 import {
   type ActiveStreamSnapshot,
   type AgentNetworkRunResult,
+  type AgentNetworkStreamEvent,
+  type AgentNetworkStreamEventType,
   type ApprovalDecisionRequest,
   type ApprovalRequest,
   type CreateSessionRequest,
@@ -91,6 +93,8 @@ export type {
   EvalsBatchRequest,
   EvalsRunRequest,
   AgentNetworkRunResult,
+  AgentNetworkStreamEvent,
+  AgentNetworkStreamEventType,
   TelemetrySpanRecord,
   TelemetrySummary,
   VoiceSpeaker,
@@ -998,6 +1002,81 @@ export class OmniClient {
     });
     if (!res.ok) throw new Error(`runNetworkTask failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as AgentNetworkRunResult;
+  }
+
+  async streamNetworkTask(
+    input: { task: string; modelTier?: string },
+    onEvent?: (event: AgentNetworkStreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<AgentNetworkRunResult> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/network/stream`, {
+      method: "POST",
+      headers: {
+        ...this.headers(),
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(input),
+      signal,
+    });
+    if (!res.ok) throw new Error(`streamNetworkTask failed: ${res.status} ${await res.text()}`);
+    if (!res.body) {
+      throw new Error("streamNetworkTask received empty response body");
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: AgentNetworkRunResult | null = null;
+    let streamError: string | null = null;
+
+    const processBlock = (block: string) => {
+      const dataLines: string[] = [];
+      for (const rawLine of block.split("\n")) {
+        const line = rawLine.trimEnd();
+        if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return;
+      try {
+        const event = JSON.parse(dataLines.join("\n")) as AgentNetworkStreamEvent;
+        onEvent?.(event);
+        if (event.type === "network-result" && event.result) {
+          finalResult = event.result;
+        } else if (event.type === "network-error") {
+          streamError = event.error ?? "Agent network stream failed";
+        }
+      } catch {
+        // Ignore malformed SSE frame
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          processBlock(block);
+        }
+      }
+      buffer += decoder.decode().replace(/\r\n/g, "\n");
+      if (buffer.trim()) {
+        processBlock(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (streamError) {
+      throw new Error(streamError);
+    }
+    if (!finalResult) {
+      throw new Error("streamNetworkTask ended without receiving network-result");
+    }
+    return finalResult;
   }
 
   async getEvalsSummary(limit = 30): Promise<EvalSummary> {

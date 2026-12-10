@@ -484,6 +484,42 @@
         "evaluation": { "$ref": "#/$defs/EvalRunRecord" }
       }
     },
+    "AgentNetworkStreamEventType": {
+      "type": "string",
+      "enum": [
+        "network-start",
+        "step-start",
+        "agent-delegation-start",
+        "agent-delegation-delta",
+        "agent-delegation-finish",
+        "reasoning-delta",
+        "text-delta",
+        "step-finish",
+        "network-result",
+        "network-error"
+      ]
+    },
+    "AgentNetworkStreamEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "traceId", "networkName", "timestamp"],
+      "properties": {
+        "type": { "$ref": "#/$defs/AgentNetworkStreamEventType" },
+        "traceId": { "type": "string" },
+        "networkName": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "modelId": { "type": "string" },
+        "agent": { "type": "string" },
+        "toolCallId": { "type": "string" },
+        "delta": { "type": "string" },
+        "input": { "type": "string" },
+        "output": { "type": "string" },
+        "stepIndex": { "type": "integer" },
+        "finishReason": { "type": "string" },
+        "result": { "$ref": "#/$defs/AgentNetworkRunResult" },
+        "error": { "type": "string" }
+      }
+    },
     "TelemetrySpanRecord": {
       "type": "object",
       "additionalProperties": false,
