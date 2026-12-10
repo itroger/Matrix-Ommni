@@ -198,7 +198,8 @@ if opencode_ready && ! opencode_needs_service_restart; then
 elif command -v opencode >/dev/null 2>&1; then
   if opencode_needs_service_restart; then
     echo "  [2/6] Restarting OpenCode 2.x Serve on :${OPENCODE_PORT} with --service (enables auth discovery)..."
-    kill_port "$OPENCODE_PORT"
+    stop_port_listener "$OPENCODE_PORT"
+    wait_port_free "$OPENCODE_PORT" || true
   else
     echo "  [2/6] Starting OpenCode 2.x Serve on :${OPENCODE_PORT}..."
   fi
