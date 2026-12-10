@@ -830,7 +830,7 @@ export class MatrixWorkflowEngine {
       execute: async () => {
         const wm = this.deps.memoryEngine
           ? await this.deps.memoryEngine.getWorkingMemory().catch(() => "")
-          : await this.deps.store.getWorkingMemory().catch(() => "");
+          : "";
         return { workingMemory: wm.slice(0, 2000) };
       },
     });
@@ -980,21 +980,14 @@ export class MatrixWorkflowEngine {
   }): Promise<boolean> {
     const content = `${input.title}\n${input.markdown.slice(0, 1200)}`;
     const metadata = { workflow: input.workflowTag, ...(input.metadata ?? {}) };
-    const savePromise = this.deps.memoryEngine
-      ? this.deps.memoryEngine.saveContextNote({
-          sourceMode: input.sourceMode,
-          kind: input.kind,
-          content,
-          importance: 0.75,
-          metadata,
-        })
-      : this.deps.store.saveMemory({
-          sourceMode: input.sourceMode,
-          kind: input.kind,
-          content,
-          importance: 0.75,
-          metadata,
-        });
+    if (!this.deps.memoryEngine) return false;
+    const savePromise = this.deps.memoryEngine.saveContextNote({
+      sourceMode: input.sourceMode,
+      kind: input.kind,
+      content,
+      importance: 0.75,
+      metadata,
+    });
     return savePromise.then(() => true).catch(() => false);
   }
 
@@ -1585,9 +1578,7 @@ export class MatrixWorkflowEngine {
           ? await this.deps.memoryEngine
               .recallSemantic(inputData.query, { topK: 3, threshold: 0.05 })
               .catch(() => [])
-          : await this.deps.store
-              .semanticRecall(inputData.query, { limit: 3, minSimilarity: 0.05 })
-              .catch(() => []);
+          : [];
 
         const snippets = hits
           .map((h) => String((h as { content?: unknown }).content ?? "").slice(0, 300))

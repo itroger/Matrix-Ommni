@@ -162,7 +162,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     modelRouter,
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
-  const evalsEngine = new MatrixEvalsEngine({ store, modelRouter });
+  const evalsEngine = new MatrixEvalsEngine({ modelRouter });
   const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter });
   const voiceEngine = new MatrixVoiceEngine({
     config,

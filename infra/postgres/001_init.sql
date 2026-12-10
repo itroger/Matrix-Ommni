@@ -1,6 +1,10 @@
 -- ============================================================================
 -- Matrix Agent PostgreSQL 16 + pgvector Initialization Schema
--- Shared memory store + cross-device session mapping + approval audit log
+-- Cross-device session mapping + unified timeline + approval audit log
+--
+-- NOTE: Long-term memory / workflow snapshots / eval runs / telemetry spans are
+-- owned by `@mastra/pg` `PostgresStore` (@mastra/memory) and are NOT created
+-- here. Only business tables live in this file.
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -35,25 +39,7 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages (session_id, created_at ASC);
 
--- 3. Shared semantic long-term memory (pgvector) used by both Mastra & OpenCode V2
-CREATE TABLE IF NOT EXISTS memory_entries (
-    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    session_id  UUID REFERENCES sessions(id) ON DELETE SET NULL,
-    source_mode TEXT NOT NULL CHECK (source_mode IN ('chat', 'code', 'system')),
-    kind        TEXT NOT NULL CHECK (kind IN ('fact', 'preference', 'decision', 'code_context', 'summary')),
-    content     TEXT NOT NULL,
-    embedding   vector(2304),
-    importance  REAL NOT NULL DEFAULT 0.5 CHECK (importance >= 0.0 AND importance <= 1.0),
-    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_memory_entries_source_kind ON memory_entries (source_mode, kind);
-CREATE INDEX IF NOT EXISTS idx_memory_entries_embedding_hnsw
-    ON memory_entries USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
-    WITH (m = 16, ef_construction = 64);
-
--- 4. High-risk tool approval suspension & audit log
+-- 3. High-risk tool approval suspension & audit log
 CREATE TABLE IF NOT EXISTS approval_requests (
     id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     session_id          UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -73,10 +59,8 @@ CREATE TABLE IF NOT EXISTS approval_requests (
 CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests (status, created_at DESC);
 -- FK lookup index: approval audit history per session (cascade delete path).
 CREATE INDEX IF NOT EXISTS idx_approval_requests_session_id ON approval_requests (session_id);
--- FK lookup index for memory entries scoped to a session.
-CREATE INDEX IF NOT EXISTS idx_memory_entries_session_id ON memory_entries (session_id);
 
--- 5. RAG knowledge base (documents + chunked embeddings), mirrors `ensureRagSchema()`
+-- 4. RAG knowledge base (documents + chunked embeddings), mirrors `ensureRagSchema()`
 --    in core-infra/pgvector-rag.ts.
 CREATE TABLE IF NOT EXISTS rag_documents (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -105,7 +89,7 @@ CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw
     ON rag_chunks USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 64);
 
--- 6. APNs push-device registry, mirrors `ensurePushSchema()`.
+-- 5. APNs push-device registry, mirrors `ensurePushSchema()`.
 CREATE TABLE IF NOT EXISTS push_devices (
     platform              TEXT NOT NULL CHECK (platform IN ('cli', 'web', 'macos', 'ios')),
     device_token          TEXT NOT NULL,
@@ -114,22 +98,10 @@ CREATE TABLE IF NOT EXISTS push_devices (
     PRIMARY KEY (platform, device_token)
 );
 
--- 7. Mastra operational persistence, mirrors `ensureOpsSchema()`.
---    (Workflow snapshots and other Mastra storage domains are managed by `@mastra/pg` `PostgresStore`.)
-CREATE TABLE IF NOT EXISTS eval_runs (
-    id             UUID PRIMARY KEY,
-    source         TEXT NOT NULL,
-    session_id     UUID REFERENCES sessions(id) ON DELETE SET NULL,
-    model_id       TEXT,
-    input_preview  TEXT NOT NULL,
-    output_preview TEXT NOT NULL,
-    scores         JSONB NOT NULL,
-    details        JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_eval_runs_created_at ON eval_runs (created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_eval_runs_session_id ON eval_runs (session_id);
+-- Long-term memory, workflow snapshots, eval runs, telemetry spans, and all
+-- other Mastra storage domains are owned by `@mastra/pg` `PostgresStore`
+-- (see ts-stack/packages/agent-server/src/memory/mastra-memory.ts) and are
+-- intentionally NOT duplicated as hand-rolled tables here.
 
 -- Auto-update updated_at trigger on sessions
 CREATE OR REPLACE FUNCTION set_updated_at()

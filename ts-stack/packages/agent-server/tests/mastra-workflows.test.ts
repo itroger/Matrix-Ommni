@@ -63,14 +63,16 @@ function createHarness(options?: {
   const savedMemories: Array<Record<string, unknown>> = [];
   const createdNotes: Array<Record<string, unknown>> = [];
 
-  const store = {
-    ensureOpsSchema: async () => {},
+  // Memory persistence goes through @mastra/memory (MatrixMemoryEngine);
+  // the legacy PgVectorStore memory track no longer exists.
+  const memoryEngine = {
+    getStorage: () => undefined,
     getWorkingMemory: async () => "用户偏好：注重架构清晰与端到端测试。",
-    saveMemory: async (entry: Record<string, unknown>) => {
+    saveContextNote: async (entry: Record<string, unknown>) => {
       savedMemories.push(entry);
-      return { id: `mem-${savedMemories.length}`, ...entry };
+      return { id: `mem-${savedMemories.length}`, threadId: "matrix-working-memory-anchor" };
     },
-    semanticRecall: async (query: string) => [
+    recallSemantic: async (query: string) => [
       { id: "hit-1", content: `关于 ${query} 的历史架构决策与测试记录` },
     ],
   };
@@ -117,7 +119,9 @@ function createHarness(options?: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     modelRouter: modelRouter as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    store: store as any,
+    store: {} as any,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    memoryEngine: memoryEngine as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     mcpHub: mcpHub as any,
     storage: options?.storage,

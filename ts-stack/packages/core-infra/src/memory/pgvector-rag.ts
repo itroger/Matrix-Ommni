@@ -61,11 +61,6 @@ export async function ensureRagSchema(pool: Pool): Promise<void> {
       ON rag_chunks USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
       WITH (m = 16, ef_construction = 64);
   `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_memory_entries_embedding_hnsw
-      ON memory_entries USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
-      WITH (m = 16, ef_construction = 64);
-  `);
 }
 
 export async function getRagDocumentBySource(
@@ -160,7 +155,7 @@ export async function upsertRagDocument(
 }
 
 /**
- * Re-embeds all existing `rag_chunks` and `memory_entries` using the active EmbeddingProvider
+ * Re-embeds all existing `rag_chunks` using the active EmbeddingProvider
  * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/embeddinggemma-2-8bit`).
  *
  * Safety guarantees:
@@ -180,7 +175,6 @@ export async function reindexAllEmbeddings(
   provider: string;
   model: string;
   ragChunksUpdated: number;
-  memoriesUpdated: number;
 }> {
   const info = embedder.getInfo();
 
@@ -200,27 +194,17 @@ export async function reindexAllEmbeddings(
   const { rows: chunkRows } = await pool.query<{ id: string; content: string }>(
     `SELECT id, content FROM rag_chunks ORDER BY created_at ASC`,
   );
-  const { rows: memRows } = await pool.query<{ id: string; content: string }>(
-    `SELECT id, content FROM memory_entries ORDER BY created_at ASC`,
-  );
 
   const chunkBatch = await embedder.embedBatch(
     chunkRows.map((r) => r.content),
     { input: "passage" },
   );
-  const memBatch = await embedder.embedBatch(memRows.map((r) => r.content), {
-    input: "passage",
-  });
 
-  if (info.endpoint) {
-    for (const batch of [chunkBatch, memBatch]) {
-      if (batch.provider === "local-fallback") {
-        throw new Error(
-          "Refusing to reindex: embedding degraded to local-fallback mid-flight; " +
-            "no rows were written.",
-        );
-      }
-    }
+  if (info.endpoint && chunkBatch.provider === "local-fallback") {
+    throw new Error(
+      "Refusing to reindex: embedding degraded to local-fallback mid-flight; " +
+        "no rows were written.",
+    );
   }
 
   const client = await pool.connect();
@@ -231,12 +215,6 @@ export async function reindexAllEmbeddings(
       await client.query(`UPDATE rag_chunks SET embedding = $2::vector WHERE id = $1`, [
         chunkRows[i]!.id,
         formatVectorLiteral(chunkBatch.vectors[i]!),
-      ]);
-    }
-    for (let i = 0; i < memRows.length; i++) {
-      await client.query(`UPDATE memory_entries SET embedding = $2::vector WHERE id = $1`, [
-        memRows[i]!.id,
-        formatVectorLiteral(memBatch.vectors[i]!),
       ]);
     }
     await client.query("COMMIT");
@@ -257,7 +235,6 @@ export async function reindexAllEmbeddings(
     provider: chunkBatch.provider,
     model: chunkBatch.model,
     ragChunksUpdated: chunkRows.length,
-    memoriesUpdated: memRows.length,
   };
 }
 

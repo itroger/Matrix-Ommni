@@ -240,7 +240,6 @@ function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
         provider: "mock-embedder",
         model: "mock-embed-8d",
         ragChunksUpdated: 0,
-        memoriesUpdated: 0,
       };
     },
   };

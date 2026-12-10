@@ -174,9 +174,10 @@ function createHarness(options?: { failStream?: boolean }) {
 
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
-    store: {
+    store: {} as any,
+    memoryEngine: {
       getWorkingMemory: async () => "",
-      semanticRecall: async () => [],
+      recallSemantic: async () => [],
     } as any,
     mcpHub: {
       invokeTool: async () => ({ ok: true }),

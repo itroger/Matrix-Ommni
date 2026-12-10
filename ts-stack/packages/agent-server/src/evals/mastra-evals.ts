@@ -33,7 +33,7 @@ import {
   getAssistantMessageFromRunOutput,
   getUserMessageFromRunInput,
 } from "@mastra/evals/scorers/utils";
-import type { ModelRouter, PgVectorStore, ResolvedModel } from "@matrix-agent/core-infra";
+import type { ModelRouter, ResolvedModel } from "@matrix-agent/core-infra";
 import type {
   EvalAverages,
   EvalBatchItemResult,
@@ -516,7 +516,6 @@ export interface EvaluateDatasetParams {
 }
 
 export interface MatrixEvalsEngineOptions {
-  store?: PgVectorStore;
   modelRouter?: ModelRouter;
   judgeModel?: MastraModelConfig;
   defaultMetrics?: EvalMetricName[];
@@ -604,7 +603,6 @@ const MAX_EVAL_RECORDS = 100;
  * manual eval requests, and batch evaluation datasets.
  */
 export class MatrixEvalsEngine {
-  private readonly store?: PgVectorStore;
   private readonly modelRouter?: ModelRouter;
   private readonly explicitJudgeModel?: MastraModelConfig;
   private readonly defaultMetrics?: EvalMetricName[];
@@ -612,23 +610,10 @@ export class MatrixEvalsEngine {
   private readonly completenessScorer = createCompletenessScorer();
   private readonly defaultToneScorer = createToneConsistencyScorer();
 
-  constructor(
-    storeOrOptions?: PgVectorStore | MatrixEvalsEngineOptions,
-    modelRouter?: ModelRouter,
-  ) {
-    if (
-      storeOrOptions &&
-      typeof storeOrOptions === "object" &&
-      !("insertEvalRun" in storeOrOptions)
-    ) {
-      this.store = storeOrOptions.store;
-      this.modelRouter = storeOrOptions.modelRouter;
-      this.explicitJudgeModel = storeOrOptions.judgeModel;
-      this.defaultMetrics = storeOrOptions.defaultMetrics;
-    } else {
-      this.store = storeOrOptions;
-      this.modelRouter = modelRouter;
-    }
+  constructor(options?: MatrixEvalsEngineOptions) {
+    this.modelRouter = options?.modelRouter;
+    this.explicitJudgeModel = options?.judgeModel;
+    this.defaultMetrics = options?.defaultMetrics;
   }
 
   /** Lists metadata for all `@mastra/evals` metrics supported by this engine. */
@@ -938,9 +923,6 @@ export class MatrixEvalsEngine {
         this.records.unshift(record);
         if (this.records.length > MAX_EVAL_RECORDS) {
           this.records.length = MAX_EVAL_RECORDS;
-        }
-        if (this.store) {
-          await this.store.insertEvalRun(record).catch(() => {});
         }
       }
       return record;
@@ -1399,22 +1381,6 @@ export class MatrixEvalsEngine {
   }
 
   async getSummary(limit = 30): Promise<EvalSummary> {
-    if (this.store) {
-      try {
-        const persisted = await this.store.getPersistedEvalSummary(limit);
-        return {
-          totalRuns: persisted.totalRuns,
-          averages: persisted.averages,
-          recent: persisted.recent.map((r) => ({
-            ...r,
-            details: r.details as Record<string, MetricResult>,
-          })),
-        };
-      } catch {
-        // Fallback to in-memory ring buffer
-      }
-    }
-
     const total = this.records.length;
     if (total === 0) {
       return {

@@ -263,28 +263,19 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   });
 
   app.get("/api/v1/memory/working", async (c) => {
-    if (memoryEngine) {
-      const [workingMemory, template, recent] = await Promise.all([
-        memoryEngine.getWorkingMemory().catch(() => ""),
-        memoryEngine.getWorkingMemoryTemplate().catch(() => null),
-        memoryEngine.listRecentMessages({ limit: 20 }).catch(() => []),
-      ]);
-      return c.json({
-        content: workingMemory,
-        workingMemory,
-        template: template?.content ?? null,
-        scope: "resource",
-        recentCount: recent.length,
-        recent,
-      });
+    if (!memoryEngine) {
+      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
     }
-    const [workingMemory, recent] = await Promise.all([
-      store.getWorkingMemory(),
-      store.listRecentMemories({ limit: 20 }),
+    const [workingMemory, template, recent] = await Promise.all([
+      memoryEngine.getWorkingMemory().catch(() => ""),
+      memoryEngine.getWorkingMemoryTemplate().catch(() => null),
+      memoryEngine.listRecentMessages({ limit: 20 }).catch(() => []),
     ]);
     return c.json({
       content: workingMemory,
       workingMemory,
+      template: template?.content ?? null,
+      scope: "resource",
       recentCount: recent.length,
       recent,
     });
@@ -295,18 +286,17 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
-    if (memoryEngine) {
-      const saved = await memoryEngine.updateWorkingMemory(parsed.data.content);
-      return c.json({
-        saved: true,
-        id: saved.resourceId,
-        workingMemory: saved.workingMemory,
-        resourceId: saved.resourceId,
-        threadId: saved.threadId,
-      });
+    if (!memoryEngine) {
+      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
     }
-    const saved = await store.upsertWorkingMemory(parsed.data.content);
-    return c.json({ saved: true, id: saved.id, workingMemory: saved.content, entry: saved });
+    const saved = await memoryEngine.updateWorkingMemory(parsed.data.content);
+    return c.json({
+      saved: true,
+      id: saved.resourceId,
+      workingMemory: saved.workingMemory,
+      resourceId: saved.resourceId,
+      threadId: saved.threadId,
+    });
   });
 
   app.get("/api/v1/memory/search", async (c) => {
@@ -314,11 +304,10 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     const limitParam = Number(c.req.query("limit") ?? "10");
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 30) : 10;
     if (!q) return c.json({ query: "", results: [], memories: [] });
-    if (memoryEngine) {
-      const results = await memoryEngine.recallSemantic(q, { topK: limit, threshold: 0.08 });
-      return c.json({ query: q, results, memories: results });
+    if (!memoryEngine) {
+      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
     }
-    const results = await store.semanticRecall(q, { limit, minSimilarity: 0.08 });
+    const results = await memoryEngine.recallSemantic(q, { topK: limit, threshold: 0.08 });
     return c.json({ query: q, results, memories: results });
   });
 

@@ -134,7 +134,6 @@ describe("reindexAllEmbeddings — vector-space safety guard", () => {
     // No row was ever written: only idempotent schema DDL ran before the guard.
     for (const call of calls) {
       expect(call.text).not.toContain("UPDATE rag_chunks");
-      expect(call.text).not.toContain("UPDATE memory_entries");
     }
   });
 });

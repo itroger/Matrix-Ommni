@@ -13,15 +13,11 @@ import type {
 } from "@matrix-agent/shared-types";
 import { EmbeddingProvider } from "./embedding-provider.ts";
 import type {
-  MemoryEntry,
-  MemorySourceMode,
-  PersistedEvalRun,
   RagDocument,
   RagChunkInput,
   RagChunkWithEmbedding,
   RagSearchResult,
   RagStats,
-  UpsertMemoryInput,
 } from "./pgvector-types.ts";
 import {
   appendMessage as appendMessageRow,
@@ -40,15 +36,9 @@ import {
 import {
   createApprovalRequest as createApprovalRequestRow,
   expireStaleApprovals as expireStaleApprovalRows,
-  getWorkingMemory as getWorkingMemoryRows,
   listPendingApprovals as listPendingApprovalRows,
-  listRecentMemories as listRecentMemoryRows,
   resolveApprovalRequest as resolveApprovalRequestRow,
-  saveMemory as saveMemoryRow,
-  searchMemoriesByVector as searchMemoriesByVectorRows,
-  semanticRecall as semanticRecallRows,
-  upsertWorkingMemory as upsertWorkingMemoryRows,
-} from "./pgvector-memories.ts";
+} from "./pgvector-approvals.ts";
 import {
   deleteRagDocument as deleteRagDocumentRow,
   ensureRagSchema as ensureRagSchemaRows,
@@ -68,30 +58,28 @@ import {
   type PushDevice,
   type UpsertPushDeviceInput,
 } from "./pgvector-push.ts";
-import {
-  ensureOpsSchema as ensureOpsSchemaRows,
-  getPersistedEvalSummary as getPersistedEvalSummaryRows,
-  insertEvalRun as insertEvalRunRow,
-} from "./pgvector-ops.ts";
 
 // Public types stay importable from this module (and from the package root).
 export * from "./pgvector-types.ts";
 export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
 
 /**
- * PostgreSQL-backed persistence for Matrix sessions, messages, pgvector
- * memories, approval requests, RAG documents, and Mastra operational data.
+ * PostgreSQL-backed persistence for Matrix sessions, messages, approval
+ * requests, RAG documents, and APNs push devices.
+ *
+ * Long-term memory, workflow snapshots, evals, and telemetry are owned by
+ * `@mastra/pg` `PostgresStore` via `MatrixMemoryEngine` — they intentionally
+ * have no mirror in this class.
  *
  * This class is the stable public facade; the SQL-heavy implementation lives
- * in sibling modules (`pgvector-sessions.ts`, `pgvector-memories.ts`,
- * `pgvector-rag.ts`, `pgvector-ops.ts`) and every method here is a thin
- * delegating wrapper around them.
+ * in sibling modules (`pgvector-sessions.ts`, `pgvector-approvals.ts`,
+ * `pgvector-rag.ts`) and every method here is a thin delegating wrapper
+ * around them.
  */
 export class PgVectorStore {
   private readonly pool: Pool;
   public readonly embedder: EmbeddingProvider;
   private ragSchemaReady = false;
-  private opsSchemaReady = false;
   private pushSchemaReady = false;
 
   constructor(databaseUrl: string, embedder = new EmbeddingProvider(), pool?: Pool) {
@@ -196,53 +184,6 @@ export class PgVectorStore {
   }
 
   // ---------------------------------------------------------------------------
-  // Shared pgvector Memory
-  // ---------------------------------------------------------------------------
-
-  async saveMemory(input: UpsertMemoryInput): Promise<MemoryEntry> {
-    return saveMemoryRow(this.pool, this.embedder, input);
-  }
-
-  /**
-   * Reads the persistent Mastra Working Memory user profile stored in PostgreSQL.
-   */
-  async getWorkingMemory(): Promise<string> {
-    return getWorkingMemoryRows(this.pool);
-  }
-
-  /**
-   * Upserts the persistent Mastra Working Memory user profile (replaces previous profile snapshot).
-   */
-  async upsertWorkingMemory(profileMarkdown: string, sessionId?: string): Promise<MemoryEntry> {
-    return upsertWorkingMemoryRows(this.pool, this.embedder, profileMarkdown, sessionId);
-  }
-
-  /**
-   * Semantic recall across long-term memories using PostgreSQL pgvector cosine similarity.
-   */
-  async semanticRecall(
-    query: string,
-    options?: { limit?: number; minSimilarity?: number },
-  ): Promise<MemoryEntry[]> {
-    return semanticRecallRows(this.pool, this.embedder, query, options);
-  }
-
-  async searchMemoriesByVector(
-    queryEmbedding: number[],
-    options?: { limit?: number; sourceModes?: MemorySourceMode[]; minSimilarity?: number },
-  ): Promise<MemoryEntry[]> {
-    return searchMemoriesByVectorRows(this.pool, queryEmbedding, options);
-  }
-
-  async listRecentMemories(options?: {
-    sessionId?: string;
-    sourceMode?: MemorySourceMode;
-    limit?: number;
-  }): Promise<MemoryEntry[]> {
-    return listRecentMemoryRows(this.pool, options);
-  }
-
-  // ---------------------------------------------------------------------------
   // Approval Requests
   // ---------------------------------------------------------------------------
 
@@ -327,8 +268,9 @@ export class PgVectorStore {
   }
 
   /**
-   * Re-embeds all existing `rag_chunks` and `memory_entries` using the active EmbeddingProvider
+   * Re-embeds all existing `rag_chunks` using the active EmbeddingProvider
    * (e.g. upgrading from local feature-hash vectors to neural `mlx-community/embeddinggemma-2-8bit`).
+   * Long-term memory embeddings are owned by `@mastra/memory` + `@mastra/pg`.
    * Throws (and writes nothing) if a neural endpoint is configured but currently
    * unreachable, so a transient outage can never overwrite the index with
    * feature-hash vectors from a different vector space.
@@ -337,7 +279,6 @@ export class PgVectorStore {
     provider: string;
     model: string;
     ragChunksUpdated: number;
-    memoriesUpdated: number;
   }> {
     await this.ensureRagSchema();
     return reindexAllEmbeddingRows(this.pool, this.embedder);
@@ -387,40 +328,4 @@ export class PgVectorStore {
     await this.ensureRagSchema();
     return listRagChunksWithEmbeddingsRows(this.pool, options);
   }
-
-  // ---------------------------------------------------------------------------
-  // Mastra Operational Persistence (Workflow Snapshots, Evals)
-  // ---------------------------------------------------------------------------
-
-  async ensureOpsSchema(): Promise<void> {
-    if (this.opsSchemaReady) return;
-    await ensureOpsSchemaRows(this.pool);
-    this.opsSchemaReady = true;
-  }
-
-  async insertEvalRun(record: PersistedEvalRun): Promise<void> {
-    await this.ensureOpsSchema();
-    await insertEvalRunRow(this.pool, record);
-  }
-
-  async getPersistedEvalSummary(limit = 30): Promise<{
-    totalRuns: number;
-    averages: {
-      relevancy: number;
-      completeness: number;
-      safety: number;
-      faithfulness?: number;
-      hallucination?: number;
-      bias?: number;
-      toxicity?: number;
-      toneConsistency?: number;
-      summarization?: number;
-      overall: number;
-    };
-    recent: PersistedEvalRun[];
-  }> {
-    await this.ensureOpsSchema();
-    return getPersistedEvalSummaryRows(this.pool, limit);
-  }
-
 }

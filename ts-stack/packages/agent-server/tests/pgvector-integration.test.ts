@@ -19,12 +19,6 @@ import { PgVectorStore } from "@matrix-agent/core-infra";
 const DATABASE_URL = process.env.OMNI_PG_INTEGRATION_URL?.trim() ?? "";
 const enabled = Boolean(DATABASE_URL);
 
-/** Deterministic unit vector of the pgvector column width (2304). */
-function unitVector(dim = 2304): number[] {
-  const norm = Math.sqrt(dim);
-  return new Array<number>(dim).fill(1 / norm);
-}
-
 describe.skipIf(!enabled)("PgVectorStore against a live PostgreSQL + pgvector", () => {
   let pool: Pool;
   let store: PgVectorStore;
@@ -115,26 +109,5 @@ describe.skipIf(!enabled)("PgVectorStore against a live PostgreSQL + pgvector", 
     expect(await store.expireStaleApprovals()).toBe(0);
 
     await store.deleteSession(session.id);
-  });
-
-  test("memory vector round trip: save embedding, cosine search finds it", async () => {
-    const embedding = unitVector();
-    const entry = await store.saveMemory({
-      sourceMode: "chat",
-      kind: "fact",
-      content: "CI integration memory entry",
-      embedding,
-      importance: 0.9,
-    });
-    expect(entry.content).toBe("CI integration memory entry");
-
-    // Same vector → cosine similarity ≈ 1, must be the top hit.
-    const hits = await store.searchMemoriesByVector(unitVector(), { limit: 5, minSimilarity: 0.99 });
-    expect(hits.length).toBeGreaterThan(0);
-    expect(hits[0]!.id).toBe(entry.id);
-    expect(hits[0]!.similarity ?? 0).toBeGreaterThan(0.99);
-
-    const recent = await store.listRecentMemories({ limit: 10 });
-    expect(recent.some((m) => m.id === entry.id)).toBe(true);
   });
 });

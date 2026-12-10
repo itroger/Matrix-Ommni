@@ -1,28 +1,6 @@
 export type MemorySourceMode = "chat" | "code" | "system";
 export type MemoryKind = "fact" | "preference" | "decision" | "code_context" | "summary";
 
-export interface MemoryEntry {
-  id: string;
-  sessionId: string | null;
-  sourceMode: MemorySourceMode;
-  kind: MemoryKind;
-  content: string;
-  importance: number;
-  metadata: Record<string, unknown>;
-  similarity?: number;
-  createdAt: string;
-}
-
-export interface UpsertMemoryInput {
-  sessionId?: string | null;
-  sourceMode: MemorySourceMode;
-  kind: MemoryKind;
-  content: string;
-  embedding?: number[] | null;
-  importance?: number;
-  metadata?: Record<string, unknown>;
-}
-
 export interface RagDocument {
   id: string;
   source: string;
@@ -60,41 +38,5 @@ export interface RagChunkWithEmbedding extends RagSearchResult {
 export interface RagStats {
   documentCount: number;
   chunkCount: number;
-}
-
-export interface PersistedEvalAverages {
-  relevancy: number;
-  completeness: number;
-  safety: number;
-  faithfulness?: number;
-  hallucination?: number;
-  bias?: number;
-  toxicity?: number;
-  toneConsistency?: number;
-  summarization?: number;
-  overall: number;
-}
-
-export interface PersistedEvalRun {
-  id: string;
-  source: "chat" | "network" | "manual" | "batch";
-  sessionId?: string;
-  modelId?: string;
-  inputPreview: string;
-  outputPreview: string;
-  scores: {
-    relevancy: number;
-    completeness: number;
-    safety: number;
-    faithfulness?: number;
-    hallucination?: number;
-    bias?: number;
-    toxicity?: number;
-    toneConsistency?: number;
-    summarization?: number;
-    overall: number;
-  };
-  details: Record<string, unknown>;
-  createdAt: string;
 }
 

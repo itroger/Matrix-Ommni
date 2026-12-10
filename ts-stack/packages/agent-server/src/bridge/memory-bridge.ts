@@ -1,10 +1,15 @@
 import type { InteractionMode } from "@matrix-agent/shared-types";
-import type { MemoryEntry, PgVectorStore } from "@matrix-agent/core-infra";
+import type { PgVectorStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
-import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import type { MatrixMemoryEngine, MemoryRecallHit } from "../memory/mastra-memory.ts";
 
 /**
  * Bidirectional Memory Bridge between Chat Mode (Mastra) and Code Mode (OpenCode V2).
+ *
+ * All long-term memory (mode-switch digests, cross-mode context notes, user
+ * preferences) is persisted and read back exclusively through the
+ * `@mastra/memory` engine backed by `@mastra/pg` `PostgresStore` — there is no
+ * separate legacy memory table anymore.
  *
  * - Chat -> Code: surfaces user preferences, architectural decisions, and personal context
  *   captured in Mastra so OpenCode V2 stays aligned with user intent.
@@ -33,40 +38,25 @@ export class MemoryBridge {
     const recentMessages = await this.store.listMessages(sessionId, 12);
     const modeMessages = recentMessages.filter((m) => m.mode === fromMode);
 
-    if (modeMessages.length > 0) {
+    if (modeMessages.length > 0 && this.memoryEngine) {
       const digest = modeMessages
         .slice(-6)
         .map((m) => `[${m.role}] ${m.content.slice(0, 300)}`)
         .join("\n");
 
-      if (this.memoryEngine) {
-        await this.memoryEngine
-          .saveContextNote({
-            sessionId,
-            sourceMode: fromMode,
-            kind: fromMode === "code" ? "code_context" : "summary",
-            content: `Mode switch digest (${fromMode} -> ${toMode}):\n${digest}`,
-            importance: 0.7,
-            metadata: { fromMode, toMode, messageCount: modeMessages.length },
-          })
-          .catch(() => {});
-      } else {
-        await this.store.saveMemory({
+      await this.memoryEngine
+        .saveContextNote({
           sessionId,
           sourceMode: fromMode,
           kind: fromMode === "code" ? "code_context" : "summary",
           content: `Mode switch digest (${fromMode} -> ${toMode}):\n${digest}`,
           importance: 0.7,
           metadata: { fromMode, toMode, messageCount: modeMessages.length },
-        });
-      }
+        })
+        .catch(() => {});
     }
 
-    const crossModeMemories = await this.store.listRecentMemories({
-      sessionId,
-      sourceMode: fromMode,
-      limit: 6,
-    });
+    const crossModeMemories = await this.listCrossModeMemories(fromMode, 6);
 
     this.bus.emit(sessionId, "memory.synced", {
       fromMode,
@@ -81,15 +71,29 @@ export class MemoryBridge {
   }
 
   async getPromptContext(sessionId: string, targetMode: InteractionMode): Promise<string> {
-    const memories = await this.store.listRecentMemories({
-      sessionId,
-      limit: 8,
-    });
+    const memories = await this.listCrossModeMemories(undefined, 8);
     if (memories.length === 0) return "";
     return `[Shared Cross-Mode Memory for ${targetMode.toUpperCase()} Mode]\n${this.formatMemoriesForPrompt(memories)}`;
   }
 
-  private formatMemoriesForPrompt(memories: MemoryEntry[]): string {
+  /**
+   * Reads recent cross-mode memories from `@mastra/memory` (`@mastra/pg` backed).
+   * When no engine is wired (e.g. degraded boot) the bridge degrades to a no-op
+   * instead of falling back to a legacy memory table.
+   */
+  private async listCrossModeMemories(
+    sourceMode?: InteractionMode,
+    limit = 8,
+  ): Promise<MemoryRecallHit[]> {
+    if (!this.memoryEngine) return [];
+    const recent = await this.memoryEngine.listRecentMessages({ limit: limit * 4 }).catch(() => []);
+    const filtered = sourceMode
+      ? recent.filter((m) => m.sourceMode === sourceMode)
+      : recent.filter((m) => m.sourceMode === "chat" || m.sourceMode === "code");
+    return filtered.slice(0, limit);
+  }
+
+  private formatMemoriesForPrompt(memories: MemoryRecallHit[]): string {
     return memories
       .map((entry) => `- (${entry.sourceMode}/${entry.kind}) ${entry.content}`)
       .join("\n");

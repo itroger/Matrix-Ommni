@@ -249,14 +249,12 @@ export class MatrixAgentNetworkEngine {
             const [workingMemory, hits] = await Promise.all([
               this.deps.memoryEngine
                 ? this.deps.memoryEngine.getWorkingMemory().catch(() => "")
-                : this.deps.store.getWorkingMemory().catch(() => ""),
+                : Promise.resolve(""),
               this.deps.memoryEngine
                 ? this.deps.memoryEngine
                     .recallSemantic(context.query, { topK: context.limit })
                     .catch(() => [])
-                : this.deps.store
-                    .semanticRecall(context.query, { limit: context.limit })
-                    .catch(() => []),
+                : Promise.resolve([]),
             ]);
             return {
               workingMemory: workingMemory || "(empty)",
