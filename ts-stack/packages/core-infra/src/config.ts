@@ -224,6 +224,54 @@ const EnvSchema = z.object({
   MASTRA_DEPLOYER_CLOUDFLARE_NAME: z.string().default("matrix-agent-mastra"),
   MASTRA_DEPLOYER_CLOUDFLARE_COMPATIBILITY_DATE: z.string().default("2025-04-01"),
   MASTRA_DEPLOYER_NETLIFY_TARGET: z.enum(["serverless", "edge"]).default("serverless"),
+
+  // Mastra Guardrails (@mastra/core/processors Input & Output Processors)
+  GUARDRAILS_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  GUARDRAILS_UNICODE_NORMALIZE: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  GUARDRAILS_INPUT_REGEX_STRATEGY: z.enum(["off", "warn", "redact", "block"]).default("redact"),
+  GUARDRAILS_OUTPUT_REGEX_STRATEGY: z.enum(["off", "warn", "redact", "block"]).default("redact"),
+  GUARDRAILS_REGEX_PRESETS: z
+    .string()
+    .default("secrets")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s): s is "pii" | "secrets" | "urls" =>
+          s === "pii" || s === "secrets" || s === "urls",
+        ),
+    ),
+  GUARDRAILS_PROMPT_INJECTION_STRATEGY: z
+    .enum(["off", "warn", "block", "filter", "rewrite"])
+    .default("off"),
+  GUARDRAILS_MODERATION_STRATEGY: z
+    .enum(["off", "warn", "block", "filter"])
+    .default("off"),
+  GUARDRAILS_PII_LLM_STRATEGY: z
+    .enum(["off", "warn", "redact", "block"])
+    .default("off"),
+  GUARDRAILS_SYSTEM_PROMPT_SCRUBBER: z
+    .enum(["off", "warn", "redact", "block"])
+    .default("off"),
+  GUARDRAILS_BATCH_PARTS_SIZE: z.coerce.number().int().min(0).max(50).default(0),
+  GUARDRAILS_MAX_PROCESSOR_RETRIES: z.coerce.number().int().min(0).max(5).default(1),
+
+  // Mastra New Scorers (@mastra/core/evals + @mastra/evals): Live Agent sampling
+  SCORERS_LIVE_SAMPLING_RATE: z.coerce.number().min(0).max(1).default(0),
+
+  // Mastra VNext Streaming (@mastra/core/stream): smoothStream & replay caching
+  MASTRA_STREAM_SMOOTHING: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
+  MASTRA_STREAM_SMOOTH_DELAY_MS: z.coerce.number().int().min(0).max(200).default(10),
+  MASTRA_STREAM_SMOOTH_CHUNKING: z.enum(["word", "line"]).default("word"),
 });
 
 export type CoreConfig = z.infer<typeof EnvSchema>;

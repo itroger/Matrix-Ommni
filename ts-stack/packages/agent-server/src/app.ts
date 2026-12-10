@@ -18,8 +18,13 @@ import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
+import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
 import { createMastraDeployer } from "./mastra/deployer.ts";
-import { createUnifiedMastra, registerNetworkAgentsOnMastra } from "./mastra/hub.ts";
+import {
+  createUnifiedMastra,
+  registerNetworkAgentsOnMastra,
+  registerScorersOnMastra,
+} from "./mastra/hub.ts";
 import {
   mountMastraStudioAndAdapter,
   type MastraStudioMountResult,
@@ -61,6 +66,7 @@ export interface AgentServerRuntime {
   ready: Promise<void>;
   memoryEngine: MatrixMemoryEngine;
   mastraEngine: MastraChatEngine;
+  guardrailsEngine: MatrixGuardrailsEngine;
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
@@ -127,6 +133,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
   const evalsEngine = new MatrixEvalsEngine({ store, telemetry, modelRouter });
+  const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter, telemetry });
   const voiceEngine = new MatrixVoiceEngine({
     config,
     modelRouter,
@@ -135,6 +142,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   const deployer = createMastraDeployer(config);
   const mastra = createUnifiedMastra({ config, store, mcpHub, deployer });
+  registerScorersOnMastra(mastra, evalsEngine);
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -182,6 +190,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     ragEngine,
     networkEngine,
     evalsEngine,
+    guardrailsEngine,
     telemetry,
     voiceEngine,
     mastra,
@@ -356,6 +365,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     store,
     memoryEngine,
     mastraEngine,
+    guardrailsEngine,
     workflowEngine,
     ragEngine,
     networkEngine,
@@ -450,6 +460,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     ready: mastraStudio.ready,
     memoryEngine,
     mastraEngine,
+    guardrailsEngine,
     mcpHub,
     bus,
     voiceEngine,

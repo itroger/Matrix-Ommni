@@ -15,12 +15,59 @@ import {
 } from "@matrix-agent/shared-types";
 import type { MastraChatEngine } from "../engines/mastra-engine.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
+import { adaptVNextChunk, type VNextStreamFormat } from "../streaming/vnext-stream.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { streamToBuffer, type MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
+
+const GuardrailCheckRequestSchema = z.object({
+  phase: z.enum(["input", "output"]).default("input"),
+  text: z.string().min(1).max(100_000),
+  presets: z.array(z.enum(["pii", "secrets", "urls"])).optional(),
+  strategy: z.enum(["off", "warn", "redact", "block"]).optional(),
+  includeLLM: z.boolean().optional(),
+  sessionId: z.string().trim().min(1).optional(),
+});
+
+const RunScorerRequestSchema = z.object({
+  input: z.string().min(1).max(100_000),
+  output: z.string().min(1).max(100_000),
+  groundTruth: z.string().max(100_000).optional(),
+  context: z.union([z.string(), z.array(z.string())]).optional(),
+  sourceText: z.string().max(100_000).optional(),
+  referenceTone: z.string().max(500).optional(),
+});
+
+const AgentVNextStreamRequestSchema = z.object({
+  prompt: z.string().trim().min(1).max(100_000),
+  instructions: z.string().max(20_000).optional(),
+  modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).optional(),
+  localModelId: z.string().trim().min(1).optional(),
+  sessionId: z.string().trim().min(1).optional(),
+  enableTools: z.boolean().optional(),
+  maxSteps: z.number().int().min(1).max(10).optional(),
+  format: z.enum(["mastra", "aisdk-v5", "ui-message"]).default("mastra"),
+  smooth: z
+    .union([
+      z.boolean(),
+      z.object({
+        delayInMs: z.number().int().min(0).max(200).nullable().optional(),
+        chunking: z.enum(["word", "line"]).optional(),
+      }),
+    ])
+    .optional(),
+  cacheForReplay: z.boolean().optional(),
+  disableGuardrails: z.boolean().optional(),
+  outputSchema: z.record(z.unknown()).optional(),
+  structuredInstructions: z.string().max(10_000).optional(),
+  jsonPromptInjection: z.union([z.boolean(), z.enum(["system", "inline", "auto"])]).optional(),
+  errorStrategy: z.enum(["strict", "warn", "fallback"]).optional(),
+  fallbackValue: z.unknown().optional(),
+});
 
 const AgentStructuredOutputRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(100_000),
@@ -42,6 +89,7 @@ export interface MastraRoutesDeps {
   store: PgVectorStore;
   memoryEngine?: MatrixMemoryEngine;
   mastraEngine?: MastraChatEngine;
+  guardrailsEngine?: MatrixGuardrailsEngine;
   workflowEngine: MatrixWorkflowEngine;
   ragEngine: MatrixRagEngine;
   networkEngine: MatrixAgentNetworkEngine;
@@ -64,6 +112,7 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     store,
     memoryEngine,
     mastraEngine,
+    guardrailsEngine,
     workflowEngine,
     ragEngine,
     networkEngine,
@@ -979,6 +1028,236 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
         const status = message.includes("not configured") ? 503 : 500;
         return c.json({ error: message }, status);
       }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mastra Guardrails (@mastra/core/processors Input & Output Processors)
+  // ---------------------------------------------------------------------------
+  if (guardrailsEngine) {
+    app.get("/api/v1/guardrails/status", (c) => {
+      return c.json(guardrailsEngine.getStatus());
+    });
+
+    app.post("/api/v1/guardrails/check", async (c) => {
+      const parsed = GuardrailCheckRequestSchema.safeParse(
+        await c.req.json().catch(() => ({})),
+      );
+      if (!parsed.success) {
+        return c.json({ error: "Invalid guardrail check request", details: parsed.error.flatten() }, 400);
+      }
+      try {
+        const result = await guardrailsEngine.checkText(parsed.data);
+        return c.json(result);
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // New Mastra Scorers (`Mastra.addScorer`, `createScorer()`, prebuilt scorers)
+  // ---------------------------------------------------------------------------
+  app.get("/api/v1/scorers", (c) => {
+    const scorers = evalsEngine.listScorers();
+    return c.json({ scorers });
+  });
+
+  app.post("/api/v1/scorers/:id/run", async (c) => {
+    const scorerId = c.req.param("id");
+    const parsed = RunScorerRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid scorer request", details: parsed.error.flatten() }, 400);
+    }
+
+    try {
+      const result = await evalsEngine.runScorerById(scorerId, parsed.data);
+      return c.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message.includes("not found")
+        ? 404
+        : message.includes("requires an LLM judge")
+          ? 503
+          : 500;
+      return c.json({ error: message }, status);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Mastra VNext Streaming (`fullStream`, `smoothStream`, AI SDK v5 / UI Message, Replay)
+  // ---------------------------------------------------------------------------
+  if (mastraEngine) {
+    app.post("/api/v1/agent/vnext-stream", async (c) => {
+      const parsed = AgentVNextStreamRequestSchema.safeParse(
+        await c.req.json().catch(() => ({})),
+      );
+      if (!parsed.success) {
+        return c.json({ error: "Invalid VNext stream request", details: parsed.error.flatten() }, 400);
+      }
+
+      const body = parsed.data;
+      const session = body.sessionId ? await store.getSession(body.sessionId) : null;
+      if (body.sessionId && !session) {
+        return c.json({ error: `Session "${body.sessionId}" not found` }, 404);
+      }
+
+      const abortController = new AbortController();
+      const onReqAbort = () => abortController.abort();
+      c.req.raw.signal.addEventListener("abort", onReqAbort, { once: true });
+
+      let handle: Awaited<ReturnType<MastraChatEngine["streamVNext"]>>;
+      try {
+        handle = await mastraEngine.streamVNext({
+          prompt: body.prompt,
+          instructions: body.instructions,
+          modelTier: body.modelTier,
+          localModelId: body.localModelId,
+          session: session ?? undefined,
+          enableTools: body.enableTools,
+          maxSteps: body.maxSteps,
+          format: body.format,
+          smooth: body.smooth,
+          cacheForReplay: body.cacheForReplay,
+          disableGuardrails: body.disableGuardrails,
+          output: body.outputSchema,
+          structuredInstructions: body.structuredInstructions,
+          jsonPromptInjection: body.jsonPromptInjection,
+          errorStrategy: body.errorStrategy,
+          fallbackValue: body.fallbackValue,
+          signal: abortController.signal,
+        });
+      } catch (err) {
+        c.req.raw.signal.removeEventListener("abort", onReqAbort);
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
+      }
+
+      return streamSSE(c, async (sse) => {
+        sse.onAbort(() => {
+          abortController.abort();
+        });
+        try {
+          await sse.writeSSE({
+            event: "stream-start",
+            data: JSON.stringify({
+              runId: handle.runId,
+              format: handle.format,
+              cached: handle.cached,
+              modelId: handle.modelId,
+              provider: handle.provider,
+            }),
+          });
+
+          for await (const chunk of handle.stream) {
+            if (abortController.signal.aborted) break;
+            const eventName =
+              typeof chunk === "object" && chunk !== null && "type" in chunk
+                ? String((chunk as { type: unknown }).type)
+                : "chunk";
+            await sse.writeSSE({
+              event: eventName,
+              data: JSON.stringify(chunk),
+            });
+          }
+
+          if (!abortController.signal.aborted) {
+            const [text, usage, finishReason] = await Promise.all([
+              handle.text,
+              handle.usage,
+              handle.finishReason,
+            ]);
+            const tripwire = handle.tripwire();
+            await sse.writeSSE({
+              event: "stream-complete",
+              data: JSON.stringify({
+                runId: handle.runId,
+                format: handle.format,
+                cached: handle.cached,
+                text,
+                usage,
+                finishReason,
+                ...(tripwire ? { tripwire } : {}),
+                modelId: handle.modelId,
+                provider: handle.provider,
+              }),
+            });
+          }
+        } catch (err) {
+          if (!abortController.signal.aborted) {
+            await sse.writeSSE({
+              event: "error",
+              data: JSON.stringify({
+                message: err instanceof Error ? err.message : String(err),
+              }),
+            });
+          }
+        } finally {
+          c.req.raw.signal.removeEventListener("abort", onReqAbort);
+        }
+      });
+    });
+
+    app.get("/api/v1/agent/streams/:runId/replay", async (c) => {
+      const runId = c.req.param("runId");
+      const offsetParam = Number(c.req.query("offset") ?? "0");
+      const offset = Number.isFinite(offsetParam) && offsetParam >= 0 ? Math.trunc(offsetParam) : 0;
+      const formatParam = c.req.query("format");
+      const formatOverride: VNextStreamFormat | undefined =
+        formatParam === "mastra" || formatParam === "aisdk-v5" || formatParam === "ui-message"
+          ? formatParam
+          : undefined;
+
+      const replay = await mastraEngine.getStreamReplayRegistry().createReplay(runId, offset);
+      if (!replay) {
+        return c.json({ error: `Cached stream "${runId}" not found` }, 404);
+      }
+
+      const format = formatOverride ?? replay.meta.format;
+
+      return streamSSE(c, async (sse) => {
+        await sse.writeSSE({
+          event: "replay-start",
+          data: JSON.stringify({
+            runId,
+            format,
+            offset,
+            createdAt: replay.meta.createdAt,
+            modelId: replay.meta.modelId,
+            provider: replay.meta.provider,
+          }),
+        });
+
+        const reader = replay.stream.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const adapted = adaptVNextChunk(value, format);
+            if (adapted === undefined) continue;
+            const eventName =
+              typeof adapted === "object" && adapted !== null && "type" in adapted
+                ? String((adapted as { type: unknown }).type)
+                : "chunk";
+            await sse.writeSSE({
+              event: eventName,
+              data: JSON.stringify(adapted),
+            });
+          }
+        } finally {
+          reader.releaseLock();
+        }
+
+        await sse.writeSSE({
+          event: "replay-complete",
+          data: JSON.stringify({ runId, format }),
+        });
+      });
     });
   }
 }

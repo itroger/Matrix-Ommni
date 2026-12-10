@@ -11,6 +11,7 @@ import { MemoryBridge } from "../bridge/memory-bridge.ts";
 import { SSEEventBus } from "../bus/sse-bus.ts";
 import { MastraChatEngine } from "../engines/mastra-engine.ts";
 import { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
 import { MatrixMCPHub, parseExternalMCPServersEnv } from "../mcp/mastra-mcp.ts";
 import { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
@@ -19,7 +20,11 @@ import { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
-import { createUnifiedMastra, registerNetworkAgentsOnMastra } from "./hub.ts";
+import {
+  createUnifiedMastra,
+  registerNetworkAgentsOnMastra,
+  registerScorersOnMastra,
+} from "./hub.ts";
 
 /**
  * Canonical Mastra CLI & `@mastra/deployer-*` entry point (`src/mastra/index.ts`).
@@ -58,9 +63,11 @@ function bootstrapStandaloneMastra() {
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
   const evalsEngine = new MatrixEvalsEngine({ store, telemetry, modelRouter });
+  const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter, telemetry });
   const voiceEngine = new MatrixVoiceEngine({ config, modelRouter, telemetry });
 
   const mastra = createUnifiedMastra({ config, store, mcpHub });
+  registerScorersOnMastra(mastra, evalsEngine);
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -102,6 +109,7 @@ function bootstrapStandaloneMastra() {
     ragEngine,
     networkEngine,
     evalsEngine,
+    guardrailsEngine,
     telemetry,
     voiceEngine,
     mastra,

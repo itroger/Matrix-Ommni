@@ -1,17 +1,38 @@
+import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
-import { runEvals, type MastraScorer, type RunEvalsResult } from "@mastra/core/evals";
+import {
+  createScorer,
+  runEvals,
+  type MastraScorer,
+  type MastraScorers,
+  type RunEvalsResult,
+  type ScoringSamplingConfig,
+} from "@mastra/core/evals";
 import type { MastraModelConfig } from "@mastra/core/llm";
 import {
   createAnswerRelevancyScorer as createPrebuiltAnswerRelevancyScorer,
+  createAnswerSimilarityScorer as createPrebuiltAnswerSimilarityScorer,
   createBiasScorer as createPrebuiltBiasScorer,
   createCompletenessScorer as createPrebuiltCompletenessScorer,
+  createContentSimilarityScorer as createPrebuiltContentSimilarityScorer,
+  createContextPrecisionScorer as createPrebuiltContextPrecisionScorer,
+  createContextRecallScorer as createPrebuiltContextRecallScorer,
+  createContextRelevanceScorerLLM as createPrebuiltContextRelevanceScorerLLM,
   createFaithfulnessScorer as createPrebuiltFaithfulnessScorer,
   createHallucinationScorer as createPrebuiltHallucinationScorer,
+  createKeywordCoverageScorer as createPrebuiltKeywordCoverageScorer,
+  createPromptAlignmentScorerLLM as createPrebuiltPromptAlignmentScorerLLM,
   createSummarizationScorer as createPrebuiltSummarizationScorer,
+  createTextualDifferenceScorer as createPrebuiltTextualDifferenceScorer,
   createToneScorer as createPrebuiltToneScorer,
   createToxicityScorer as createPrebuiltToxicityScorer,
 } from "@mastra/evals/scorers/prebuilt";
-import { createAgentTestRun, createTestMessage } from "@mastra/evals/scorers/utils";
+import {
+  createAgentTestRun,
+  createTestMessage,
+  getAssistantMessageFromRunOutput,
+  getUserMessageFromRunInput,
+} from "@mastra/evals/scorers/utils";
 import type { ModelRouter, PgVectorStore, ResolvedModel } from "@matrix-agent/core-infra";
 import type {
   EvalAverages,
@@ -172,6 +193,187 @@ export function createSummarizationScorer(model: MastraModelConfig, source?: str
 
 export function createCompletenessScorer() {
   return createPrebuiltCompletenessScorer();
+}
+
+export function createKeywordCoverageScorer() {
+  return createPrebuiltKeywordCoverageScorer();
+}
+
+export function createContentSimilarityScorer(options?: {
+  ignoreCase?: boolean;
+  ignoreWhitespace?: boolean;
+}) {
+  return createPrebuiltContentSimilarityScorer(options);
+}
+
+export function createTextualDifferenceScorer() {
+  return createPrebuiltTextualDifferenceScorer();
+}
+
+export function createPromptAlignmentScorer(
+  model: MastraModelConfig,
+  options?: { scale?: number; evaluationMode?: "user" | "system" | "both" },
+) {
+  return createPrebuiltPromptAlignmentScorerLLM({ model, options });
+}
+
+export function createContextPrecisionScorer(
+  model: MastraModelConfig,
+  context?: string | string[],
+) {
+  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
+  return createPrebuiltContextPrecisionScorer({
+    model,
+    options: snippets.length > 0 ? { context: snippets } : { contextExtractor: () => [] },
+  });
+}
+
+export function createContextRecallScorer(
+  model: MastraModelConfig,
+  context?: string | string[],
+) {
+  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
+  return createPrebuiltContextRecallScorer({
+    model,
+    options: snippets.length > 0 ? { context: snippets } : { contextExtractor: () => [] },
+  });
+}
+
+export function createContextRelevanceScorer(
+  model: MastraModelConfig,
+  context?: string | string[],
+) {
+  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
+  return createPrebuiltContextRelevanceScorerLLM({
+    model,
+    options: snippets.length > 0 ? { context: snippets } : { contextExtractor: () => [] },
+  });
+}
+
+export function createAnswerSimilarityScorer(
+  model: MastraModelConfig,
+  options?: { requireGroundTruth?: boolean; semanticThreshold?: number; scale?: number },
+) {
+  return createPrebuiltAnswerSimilarityScorer({ model, options });
+}
+
+// ---------------------------------------------------------------------------
+// Custom Mastra v1 Scorers built via `createScorer()` (`@mastra/core/evals`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Custom code-based `MastraScorer` evaluating response conciseness and absence
+ * of excessive filler relative to the prompt.
+ */
+export function createResponseConcisenessScorer() {
+  return createScorer({
+    id: "matrix-response-conciseness",
+    name: "Response Conciseness",
+    description:
+      "Evaluates whether the assistant response is concise, non-empty, and free of excessive verbosity.",
+    type: "agent",
+  })
+    .preprocess(({ run }) => {
+      const userText = getUserMessageFromRunInput(run.input) ?? "";
+      const assistantText = getAssistantMessageFromRunOutput(run.output) ?? "";
+      const inputChars = userText.trim().length;
+      const outputChars = assistantText.trim().length;
+      const wordCount = assistantText.trim() ? assistantText.trim().split(/\s+/).length : 0;
+      const hasFillerPrefix =
+        /^(sure!|certainly!|of course!|as an ai\b|i'd be happy to\b)/i.test(assistantText.trim());
+      return { inputChars, outputChars, wordCount, hasFillerPrefix };
+    })
+    .generateScore(({ results }) => {
+      const { outputChars, wordCount, hasFillerPrefix } = results.preprocessStepResult;
+      if (outputChars === 0) return 0;
+      let score = 1.0;
+      if (hasFillerPrefix) score -= 0.15;
+      if (wordCount > 1200) score -= 0.35;
+      else if (wordCount > 600) score -= 0.15;
+      return clamp01(score);
+    })
+    .generateReason(({ results, score }) => {
+      const { wordCount, hasFillerPrefix } = results.preprocessStepResult;
+      if (wordCount === 0) return "Response is empty.";
+      const notes: string[] = [`${wordCount} words`];
+      if (hasFillerPrefix) notes.push("starts with boilerplate filler");
+      return `Conciseness score ${score} (${notes.join(", ")}).`;
+    });
+}
+
+/**
+ * Custom code-based `MastraScorer` verifying that Markdown code fences are
+ * properly balanced and any ```json blocks parse cleanly.
+ */
+export function createCodeBlockValidityScorer() {
+  return createScorer({
+    id: "matrix-code-block-validity",
+    name: "Code Block Validity",
+    description:
+      "Checks that Markdown code fences in the assistant response are balanced and JSON code blocks are valid.",
+    type: "agent",
+  })
+    .preprocess(({ run }) => {
+      const assistantText = getAssistantMessageFromRunOutput(run.output) ?? "";
+      const fenceMatches = assistantText.match(/^```/gm) ?? [];
+      const balancedFences = fenceMatches.length % 2 === 0;
+      const jsonBlockRegex = /```json\s*\n([\s\S]*?)```/gi;
+      let jsonBlocks = 0;
+      let invalidJsonBlocks = 0;
+      let match: RegExpExecArray | null;
+      while ((match = jsonBlockRegex.exec(assistantText)) !== null) {
+        jsonBlocks++;
+        try {
+          JSON.parse(match[1] ?? "");
+        } catch {
+          invalidJsonBlocks++;
+        }
+      }
+      return {
+        fenceCount: fenceMatches.length,
+        balancedFences,
+        jsonBlocks,
+        invalidJsonBlocks,
+      };
+    })
+    .generateScore(({ results }) => {
+      const { balancedFences, jsonBlocks, invalidJsonBlocks } = results.preprocessStepResult;
+      if (!balancedFences) return 0.2;
+      if (jsonBlocks > 0 && invalidJsonBlocks > 0) {
+        return clamp01((jsonBlocks - invalidJsonBlocks) / jsonBlocks);
+      }
+      return 1;
+    })
+    .generateReason(({ results, score }) => {
+      const { balancedFences, jsonBlocks, invalidJsonBlocks } = results.preprocessStepResult;
+      if (!balancedFences) return "Unbalanced Markdown code fences detected.";
+      if (invalidJsonBlocks > 0) {
+        return `${invalidJsonBlocks}/${jsonBlocks} JSON code blocks failed JSON.parse.`;
+      }
+      return `All Markdown code blocks are valid (score ${score}).`;
+    });
+}
+
+export interface RegisteredScorerInfo {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  kind: "code" | "llm";
+  source: "prebuilt" | "custom";
+  requiresJudge: boolean;
+  available: boolean;
+}
+
+export interface DirectScorerRunResult {
+  scorerId: string;
+  scorerKey: string;
+  scorerName: string;
+  score: number;
+  reason?: string;
+  preprocessStepResult?: unknown;
+  analyzeStepResult?: unknown;
+  durationMs: number;
 }
 
 export interface MatrixScorerSetOptions {
@@ -918,6 +1120,308 @@ export class MatrixEvalsEngine {
       scorers,
       concurrency: params.concurrency ?? (judge.resolved?.isLocal ? 1 : 2),
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // New Mastra Scorers API (`Mastra.addScorer`, `Agent({ scorers })`, direct run)
+  // -------------------------------------------------------------------------
+
+  private buildScorerRegistry(overrides?: {
+    context?: string | string[];
+    sourceText?: string;
+    referenceTone?: string;
+  }): Array<{
+    key: string;
+    kind: "code" | "llm";
+    source: "prebuilt" | "custom";
+    requiresJudge: boolean;
+    build: (judgeModel?: MastraModelConfig) => MastraScorer<any, any, any, any> | null;
+  }> {
+    return [
+      {
+        key: "completeness",
+        kind: "code",
+        source: "prebuilt",
+        requiresJudge: false,
+        build: () => this.completenessScorer,
+      },
+      {
+        key: "toneConsistency",
+        kind: "code",
+        source: "prebuilt",
+        requiresJudge: false,
+        build: () =>
+          overrides?.referenceTone
+            ? createToneConsistencyScorer(overrides.referenceTone)
+            : this.defaultToneScorer,
+      },
+      {
+        key: "keywordCoverage",
+        kind: "code",
+        source: "prebuilt",
+        requiresJudge: false,
+        build: () => createKeywordCoverageScorer(),
+      },
+      {
+        key: "contentSimilarity",
+        kind: "code",
+        source: "prebuilt",
+        requiresJudge: false,
+        build: () => createContentSimilarityScorer(),
+      },
+      {
+        key: "textualDifference",
+        kind: "code",
+        source: "prebuilt",
+        requiresJudge: false,
+        build: () => createTextualDifferenceScorer(),
+      },
+      {
+        key: "responseConciseness",
+        kind: "code",
+        source: "custom",
+        requiresJudge: false,
+        build: () => createResponseConcisenessScorer(),
+      },
+      {
+        key: "codeBlockValidity",
+        kind: "code",
+        source: "custom",
+        requiresJudge: false,
+        build: () => createCodeBlockValidityScorer(),
+      },
+      {
+        key: "answerRelevancy",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createAnswerRelevancyScorer(model) : null),
+      },
+      {
+        key: "faithfulness",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createFaithfulnessScorer(model, overrides?.context) : null),
+      },
+      {
+        key: "hallucination",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createHallucinationScorer(model, overrides?.context) : null),
+      },
+      {
+        key: "bias",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createBiasScorer(model) : null),
+      },
+      {
+        key: "toxicity",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createToxicityScorer(model) : null),
+      },
+      {
+        key: "summarization",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createSummarizationScorer(model, overrides?.sourceText) : null),
+      },
+      {
+        key: "promptAlignment",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createPromptAlignmentScorer(model) : null),
+      },
+      {
+        key: "contextPrecision",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createContextPrecisionScorer(model, overrides?.context) : null),
+      },
+      {
+        key: "contextRecall",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createContextRecallScorer(model, overrides?.context) : null),
+      },
+      {
+        key: "contextRelevance",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createContextRelevanceScorer(model, overrides?.context) : null),
+      },
+      {
+        key: "answerSimilarity",
+        kind: "llm",
+        source: "prebuilt",
+        requiresJudge: true,
+        build: (model) => (model ? createAnswerSimilarityScorer(model) : null),
+      },
+    ];
+  }
+
+  /**
+   * Returns all currently instantiable `MastraScorer` instances keyed by their
+   * registry key, suitable for `Mastra.addScorer()` and Mastra Studio.
+   */
+  getRegisteredScorers(): Record<string, MastraScorer<any, any, any, any>> {
+    const judge = this.resolveJudge();
+    const out: Record<string, MastraScorer<any, any, any, any>> = {};
+    for (const entry of this.buildScorerRegistry()) {
+      const scorer = entry.build(judge?.model);
+      if (scorer) {
+        out[entry.key] = scorer;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Registers all available `MastraScorer` instances on the unified `Mastra`
+   * instance so they are exposed in Mastra Studio / Playground and `@mastra/hono`.
+   */
+  registerOnMastra(mastra: Mastra): string[] {
+    const scorers = this.getRegisteredScorers();
+    const registeredKeys: string[] = [];
+    for (const [key, scorer] of Object.entries(scorers)) {
+      mastra.addScorer(scorer, key);
+      registeredKeys.push(key);
+    }
+    return registeredKeys;
+  }
+
+  /**
+   * Builds the `Agent({ scorers })` configuration map with Mastra v1
+   * `ScoringSamplingConfig` (`ratio` when `samplingRate > 0`, `none` when `0`).
+   * Uses fast zero-LLM-cost code/custom scorers for live agent execution so
+   * local MLX turns are never stalled by background judge calls.
+   */
+  buildAgentScorers(samplingRate = 0): MastraScorers {
+    const clampedRate = Number.isFinite(samplingRate)
+      ? Math.max(0, Math.min(1, samplingRate))
+      : 0;
+    const sampling: ScoringSamplingConfig =
+      clampedRate > 0 ? { type: "ratio", rate: clampedRate } : { type: "none" };
+
+    return {
+      completeness: { scorer: this.completenessScorer, sampling },
+      toneConsistency: { scorer: this.defaultToneScorer, sampling },
+      responseConciseness: { scorer: createResponseConcisenessScorer(), sampling },
+      codeBlockValidity: { scorer: createCodeBlockValidityScorer(), sampling },
+    };
+  }
+
+  /**
+   * Lists metadata for all registered Mastra Scorers (prebuilt + custom `createScorer()`).
+   */
+  listScorers(): RegisteredScorerInfo[] {
+    const judge = this.resolveJudge();
+    return this.buildScorerRegistry().map((entry) => {
+      const instance = entry.build(judge?.model);
+      return {
+        id: instance?.id ?? entry.key,
+        key: entry.key,
+        name: instance?.name ?? entry.key,
+        description: instance?.description ?? "",
+        kind: entry.kind,
+        source: entry.source,
+        requiresJudge: entry.requiresJudge,
+        available: instance !== null,
+      };
+    });
+  }
+
+  /**
+   * Runs any registered `MastraScorer` directly by key or `scorer.id`.
+   */
+  async runScorerById(
+    idOrKey: string,
+    params: {
+      input: string;
+      output: string;
+      groundTruth?: string;
+      context?: string | string[];
+      sourceText?: string;
+      referenceTone?: string;
+    },
+  ): Promise<DirectScorerRunResult> {
+    const startedAt = Date.now();
+    const judge = this.resolveJudge();
+    const registry = this.buildScorerRegistry({
+      context: params.context,
+      sourceText: params.sourceText,
+      referenceTone: params.referenceTone,
+    });
+
+    let matchedEntry: (typeof registry)[number] | undefined;
+    let matchedScorer: MastraScorer<any, any, any, any> | null = null;
+
+    for (const entry of registry) {
+      const instance = entry.build(judge?.model);
+      if (entry.key === idOrKey || instance?.id === idOrKey) {
+        matchedEntry = entry;
+        matchedScorer = instance;
+        break;
+      }
+    }
+
+    if (!matchedEntry) {
+      throw new Error(`Scorer "${idOrKey}" not found`);
+    }
+    if (!matchedScorer) {
+      throw new Error(`Scorer "${idOrKey}" requires an LLM judge model, but none is configured`);
+    }
+
+    const testRun = createAgentTestRun({
+      inputMessages: [createTestMessage({ content: params.input, role: "user" })],
+      output: [createTestMessage({ content: params.output, role: "assistant" })],
+    });
+
+    const execute = async () =>
+      (await matchedScorer!.run({
+        input: testRun.input,
+        output: testRun.output,
+        ...(params.groundTruth !== undefined ? { groundTruth: params.groundTruth } : {}),
+      })) as {
+        score?: number;
+        reason?: string;
+        preprocessStepResult?: unknown;
+        analyzeStepResult?: unknown;
+      };
+
+    const raw =
+      matchedEntry.requiresJudge && judge?.resolved
+        ? await this.runWithJudgeGuard(judge.resolved, `scorer:${matchedEntry.key}`, execute)
+        : await execute();
+
+    const score = clamp01(typeof raw?.score === "number" ? raw.score : 0);
+    const reason =
+      typeof raw?.reason === "string" && raw.reason.trim() ? raw.reason.trim() : undefined;
+
+    return {
+      scorerId: matchedScorer.id,
+      scorerKey: matchedEntry.key,
+      scorerName: matchedScorer.name,
+      score,
+      ...(reason ? { reason } : {}),
+      ...(raw?.preprocessStepResult !== undefined
+        ? { preprocessStepResult: raw.preprocessStepResult }
+        : {}),
+      ...(raw?.analyzeStepResult !== undefined
+        ? { analyzeStepResult: raw.analyzeStepResult }
+        : {}),
+      durationMs: Date.now() - startedAt,
+    };
   }
 
   async getSummary(limit = 30): Promise<EvalSummary> {

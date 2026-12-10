@@ -1,6 +1,7 @@
 import { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
 import type { CoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import { createPostgresWorkflowStorage } from "../workflows/mastra-workflows.ts";
@@ -52,4 +53,16 @@ export function registerNetworkAgentsOnMastra(
   for (const [key, agent] of Object.entries(agents)) {
     mastra.addAgent(agent, key);
   }
+}
+
+/**
+ * Registers all `@mastra/evals` prebuilt & custom `createScorer()` instances
+ * onto the unified `Mastra` runtime so they are accessible in Mastra Studio /
+ * Playground and `@mastra/hono` `/scores` endpoints.
+ */
+export function registerScorersOnMastra(
+  mastra: Mastra,
+  evalsEngine: MatrixEvalsEngine,
+): string[] {
+  return evalsEngine.registerOnMastra(mastra);
 }

@@ -6,6 +6,7 @@ import {
   type ToolsetsInput,
 } from "@mastra/core/agent";
 import { RequestContext } from "@mastra/core/request-context";
+import { smoothStream, type ChunkType } from "@mastra/core/stream";
 import { createTool, type Tool } from "@mastra/core/tools";
 import type { UserContent } from "ai";
 import { z } from "zod";
@@ -25,11 +26,21 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type {
+  GuardrailTripwireInfo,
+  MatrixGuardrailsEngine,
+} from "../guardrails/mastra-guardrails.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
+import {
+  buildVNextStreamPipeline,
+  VNextStreamReplayRegistry,
+  type VNextSmoothConfig,
+  type VNextStreamFormat,
+} from "../streaming/vnext-stream.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
@@ -51,6 +62,8 @@ export interface MastraEngineDeps {
   ragEngine?: MatrixRagEngine;
   networkEngine?: MatrixAgentNetworkEngine;
   evalsEngine?: MatrixEvalsEngine;
+  guardrailsEngine?: MatrixGuardrailsEngine;
+  streamReplayRegistry?: VNextStreamReplayRegistry;
   telemetry?: MatrixTelemetry;
   voiceEngine?: MatrixVoiceEngine;
   /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
@@ -171,8 +184,46 @@ export interface ChatRequestContextValues {
   pupAutoImage: boolean;
   enableTools: boolean;
   disableMemoryProcessors?: boolean;
+  disableGuardrails?: boolean;
   signal?: AbortSignal;
   deadline?: TurnDeadline;
+}
+
+export interface VNextStreamCallOptions {
+  prompt: string | Array<{ role: "user"; content: UserContent }>;
+  instructions?: string;
+  modelTier?: ModelTier;
+  localModelId?: string;
+  session?: Session;
+  enableTools?: boolean;
+  maxSteps?: number;
+  /** Output wire format: native Mastra VNext, AI SDK v5, or UI Message stream. */
+  format?: VNextStreamFormat;
+  /** Enable `@mastra/core/stream` `smoothStream()` chunk pacing. */
+  smooth?: boolean | VNextSmoothConfig;
+  /** Cache stream chunks via `withStreamCaching` so they can be replayed by `runId`. */
+  cacheForReplay?: boolean;
+  /** Optional structured output schema (Zod or JSON Schema). */
+  output?: StructuredOutputSchema;
+  structuredInstructions?: string;
+  jsonPromptInjection?: boolean | "system" | "inline" | "auto";
+  errorStrategy?: "strict" | "warn" | "fallback";
+  fallbackValue?: unknown;
+  disableGuardrails?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface VNextStreamResult {
+  runId: string;
+  format: VNextStreamFormat;
+  cached: boolean;
+  stream: AsyncIterable<unknown>;
+  text: Promise<string>;
+  usage: Promise<StructuredOutputUsage | undefined>;
+  finishReason: Promise<string | undefined>;
+  tripwire: () => GuardrailTripwireInfo | undefined;
+  modelId: string;
+  provider: string;
 }
 
 /**
@@ -264,6 +315,7 @@ export class MastraChatEngine {
     ChatRequestContextValues
   >;
   private readonly mastra: Mastra;
+  private readonly streamReplayRegistry: VNextStreamReplayRegistry;
   private readonly mastraToolParts = new Map<
     string,
     { messageId: string; part: Extract<TranscriptPart, { kind: "tool" }> }
@@ -302,20 +354,49 @@ export class MastraChatEngine {
       },
       memory: this.deps.memoryEngine.getMemory(),
       inputProcessors: ({ requestContext }) => {
-        if (
-          requestContext?.get("pupAutoImage") ||
-          requestContext?.get("disableMemoryProcessors")
-        ) {
+        const pupAutoImage = Boolean(requestContext?.get("pupAutoImage"));
+        const disableMemory = Boolean(requestContext?.get("disableMemoryProcessors"));
+        const disableGuardrails = Boolean(requestContext?.get("disableGuardrails"));
+        const resolved =
+          requestContext?.get("resolved") ??
+          this.deps.modelRouter.resolve("local", "chat");
+
+        const guardrailProcessors =
+          !pupAutoImage && !disableGuardrails && this.deps.guardrailsEngine
+            ? this.deps.guardrailsEngine.buildInputProcessors({ model: resolved.model })
+            : [];
+
+        const memoryProcessors =
+          !pupAutoImage && !disableMemory
+            ? this.deps.memoryEngine.buildInputProcessors({
+                isLocal: resolved.isLocal,
+                summarizerModel: resolved.model,
+              })
+            : [];
+
+        return [...guardrailProcessors, ...memoryProcessors];
+      },
+      outputProcessors: ({ requestContext }) => {
+        const pupAutoImage = Boolean(requestContext?.get("pupAutoImage"));
+        const disableGuardrails = Boolean(requestContext?.get("disableGuardrails"));
+        if (pupAutoImage || disableGuardrails || !this.deps.guardrailsEngine) {
           return [];
         }
         const resolved =
           requestContext?.get("resolved") ??
           this.deps.modelRouter.resolve("local", "chat");
-        return this.deps.memoryEngine.buildInputProcessors({
-          isLocal: resolved.isLocal,
-          summarizerModel: resolved.model,
-        });
+        return this.deps.guardrailsEngine.buildOutputProcessors({ model: resolved.model });
       },
+      ...(this.deps.guardrailsEngine
+        ? { maxProcessorRetries: this.deps.guardrailsEngine.getMaxProcessorRetries() }
+        : {}),
+      ...(this.deps.evalsEngine
+        ? {
+            scorers: this.deps.evalsEngine.buildAgentScorers(
+              this.deps.config.SCORERS_LIVE_SAMPLING_RATE,
+            ),
+          }
+        : {}),
       ...(this.deps.voiceEngine ? { voice: this.deps.voiceEngine.getVoice() } : {}),
     });
 
@@ -328,6 +409,14 @@ export class MastraChatEngine {
         mcpServers: this.deps.mcpHub.getMastraMCPServers(),
       });
     }
+
+    this.streamReplayRegistry =
+      deps.streamReplayRegistry ?? new VNextStreamReplayRegistry(this.mastra);
+  }
+
+  /** Returns the VNext stream replay registry backed by `Mastra.getServerCache()`. */
+  getStreamReplayRegistry(): VNextStreamReplayRegistry {
+    return this.streamReplayRegistry;
   }
 
   /** Returns the singleton `Mastra` runtime instance reused across all turns. */
@@ -353,6 +442,9 @@ export class MastraChatEngine {
     requestContext.set("enableTools", values.enableTools);
     if (values.disableMemoryProcessors !== undefined) {
       requestContext.set("disableMemoryProcessors", values.disableMemoryProcessors);
+    }
+    if (values.disableGuardrails !== undefined) {
+      requestContext.set("disableGuardrails", values.disableGuardrails);
     }
     if (values.signal) {
       requestContext.set("signal", values.signal);
@@ -669,6 +761,207 @@ export class MastraChatEngine {
     return readyPromise;
   }
 
+  /**
+   * Executes a Mastra VNext `Agent.stream()` call with full VNext streaming
+   * features:
+   * - Native `ChunkType` stream, AI SDK v5 stream (`convertMastraChunkToAISDKv5`),
+   *   or UI Message stream (`convertFullStreamChunkToUIMessageStream`)
+   * - Optional `smoothStream()` text/reasoning pacing
+   * - Optional `withStreamCaching()` replay capture (`VNextStreamReplayRegistry`)
+   * - Guardrails Input/Output Processors & Tripwire metadata exposure
+   */
+  async streamVNext(options: VNextStreamCallOptions): Promise<VNextStreamResult> {
+    const tier = options.modelTier ?? options.session?.modelTier ?? "local";
+    const resolved = this.deps.modelRouter.resolve(tier, "chat", options.localModelId);
+    const sessionId = options.session?.id ?? `vnext-${crypto.randomUUID()}`;
+    const enableTools = Boolean(options.enableTools);
+    const instructions = options.instructions ?? DEFAULT_CHAT_INSTRUCTIONS;
+
+    const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, options.signal);
+    const requestContext = this.createRequestContext({
+      sessionId,
+      modelTier: tier,
+      resolved,
+      instructions,
+      pupAutoImage: false,
+      enableTools,
+      disableMemoryProcessors: !options.session,
+      disableGuardrails: options.disableGuardrails,
+      signal: options.signal,
+      deadline,
+    });
+
+    const mcpTools = enableTools
+      ? this.buildMCPCoreTools(sessionId, options.signal, deadline)
+      : {};
+    const toolsets: ToolsetsInput =
+      Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
+
+    const maxTokens = resolved.isLocal
+      ? this.deps.config.MLX_MAX_TOKENS
+      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+
+    const managedAgent = this.mastra.getAgent("matrixChat");
+    const structuredOutput = options.output
+      ? this.buildStructuredOutputOptions({
+          prompt: options.prompt,
+          output: options.output,
+          structuredInstructions: options.structuredInstructions,
+          jsonPromptInjection: options.jsonPromptInjection,
+          errorStrategy: options.errorStrategy,
+          fallbackValue: options.fallbackValue as Record<string, unknown> | undefined,
+        })
+      : undefined;
+
+    let resolveReady!: (handle: VNextStreamResult) => void;
+    let rejectReady!: (err: unknown) => void;
+    const readyPromise = new Promise<VNextStreamResult>((res, rej) => {
+      resolveReady = res;
+      rejectReady = rej;
+    });
+
+    const cleanup = () => {
+      for (const key of Array.from(this.mastraToolParts.keys())) {
+        if (key.startsWith(`${sessionId}:`)) {
+          this.mastraToolParts.delete(key);
+        }
+      }
+      deadline.dispose();
+    };
+
+    void (async () => {
+      let settledReady = false;
+      deadline.suspend();
+      let deadlineResumed = false;
+      const resumeDeadlineOnce = () => {
+        if (!deadlineResumed) {
+          deadlineResumed = true;
+          deadline.resume();
+        }
+      };
+
+      try {
+        await this.deps.modelRouter.executeWithGuard(
+          resolved,
+          `mastra:vnext:stream:${sessionId}`,
+          async () => {
+            if (resolved.isLocal) {
+              if (resolved.provider === "mlx-vlm") {
+                await this.deps.vlmModels.ensureLoaded(resolved.modelId);
+              } else {
+                await this.deps.localModels.ensureLoaded(resolved.modelId);
+              }
+            }
+            resumeDeadlineOnce();
+
+            const baseStreamOpts = {
+              requestContext,
+              toolsets,
+              maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
+              ...(options.session
+                ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
+                : {}),
+              modelSettings: {
+                maxOutputTokens: maxTokens,
+                maxRetries: resolved.isLocal ? 0 : 2,
+              },
+              abortSignal: deadline.signal,
+            };
+
+            const streamResult = structuredOutput
+              ? await managedAgent.stream(options.prompt, {
+                  ...baseStreamOpts,
+                  structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
+                })
+              : await managedAgent.stream(options.prompt, baseStreamOpts);
+
+            const pipeline = buildVNextStreamPipeline(
+              streamResult.fullStream as unknown as ReadableStream<ChunkType<any>>,
+              {
+                format: options.format ?? "mastra",
+                smooth:
+                  options.smooth !== undefined
+                    ? options.smooth
+                    : this.deps.config.MASTRA_STREAM_SMOOTHING
+                      ? {
+                          delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
+                          chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
+                        }
+                      : false,
+                cacheForReplay: Boolean(options.cacheForReplay),
+                modelId: resolved.modelId,
+                provider: resolved.provider,
+                replayRegistry: this.streamReplayRegistry,
+              },
+            );
+
+            const textPromise = Promise.resolve(streamResult.text).catch(() => "");
+            const usagePromise = Promise.resolve(streamResult.totalUsage ?? streamResult.usage)
+              .then((raw) => normalizeUsage(raw))
+              .catch(() => undefined);
+            const finishReasonPromise = Promise.resolve(streamResult.finishReason).catch(
+              () => undefined,
+            );
+
+            const wrappedStream: AsyncIterable<unknown> = {
+              async *[Symbol.asyncIterator]() {
+                for await (const item of pipeline.stream) {
+                  deadline.touch();
+                  if (options.signal?.aborted) break;
+                  yield item;
+                }
+              },
+            };
+
+            settledReady = true;
+            resolveReady({
+              runId: pipeline.runId,
+              format: pipeline.format,
+              cached: pipeline.cached,
+              stream: wrappedStream,
+              text: textPromise,
+              usage: usagePromise,
+              finishReason: finishReasonPromise,
+              tripwire: () => {
+                const tw = streamResult.tripwire;
+                if (!tw) return undefined;
+                return {
+                  reason: tw.reason,
+                  processorId: tw.processorId ?? "guardrail-processor",
+                  retry: tw.retry,
+                  metadata: tw.metadata,
+                };
+              },
+              modelId: resolved.modelId,
+              provider: resolved.provider,
+            });
+
+            await Promise.race([
+              Promise.allSettled([textPromise, finishReasonPromise]),
+              new Promise<void>((resolveAbort) => {
+                if (deadline.signal.aborted) {
+                  resolveAbort();
+                  return;
+                }
+                deadline.signal.addEventListener("abort", () => resolveAbort(), { once: true });
+              }),
+            ]);
+          },
+          { priority: "normal", signal: options.signal },
+        );
+      } catch (err) {
+        if (!settledReady) {
+          rejectReady(err);
+        }
+      } finally {
+        resumeDeadlineOnce();
+        cleanup();
+      }
+    })();
+
+    return readyPromise;
+  }
+
   async handleMessage(
     session: Session,
     input: SendMessageRequest,
@@ -852,11 +1145,34 @@ export class MastraChatEngine {
         let fullReasoning = "";
         let textStarted = false;
         let reasoningStarted = false;
+        let stepCount = 0;
+        let finishReason: string | undefined;
+        let tripwireInfo: GuardrailTripwireInfo | undefined;
+        const collectedSources: Array<{
+          id?: string;
+          sourceType?: string;
+          title?: string;
+          url?: string;
+        }> = [];
+        const collectedFiles: Array<{ mimeType?: string }> = [];
         const textPartId = `${assistantMessageId}:text`;
         const reasoningPartId = `${assistantMessageId}:reasoning`;
 
+        const vnextSourceStream: ReadableStream<ChunkType<any>> =
+          this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage
+            ? (result.fullStream as unknown as ReadableStream<ChunkType<any>>).pipeThrough(
+                smoothStream({
+                  delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
+                  chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
+                }) as unknown as ReadableWritablePair<ChunkType<any>, ChunkType<any>>,
+              )
+            : (result.fullStream as unknown as ReadableStream<ChunkType<any>>);
+
+        const streamReader = vnextSourceStream.getReader();
         try {
-          for await (const part of result.fullStream) {
+          while (true) {
+            const { done, value: part } = await streamReader.read();
+            if (done) break;
             deadline.touch();
             if (signal?.aborted) break;
             if (part.type === "text-delta") {
@@ -918,6 +1234,76 @@ export class MastraChatEngine {
                 !part.payload.isError,
                 part.payload.result,
               );
+            } else if (part.type === "step-start") {
+              stepCount += 1;
+            } else if (part.type === "step-finish") {
+              const payload = part.payload as { stepResult?: { reason?: string } };
+              if (payload?.stepResult?.reason) {
+                finishReason = payload.stepResult.reason;
+              }
+            } else if (part.type === "source") {
+              const payload = part.payload as {
+                id?: string;
+                sourceType?: string;
+                title?: string;
+                url?: string;
+              };
+              collectedSources.push({
+                ...(payload.id ? { id: payload.id } : {}),
+                ...(payload.sourceType ? { sourceType: payload.sourceType } : {}),
+                ...(payload.title ? { title: payload.title } : {}),
+                ...(payload.url ? { url: payload.url } : {}),
+              });
+            } else if (part.type === "file") {
+              const payload = part.payload as { mimeType?: string };
+              collectedFiles.push({
+                ...(payload.mimeType ? { mimeType: payload.mimeType } : {}),
+              });
+            } else if (part.type === "tripwire") {
+              const payload = part.payload as {
+                reason?: string;
+                processorId?: string;
+                retry?: boolean;
+                metadata?: unknown;
+              };
+              tripwireInfo = {
+                reason: payload.reason ?? "Blocked by Mastra guardrail processor",
+                processorId: payload.processorId ?? "guardrail-processor",
+                ...(payload.retry !== undefined ? { retry: payload.retry } : {}),
+                ...(payload.metadata !== undefined ? { metadata: payload.metadata } : {}),
+              };
+              this.deps.guardrailsEngine?.recordEvent({
+                phase: textStarted ? "output" : "input",
+                kind: "tripwire",
+                processorId: tripwireInfo.processorId,
+                sessionId: session.id,
+                reason: tripwireInfo.reason,
+                retry: tripwireInfo.retry,
+                metadata: tripwireInfo.metadata,
+              });
+              // Surface a clear notice to the user if a non-retrying tripwire halted generation
+              if (!pupAutoImage && !tripwireInfo.retry && !fullText.trim()) {
+                const notice = `[Guardrail Blocked (${tripwireInfo.processorId})]: ${tripwireInfo.reason}`;
+                fullText = notice;
+                if (!textStarted) {
+                  textStarted = true;
+                  this.deps.bus.emit(session.id, "message.part.started", {
+                    messageId: assistantMessageId,
+                    part: { kind: "text", partId: textPartId, text: "" },
+                  });
+                }
+                this.deps.bus.emit(session.id, "message.part.delta", {
+                  messageId: assistantMessageId,
+                  partId: textPartId,
+                  kind: "text",
+                  delta: notice,
+                });
+              }
+            } else if (part.type === "finish") {
+              const payload = part.payload as { stepResult?: { reason?: string } };
+              if (payload?.stepResult?.reason) {
+                finishReason = payload.stepResult.reason;
+              }
             } else if (part.type === "error") {
               if (!signal?.aborted) {
                 streamError = part.payload.error;
@@ -942,6 +1328,8 @@ export class MastraChatEngine {
           if (!signal?.aborted) {
             streamError = err;
           }
+        } finally {
+          streamReader.releaseLock();
         }
 
         if (streamError && !signal?.aborted) {
@@ -969,9 +1357,11 @@ export class MastraChatEngine {
           }
         }
 
-        // `result.usage` may stay pending forever after an abort; never await
-        // it once the turn has been stopped.
-        const rawUsage = signal?.aborted ? undefined : await result.usage.catch(() => undefined);
+        // `result.totalUsage` / `result.usage` may stay pending forever after
+        // an abort; never await them once the turn has been stopped.
+        const rawUsage = signal?.aborted
+          ? undefined
+          : await (result.totalUsage ?? result.usage).catch(() => undefined);
         const validUsage =
           rawUsage &&
           Number.isFinite(rawUsage.inputTokens) &&
@@ -981,6 +1371,17 @@ export class MastraChatEngine {
                 completionTokens: Math.max(0, Math.trunc(rawUsage.outputTokens ?? 0)),
               }
             : undefined;
+
+        if (!tripwireInfo && result.tripwire) {
+          tripwireInfo = {
+            reason: result.tripwire.reason,
+            processorId: result.tripwire.processorId ?? "guardrail-processor",
+            ...(result.tripwire.retry !== undefined ? { retry: result.tripwire.retry } : {}),
+            ...(result.tripwire.metadata !== undefined
+              ? { metadata: result.tripwire.metadata }
+              : {}),
+          };
+        }
 
         // A stopped turn must not persist or broadcast a completion: the
         // stopped-turn finalizer owns interrupted output end to end.
@@ -1005,6 +1406,11 @@ export class MastraChatEngine {
               provider: resolved.provider,
               memoryEngine: "@mastra/memory",
               usage: validUsage,
+              ...(stepCount > 0 ? { steps: stepCount } : {}),
+              ...(finishReason ? { finishReason } : {}),
+              ...(tripwireInfo ? { tripwire: tripwireInfo } : {}),
+              ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
+              ...(collectedFiles.length > 0 ? { files: collectedFiles } : {}),
               ...(parts.length ? { parts, partsVersion: 1 } : {}),
               ...(fullReasoning || liveSnap?.reasoning
                 ? { reasoning: fullReasoning || liveSnap?.reasoning }
@@ -1029,7 +1435,12 @@ export class MastraChatEngine {
         }
 
         // Non-blocking Mastra Evals scoring for observability
-        if (this.deps.evalsEngine && !signal?.aborted && fullText.trim().length > 0) {
+        if (
+          this.deps.evalsEngine &&
+          !signal?.aborted &&
+          !tripwireInfo &&
+          fullText.trim().length > 0
+        ) {
           void this.deps.evalsEngine
             .evaluateTurn({
               source: "chat",
