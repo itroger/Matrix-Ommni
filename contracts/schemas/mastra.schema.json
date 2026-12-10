@@ -8,6 +8,34 @@
       "type": "string",
       "enum": ["markdown", "text", "json", "html"]
     },
+    "RagQueryMode": {
+      "type": "string",
+      "enum": ["hybrid", "graph"]
+    },
+    "RagExtractConfig": {
+      "description": "LLM-based metadata extraction options passed to @mastra/rag MDocument.chunk({ extract }).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "boolean" },
+        "summary": { "type": "boolean" },
+        "keywords": { "type": "boolean" },
+        "questions": { "type": "boolean" },
+        "keywordsCount": { "type": "integer", "minimum": 1, "maximum": 15 },
+        "questionsCount": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "modelTier": { "$ref": "interaction.schema.json#/$defs/ModelTier" }
+      }
+    },
+    "RagRerankWeights": {
+      "description": "Relative weights for @mastra/rag rerank() scoring (semantic LLM, vector similarity, original rank position).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "semantic": { "type": "number", "minimum": 0, "maximum": 1 },
+        "vector": { "type": "number", "minimum": 0, "maximum": 1 },
+        "position": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
     "UpsertWorkingMemoryRequest": {
       "type": "object",
       "additionalProperties": false,
@@ -30,7 +58,9 @@
         "docType": { "$ref": "#/$defs/RagDocType" },
         "chunkSize": { "type": "integer", "minimum": 100, "maximum": 4000, "description": "Default 700 in the engine; bounded to keep chunk counts sane." },
         "overlap": { "type": "integer", "minimum": 0, "maximum": 1000 },
-        "metadata": { "type": "object", "additionalProperties": true }
+        "metadata": { "type": "object", "additionalProperties": true },
+        "extract": { "$ref": "#/$defs/RagExtractConfig" },
+        "force": { "type": "boolean" }
       }
     },
     "RagQueryRequest": {
@@ -41,7 +71,14 @@
         "query": { "type": "string", "minLength": 1, "maxLength": 4000, "x-ts-trim": true },
         "topK": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Cap matches the engine clamp (1..30) in searchRagChunks." },
         "minSimilarity": { "type": "number", "minimum": 0, "maximum": 1 },
-        "sourcePrefix": { "type": "string", "minLength": 1, "maxLength": 1024, "x-ts-trim": true }
+        "sourcePrefix": { "type": "string", "minLength": 1, "maxLength": 1024, "x-ts-trim": true },
+        "mode": { "$ref": "#/$defs/RagQueryMode" },
+        "rerank": { "type": "boolean" },
+        "rerankWeights": { "$ref": "#/$defs/RagRerankWeights" },
+        "randomWalkSteps": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "restartProb": { "type": "number", "minimum": 0.01, "maximum": 0.99 },
+        "graphThreshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "modelTier": { "$ref": "interaction.schema.json#/$defs/ModelTier" }
       }
     },
     "NetworkRunRequest": {

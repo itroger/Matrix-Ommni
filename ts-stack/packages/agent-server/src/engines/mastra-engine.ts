@@ -217,7 +217,7 @@ export class MastraChatEngine {
           "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
           "Whenever the user shares their name, preferences, tech stack, habits, or ongoing goals, use the built-in `updateWorkingMemory` tool to keep the structured User Profile up to date across sessions.",
           "Use `memory_save_fact` to store standalone important facts/decisions, and `memory_recall` when you want to explicitly search past conversations beyond what was automatically recalled.",
-          "Use `rag_search_knowledge` to search the local @mastra/rag pgvector knowledge base, `rag_ingest_path` to index local files or folders into the knowledge base, and `rag_list_documents` to inspect indexed documents.",
+          "Use `rag_search_knowledge` (supports `mode: 'hybrid' | 'graph'` and `rerank: true`), `rag_vector_query` (`@mastra/rag` createVectorQueryTool with metadata filter + rerank), and `rag_graph_query` (`@mastra/rag` GraphRAG multi-hop traversal) to search the local knowledge base; use `rag_ingest_path` (supports LLM metadata extraction via `extract: true`) to index local files or folders, and `rag_list_documents` to inspect indexed documents.",
           "For complex multi-domain tasks that require combining knowledge base research, live workspace/calendar inspection, and structured report writing, invoke `network_collaborate` to delegate across the Mastra Agent Network.",
           bridgeContext,
           input.context?.activeApp
@@ -922,16 +922,26 @@ export class MastraChatEngine {
       rag_search_knowledge: createTool({
         id: "rag_search_knowledge",
         description:
-          "Search the local @mastra/rag pgvector knowledge base for relevant document chunks using hybrid semantic + keyword retrieval.",
+          "Search the local @mastra/rag pgvector knowledge base using hybrid semantic+keyword or GraphRAG random-walk retrieval, with optional @mastra/rag rerank() reranking.",
         inputSchema: z.object({
           query: z.string().min(1).describe("Natural language query or technical keywords"),
           topK: z.number().int().min(1).max(15).default(6),
           sourcePrefix: z.string().optional().describe("Optional file path prefix filter"),
+          mode: z
+            .enum(["hybrid", "graph"])
+            .default("hybrid")
+            .describe("Retrieval mode: 'hybrid' (pgvector + lexical) or 'graph' (GraphRAG random walk)"),
+          rerank: z
+            .boolean()
+            .default(false)
+            .describe("Enable @mastra/rag LLM rerank() for higher relevance precision"),
         }),
         execute: async (context) => {
           const callId = emitCall("rag.search", {
             query: context.query,
             topK: context.topK,
+            mode: context.mode,
+            rerank: context.rerank,
           });
           if (!this.deps.ragEngine) {
             const out = { error: "RAG engine not initialized" };
@@ -943,8 +953,13 @@ export class MastraChatEngine {
               query: context.query,
               topK: context.topK,
               sourcePrefix: context.sourcePrefix,
+              mode: context.mode,
+              rerank: context.rerank,
+              modelTier,
             });
             const out = {
+              mode: context.mode,
+              reranked: context.rerank,
               count: results.length,
               chunks: results.map((r) => ({
                 title: r.title,
@@ -952,6 +967,9 @@ export class MastraChatEngine {
                 chunkIndex: r.chunkIndex,
                 similarity: r.similarity,
                 content: r.content,
+                ...(r.metadata?.documentTitle ? { documentTitle: r.metadata.documentTitle } : {}),
+                ...(r.metadata?.sectionSummary ? { sectionSummary: r.metadata.sectionSummary } : {}),
+                ...(r.metadata?.excerptKeywords ? { excerptKeywords: r.metadata.excerptKeywords } : {}),
               })),
             };
             emitResult(callId, "rag.search", true, out);
@@ -967,16 +985,21 @@ export class MastraChatEngine {
       rag_ingest_path: createTool({
         id: "rag_ingest_path",
         description:
-          "Index a local file or directory (Markdown, docs, code, JSON, etc.) into the @mastra/rag pgvector knowledge base.",
+          "Index a local file or directory (Markdown, docs, code, JSON, etc.) into the @mastra/rag pgvector knowledge base, with optional LLM metadata extraction (title, summary, keywords, Q&A).",
         inputSchema: z.object({
           path: z.string().min(1).describe("Absolute path to a local file or directory"),
           recursive: z.boolean().default(true),
           maxFiles: z.number().int().min(1).max(200).default(50),
+          extract: z
+            .boolean()
+            .default(false)
+            .describe("Enable LLM metadata extraction (title, summary, keywords, Q&A pairs) during MDocument chunking"),
         }),
         execute: async (context) => {
           const callId = emitCall("rag.ingest_path", {
             path: context.path,
             recursive: context.recursive,
+            extract: context.extract,
           });
           if (!this.deps.ragEngine) {
             const out = { error: "RAG engine not initialized" };
@@ -989,6 +1012,9 @@ export class MastraChatEngine {
               targetPath: context.path,
               recursive: context.recursive,
               maxFiles: context.maxFiles,
+              extract: context.extract
+                ? { title: true, summary: true, keywords: true, questions: true, modelTier }
+                : undefined,
             });
             emitResult(callId, "rag.ingest_path", true, {
               indexedCount: res.indexedCount,
@@ -1092,7 +1118,37 @@ export class MastraChatEngine {
           }
         },
       }),
+      ...(this.buildNativeRagTools(modelTier)),
     };
+  }
+
+  /**
+   * Builds `@mastra/rag`'s official `createVectorQueryTool` (with reranker) and
+   * `createGraphRAGTool` backed by Matrix's `MatrixRagVectorStore`.
+   */
+  private buildNativeRagTools(modelTier: ModelTier): Record<string, any> {
+    if (!this.deps.ragEngine) return {};
+    const tools: Record<string, any> = {};
+    try {
+      if (typeof this.deps.ragEngine.createVectorQueryTool === "function") {
+        tools.rag_vector_query = this.deps.ragEngine.createVectorQueryTool({
+          id: "rag_vector_query",
+          enableFilter: true,
+          includeSources: true,
+          rerank: true,
+          modelTier,
+        });
+      }
+      if (typeof this.deps.ragEngine.createGraphRAGTool === "function") {
+        tools.rag_graph_query = this.deps.ragEngine.createGraphRAGTool({
+          id: "rag_graph_query",
+          includeSources: true,
+        });
+      }
+    } catch {
+      // Gracefully omit when ragEngine is constructed without an embedder (e.g. unit tests)
+    }
+    return tools;
   }
 
   private buildMCPCoreTools(

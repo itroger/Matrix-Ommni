@@ -19,6 +19,7 @@ import type {
   PersistedTelemetrySpan,
   RagDocument,
   RagChunkInput,
+  RagChunkWithEmbedding,
   RagSearchResult,
   RagStats,
   UpsertMemoryInput,
@@ -54,7 +55,9 @@ import {
   ensureRagSchema as ensureRagSchemaRows,
   getRagDocumentBySource as getRagDocumentBySourceRow,
   getRagStats as getRagStatsRows,
+  listRagChunksWithEmbeddings as listRagChunksWithEmbeddingsRows,
   listRagDocuments as listRagDocumentRows,
+  queryRagChunksByVector as queryRagChunksByVectorRows,
   reindexAllEmbeddings as reindexAllEmbeddingRows,
   searchRagChunks as searchRagChunkRows,
   upsertRagDocument as upsertRagDocumentRow,
@@ -369,6 +372,26 @@ export class PgVectorStore {
   async getRagStats(): Promise<RagStats> {
     await this.ensureRagSchema();
     return getRagStatsRows(this.pool);
+  }
+
+  async queryRagChunksByVector(options: {
+    queryVector: number[];
+    topK?: number;
+    minSimilarity?: number;
+    sourcePrefix?: string;
+    filter?: Record<string, unknown>;
+    includeVector?: boolean;
+  }): Promise<Array<RagSearchResult & { embedding?: number[] }>> {
+    await this.ensureRagSchema();
+    return queryRagChunksByVectorRows(this.pool, options);
+  }
+
+  async listRagChunksWithEmbeddings(options?: {
+    sourcePrefix?: string;
+    limit?: number;
+  }): Promise<RagChunkWithEmbedding[]> {
+    await this.ensureRagSchema();
+    return listRagChunksWithEmbeddingsRows(this.pool, options);
   }
 
   // ---------------------------------------------------------------------------

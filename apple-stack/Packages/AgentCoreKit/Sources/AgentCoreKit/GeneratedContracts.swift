@@ -395,6 +395,57 @@ public enum RagDocType: String, Codable, Sendable, CaseIterable {
     case html
 }
 
+public enum RagQueryMode: String, Codable, Sendable, CaseIterable {
+    case hybrid
+    case graph
+}
+
+/// LLM-based metadata extraction options passed to @mastra/rag MDocument.chunk({ extract }).
+public struct RagExtractConfig: Codable, Sendable, Equatable {
+    public let title: Bool?
+    public let summary: Bool?
+    public let keywords: Bool?
+    public let questions: Bool?
+    public let keywordsCount: Int?
+    public let questionsCount: Int?
+    public let modelTier: ModelTier?
+
+    public init(
+        title: Bool? = nil,
+        summary: Bool? = nil,
+        keywords: Bool? = nil,
+        questions: Bool? = nil,
+        keywordsCount: Int? = nil,
+        questionsCount: Int? = nil,
+        modelTier: ModelTier? = nil
+    ) {
+        self.title = title
+        self.summary = summary
+        self.keywords = keywords
+        self.questions = questions
+        self.keywordsCount = keywordsCount
+        self.questionsCount = questionsCount
+        self.modelTier = modelTier
+    }
+}
+
+/// Relative weights for @mastra/rag rerank() scoring (semantic LLM, vector similarity, original rank position).
+public struct RagRerankWeights: Codable, Sendable, Equatable {
+    public let semantic: Double?
+    public let vector: Double?
+    public let position: Double?
+
+    public init(
+        semantic: Double? = nil,
+        vector: Double? = nil,
+        position: Double? = nil
+    ) {
+        self.semantic = semantic
+        self.vector = vector
+        self.position = position
+    }
+}
+
 public struct UpsertWorkingMemoryRequest: Codable, Sendable, Equatable {
     public let content: String
 
@@ -423,6 +474,8 @@ public struct RagIngestRequest: Codable, Sendable, Equatable {
     public let chunkSize: Int?
     public let overlap: Int?
     public let metadata: [String: JSONValue]?
+    public let extract: RagExtractConfig?
+    public let force: Bool?
 
     public init(
         path: String? = nil,
@@ -434,7 +487,9 @@ public struct RagIngestRequest: Codable, Sendable, Equatable {
         docType: RagDocType? = nil,
         chunkSize: Int? = nil,
         overlap: Int? = nil,
-        metadata: [String: JSONValue]? = nil
+        metadata: [String: JSONValue]? = nil,
+        extract: RagExtractConfig? = nil,
+        force: Bool? = nil
     ) {
         self.path = path
         self.recursive = recursive
@@ -446,6 +501,8 @@ public struct RagIngestRequest: Codable, Sendable, Equatable {
         self.chunkSize = chunkSize
         self.overlap = overlap
         self.metadata = metadata
+        self.extract = extract
+        self.force = force
     }
 }
 
@@ -456,17 +513,38 @@ public struct RagQueryRequest: Codable, Sendable, Equatable {
     public let topK: Int?
     public let minSimilarity: Double?
     public let sourcePrefix: String?
+    public let mode: RagQueryMode?
+    public let rerank: Bool?
+    public let rerankWeights: RagRerankWeights?
+    public let randomWalkSteps: Int?
+    public let restartProb: Double?
+    public let graphThreshold: Double?
+    public let modelTier: ModelTier?
 
     public init(
         query: String,
         topK: Int? = nil,
         minSimilarity: Double? = nil,
-        sourcePrefix: String? = nil
+        sourcePrefix: String? = nil,
+        mode: RagQueryMode? = nil,
+        rerank: Bool? = nil,
+        rerankWeights: RagRerankWeights? = nil,
+        randomWalkSteps: Int? = nil,
+        restartProb: Double? = nil,
+        graphThreshold: Double? = nil,
+        modelTier: ModelTier? = nil
     ) {
         self.query = query
         self.topK = topK
         self.minSimilarity = minSimilarity
         self.sourcePrefix = sourcePrefix
+        self.mode = mode
+        self.rerank = rerank
+        self.rerankWeights = rerankWeights
+        self.randomWalkSteps = randomWalkSteps
+        self.restartProb = restartProb
+        self.graphThreshold = graphThreshold
+        self.modelTier = modelTier
     }
 }
 

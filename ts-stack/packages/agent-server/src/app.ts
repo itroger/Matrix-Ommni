@@ -133,6 +133,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // server refuses to read.
   const ragEngine = new MatrixRagEngine(store, {
     allowedRoots: getAllowedWorkspaceRoots(config),
+    embedder,
+    modelRouter,
+    telemetry,
   });
 
   const networkEngine = new MatrixAgentNetworkEngine({

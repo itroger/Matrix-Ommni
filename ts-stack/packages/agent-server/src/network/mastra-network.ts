@@ -107,38 +107,70 @@ export class MatrixAgentNetworkEngine {
         modelTier: tier,
       },
       async (traceId) => {
+        const ragTools: Record<string, any> = {
+          rag_search: createTool({
+            id: "rag_search",
+            description:
+              "Search the local @mastra/rag pgvector knowledge base using hybrid or GraphRAG retrieval with optional rerank() reranking.",
+            inputSchema: z.object({
+              query: z.string().min(1),
+              topK: z.number().int().min(1).max(10).default(5),
+              mode: z.enum(["hybrid", "graph"]).default("hybrid"),
+              rerank: z.boolean().default(true),
+            }),
+            execute: async (context) => {
+              const hits = await this.deps.ragEngine.query({
+                query: context.query,
+                topK: context.topK,
+                mode: context.mode,
+                rerank: context.rerank,
+                modelTier: tier,
+              });
+              return {
+                mode: context.mode,
+                reranked: context.rerank,
+                count: hits.length,
+                chunks: hits.map((h) => ({
+                  title: h.title,
+                  source: h.source,
+                  similarity: h.similarity,
+                  content: h.content,
+                })),
+              };
+            },
+          }),
+        };
+
+        try {
+          if (typeof this.deps.ragEngine.createVectorQueryTool === "function") {
+            ragTools.rag_vector_query = this.deps.ragEngine.createVectorQueryTool({
+              id: "rag_vector_query",
+              enableFilter: true,
+              includeSources: true,
+              rerank: true,
+              modelTier: tier,
+            });
+          }
+          if (typeof this.deps.ragEngine.createGraphRAGTool === "function") {
+            ragTools.rag_graph_query = this.deps.ragEngine.createGraphRAGTool({
+              id: "rag_graph_query",
+              includeSources: true,
+            });
+          }
+        } catch {
+          // Optional when ragEngine is initialized without an embedder in unit tests
+        }
+
         const researchAgent = new Agent({
           id: "research-agent",
           name: "Research Agent",
           description:
             "Gathers facts, architecture details, and user preferences from the local RAG knowledge base and long-term pgvector memory. Use for knowledge base / architecture docs / user memory lookups.",
           instructions:
-            "You are a specialist research agent. Use your RAG knowledge base search and long-term memory recall tools to gather accurate facts, architecture details, and user preferences relevant to the request. Return concise, factual bullet points with sources.",
+            "You are a specialist research agent. Use your RAG knowledge base tools (`rag_search`, `rag_vector_query`, `rag_graph_query`) and long-term memory recall tool (`memory_recall`) to gather accurate facts, architecture details, and user preferences relevant to the request. Return concise, factual bullet points with sources.",
           model: resolved.model,
           tools: {
-            rag_search: createTool({
-              id: "rag_search",
-              description: "Search the local @mastra/rag pgvector knowledge base for relevant document chunks.",
-              inputSchema: z.object({
-                query: z.string().min(1),
-                topK: z.number().int().min(1).max(10).default(5),
-              }),
-              execute: async (context) => {
-                const hits = await this.deps.ragEngine.query({
-                  query: context.query,
-                  topK: context.topK,
-                });
-                return {
-                  count: hits.length,
-                  chunks: hits.map((h) => ({
-                    title: h.title,
-                    source: h.source,
-                    similarity: h.similarity,
-                    content: h.content,
-                  })),
-                };
-              },
-            }),
+            ...ragTools,
             memory_recall: createTool({
               id: "memory_recall",
               description: "Recall relevant user profile (Working Memory) and pgvector long-term memories.",

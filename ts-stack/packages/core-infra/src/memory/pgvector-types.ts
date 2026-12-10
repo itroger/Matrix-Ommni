@@ -53,6 +53,10 @@ export interface RagSearchResult {
   metadata: Record<string, unknown>;
 }
 
+export interface RagChunkWithEmbedding extends RagSearchResult {
+  embedding: number[];
+}
+
 export interface RagStats {
   documentCount: number;
   chunkCount: number;

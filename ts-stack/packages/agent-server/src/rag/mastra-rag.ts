@@ -1,17 +1,45 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
-import { MDocument } from "@mastra/rag";
+import type { MastraLanguageModel } from "@mastra/core/agent";
+import type { RelevanceScoreProvider } from "@mastra/core/relevance";
+import type { MastraEmbeddingModel, QueryResult } from "@mastra/core/vector";
+import {
+  createGraphRAGTool,
+  createVectorQueryTool,
+  GraphRAG,
+  MDocument,
+  rerank,
+  rerankWithScorer,
+  type ExtractParams,
+  type GraphRAGSnapshot,
+  type RerankConfig,
+  type RerankResult,
+} from "@mastra/rag";
 import {
   assertPathInsideRoots,
+  EMBEDDING_DIM,
   isSensitiveFilePath,
+  type EmbeddingProvider,
+  type ModelRouter,
   type PgVectorStore,
   type RagDocument,
   type RagSearchResult,
   type RagStats,
 } from "@matrix-agent/core-infra";
+import type {
+  ModelTier,
+  RagExtractConfig,
+  RagQueryMode,
+  RagRerankWeights,
+} from "@matrix-agent/shared-types";
+import type { MastraEmbeddingModelV2 } from "../memory/mastra-memory.ts";
+import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
+import { MATRIX_RAG_INDEX_NAME, MatrixRagVectorStore } from "./mastra-rag-vector.ts";
 
 export type RagDocType = "markdown" | "text" | "json" | "html";
+
+export type RagExtractInput = boolean | RagExtractConfig;
 
 export interface IngestTextInput {
   title: string;
@@ -21,12 +49,28 @@ export interface IngestTextInput {
   chunkSize?: number;
   overlap?: number;
   metadata?: Record<string, unknown>;
+  /**
+   * Enable LLM-based metadata extraction via `@mastra/rag` `MDocument.chunk({ extract })`.
+   * Pass `true` to extract all four (title, summary, keywords, questions), or a granular
+   * `RagExtractConfig` object.
+   */
+  extract?: RagExtractInput;
+  /** Re-ingest even if the SHA-256 content hash matches the stored document. */
+  force?: boolean;
 }
 
 export interface IngestTextResult {
   document: RagDocument;
   skipped: boolean;
   chunkCount: number;
+  extractedMetadata?: {
+    enabled: boolean;
+    fields: string[];
+    documentTitle?: string;
+    chunksWithSummary: number;
+    chunksWithKeywords: number;
+    chunksWithQuestions: number;
+  };
 }
 
 export interface IngestPathInput {
@@ -35,6 +79,8 @@ export interface IngestPathInput {
   maxFiles?: number;
   chunkSize?: number;
   overlap?: number;
+  extract?: RagExtractInput;
+  force?: boolean;
 }
 
 export interface IngestPathResult {
@@ -50,6 +96,80 @@ export interface IngestPathResult {
     chunkCount?: number;
     error?: string;
   }>;
+}
+
+export interface RagQueryOptions {
+  query: string;
+  topK?: number;
+  minSimilarity?: number;
+  sourcePrefix?: string;
+  /** Retrieval mode: `"hybrid"` (pgvector + lexical boost) or `"graph"` (`@mastra/rag` GraphRAG random walk). */
+  mode?: RagQueryMode;
+  /** Enable `@mastra/rag` `rerank()` semantic + vector + position reranking. */
+  rerank?: boolean;
+  rerankWeights?: RagRerankWeights;
+  /** GraphRAG random walk steps (default 100). */
+  randomWalkSteps?: number;
+  /** GraphRAG restart probability (default 0.15). */
+  restartProb?: number;
+  /** GraphRAG cosine edge threshold (default 0.65). */
+  graphThreshold?: number;
+  /** Optional metadata filter for GraphRAG traversal. */
+  filter?: Record<string, unknown>;
+  /** Model tier used for LLM reranking (defaults to `"cloud-fast"` with local fallback). */
+  modelTier?: ModelTier;
+}
+
+export interface RagGraphStats {
+  nodeCount: number;
+  edgeCount: number;
+  dimension: number;
+  threshold: number;
+  dirty: boolean;
+  builtAt: string | null;
+}
+
+export interface MatrixRagEngineOptions {
+  allowedRoots?: string[];
+  embedder?: EmbeddingProvider;
+  modelRouter?: ModelRouter;
+  telemetry?: MatrixTelemetry;
+  /** Default embedding dimension (defaults to embedder.getInfo().dimensions or EMBEDDING_DIM = 2304). */
+  dimension?: number;
+  /** Default cosine similarity threshold for GraphRAG edges (default 0.65). */
+  graphThreshold?: number;
+  /** Optional custom AI SDK V2 embedding model (mainly for tests). */
+  mastraEmbedder?: MastraEmbeddingModelV2;
+  /** Optional custom LLM for `MDocument.chunk({ extract })` (mainly for tests). */
+  extractModel?: MastraLanguageModel;
+  /** Optional custom LLM for `@mastra/rag` `rerank()` (mainly for tests). */
+  rerankModel?: MastraLanguageModel;
+  /** Optional custom `RelevanceScoreProvider` for `rerankWithScorer()` (mainly for tests). */
+  rerankScorer?: RelevanceScoreProvider;
+}
+
+export interface CreateRagVectorToolOptions {
+  id?: string;
+  description?: string;
+  enableFilter?: boolean;
+  includeSources?: boolean;
+  includeVectors?: boolean;
+  /** Enable built-in `@mastra/rag` reranking inside `createVectorQueryTool`. */
+  rerank?: boolean;
+  rerankWeights?: RagRerankWeights;
+  rerankTopK?: number;
+  modelTier?: ModelTier;
+}
+
+export interface CreateRagGraphToolOptions {
+  id?: string;
+  description?: string;
+  enableFilter?: boolean;
+  includeSources?: boolean;
+  dimension?: number;
+  randomWalkSteps?: number;
+  restartProb?: number;
+  threshold?: number;
 }
 
 const DEFAULT_ALLOWED_EXTENSIONS = new Set([
@@ -88,6 +208,12 @@ const IGNORED_DIRS = new Set([
 ]);
 
 const MAX_FILE_BYTES = 512 * 1024; // 512 KB per file
+const DEFAULT_GRAPH_THRESHOLD = 0.65;
+const DEFAULT_RERANK_WEIGHTS: Required<RagRerankWeights> = {
+  semantic: 0.5,
+  vector: 0.35,
+  position: 0.15,
+};
 
 /**
  * True when `filePath` — or the file a symlink ultimately points at — matches
@@ -118,19 +244,153 @@ function inferDocType(filePath: string): RagDocType {
 }
 
 /**
- * Local Knowledge Base RAG Engine powered by `@mastra/rag` (`MDocument` chunking)
- * and PostgreSQL `pgvector` hybrid retrieval (`PgVectorStore`).
+ * Adapts Matrix's `EmbeddingProvider` to an AI SDK V2 `EmbeddingModel` using
+ * `input: "query"` (for E5 / EmbeddingGemma query prefixes) as consumed by
+ * `@mastra/rag`'s `createVectorQueryTool` and `createGraphRAGTool`.
+ */
+export function createRagQueryEmbeddingModel(
+  embedder: EmbeddingProvider,
+): MastraEmbeddingModelV2 {
+  const info = embedder.getInfo();
+  return {
+    specificationVersion: "v2",
+    provider: info.provider,
+    modelId: info.model,
+    maxEmbeddingsPerCall: 32,
+    supportsParallelCalls: true,
+    async doEmbed({ values }: { values: string[] }) {
+      const batch = await embedder.embedBatch(values, { input: "query" });
+      const estimatedTokens = values.reduce(
+        (sum: number, value: string) => sum + Math.max(1, Math.ceil(value.length / 4)),
+        0,
+      );
+      return {
+        embeddings: batch.vectors,
+        usage: { tokens: estimatedTokens },
+      };
+    },
+  };
+}
+
+function normalizeExtractConfig(extract?: RagExtractInput): RagExtractConfig | null {
+  if (!extract) return null;
+  if (extract === true) {
+    return {
+      title: true,
+      summary: true,
+      keywords: true,
+      questions: true,
+    };
+  }
+  if (!extract.title && !extract.summary && !extract.keywords && !extract.questions) {
+    return null;
+  }
+  return extract;
+}
+
+/**
+ * Local Knowledge Base RAG Engine powered by `@mastra/rag`:
+ * - `MDocument` multi-format chunking + LLM metadata extraction (`extractParams`:
+ *   title, summary, keywords, Q&A pairs)
+ * - `rerank()` / `rerankWithScorer()` semantic + vector + position reranking
+ * - `GraphRAG` semantic graph construction + random-walk traversal + snapshots
+ * - `createVectorQueryTool` & `createGraphRAGTool` backed by `MatrixRagVectorStore`
+ * - PostgreSQL `pgvector` (`halfvec(2304)` HNSW) hybrid retrieval (`PgVectorStore`)
  */
 export class MatrixRagEngine {
   private readonly store: PgVectorStore;
   private readonly allowedRoots: string[];
+  private readonly embedder?: EmbeddingProvider;
+  private readonly modelRouter?: ModelRouter;
+  private readonly telemetry?: MatrixTelemetry;
+  private readonly mastraEmbedder?: MastraEmbeddingModelV2;
+  private readonly vectorStore: MatrixRagVectorStore;
+  private readonly extractModelOverride?: MastraLanguageModel;
+  private readonly rerankModelOverride?: MastraLanguageModel;
+  private readonly rerankScorerOverride?: RelevanceScoreProvider;
 
-  constructor(store: PgVectorStore, options?: { allowedRoots?: string[] }) {
+  private graphRag: GraphRAG | null = null;
+  private graphDirty = true;
+  private graphThreshold: number;
+  private graphDimension: number;
+  private graphBuiltAt: string | null = null;
+
+  constructor(store: PgVectorStore, options?: MatrixRagEngineOptions) {
     this.store = store;
     this.allowedRoots = (options?.allowedRoots?.length
       ? options.allowedRoots
       : [process.cwd()]
     ).map((root) => resolve(root));
+    this.embedder = options?.embedder;
+    this.modelRouter = options?.modelRouter;
+    this.telemetry = options?.telemetry;
+    this.graphThreshold = options?.graphThreshold ?? DEFAULT_GRAPH_THRESHOLD;
+    this.graphDimension =
+      options?.dimension ?? options?.embedder?.getInfo().dimensions ?? EMBEDDING_DIM;
+    this.mastraEmbedder =
+      options?.mastraEmbedder ??
+      (options?.embedder ? createRagQueryEmbeddingModel(options.embedder) : undefined);
+    this.vectorStore = new MatrixRagVectorStore(store, {
+      dimension: this.graphDimension,
+    });
+    this.extractModelOverride = options?.extractModel;
+    this.rerankModelOverride = options?.rerankModel;
+    this.rerankScorerOverride = options?.rerankScorer;
+  }
+
+  /** Returns the `MastraVector` adapter backed by Matrix's `rag_chunks` table. */
+  getVectorStore(): MatrixRagVectorStore {
+    return this.vectorStore;
+  }
+
+  /** Marks the in-memory `GraphRAG` index stale so the next graph query rebuilds it. */
+  invalidateGraph(): void {
+    this.graphDirty = true;
+  }
+
+  private resolveLanguageModel(
+    override: MastraLanguageModel | undefined,
+    preferredTier?: ModelTier,
+  ): MastraLanguageModel | null {
+    if (override) return override;
+    if (!this.modelRouter) return null;
+    const tier: ModelTier = preferredTier ?? "cloud-fast";
+    try {
+      return this.modelRouter.resolve(tier, "chat").model as unknown as MastraLanguageModel;
+    } catch {
+      try {
+        return this.modelRouter.resolve("local", "chat").model as unknown as MastraLanguageModel;
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  private buildExtractParams(
+    config: RagExtractConfig,
+    llm: MastraLanguageModel,
+  ): { extractParams: ExtractParams; fields: string[] } {
+    const extractParams: ExtractParams = {};
+    const fields: string[] = [];
+
+    if (config.title) {
+      extractParams.title = { llm, nodes: 5 };
+      fields.push("title");
+    }
+    if (config.summary) {
+      extractParams.summary = { llm, summaries: ["self"] };
+      fields.push("summary");
+    }
+    if (config.keywords) {
+      extractParams.keywords = { llm, keywords: config.keywordsCount ?? 5 };
+      fields.push("keywords");
+    }
+    if (config.questions) {
+      extractParams.questions = { llm, questions: config.questionsCount ?? 3 };
+      fields.push("questions");
+    }
+
+    return { extractParams, fields };
   }
 
   private async chunkDocument(
@@ -139,81 +399,130 @@ export class MatrixRagEngine {
     metadata: Record<string, unknown>,
     chunkSize = 700,
     overlap = 100,
-  ): Promise<Array<{ text: string; metadata: Record<string, unknown> }>> {
+    extract?: RagExtractInput,
+  ): Promise<{
+    chunks: Array<{ text: string; metadata: Record<string, unknown> }>;
+    extractedFields: string[];
+  }> {
     const trimmed = content.trim();
-    if (!trimmed) return [];
+    if (!trimmed) return { chunks: [], extractedFields: [] };
 
-    let mdoc: MDocument;
-    switch (docType) {
-      case "markdown":
-        mdoc = MDocument.fromMarkdown(trimmed, metadata);
-        break;
-      case "json":
-        mdoc = MDocument.fromJSON(trimmed, metadata);
-        break;
-      case "html":
-        mdoc = MDocument.fromHTML(trimmed, metadata);
-        break;
-      default:
-        mdoc = MDocument.fromText(trimmed, metadata);
-        break;
+    const extractConfig = normalizeExtractConfig(extract);
+    let extractParams: ExtractParams | undefined;
+    let extractedFields: string[] = [];
+
+    if (extractConfig) {
+      const llm = this.resolveLanguageModel(this.extractModelOverride, extractConfig.modelTier);
+      if (llm) {
+        const built = this.buildExtractParams(extractConfig, llm);
+        if (built.fields.length > 0) {
+          extractParams = built.extractParams;
+          extractedFields = built.fields;
+        }
+      }
     }
 
-    try {
-      const strategy =
-        docType === "markdown"
-          ? "markdown"
-          : docType === "json"
-            ? "json"
-            : docType === "html"
-              ? "html"
-              : "recursive";
+    const createMDoc = (type: RagDocType): MDocument => {
+      switch (type) {
+        case "markdown":
+          return MDocument.fromMarkdown(trimmed, metadata);
+        case "json":
+          return MDocument.fromJSON(trimmed, metadata);
+        case "html":
+          return MDocument.fromHTML(trimmed, metadata);
+        default:
+          return MDocument.fromText(trimmed, metadata);
+      }
+    };
 
+    const strategy =
+      docType === "markdown"
+        ? "markdown"
+        : docType === "json"
+          ? "json"
+          : docType === "html"
+            ? "html"
+            : "recursive";
+
+    const runChunk = async (
+      type: RagDocType,
+      strat: "markdown" | "json" | "html" | "recursive",
+      withExtract: ExtractParams | undefined,
+    ) => {
+      const mdoc = createMDoc(type);
       const docs = await mdoc.chunk({
-        strategy,
+        strategy: strat,
         maxSize: chunkSize,
         overlap,
+        ...(withExtract ? { extract: withExtract } : {}),
       } as Parameters<typeof mdoc.chunk>[0]);
 
-      const validChunks = docs
+      return docs
         .map((d) => ({
           text: (d.text ?? "").trim(),
           metadata: { ...metadata, ...(d.metadata ?? {}) },
         }))
         .filter((c) => c.text.length > 0);
+    };
 
+    try {
+      const validChunks = await runChunk(docType, strategy, extractParams);
       if (validChunks.length > 0) {
-        return validChunks;
+        return { chunks: validChunks, extractedFields };
       }
-    } catch {
-      // Fallback to recursive chunking if specialized parser (e.g. malformed JSON/HTML) fails
-      const fallbackDoc = MDocument.fromText(trimmed, metadata);
-      const docs = await fallbackDoc.chunk({
-        strategy: "recursive",
-        maxSize: chunkSize,
-        overlap,
-      });
-      const validChunks = docs
-        .map((d) => ({
-          text: (d.text ?? "").trim(),
-          metadata: { ...metadata, ...(d.metadata ?? {}) },
-        }))
-        .filter((c) => c.text.length > 0);
-      if (validChunks.length > 0) {
-        return validChunks;
+    } catch (err) {
+      // If specialized parser failed with extract, try recursive WITH extract first;
+      // if extraction itself failed (e.g. LLM unreachable), fall back to plain chunking.
+      if (extractParams) {
+        try {
+          const validWithExtract = await runChunk("text", "recursive", extractParams);
+          if (validWithExtract.length > 0) {
+            return { chunks: validWithExtract, extractedFields };
+          }
+        } catch (extractErr) {
+          console.warn(
+            `[Matrix RAG] LLM metadata extraction failed, falling back to plain chunking: ${
+              extractErr instanceof Error ? extractErr.message : String(extractErr)
+            }`,
+          );
+        }
+      } else {
+        console.warn(
+          `[Matrix RAG] Specialized ${docType} chunker failed, falling back to recursive: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+
+      const fallbackChunks = await runChunk("text", "recursive", undefined);
+      if (fallbackChunks.length > 0) {
+        return { chunks: fallbackChunks, extractedFields: [] };
       }
     }
 
-    return [{ text: trimmed, metadata }];
+    return { chunks: [{ text: trimmed, metadata }], extractedFields: [] };
   }
 
   async ingestText(input: IngestTextInput): Promise<IngestTextResult> {
     const docType: RagDocType = input.docType ?? "markdown";
     const source = input.source?.trim() || `manual://${input.title.trim()}`;
     const contentHash = sha256(input.content);
+    const extractRequested = normalizeExtractConfig(input.extract) !== null;
 
     const existing = await this.store.getRagDocumentBySource(source);
-    if (existing && existing.contentHash === contentHash) {
+    const alreadyExtracted = Boolean(
+      existing?.metadata &&
+        typeof existing.metadata.extractedMetadata === "object" &&
+        existing.metadata.extractedMetadata !== null &&
+        (existing.metadata.extractedMetadata as Record<string, unknown>).enabled === true,
+    );
+
+    if (
+      !input.force &&
+      existing &&
+      existing.contentHash === contentHash &&
+      (!extractRequested || alreadyExtracted)
+    ) {
       return {
         document: existing,
         skipped: true,
@@ -228,13 +537,51 @@ export class MatrixRagEngine {
       docType,
     };
 
-    const rawChunks = await this.chunkDocument(
+    const { chunks: rawChunks, extractedFields } = await this.chunkDocument(
       input.content,
       docType,
       baseMeta,
       input.chunkSize ?? 700,
       input.overlap ?? 100,
+      input.extract,
     );
+
+    let extractedMetadataSummary: IngestTextResult["extractedMetadata"];
+    if (extractedFields.length > 0) {
+      let documentTitle: string | undefined;
+      let chunksWithSummary = 0;
+      let chunksWithKeywords = 0;
+      let chunksWithQuestions = 0;
+
+      for (const chunk of rawChunks) {
+        const meta = chunk.metadata;
+        if (!documentTitle && typeof meta.documentTitle === "string" && meta.documentTitle.trim()) {
+          documentTitle = meta.documentTitle.trim();
+        }
+        if (typeof meta.sectionSummary === "string" && meta.sectionSummary.trim()) {
+          chunksWithSummary += 1;
+        }
+        if (typeof meta.excerptKeywords === "string" && meta.excerptKeywords.trim()) {
+          chunksWithKeywords += 1;
+        }
+        if (
+          typeof meta.questionsThisExcerptCanAnswer === "string" &&
+          meta.questionsThisExcerptCanAnswer.trim()
+        ) {
+          chunksWithQuestions += 1;
+        }
+      }
+
+      extractedMetadataSummary = {
+        enabled: true,
+        fields: extractedFields,
+        ...(documentTitle ? { documentTitle } : {}),
+        chunksWithSummary,
+        chunksWithKeywords,
+        chunksWithQuestions,
+      };
+      baseMeta.extractedMetadata = extractedMetadataSummary;
+    }
 
     const document = await this.store.upsertRagDocument({
       source,
@@ -249,10 +596,13 @@ export class MatrixRagEngine {
       })),
     });
 
+    this.invalidateGraph();
+
     return {
       document,
       skipped: false,
       chunkCount: rawChunks.length,
+      ...(extractedMetadataSummary ? { extractedMetadata: extractedMetadataSummary } : {}),
     };
   }
 
@@ -345,6 +695,8 @@ export class MatrixRagEngine {
           docType,
           chunkSize: input.chunkSize,
           overlap: input.overlap,
+          extract: input.extract,
+          force: input.force,
           metadata: {
             extension: extname(filePath).toLowerCase(),
             bytes: fstat.size,
@@ -390,21 +742,404 @@ export class MatrixRagEngine {
     };
   }
 
-  async query(options: {
+  // ---------------------------------------------------------------------------
+  // @mastra/rag rerank() / rerankWithScorer()
+  // ---------------------------------------------------------------------------
+
+  async rerankResults(
+    candidates: RagSearchResult[],
+    query: string,
+    options?: {
+      topK?: number;
+      weights?: RagRerankWeights;
+      modelTier?: ModelTier;
+    },
+  ): Promise<RagSearchResult[]> {
+    const topK = Math.min(Math.max(options?.topK ?? candidates.length, 1), 30);
+    if (candidates.length <= 1) {
+      return candidates.slice(0, topK);
+    }
+
+    const weights = {
+      semantic: options?.weights?.semantic ?? DEFAULT_RERANK_WEIGHTS.semantic,
+      vector: options?.weights?.vector ?? DEFAULT_RERANK_WEIGHTS.vector,
+      position: options?.weights?.position ?? DEFAULT_RERANK_WEIGHTS.position,
+    };
+
+    const byId = new Map<string, RagSearchResult>();
+    const queryResults: QueryResult[] = candidates.map((item) => {
+      byId.set(item.chunkId, item);
+      return {
+        id: item.chunkId,
+        score: item.similarity,
+        metadata: {
+          ...item.metadata,
+          // `@mastra/rag` executeRerank reads `result.metadata.text`
+          text: item.content,
+          title: item.title,
+          source: item.source,
+          docType: item.docType,
+          chunkIndex: item.chunkIndex,
+          documentId: item.documentId,
+        },
+      };
+    });
+
+    try {
+      let reranked: RerankResult[];
+      if (this.rerankScorerOverride) {
+        reranked = await rerankWithScorer({
+          results: queryResults,
+          query,
+          scorer: this.rerankScorerOverride,
+          options: { topK, weights },
+        });
+      } else {
+        const model = this.resolveLanguageModel(this.rerankModelOverride, options?.modelTier);
+        if (!model) {
+          return candidates.slice(0, topK);
+        }
+        reranked = await rerank(queryResults, query, model, { topK, weights });
+      }
+
+      return reranked
+        .map((entry): RagSearchResult | null => {
+          const original = byId.get(entry.result.id);
+          if (!original) return null;
+          return {
+            ...original,
+            similarity: Number(Math.max(0, Math.min(1, entry.score)).toFixed(4)),
+            metadata: {
+              ...original.metadata,
+              rerank: {
+                score: Number(entry.score.toFixed(4)),
+                semantic: Number(entry.details.semantic.toFixed(4)),
+                vector: Number(entry.details.vector.toFixed(4)),
+                position: Number(entry.details.position.toFixed(4)),
+                originalSimilarity: original.similarity,
+              },
+            },
+          };
+        })
+        .filter((item): item is RagSearchResult => item !== null)
+        .slice(0, topK);
+    } catch (err) {
+      console.warn(
+        `[Matrix RAG] rerank() failed, falling back to base ranking: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return candidates.slice(0, topK);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // @mastra/rag GraphRAG (Semantic Graph + Random Walk with Restart)
+  // ---------------------------------------------------------------------------
+
+  async buildGraph(options?: {
+    threshold?: number;
+    maxNodes?: number;
+    sourcePrefix?: string;
+  }): Promise<RagGraphStats> {
+    const threshold = options?.threshold ?? this.graphThreshold;
+    const chunks = await this.store.listRagChunksWithEmbeddings({
+      sourcePrefix: options?.sourcePrefix,
+      limit: options?.maxNodes ?? 1500,
+    });
+
+    const dimension = chunks[0]?.embedding.length || this.graphDimension;
+    const graph = new GraphRAG(dimension, threshold);
+
+    if (chunks.length > 0) {
+      graph.createGraph(
+        chunks.map((c) => ({
+          text: c.content,
+          metadata: {
+            ...c.metadata,
+            chunkId: c.chunkId,
+            documentId: c.documentId,
+            source: c.source,
+            title: c.title,
+            docType: c.docType,
+            chunkIndex: c.chunkIndex,
+          },
+        })),
+        chunks.map((c) => ({ vector: c.embedding })),
+      );
+    }
+
+    this.graphRag = graph;
+    this.graphDimension = dimension;
+    this.graphThreshold = threshold;
+    this.graphDirty = false;
+    this.graphBuiltAt = new Date().toISOString();
+
+    return this.getGraphStats();
+  }
+
+  getGraphStats(): RagGraphStats {
+    const nodes = this.graphRag?.getNodes().length ?? 0;
+    // GraphRAG stores bidirectional edges as two directed entries per pair
+    const rawEdges = this.graphRag?.getEdges().length ?? 0;
+    return {
+      nodeCount: nodes,
+      edgeCount: Math.floor(rawEdges / 2),
+      dimension: this.graphDimension,
+      threshold: this.graphThreshold,
+      dirty: this.graphDirty,
+      builtAt: this.graphBuiltAt,
+    };
+  }
+
+  exportGraphSnapshot(): GraphRAGSnapshot | null {
+    return this.graphRag ? this.graphRag.serialize() : null;
+  }
+
+  importGraphSnapshot(snapshot: GraphRAGSnapshot): RagGraphStats {
+    this.graphRag = GraphRAG.deserialize(snapshot);
+    this.graphDimension = snapshot.dimension;
+    this.graphThreshold = snapshot.threshold;
+    this.graphDirty = false;
+    this.graphBuiltAt = new Date().toISOString();
+    return this.getGraphStats();
+  }
+
+  async queryGraph(options: {
     query: string;
     topK?: number;
     minSimilarity?: number;
+    randomWalkSteps?: number;
+    restartProb?: number;
+    threshold?: number;
     sourcePrefix?: string;
+    filter?: Record<string, unknown>;
+    rerank?: boolean;
+    rerankWeights?: RagRerankWeights;
+    modelTier?: ModelTier;
   }): Promise<RagSearchResult[]> {
-    return this.store.searchRagChunks(options);
+    const query = options.query.trim();
+    if (!query) return [];
+
+    const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
+    const minSimilarity = options.minSimilarity ?? 0;
+    const requestedThreshold = options.threshold ?? this.graphThreshold;
+
+    if (!this.graphRag || this.graphDirty || requestedThreshold !== this.graphThreshold) {
+      await this.buildGraph({ threshold: requestedThreshold });
+    }
+
+    if (!this.graphRag || this.graphRag.getNodes().length === 0) {
+      return [];
+    }
+
+    let queryVector: number[];
+    if (this.embedder) {
+      const embedded = await this.embedder.embed(query, { input: "query" });
+      queryVector = embedded.vector;
+    } else if (this.mastraEmbedder) {
+      const embedded = await this.mastraEmbedder.doEmbed({ values: [query] });
+      queryVector = embedded.embeddings[0] ?? [];
+    } else {
+      throw new Error("GraphRAG query requires an EmbeddingProvider or mastraEmbedder.");
+    }
+
+    if (queryVector.length !== this.graphDimension) {
+      // Fallback if the graph dimension differs from query vector dimension
+      return this.store.searchRagChunks({
+        query,
+        topK,
+        minSimilarity,
+        sourcePrefix: options.sourcePrefix,
+      });
+    }
+
+    const candidateTopK = options.rerank ? Math.min(Math.max(topK * 3, 12), 30) : topK * 2;
+    const rankedNodes = this.graphRag.query({
+      query: queryVector,
+      topK: Math.min(candidateTopK, this.graphRag.getNodes().length),
+      randomWalkSteps: options.randomWalkSteps ?? 100,
+      restartProb: options.restartProb ?? 0.15,
+      filter: options.filter,
+    });
+
+    let results: RagSearchResult[] = rankedNodes
+      .map((node): RagSearchResult => {
+        const meta = (node.metadata ?? {}) as Record<string, unknown>;
+        return {
+          chunkId: String(meta.chunkId ?? node.id),
+          documentId: String(meta.documentId ?? ""),
+          source: String(meta.source ?? ""),
+          title: String(meta.title ?? "Untitled"),
+          docType: String(meta.docType ?? "text"),
+          chunkIndex: Number(meta.chunkIndex ?? 0),
+          content: node.content,
+          similarity: Number(Math.max(0, Math.min(1, node.score)).toFixed(4)),
+          metadata: {
+            ...meta,
+            retrievalMode: "graph",
+            graphScore: Number(node.score.toFixed(4)),
+          },
+        };
+      })
+      .filter((item) => {
+        if (options.sourcePrefix && !item.source.startsWith(options.sourcePrefix)) {
+          return false;
+        }
+        return item.similarity >= minSimilarity;
+      });
+
+    if (options.rerank && results.length > 1) {
+      results = await this.rerankResults(results, query, {
+        topK,
+        weights: options.rerankWeights,
+        modelTier: options.modelTier,
+      });
+    }
+
+    return results.slice(0, topK);
   }
+
+  // ---------------------------------------------------------------------------
+  // Unified Query API (Hybrid + GraphRAG + Rerank)
+  // ---------------------------------------------------------------------------
+
+  async query(options: RagQueryOptions): Promise<RagSearchResult[]> {
+    const run = async (): Promise<RagSearchResult[]> => {
+      if (options.mode === "graph") {
+        return this.queryGraph({
+          query: options.query,
+          topK: options.topK,
+          minSimilarity: options.minSimilarity,
+          randomWalkSteps: options.randomWalkSteps,
+          restartProb: options.restartProb,
+          threshold: options.graphThreshold,
+          sourcePrefix: options.sourcePrefix,
+          filter: options.filter,
+          rerank: options.rerank,
+          rerankWeights: options.rerankWeights,
+          modelTier: options.modelTier,
+        });
+      }
+
+      const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
+      const fetchTopK = options.rerank ? Math.min(Math.max(topK * 3, 12), 30) : topK;
+
+      const baseResults = await this.store.searchRagChunks({
+        query: options.query,
+        topK: fetchTopK,
+        minSimilarity: options.minSimilarity,
+        sourcePrefix: options.sourcePrefix,
+      });
+
+      if (options.rerank && baseResults.length > 1) {
+        return this.rerankResults(baseResults, options.query, {
+          topK,
+          weights: options.rerankWeights,
+          modelTier: options.modelTier,
+        });
+      }
+
+      return baseResults.slice(0, topK);
+    };
+
+    if (this.telemetry) {
+      return this.telemetry.withSpan(
+        "mastra.rag.query",
+        {
+          mode: options.mode ?? "hybrid",
+          rerank: Boolean(options.rerank),
+          topK: options.topK ?? 6,
+        },
+        run,
+      );
+    }
+
+    return run();
+  }
+
+  // ---------------------------------------------------------------------------
+  // @mastra/rag Official Agent Tools: createVectorQueryTool & createGraphRAGTool
+  // ---------------------------------------------------------------------------
+
+  createVectorQueryTool(options?: CreateRagVectorToolOptions) {
+    if (!this.mastraEmbedder) {
+      throw new Error(
+        "MatrixRagEngine.createVectorQueryTool() requires an EmbeddingProvider or mastraEmbedder.",
+      );
+    }
+
+    let reranker: RerankConfig | undefined;
+    if (options?.rerank) {
+      const rerankerModel =
+        this.rerankScorerOverride ??
+        this.resolveLanguageModel(this.rerankModelOverride, options.modelTier);
+      if (rerankerModel) {
+        reranker = {
+          model: rerankerModel,
+          options: {
+            topK: options.rerankTopK,
+            weights: options.rerankWeights ?? DEFAULT_RERANK_WEIGHTS,
+          },
+        };
+      }
+    }
+
+    return createVectorQueryTool({
+      id: options?.id ?? "rag_vector_query",
+      description:
+        options?.description ??
+        "Search the local @mastra/rag pgvector knowledge base using vector similarity, optional metadata filtering, and LLM reranking.",
+      vectorStore: this.vectorStore,
+      indexName: MATRIX_RAG_INDEX_NAME,
+      model: this.mastraEmbedder as unknown as MastraEmbeddingModel<string>,
+      enableFilter: options?.enableFilter ?? true,
+      includeSources: options?.includeSources ?? true,
+      includeVectors: options?.includeVectors ?? false,
+      ...(reranker ? { reranker } : {}),
+    });
+  }
+
+  createGraphRAGTool(options?: CreateRagGraphToolOptions) {
+    if (!this.mastraEmbedder) {
+      throw new Error(
+        "MatrixRagEngine.createGraphRAGTool() requires an EmbeddingProvider or mastraEmbedder.",
+      );
+    }
+
+    return createGraphRAGTool({
+      id: options?.id ?? "rag_graph_query",
+      description:
+        options?.description ??
+        "Traverse the local @mastra/rag knowledge base using GraphRAG (semantic graph + random walk with restart) to find multi-hop related chunks.",
+      vectorStore: this.vectorStore,
+      indexName: MATRIX_RAG_INDEX_NAME,
+      model: this.mastraEmbedder as unknown as MastraEmbeddingModel<string>,
+      enableFilter: options?.enableFilter ?? false,
+      includeSources: options?.includeSources ?? true,
+      graphOptions: {
+        dimension: options?.dimension ?? this.graphDimension,
+        randomWalkSteps: options?.randomWalkSteps ?? 100,
+        restartProb: options?.restartProb ?? 0.15,
+        threshold: options?.threshold ?? this.graphThreshold,
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Document Management
+  // ---------------------------------------------------------------------------
 
   async listDocuments(limit = 100): Promise<RagDocument[]> {
     return this.store.listRagDocuments(limit);
   }
 
   async deleteDocument(idOrSource: string): Promise<boolean> {
-    return this.store.deleteRagDocument(idOrSource);
+    const deleted = await this.store.deleteRagDocument(idOrSource);
+    if (deleted) {
+      this.invalidateGraph();
+    }
+    return deleted;
   }
 
   async getStats(): Promise<RagStats> {

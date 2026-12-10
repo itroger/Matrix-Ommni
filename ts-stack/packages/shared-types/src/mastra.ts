@@ -40,6 +40,9 @@ export type RagIngestRequest = z.infer<typeof RagIngestRequestSchema>;
 
 export {
   RagDocTypeSchema,
+  RagQueryModeSchema,
+  RagExtractConfigSchema,
+  RagRerankWeightsSchema,
   UpsertWorkingMemoryRequestSchema,
   RagQueryRequestSchema,
   NetworkRunRequestSchema,
@@ -84,6 +87,9 @@ export {
 
 export type {
   RagDocType,
+  RagQueryMode,
+  RagExtractConfig,
+  RagRerankWeights,
   UpsertWorkingMemoryRequest,
   RagQueryRequest,
   NetworkRunRequest,

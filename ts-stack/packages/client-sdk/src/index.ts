@@ -14,6 +14,7 @@ import {
   type FormRequest,
   type MemorySearchHit,
   type Message,
+  type ModelTier,
   type OmniSSEEvent,
   OmniSSEEventSchema,
   type OpenCodeAgentMention,
@@ -839,6 +840,16 @@ export class OmniClient {
     path: string;
     recursive?: boolean;
     maxFiles?: number;
+    extract?: {
+      title?: boolean;
+      summary?: boolean;
+      keywords?: boolean;
+      questions?: boolean;
+      keywordsCount?: number;
+      questionsCount?: number;
+      modelTier?: ModelTier;
+    };
+    force?: boolean;
   }): Promise<RagIngestPathResult> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/ingest`, {
       method: "POST",
@@ -854,6 +865,16 @@ export class OmniClient {
     content: string;
     source?: string;
     docType?: "markdown" | "text" | "json" | "html";
+    extract?: {
+      title?: boolean;
+      summary?: boolean;
+      keywords?: boolean;
+      questions?: boolean;
+      keywordsCount?: number;
+      questionsCount?: number;
+      modelTier?: ModelTier;
+    };
+    force?: boolean;
   }): Promise<RagIngestTextResult> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/ingest`, {
       method: "POST",
@@ -869,14 +890,83 @@ export class OmniClient {
     topK?: number;
     minSimilarity?: number;
     sourcePrefix?: string;
-  }): Promise<{ query: string; count: number; results: RagSearchHit[] }> {
+    mode?: "hybrid" | "graph";
+    rerank?: boolean;
+    rerankWeights?: { semantic?: number; vector?: number; position?: number };
+    randomWalkSteps?: number;
+    restartProb?: number;
+    graphThreshold?: number;
+    modelTier?: ModelTier;
+  }): Promise<{
+    query: string;
+    mode?: "hybrid" | "graph";
+    reranked?: boolean;
+    count: number;
+    results: RagSearchHit[];
+  }> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/query`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(input),
     });
     if (!res.ok) throw new Error(`queryRag failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as { query: string; count: number; results: RagSearchHit[] };
+    return (await res.json()) as {
+      query: string;
+      mode?: "hybrid" | "graph";
+      reranked?: boolean;
+      count: number;
+      results: RagSearchHit[];
+    };
+  }
+
+  async getRagGraphStats(): Promise<{
+    nodeCount: number;
+    edgeCount: number;
+    dimension: number;
+    threshold: number;
+    dirty: boolean;
+    builtAt: string | null;
+  }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/graph`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`getRagGraphStats failed: ${res.status}`);
+    return (await res.json()) as {
+      nodeCount: number;
+      edgeCount: number;
+      dimension: number;
+      threshold: number;
+      dirty: boolean;
+      builtAt: string | null;
+    };
+  }
+
+  async rebuildRagGraph(options?: {
+    threshold?: number;
+    maxNodes?: number;
+    sourcePrefix?: string;
+  }): Promise<{
+    nodeCount: number;
+    edgeCount: number;
+    dimension: number;
+    threshold: number;
+    dirty: boolean;
+    builtAt: string | null;
+  }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/rag/graph/rebuild`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(options ?? {}),
+    });
+    if (!res.ok) throw new Error(`rebuildRagGraph failed: ${res.status} ${await res.text()}`);
+    return (await res.json()) as {
+      nodeCount: number;
+      edgeCount: number;
+      dimension: number;
+      threshold: number;
+      dirty: boolean;
+      builtAt: string | null;
+    };
   }
 
   async deleteRagDocument(id: string): Promise<{ deleted: boolean; id: string }> {

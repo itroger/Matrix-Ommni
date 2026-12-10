@@ -417,6 +417,8 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
           maxFiles: body.maxFiles,
           chunkSize: body.chunkSize,
           overlap: body.overlap,
+          extract: body.extract,
+          force: body.force,
         });
         return c.json(result);
       }
@@ -430,6 +432,8 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
         chunkSize: body.chunkSize,
         overlap: body.overlap,
         metadata: body.metadata,
+        extract: body.extract,
+        force: body.force,
       });
       return c.json(result);
     } catch (err) {
@@ -449,13 +453,62 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
     }
 
     try {
+      const mode = parsed.data.mode ?? "hybrid";
+      const rerankEnabled = Boolean(parsed.data.rerank);
       const results = await ragEngine.query({
         query: parsed.data.query,
         topK: parsed.data.topK,
         minSimilarity: parsed.data.minSimilarity,
         sourcePrefix: parsed.data.sourcePrefix,
+        mode,
+        rerank: rerankEnabled,
+        rerankWeights: parsed.data.rerankWeights,
+        randomWalkSteps: parsed.data.randomWalkSteps,
+        restartProb: parsed.data.restartProb,
+        graphThreshold: parsed.data.graphThreshold,
+        modelTier: parsed.data.modelTier,
       });
-      return c.json({ query: parsed.data.query, count: results.length, results });
+      return c.json({
+        query: parsed.data.query,
+        mode,
+        reranked: rerankEnabled,
+        count: results.length,
+        results,
+      });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        500,
+      );
+    }
+  });
+
+  app.get("/api/v1/rag/graph", (c) => {
+    return c.json(ragEngine.getGraphStats());
+  });
+
+  app.post("/api/v1/rag/graph/rebuild", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      threshold?: number;
+      maxNodes?: number;
+      sourcePrefix?: string;
+    };
+    const threshold =
+      typeof body.threshold === "number" && body.threshold >= 0 && body.threshold <= 1
+        ? body.threshold
+        : undefined;
+    const maxNodes =
+      typeof body.maxNodes === "number" && Number.isInteger(body.maxNodes) && body.maxNodes >= 1
+        ? Math.min(body.maxNodes, 5000)
+        : undefined;
+    const sourcePrefix =
+      typeof body.sourcePrefix === "string" && body.sourcePrefix.trim()
+        ? body.sourcePrefix.trim()
+        : undefined;
+
+    try {
+      const stats = await ragEngine.buildGraph({ threshold, maxNodes, sourcePrefix });
+      return c.json(stats);
     } catch (err) {
       return c.json(
         { error: err instanceof Error ? err.message : String(err) },
@@ -476,6 +529,7 @@ export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
   app.post("/api/v1/rag/reindex", async (c) => {
     try {
       const result = await store.reindexAllEmbeddings();
+      ragEngine.invalidateGraph();
       return c.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

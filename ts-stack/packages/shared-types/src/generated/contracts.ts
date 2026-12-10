@@ -229,6 +229,29 @@ export type CancelFormRequest = z.infer<typeof CancelFormRequestSchema>;
 export const RagDocTypeSchema = z.enum(["markdown", "text", "json", "html"]);
 export type RagDocType = z.infer<typeof RagDocTypeSchema>;
 
+export const RagQueryModeSchema = z.enum(["hybrid", "graph"]);
+export type RagQueryMode = z.infer<typeof RagQueryModeSchema>;
+
+/** LLM-based metadata extraction options passed to @mastra/rag MDocument.chunk({ extract }). */
+export const RagExtractConfigSchema = z.object({
+  "title": z.boolean().optional(),
+  "summary": z.boolean().optional(),
+  "keywords": z.boolean().optional(),
+  "questions": z.boolean().optional(),
+  "keywordsCount": z.number().int().min(1).max(15).optional(),
+  "questionsCount": z.number().int().min(1).max(10).optional(),
+  "modelTier": ModelTierSchema.optional()
+});
+export type RagExtractConfig = z.infer<typeof RagExtractConfigSchema>;
+
+/** Relative weights for @mastra/rag rerank() scoring (semantic LLM, vector similarity, original rank position). */
+export const RagRerankWeightsSchema = z.object({
+  "semantic": z.number().min(0).max(1).optional(),
+  "vector": z.number().min(0).max(1).optional(),
+  "position": z.number().min(0).max(1).optional()
+});
+export type RagRerankWeights = z.infer<typeof RagRerankWeightsSchema>;
+
 export const UpsertWorkingMemoryRequestSchema = z.object({
   "content": z.string().trim().min(1).max(50000)
 });
@@ -245,7 +268,9 @@ export const RagIngestRequestSchema = z.object({
   "docType": RagDocTypeSchema.optional(),
   "chunkSize": z.number().int().min(100).max(4000).optional(),
   "overlap": z.number().int().min(0).max(1000).optional(),
-  "metadata": z.record(z.string(), z.unknown()).optional()
+  "metadata": z.record(z.string(), z.unknown()).optional(),
+  "extract": RagExtractConfigSchema.optional(),
+  "force": z.boolean().optional()
 });
 export type RagIngestRequest = z.infer<typeof RagIngestRequestSchema>;
 
@@ -253,7 +278,14 @@ export const RagQueryRequestSchema = z.object({
   "query": z.string().trim().min(1).max(4000),
   "topK": z.number().int().min(1).max(30).optional(),
   "minSimilarity": z.number().min(0).max(1).optional(),
-  "sourcePrefix": z.string().trim().min(1).max(1024).optional()
+  "sourcePrefix": z.string().trim().min(1).max(1024).optional(),
+  "mode": RagQueryModeSchema.optional(),
+  "rerank": z.boolean().optional(),
+  "rerankWeights": RagRerankWeightsSchema.optional(),
+  "randomWalkSteps": z.number().int().min(10).max(500).optional(),
+  "restartProb": z.number().min(0.01).max(0.99).optional(),
+  "graphThreshold": z.number().min(0).max(1).optional(),
+  "modelTier": ModelTierSchema.optional()
 });
 export type RagQueryRequest = z.infer<typeof RagQueryRequestSchema>;
 
