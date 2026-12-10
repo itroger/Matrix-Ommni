@@ -3,7 +3,21 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { basename, extname, join, resolve } from "node:path";
 import type { MastraLanguageModel } from "@mastra/core/agent";
 import type { RelevanceScoreProvider } from "@mastra/core/relevance";
-import type { MastraEmbeddingModel, QueryResult } from "@mastra/core/vector";
+import {
+  MastraVector,
+  type CreateIndexParams,
+  type DeleteIndexParams,
+  type DeleteVectorParams,
+  type DeleteVectorsParams,
+  type DescribeIndexParams,
+  type IndexStats,
+  type MastraEmbeddingModel,
+  type QueryResult,
+  type QueryVectorParams,
+  type UpdateVectorParams,
+  type UpsertVectorParams,
+  type VectorFilter,
+} from "@mastra/core/vector";
 import {
   createGraphRAGTool,
   createVectorQueryTool,
@@ -34,7 +48,149 @@ import type {
   RagRerankWeights,
 } from "@matrix-agent/shared-types";
 import type { MastraEmbeddingModelV2 } from "../memory/mastra-memory.ts";
-import { MATRIX_RAG_INDEX_NAME, MatrixRagVectorStore } from "./mastra-rag-vector.ts";
+
+export const MATRIX_RAG_INDEX_NAME = "matrix_rag_chunks";
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    dot += av * bv;
+    na += av * av;
+    nb += bv * bv;
+  }
+  if (na === 0 || nb === 0) return 0;
+  return dot / (Math.sqrt(na) * Math.sqrt(nb));
+}
+
+function matchesVectorFilter(
+  metadata: Record<string, unknown>,
+  filter?: Record<string, unknown>,
+): boolean {
+  if (!filter) return true;
+  for (const [key, expected] of Object.entries(filter)) {
+    if (key === "sourcePrefix" && typeof expected === "string") {
+      if (!String(metadata.source ?? "").startsWith(expected)) return false;
+      continue;
+    }
+    if (expected !== undefined && metadata[key] !== expected) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Lightweight in-memory `MastraVector` used only when `MatrixRagEngine` is
+ * instantiated without a `@mastra/pg` `MatrixPgVector` (e.g. offline unit tests).
+ * Production always injects the shared `MatrixPgVector` from `MatrixMemoryEngine`.
+ */
+class InMemoryRagVectorStore extends MastraVector<VectorFilter> {
+  private readonly items = new Map<
+    string,
+    { id: string; vector: number[]; metadata: Record<string, unknown> }
+  >();
+  private dimension: number;
+
+  constructor(dimension: number) {
+    super({ id: "matrix-rag-inmemory-vector" });
+    this.dimension = dimension;
+  }
+
+  override async createIndex(params: CreateIndexParams): Promise<void> {
+    if (params.dimension > 0) this.dimension = params.dimension;
+  }
+
+  override async listIndexes(): Promise<string[]> {
+    return [MATRIX_RAG_INDEX_NAME];
+  }
+
+  override async describeIndex(_params: DescribeIndexParams): Promise<IndexStats> {
+    return {
+      dimension: this.dimension,
+      count: this.items.size,
+      metric: "cosine",
+    };
+  }
+
+  override async deleteIndex(_params: DeleteIndexParams): Promise<void> {
+    this.items.clear();
+  }
+
+  override async upsert(params: UpsertVectorParams): Promise<string[]> {
+    const ids: string[] = [];
+    for (let i = 0; i < params.vectors.length; i++) {
+      const id = params.ids?.[i] ?? `${params.indexName}-${i}-${Date.now()}`;
+      const vector = params.vectors[i] ?? [];
+      const metadata = (params.metadata?.[i] ?? {}) as Record<string, unknown>;
+      this.items.set(id, { id, vector, metadata });
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  override async query(params: QueryVectorParams<VectorFilter>): Promise<QueryResult[]> {
+    const filterObj =
+      params.filter && typeof params.filter === "object" && !Array.isArray(params.filter)
+        ? (params.filter as Record<string, unknown>)
+        : undefined;
+    const minScore = (params as { minScore?: number }).minScore ?? 0;
+    const topK = params.topK ?? 10;
+
+    return Array.from(this.items.values())
+      .filter((entry) => matchesVectorFilter(entry.metadata, filterObj))
+      .map((entry) => ({
+        id: entry.id,
+        score: Number(
+          Math.max(0, cosineSimilarity(params.queryVector ?? [], entry.vector)).toFixed(4),
+        ),
+        metadata: entry.metadata,
+        ...(params.includeVector ? { vector: entry.vector } : {}),
+      }))
+      .filter((hit) => hit.score >= minScore)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, topK);
+  }
+
+  override async updateVector(params: UpdateVectorParams<VectorFilter>): Promise<void> {
+    const id = "id" in params ? params.id : undefined;
+    if (!id) return;
+    const existing = this.items.get(id);
+    if (!existing) return;
+    this.items.set(id, {
+      id,
+      vector: params.update?.vector ?? existing.vector,
+      metadata: params.update?.metadata
+        ? { ...existing.metadata, ...params.update.metadata }
+        : existing.metadata,
+    });
+  }
+
+  override async deleteVector(params: DeleteVectorParams): Promise<void> {
+    this.items.delete(params.id);
+  }
+
+  override async deleteVectors(params: DeleteVectorsParams<VectorFilter>): Promise<void> {
+    if (params.ids?.length) {
+      for (const id of params.ids) this.items.delete(id);
+    }
+    const filterObj =
+      params.filter && typeof params.filter === "object" && !Array.isArray(params.filter)
+        ? (params.filter as Record<string, unknown>)
+        : undefined;
+    if (filterObj) {
+      for (const [id, entry] of Array.from(this.items.entries())) {
+        if (matchesVectorFilter(entry.metadata, filterObj)) {
+          this.items.delete(id);
+        }
+      }
+    }
+  }
+}
 
 export type RagDocType = "markdown" | "text" | "json" | "html";
 
@@ -134,6 +290,12 @@ export interface MatrixRagEngineOptions {
   modelRouter?: ModelRouter;
   /** Default embedding dimension (defaults to embedder.getInfo().dimensions or EMBEDDING_DIM = 2304). */
   dimension?: number;
+  /**
+   * Native `@mastra/core/vector` `MastraVector` store (in production: the shared
+   * `MatrixPgVector` from `MatrixMemoryEngine`). Falls back to an in-memory
+   * `MastraVector` only when omitted in unit tests.
+   */
+  vectorStore?: MastraVector<VectorFilter>;
   /** Default cosine similarity threshold for GraphRAG edges (default 0.65). */
   graphThreshold?: number;
   /** Optional custom AI SDK V2 embedding model (mainly for tests). */
@@ -301,11 +463,12 @@ export class MatrixRagEngine {
   private readonly embedder?: EmbeddingProvider;
   private readonly modelRouter?: ModelRouter;
   private readonly mastraEmbedder?: MastraEmbeddingModelV2;
-  private readonly vectorStore: MatrixRagVectorStore;
+  private readonly vectorStore: MastraVector<VectorFilter>;
   private readonly extractModelOverride?: MastraLanguageModel;
   private readonly rerankModelOverride?: MastraLanguageModel;
   private readonly rerankScorerOverride?: RelevanceScoreProvider;
 
+  private vectorIndexReady: Promise<void> | null = null;
   private graphRag: GraphRAG | null = null;
   private graphDirty = true;
   private graphThreshold: number;
@@ -326,17 +489,57 @@ export class MatrixRagEngine {
     this.mastraEmbedder =
       options?.mastraEmbedder ??
       (options?.embedder ? createRagQueryEmbeddingModel(options.embedder) : undefined);
-    this.vectorStore = new MatrixRagVectorStore(store, {
-      dimension: this.graphDimension,
-    });
+    this.vectorStore =
+      options?.vectorStore ?? new InMemoryRagVectorStore(this.graphDimension);
     this.extractModelOverride = options?.extractModel;
     this.rerankModelOverride = options?.rerankModel;
     this.rerankScorerOverride = options?.rerankScorer;
   }
 
-  /** Returns the `MastraVector` adapter backed by Matrix's `rag_chunks` table. */
-  getVectorStore(): MatrixRagVectorStore {
+  /** Returns the native `MastraVector` (`MatrixPgVector` in production) backing RAG chunks. */
+  getVectorStore(): MastraVector<VectorFilter> {
     return this.vectorStore;
+  }
+
+  private async ensureVectorIndex(dimension = this.graphDimension): Promise<void> {
+    if (!this.vectorIndexReady) {
+      this.vectorIndexReady = this.vectorStore
+        .createIndex({
+          indexName: MATRIX_RAG_INDEX_NAME,
+          dimension,
+          metric: "cosine",
+        })
+        .catch((err) => {
+          this.vectorIndexReady = null;
+          throw err;
+        });
+    }
+    return this.vectorIndexReady;
+  }
+
+  private async embedPassages(texts: string[]): Promise<number[][]> {
+    if (texts.length === 0) return [];
+    if (this.embedder) {
+      const batch = await this.embedder.embedBatch(texts, { input: "passage" });
+      return batch.vectors;
+    }
+    if (this.mastraEmbedder) {
+      const { embeddings } = await this.mastraEmbedder.doEmbed({ values: texts });
+      return embeddings;
+    }
+    return texts.map(() => new Array<number>(this.graphDimension).fill(0));
+  }
+
+  private async embedQueryText(query: string): Promise<number[]> {
+    if (this.embedder) {
+      const embedded = await this.embedder.embed(query, { input: "query" });
+      return embedded.vector;
+    }
+    if (this.mastraEmbedder) {
+      const { embeddings } = await this.mastraEmbedder.doEmbed({ values: [query] });
+      return embeddings[0] ?? [];
+    }
+    throw new Error("RAG query requires an EmbeddingProvider or mastraEmbedder.");
   }
 
   /** Marks the in-memory `GraphRAG` index stale so the next graph query rebuilds it. */
@@ -590,7 +793,42 @@ export class MatrixRagEngine {
         content: chunk.text,
         metadata: chunk.metadata,
       })),
+      skipChunkVectors: true,
+      chunkCount: rawChunks.length,
     });
+
+    const vectors = await this.embedPassages(rawChunks.map((c) => c.text));
+    const dim = vectors[0]?.length || this.graphDimension;
+    this.graphDimension = dim;
+    await this.ensureVectorIndex(dim);
+
+    if (existing?.id) {
+      await this.vectorStore
+        .deleteVectors({
+          indexName: MATRIX_RAG_INDEX_NAME,
+          filter: { documentId: existing.id },
+        })
+        .catch(() => {});
+    }
+
+    if (rawChunks.length > 0) {
+      await this.vectorStore.upsert({
+        indexName: MATRIX_RAG_INDEX_NAME,
+        vectors,
+        ids: rawChunks.map((_, idx) => `${document.id}:chunk:${idx}`),
+        metadata: rawChunks.map((chunk, idx) => ({
+          ...chunk.metadata,
+          // `@mastra/rag`'s rerank(), createVectorQueryTool(), and createGraphRAGTool() read `metadata.text`
+          text: chunk.text,
+          content: chunk.text,
+          title: input.title,
+          source,
+          docType,
+          chunkIndex: idx,
+          documentId: document.id,
+        })),
+      });
+    }
 
     this.invalidateGraph();
 
@@ -839,10 +1077,38 @@ export class MatrixRagEngine {
     sourcePrefix?: string;
   }): Promise<RagGraphStats> {
     const threshold = options?.threshold ?? this.graphThreshold;
-    const chunks = await this.store.listRagChunksWithEmbeddings({
-      sourcePrefix: options?.sourcePrefix,
-      limit: options?.maxNodes ?? 1500,
+    const probeVector = new Array<number>(this.graphDimension).fill(0);
+    if (probeVector.length > 0) probeVector[0] = 1;
+
+    await this.ensureVectorIndex(this.graphDimension);
+    const hits = await this.vectorStore.query({
+      indexName: MATRIX_RAG_INDEX_NAME,
+      queryVector: probeVector,
+      topK: options?.maxNodes ?? 1500,
+      includeVector: true,
     });
+
+    const chunks = hits
+      .filter((hit) => {
+        if (!hit.vector?.length) return false;
+        if (!options?.sourcePrefix) return true;
+        const src = String((hit.metadata as Record<string, unknown> | undefined)?.source ?? "");
+        return src.startsWith(options.sourcePrefix);
+      })
+      .map((hit) => {
+        const meta = (hit.metadata ?? {}) as Record<string, unknown>;
+        return {
+          chunkId: hit.id,
+          documentId: String(meta.documentId ?? ""),
+          source: String(meta.source ?? ""),
+          title: String(meta.title ?? "Untitled"),
+          docType: String(meta.docType ?? "text"),
+          chunkIndex: Number(meta.chunkIndex ?? 0),
+          content: String(meta.text ?? meta.content ?? ""),
+          metadata: meta,
+          embedding: hit.vector!,
+        };
+      });
 
     const dimension = chunks[0]?.embedding.length || this.graphDimension;
     const graph = new GraphRAG(dimension, threshold);
@@ -1020,24 +1286,22 @@ export class MatrixRagEngine {
 
       const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
       const fetchTopK = options.rerank ? Math.min(Math.max(topK * 3, 12), 30) : topK;
+      const minSimilarity = options.minSimilarity ?? 0;
 
-      let baseResults: RagSearchResult[];
-      if (options.filter && Object.keys(options.filter).length > 0 && (this.embedder || this.mastraEmbedder)) {
-        const queryVector = this.embedder
-          ? (await this.embedder.embed(options.query, { input: "query" })).vector
-          : ((await this.mastraEmbedder!.doEmbed({ values: [options.query] })).embeddings[0] ?? []);
-        const vectorHits = await this.vectorStore.query({
-          indexName: MATRIX_RAG_INDEX_NAME,
-          queryVector,
-          topK: fetchTopK,
-          filter: {
-            ...(options.sourcePrefix ? { sourcePrefix: options.sourcePrefix } : {}),
-            ...options.filter,
-          },
-          minScore: options.minSimilarity ?? 0,
-        } as Parameters<MatrixRagVectorStore["query"]>[0]);
+      const queryVector = await this.embedQueryText(options.query);
+      await this.ensureVectorIndex(queryVector.length || this.graphDimension);
 
-        baseResults = vectorHits.map((hit) => {
+      const vectorHits = await this.vectorStore.query({
+        indexName: MATRIX_RAG_INDEX_NAME,
+        queryVector,
+        topK: options.sourcePrefix ? Math.min(fetchTopK * 3, 60) : fetchTopK,
+        ...(options.filter && Object.keys(options.filter).length > 0
+          ? { filter: options.filter as VectorFilter }
+          : {}),
+      });
+
+      const baseResults: RagSearchResult[] = vectorHits
+        .map((hit) => {
           const meta = (hit.metadata ?? {}) as Record<string, unknown>;
           return {
             chunkId: hit.id,
@@ -1050,15 +1314,14 @@ export class MatrixRagEngine {
             similarity: hit.score,
             metadata: meta,
           };
-        });
-      } else {
-        baseResults = await this.store.searchRagChunks({
-          query: options.query,
-          topK: fetchTopK,
-          minSimilarity: options.minSimilarity,
-          sourcePrefix: options.sourcePrefix,
-        });
-      }
+        })
+        .filter((item) => {
+          if (options.sourcePrefix && !item.source.startsWith(options.sourcePrefix)) {
+            return false;
+          }
+          return item.similarity >= minSimilarity;
+        })
+        .slice(0, fetchTopK);
 
       if (options.rerank && baseResults.length > 1) {
         return this.rerankResults(baseResults, options.query, {
@@ -1151,8 +1414,16 @@ export class MatrixRagEngine {
   }
 
   async deleteDocument(idOrSource: string): Promise<boolean> {
+    const existingBySource = await this.store.getRagDocumentBySource?.(idOrSource).catch(() => null);
     const deleted = await this.store.deleteRagDocument(idOrSource);
     if (deleted) {
+      const targetDocId = existingBySource?.id ?? idOrSource;
+      await this.vectorStore
+        .deleteVectors({
+          indexName: MATRIX_RAG_INDEX_NAME,
+          filter: { documentId: targetDocId },
+        })
+        .catch(() => {});
       this.invalidateGraph();
     }
     return deleted;

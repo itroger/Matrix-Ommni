@@ -265,6 +265,8 @@ export class PgVectorStore {
     contentHash: string;
     metadata?: Record<string, unknown>;
     chunks: RagChunkInput[];
+    skipChunkVectors?: boolean;
+    chunkCount?: number;
   }): Promise<RagDocument> {
     await this.ensureRagSchema();
     return upsertRagDocumentRow(this.pool, this.embedder, input);

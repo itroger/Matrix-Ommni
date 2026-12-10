@@ -84,14 +84,25 @@ export async function upsertRagDocument(
     contentHash: string;
     metadata?: Record<string, unknown>;
     chunks: RagChunkInput[];
+    /**
+     * When true, vectors are managed externally by `@mastra/pg` `PgVector`
+     * (`MatrixPgVector`); only the `rag_documents` catalog row is upserted
+     * without re-embedding or writing to the legacy `rag_chunks` table.
+     */
+    skipChunkVectors?: boolean;
+    chunkCount?: number;
   },
 ): Promise<RagDocument> {
-  // Batch-embed all chunks before opening the DB transaction.
-  // Chunks are stored passages → E5 "passage: " prefix.
-  const batch = await embedder.embedBatch(
-    input.chunks.map((c) => c.content),
-    { input: "passage" },
-  );
+  const skipVectors = Boolean(input.skipChunkVectors);
+  const effectiveChunkCount = input.chunkCount ?? input.chunks.length;
+  // Batch-embed all chunks before opening the DB transaction only when writing
+  // legacy `rag_chunks` rows directly.
+  const batch = skipVectors
+    ? null
+    : await embedder.embedBatch(
+        input.chunks.map((c) => c.content),
+        { input: "passage" },
+      );
   const client = await pool.connect();
   let releaseErr: Error | undefined;
   try {
@@ -112,32 +123,38 @@ export async function upsertRagDocument(
         input.title,
         input.docType,
         input.contentHash,
-        input.chunks.length,
+        effectiveChunkCount,
         JSON.stringify({
           ...(input.metadata ?? {}),
-          embeddingProvider: batch.provider,
-          embeddingModel: batch.model,
+          ...(batch
+            ? {
+                embeddingProvider: batch.provider,
+                embeddingModel: batch.model,
+              }
+            : {}),
         }),
       ],
     );
     const doc = mapRagDocumentRow(rows[0]);
 
-    await client.query(`DELETE FROM rag_chunks WHERE document_id = $1`, [doc.id]);
+    if (!skipVectors && batch) {
+      await client.query(`DELETE FROM rag_chunks WHERE document_id = $1`, [doc.id]);
 
-    for (let i = 0; i < input.chunks.length; i++) {
-      const chunk = input.chunks[i]!;
-      const embeddingLiteral = formatVectorLiteral(batch.vectors[i]!);
-      await client.query(
-        `INSERT INTO rag_chunks (document_id, chunk_index, content, embedding, metadata)
-         VALUES ($1, $2, $3, $4::vector, $5::jsonb)`,
-        [
-          doc.id,
-          chunk.chunkIndex,
-          chunk.content,
-          embeddingLiteral,
-          JSON.stringify(chunk.metadata ?? {}),
-        ],
-      );
+      for (let i = 0; i < input.chunks.length; i++) {
+        const chunk = input.chunks[i]!;
+        const embeddingLiteral = formatVectorLiteral(batch.vectors[i]!);
+        await client.query(
+          `INSERT INTO rag_chunks (document_id, chunk_index, content, embedding, metadata)
+           VALUES ($1, $2, $3, $4::vector, $5::jsonb)`,
+          [
+            doc.id,
+            chunk.chunkIndex,
+            chunk.content,
+            embeddingLiteral,
+            JSON.stringify(chunk.metadata ?? {}),
+          ],
+        );
+      }
     }
 
     await client.query("COMMIT");

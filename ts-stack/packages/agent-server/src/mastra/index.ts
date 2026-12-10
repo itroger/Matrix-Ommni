@@ -93,6 +93,7 @@ function bootstrapStandaloneMastra() {
     allowedRoots: getAllowedWorkspaceRoots(config),
     embedder,
     modelRouter,
+    vectorStore: memoryEngine.getVectorStore(),
   });
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,

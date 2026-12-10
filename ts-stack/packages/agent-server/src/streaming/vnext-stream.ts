@@ -33,22 +33,24 @@ const MAX_CACHED_STREAMS = 50;
  */
 export class VNextStreamReplayRegistry {
   private readonly cache: MastraServerCache;
-  private readonly entries = new Map<
-    string,
-    {
-      meta: CachedStreamMeta;
-      getHistory: (offset?: number) => Promise<ChunkType<any>[]>;
-      clearCache: () => Promise<void>;
-    }
-  >();
+  private readonly entries = new Map<string, CachedStreamMeta>();
 
   constructor(mastra?: Mastra, cache?: MastraServerCache) {
     this.cache = cache ?? mastra?.getServerCache() ?? new InMemoryServerCache();
   }
 
+  private chunkCacheKey(runId: string): string {
+    return `vnext-stream:${runId}`;
+  }
+
+  private metaCacheKey(runId: string): string {
+    return `vnext-stream-meta:${runId}`;
+  }
+
   /**
    * Attaches `@mastra/core/stream`'s `withStreamCaching` transform to a VNext
-   * `ReadableStream<ChunkType>`, caching every chunk under `runId` for replay.
+   * `ReadableStream<ChunkType>`, caching every chunk under `runId` in
+   * `Mastra.getServerCache()` for replay.
    */
   attachCaching<TOutput = undefined>(
     runId: string,
@@ -57,45 +59,52 @@ export class VNextStreamReplayRegistry {
   ): ReadableStream<ChunkType<TOutput>> {
     const caching = withStreamCaching<ChunkType<TOutput>>({
       cache: this.cache,
-      cacheKey: `vnext-stream:${runId}`,
+      cacheKey: this.chunkCacheKey(runId),
     });
 
-    this.entries.set(runId, {
-      meta: {
-        runId,
-        createdAt: new Date().toISOString(),
-        ...meta,
-      },
-      getHistory: caching.getHistory as (offset?: number) => Promise<ChunkType<any>[]>,
-      clearCache: caching.clearCache,
-    });
+    const fullMeta: CachedStreamMeta = {
+      runId,
+      createdAt: new Date().toISOString(),
+      ...meta,
+    };
+    this.entries.set(runId, fullMeta);
+    void this.cache.set(this.metaCacheKey(runId), fullMeta).catch(() => {});
 
     // Evict oldest entries when exceeding cap
     while (this.entries.size > MAX_CACHED_STREAMS) {
       const oldestKey = this.entries.keys().next().value;
       if (!oldestKey) break;
-      const oldest = this.entries.get(oldestKey);
       this.entries.delete(oldestKey);
-      if (oldest) {
-        void oldest.clearCache().catch(() => {});
-      }
+      void this.cache.delete(this.chunkCacheKey(oldestKey)).catch(() => {});
+      void this.cache.delete(this.metaCacheKey(oldestKey)).catch(() => {});
     }
 
     return source.pipeThrough(caching.pipeThrough());
   }
 
   getMetadata(runId: string): CachedStreamMeta | undefined {
-    return this.entries.get(runId)?.meta;
+    return this.entries.get(runId);
   }
 
   listCachedStreams(): CachedStreamMeta[] {
-    return Array.from(this.entries.values()).map((e) => e.meta);
+    return Array.from(this.entries.values());
+  }
+
+  private async resolveMetadata(runId: string): Promise<CachedStreamMeta | undefined> {
+    const local = this.entries.get(runId);
+    if (local) return local;
+    const cached = await this.cache.get(this.metaCacheKey(runId)).catch(() => undefined);
+    if (cached && typeof cached === "object" && "runId" in cached) {
+      return cached as CachedStreamMeta;
+    }
+    return undefined;
   }
 
   async getHistory(runId: string, offset = 0): Promise<ChunkType<any>[] | null> {
-    const entry = this.entries.get(runId);
-    if (!entry) return null;
-    return entry.getHistory(offset);
+    const meta = await this.resolveMetadata(runId);
+    if (!meta) return null;
+    const chunks = await this.cache.listFromTo(this.chunkCacheKey(runId), offset);
+    return (chunks as ChunkType<any>[] | undefined) ?? [];
   }
 
   /**
@@ -106,9 +115,9 @@ export class VNextStreamReplayRegistry {
     runId: string,
     offset = 0,
   ): Promise<{ meta: CachedStreamMeta; stream: ReadableStream<ChunkType<any>> } | null> {
-    const entry = this.entries.get(runId);
-    if (!entry) return null;
-    const history = await entry.getHistory(offset);
+    const meta = await this.resolveMetadata(runId);
+    if (!meta) return null;
+    const history = (await this.getHistory(runId, offset)) ?? [];
     const closedLive = new ReadableStream<ChunkType<any>>({
       start(controller) {
         controller.close();
@@ -118,7 +127,7 @@ export class VNextStreamReplayRegistry {
       history,
       liveSource: closedLive,
     });
-    return { meta: entry.meta, stream };
+    return { meta, stream };
   }
 }
 

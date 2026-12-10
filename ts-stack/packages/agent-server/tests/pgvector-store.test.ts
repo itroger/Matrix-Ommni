@@ -70,12 +70,13 @@ describe("PgVectorStore row mapping and SQL contract", () => {
     });
 
     expect(pool.calls).toHaveLength(1);
-    const [mode, title, workspacePath, threadId, opencodeId, modelTier] =
+    const [sessionId, mode, title, workspacePath, threadId, opencodeId, modelTier] =
       pool.calls[0]!.params as unknown[];
+    expect(typeof sessionId).toBe("string");
     expect(mode).toBe("code");
     expect(title).toBe("Fix tests");
     expect(workspacePath).toBe("/tmp/ws");
-    expect(String(threadId)).toStartWith("mastra-");
+    expect(threadId).toBe(sessionId);
     expect(opencodeId).toBeNull();
     expect(modelTier).toBe("local");
   });

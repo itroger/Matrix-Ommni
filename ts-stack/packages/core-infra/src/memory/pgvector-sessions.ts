@@ -58,13 +58,15 @@ export async function createSession(
     modelTier: ModelTier;
   },
 ): Promise<Session> {
-  const mastraThreadId = `mastra-${crypto.randomUUID()}`;
+  // Align `sessions.id` and `sessions.mastra_thread_id` so the session row
+  // maps 1-to-1 to `@mastra/memory`'s `mastra_threads.id`.
+  const sessionId = crypto.randomUUID();
 
   const { rows } = await pool.query(
-    `INSERT INTO sessions (mode, title, workspace_path, mastra_thread_id, opencode_session_id, model_tier)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO sessions (id, mode, title, workspace_path, mastra_thread_id, opencode_session_id, model_tier)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
-    [input.mode, input.title, input.workspacePath ?? null, mastraThreadId, null, input.modelTier],
+    [sessionId, input.mode, input.title, input.workspacePath ?? null, sessionId, null, input.modelTier],
   );
   return mapSessionRow(rows[0]);
 }

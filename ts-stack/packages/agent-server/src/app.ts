@@ -231,6 +231,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     allowedRoots: getAllowedWorkspaceRoots(config),
     embedder,
     modelRouter,
+    vectorStore: memoryEngine.getVectorStore(),
   });
 
   const networkEngine = new MatrixAgentNetworkEngine({

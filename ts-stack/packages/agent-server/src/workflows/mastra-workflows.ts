@@ -149,10 +149,13 @@ interface ActiveRunEntry {
  * `.map()`, nested sub-workflows, `suspend/resume`), and real-time streaming / watch
  * subscriptions (`run.stream()`, `run.resumeStream()`, `run.watch()`).
  */
+type WorkflowDisplayMeta = Omit<WorkflowRegistration, "workflow">;
+
 export class MatrixWorkflowEngine {
   private readonly deps: WorkflowDeps;
   private readonly mastra: Mastra;
-  private readonly registry = new Map<string, WorkflowRegistration>();
+  /** Lightweight display metadata (UI labels/tags); workflows themselves live solely in `this.mastra`. */
+  private readonly workflowMeta = new Map<string, WorkflowDisplayMeta>();
   private readonly activeRuns = new Map<string, ActiveRunEntry>();
 
   constructor(deps: WorkflowDeps) {
@@ -245,16 +248,17 @@ export class MatrixWorkflowEngine {
   // ---------------------------------------------------------------------------
 
   registerWorkflow(registration: WorkflowRegistration): void {
-    this.registry.set(registration.id, registration);
-    this.mastra.addWorkflow(registration.workflow, registration.id);
+    const { workflow, ...meta } = registration;
+    this.workflowMeta.set(registration.id, meta);
+    this.mastra.addWorkflow(workflow, registration.id);
   }
 
   unregisterWorkflow(workflowId: string): boolean {
-    return this.registry.delete(workflowId);
+    return this.workflowMeta.delete(workflowId);
   }
 
   hasWorkflow(workflowId: string): boolean {
-    return this.registry.has(workflowId);
+    return this.workflowMeta.has(workflowId);
   }
 
   getMastra(): Mastra {
@@ -262,41 +266,31 @@ export class MatrixWorkflowEngine {
   }
 
   getRegisteredWorkflows(): Record<string, AnyWorkflow> {
-    const map: Record<string, AnyWorkflow> = {};
-    for (const [id, reg] of this.registry.entries()) {
-      map[id] = reg.workflow;
-    }
-    return map;
+    return this.mastra.listWorkflows() as unknown as Record<string, AnyWorkflow>;
   }
 
   listWorkflows(options?: { includeSubWorkflows?: boolean }): WorkflowSummary[] {
     const includeSub = options?.includeSubWorkflows ?? false;
     const summaries: WorkflowSummary[] = [];
-    for (const reg of this.registry.values()) {
-      if (!includeSub && reg.isSubWorkflow) continue;
+    for (const meta of this.workflowMeta.values()) {
+      if (!includeSub && meta.isSubWorkflow) continue;
       summaries.push({
-        id: reg.id,
-        name: reg.name,
-        description: reg.description,
-        supportsSuspendResume: reg.supportsSuspendResume,
-        controlFlow: [...reg.controlFlow],
-        tags: reg.tags ? [...reg.tags] : undefined,
+        id: meta.id,
+        name: meta.name,
+        description: meta.description,
+        supportsSuspendResume: meta.supportsSuspendResume,
+        controlFlow: [...meta.controlFlow],
+        tags: meta.tags ? [...meta.tags] : undefined,
       });
     }
     return summaries;
   }
 
   private resolveRegisteredWorkflow(workflowId: string): AnyWorkflow {
-    const reg = this.registry.get(workflowId);
-    if (!reg) {
+    if (!this.workflowMeta.has(workflowId)) {
       throw new Error(`Workflow "${workflowId}" is not registered`);
     }
-    // Use Mastra's registry so storage bindings stay attached
-    try {
-      return this.mastra.getWorkflow(workflowId);
-    } catch {
-      return reg.workflow;
-    }
+    return this.mastra.getWorkflow(workflowId);
   }
 
   // ---------------------------------------------------------------------------
@@ -528,17 +522,12 @@ export class MatrixWorkflowEngine {
   }
 
   /**
-   * Lists workflow runs backed by Mastra's persistent `workflows` storage domain
-   * (`PostgresStore`), merged with live in-memory `activeRuns` state so run
-   * history survives server restarts.
+   * Lists workflow runs directly from Mastra's persistent `workflows` storage
+   * domain (`PostgresStore`) as the primary source of truth, supplemented by
+   * any in-flight `activeRuns` not yet flushed to storage.
    */
   async listPersistedRuns(workflowId?: string, limit = 50): Promise<WorkflowRunStateSummary[]> {
     const merged = new Map<string, WorkflowRunStateSummary>();
-    for (const run of this.listRuns()) {
-      if (!workflowId || run.workflowId === workflowId) {
-        merged.set(run.runId, run);
-      }
-    }
 
     try {
       const wfStore = await this.mastra.getStorage()?.getStore("workflows");
@@ -549,7 +538,6 @@ export class MatrixWorkflowEngine {
           page: 0,
         });
         for (const row of stored?.runs ?? []) {
-          if (merged.has(row.runId)) continue;
           const snap =
             row.snapshot && typeof row.snapshot === "object"
               ? (row.snapshot as {
@@ -589,7 +577,14 @@ export class MatrixWorkflowEngine {
         }
       }
     } catch {
-      // Storage may be unavailable in offline/mocked setups; return live in-memory runs.
+      // Storage may be unavailable in offline/mocked setups.
+    }
+
+    for (const run of this.listRuns()) {
+      if (workflowId && run.workflowId !== workflowId) continue;
+      if (!merged.has(run.runId)) {
+        merged.set(run.runId, run);
+      }
     }
 
     return Array.from(merged.values()).sort((a, b) =>

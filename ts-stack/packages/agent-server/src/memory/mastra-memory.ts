@@ -490,6 +490,11 @@ export class MatrixMemoryEngine {
     return this.storage;
   }
 
+  /** Returns the shared `@mastra/pg` `MatrixPgVector` (auto-`halfvec`) store. */
+  getVectorStore(): MastraVector {
+    return this.vector as unknown as MastraVector;
+  }
+
   /** Closes the underlying storage pool if owned by a `PostgresStore`. */
   async close(): Promise<void> {
     if (this.storage instanceof PostgresStore) {
@@ -512,13 +517,17 @@ export class MatrixMemoryEngine {
    * so Mastra automatically creates/loads the thread, injects Working Memory and
    * Semantic Recall, and persists the turn.
    */
-  getMemoryCallOptions(session: Pick<Session, "id" | "title" | "mode" | "workspacePath">): {
+  getMemoryCallOptions(
+    session: Pick<Session, "id" | "title" | "mode" | "workspacePath"> & {
+      mastraThreadId?: string | null;
+    },
+  ): {
     thread: { id: string; title: string; metadata: Record<string, unknown> };
     resource: string;
   } {
     return {
       thread: {
-        id: session.id,
+        id: session.mastraThreadId || session.id,
         title: session.title,
         metadata: {
           mode: session.mode,
@@ -565,7 +574,14 @@ export class MatrixMemoryEngine {
       }),
     ];
 
-    if (options?.enableSummarizer !== false && options?.summarizerModel) {
+    // Avoid double-summarizing when `@mastra/memory`'s native Observational
+    // Memory is active, unless the caller explicitly forces `enableSummarizer: true`.
+    const shouldAttachSummarizer =
+      options?.summarizerModel &&
+      (options.enableSummarizer === true ||
+        (options.enableSummarizer !== false && !this.observationalMemoryActive));
+
+    if (shouldAttachSummarizer && options?.summarizerModel) {
       processors.push(
         new ConversationSummarizerProcessor({
           model: options.summarizerModel,

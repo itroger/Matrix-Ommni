@@ -521,7 +521,7 @@ export class MastraChatEngine {
     });
 
     const mcpTools = enableTools
-      ? this.buildMCPCoreTools(sessionId, options.signal, deadline)
+      ? this.getMCPCoreTools()
       : {};
     const toolsets: ToolsetsInput =
       Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
@@ -629,7 +629,7 @@ export class MastraChatEngine {
     });
 
     const mcpTools = enableTools
-      ? this.buildMCPCoreTools(sessionId, options.signal, deadline)
+      ? this.getMCPCoreTools()
       : {};
     const toolsets: ToolsetsInput =
       Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
@@ -788,7 +788,7 @@ export class MastraChatEngine {
     });
 
     const mcpTools = enableTools
-      ? this.buildMCPCoreTools(sessionId, options.signal, deadline)
+      ? this.getMCPCoreTools()
       : {};
     const toolsets: ToolsetsInput =
       Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
@@ -1032,7 +1032,7 @@ export class MastraChatEngine {
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
     const mcpTools = pupAutoImage
       ? {}
-      : this.buildMCPCoreTools(session.id, signal, deadline);
+      : this.getMCPCoreTools();
 
     const requestContext = this.createRequestContext({
       sessionId: session.id,
@@ -1109,9 +1109,10 @@ export class MastraChatEngine {
           Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
 
         // Stream natively through Mastra's `Agent.stream()` lifecycle with
-        // automatic thread management via `@mastra/memory` and per-turn
-        // `RequestContext` injection on the singleton agent.
-        const result = await managedAgent.stream(currentTurnInput, {
+        // automatic thread management via `@mastra/memory`, per-turn
+        // `RequestContext`, and native `requireApproval` / `approveToolCall` /
+        // `declineToolCall` suspension & resumption.
+        const baseStreamOptions = {
           requestContext,
           toolsets,
           maxSteps: 6,
@@ -1123,12 +1124,14 @@ export class MastraChatEngine {
             maxRetries: resolved.isLocal ? 0 : 2,
           },
           abortSignal: combinedSignal,
-          onError({ error }) {
+          onError({ error }: { error: unknown }) {
             if (!signal?.aborted) {
               streamError = error;
             }
           },
-        });
+        };
+
+        let result = await managedAgent.stream(currentTurnInput, baseStreamOptions);
 
         let fullReasoning = "";
         let textStarted = false;
@@ -1145,136 +1148,41 @@ export class MastraChatEngine {
         const collectedFiles: Array<{ mimeType?: string }> = [];
         const textPartId = `${assistantMessageId}:text`;
         const reasoningPartId = `${assistantMessageId}:reasoning`;
+        const activeToolCalls = new Set<string>();
 
-        const vnextSourceStream: ReadableStream<ChunkType<any>> =
-          this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage
-            ? (result.fullStream as unknown as ReadableStream<ChunkType<any>>).pipeThrough(
-                smoothStream({
-                  delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
-                  chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
-                }) as unknown as ReadableWritablePair<ChunkType<any>, ChunkType<any>>,
-              )
-            : (result.fullStream as unknown as ReadableStream<ChunkType<any>>);
+        const MAX_APPROVAL_RESUMES = 10;
+        for (let approvalPass = 0; approvalPass <= MAX_APPROVAL_RESUMES; approvalPass++) {
+          let pendingApproval: {
+            runId: string;
+            toolCallId: string;
+            toolName: string;
+            args: Record<string, unknown>;
+          } | null = null;
 
-        const streamReader = vnextSourceStream.getReader();
-        try {
-          while (true) {
-            const { done, value: part } = await streamReader.read();
-            if (done) break;
-            deadline.touch();
-            if (signal?.aborted) break;
-            // Translate & record Observational Memory `data-om-*` chunks via @mastra/core/memory/om-events
-            this.deps.memoryEngine.processOmStreamChunk?.(part, session.id);
-            if (part.type === "text-delta") {
-              fullText += part.payload.text;
-              // In auto-image mode PUP's caption is an internal model input,
-              // not an assistant answer. Keep it out of the live transcript.
-              if (pupAutoImage) continue;
-              if (!textStarted) {
-                textStarted = true;
-                this.deps.bus.emit(session.id, "message.part.started", {
-                  messageId: assistantMessageId,
-                  part: { kind: "text", partId: textPartId, text: "" },
-                });
-              }
-              this.deps.bus.emit(session.id, "message.part.delta", {
-                messageId: assistantMessageId,
-                partId: textPartId,
-                kind: "text",
-                delta: part.payload.text,
-              });
-            } else if (part.type === "reasoning-delta") {
-              fullReasoning += part.payload.text;
-              if (pupAutoImage) continue;
-              if (!reasoningStarted) {
-                reasoningStarted = true;
-                this.deps.bus.emit(session.id, "message.part.started", {
-                  messageId: assistantMessageId,
-                  part: { kind: "reasoning", partId: reasoningPartId, text: "" },
-                });
-              }
-              this.deps.bus.emit(session.id, "message.part.delta", {
-                messageId: assistantMessageId,
-                partId: reasoningPartId,
-                kind: "reasoning",
-                delta: part.payload.text,
-              });
-            } else if (
-              part.type === "tool-call" &&
-              part.payload.toolName === "updateWorkingMemory" &&
-              !pupAutoImage
-            ) {
-              this.emitMastraToolStarted(
-                session.id,
-                part.payload.toolCallId,
-                "updateWorkingMemory",
-                typeof part.payload.args === "object" && part.payload.args !== null
-                  ? (part.payload.args as Record<string, unknown>)
-                  : {},
-              );
-            } else if (
-              part.type === "tool-result" &&
-              part.payload.toolName === "updateWorkingMemory" &&
-              !pupAutoImage
-            ) {
-              this.emitMastraToolResult(
-                session.id,
-                part.payload.toolCallId,
-                "updateWorkingMemory",
-                !part.payload.isError,
-                part.payload.result,
-              );
-            } else if (part.type === "step-start") {
-              stepCount += 1;
-            } else if (part.type === "step-finish") {
-              const payload = part.payload as { stepResult?: { reason?: string } };
-              if (payload?.stepResult?.reason) {
-                finishReason = payload.stepResult.reason;
-              }
-            } else if (part.type === "source") {
-              const payload = part.payload as {
-                id?: string;
-                sourceType?: string;
-                title?: string;
-                url?: string;
-              };
-              collectedSources.push({
-                ...(payload.id ? { id: payload.id } : {}),
-                ...(payload.sourceType ? { sourceType: payload.sourceType } : {}),
-                ...(payload.title ? { title: payload.title } : {}),
-                ...(payload.url ? { url: payload.url } : {}),
-              });
-            } else if (part.type === "file") {
-              const payload = part.payload as { mimeType?: string };
-              collectedFiles.push({
-                ...(payload.mimeType ? { mimeType: payload.mimeType } : {}),
-              });
-            } else if (part.type === "tripwire") {
-              const payload = part.payload as {
-                reason?: string;
-                processorId?: string;
-                retry?: boolean;
-                metadata?: unknown;
-              };
-              tripwireInfo = {
-                reason: payload.reason ?? "Blocked by Mastra guardrail processor",
-                processorId: payload.processorId ?? "guardrail-processor",
-                ...(payload.retry !== undefined ? { retry: payload.retry } : {}),
-                ...(payload.metadata !== undefined ? { metadata: payload.metadata } : {}),
-              };
-              this.deps.guardrailsEngine?.recordEvent({
-                phase: textStarted ? "output" : "input",
-                kind: "tripwire",
-                processorId: tripwireInfo.processorId,
-                sessionId: session.id,
-                reason: tripwireInfo.reason,
-                retry: tripwireInfo.retry,
-                metadata: tripwireInfo.metadata,
-              });
-              // Surface a clear notice to the user if a non-retrying tripwire halted generation
-              if (!pupAutoImage && !tripwireInfo.retry && !fullText.trim()) {
-                const notice = `[Guardrail Blocked (${tripwireInfo.processorId})]: ${tripwireInfo.reason}`;
-                fullText = notice;
+          const vnextSourceStream: ReadableStream<ChunkType<any>> =
+            this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage
+              ? (result.fullStream as unknown as ReadableStream<ChunkType<any>>).pipeThrough(
+                  smoothStream({
+                    delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
+                    chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
+                  }) as unknown as ReadableWritablePair<ChunkType<any>, ChunkType<any>>,
+                )
+              : (result.fullStream as unknown as ReadableStream<ChunkType<any>>);
+
+          const streamReader = vnextSourceStream.getReader();
+          try {
+            while (true) {
+              const { done, value: part } = await streamReader.read();
+              if (done) break;
+              deadline.touch();
+              if (signal?.aborted) break;
+              // Translate & record Observational Memory `data-om-*` chunks via @mastra/core/memory/om-events
+              this.deps.memoryEngine.processOmStreamChunk?.(part, session.id);
+              if (part.type === "text-delta") {
+                fullText += part.payload.text;
+                // In auto-image mode PUP's caption is an internal model input,
+                // not an assistant answer. Keep it out of the live transcript.
+                if (pupAutoImage) continue;
                 if (!textStarted) {
                   textStarted = true;
                   this.deps.bus.emit(session.id, "message.part.started", {
@@ -1286,40 +1194,240 @@ export class MastraChatEngine {
                   messageId: assistantMessageId,
                   partId: textPartId,
                   kind: "text",
-                  delta: notice,
+                  delta: part.payload.text,
                 });
+              } else if (part.type === "reasoning-delta") {
+                fullReasoning += part.payload.text;
+                if (pupAutoImage) continue;
+                if (!reasoningStarted) {
+                  reasoningStarted = true;
+                  this.deps.bus.emit(session.id, "message.part.started", {
+                    messageId: assistantMessageId,
+                    part: { kind: "reasoning", partId: reasoningPartId, text: "" },
+                  });
+                }
+                this.deps.bus.emit(session.id, "message.part.delta", {
+                  messageId: assistantMessageId,
+                  partId: reasoningPartId,
+                  kind: "reasoning",
+                  delta: part.payload.text,
+                });
+              } else if (part.type === "tool-call" && !pupAutoImage) {
+                const canonicalToolName = this.deps.mcpHub.resolveToolName?.(part.payload.toolName) ?? part.payload.toolName;
+                const toolArgs =
+                  typeof part.payload.args === "object" && part.payload.args !== null
+                    ? (part.payload.args as Record<string, unknown>)
+                    : {};
+                if (!activeToolCalls.has(part.payload.toolCallId)) {
+                  activeToolCalls.add(part.payload.toolCallId);
+                  deadline.suspend();
+                }
+                this.emitMastraToolStarted(
+                  session.id,
+                  part.payload.toolCallId,
+                  canonicalToolName,
+                  toolArgs,
+                );
+              } else if (part.type === "tool-call-approval" && !pupAutoImage) {
+                const payload = part.payload as {
+                  runId?: string;
+                  toolCallId?: string;
+                  toolName?: string;
+                  args?: Record<string, unknown>;
+                };
+                const canonicalToolName =
+                  this.deps.mcpHub.resolveToolName?.(String(payload.toolName ?? "")) ??
+                  String(payload.toolName ?? "");
+                const toolCallId = String(payload.toolCallId ?? crypto.randomUUID());
+                const toolArgs =
+                  typeof payload.args === "object" && payload.args !== null
+                    ? (payload.args as Record<string, unknown>)
+                    : {};
+                if (!activeToolCalls.has(toolCallId)) {
+                  activeToolCalls.add(toolCallId);
+                  deadline.suspend();
+                  this.emitMastraToolStarted(session.id, toolCallId, canonicalToolName, toolArgs);
+                }
+                pendingApproval = {
+                  runId: String(payload.runId ?? (part as { runId?: string }).runId ?? ""),
+                  toolCallId,
+                  toolName: canonicalToolName,
+                  args: toolArgs,
+                };
+              } else if (part.type === "tool-result" && !pupAutoImage) {
+                const canonicalToolName = this.deps.mcpHub.resolveToolName?.(part.payload.toolName) ?? part.payload.toolName;
+                if (activeToolCalls.delete(part.payload.toolCallId)) {
+                  deadline.resume();
+                }
+                this.emitMastraToolResult(
+                  session.id,
+                  part.payload.toolCallId,
+                  canonicalToolName,
+                  !part.payload.isError,
+                  part.payload.result,
+                );
+                this.mastraToolParts.delete(`${session.id}:${part.payload.toolCallId}`);
+              } else if (part.type === "step-start") {
+                stepCount += 1;
+              } else if (part.type === "step-finish") {
+                const payload = part.payload as { stepResult?: { reason?: string } };
+                if (payload?.stepResult?.reason) {
+                  finishReason = payload.stepResult.reason;
+                }
+              } else if (part.type === "source") {
+                const payload = part.payload as {
+                  id?: string;
+                  sourceType?: string;
+                  title?: string;
+                  url?: string;
+                };
+                collectedSources.push({
+                  ...(payload.id ? { id: payload.id } : {}),
+                  ...(payload.sourceType ? { sourceType: payload.sourceType } : {}),
+                  ...(payload.title ? { title: payload.title } : {}),
+                  ...(payload.url ? { url: payload.url } : {}),
+                });
+              } else if (part.type === "file") {
+                const payload = part.payload as { mimeType?: string };
+                collectedFiles.push({
+                  ...(payload.mimeType ? { mimeType: payload.mimeType } : {}),
+                });
+              } else if (part.type === "tripwire") {
+                const payload = part.payload as {
+                  reason?: string;
+                  processorId?: string;
+                  retry?: boolean;
+                  metadata?: unknown;
+                };
+                tripwireInfo = {
+                  reason: payload.reason ?? "Blocked by Mastra guardrail processor",
+                  processorId: payload.processorId ?? "guardrail-processor",
+                  ...(payload.retry !== undefined ? { retry: payload.retry } : {}),
+                  ...(payload.metadata !== undefined ? { metadata: payload.metadata } : {}),
+                };
+                this.deps.guardrailsEngine?.recordEvent({
+                  phase: textStarted ? "output" : "input",
+                  kind: "tripwire",
+                  processorId: tripwireInfo.processorId,
+                  sessionId: session.id,
+                  reason: tripwireInfo.reason,
+                  retry: tripwireInfo.retry,
+                  metadata: tripwireInfo.metadata,
+                });
+                // Surface a clear notice to the user if a non-retrying tripwire halted generation
+                if (!pupAutoImage && !tripwireInfo.retry && !fullText.trim()) {
+                  const notice = `[Guardrail Blocked (${tripwireInfo.processorId})]: ${tripwireInfo.reason}`;
+                  fullText = notice;
+                  if (!textStarted) {
+                    textStarted = true;
+                    this.deps.bus.emit(session.id, "message.part.started", {
+                      messageId: assistantMessageId,
+                      part: { kind: "text", partId: textPartId, text: "" },
+                    });
+                  }
+                  this.deps.bus.emit(session.id, "message.part.delta", {
+                    messageId: assistantMessageId,
+                    partId: textPartId,
+                    kind: "text",
+                    delta: notice,
+                  });
+                }
+              } else if (part.type === "finish") {
+                const payload = part.payload as { stepResult?: { reason?: string } };
+                if (payload?.stepResult?.reason) {
+                  finishReason = payload.stepResult.reason;
+                }
+              } else if (part.type === "error") {
+                if (!signal?.aborted) {
+                  streamError = part.payload.error;
+                }
+                break;
               }
-            } else if (part.type === "finish") {
-              const payload = part.payload as { stepResult?: { reason?: string } };
-              if (payload?.stepResult?.reason) {
-                finishReason = payload.stepResult.reason;
-              }
-            } else if (part.type === "error") {
-              if (!signal?.aborted) {
-                streamError = part.payload.error;
-              }
-              break;
             }
+          } catch (err) {
+            if (!signal?.aborted) {
+              streamError = err;
+            }
+          } finally {
+            streamReader.releaseLock();
           }
 
-          if (textStarted && fullText) {
-            this.deps.bus.emit(session.id, "message.part.updated", {
-              messageId: assistantMessageId,
-              part: { kind: "text", partId: textPartId, text: fullText },
+          if (!pendingApproval || signal?.aborted || !pendingApproval.runId) {
+            break;
+          }
+
+          // Bridge Mastra's native `tool-call-approval` suspension to the
+          // cross-device SSE/APNs approval gate, then resume natively via
+          // `approveToolCall()` or `declineToolCall()`.
+          const toolDef = this.deps.mcpHub.getTool(pendingApproval.toolName);
+          const { approved } = await this.deps.approvalGate.requireApproval({
+            sessionId: session.id,
+            engine: "mastra",
+            toolName: pendingApproval.toolName,
+            riskLevel: toolDef?.riskLevel ?? "high",
+            summary: `Execute MCP tool "${pendingApproval.toolName}" with args: ${JSON.stringify(pendingApproval.args).slice(0, 180)}`,
+            payload: {
+              args: pendingApproval.args,
+              runId: pendingApproval.runId,
+              toolCallId: pendingApproval.toolCallId,
+            },
+            scope: buildApprovalScope(pendingApproval.args),
+            signal,
+          });
+
+          if (signal?.aborted) {
+            break;
+          }
+
+          if (approved) {
+            result = await managedAgent.approveToolCall({
+              ...baseStreamOptions,
+              runId: pendingApproval.runId,
+              toolCallId: pendingApproval.toolCallId,
+            });
+          } else {
+            if (activeToolCalls.delete(pendingApproval.toolCallId)) {
+              deadline.resume();
+            }
+            const deniedResult = {
+              denied: true,
+              reason: "Rejected by user approval gate",
+            };
+            this.emitMastraToolResult(
+              session.id,
+              pendingApproval.toolCallId,
+              pendingApproval.toolName,
+              false,
+              deniedResult,
+            );
+            this.mastraToolParts.delete(`${session.id}:${pendingApproval.toolCallId}`);
+            result = await managedAgent.declineToolCall({
+              ...baseStreamOptions,
+              runId: pendingApproval.runId,
+              toolCallId: pendingApproval.toolCallId,
+              reason: "Rejected by user approval gate",
             });
           }
-          if (reasoningStarted && fullReasoning) {
-            this.deps.bus.emit(session.id, "message.part.updated", {
-              messageId: assistantMessageId,
-              part: { kind: "reasoning", partId: reasoningPartId, text: fullReasoning },
-            });
-          }
-        } catch (err) {
-          if (!signal?.aborted) {
-            streamError = err;
-          }
-        } finally {
-          streamReader.releaseLock();
+        }
+
+        // Balance any suspended deadline counters if a tool call was aborted mid-flight
+        for (const callId of activeToolCalls) {
+          deadline.resume();
+          this.mastraToolParts.delete(`${session.id}:${callId}`);
+        }
+        activeToolCalls.clear();
+
+        if (textStarted && fullText) {
+          this.deps.bus.emit(session.id, "message.part.updated", {
+            messageId: assistantMessageId,
+            part: { kind: "text", partId: textPartId, text: fullText },
+          });
+        }
+        if (reasoningStarted && fullReasoning) {
+          this.deps.bus.emit(session.id, "message.part.updated", {
+            messageId: assistantMessageId,
+            part: { kind: "reasoning", partId: reasoningPartId, text: fullReasoning },
+          });
         }
 
         if (streamError && !signal?.aborted) {
@@ -1424,23 +1532,8 @@ export class MastraChatEngine {
           });
         }
 
-        // Non-blocking Mastra Evals scoring for observability
-        if (
-          this.deps.evalsEngine &&
-          !signal?.aborted &&
-          !tripwireInfo &&
-          fullText.trim().length > 0
-        ) {
-          void this.deps.evalsEngine
-            .evaluateTurn({
-              source: "chat",
-              sessionId: session.id,
-              modelId: resolved.modelId,
-              input: input.content,
-              output: fullText,
-            })
-            .catch(() => {});
-        }
+        // Live turn scoring is handled natively by Mastra's `Agent({ scorers })`
+        // sampling pipeline attached to `chatAgent` (no duplicate post-turn evaluateTurn).
       },
         { priority: "normal", signal },
       );
@@ -2040,33 +2133,18 @@ export class MastraChatEngine {
     return tools;
   }
 
-  private buildMCPCoreTools(
-    sessionId: string,
-    signal?: AbortSignal,
-    deadline?: TurnDeadline,
-  ): Record<string, Tool<any, any, any, any>> {
-    const mcpToolDefs = this.deps.mcpHub.listTools();
-    const mastraTools: Record<string, Tool<any, any, any, any>> = {};
-    for (const def of mcpToolDefs) {
-      const safeName = def.name.replace(/[^a-zA-Z0-9_-]/g, "_");
-      const underlyingTool = this.deps.mcpHub.getMastraTool(def.name);
-      mastraTools[safeName] = createTool({
-        id: safeName,
-        description: def.description,
-        inputSchema:
-          underlyingTool?.inputSchema ?? z.record(z.unknown()),
-        execute: async (args) => {
-          return this.executeMCPTool(
-            sessionId,
-            def.name,
-            (args ?? {}) as Record<string, unknown>,
-            signal,
-            deadline,
-          );
-        },
+  /**
+   * Returns cached native Mastra `Tool`s from `MatrixMCPHub` with native
+   * `requireApproval` flags and `toModelOutput` condensing — no per-turn
+   * `createTool()` re-wrapping.
+   */
+  private getMCPCoreTools(): Record<string, Tool<any, any, any, any>> {
+    if (typeof this.deps.mcpHub.getAgentTools === "function") {
+      return this.deps.mcpHub.getAgentTools({
+        toModelOutput: condenseToolResultForModel,
       });
     }
-    return mastraTools;
+    return {};
   }
 
   /**

@@ -312,9 +312,13 @@ export class MatrixMCPHub {
   private readonly configuredExternalServers: ExternalMCPServerConfig[];
 
   private readonly externalConfigs = new Map<string, ExternalMCPServerConfig>();
-  private readonly externalClients = new Map<string, MCPClient>();
+  /** Single unified `@mastra/mcp` `MCPClient` managing all mounted external servers. */
+  private externalClient: MCPClient | null = null;
+  private readonly mountedExternalIds = new Set<string>();
   private readonly externalTools = new Map<string, ExternalToolRecord>();
   private readonly externalErrors = new Map<string, string>();
+  private cachedAgentTools: Record<string, Tool<any, any, any, any>> | null = null;
+  private readonly safeNameToCanonical = new Map<string, string>();
   private readonly instanceNonce = crypto.randomUUID().slice(0, 8);
 
   constructor(options?: MatrixMCPHubOptions) {
@@ -346,23 +350,81 @@ export class MatrixMCPHub {
     return this.mcpServer;
   }
 
-  /** Returns the official `@mastra/mcp` `MCPClient` for a mounted external server, if any. */
+  /** Returns the unified `@mastra/mcp` `MCPClient` if `serverId` is currently mounted. */
   getExternalClient(serverId: string): MCPClient | undefined {
-    return this.externalClients.get(serverId);
+    return this.mountedExternalIds.has(serverId) ? (this.externalClient ?? undefined) : undefined;
   }
 
   /**
    * Returns a map of `MCPServerBase` instances suitable for `new Mastra({ mcpServers })`,
-   * combining the built-in `MCPServer` and proxy servers for all mounted `MCPClient`s.
+   * combining the built-in `MCPServer` and proxy servers from the unified `MCPClient`.
    */
   getMastraMCPServers(): Record<string, MCPServerBase> {
     const servers: Record<string, MCPServerBase> = {
       [this.mcpServer.id]: this.mcpServer,
     };
-    for (const client of this.externalClients.values()) {
-      Object.assign(servers, client.toMCPServerProxies());
+    if (this.externalClient) {
+      Object.assign(servers, this.externalClient.toMCPServerProxies());
     }
     return servers;
+  }
+
+  /**
+   * Resolves an LLM-safe tool identifier (e.g. `apple_notes_create`) back to
+   * its canonical MCP tool name (e.g. `apple.notes.create`).
+   */
+  resolveToolName(safeOrCanonicalName: string): string {
+    if (safeOrCanonicalName in this.builtinTools || this.externalTools.has(safeOrCanonicalName)) {
+      return safeOrCanonicalName;
+    }
+    // Ensure safe-name map is populated
+    if (!this.cachedAgentTools) {
+      this.getAgentTools();
+    }
+    return this.safeNameToCanonical.get(safeOrCanonicalName) ?? safeOrCanonicalName;
+  }
+
+  /**
+   * Returns cached native Mastra `Tool` objects keyed by LLM-safe names,
+   * carrying native `requireApproval` flags for non-low-risk tools and optional
+   * `toModelOutput` condensing — avoiding per-turn `createTool()` re-wrapping.
+   */
+  getAgentTools(options?: {
+    toModelOutput?: (output: unknown) => unknown;
+  }): Record<string, Tool<any, any, any, any>> {
+    if (this.cachedAgentTools) {
+      return this.cachedAgentTools;
+    }
+    const tools: Record<string, Tool<any, any, any, any>> = {};
+    this.safeNameToCanonical.clear();
+
+    for (const [canonicalName, mastraTool] of Object.entries(this.builtinTools)) {
+      const safeName = canonicalName.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const meta = this.builtinMeta.get(canonicalName);
+      if (meta && meta.riskLevel !== "low") {
+        mastraTool.requireApproval = true;
+      }
+      if (options?.toModelOutput && !mastraTool.toModelOutput) {
+        mastraTool.toModelOutput = options.toModelOutput;
+      }
+      tools[safeName] = mastraTool;
+      this.safeNameToCanonical.set(safeName, canonicalName);
+    }
+
+    for (const [canonicalName, ext] of this.externalTools.entries()) {
+      const safeName = canonicalName.replace(/[^a-zA-Z0-9_-]/g, "_");
+      if (ext.riskLevel !== "low") {
+        ext.tool.requireApproval = true;
+      }
+      if (options?.toModelOutput && !ext.tool.toModelOutput) {
+        ext.tool.toModelOutput = options.toModelOutput;
+      }
+      tools[safeName] = ext.tool;
+      this.safeNameToCanonical.set(safeName, canonicalName);
+    }
+
+    this.cachedAgentTools = tools;
+    return tools;
   }
 
   /** Lists the built-in MCPServer and all configured/mounted external MCPClient servers. */
@@ -383,8 +445,8 @@ export class MatrixMCPHub {
     const seenExternal = new Set<string>();
     for (const [serverId, cfg] of this.externalConfigs.entries()) {
       seenExternal.add(serverId);
-      const client = this.externalClients.get(serverId);
-      const remoteInfo = client?.getServerInfo()?.[serverId];
+      const isMounted = this.mountedExternalIds.has(serverId);
+      const remoteInfo = isMounted ? this.externalClient?.getServerInfo()?.[serverId] : undefined;
       const toolCount = Array.from(this.externalTools.values()).filter(
         (t) => t.serverId === serverId,
       ).length;
@@ -396,7 +458,7 @@ export class MatrixMCPHub {
         kind: "external",
         transport: isStdioConfig(cfg) ? "stdio" : "http",
         toolCount,
-        connected: Boolean(client) && !err,
+        connected: isMounted && Boolean(this.externalClient) && !err,
         ...(err ? { error: err } : {}),
       });
     }
@@ -475,17 +537,8 @@ export class MatrixMCPHub {
     throw new Error(`MCP tool not found: ${name}`);
   }
 
-  /**
-   * Connects an external MCP server (stdio or Streamable HTTP) using `@mastra/mcp`'s
-   * `MCPClient` and registers all of its discovered tools.
-   */
-  async mountServer(config: ExternalMCPServerConfig): Promise<string[]> {
-    // Tear down any previous connection for the same server id.
-    await this.unmountServer(config.id);
-    this.externalConfigs.set(config.id, config);
-    this.externalErrors.delete(config.id);
-
-    const serverDef: MastraMCPServerDefinition = isStdioConfig(config)
+  private toMastraServerDef(config: ExternalMCPServerConfig): MastraMCPServerDefinition {
+    return isStdioConfig(config)
       ? {
           command: config.command,
           args: config.args ?? [],
@@ -497,63 +550,122 @@ export class MatrixMCPHub {
           ...(config.headers ? { requestInit: { headers: config.headers } } : {}),
           ...(config.timeout ? { timeout: config.timeout } : {}),
         };
+  }
+
+  /**
+   * Rebuilds the single unified `@mastra/mcp` `MCPClient` for all active external
+   * server configs and refreshes discovered tools/errors.
+   */
+  private async syncExternalClient(
+    configs: Map<string, ExternalMCPServerConfig>,
+  ): Promise<{ errors: Record<string, string>; registeredByServer: Record<string, string[]> }> {
+    const previousClient = this.externalClient;
+    this.externalClient = null;
+    this.mountedExternalIds.clear();
+    this.externalTools.clear();
+    this.cachedAgentTools = null;
+
+    if (previousClient) {
+      await previousClient.disconnect().catch(() => {});
+    }
+
+    if (configs.size === 0) {
+      return { errors: {}, registeredByServer: {} };
+    }
+
+    const servers: Record<string, MastraMCPServerDefinition> = {};
+    for (const [id, cfg] of configs.entries()) {
+      servers[id] = this.toMastraServerDef(cfg);
+    }
 
     const client = new MCPClient({
-      id: `matrix-mcp-client:${this.instanceNonce}:${config.id}:${Date.now()}`,
-      servers: { [config.id]: serverDef },
-      timeout: config.timeout ?? this.clientTimeoutMs,
+      id: `matrix-mcp-client:${this.instanceNonce}:${Date.now()}`,
+      servers,
+      timeout: this.clientTimeoutMs,
       clientInfo: { name: "matrix-agent-mcp-host", version: "0.1.0" },
       registerProcessHooks: false,
     });
 
-    try {
-      const [{ toolsets, errors }, { definitions }] = await Promise.all([
-        client.listToolsetsWithErrors(),
-        client.listToolDefinitionsWithErrors(),
-      ]);
+    const [{ toolsets, errors }, { definitions }] = await Promise.all([
+      client.listToolsetsWithErrors(),
+      client.listToolDefinitionsWithErrors(),
+    ]);
 
-      const discoveryError = errors[config.id];
+    const registeredByServer: Record<string, string[]> = {};
+    let anyMounted = false;
+
+    for (const [serverId, cfg] of configs.entries()) {
+      const discoveryError = errors[serverId];
       if (discoveryError) {
-        throw new Error(discoveryError);
+        this.externalErrors.set(serverId, discoveryError);
+        continue;
       }
+      this.externalErrors.delete(serverId);
+      this.mountedExternalIds.add(serverId);
+      anyMounted = true;
 
-      const serverTools = toolsets[config.id] ?? {};
-      const serverDefs = definitions[config.id] ?? {};
-      this.externalClients.set(config.id, client);
-
+      const serverTools = toolsets[serverId] ?? {};
+      const serverDefs = definitions[serverId] ?? {};
       const registeredNames: string[] = [];
+
       for (const [remoteName, mastraTool] of Object.entries(serverTools)) {
         if (!mastraTool) continue;
         const def = serverDefs[remoteName];
-        const namespaced = `${config.id}.${remoteName}`;
+        const namespaced = `${serverId}.${remoteName}`;
         const rawSchema = def?.inputSchema;
         const inputSchema: Record<string, unknown> =
           rawSchema && typeof rawSchema === "object"
             ? (rawSchema as Record<string, unknown>)
             : { type: "object", properties: {} };
+        const riskLevel = cfg.defaultRiskLevel ?? "high";
+        if (riskLevel !== "low") {
+          mastraTool.requireApproval = true;
+        }
 
         this.externalTools.set(namespaced, {
           name: namespaced,
-          serverId: config.id,
+          serverId,
           remoteName,
           description: def?.description ?? mastraTool.description ?? "",
-          // Third-party tool behavior is unknowable: default to "high" so every
-          // call must pass the approval gate unless the operator explicitly
-          // lowers the level via `defaultRiskLevel` in the server config.
-          riskLevel: config.defaultRiskLevel ?? "high",
+          riskLevel,
           inputSchema,
           tool: mastraTool,
         });
         registeredNames.push(namespaced);
       }
-
-      return registeredNames;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.externalErrors.set(config.id, message);
-      await client.disconnect().catch(() => {});
-      throw err;
+      registeredByServer[serverId] = registeredNames;
     }
+
+    if (anyMounted) {
+      this.externalClient = client;
+    } else {
+      await client.disconnect().catch(() => {});
+    }
+
+    return { errors, registeredByServer };
+  }
+
+  /**
+   * Connects an external MCP server (stdio or Streamable HTTP) using the unified
+   * `@mastra/mcp` `MCPClient` and registers all of its discovered tools.
+   */
+  async mountServer(config: ExternalMCPServerConfig): Promise<string[]> {
+    this.externalConfigs.set(config.id, config);
+    this.externalErrors.delete(config.id);
+
+    const activeConfigs = new Map<string, ExternalMCPServerConfig>();
+    for (const id of this.mountedExternalIds) {
+      const existing = this.externalConfigs.get(id);
+      if (existing) activeConfigs.set(id, existing);
+    }
+    activeConfigs.set(config.id, config);
+
+    const { errors, registeredByServer } = await this.syncExternalClient(activeConfigs);
+    const discoveryError = errors[config.id];
+    if (discoveryError) {
+      throw new Error(discoveryError);
+    }
+    return registeredByServer[config.id] ?? [];
   }
 
   /** Convenience alias for mounting a stdio external MCP server via `MCPClient`. */
@@ -563,53 +675,56 @@ export class MatrixMCPHub {
 
   /** Disconnects and removes a mounted external MCP server. */
   async unmountServer(serverId: string): Promise<boolean> {
-    const existing = this.externalClients.get(serverId);
-    let removed = false;
-    if (existing) {
-      this.externalClients.delete(serverId);
-      await existing.disconnect().catch(() => {});
-      removed = true;
-    }
-    for (const [name, entry] of Array.from(this.externalTools.entries())) {
-      if (entry.serverId === serverId) {
-        this.externalTools.delete(name);
-        removed = true;
-      }
-    }
+    const hadServer =
+      this.mountedExternalIds.has(serverId) ||
+      this.externalErrors.has(serverId) ||
+      Array.from(this.externalTools.values()).some((t) => t.serverId === serverId);
+
     this.externalErrors.delete(serverId);
-    return removed;
+    if (!hadServer) return false;
+
+    const remaining = new Map<string, ExternalMCPServerConfig>();
+    for (const id of this.mountedExternalIds) {
+      if (id === serverId) continue;
+      const cfg = this.externalConfigs.get(id);
+      if (cfg) remaining.set(id, cfg);
+    }
+    await this.syncExternalClient(remaining);
+    return true;
   }
 
   /**
-   * Connects all external servers provided via constructor options.
-   * Individual server failures are captured per server without aborting others.
+   * Connects all external servers provided via constructor options in a single
+   * unified `@mastra/mcp` `MCPClient`.
    */
   async connectConfiguredServers(): Promise<{
     mounted: string[];
     errors: Record<string, string>;
   }> {
-    const mounted: string[] = [];
-    const errors: Record<string, string> = {};
-    await Promise.all(
-      this.configuredExternalServers.map(async (cfg) => {
-        try {
-          await this.mountServer(cfg);
-          mounted.push(cfg.id);
-        } catch (err) {
-          errors[cfg.id] = err instanceof Error ? err.message : String(err);
-        }
-      }),
-    );
-    return { mounted, errors };
+    if (this.configuredExternalServers.length === 0) {
+      return { mounted: [], errors: {} };
+    }
+    const targetConfigs = new Map<string, ExternalMCPServerConfig>();
+    for (const cfg of this.configuredExternalServers) {
+      this.externalConfigs.set(cfg.id, cfg);
+      targetConfigs.set(cfg.id, cfg);
+    }
+    const { errors } = await this.syncExternalClient(targetConfigs);
+    return {
+      mounted: Array.from(this.mountedExternalIds),
+      errors,
+    };
   }
 
-  /** Gracefully disconnects all external `MCPClient` instances and closes the built-in `MCPServer`. */
+  /** Gracefully disconnects the unified external `MCPClient` and closes the built-in `MCPServer`. */
   async closeAll(): Promise<void> {
-    const clients = Array.from(this.externalClients.values());
-    this.externalClients.clear();
+    const client = this.externalClient;
+    this.externalClient = null;
+    this.mountedExternalIds.clear();
     this.externalTools.clear();
+    this.cachedAgentTools = null;
     await Promise.all([
-      ...clients.map((client) => client.disconnect().catch(() => {})),
+      ...(client ? [client.disconnect().catch(() => {})] : []),
       this.mcpServer.close().catch(() => {}),
     ]);
   }
@@ -644,8 +759,12 @@ export class MatrixMCPHub {
     riskLevel: ApprovalRiskLevel,
     mastraTool: Tool<any, any, any, any>,
   ): void {
+    if (riskLevel !== "low") {
+      mastraTool.requireApproval = true;
+    }
     this.builtinTools[mastraTool.id] = mastraTool;
     this.builtinMeta.set(mastraTool.id, { serverId, riskLevel });
+    this.cachedAgentTools = null;
   }
 
   // ---------------------------------------------------------------------------
