@@ -1139,7 +1139,7 @@ export class MastraChatEngine {
         let streamError: unknown = null;
         // combinedSignal: user stop signal + idle deadline. The deadline is
         // created next to the tool builders (it must outlive the guard
-        // callback so executeMCPTool can suspend it around tool calls).
+        // callback so generatePupAutoImage can suspend it around the tool call).
         const combinedSignal = deadline.signal;
         // Send ONLY the current turn's user message: `@mastra/memory`
         // automatically loads thread history, injects structured Working Memory
@@ -1518,17 +1518,7 @@ export class MastraChatEngine {
         // generation failure must not fail the turn — the internal caption is
         // deliberately hidden and the tool part carries the error status.
         if (!signal?.aborted && pupAutoImage && fullText.trim().length > 0) {
-          try {
-            await this.executeMCPTool(
-              session.id,
-              "image.generate",
-              { prompt: fullText.trim(), upsample: false },
-              signal,
-              deadline,
-            );
-          } catch {
-            // already surfaced as an error tool part
-          }
+          await this.generatePupAutoImage(session.id, fullText.trim(), deadline);
         }
 
         // `result.totalUsage` / `result.usage` may stay pending forever after
@@ -2135,63 +2125,35 @@ export class MastraChatEngine {
   }
 
   /**
-   * Executes an MCP tool on behalf of Chat Mode, enforcing `ApprovalGate` for mutating/high-risk tools.
+   * Runs the PUP auto-image turn's single `image.generate` call. This is an
+   * internal, low-risk tool invoked outside the agent loop (the captioner
+   * carries no tools), so it bypasses the native `requireApproval` path and
+   * only mirrors the tool part streaming the model-driven calls get.
    *
-   * The turn's idle deadline is suspended for the whole call: the approval
-   * wait has its own expiry, and slow tools (image.generate runs minutes
-   * under IMAGEGEN_TIMEOUT_MS) must not abort the stream through
-   * MLX_TIMEOUT_MS — the tool's own budget governs them.
+   * The turn's idle deadline is suspended for the whole call: image generation
+   * runs minutes under IMAGEGEN_TIMEOUT_MS, which must not abort the stream
+   * through MLX_TIMEOUT_MS — the tool's own budget governs it. Failures are
+   * surfaced as an error tool part and never fail the turn.
    */
-  async executeMCPTool(
+  private async generatePupAutoImage(
     sessionId: string,
-    toolName: string,
-    args: Record<string, unknown>,
-    signal?: AbortSignal,
+    prompt: string,
     deadline?: TurnDeadline,
-  ): Promise<unknown> {
+  ): Promise<void> {
     const callId = crypto.randomUUID();
+    const toolName = "image.generate";
+    const args = { prompt, upsample: false };
     this.emitMastraToolStarted(sessionId, callId, toolName, args);
     deadline?.suspend();
     try {
-      const def = this.deps.mcpHub.getTool(toolName);
-      if (def && def.riskLevel !== "low") {
-        const { approved } = await this.deps.approvalGate.requireApproval({
-          sessionId,
-          engine: "mastra",
-          toolName,
-          riskLevel: def.riskLevel,
-          summary: `Execute MCP tool "${toolName}" with args: ${JSON.stringify(args).slice(0, 180)}`,
-          payload: { args },
-          scope: buildApprovalScope(args),
-          signal,
-        });
-
-        if (!approved || signal?.aborted) {
-          const deniedResult = {
-            denied: true,
-            reason: signal?.aborted
-              ? "Turn aborted before the tool could run"
-              : "Rejected by user approval gate",
-          };
-          this.emitMastraToolResult(sessionId, callId, toolName, false, deniedResult);
-          return deniedResult;
-        }
-      }
-
-      try {
-        const result = await this.deps.mcpHub.invokeTool(toolName, args);
-        // The UI/SSE part and the persisted transcript keep the full result
-        // (image cards need the inline base64), but the value returned to the
-        // model is condensed: feeding megabytes of base64 back into the
-        // prompt produced 1.6M-token prefill requests that OOM'd the MLX
-        // server and killed its generation thread.
-        this.emitMastraToolResult(sessionId, callId, toolName, true, result);
-        return condenseToolResultForModel(result);
-      } catch (err) {
-        const errorPayload = { error: err instanceof Error ? err.message : String(err) };
-        this.emitMastraToolResult(sessionId, callId, toolName, false, errorPayload);
-        throw err;
-      }
+      const result = await this.deps.mcpHub.invokeTool(toolName, args);
+      // The UI/SSE part and the persisted transcript keep the full result
+      // (image cards need the inline base64); this value never re-enters the
+      // model's context, so no condensation is needed.
+      this.emitMastraToolResult(sessionId, callId, toolName, true, result);
+    } catch (err) {
+      const errorPayload = { error: err instanceof Error ? err.message : String(err) };
+      this.emitMastraToolResult(sessionId, callId, toolName, false, errorPayload);
     } finally {
       this.mastraToolParts.delete(`${sessionId}:${callId}`);
       deadline?.resume();

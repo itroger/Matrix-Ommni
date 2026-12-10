@@ -16,22 +16,6 @@ import type { MatrixSemanticEngine } from "../semantic/mastra-semantic.ts";
 import type { MatrixEventedWorkflowsEngine } from "../workflows/mastra-evented-workflows.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 
-const ImportJsonlRequestSchema = z.object({
-  rawJsonl: z.string().min(1),
-});
-
-const RunJsonlExperimentRequestSchema = z.object({
-  datasetName: z.string().trim().min(1).max(200),
-  description: z.string().max(2000).optional(),
-  rawJsonl: z.string().min(1),
-  targetType: z.enum(["agent", "workflow", "scorer"]),
-  targetId: z.string().trim().min(1),
-  scorerIds: z.array(z.string().trim().min(1)).optional(),
-  experimentName: z.string().trim().min(1).optional(),
-  maxConcurrency: z.number().int().min(1).max(20).optional(),
-  metadata: z.record(z.unknown()).optional(),
-});
-
 const CompareExperimentsRequestSchema = z.object({
   experimentIds: z.array(z.string().trim().min(1)).min(2).max(20),
   baselineId: z.string().trim().min(1).optional(),
@@ -141,21 +125,6 @@ export function registerMastraExtendedRoutes(
 
     app.get(`${basePath}/datasets/status`, (c) => c.json(datasets.getStatus()));
 
-    app.post(`${basePath}/datasets/jsonl-experiment`, async (c) => {
-      const parsed = RunJsonlExperimentRequestSchema.safeParse(
-        await c.req.json().catch(() => null),
-      );
-      if (!parsed.success) {
-        return c.json({ error: parsed.error.flatten() }, 400);
-      }
-      try {
-        const result = await datasets.runJsonlExperiment(parsed.data);
-        return c.json(result, 201);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    });
-
     app.post(`${basePath}/datasets/experiments/compare`, async (c) => {
       const parsed = CompareExperimentsRequestSchema.safeParse(
         await c.req.json().catch(() => null),
@@ -166,19 +135,6 @@ export function registerMastraExtendedRoutes(
       try {
         const comparison = await datasets.compareExperiments(parsed.data);
         return c.json(comparison);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    });
-
-    app.post(`${basePath}/datasets/:id/import-jsonl`, async (c) => {
-      const parsed = ImportJsonlRequestSchema.safeParse(await c.req.json().catch(() => null));
-      if (!parsed.success) {
-        return c.json({ error: parsed.error.flatten() }, 400);
-      }
-      try {
-        const result = await datasets.importJsonl(c.req.param("id"), parsed.data.rawJsonl);
-        return c.json(result, 201);
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
       }

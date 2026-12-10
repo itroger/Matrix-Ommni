@@ -261,7 +261,7 @@ describe("Observational Memory (@mastra/core/memory/om-events)", () => {
 });
 
 describe("Datasets & Experiments (@mastra/core/datasets)", () => {
-  test("supports dataset CRUD, JSONL import, snapshots, experiments, and comparison", async () => {
+  test("supports dataset CRUD, item insertion, snapshots, experiments, and comparison", async () => {
     const { app, datasetsEngine } = createTestHarness();
 
     // Dataset CRUD is served natively by @mastra/hono; create via the engine here.
@@ -273,19 +273,18 @@ describe("Datasets & Experiments (@mastra/core/datasets)", () => {
     });
     expect(dataset.name).toBe("qa-golden-set");
 
-    // Import JSONL items into versioned Mastra Dataset
-    const jsonl = [
-      JSON.stringify({ input: "What is Mastra?", output: "A TypeScript AI framework.", groundTruth: "TypeScript AI framework" }),
-      JSON.stringify({ input: "What is A2A?", output: "Agent-to-Agent protocol.", groundTruth: "Agent-to-Agent protocol" }),
-    ].join("\n");
-    const importRes = await app.request(`/api/mastra/matrix/datasets/${dataset.id}/import-jsonl`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rawJsonl: jsonl }),
-    });
-    expect(importRes.status).toBe(201);
-    const imported = (await importRes.json()) as { importedCount: number };
-    expect(imported.importedCount).toBe(2);
+    // Add items directly to the versioned Mastra Dataset
+    const added = await datasetsEngine.addItems(dataset.id, [
+      {
+        input: "What is Mastra?",
+        groundTruth: { expected: "TypeScript AI framework" },
+      },
+      {
+        input: "What is A2A?",
+        groundTruth: { expected: "Agent-to-Agent protocol" },
+      },
+    ]);
+    expect(added.length).toBe(2);
 
     // Snapshot round-trip via createDatasetSnapshot / parseDatasetSnapshot
     const snapshot = await datasetsEngine.createSnapshot(dataset.id);

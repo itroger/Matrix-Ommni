@@ -23,7 +23,7 @@ import type {
   ListExperimentsOutput,
   TargetType,
 } from "@mastra/core/storage";
-import { parseEvalDatasetJsonl, type MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 
 export {
   Dataset,
@@ -53,12 +53,6 @@ export interface CreateDatasetParams {
   items?: DatasetItemPayload[];
 }
 
-export interface ImportJsonlResult {
-  datasetId: string;
-  importedCount: number;
-  items: DatasetItem[];
-}
-
 export interface RunDatasetExperimentParams {
   datasetId: string;
   name?: string;
@@ -75,25 +69,13 @@ export interface RunDatasetExperimentParams {
   metadata?: Record<string, unknown>;
 }
 
-export interface RunJsonlExperimentParams {
-  datasetName: string;
-  description?: string;
-  rawJsonl: string;
-  targetType: TargetType;
-  targetId: string;
-  scorerIds?: string[];
-  experimentName?: string;
-  maxConcurrency?: number;
-  metadata?: Record<string, unknown>;
-}
-
 /**
  * Datasets & Experiments Engine backed by Mastra's native `@mastra/core/datasets`
  * (`DatasetsManager`, `Dataset`, `createDatasetSnapshot`, `parseDatasetSnapshot`)
  * and `mastra.getStorage()`'s `datasets` / `experiments` storage domains.
  *
- * Upgrades ad-hoc JSONL batch evaluation to versioned, persistent Datasets and
- * reproducible Experiments with side-by-side comparison.
+ * Provides versioned, persistent Datasets and reproducible Experiments with
+ * side-by-side comparison.
  */
 export class MatrixDatasetsEngine {
   private readonly mastra: Mastra;
@@ -192,51 +174,6 @@ export class MatrixDatasetsEngine {
   async addItems(datasetId: string, items: DatasetItemPayload[]): Promise<DatasetItem[]> {
     const handle = await this.manager.get({ id: datasetId });
     return handle.addItems({ items });
-  }
-
-  /**
-   * Imports a JSONL or JSON array payload (compatible with legacy Matrix batch eval
-   * datasets) directly into a versioned `@mastra/core/datasets` Dataset.
-   */
-  async importJsonl(datasetId: string, rawJsonl: string): Promise<ImportJsonlResult> {
-    const parsed = parseEvalDatasetJsonl(rawJsonl);
-    const payloads: DatasetItemPayload[] = parsed.map((row, idx) => {
-      const groundTruth: Record<string, unknown> = {};
-      if (row.groundTruth !== undefined) groundTruth.expected = row.groundTruth;
-      if (row.output !== undefined) groundTruth.referenceOutput = row.output;
-      if (row.referenceTone !== undefined) groundTruth.referenceTone = row.referenceTone;
-
-      // Format input as a plain prompt string so `targetType: "agent"` passes it
-      // directly into `agent.generate(input)` while preserving context/sourceText.
-      const contextParts: string[] = [];
-      if (row.context) {
-        const ctxStr = Array.isArray(row.context) ? row.context.join("\n") : row.context;
-        if (ctxStr.trim()) contextParts.push(`Context:\n${ctxStr.trim()}`);
-      }
-      if (row.sourceText?.trim()) {
-        contextParts.push(`Source:\n${row.sourceText.trim()}`);
-      }
-      const input =
-        contextParts.length > 0 ? `${contextParts.join("\n\n")}\n\n${row.input}` : row.input;
-
-      return {
-        input,
-        ...(Object.keys(groundTruth).length > 0 ? { groundTruth } : {}),
-        metadata: {
-          ...(row.id ? { legacyItemId: row.id } : {}),
-          ...(row.modelId ? { modelId: row.modelId } : {}),
-          sourceFormat: "jsonl",
-          rowIndex: idx,
-        },
-      };
-    });
-
-    const items = await this.addItems(datasetId, payloads);
-    return {
-      datasetId,
-      importedCount: items.length,
-      items,
-    };
   }
 
   async listItems(
@@ -384,40 +321,6 @@ export class MatrixDatasetsEngine {
 
     const summary = await handle.startExperiment(baseConfig);
     return summary;
-  }
-
-  /**
-   * One-shot bridge for legacy JSONL batch evaluation: creates a managed Mastra
-   * Dataset, imports the JSONL rows, and runs a Mastra Experiment.
-   */
-  async runJsonlExperiment(params: RunJsonlExperimentParams) {
-    const { dataset } = await this.createDataset({
-      name: params.datasetName,
-      description: params.description ?? "Imported from JSONL batch evaluation",
-      targetType: params.targetType,
-      targetIds: [params.targetId],
-      scorerIds: params.scorerIds,
-      metadata: {
-        ...params.metadata,
-        source: "jsonl-import",
-      },
-    });
-
-    const imported = await this.importJsonl(dataset.id, params.rawJsonl);
-    const experiment = await this.runExperiment({
-      datasetId: dataset.id,
-      name: params.experimentName ?? `${params.datasetName}-run`,
-      targetType: params.targetType,
-      targetId: params.targetId,
-      scorerIds: params.scorerIds,
-      maxConcurrency: params.maxConcurrency,
-    });
-
-    return {
-      dataset,
-      importedCount: imported.importedCount,
-      experiment,
-    };
   }
 
   async listExperiments(
