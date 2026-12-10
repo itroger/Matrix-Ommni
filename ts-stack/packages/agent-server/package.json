@@ -6,12 +6,21 @@
   "scripts": {
     "dev": "bun --env-file=../../../.env --watch src/index.ts",
     "start": "bun --env-file=../../../.env src/index.ts",
+    "studio": "bun --env-file=../../../.env run mastra studio --port ${MASTRA_STUDIO_PORT:-4111} --server-host ${OMNI_HOST:-127.0.0.1} --server-port ${OMNI_PORT:-3000} --server-api-prefix ${MASTRA_API_PREFIX:-/api/mastra}",
+    "mastra:dev": "bun --env-file=../../../.env run mastra dev --dir src/mastra",
+    "mastra:build": "bun --env-file=../../../.env run mastra build --dir src/mastra",
+    "mastra:build:studio": "bun --env-file=../../../.env run mastra build --dir src/mastra --studio",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mastra/core": "^1.87.0",
+    "@mastra/core": "^1.89.0",
+    "@mastra/deployer": "^1.89.0",
+    "@mastra/deployer-cloudflare": "^1.3.3",
+    "@mastra/deployer-netlify": "^1.2.48",
+    "@mastra/deployer-vercel": "^1.2.48",
     "@mastra/evals": "^1.10.13",
+    "@mastra/hono": "^1.7.31",
     "@mastra/mcp": "^2.13.0",
     "@mastra/memory": "^1.43.0",
     "@mastra/pg": "^1.40.0",
@@ -27,5 +36,8 @@
     "hono": "^4.7.10",
     "pg": "^8.16.0",
     "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "mastra": "^1.43.0"
   }
 }

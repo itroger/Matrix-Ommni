@@ -1,3 +1,5 @@
+import type { Mastra } from "@mastra/core";
+import type { IDeployer } from "@mastra/core/deployer";
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -16,6 +18,12 @@ import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
+import { createMastraDeployer } from "./mastra/deployer.ts";
+import { createUnifiedMastra, registerNetworkAgentsOnMastra } from "./mastra/hub.ts";
+import {
+  mountMastraStudioAndAdapter,
+  type MastraStudioMountResult,
+} from "./mastra/studio.ts";
 import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mcp/mastra-mcp.ts";
 import { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
@@ -46,6 +54,11 @@ export interface AgentServerRuntime {
   app: Hono;
   config: CoreConfig;
   store: PgVectorStore;
+  mastra: Mastra;
+  deployer?: IDeployer;
+  mastraStudio: MastraStudioMountResult;
+  /** Resolves once async server adapters (e.g. `@mastra/hono` `MastraServer.init()`) are ready. */
+  ready: Promise<void>;
   memoryEngine: MatrixMemoryEngine;
   mastraEngine: MastraChatEngine;
   mcpHub: MatrixMCPHub;
@@ -120,12 +133,16 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     telemetry,
   });
 
+  const deployer = createMastraDeployer(config);
+  const mastra = createUnifiedMastra({ config, store, mcpHub, deployer });
+
   const workflowEngine = new MatrixWorkflowEngine({
     config,
     modelRouter,
     store,
     memoryEngine,
     mcpHub,
+    mastra,
   });
 
   // RAG ingestion must be bounded by the exact same roots as the workspace
@@ -148,6 +165,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     evalsEngine,
     telemetry,
   });
+  registerNetworkAgentsOnMastra(mastra, networkEngine);
 
   const mastraEngine = new MastraChatEngine({
     config,
@@ -166,6 +184,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     evalsEngine,
     telemetry,
     voiceEngine,
+    mastra,
   });
 
   const opencodeEngine = new OpenCodeV2Engine({
@@ -314,7 +333,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // Bearer token guard. A token is always in place for local-only use (generated
   // on first start and persisted with mode 0600) so other local processes cannot
   // call the API without reading the token file.
-  app.use("/api/*", async (c, next) => {
+  const requireBearerAuth = async (c: Parameters<Parameters<typeof app.use>[1]>[0], next: Parameters<Parameters<typeof app.use>[1]>[1]) => {
     if (!authEnabled) {
       return next();
     }
@@ -323,7 +342,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return c.json({ error: "Unauthorized" }, 401);
     }
     return next();
-  });
+  };
+  app.use("/api/*", requireBearerAuth);
+  if (config.MASTRA_API_PREFIX !== "/api" && !config.MASTRA_API_PREFIX.startsWith("/api/")) {
+    app.use(config.MASTRA_API_PREFIX, requireBearerAuth);
+    app.use(`${config.MASTRA_API_PREFIX}/*`, requireBearerAuth);
+  }
 
   // ---------------------------------------------------------------------------
   // Health & Telemetry
@@ -363,6 +387,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
   registerPushRoutes(app, { store });
   registerDiagnosticsRoutes(app);
+
+  // Mount @mastra/hono MastraServer + optional embedded Mastra Studio / Playground UI
+  const mastraStudio = mountMastraStudioAndAdapter(app, { mastra, config });
 
   // ---------------------------------------------------------------------------
   // APNs push bridge
@@ -417,6 +444,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     app,
     config,
     store,
+    mastra,
+    deployer,
+    mastraStudio,
+    ready: mastraStudio.ready,
     memoryEngine,
     mastraEngine,
     mcpHub,

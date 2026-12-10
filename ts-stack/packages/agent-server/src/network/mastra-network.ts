@@ -167,7 +167,15 @@ export class MatrixAgentNetworkEngine {
     ];
   }
 
-  private buildSupervisor(resolved: ResolvedModel, tier: ModelTier): Agent {
+  private buildAgentSuite(
+    resolved: ResolvedModel,
+    tier: ModelTier,
+  ): {
+    researchAgent: Agent;
+    workspaceAgent: Agent;
+    writerAgent: Agent;
+    supervisor: Agent;
+  } {
     const ragTools: Record<string, any> = {
       rag_search: createTool({
         id: "rag_search",
@@ -328,7 +336,7 @@ export class MatrixAgentNetworkEngine {
     // `AgentNetwork` primitive. Subagents are exposed to the supervisor as
     // `agent-<key>` delegation tools; the supervisor decides when and how
     // to delegate, then synthesizes the final answer itself.
-    return new Agent({
+    const supervisor = new Agent({
       id: "matrix-network-supervisor",
       name: "Matrix Network Supervisor",
       instructions: [
@@ -342,6 +350,33 @@ export class MatrixAgentNetworkEngine {
       model: resolved.model,
       agents: { researchAgent, workspaceAgent, writerAgent },
     });
+
+    return {
+      researchAgent,
+      workspaceAgent,
+      writerAgent,
+      supervisor,
+    };
+  }
+
+  private buildSupervisor(resolved: ResolvedModel, tier: ModelTier): Agent {
+    return this.buildAgentSuite(resolved, tier).supervisor;
+  }
+
+  /**
+   * Builds the specialist & supervisor agents for registration on the unified
+   * `Mastra` instance so they can be inspected and tested in Mastra Studio.
+   */
+  getStudioAgents(tier: ModelTier = "local"): Record<string, Agent> {
+    const resolved = this.deps.modelRouter.resolve(tier, "chat");
+    const { researchAgent, workspaceAgent, writerAgent, supervisor } =
+      this.buildAgentSuite(resolved, tier);
+    return {
+      researchAgent,
+      workspaceAgent,
+      writerAgent,
+      networkSupervisor: supervisor,
+    };
   }
 
   async runTask(params: {

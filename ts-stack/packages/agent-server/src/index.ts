@@ -6,6 +6,7 @@ import {
 } from "./voice/realtime-ws.ts";
 
 const runtime = createAgentServer();
+await runtime.ready;
 const voiceRealtimeWs = createVoiceRealtimeWebSocketHandler(runtime.voiceEngine);
 
 const server = Bun.serve<VoiceRealtimeSocketData>({
@@ -45,9 +46,19 @@ const server = Bun.serve<VoiceRealtimeSocketData>({
   websocket: voiceRealtimeWs,
 });
 
+const studioInfo = runtime.mastraStudio.getInfo();
 console.log(
   `[Matrix Agent] Dual-Core Hono Gateway listening on http://${server.hostname}:${server.port}`,
 );
+console.log(
+  `[Mastra Hono] Adapter mounted at http://${server.hostname}:${server.port}${studioInfo.serverAdapter.apiPrefix} ` +
+    `(deployer: ${studioInfo.deployer.kind}, agents: ${studioInfo.registered.agents.length}, workflows: ${studioInfo.registered.workflows.length})`,
+);
+if (studioInfo.studio.enabled) {
+  console.log(
+    `[Mastra Studio] Embedded Playground UI available at http://${server.hostname}:${server.port}${studioInfo.studio.basePath}/`,
+  );
+}
 
 const shutdown = async () => {
   console.log("[Matrix Agent] Shutting down gracefully...");

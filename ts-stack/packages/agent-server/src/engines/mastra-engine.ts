@@ -53,6 +53,8 @@ export interface MastraEngineDeps {
   evalsEngine?: MatrixEvalsEngine;
   telemetry?: MatrixTelemetry;
   voiceEngine?: MatrixVoiceEngine;
+  /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
+  mastra?: Mastra;
 }
 
 /**
@@ -317,10 +319,15 @@ export class MastraChatEngine {
       ...(this.deps.voiceEngine ? { voice: this.deps.voiceEngine.getVoice() } : {}),
     });
 
-    this.mastra = new Mastra({
-      agents: { matrixChat: this.chatAgent },
-      mcpServers: this.deps.mcpHub.getMastraMCPServers(),
-    });
+    if (deps.mastra) {
+      this.mastra = deps.mastra;
+      this.mastra.addAgent(this.chatAgent, "matrixChat");
+    } else {
+      this.mastra = new Mastra({
+        agents: { matrixChat: this.chatAgent },
+        mcpServers: this.deps.mcpHub.getMastraMCPServers(),
+      });
+    }
   }
 
   /** Returns the singleton `Mastra` runtime instance reused across all turns. */

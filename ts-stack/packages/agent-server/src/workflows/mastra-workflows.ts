@@ -60,6 +60,8 @@ export interface WorkflowDeps {
   store: PgVectorStore;
   memoryEngine?: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
+  /** Optional shared Mastra runtime (e.g. unified hub for Mastra Studio / @mastra/hono). */
+  mastra?: Mastra;
   /** Optional additional workflows registered at engine startup. */
   customWorkflows?: WorkflowRegistration[];
 }
@@ -129,7 +131,7 @@ const TERMINAL_EVENT_TYPES = new Set([
  * `InMemoryStore` (full `getStore("workflows")` / v2 journal / fencing support) with
  * durable PostgreSQL snapshot persistence for `suspend()` / `resume()` across restarts.
  */
-function createPostgresWorkflowStorage(store: PgVectorStore): InMemoryStore {
+export function createPostgresWorkflowStorage(store: PgVectorStore): InMemoryStore {
   const backing = new InMemoryStore({ id: "matrix-workflow-storage" });
   const wfStore = backing.stores.workflows;
   if (wfStore) {
@@ -215,10 +217,14 @@ export class MatrixWorkflowEngine {
   constructor(deps: WorkflowDeps) {
     this.deps = deps;
 
-    const snapshotStorage = createPostgresWorkflowStorage(deps.store);
-    this.mastra = new Mastra({
-      storage: snapshotStorage,
-    });
+    if (deps.mastra) {
+      this.mastra = deps.mastra;
+    } else {
+      const snapshotStorage = createPostgresWorkflowStorage(deps.store);
+      this.mastra = new Mastra({
+        storage: snapshotStorage,
+      });
+    }
 
     // Reusable nested sub-workflows
     const contextCollectorSubWorkflow = this.createContextCollectorSubWorkflow();
@@ -303,6 +309,18 @@ export class MatrixWorkflowEngine {
 
   hasWorkflow(workflowId: string): boolean {
     return this.registry.has(workflowId);
+  }
+
+  getMastra(): Mastra {
+    return this.mastra;
+  }
+
+  getRegisteredWorkflows(): Record<string, AnyWorkflow> {
+    const map: Record<string, AnyWorkflow> = {};
+    for (const [id, reg] of this.registry.entries()) {
+      map[id] = reg.workflow;
+    }
+    return map;
   }
 
   listWorkflows(options?: { includeSubWorkflows?: boolean }): WorkflowSummary[] {

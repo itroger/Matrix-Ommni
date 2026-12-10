@@ -22,7 +22,7 @@ const EnvSchema = z.object({
   OMNI_ALLOWED_ORIGINS: z
     .string()
     .default(
-      "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000,http://localhost:3001,http://127.0.0.1:3001,http://[::1]:3001",
+      "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000,http://localhost:3001,http://127.0.0.1:3001,http://[::1]:3001,http://localhost:4111,http://127.0.0.1:4111,http://[::1]:4111",
     )
     .transform((v) =>
       v
@@ -174,6 +174,56 @@ const EnvSchema = z.object({
   MEMORY_MAX_HISTORY_TOKENS: z.coerce.number().int().positive().default(12_000),
   MEMORY_SUMMARIZE_THRESHOLD_TOKENS: z.coerce.number().int().positive().default(16_000),
   MEMORY_FILTER_TOOL_STEPS: z.coerce.number().int().min(0).default(2),
+
+  // Mastra Studio / Playground & @mastra/hono server adapter
+  MASTRA_API_PREFIX: z
+    .string()
+    .default("/api/mastra")
+    .transform((v) => {
+      const trimmed = v.trim().replace(/\/+$/, "");
+      if (!trimmed) return "/api/mastra";
+      return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    }),
+  MASTRA_STUDIO_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  MASTRA_STUDIO_BASE_PATH: z
+    .string()
+    .default("/studio")
+    .transform((v) => {
+      const trimmed = v.trim().replace(/\/+$/, "");
+      if (!trimmed) return "/studio";
+      return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    }),
+  MASTRA_STUDIO_PORT: z.coerce.number().int().positive().default(4111),
+  MASTRA_STUDIO_HIDE_CLOUD_CTA: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+
+  // Mastra Deployer (@mastra/deployer-vercel / -cloudflare / -netlify)
+  MASTRA_DEPLOYER: z
+    .enum(["none", "vercel", "cloudflare", "netlify"])
+    .default("none"),
+  MASTRA_DEPLOYER_VERCEL_MAX_DURATION: z.coerce.number().int().positive().optional(),
+  MASTRA_DEPLOYER_VERCEL_MEMORY: z.coerce.number().int().positive().optional(),
+  MASTRA_DEPLOYER_VERCEL_REGIONS: z
+    .string()
+    .default("")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  MASTRA_DEPLOYER_VERCEL_STUDIO: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
+  MASTRA_DEPLOYER_CLOUDFLARE_NAME: z.string().default("matrix-agent-mastra"),
+  MASTRA_DEPLOYER_CLOUDFLARE_COMPATIBILITY_DATE: z.string().default("2025-04-01"),
+  MASTRA_DEPLOYER_NETLIFY_TARGET: z.enum(["serverless", "edge"]).default("serverless"),
 });
 
 export type CoreConfig = z.infer<typeof EnvSchema>;
