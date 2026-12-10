@@ -119,7 +119,17 @@ export class OpenCodeV2Engine {
   constructor(deps: OpenCodeEngineDeps) {
     this.deps = deps;
     this.configuredUrl = deps.config.OPENCODE_SERVER_URL.replace(/\/+$/, "");
-    this.configuredClient = OpenCode.make({ baseUrl: this.configuredUrl });
+    const configuredHeaders = deps.config.OPENCODE_SERVER_PASSWORD
+      ? {
+          authorization: `Basic ${Buffer.from(
+            `${deps.config.OPENCODE_SERVER_USERNAME}:${deps.config.OPENCODE_SERVER_PASSWORD}`,
+          ).toString("base64")}`,
+        }
+      : undefined;
+    this.configuredClient = OpenCode.make({
+      baseUrl: this.configuredUrl,
+      ...(configuredHeaders ? { headers: configuredHeaders } : {}),
+    });
     this.opencodeClient = this.configuredClient;
   }
 

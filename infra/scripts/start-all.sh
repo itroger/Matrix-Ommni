@@ -178,11 +178,31 @@ else
 fi
 
 # 3. Local OpenCode 2.x Serve (:4096) for Code Mode
-if opencode_ready; then
+# OpenCode 2.5+ enforces HTTP Basic Auth on every API call. Launching with
+# `--service` writes `$XDG_STATE_HOME/opencode/service.json` (default
+# `~/.local/state/opencode/service.json`) so `@opencode/client` `Service.discover()`
+# can automatically read the Basic Auth password. If an existing `:4096` process
+# answers 401 without a service registration (and no OPENCODE_SERVER_PASSWORD is
+# configured), restart it with `--service` so Code Mode `/`, `@`, and turns work.
+OPENCODE_SERVICE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"
+opencode_needs_service_restart() {
+  [ -n "${OPENCODE_SERVER_PASSWORD:-}" ] && return 1
+  local status
+  status="$(curl -s -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:${OPENCODE_PORT}/api/info" 2>/dev/null || true)"
+  [ "$status" = "401" ] && [ ! -s "$OPENCODE_SERVICE_FILE" ]
+}
+
+if opencode_ready && ! opencode_needs_service_restart; then
   echo "  [2/6] OpenCode 2.x Serve already running on :${OPENCODE_PORT}"
 elif command -v opencode >/dev/null 2>&1; then
-  echo "  [2/6] Starting OpenCode 2.x Serve on :${OPENCODE_PORT}..."
-  nohup opencode serve --hostname 127.0.0.1 --port "$OPENCODE_PORT" \
+  if opencode_needs_service_restart; then
+    echo "  [2/6] Restarting OpenCode 2.x Serve on :${OPENCODE_PORT} with --service (enables auth discovery)..."
+    kill_port "$OPENCODE_PORT"
+  else
+    echo "  [2/6] Starting OpenCode 2.x Serve on :${OPENCODE_PORT}..."
+  fi
+  nohup opencode serve --service --hostname 127.0.0.1 --port "$OPENCODE_PORT" \
     >"$LOG_DIR/opencode-serve.log" 2>&1 &
   echo $! >"$LOG_DIR/opencode-serve.pid"
 

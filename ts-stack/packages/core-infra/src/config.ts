@@ -102,6 +102,8 @@ const EnvSchema = z.object({
 
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
+  OPENCODE_SERVER_USERNAME: z.string().default("opencode"),
+  OPENCODE_SERVER_PASSWORD: z.string().optional(),
   // Idle budget, not a total turn limit. OpenCode events re-arm it; active
   // tools and approval waits suspend it so long-running turns can finish.
   OPENCODE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
