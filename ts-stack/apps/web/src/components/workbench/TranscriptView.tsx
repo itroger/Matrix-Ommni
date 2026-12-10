@@ -4,13 +4,9 @@ import {
   CollapsibleUserText,
   CopyButton,
   IconActionButton,
-  ImageGenerationCard,
   isImageTool,
-  MarkdownBlock,
   PartsTimeline,
-  ReasoningBlock,
   ThinkingDots,
-  ToolCallRow,
 } from "@matrix-agent/markdown-renderer";
 import type {
   ChatAttachment,
@@ -34,13 +30,6 @@ import {
   VolumeIcon,
 } from "../icons.tsx";
 import { FormBanner } from "./FormBanner.tsx";
-import {
-  friendlyToolLabel,
-  isQuestionTool,
-  isTodoTool,
-  QuestionCard,
-  TodoCard,
-} from "./StructuredParts.tsx";
 
 function formatClock(iso?: string, ms?: number): string {
   const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
@@ -217,102 +206,51 @@ const AssistantRow = memo(function AssistantRow({
     entry.startedAtMs && entry.completedAtMs
       ? `${Math.max(0.1, (entry.completedAtMs - entry.startedAtMs) / 1000).toFixed(1)}s`
       : "";
-  const hasAuthoritativeParts = entry.parts.length > 0;
-  const hasImageTool =
-    entry.parts.some((part) => part.kind === "tool" && isImageTool(part)) ||
-    entry.tools.some((tool) => isImageTool(tool));
+  const hasImageTool = entry.parts.some(
+    (part) => part.kind === "tool" && isImageTool(part),
+  );
   const hasTextPart = entry.parts.some(
     (part) => part.kind === "text" && part.text.trim().length > 0,
   );
+  const hasVisiblePart = entry.parts.some(
+    (part) =>
+      part.kind === "tool" ||
+      ((part.kind === "text" || part.kind === "reasoning") &&
+        part.text.trim().length > 0),
+  );
   const showNoTextNote =
-    hasAuthoritativeParts &&
     !hasTextPart &&
     !entry.error &&
     !entry.streaming &&
     !entry.parts.some((part) => part.kind === "tool" && isImageTool(part));
   const copyText = hasImageTool
     ? ""
-    : entry.content ||
-    entry.parts
-      .filter((part) => part.kind === "text")
-      .map((part) => (part as { text: string }).text)
-      .join("\n\n");
+    : entry.parts
+        .filter((part) => part.kind === "text")
+        .map((part) => part.text)
+        .join("\n\n");
 
   // Claude-Style Editorial Assistant Turn
   return (
     <div className="group">
       <div className="min-w-0 flex-1">
-        {hasAuthoritativeParts ? (
-          <>
-            <PartsTimeline
-              parts={entry.parts}
-              elapsedSec={elapsedSec}
-              streaming={entry.streaming}
-              startedAtMs={entry.startedAtMs}
-              hideRunningQuestion={Boolean(pendingForm)}
-            />
-            {entry.streaming &&
-              !entry.parts.some(
-                (part) =>
-                  (part.kind === "text" || part.kind === "reasoning") &&
-                  part.text.trim().length > 0,
-              ) &&
-              !entry.parts.some((part) => part.kind === "tool") && (
-                <ThinkingDots label="正在思考…" startedAtMs={entry.startedAtMs} />
-              )}
-            <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
-            {showNoTextNote && (
-              <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
-                {entry.interrupted
-                  ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
-                  : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            {entry.reasoning && entry.reasoning.trim().length > 0 && (
-              <ReasoningBlock
-                text={entry.reasoning}
-                streaming={
-                  entry.streaming &&
-                  entry.content.length === 0 &&
-                  entry.tools.length === 0 &&
-                  entry.diffs.length === 0
-                }
-                elapsedSec={elapsedSec}
-                startedAtMs={entry.startedAtMs}
-              />
-            )}
-
-            {entry.tools.map((tool) =>
-              isTodoTool(tool.toolName) ? (
-                <TodoCard key={tool.callId} part={tool} />
-              ) : isQuestionTool(tool.toolName) ? (
-                pendingForm && tool.status === "running" ? null : (
-                  <QuestionCard key={tool.callId} part={tool} />
-                )
-              ) : isImageTool(tool) ? (
-                <ImageGenerationCard key={tool.callId} tool={tool} />
-              ) : (
-                <ToolCallRow key={tool.callId} tool={tool} toolLabel={friendlyToolLabel} />
-              ),
-            )}
-
-            <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
-
-            {entry.streaming &&
-              entry.content.length === 0 &&
-              !(entry.reasoning && entry.reasoning.trim().length > 0) &&
-              entry.tools.length === 0 &&
-              entry.diffs.length === 0 && (
-                <ThinkingDots label="正在思考…" startedAtMs={entry.startedAtMs} />
-              )}
-
-            {!hasImageTool && entry.content.length > 0 && (
-              <MarkdownBlock text={entry.content} streaming={entry.streaming} />
-            )}
-          </>
+        <PartsTimeline
+          parts={entry.parts}
+          elapsedSec={elapsedSec}
+          streaming={entry.streaming}
+          startedAtMs={entry.startedAtMs}
+          hideRunningQuestion={Boolean(pendingForm)}
+        />
+        {entry.streaming && !hasVisiblePart && (
+          <ThinkingDots label="正在思考…" startedAtMs={entry.startedAtMs} />
+        )}
+        <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
+        {showNoTextNote && (
+          <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
+            {entry.interrupted
+              ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
+              : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
+          </div>
         )}
 
         {entry.error && (

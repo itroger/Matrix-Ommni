@@ -12,7 +12,6 @@ export type {
   NativeCommand,
   NativeEventMap,
   NativeTheme,
-  StreamTarget,
   TokenUsage,
 } from "./wire.ts";
 

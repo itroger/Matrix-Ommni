@@ -14,17 +14,12 @@ import {
   IconActionButton,
   isImageTool,
   isNativeHosted,
-  ImageGenerationCard,
   type NativeBridgeHandle,
   notifyNativeReady,
-  MarkdownBlock,
   PartsTimeline,
   PencilIcon,
-  ReasoningBlock,
   RefreshIcon,
   ThinkingDots,
-  type ToolLike,
-  ToolCallRow,
   UndoIcon,
 } from "@matrix-agent/markdown-renderer";
 import { displayModelLabel } from "@matrix-agent/shared-types";
@@ -279,8 +274,6 @@ const MessageRow = memo(function MessageRow({
   onEditingTextChange: (text: string) => void;
   onCommitEdit: (message: ChatMessage) => void;
 }) {
-  const streaming = message.streamState === "streaming";
-
   if (message.role === "user") {
     return (
       <UserRow
@@ -297,101 +290,9 @@ const MessageRow = memo(function MessageRow({
     );
   }
 
-  if (message.role === "reasoning") {
-    return (
-      <ReasoningBlock
-        text={message.content}
-        streaming={streaming}
-        elapsedSec=""
-        startedAtMs={message.startedAt ? Date.parse(message.startedAt) || undefined : undefined}
-        copy={bridge.ui.copyCode}
-      />
-    );
-  }
-
-  if (message.role === "tool") {
-    const tool: ToolLike = {
-      callId: message.id,
-      toolName: message.toolName,
-      args: message.args,
-      status:
-        message.toolStatus === "running"
-          ? "running"
-          : message.toolStatus === "failed"
-            ? "error"
-            : "done",
-      result: message.result ?? (message.content || undefined),
-      startedAtMs: message.startedAt ? Date.parse(message.startedAt) || undefined : undefined,
-      completedAtMs: message.completedAt ? Date.parse(message.completedAt) || undefined : undefined,
-    };
-    // Image tools render the shared preview card — identical to the Web
-    // workbench's legacy branch (TranscriptView's isImageTool check).
-    if (isImageTool(tool)) {
-      return <ImageGenerationCard tool={tool} />;
-    }
-    return <ToolCallRow tool={tool} />;
-  }
-
-  // Parts-based assistant turn: identical layout to the Web workbench
-  // (full-width shared PartsTimeline with todo / question cards).
-  if (message.role === "assistant" && message.parts && message.parts.length > 0) {
-    return <PartsTurnRow message={message} bridge={bridge} />;
-  }
-
-  // assistant
-  const reasoning = message.reasoning ?? "";
-  const elapsedSec = message.elapsedSec ?? "";
-  const turnStartedAtMs = message.createdAt
-    ? Date.parse(message.createdAt) || undefined
-    : undefined;
-  return (
-    <div className="flex min-w-0 flex-1 flex-col">
-      {reasoning.trim().length > 0 && (
-        <ReasoningBlock
-          text={reasoning}
-          streaming={streaming && message.content.length === 0}
-          elapsedSec=""
-          startedAtMs={turnStartedAtMs}
-          copy={bridge.ui.copyCode}
-        />
-      )}
-      {streaming && message.content.length === 0 && reasoning.trim().length === 0 && (
-        <ThinkingDots label="正在思考…" startedAtMs={turnStartedAtMs} />
-      )}
-      {message.content.length > 0 && !message.hideText && (
-        <MarkdownBlock text={message.content} streaming={streaming} className="mb-1" />
-      )}
-      {!streaming && message.content.length > 0 && (
-        <div className="mt-2.5 flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-1 opacity-(--action-row-rest-opacity) transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            <CopyButton text={message.content} onCopy={bridge.ui.copyCode} />
-            {message.turnId && (
-              <IconActionButton
-                label="重做"
-                onClick={() => bridge.ui.regenerate(message.turnId as string)}
-              >
-                <RefreshIcon className="h-3.5 w-3.5" />
-              </IconActionButton>
-            )}
-            <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
-              {message.mode && (
-                <span className={message.mode === "code" ? "text-amber" : "text-terracotta"}>
-                  {message.mode === "code" ? "Code" : "Chat"}
-                </span>
-              )}
-              {message.modelId && <span>· {displayModelLabel(message.modelId)}</span>}
-              {elapsedSec && <span>· {elapsedSec}</span>}
-              <UsageBadge message={message} />
-              {formatClock(message.completedAt ?? message.createdAt) && (
-                <span>· {formatClock(message.completedAt ?? message.createdAt)}</span>
-              )}
-            </span>
-          </div>
-        </div>
-      )}
-      {!streaming && message.content.length === 0 && <UsageBadge message={message} />}
-    </div>
-  );
+  // Assistant turns are always parts-based: one row renders the full ordered
+  // PartsTimeline (todo / question cards, activity folding, thinking dots).
+  return <PartsTurnRow message={message} bridge={bridge} />;
 });
 
 export function App({ bridge }: { bridge: NativeBridgeHandle }) {

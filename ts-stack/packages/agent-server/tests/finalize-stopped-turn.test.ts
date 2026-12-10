@@ -69,8 +69,11 @@ describe("createStoppedTurnFinalizer", () => {
     });
     const metadata = appended[0]!.metadata as Record<string, unknown>;
     expect(metadata.interrupted).toBe(true);
-    expect(metadata.reasoning).toBe("thinking…");
-    expect(Array.isArray(metadata.parts)).toBe(true);
+    expect(metadata.reasoning).toBeUndefined();
+    expect(metadata.tools).toBeUndefined();
+    const parts = metadata.parts as Array<Record<string, unknown>>;
+    expect(parts.map((part) => part.kind)).toEqual(["reasoning", "text"]);
+    expect(parts[0]?.text).toBe("thinking…");
     expect(completed).toMatchObject({
       messageId: "message-1",
       content: "partial answer",

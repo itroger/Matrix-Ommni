@@ -6,9 +6,8 @@ public struct TranscriptToolItem: Sendable, Identifiable, Equatable {
     public let callId: String
     public let toolName: String
     public var status: ToolStatus
-    /// Tool invocation args and raw result payload, mirrored from
-    /// `ActiveStreamToolSnapshot` / `TranscriptPart`. Legacy (parts-less)
-    /// turns need them so the WebView can render image results exactly
+    /// Tool invocation args and raw result payload, derived from the owning
+    /// `TranscriptPart.tool` so the WebView can render image results exactly
     /// like the Web workbench's `ImageGenerationCard`.
     public var args: [String: JSONValue]?
     public var result: JSONValue?
@@ -46,11 +45,38 @@ public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     public let mode: InteractionMode
     public var modelId: String?
     public var content: String
-    public var reasoning: String
-    public var tools: [TranscriptToolItem]
-    /// Authoritative ordered parts; completed turns render these instead of the
-    /// flattened content/tools fields.
+    /// Authoritative ordered parts; the only assistant output state.
     public var parts: [TranscriptPart] = []
+    /// Derived reasoning text for content-only consumers (never stored apart
+    /// from `parts`).
+    public var reasoning: String {
+        parts.compactMap { $0.kind == .reasoning ? $0.text : nil }.joined(separator: "\n\n")
+    }
+    /// Derived tool-call view for inspector/summary consumers (never stored
+    /// apart from `parts`).
+    public var tools: [TranscriptToolItem] {
+        parts.compactMap { part in
+            guard part.kind == .tool,
+                  let callId = part.callId,
+                  let toolName = part.toolName else { return nil }
+            let status: TranscriptToolItem.ToolStatus
+            switch part.status {
+            case .error: status = .error
+            case .running: status = .running
+            case .success: status = .success
+            case .none: status = part.completedAt == nil ? .running : .success
+            }
+            return TranscriptToolItem(
+                callId: callId,
+                toolName: toolName,
+                status: status,
+                args: part.args,
+                result: part.result,
+                startedAt: part.startedAt,
+                completedAt: part.completedAt
+            )
+        }
+    }
     public var finish: String? = nil
     public var interrupted: Bool = false
     public var diffs: [CodeDiffPayload]
@@ -378,38 +404,13 @@ public final class OmniSessionStore {
                 workspacePath = ws
             }
             var mapped: [TranscriptEntry] = messages.map { message in
-                let metadataTools: [TranscriptToolItem] = (message.metadata?.tools ?? []).map {
-                    TranscriptToolItem(
-                        callId: $0.callId,
-                        toolName: $0.toolName,
-                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .success,
-                        args: $0.args,
-                        result: $0.result,
-                        startedAt: $0.startedAt,
-                        completedAt: $0.completedAt
-                    )
-                }
-                let storedParts = message.metadata?.parts ?? []
-                let parts = storedParts.isEmpty
-                    ? self.legacyParts(
-                        id: message.id,
-                        content: message.content,
-                        reasoning: message.metadata?.reasoning ?? "",
-                        tools: metadataTools
-                    )
-                    : storedParts
-                let reasoning = message.metadata?.reasoning
-                    ?? parts.compactMap { $0.kind == .reasoning ? $0.text : nil }
-                        .joined(separator: "\n\n")
-                return TranscriptEntry(
+                TranscriptEntry(
                     id: message.id,
                     role: message.role,
                     mode: message.mode,
                     modelId: message.metadata?.modelId,
                     content: message.content,
-                    reasoning: reasoning,
-                    tools: storedParts.isEmpty ? metadataTools : self.tools(from: parts),
-                    parts: parts,
+                    parts: message.metadata?.parts ?? [],
                     finish: message.metadata?.finish,
                     interrupted: message.metadata?.interrupted ?? false,
                     diffs: message.metadata?.diffs ?? [],
@@ -419,17 +420,6 @@ public final class OmniSessionStore {
                 )
             }
             if let live = activeStream, !mapped.contains(where: { $0.id == live.messageId }) {
-                let liveTools: [TranscriptToolItem] = live.tools.map {
-                    TranscriptToolItem(
-                        callId: $0.callId,
-                        toolName: $0.toolName,
-                        status: TranscriptToolItem.ToolStatus(rawValue: $0.status.rawValue) ?? .running,
-                        args: $0.args,
-                        result: $0.result,
-                        startedAt: $0.startedAt,
-                        completedAt: $0.completedAt
-                    )
-                }
                 mapped.append(
                     TranscriptEntry(
                         id: live.messageId,
@@ -437,16 +427,7 @@ public final class OmniSessionStore {
                         mode: live.engine == .opencode ? .code : .chat,
                         modelId: live.modelId,
                         content: live.content,
-                        reasoning: live.reasoning,
-                        tools: liveTools,
-                        parts: live.parts.isEmpty
-                            ? self.legacyParts(
-                                id: live.messageId,
-                                content: live.content,
-                                reasoning: live.reasoning,
-                                tools: liveTools
-                            )
-                            : live.parts,
+                        parts: live.parts,
                         diffs: live.diffs,
                         streaming: true,
                         error: nil,
@@ -466,8 +447,6 @@ public final class OmniSessionStore {
                         mode: session.mode,
                         modelId: nil,
                         content: turn.content,
-                        reasoning: "",
-                        tools: [],
                         diffs: [],
                         streaming: false,
                         error: nil,
@@ -531,8 +510,6 @@ public final class OmniSessionStore {
                     mode: session.mode,
                     modelId: nil,
                     content: content,
-                    reasoning: "",
-                    tools: [],
                     diffs: [],
                     streaming: false,
                     error: nil,
@@ -600,18 +577,6 @@ public final class OmniSessionStore {
         for idx in transcript.indices where transcript[idx].streaming {
             transcript[idx].streaming = false
             transcript[idx].interrupted = true
-            transcript[idx].tools = transcript[idx].tools.map { tool in
-                guard tool.status == .running else { return tool }
-                return TranscriptToolItem(
-                    callId: tool.callId,
-                    toolName: tool.toolName,
-                    status: .error,
-                    args: tool.args,
-                    result: tool.result,
-                    startedAt: tool.startedAt,
-                    completedAt: tool.completedAt
-                )
-            }
             transcript[idx].parts = finalizeRunningParts(
                 transcript[idx].parts,
                 reason: "用户已中断，未收到工具结果"
@@ -761,63 +726,6 @@ public final class OmniSessionStore {
         .joined(separator: "\n\n")
     }
 
-    private func tools(from parts: [TranscriptPart]) -> [TranscriptToolItem] {
-        parts.compactMap { part in
-            guard part.kind == .tool,
-                  let callId = part.callId,
-                  let toolName = part.toolName else { return nil }
-            let status: TranscriptToolItem.ToolStatus
-            switch part.status {
-            case .error: status = .error
-            case .running: status = .running
-            case .success: status = .success
-            case .none: status = part.completedAt == nil ? .running : .success
-            }
-            return TranscriptToolItem(
-                callId: callId,
-                toolName: toolName,
-                status: status,
-                args: part.args,
-                result: part.result,
-                startedAt: part.startedAt,
-                completedAt: part.completedAt
-            )
-        }
-    }
-
-    private func legacyParts(
-        id: String,
-        content: String,
-        reasoning: String,
-        tools: [TranscriptToolItem]
-    ) -> [TranscriptPart] {
-        var parts: [TranscriptPart] = []
-        if !reasoning.isEmpty {
-            parts.append(
-                TranscriptPart(kind: .reasoning, partId: "\(id):reasoning", text: reasoning)
-            )
-        }
-        for tool in tools {
-            parts.append(
-                TranscriptPart(
-                    kind: .tool,
-                    partId: tool.callId,
-                    callId: tool.callId,
-                    toolName: tool.toolName,
-                    args: tool.args ?? [:],
-                    status: ToolPartStatus(rawValue: tool.status.rawValue) ?? .running,
-                    result: tool.result,
-                    startedAt: tool.startedAt ?? "",
-                    completedAt: tool.completedAt
-                )
-            )
-        }
-        if !content.isEmpty {
-            parts.append(TranscriptPart(kind: .text, partId: "\(id):content", text: content))
-        }
-        return parts
-    }
-
     private func upsertPart(_ parts: [TranscriptPart], part: TranscriptPart) -> [TranscriptPart] {
         var next = parts
         if let index = next.firstIndex(where: { $0.partId == part.partId }) {
@@ -874,8 +782,6 @@ public final class OmniSessionStore {
                 mode: mode,
                 modelId: nil,
                 content: "",
-                reasoning: "",
-                tools: [],
                 diffs: [],
                 streaming: true,
                 error: nil,
@@ -980,8 +886,6 @@ public final class OmniSessionStore {
                         mode: mode,
                         modelId: modelId,
                         content: "",
-                        reasoning: "",
-                        tools: [],
                         diffs: [],
                         streaming: true,
                         error: nil,
@@ -1002,9 +906,7 @@ public final class OmniSessionStore {
             isRunning = true
             let idx = ensureAssistantEntry(messageId)
             transcript[idx].parts = upsertPart(transcript[idx].parts, part: part)
-            if part.kind == .tool {
-                transcript[idx].tools = tools(from: transcript[idx].parts)
-            } else {
+            if part.kind != .tool {
                 transcript[idx].content = streamingContent(from: transcript[idx].parts)
             }
             transcript[idx].streaming = true
@@ -1030,7 +932,7 @@ public final class OmniSessionStore {
             _,
             modelId,
             usage,
-            reasoning,
+            _,
             parts,
             finish,
             errorMessage,
@@ -1043,21 +945,11 @@ public final class OmniSessionStore {
             liveTps = 0
             tpsStartMs = 0
             tpsChars = 0
-            let authoritativeTools = parts.map { self.tools(from: $0) }
-            let authoritativeReasoning = parts?
-                .compactMap { $0.kind == .reasoning ? $0.text : nil }
-                .joined(separator: "\n\n")
             if let idx = transcript.firstIndex(where: { $0.id == messageId }) {
                 transcript[idx].content = content
                 if let modelId { transcript[idx].modelId = modelId }
-                if let reasoning, !reasoning.isEmpty {
-                    transcript[idx].reasoning = reasoning
-                } else if let authoritativeReasoning, !authoritativeReasoning.isEmpty {
-                    transcript[idx].reasoning = authoritativeReasoning
-                }
                 if let parts {
                     transcript[idx].parts = parts
-                    transcript[idx].tools = authoritativeTools ?? transcript[idx].tools
                 }
                 transcript[idx].streaming = false
                 transcript[idx].finish = finish
@@ -1073,15 +965,7 @@ public final class OmniSessionStore {
                         mode: mode,
                         modelId: modelId,
                         content: content,
-                        reasoning: reasoning ?? authoritativeReasoning ?? "",
-                        tools: authoritativeTools ?? [],
-                        parts: parts
-                            ?? legacyParts(
-                                id: messageId,
-                                content: content,
-                                reasoning: reasoning ?? "",
-                                tools: []
-                            ),
+                        parts: parts ?? [],
                         finish: finish,
                         interrupted: interrupted ?? false,
                         diffs: [],
@@ -1119,8 +1003,6 @@ public final class OmniSessionStore {
                     mode: mode,
                     modelId: nil,
                     content: content,
-                    reasoning: "",
-                    tools: [],
                     diffs: [],
                     streaming: false,
                     error: nil,
@@ -1164,18 +1046,6 @@ public final class OmniSessionStore {
             if let idx = lastAssistantIndex(), transcript[idx].streaming {
                 transcript[idx].streaming = false
                 transcript[idx].error = message
-                transcript[idx].tools = transcript[idx].tools.map { tool in
-                    guard tool.status == .running else { return tool }
-                    return TranscriptToolItem(
-                        callId: tool.callId,
-                        toolName: tool.toolName,
-                        status: .error,
-                        args: tool.args,
-                        result: tool.result,
-                        startedAt: tool.startedAt,
-                        completedAt: tool.completedAt
-                    )
-                }
                 transcript[idx].parts = finalizeRunningParts(
                     transcript[idx].parts,
                     reason: "工具执行未完成（回合异常结束）"

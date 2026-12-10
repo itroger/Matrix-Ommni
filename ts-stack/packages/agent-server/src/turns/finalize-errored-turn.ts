@@ -89,8 +89,6 @@ export async function finalizeErroredTurn(
         interrupted: false,
         error: { type: "ENGINE_EXECUTION_ERROR", message },
         ...(parts.length ? { parts, partsVersion: 1 } : {}),
-        ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
-        ...(finalizedTools.length ? { tools: finalizedTools } : {}),
         ...(snapshot.diffs.length ? { diffs: snapshot.diffs } : {}),
       },
     });

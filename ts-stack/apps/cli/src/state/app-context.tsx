@@ -532,7 +532,6 @@ export function AppProvider(props: {
           role: "user" as const,
           mode: current.mode,
           content: displayContent,
-          tools: [],
           parts: [],
           diffs: [],
           streaming: false,
@@ -904,7 +903,6 @@ export function AppProvider(props: {
           role: "user" as const,
           mode: current!.mode,
           content: text || "请查看附件。",
-          tools: [],
           parts: [],
           diffs: [],
           streaming: false,
@@ -968,16 +966,6 @@ export function AppProvider(props: {
                 streaming: false,
                 interrupted: true,
                 completedAtMs,
-                tools: m.tools.map((tool) =>
-                  tool.status === "running"
-                    ? {
-                        ...tool,
-                        status: "error" as const,
-                        result: tool.result ?? "用户已中断，未收到工具结果",
-                        completedAtMs,
-                      }
-                    : tool,
-                ),
                 parts: finalizeRunningParts(
                   m.parts,
                   "用户已中断，未收到工具结果",

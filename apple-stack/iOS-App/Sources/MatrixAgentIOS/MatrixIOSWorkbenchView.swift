@@ -144,50 +144,33 @@ public struct MatrixIOSWorkbenchView: View {
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 6) {
-                                if !entry.parts.isEmpty {
-                                    let groups = TranscriptGrouping.groups(entry.parts)
-                                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                                        switch group {
-                                        case .text(let part):
-                                            if let text = part.text, !text.isEmpty {
-                                                Text(text)
-                                                    .textSelection(.enabled)
-                                                    .font(.body)
-                                            }
-                                        case .activity(let id, let activityParts):
-                                            assistantActivityGroup(
-                                                id: id,
-                                                parts: activityParts,
-                                                active: entry.streaming && index == groups.count - 1
-                                            )
+                                let groups = TranscriptGrouping.groups(entry.parts)
+                                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                                    switch group {
+                                    case .text(let part):
+                                        if let text = part.text, !text.isEmpty {
+                                            Text(text)
+                                                .textSelection(.enabled)
+                                                .font(.body)
                                         }
-                                    }
-                                    if !entry.parts.contains(where: {
-                                        $0.kind == .text
-                                            && !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    }), entry.error == nil, !entry.streaming {
-                                        Text(entry.interrupted
-                                             ? "本轮已中断，未生成文字回答。"
-                                             : "本轮未生成文字回答，上方保留了思考与工具调用。")
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                } else {
-                                    ForEach(entry.tools) { tool in
-                                        Label(
-                                            tool.toolName,
-                                            systemImage: tool.status == .running
-                                                ? "gearshape.2"
-                                                : (tool.status == .success ? "checkmark.circle" : "xmark.circle")
+                                    case .activity(let id, let activityParts):
+                                        assistantActivityGroup(
+                                            id: id,
+                                            parts: activityParts,
+                                            active: entry.streaming && index == groups.count - 1
                                         )
+                                    }
+                                }
+                                if !entry.parts.isEmpty,
+                                   !entry.parts.contains(where: {
+                                       $0.kind == .text
+                                           && !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                   }), entry.error == nil, !entry.streaming {
+                                    Text(entry.interrupted
+                                         ? "本轮已中断，未生成文字回答。"
+                                         : "本轮未生成文字回答，上方保留了思考与工具调用。")
                                         .font(.caption.monospaced())
                                         .foregroundStyle(.secondary)
-                                    }
-                                    if !entry.content.isEmpty {
-                                        Text(entry.content)
-                                            .textSelection(.enabled)
-                                            .font(.body)
-                                    }
                                 }
 
                                 if !entry.diffs.isEmpty {

@@ -24,8 +24,8 @@ export interface ToolCallItem {
 }
 
 /**
- * A rendered transcript turn (user / assistant / system) with the parts,
- * tools, diffs and stream metadata needed by both the Web workbench and the
+ * A rendered transcript turn (user / assistant / system) with the ordered
+ * parts, diffs and stream metadata needed by both the Web workbench and the
  * CLI TUI.
  */
 export interface TranscriptEntry {
@@ -35,11 +35,9 @@ export interface TranscriptEntry {
   engine?: EngineKind;
   modelId?: string;
   content: string;
-  reasoning?: string;
   /** Attachments uploaded with a user message (images render inline). */
   attachments?: ChatAttachment[];
-  tools: ToolCallItem[];
-  /** Authoritative ordered parts from OpenCode; rendering prefers these once complete. */
+  /** Authoritative ordered parts; the only assistant output state. */
   parts: TranscriptPart[];
   diffs: CodeDiffPayload[];
   streaming: boolean;
@@ -137,53 +135,6 @@ export function reasoningFromParts(parts: TranscriptPart[]): string {
 }
 
 /**
- * Older messages (and in-flight streams) only have flattened content/tools.
- * Rebuild a parts array in the historical display order so rendering can use
- * one code path; authoritative `metadata.parts` always wins when present.
- */
-export function legacyParts(input: {
-  id: string;
-  content: string;
-  reasoning?: string;
-  tools: ToolCallItem[];
-}): TranscriptPart[] {
-  const parts: TranscriptPart[] = [];
-  if (input.reasoning) {
-    parts.push({
-      kind: "reasoning",
-      partId: `${input.id}:reasoning`,
-      text: input.reasoning,
-    });
-  }
-  for (const tool of input.tools) {
-    parts.push({
-      kind: "tool",
-      partId: tool.callId,
-      callId: tool.callId,
-      toolName: tool.toolName,
-      args: tool.args,
-      status: tool.status,
-      ...(tool.result !== undefined ? { result: tool.result } : {}),
-      startedAt: new Date(tool.startedAtMs ?? Date.now()).toISOString(),
-      ...(tool.completedAtMs
-        ? { completedAt: new Date(tool.completedAtMs).toISOString() }
-        : {}),
-    });
-  }
-  if (input.content) {
-    parts.push({
-      kind: "text",
-      partId: `${input.id}:content`,
-      text: input.content,
-    });
-  }
-  return parts;
-}
-
-/** Alias kept for CLI call sites that historically used this name. */
-export const partsFromLegacy = legacyParts;
-
-/**
  * Resolves the assistant entry for a stream event. New servers include the
  * `messageId`; older persisted/forwarded events fall back to the last
  * assistant entry for compatibility.
@@ -206,21 +157,6 @@ export function assistantEntryIndex(
     if (entries[i]?.role === "assistant") return i;
   }
   return -1;
-}
-
-/**
- * Marks still-running tool items as errored once a turn is over.
- */
-export function finalizeRunningTools(
-  tools: ToolCallItem[],
-  reason: string,
-  completedAtMs = Date.now(),
-): ToolCallItem[] {
-  return tools.map((tool) =>
-    tool.status === "running"
-      ? { ...tool, status: "error", result: tool.result ?? reason, completedAtMs }
-      : tool,
-  );
 }
 
 export function finalizeRunningParts(
@@ -281,7 +217,6 @@ export function queuedTurnsToTranscriptEntries(
     role: "user" as const,
     mode,
     content: turn.content,
-    tools: [],
     parts: [],
     diffs: [],
     streaming: false,
@@ -292,27 +227,14 @@ export function queuedTurnsToTranscriptEntries(
 }
 
 /**
- * Maps persisted server messages into renderable transcript entries,
- * preferring authoritative `metadata.parts` over the flattened projection.
+ * Maps persisted server messages into renderable transcript entries.
+ *
+ * The server projects legacy rows to `metadata.parts` at its DB read boundary,
+ * so assistant output always arrives as ordered parts; there is no flattened
+ * tools/reasoning fallback here.
  */
 export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
   return messages.map((m) => {
-    const rawTools = Array.isArray(m.metadata?.tools)
-      ? (m.metadata.tools as Array<Record<string, unknown>>)
-      : [];
-    const mappedTools: ToolCallItem[] = rawTools.map((t) => ({
-      callId: String(t.callId ?? crypto.randomUUID()),
-      engine: (t.engine as EngineKind) ?? (m.mode === "code" ? "opencode" : "mastra"),
-      toolName: String(t.toolName ?? "tool"),
-      args: (t.args as Record<string, unknown>) ?? {},
-      status:
-        t.status === "error" ? "error" : t.status === "running" ? "running" : "success",
-      result: t.result,
-      startedAtMs: typeof t.startedAt === "string" ? Date.parse(t.startedAt) || undefined : undefined,
-      completedAtMs:
-        typeof t.completedAt === "string" ? Date.parse(t.completedAt) || undefined : undefined,
-    }));
-
     const rawDiffs = Array.isArray(m.metadata?.diffs)
       ? (m.metadata.diffs as CodeDiffPayload[])
       : [];
@@ -330,9 +252,10 @@ export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
           }
         : undefined;
 
-    const storedParts = Array.isArray(m.metadata?.parts)
-      ? (m.metadata.parts as TranscriptPart[])
-      : [];
+    const parts =
+      m.role === "assistant" && Array.isArray(m.metadata?.parts)
+        ? (m.metadata.parts as TranscriptPart[])
+        : [];
 
     // User-message attachments persisted by the turn queue (passthrough
     // metadata key); surfaced so the transcript can render them after a
@@ -342,23 +265,6 @@ export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
       ? (metadataRecord.attachments as ChatAttachment[])
       : [];
 
-    const parts =
-      m.role === "assistant"
-        ? storedParts.length > 0
-          ? storedParts
-          : legacyParts({
-              id: m.id,
-              content: m.content,
-              reasoning:
-                typeof m.metadata?.reasoning === "string" ? m.metadata.reasoning : undefined,
-              tools: mappedTools,
-            })
-        : [];
-    const reasoning =
-      typeof m.metadata?.reasoning === "string"
-        ? m.metadata.reasoning
-        : reasoningFromParts(parts) || undefined;
-
     return {
       id: m.id,
       role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
@@ -366,9 +272,7 @@ export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
       engine: (m.metadata?.engine as EngineKind | undefined) ?? (m.mode === "code" ? "opencode" : "mastra"),
       modelId: m.metadata?.modelId as string | undefined,
       content: m.content,
-      reasoning,
       ...(rawAttachments.length > 0 ? { attachments: rawAttachments } : {}),
-      tools: storedParts.length > 0 ? toolsFromParts(parts) : mappedTools,
       parts,
       diffs: rawDiffs,
       usage,
@@ -389,16 +293,6 @@ export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
  */
 export function activeStreamToTranscriptEntry(activeStream: ActiveStreamSnapshot): TranscriptEntry {
   const startedAtMs = Date.parse(activeStream.startedAt) || Date.now();
-  const tools: ToolCallItem[] = activeStream.tools.map((t) => ({
-    callId: t.callId,
-    engine: t.engine,
-    toolName: t.toolName,
-    args: t.args,
-    status: t.status,
-    result: t.result,
-    startedAtMs: Date.parse(t.startedAt) || startedAtMs,
-    completedAtMs: t.completedAt ? Date.parse(t.completedAt) : undefined,
-  }));
   return {
     id: activeStream.messageId,
     role: "assistant",
@@ -406,17 +300,7 @@ export function activeStreamToTranscriptEntry(activeStream: ActiveStreamSnapshot
     engine: activeStream.engine,
     modelId: activeStream.modelId,
     content: activeStream.content,
-    reasoning: activeStream.reasoning,
-    tools,
-    parts:
-      activeStream.parts && activeStream.parts.length > 0
-        ? activeStream.parts
-        : legacyParts({
-            id: activeStream.messageId,
-            content: activeStream.content,
-            reasoning: activeStream.reasoning,
-            tools,
-          }),
+    parts: activeStream.parts,
     diffs: activeStream.diffs,
     streaming: true,
     createdAt: activeStream.startedAt,

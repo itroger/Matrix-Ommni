@@ -10,7 +10,6 @@
 import type { TranscriptPart } from "@matrix-agent/shared-types";
 
 export type NativeTheme = "light" | "dark";
-export type StreamTarget = "content" | "reasoning";
 
 export interface TokenUsage {
   promptTokens: number;
@@ -20,29 +19,15 @@ export interface TokenUsage {
 
 export interface ChatMessage {
   id: string;
-  role: "user" | "assistant" | "reasoning" | "tool";
+  role: "user" | "assistant";
   /** Stable ordering key across incremental pushes. */
   order: number;
   content: string;
-  reasoning?: string;
-  toolName?: string;
-  toolStatus?: "running" | "succeeded" | "failed";
-  /**
-   * Tool invocation args and raw result payload for legacy (parts-less)
-   * tool rows. Mirrors what the Web host keeps on `entry.tools`, so the
-   * shared ImageGenerationCard / ToolCallRow render identically.
-   */
-  args?: Record<string, unknown>;
-  result?: unknown;
-  /** Tool start time (ISO) for the duration label (tool rows only). */
-  startedAt?: string;
-  /** The turn contains an image tool; hide the closing prose (Web parity). */
-  hideText?: boolean;
   streamState: "idle" | "streaming" | "done";
   /**
    * Authoritative ordered parts of an assistant turn (reasoning / tools /
-   * text). When present the row renders the shared `PartsTimeline`
-   * (todo + question cards, activity folding) exactly like the Web host.
+   * text). The row renders the shared `PartsTimeline` (todo + question cards,
+   * activity folding) exactly like the Web host.
    */
   parts?: TranscriptPart[];
   /** Turn duration label, e.g. "3.2s" (empty while streaming). */
@@ -70,14 +55,10 @@ export interface ChatMessage {
 /** Swift → JS command envelope. */
 export interface NativeCommand {
   v: 1;
-  type: "setMessages" | "appendChunk" | "finishStream" | "setTheme" | "upsertMessage";
+  type: "setMessages" | "setTheme" | "upsertMessage";
   payload: {
     messages?: ChatMessage[];
     message?: ChatMessage;
-    messageId?: string;
-    delta?: string;
-    target?: StreamTarget;
-    usage?: TokenUsage | null;
     theme?: NativeTheme;
     fontSize?: number;
   };

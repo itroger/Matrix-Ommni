@@ -205,89 +205,47 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
   });
 
   const engineLabel = createMemo(() => (props.entry.mode === "code" ? "Code" : "Chat"));
-  const hasAuthoritativeParts = createMemo(
-    () => props.entry.parts.length > 0,
-  );
   const hasTextPart = createMemo(() =>
     props.entry.parts.some(
       (part) => part.kind === "text" && part.text.trim().length > 0,
     ),
   );
   const renderGroups = createMemo(() => groupTranscriptForRender(props.entry.parts));
-  const legacyActivityParts = createMemo<ActivityPart[]>(() => {
-    const parts: ActivityPart[] = [];
-    if (props.entry.reasoning && props.entry.reasoning.trim().length > 0) {
-      parts.push({
-        kind: "reasoning",
-        partId: `legacy-reasoning-${props.entry.id}`,
-        text: props.entry.reasoning,
-      });
-    }
-    for (const tool of props.entry.tools) {
-      parts.push({
-        kind: "tool",
-        partId: tool.callId,
-        callId: tool.callId,
-        toolName: tool.toolName,
-        args: tool.args,
-        status: tool.status,
-        ...(tool.result !== undefined ? { result: tool.result } : {}),
-        startedAt: new Date(tool.startedAtMs ?? Date.now()).toISOString(),
-        ...(tool.completedAtMs
-          ? { completedAt: new Date(tool.completedAtMs).toISOString() }
-          : {}),
-      });
-    }
-    return parts;
-  });
 
   return (
     <box width="100%" flexDirection="column" paddingX={1} gap={1}>
-      <Show
-        when={hasAuthoritativeParts()}
-        fallback={
-          <Show when={legacyActivityParts().length > 0}>
-            <ActivityGroup
-              parts={legacyActivityParts()}
-              active={props.entry.streaming && props.entry.content.length === 0}
-              elapsedSec={durationSec()}
-            />
-          </Show>
-        }
-      >
-        <For each={renderGroups()}>
-          {(group, index) => {
-            const isLast = index() === renderGroups().length - 1;
-            if (group.kind === "activity") {
-              return (
-                <ActivityGroup
-                  parts={group.parts}
-                  active={props.entry.streaming && isLast}
-                  elapsedSec={durationSec()}
-                />
-              );
-            }
-            // The CLI does not request standalone groups; guard for type narrowing.
-            if (group.kind !== "text") return null;
+      <For each={renderGroups()}>
+        {(group, index) => {
+          const isLast = index() === renderGroups().length - 1;
+          if (group.kind === "activity") {
             return (
-              <box width="100%" paddingLeft={1}>
-                <markdown
-                  width="100%"
-                  syntaxStyle={app.syntaxStyle()}
-                  conceal={true}
-                  streaming={props.entry.streaming && isLast}
-                  content={group.part.text}
-                />
-              </box>
+              <ActivityGroup
+                parts={group.parts}
+                active={props.entry.streaming && isLast}
+                elapsedSec={durationSec()}
+              />
             );
-          }}
-        </For>
-      </Show>
+          }
+          // The CLI does not request standalone groups; guard for type narrowing.
+          if (group.kind !== "text") return null;
+          return (
+            <box width="100%" paddingLeft={1}>
+              <markdown
+                width="100%"
+                syntaxStyle={app.syntaxStyle()}
+                conceal={true}
+                streaming={props.entry.streaming && isLast}
+                content={group.part.text}
+              />
+            </box>
+          );
+        }}
+      </For>
 
       <For each={props.entry.diffs}>{(d) => <InlineDiff diff={d} />}</For>
 
       <Show
-        when={hasAuthoritativeParts() && !hasTextPart() && !props.entry.error && !props.entry.streaming}
+        when={!hasTextPart() && !props.entry.error && !props.entry.streaming}
       >
         <box
           width="100%"
@@ -302,18 +260,6 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
               ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
               : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
           </text>
-        </box>
-      </Show>
-
-      <Show when={!hasAuthoritativeParts() && props.entry.content.length > 0}>
-        <box width="100%" paddingLeft={1}>
-          <markdown
-            width="100%"
-            syntaxStyle={app.syntaxStyle()}
-            conceal={true}
-            streaming={props.entry.streaming}
-            content={props.entry.content}
-          />
         </box>
       </Show>
 

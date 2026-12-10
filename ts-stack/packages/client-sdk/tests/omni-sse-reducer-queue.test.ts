@@ -55,7 +55,6 @@ function userEntry(overrides: Partial<TranscriptEntry> = {}): TranscriptEntry {
     role: "user",
     mode: "chat",
     content: "hi",
-    tools: [],
     parts: [],
     diffs: [],
     streaming: false,

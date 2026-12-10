@@ -17,26 +17,17 @@ struct BridgeCommand: Encodable {
 
     enum Payload: Encodable {
         case setMessages([ChatMessageWire])
-        case appendChunk(messageId: String, delta: String, target: String)
-        case finishStream(messageId: String, usage: TokenUsageWire?)
         case setTheme(theme: String, fontSize: Int)
         case upsertMessage(ChatMessageWire)
 
         enum CodingKeys: String, CodingKey {
-            case messages, message, messageId, delta, target, usage, theme, fontSize
+            case messages, message, theme, fontSize
         }
 
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             switch self {
             case .setMessages(let m):       try c.encode(m, forKey: .messages)
-            case .appendChunk(let id, let d, let t):
-                try c.encode(id, forKey: .messageId)
-                try c.encode(d, forKey: .delta)
-                try c.encode(t, forKey: .target)
-            case .finishStream(let id, let u):
-                try c.encode(id, forKey: .messageId)
-                try c.encodeIfPresent(u, forKey: .usage)
             case .setTheme(let t, let s):
                 try c.encode(t, forKey: .theme)
                 try c.encode(s, forKey: .fontSize)
@@ -49,10 +40,7 @@ struct BridgeCommand: Encodable {
 
 public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     public enum Role: String, Codable, Sendable {
-        case user, assistant, reasoning, tool
-    }
-    public enum ToolStatus: String, Codable, Sendable {
-        case running, succeeded, failed
+        case user, assistant
     }
     public enum StreamState: String, Codable, Sendable {
         case idle, streaming, done
@@ -63,22 +51,10 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     /// Stable ordering key across incremental pushes.
     public var order: Int
     public var content: String
-    /// Reasoning trace shown inside the collapsible block.
-    public var reasoning: String?
-    public var toolName: String?
-    public var toolStatus: ToolStatus?
-    /// Tool invocation args and raw result payload for legacy (parts-less)
-    /// tool rows — the web layer feeds them into the shared
-    /// ImageGenerationCard / ToolCallRow, exactly like the Web host's
-    /// `entry.tools`.
-    public var args: [String: JSONValue]?
-    public var result: JSONValue?
-    /// Tool start time (ISO). Tool rows reuse `completedAt` for completion.
-    public var startedAt: String?
     public var streamState: StreamState
-    /// Authoritative ordered parts of an assistant turn. When present the
-    /// web layer renders the shared `PartsTimeline` (todo / question cards,
-    /// activity folding) exactly like the Web workbench.
+    /// Authoritative ordered parts of an assistant turn; the web layer renders
+    /// the shared `PartsTimeline` (todo / question cards, activity folding)
+    /// exactly like the Web workbench.
     public var parts: [TranscriptPart]?
     public var elapsedSec: String?
     /// Turn interaction mode ("chat" / "code") for the metadata row.
@@ -97,31 +73,21 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     public var interrupted: Bool?
     /// The answerable question is shown natively; hide the running card.
     public var hideRunningQuestion: Bool?
-    /// The turn contains an image tool; the web layer hides the closing
-    /// prose so the generated image is the only answer content (Web parity).
-    public var hideText: Bool?
 
     public init(
         id: String, role: Role, order: Int, content: String,
-        reasoning: String? = nil, toolName: String? = nil,
-        toolStatus: ToolStatus? = nil, streamState: StreamState = .done,
+        streamState: StreamState = .done,
         parts: [TranscriptPart]? = nil, elapsedSec: String? = nil,
         mode: String? = nil, modelId: String? = nil,
         createdAt: String? = nil, completedAt: String? = nil,
         turnId: String? = nil, usage: TokenUsageWire? = nil,
         error: String? = nil, interrupted: Bool? = nil,
-        hideRunningQuestion: Bool? = nil,
-        hideText: Bool? = nil,
-        args: [String: JSONValue]? = nil, result: JSONValue? = nil,
-        toolStartedAt: String? = nil, toolCompletedAt: String? = nil
+        hideRunningQuestion: Bool? = nil
     ) {
         self.id = id
         self.role = role
         self.order = order
         self.content = content
-        self.reasoning = reasoning
-        self.toolName = toolName
-        self.toolStatus = toolStatus
         self.streamState = streamState
         self.parts = parts
         self.elapsedSec = elapsedSec
@@ -134,12 +100,6 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         self.error = error
         self.interrupted = interrupted
         self.hideRunningQuestion = hideRunningQuestion
-        self.hideText = hideText
-        self.args = args
-        self.result = result
-        self.startedAt = toolStartedAt
-        // Tool rows reuse the turn-level `completedAt` for completion time.
-        self.completedAt = toolCompletedAt ?? completedAt
     }
 }
 
@@ -179,8 +139,7 @@ public enum NativeEvent: Sendable {
 /// - The whole conversation stream uses exactly one resident `WKWebView`.
 /// - Before the JS `ready` event every outgoing command is buffered, and the
 ///   pending session is flushed atomically on ready (cold-start race fix).
-/// - `appendChunk` deltas are coalesced on a ~55 ms cadence per
-///   (messageId, target) pair before crossing the bridge.
+/// - Per-message part snapshots are coalesced on a ~55 ms cadence.
 /// - A WebContent process crash (`webViewWebContentProcessDidTerminate`)
 ///   triggers a transparent reload plus state replay.
 @MainActor
@@ -223,15 +182,6 @@ public final class MarkdownWebBridge: NSObject {
 
     /// Cold-start queue: survives until JS reports `ready`.
     private var pendingCommands: [BridgeCommand] = []
-
-    /// Per (messageId, target) coalescing buffers. 55 ms ≈ stream-friendly,
-    /// below the ~16 ms vs. overhead knee and above per-token spam.
-    private struct ChunkBuffer {
-        var delta: String = ""
-        var flushTask: Task<Void, Never>?
-    }
-    private var chunkBuffers: [String: ChunkBuffer] = [:]
-    private let chunkFlushInterval: Duration = .milliseconds(55)
 
     /// Coalesced per-message replacements (latest wins), flushed together.
     private var pendingUpserts: [String: ChatMessageWire] = [:]
@@ -355,68 +305,11 @@ public final class MarkdownWebBridge: NSObject {
         }
     }
 
-    /// Stream a delta. Coalesced on a 55 ms cadence before hitting JS so
-    /// Streamdown renders in near-batches instead of per-token.
-    public func appendChunk(messageId: String, delta: String, target: String = "content") {
-        let key = "\(messageId):\(target)"
-        var buffer = chunkBuffers[key] ?? ChunkBuffer()
-        buffer.delta += delta
-        if buffer.flushTask == nil {
-            buffer.flushTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 55_000_000)
-                self?.flushChunk(key: key)
-            }
-        }
-        chunkBuffers[key] = buffer
-    }
-
-    /// Terminate a stream: final AST close-out + full syntax highlighting.
-    public func finishStream(messageId: String, usage: TokenUsageWire? = nil) {
-        // Flush any in-flight delta first so ordering holds.
-        flushChunkNow(key: "\(messageId):content")
-        flushChunkNow(key: "\(messageId):reasoning")
-        send(.init(type: "finishStream", payload: .finishStream(messageId: messageId, usage: usage)))
-    }
-
     /// Live appearance sync (dark/light + font size).
     public func setTheme(_ theme: String, fontSize: Int) {
         config.theme = theme
         config.fontSize = fontSize
         send(.init(type: "setTheme", payload: .setTheme(theme: theme, fontSize: fontSize)))
-    }
-
-    // MARK: - Chunk coalescing
-
-    private func flushChunk(key: String) {
-        chunkBuffers[key]?.flushTask = nil
-        flushChunkNow(key: key)
-    }
-
-    private func flushChunkNow(key: String) {
-        guard var buffer = chunkBuffers[key], !buffer.delta.isEmpty else {
-            chunkBuffers[key]?.flushTask?.cancel()
-            chunkBuffers[key] = nil
-            return
-        }
-        let delta = buffer.delta
-        buffer.delta = ""
-        chunkBuffers[key] = buffer
-
-        // Message IDs themselves contain ':' (e.g. "entryId:partId:diff:x"),
-        // while the target is a fixed leaf token ("content"/"reasoning"),
-        // so the key must be split from the RIGHT — a left split would
-        // truncate the ID and corrupt the target.
-        let messageId: String
-        let target: String
-        if let sep = key.lastIndex(of: ":") {
-            messageId = String(key[key.startIndex..<sep])
-            let tail = String(key[key.index(after: sep)...])
-            target = tail.isEmpty ? "content" : tail
-        } else {
-            messageId = key
-            target = "content"
-        }
-        send(.init(type: "appendChunk", payload: .appendChunk(messageId: messageId, delta: delta, target: target)))
     }
 
     // MARK: - Transport
@@ -518,10 +411,6 @@ public final class MarkdownWebBridge: NSObject {
     public func handleWebContentProcessTermination() {
         isWebReady = false
         pendingCommands.removeAll()
-        for buffer in chunkBuffers.values {
-            buffer.flushTask?.cancel()
-        }
-        chunkBuffers.removeAll()
         pendingUpserts.removeAll()
         upsertFlushTask?.cancel()
         upsertFlushTask = nil

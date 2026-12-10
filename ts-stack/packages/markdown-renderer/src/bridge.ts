@@ -16,7 +16,7 @@
  *   together.
  */
 
-import type { ChatMessage, NativeCommand, NativeEventMap, NativeTheme, StreamTarget, TokenUsage } from "./wire.ts";
+import type { ChatMessage, NativeCommand, NativeEventMap, NativeTheme } from "./wire.ts";
 
 // ---------------------------------------------------------------------------
 // Event plumbing (JS → Swift)
@@ -108,35 +108,6 @@ export class NativeChatStore {
     this.bump();
   }
 
-  appendChunk(messageId: string, delta: string, target: StreamTarget): void {
-    const { msg, next } = this.findOrSpawnStreaming(messageId);
-    if (target === "reasoning") {
-      msg.reasoning = (msg.reasoning ?? "") + delta;
-    } else {
-      msg.content += delta;
-    }
-    msg.streamState = "streaming";
-    // New array reference — required for useSyncExternalStore to see the
-    // change (Object.is on the old array would swallow the update).
-    this._messages = next;
-    this.bump();
-  }
-
-  finishStream(messageId: string, usage: TokenUsage | null | undefined): void {
-    const idx = this._messages.findIndex((m) => m.id === messageId);
-    if (idx < 0) return;
-    const prev = this._messages[idx]!;
-    const msg: ChatMessage = { ...prev, streamState: "done" };
-    if (usage) {
-      // Surface usage in the footer; the component layer reads it.
-      (msg as ChatMessage & { usage?: TokenUsage }).usage = usage;
-    }
-    const next = this._messages.slice();
-    next[idx] = msg;
-    this._messages = next;
-    this.bump();
-  }
-
   setTheme(theme: NativeTheme, fontSize: number): void {
     this._theme = theme;
     this._fontSize = fontSize;
@@ -154,24 +125,6 @@ export class NativeChatStore {
     this.bump();
   }
 
-  /** Locate a streaming row, cloning it (and the array) so the mutation is
-   *  visible to `useSyncExternalStore`; other rows keep their identities. */
-  private findOrSpawnStreaming(messageId: string): { msg: ChatMessage; next: ChatMessage[] } {
-    const idx = this._messages.findIndex((m) => m.id === messageId);
-    if (idx >= 0) {
-      const next = this._messages.slice();
-      next[idx] = { ...this._messages[idx]! };
-      return { msg: next[idx]!, next };
-    }
-    const spawned: ChatMessage = {
-      id: messageId,
-      role: "assistant",
-      order: this._messages.reduce((max, m) => Math.max(max, m.order), -1) + 1,
-      content: "",
-      streamState: "streaming",
-    };
-    return { msg: spawned, next: [...this._messages, spawned] };
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -341,14 +294,6 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
             const last = p.messages[p.messages.length - 1];
             if (last?.role === "user") scroller?.notifyUserTurnSent();
           }
-          break;
-        case "appendChunk":
-          if (p.messageId && typeof p.delta === "string") {
-            store.appendChunk(p.messageId, p.delta, p.target ?? "content");
-          }
-          break;
-        case "finishStream":
-          if (p.messageId) store.finishStream(p.messageId, p.usage ?? null);
           break;
         case "upsertMessage":
           if (p.message) store.upsertMessage(p.message);

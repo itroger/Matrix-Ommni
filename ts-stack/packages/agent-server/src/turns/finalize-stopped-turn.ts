@@ -83,8 +83,6 @@ export function createStoppedTurnFinalizer(
                 modelId,
                 interrupted: true,
                 ...(parts.length ? { parts, partsVersion: 1 } : {}),
-                ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
-                ...(finalizedTools.length ? { tools: finalizedTools } : {}),
                 ...(snapshot.diffs.length ? { diffs: snapshot.diffs } : {}),
               },
             });

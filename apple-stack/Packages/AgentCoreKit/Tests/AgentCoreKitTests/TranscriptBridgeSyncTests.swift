@@ -10,8 +10,6 @@ final class TranscriptBridgeSyncTests: XCTestCase {
             mode: .chat,
             modelId: "test-model",
             content: "",
-            reasoning: "",
-            tools: [],
             parts: [],
             diffs: [],
             streaming: true,
@@ -30,7 +28,7 @@ final class TranscriptBridgeSyncTests: XCTestCase {
         XCTAssertEqual(wires[0].role, .assistant)
         XCTAssertEqual(wires[0].streamState, .streaming)
         XCTAssertEqual(wires[0].content, "")
-        XCTAssertNil(wires[0].reasoning)
+        XCTAssertEqual(wires[0].parts?.count, 0)
     }
 
     /// Once the placeholder is replaced by a real parts-bearing message with
@@ -78,7 +76,5 @@ private final class RecordingBridge: TranscriptWireSink {
     var upserts: [ChatMessageWire] = []
 
     func setMessages(_ messages: [ChatMessageWire]) { setMessagesCalls.append(messages) }
-    func appendChunk(messageId: String, delta: String, target: String) {}
-    func finishStream(messageId: String, usage: TokenUsageWire?) {}
     func upsertMessage(_ message: ChatMessageWire) { upserts.append(message) }
 }

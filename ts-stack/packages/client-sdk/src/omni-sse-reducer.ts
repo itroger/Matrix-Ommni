@@ -11,9 +11,6 @@ import {
   assistantEntryIndex,
   dedupeDiffs,
   finalizeRunningParts,
-  finalizeRunningTools,
-  reasoningFromParts,
-  toolsFromParts,
   upsertPart,
   type TranscriptEntry,
 } from "./omni-transcript.ts";
@@ -223,7 +220,6 @@ export function reduceOmniEvent(
             role: "system",
             mode: to,
             content: `Mode switched to ${label} (${bridgedMemoryCount} memories synced)`,
-            tools: [],
             parts: [],
             diffs: [],
             streaming: false,
@@ -264,8 +260,6 @@ export function reduceOmniEvent(
             engine,
             modelId,
             content: "",
-            reasoning: "",
-            tools: [],
             parts: [],
             diffs: [],
             streaming: true,
@@ -302,8 +296,6 @@ export function reduceOmniEvent(
             role: "assistant",
             mode: ctx.mode,
             content: "",
-            reasoning: "",
-            tools: [],
             parts: [part],
             diffs: [],
             streaming: true,
@@ -343,8 +335,6 @@ export function reduceOmniEvent(
             role: "assistant",
             mode: ctx.mode,
             content: "",
-            reasoning: "",
-            tools: [],
             parts: [{ kind, partId, text: delta }],
             diffs: [],
             streaming: true,
@@ -376,7 +366,6 @@ export function reduceOmniEvent(
         content,
         engine,
         modelId,
-        reasoning,
         usage,
         parts: completedParts,
         finish,
@@ -384,16 +373,7 @@ export function reduceOmniEvent(
         interrupted,
       } = event.payload;
       ctx.snapshotCutoff.delete(messageId);
-      const authoritativeParts =
-        Array.isArray(completedParts) && completedParts.length > 0
-          ? completedParts
-          : undefined;
-      const authoritativeTools = authoritativeParts
-        ? toolsFromParts(authoritativeParts)
-        : undefined;
-      const authoritativeReasoning = authoritativeParts
-        ? reasoningFromParts(authoritativeParts)
-        : undefined;
+      const authoritativeParts = Array.isArray(completedParts) ? completedParts : undefined;
       const unreceivedMessage =
         options.unreceivedToolResultMessage ?? webOmniReduceOptions.unreceivedToolResultMessage;
       const existing = state.transcript.findIndex((entry) => entry.id === messageId);
@@ -407,8 +387,6 @@ export function reduceOmniEvent(
             engine,
             modelId,
             content,
-            reasoning: reasoning ?? authoritativeReasoning ?? "",
-            tools: authoritativeTools ?? [],
             parts: authoritativeParts ?? [],
             diffs: [],
             streaming: false,
@@ -429,16 +407,14 @@ export function reduceOmniEvent(
                 content,
                 engine,
                 modelId,
-                reasoning: reasoning ?? authoritativeReasoning ?? item.reasoning,
                 usage,
                 streaming: false,
                 completedAtMs,
-                ...(authoritativeParts
-                  ? { parts: authoritativeParts, tools: authoritativeTools ?? [] }
-                  : {
-                      tools: finalizeRunningTools(item.tools, unreceivedMessage!, completedAtMs),
-                      parts: finalizeRunningParts(item.parts, unreceivedMessage!, completedAtMs),
-                    }),
+                parts: authoritativeParts ?? finalizeRunningParts(
+                  item.parts,
+                  unreceivedMessage!,
+                  completedAtMs,
+                ),
                 ...(completedError ? { error: completedError.message } : {}),
                 ...(finish ? { finish } : {}),
                 ...(interrupted ? { interrupted: true } : {}),
@@ -463,7 +439,6 @@ export function reduceOmniEvent(
             role: "user",
             mode: ctx.mode,
             content,
-            tools: [],
             parts: [],
             diffs: [],
             streaming: false,
@@ -533,7 +508,6 @@ export function reduceOmniEvent(
             mode: "code",
             engine: "opencode",
             content: "",
-            tools: [],
             parts: [],
             diffs: [diff],
             streaming: false,
@@ -560,11 +534,6 @@ export function reduceOmniEvent(
               ...last,
               streaming: false,
               error: event.payload.message,
-              tools: last.tools.map((tool) =>
-                tool.status === "running"
-                  ? { ...tool, status: "error" as const, result: tool.result ?? ERROR_TOOL_RESULT_MESSAGE }
-                  : tool,
-              ),
               parts: finalizeRunningParts(last.parts, ERROR_TOOL_RESULT_MESSAGE),
             },
           ];
@@ -586,7 +555,6 @@ export function reduceOmniEvent(
                   streaming: false,
                   completedAtMs,
                   error: event.payload.message,
-                  tools: finalizeRunningTools(entry.tools, ERROR_TOOL_RESULT_MESSAGE, completedAtMs),
                   parts: finalizeRunningParts(entry.parts, ERROR_TOOL_RESULT_MESSAGE, completedAtMs),
                 }
               : entry,
@@ -602,7 +570,6 @@ export function reduceOmniEvent(
           mode: ctx.mode,
           engine: ctx.mode === "code" ? "opencode" : "mastra",
           content: "",
-          tools: [],
           parts: [],
           diffs: [],
           streaming: false,

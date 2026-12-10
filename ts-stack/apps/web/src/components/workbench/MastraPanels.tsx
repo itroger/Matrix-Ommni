@@ -21,6 +21,7 @@ import type {
   HealthStatus,
   TranscriptEntry,
 } from "@matrix-agent/client-sdk";
+import { toolsFromParts } from "@matrix-agent/client-sdk";
 import type { InteractionMode } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
@@ -1486,7 +1487,7 @@ export function McpPanel({
   const toolUsageKey = useOmniWorkbenchStore((s) => {
     let key = "";
     for (const entry of s.transcript) {
-      for (const tool of entry.tools) {
+      for (const tool of toolsFromParts(entry.parts)) {
         key += `${tool.toolName}:${tool.status};`;
       }
     }
@@ -1701,7 +1702,7 @@ interface ToolUsageSummary {
 function aggregateToolUsage(transcript: TranscriptEntry[]): ToolUsageSummary[] {
   const map = new Map<string, ToolUsageSummary>();
   for (const entry of transcript) {
-    for (const tool of entry.tools) {
+    for (const tool of toolsFromParts(entry.parts)) {
       const summary =
         map.get(tool.toolName) ?? { name: tool.toolName, running: 0, success: 0, failed: 0 };
       if (tool.status === "running") summary.running += 1;

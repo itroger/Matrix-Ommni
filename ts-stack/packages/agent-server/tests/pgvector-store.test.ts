@@ -111,7 +111,10 @@ describe("PgVectorStore row mapping and SQL contract", () => {
       mode: "chat",
       platform: "web",
       content: "hello",
-      metadata: { engine: "mastra" },
+      metadata: {
+        engine: "mastra",
+        parts: [{ kind: "text", partId: "message-1:content", text: "hello" }],
+      },
       createdAt: NOW,
     });
 
@@ -126,6 +129,51 @@ describe("PgVectorStore row mapping and SQL contract", () => {
       JSON.stringify({ engine: "mastra" }),
     ]);
     expect(pool.calls[1]!.text).toContain("UPDATE sessions");
+  });
+
+  test("listMessages projects legacy tools/reasoning rows into ordered parts", async () => {
+    const row = {
+      id: "legacy-1",
+      session_id: "session-1",
+      role: "assistant",
+      mode: "code",
+      platform: "cli",
+      content: "final answer",
+      metadata: {
+        engine: "opencode",
+        reasoning: "thinking",
+        tools: [
+          {
+            callId: "call-1",
+            engine: "opencode",
+            toolName: "read",
+            args: { path: "a.ts" },
+            status: "success",
+            startedAt: NOW,
+          },
+        ],
+      },
+      created_at: NOW,
+    };
+    const pool = new FakePool(() => ({ rows: [row] }));
+    const store = storeWith(pool);
+
+    const [message] = await store.listMessages("session-1", 10);
+    expect(message?.metadata.reasoning).toBeUndefined();
+    expect(message?.metadata.tools).toBeUndefined();
+    expect(message?.metadata.parts).toEqual([
+      { kind: "reasoning", partId: "legacy-1:reasoning", text: "thinking" },
+      {
+        kind: "tool",
+        partId: "call-1",
+        callId: "call-1",
+        toolName: "read",
+        args: { path: "a.ts" },
+        status: "success",
+        startedAt: NOW,
+      },
+      { kind: "text", partId: "legacy-1:content", text: "final answer" },
+    ]);
   });
 
   test("healthCheck reports failures without throwing and close ends the pool", async () => {

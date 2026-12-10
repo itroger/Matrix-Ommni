@@ -15,7 +15,6 @@ import type {
   Session,
   SessionCommandRequest,
   SessionSkillRequest,
-  TranscriptPart,
 } from "@matrix-agent/shared-types";
 import {
   expandUserPath,
@@ -27,6 +26,7 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
+import { ensureAssistantParts } from "./assistant-parts.ts";
 import {
   ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
   ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
@@ -363,7 +363,6 @@ export class OpenCodeV2Engine {
     if (options.signal?.aborted) return;
 
     const liveSnap = this.deps.bus.getActiveStream(session.id);
-    const parts = result.parts ?? [];
     const authoritative = result.authoritative;
     const fullText =
       result.text.trim().length > 0
@@ -372,24 +371,17 @@ export class OpenCodeV2Engine {
           ? ""
           : (liveSnap?.content ?? "");
     const reasoningText = result.reasoning || liveSnap?.reasoning || "";
-    const toolParts = parts.filter(
-      (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
-    );
-    const legacyTools = toolParts.map((part) => ({
-      callId: part.callId,
-      engine: "opencode" as const,
-      toolName: part.toolName,
-      args: part.args,
-      status: part.status,
-      ...(part.result !== undefined ? { result: part.result } : {}),
-      startedAt: part.startedAt,
-      ...(part.completedAt ? { completedAt: part.completedAt } : {}),
-    }));
+    const parts = ensureAssistantParts({
+      id: options.assistantMessageId,
+      parts: result.parts.length > 0 ? result.parts : (liveSnap?.parts ?? []),
+      content: fullText,
+      reasoning: reasoningText,
+      tools: liveSnap?.tools ?? [],
+    });
     const hasAnyContent =
       parts.length > 0 ||
       fullText.trim().length > 0 ||
       reasoningText.trim().length > 0 ||
-      toolParts.length > 0 ||
       Boolean(result.error);
     const hasTextPart = parts.some((part) => part.kind === "text");
 
@@ -414,12 +406,6 @@ export class OpenCodeV2Engine {
           ...(!hasTextPart && !result.error && !result.interrupted && parts.length
             ? { noText: true }
             : {}),
-          ...(reasoningText ? { reasoning: reasoningText } : {}),
-          ...(legacyTools.length
-            ? { tools: legacyTools }
-            : liveSnap?.tools.length
-              ? { tools: liveSnap.tools }
-              : {}),
           ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
           ...(result.usage ? { usage: result.usage } : {}),
         },

@@ -3,7 +3,7 @@
  *
  * When `vite dev` runs outside WKWebView there is no Swift bridge, so this
  * seeds the store with a representative session and replays a fake stream to
- * exercise ReasoningBlock / MarkdownBlock / ToolCallRow live states.
+ * exercise PartsTimeline / MarkdownBlock / ToolCallRow live states.
  * It is a no-op inside the app bundle unless explicitly invoked.
  */
 
@@ -20,8 +20,8 @@ const ANSWER = `## WKWebView 渲染包
 \`\`\`ts
 window.NativeBridge.dispatch(JSON.stringify({
   v: 1,
-  type: "appendChunk",
-  payload: { messageId: "a1", delta: "…", target: "content" },
+  type: "upsertMessage",
+  payload: { message: { id: "a1", role: "assistant", order: 1, content: "", streamState: "streaming", parts: [] } },
 }));
 \`\`\`
 `;
@@ -32,6 +32,29 @@ const REASONING =
 export function seedDemoStream(bridge: NativeBridgeHandle): void {
   const { store } = bridge;
 
+  const toolPart = {
+    kind: "tool" as const,
+    partId: "t1",
+    callId: "t1",
+    toolName: "read",
+    args: {},
+    status: "success" as const,
+    result: "WebAssets/index.html → 200 OK",
+    startedAt: new Date().toISOString(),
+  };
+
+  const base: ChatMessage = {
+    id: "a1",
+    role: "assistant",
+    order: 1,
+    content: "",
+    streamState: "streaming",
+    parts: [],
+    mode: "chat",
+    modelId: "demo-model",
+    createdAt: new Date().toISOString(),
+  };
+
   store.setMessages([
     {
       id: "u1",
@@ -41,31 +64,30 @@ export function seedDemoStream(bridge: NativeBridgeHandle): void {
       streamState: "done",
     },
     {
-      id: "a1",
+      id: "t1",
       role: "assistant",
       order: 1,
       content: "",
-      reasoning: "",
-      streamState: "streaming",
-    },
-    {
-      id: "t1",
-      role: "tool",
-      order: 2,
-      content: "WebAssets/index.html → 200 OK",
-      toolName: "read",
-      toolStatus: "succeeded",
       streamState: "done",
+      parts: [toolPart],
     },
-  ] satisfies ChatMessage[]);
+    base,
+  ]);
 
-  // Replay a fake reasoning + answer stream, chunk by chunk.
-  const chunk = (target: "content" | "reasoning", text: string, delay = 14): Promise<void> =>
+  const streamPart = (kind: "content" | "reasoning", text: string, delay = 14): Promise<void> =>
     new Promise((resolve) => {
       let i = 0;
+      const partId = kind === "content" ? "p-content" : "p-reasoning";
       const timer = setInterval(() => {
         i += 2;
-        store.appendChunk("a1", text.slice(Math.max(0, i - 2), i), target);
+        const nextText = text.slice(0, i);
+        const parts = kind === "content"
+          ? [
+              { kind: "reasoning" as const, partId: "p-reasoning", text: REASONING },
+              { kind: "text" as const, partId: "p-content", text: nextText },
+            ]
+          : [{ kind: "reasoning" as const, partId: "p-reasoning", text: nextText }];
+        store.upsertMessage({ ...base, parts });
         if (i >= text.length) {
           clearInterval(timer);
           resolve();
@@ -73,9 +95,19 @@ export function seedDemoStream(bridge: NativeBridgeHandle): void {
       }, delay);
     });
 
-  void chunk("reasoning", REASONING).then(() =>
-    chunk("content", ANSWER).then(() =>
-      store.finishStream("a1", { promptTokens: 312, completionTokens: 548, totalTokens: 860 }),
+  void streamPart("reasoning", REASONING).then(() =>
+    streamPart("content", ANSWER).then(() =>
+      store.upsertMessage({
+        ...base,
+        streamState: "done",
+        completedAt: new Date().toISOString(),
+        usage: { promptTokens: 312, completionTokens: 548, totalTokens: 860 },
+        parts: [
+          { kind: "reasoning", partId: "p-reasoning", text: REASONING },
+          toolPart,
+          { kind: "text", partId: "p-content", text: ANSWER },
+        ],
+      }),
     ),
   );
 }

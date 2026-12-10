@@ -47,6 +47,7 @@ import {
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
+import { ensureAssistantParts } from "./assistant-parts.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 
 export interface MastraEngineDeps {
@@ -1563,16 +1564,22 @@ export class MastraChatEngine {
         // with no closing prose used to be dropped entirely here, so the
         // generated image vanished once the user switched sessions.
         const liveSnap = !signal?.aborted ? this.deps.bus.getActiveStream(session.id) : undefined;
-        const parts = liveSnap?.parts ?? [];
-        const hasTurnContent =
-          fullText.trim().length > 0 || parts.length > 0 || (liveSnap?.tools.length ?? 0) > 0;
+        const persistedContent = pupAutoImage ? "" : fullText;
+        const parts = ensureAssistantParts({
+          id: assistantMessageId,
+          parts: liveSnap?.parts ?? [],
+          content: persistedContent,
+          reasoning: fullReasoning || liveSnap?.reasoning || "",
+          tools: liveSnap?.tools ?? [],
+        });
+        const hasTurnContent = persistedContent.trim().length > 0 || parts.length > 0;
         if (!signal?.aborted && hasTurnContent) {
           await this.deps.store.appendMessage({
             sessionId: session.id,
             role: "assistant",
             mode: "chat",
             platform: input.platform,
-            content: pupAutoImage ? "" : fullText,
+            content: persistedContent,
             metadata: {
               engine: "mastra",
               modelId: resolved.modelId,
@@ -1585,10 +1592,6 @@ export class MastraChatEngine {
               ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
               ...(collectedFiles.length > 0 ? { files: collectedFiles } : {}),
               ...(parts.length ? { parts, partsVersion: 1 } : {}),
-              ...(fullReasoning || liveSnap?.reasoning
-                ? { reasoning: fullReasoning || liveSnap?.reasoning }
-                : {}),
-              ...(liveSnap?.tools.length ? { tools: liveSnap.tools } : {}),
             },
           });
         }
@@ -1596,13 +1599,11 @@ export class MastraChatEngine {
         if (!signal?.aborted) {
           this.deps.bus.emit(session.id, "message.completed", {
             messageId: assistantMessageId,
-            content: pupAutoImage ? "" : fullText,
+            content: persistedContent,
             engine: "mastra",
             modelId: resolved.modelId,
             usage: validUsage,
-            ...(this.deps.bus.getActiveStream(session.id)?.parts.length
-              ? { parts: this.deps.bus.getActiveStream(session.id)!.parts }
-              : {}),
+            ...(parts.length ? { parts } : {}),
             ...(fullReasoning ? { reasoning: fullReasoning } : {}),
           });
         }

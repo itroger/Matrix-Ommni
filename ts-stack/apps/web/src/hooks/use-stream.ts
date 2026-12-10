@@ -4,7 +4,6 @@ import {
   type ConnectionState,
   countPersistedMessageRows,
   finalizeRunningParts,
-  finalizeRunningTools,
   type MCPToolSummary,
   type OmniClient,
   type OmniStreamState,
@@ -196,7 +195,6 @@ export function useStream(
           mode: current.mode,
           content,
           ...(attachments?.length ? { attachments } : {}),
-          tools: [],
           parts: [],
           diffs: [],
           streaming: false,
@@ -296,11 +294,6 @@ export function useStream(
           ...m,
           streaming: false,
           completedAtMs,
-          tools: finalizeRunningTools(
-            m.tools,
-            "用户已中断，未收到工具结果",
-            completedAtMs,
-          ),
           parts: finalizeRunningParts(m.parts, "用户已中断，未收到工具结果", completedAtMs),
         };
       }),

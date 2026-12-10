@@ -6,6 +6,7 @@ import type {
   MessageRole,
   ModelTier,
   Session,
+  TranscriptPart,
 } from "@matrix-agent/shared-types";
 
 /** Maps a `sessions` row onto the public `Session` shape. */
@@ -31,16 +32,78 @@ export function mapSessionRow(row: Record<string, unknown>): Session {
   };
 }
 
+/**
+ * Rebuilds the ordered parts of an assistant row persisted before
+ * `metadata.parts` existed. Only the server read boundary needs this: every
+ * client/render path consumes `metadata.parts` unconditionally.
+ */
+function legacyAssistantParts(
+  id: string,
+  content: string,
+  metadata: Record<string, unknown>,
+): TranscriptPart[] {
+  const parts: TranscriptPart[] = [];
+  const reasoning = typeof metadata.reasoning === "string" ? metadata.reasoning : "";
+  if (reasoning) {
+    parts.push({ kind: "reasoning", partId: `${id}:reasoning`, text: reasoning });
+  }
+
+  const rawTools = Array.isArray(metadata.tools) ? metadata.tools : [];
+  rawTools.forEach((raw, index) => {
+    if (!raw || typeof raw !== "object") return;
+    const tool = raw as Record<string, unknown>;
+    const callId =
+      typeof tool.callId === "string" && tool.callId ? tool.callId : `${id}:tool:${index}`;
+    const status =
+      tool.status === "error" || tool.status === "running" ? tool.status : "success";
+    const args =
+      tool.args && typeof tool.args === "object" && !Array.isArray(tool.args)
+        ? (tool.args as Record<string, unknown>)
+        : {};
+    parts.push({
+      kind: "tool",
+      partId: callId,
+      callId,
+      toolName: typeof tool.toolName === "string" ? tool.toolName : "tool",
+      args,
+      status,
+      ...(tool.result !== undefined ? { result: tool.result } : {}),
+      startedAt: typeof tool.startedAt === "string" ? tool.startedAt : new Date(0).toISOString(),
+      ...(typeof tool.completedAt === "string" ? { completedAt: tool.completedAt } : {}),
+    });
+  });
+
+  if (content) {
+    parts.push({ kind: "text", partId: `${id}:content`, text: content });
+  }
+  return parts;
+}
+
 /** Maps a `messages` row onto the public `Message` shape. */
 export function mapMessageRow(row: Record<string, unknown>): Message {
+  const role = row.role as MessageRole;
+  const content = String(row.content);
+  const metadata = { ...((row.metadata as Record<string, unknown>) ?? {}) };
+  // Single projection boundary: legacy rows are normalized to ordered parts
+  // here so no downstream client needs a parts-less fallback.
+  if (role === "assistant") {
+    const stored = metadata.parts;
+    if (!Array.isArray(stored) || stored.length === 0) {
+      metadata.parts = legacyAssistantParts(String(row.id), content, metadata);
+    }
+    // The projection is now the single output track: legacy flattened fields
+    // no longer cross the server read boundary.
+    delete metadata.tools;
+    delete metadata.reasoning;
+  }
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
-    role: row.role as MessageRole,
+    role,
     mode: row.mode as InteractionMode,
     platform: row.platform ? (row.platform as ClientPlatform) : undefined,
-    content: String(row.content),
-    metadata: (row.metadata as Record<string, unknown>) ?? {},
+    content,
+    metadata,
     createdAt: new Date(String(row.created_at)).toISOString(),
   };
 }

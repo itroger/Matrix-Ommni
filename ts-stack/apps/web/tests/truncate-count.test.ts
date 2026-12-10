@@ -8,7 +8,6 @@ function entry(patch: Partial<TranscriptEntry> & { id: string }): TranscriptEntr
     mode: "code",
     engine: "opencode",
     content: "",
-    tools: [],
     parts: [],
     diffs: [],
     streaming: false,
