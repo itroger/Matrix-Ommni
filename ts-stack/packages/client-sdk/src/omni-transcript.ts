@@ -58,14 +58,11 @@ export interface TranscriptEntry {
   completedAtMs?: number;
 }
 
-const PLACEHOLDER_AUTH_TOKEN = "change-me-in-tailscale-or-local";
-
 /**
- * Blank/placeholder tokens must never reach the Authorization header.
+ * Blank tokens must never reach the Authorization header.
  */
 export function normalizeAuthToken(raw?: string): string | undefined {
-  const token = raw?.trim();
-  return token && token !== PLACEHOLDER_AUTH_TOKEN ? token : undefined;
+  return raw?.trim() || undefined;
 }
 
 /**

@@ -89,10 +89,10 @@ cd ts-stack && bun install
 
 ### 安全默认值
 
-- 默认仅监听 `127.0.0.1`；绑定 `0.0.0.0` / Tailscale 前必须设置非占位 `OMNI_AUTH_TOKEN`，否则服务拒绝启动。
+- 默认仅监听 `127.0.0.1`；绑定 `0.0.0.0` / Tailscale 前必须设置非空 `OMNI_AUTH_TOKEN`，否则服务拒绝启动。
 - 所有请求都会校验 `Host` 只能是 `127.0.0.1` / `localhost` / `[::1]`（或显式配置的绑定地址），用于阻断 DNS rebinding；浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 3000、3001）。
 - 通过 Tailscale / 局域网访问（`OMNI_HOST=0.0.0.0`）时，还需用 `OMNI_ALLOWED_HOSTS` 显式列出手机实际访问的地址（逗号分隔的 IP / 主机名，如 `100.64.12.7`），否则手机请求携带的 `Host: 100.x.x.x:3000` 会被 403 拦截；该列表不接受通配符，避免把 DNS rebinding 防线整体打开。
-- 本地模式也会生成 Bearer token：首次启动写入 macOS 钥匙串（service `com.matrix-agent.server`，account `local-api-token`），`/api/*` 与 SSE 均需携带；CLI/Web/macOS 会自动读取，也可用非占位 `OMNI_AUTH_TOKEN` 覆盖。旧版本写在 `~/Library/Logs/matrix-agent/auth-token` 的 token 会在下次启动时自动迁移进钥匙串并删除该文件（日志目录会被 sysdiagnose / 日志清理工具收集，不适合放密钥）。
+- 本地模式也会生成 Bearer token：首次启动写入 macOS 钥匙串（service `com.matrix-agent.server`，account `local-api-token`），`/api/*` 与 SSE 均需携带；CLI/Web/macOS 会自动读取，也可用非空 `OMNI_AUTH_TOKEN` 覆盖。token 只从钥匙串读取，不再回退到旧的 `~/Library/Logs/matrix-agent/auth-token` 明文文件。
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
 - RAG 入库与工作区浏览器共用同一套允许目录（`OMNI_WORKSPACE_ROOTS`，默认 `$HOME`），没有独立的 RAG 白名单；`.env*`、`*.pem`、`id_*` 等敏感文件会被拒绝入库，防止私密内容经检索泄露。
 - Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/mastra/matrix/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。

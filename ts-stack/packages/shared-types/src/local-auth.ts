@@ -1,7 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 /**
  * Single source of truth for how local clients discover the agent-server
@@ -13,19 +10,6 @@ import { join } from "node:path";
  */
 export const LOCAL_AUTH_KEYCHAIN_SERVICE = "com.matrix-agent.server";
 export const LOCAL_AUTH_KEYCHAIN_ACCOUNT = "local-api-token";
-
-/**
- * Pre-Keychain storage location. `~/Library/Logs` is swept by sysdiagnose,
- * feedback tools and log-cleanup scripts, so the file is read only once for
- * migration into the Keychain and then removed (by the agent-server).
- */
-export const LEGACY_AUTH_TOKEN_FILE = join(
-  homedir(),
-  "Library",
-  "Logs",
-  "matrix-agent",
-  "auth-token",
-);
 
 /**
  * Quotes a value for `security`'s interactive command parser. Tokens are
@@ -92,20 +76,7 @@ export function writeLocalAuthTokenToKeychain(token: string): void {
   );
 }
 
-/** Reads the legacy token file, or null if absent. Does not migrate. */
-export function readLegacyAuthTokenFile(): string | null {
-  try {
-    const token = readFileSync(LEGACY_AUTH_TOKEN_FILE, "utf8").trim();
-    return token || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Convenience for read-only clients (CLI / Web): Keychain first, falling back
- * to the legacy file during the migration window.
- */
+/** Convenience for read-only clients (CLI / Web). */
 export function readLocalAuthToken(): string | null {
-  return readLocalAuthTokenFromKeychain() ?? readLegacyAuthTokenFile();
+  return readLocalAuthTokenFromKeychain();
 }

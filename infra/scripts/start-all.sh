@@ -260,12 +260,10 @@ else
   echo "  [3/6] ⚠ port ${SERVER_PORT} still held by an old process; leaving it as-is"
 fi
 
-# Propagate the local API token to clients started by this script. A real
-# OMNI_AUTH_TOKEN is mirrored into the Keychain so native apps (which read it
-# via Security framework / `security`) stay in sync; otherwise reuse the
-# server-generated token. The legacy auth-token file under ~/Library/Logs is
-# migrated once and removed — that directory is swept by sysdiagnose and log
-# cleanup tooling and must not hold secrets.
+# Propagate the local API token to clients started by this script. A
+# non-empty OMNI_AUTH_TOKEN is mirrored into the Keychain so native apps
+# (which read it via Security framework / `security`) stay in sync; otherwise
+# reuse the server-generated token.
 KEYCHAIN_SERVICE="com.matrix-agent.server"
 KEYCHAIN_ACCOUNT="local-api-token"
 store_keychain_token() {
@@ -278,20 +276,13 @@ store_keychain_token() {
     "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$escaped" \
     | security -i -q >/dev/null 2>&1 || true
 }
-if [ -n "${OMNI_AUTH_TOKEN:-}" ] && [ "${OMNI_AUTH_TOKEN}" != "change-me-in-tailscale-or-local" ]; then
+if [ -n "${OMNI_AUTH_TOKEN:-}" ]; then
   store_keychain_token "$OMNI_AUTH_TOKEN"
   # NOTE: never export this as NEXT_PUBLIC_* — Next.js inlines those into the
   # unauthenticated browser bundle. The web UI fetches it server-side via the
   # loopback-only /api/local-token route instead.
 else
   OMNI_AUTH_TOKEN="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '[:space:]' || true)"
-  if [ -z "$OMNI_AUTH_TOKEN" ] && [ -f "$LOG_DIR/auth-token" ]; then
-    OMNI_AUTH_TOKEN="$(tr -d '[:space:]' < "$LOG_DIR/auth-token")"
-    if [ -n "$OMNI_AUTH_TOKEN" ]; then
-      store_keychain_token "$OMNI_AUTH_TOKEN"
-      rm -f "$LOG_DIR/auth-token"
-    fi
-  fi
   if [ -n "$OMNI_AUTH_TOKEN" ]; then
     export OMNI_AUTH_TOKEN
   fi

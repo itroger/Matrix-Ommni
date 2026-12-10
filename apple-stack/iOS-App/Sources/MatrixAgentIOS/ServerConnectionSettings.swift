@@ -5,14 +5,11 @@ import Security
 
 /// Persistence for the user-configured backend connection (Tailscale / LAN
 /// address in UserDefaults; bearer token stored in the iOS Keychain with
-/// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). Any legacy plaintext
-/// token found in UserDefaults is migrated into the Keychain on first read
-/// and removed from UserDefaults.
+/// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
 @MainActor
 enum ServerConnectionSettings {
     private static let defaults = UserDefaults.standard
     private static let urlKey = "matrix.server.baseURL"
-    private static let legacyTokenKey = "matrix.server.authToken"
     private static let keychainService = "com.matrix-agent.ios.server"
     private static let keychainAccount = "authToken"
 
@@ -44,7 +41,7 @@ enum ServerConnectionSettings {
         savedConfiguration ?? .localDefault
     }
 
-    // MARK: - Keychain storage & one-time migration
+    // MARK: - Keychain storage
 
     private static var baseKeychainQuery: [String: Any] {
         [
@@ -55,15 +52,6 @@ enum ServerConnectionSettings {
     }
 
     private static func readTokenFromKeychain() -> String? {
-        // Automatic one-time migration from legacy plaintext UserDefaults storage.
-        if let legacy = defaults.string(forKey: legacyTokenKey) {
-            defaults.removeObject(forKey: legacyTokenKey)
-            if !legacy.isEmpty {
-                saveTokenToKeychain(legacy)
-                return legacy
-            }
-        }
-
         var query = baseKeychainQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -80,7 +68,6 @@ enum ServerConnectionSettings {
     }
 
     private static func saveTokenToKeychain(_ token: String) {
-        defaults.removeObject(forKey: legacyTokenKey)
         let data = Data(token.utf8)
         let updateAttributes: [String: Any] = [
             kSecValueData as String: data,
@@ -99,7 +86,6 @@ enum ServerConnectionSettings {
     }
 
     private static func deleteTokenFromKeychain() {
-        defaults.removeObject(forKey: legacyTokenKey)
         SecItemDelete(baseKeychainQuery as CFDictionary)
     }
 }

@@ -47,7 +47,7 @@ swift build --triple arm64-apple-ios18.0-simulator \
 ```bash
 # 1. 监听所有接口 + 强制鉴权 token
 export OMNI_HOST=0.0.0.0
-export OMNI_AUTH_TOKEN="<非占位 token>"
+export OMNI_AUTH_TOKEN="<非空 token>"
 
 # 2. 允许手机访问时携带的 Host（Mac 的 Tailscale IP 或 MagicDNS 主机名）
 tailscale ip -4          # 例如 100.64.12.7
@@ -60,7 +60,7 @@ export OMNI_ALLOWED_ORIGINS="http://localhost:3000,http://100.64.12.7:3000"
 iOS 侧（App 内「服务器设置」已持久化保存，重启 App 自动重连）：
 
 1. 打开「…」→「服务器设置」，填 `http://100.64.12.7:3000` 与后端 `OMNI_AUTH_TOKEN`；
-2. 保存即写入 UserDefaults（`ServerConnectionSettings`），重启后自动使用；
+2. 保存即写入 iOS 钥匙串（`ServerConnectionSettings`），重启后自动使用；
 3. ATS 明文例外已在 `Resources/Info.plist` 声明（Tailscale 100.x 为裸 IP，无法用
    `NSExceptionDomains` 按域排除，故使用 `NSAllowsArbitraryLoads`；tailnet 外流量仍会被
    后端 Host 白名单 + Bearer token 拦截）。

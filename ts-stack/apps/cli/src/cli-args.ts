@@ -41,16 +41,13 @@ function parseTier(val?: string): ModelTier {
   return "local";
 }
 
-const PLACEHOLDER_AUTH_TOKEN = "change-me-in-tailscale-or-local";
-
 /**
  * CLI token resolution: an explicit env token wins, otherwise read the token
- * the agent server persists in the macOS Keychain (with a legacy log-file
- * fallback during migration).
+ * the agent server persists in the macOS Keychain.
  */
 function resolveLocalAuthToken(): string | undefined {
   const envToken = process.env.OMNI_AUTH_TOKEN?.trim();
-  if (envToken && envToken !== PLACEHOLDER_AUTH_TOKEN) return envToken;
+  if (envToken) return envToken;
   return readLocalAuthToken() ?? undefined;
 }
 

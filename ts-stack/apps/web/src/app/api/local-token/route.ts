@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic";
 /**
  * Serves the agent-server's local auth token to the same-origin web UI.
  * Host is restricted to loopback so DNS rebinding cannot read it. The token
- * itself lives in the macOS Keychain (legacy log-file fallback during
- * migration), so other local users cannot read it either.
+ * itself lives in the macOS Keychain, so other local users cannot read it
+ * either.
  */
 export async function GET(request: Request) {
   const hostname = normalizeHostHeader(request.headers.get("host"));

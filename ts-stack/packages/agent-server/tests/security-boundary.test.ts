@@ -207,7 +207,7 @@ describe("local API host allowlist", () => {
     expect(allowed.has("evil.example")).toBe(false);
   });
 
-  test("prefers an explicit auth token over the on-disk one", () => {
+  test("prefers an explicit auth token over the Keychain one", () => {
     expect(resolveLocalAuthToken("explicit-token")).toEqual({
       token: "explicit-token",
       persisted: true,
