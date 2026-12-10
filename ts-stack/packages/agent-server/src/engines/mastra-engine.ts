@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { Mastra } from "@mastra/core";
-import { Agent, type ToolsetsInput } from "@mastra/core/agent";
+import {
+  Agent,
+  type PublicStructuredOutputOptions,
+  type ToolsetsInput,
+} from "@mastra/core/agent";
+import { RequestContext } from "@mastra/core/request-context";
 import { createTool, type Tool } from "@mastra/core/tools";
 import type { UserContent } from "ai";
 import { z } from "zod";
@@ -14,6 +19,7 @@ import {
   type CoreConfig,
   type ModelRouter,
   type PgVectorStore,
+  type ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
@@ -149,8 +155,113 @@ function formatAttachmentBytes(bytes = 0): string {
     : `${Math.max(1, Math.round(bytes / 1024))}KB`;
 }
 
+/**
+ * Per-turn runtime values injected into the singleton Mastra `Agent` via
+ * `RequestContext` (Mastra v1's typed successor to `RuntimeContext`), so a
+ * single `Mastra` + `Agent` instance is reused across all turns instead of
+ * allocating `new Agent()` / `new Mastra()` per message.
+ */
+export interface ChatRequestContextValues {
+  sessionId: string;
+  modelTier: ModelTier;
+  resolved: ResolvedModel;
+  instructions: string;
+  pupAutoImage: boolean;
+  enableTools: boolean;
+  disableMemoryProcessors?: boolean;
+  signal?: AbortSignal;
+  deadline?: TurnDeadline;
+}
+
+/**
+ * Accepted schema types for structured output: either a Zod schema (with full
+ * compile-time inference via `z.infer`) or a JSON Schema 7 object (for HTTP
+ * API callers).
+ */
+export type StructuredOutputSchema = z.ZodTypeAny | Record<string, unknown>;
+
+export type InferStructuredOutput<TSchema extends StructuredOutputSchema> =
+  TSchema extends z.ZodTypeAny ? z.infer<TSchema> : Record<string, unknown>;
+
+export interface StructuredOutputUsage {
+  promptTokens: number;
+  completionTokens: number;
+}
+
+export interface StructuredOutputCallOptions<
+  TSchema extends StructuredOutputSchema = z.ZodTypeAny,
+> {
+  prompt: string | Array<{ role: "user"; content: UserContent }>;
+  /** Zod schema (or JSON Schema object) passed to Mastra `structuredOutput.schema`. */
+  output: TSchema;
+  instructions?: string;
+  /** Optional guidance specifically for the structured output pass. */
+  structuredInstructions?: string;
+  modelTier?: ModelTier;
+  localModelId?: string;
+  /** When supplied, binds `@mastra/memory` thread/resource context to the call. */
+  session?: Session;
+  /** Whether to expose Matrix memory/RAG/MCP tools during structured generation (default: false). */
+  enableTools?: boolean;
+  maxSteps?: number;
+  /**
+   * Controls Mastra `structuredOutput.jsonPromptInjection`. Defaults to `"auto"`
+   * so native JSON schema mode is used when supported and prompt injection is
+   * used automatically for local/OpenAI-compatible providers that lack it.
+   */
+  jsonPromptInjection?: boolean | "system" | "inline" | "auto";
+  errorStrategy?: "strict" | "warn" | "fallback";
+  fallbackValue?: InferStructuredOutput<TSchema>;
+  signal?: AbortSignal;
+}
+
+export interface StructuredGenerateResult<TOutput> {
+  object: TOutput;
+  text: string;
+  modelId: string;
+  provider: string;
+  usage?: StructuredOutputUsage;
+}
+
+export interface StructuredStreamResult<TOutput> {
+  objectStream: AsyncIterable<Partial<TOutput>>;
+  textStream: AsyncIterable<string>;
+  fullStream: AsyncIterable<unknown>;
+  object: Promise<TOutput>;
+  text: Promise<string>;
+  usage: Promise<StructuredOutputUsage | undefined>;
+  modelId: string;
+  provider: string;
+}
+
+const DEFAULT_CHAT_INSTRUCTIONS =
+  "You are Matrix Agent in Chat Mode (powered by Mastra). Be concise and helpful.";
+
+function normalizeUsage(
+  rawUsage: { inputTokens?: number; outputTokens?: number } | undefined,
+): StructuredOutputUsage | undefined {
+  if (
+    rawUsage &&
+    Number.isFinite(rawUsage.inputTokens) &&
+    Number.isFinite(rawUsage.outputTokens)
+  ) {
+    return {
+      promptTokens: Math.max(0, Math.trunc(rawUsage.inputTokens ?? 0)),
+      completionTokens: Math.max(0, Math.trunc(rawUsage.outputTokens ?? 0)),
+    };
+  }
+  return undefined;
+}
+
 export class MastraChatEngine {
   private readonly deps: MastraEngineDeps;
+  private readonly chatAgent: Agent<
+    "matrix-chat-assistant",
+    Record<string, Tool<any, any, any, any>>,
+    undefined,
+    ChatRequestContextValues
+  >;
+  private readonly mastra: Mastra;
   private readonly mastraToolParts = new Map<
     string,
     { messageId: string; part: Extract<TranscriptPart, { kind: "tool" }> }
@@ -158,6 +269,397 @@ export class MastraChatEngine {
 
   constructor(deps: MastraEngineDeps) {
     this.deps = deps;
+
+    // Singleton Chat Agent: dynamic fields resolve per-turn state from
+    // `RequestContext` so the same `Agent` + `Mastra` runtime is reused across
+    // all conversations and structured-output calls.
+    this.chatAgent = new Agent<
+      "matrix-chat-assistant",
+      Record<string, Tool<any, any, any, any>>,
+      undefined,
+      ChatRequestContextValues
+    >({
+      id: "matrix-chat-assistant",
+      name: "matrix-chat-assistant",
+      instructions: ({ requestContext }) =>
+        requestContext?.get("instructions") ?? DEFAULT_CHAT_INSTRUCTIONS,
+      model: ({ requestContext }) =>
+        requestContext?.get("resolved")?.model ??
+        this.deps.modelRouter.resolve("local", "chat").model,
+      tools: ({ requestContext }) => {
+        if (!requestContext) return {};
+        if (requestContext.get("pupAutoImage") || !requestContext.get("enableTools")) {
+          return {};
+        }
+        return this.buildMastraMemoryTools(
+          requestContext.get("sessionId"),
+          requestContext.get("modelTier"),
+          requestContext.get("signal"),
+          requestContext.get("deadline"),
+        );
+      },
+      memory: this.deps.memoryEngine.getMemory(),
+      inputProcessors: ({ requestContext }) => {
+        if (
+          requestContext?.get("pupAutoImage") ||
+          requestContext?.get("disableMemoryProcessors")
+        ) {
+          return [];
+        }
+        const resolved =
+          requestContext?.get("resolved") ??
+          this.deps.modelRouter.resolve("local", "chat");
+        return this.deps.memoryEngine.buildInputProcessors({
+          isLocal: resolved.isLocal,
+          summarizerModel: resolved.model,
+        });
+      },
+      ...(this.deps.voiceEngine ? { voice: this.deps.voiceEngine.getVoice() } : {}),
+    });
+
+    this.mastra = new Mastra({
+      agents: { matrixChat: this.chatAgent },
+      mcpServers: this.deps.mcpHub.getMastraMCPServers(),
+    });
+  }
+
+  /** Returns the singleton `Mastra` runtime instance reused across all turns. */
+  getMastra(): Mastra {
+    return this.mastra;
+  }
+
+  /** Returns the singleton chat `Agent` registered on the `Mastra` instance. */
+  getChatAgent() {
+    return this.mastra.getAgent("matrixChat");
+  }
+
+  /** Builds a typed `RequestContext` carrying per-turn state for the singleton agent. */
+  private createRequestContext(
+    values: ChatRequestContextValues,
+  ): RequestContext<ChatRequestContextValues> {
+    const requestContext = new RequestContext<ChatRequestContextValues>();
+    requestContext.set("sessionId", values.sessionId);
+    requestContext.set("modelTier", values.modelTier);
+    requestContext.set("resolved", values.resolved);
+    requestContext.set("instructions", values.instructions);
+    requestContext.set("pupAutoImage", values.pupAutoImage);
+    requestContext.set("enableTools", values.enableTools);
+    if (values.disableMemoryProcessors !== undefined) {
+      requestContext.set("disableMemoryProcessors", values.disableMemoryProcessors);
+    }
+    if (values.signal) {
+      requestContext.set("signal", values.signal);
+    }
+    if (values.deadline) {
+      requestContext.set("deadline", values.deadline);
+    }
+    return requestContext;
+  }
+
+  private buildStructuredOutputOptions<TSchema extends StructuredOutputSchema>(
+    options: StructuredOutputCallOptions<TSchema>,
+  ): PublicStructuredOutputOptions<InferStructuredOutput<TSchema>> {
+    const base = {
+      schema: options.output as PublicStructuredOutputOptions<
+        InferStructuredOutput<TSchema>
+      >["schema"],
+      jsonPromptInjection: options.jsonPromptInjection ?? "auto",
+      ...(options.structuredInstructions
+        ? { instructions: options.structuredInstructions }
+        : {}),
+    };
+
+    if (options.errorStrategy === "fallback") {
+      return {
+        ...base,
+        errorStrategy: "fallback",
+        fallbackValue: options.fallbackValue as InferStructuredOutput<TSchema>,
+      };
+    }
+
+    return {
+      ...base,
+      ...(options.errorStrategy ? { errorStrategy: options.errorStrategy } : {}),
+    };
+  }
+
+  /**
+   * Executes a non-streaming `Agent.generate()` call on the singleton `Mastra`
+   * agent with Zod (or JSON Schema) structured output validation (`structuredOutput`).
+   */
+  async generateStructured<TSchema extends StructuredOutputSchema>(
+    options: StructuredOutputCallOptions<TSchema>,
+  ): Promise<StructuredGenerateResult<InferStructuredOutput<TSchema>>> {
+    type TOutput = InferStructuredOutput<TSchema>;
+
+    const tier = options.modelTier ?? options.session?.modelTier ?? "local";
+    const resolved = this.deps.modelRouter.resolve(tier, "chat", options.localModelId);
+    const sessionId = options.session?.id ?? `structured-${crypto.randomUUID()}`;
+    const enableTools = Boolean(options.enableTools);
+    const instructions = options.instructions ?? DEFAULT_CHAT_INSTRUCTIONS;
+
+    const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, options.signal);
+    const requestContext = this.createRequestContext({
+      sessionId,
+      modelTier: tier,
+      resolved,
+      instructions,
+      pupAutoImage: false,
+      enableTools,
+      disableMemoryProcessors: !options.session,
+      signal: options.signal,
+      deadline,
+    });
+
+    const mcpTools = enableTools
+      ? this.buildMCPCoreTools(sessionId, options.signal, deadline)
+      : {};
+    const toolsets: ToolsetsInput =
+      Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
+
+    const maxTokens = resolved.isLocal
+      ? this.deps.config.MLX_MAX_TOKENS
+      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+
+    const managedAgent = this.mastra.getAgent("matrixChat");
+    const structuredOutput = this.buildStructuredOutputOptions(options);
+
+    const spanAttributes: Record<string, string | number | boolean> = {
+      sessionId,
+      modelId: resolved.modelId,
+      provider: resolved.provider,
+      structuredOutput: true,
+    };
+
+    const runGenerate = async (): Promise<StructuredGenerateResult<TOutput>> => {
+      deadline.suspend();
+      let deadlineResumed = false;
+      const resumeDeadlineOnce = () => {
+        if (!deadlineResumed) {
+          deadlineResumed = true;
+          deadline.resume();
+        }
+      };
+
+      try {
+        return await this.deps.modelRouter.executeWithGuard(
+          resolved,
+          `mastra:structured:generate:${sessionId}`,
+          async () => {
+            if (resolved.isLocal) {
+              if (resolved.provider === "mlx-vlm") {
+                await this.deps.vlmModels.ensureLoaded(resolved.modelId);
+              } else {
+                await this.deps.localModels.ensureLoaded(resolved.modelId);
+              }
+            }
+            resumeDeadlineOnce();
+
+            const result = await managedAgent.generate(options.prompt, {
+              requestContext,
+              structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
+              toolsets,
+              maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
+              ...(options.session
+                ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
+                : {}),
+              modelSettings: {
+                maxOutputTokens: maxTokens,
+                maxRetries: resolved.isLocal ? 0 : 2,
+              },
+              abortSignal: deadline.signal,
+            });
+
+            return {
+              object: result.object as TOutput,
+              text: result.text,
+              modelId: resolved.modelId,
+              provider: resolved.provider,
+              usage: normalizeUsage(result.usage),
+            };
+          },
+          { priority: "normal", signal: options.signal },
+        );
+      } finally {
+        resumeDeadlineOnce();
+      }
+    };
+
+    try {
+      if (this.deps.telemetry) {
+        return await this.deps.telemetry.withSpan(
+          "mastra.structured.generate",
+          spanAttributes,
+          runGenerate,
+        );
+      }
+      return await runGenerate();
+    } finally {
+      for (const key of Array.from(this.mastraToolParts.keys())) {
+        if (key.startsWith(`${sessionId}:`)) {
+          this.mastraToolParts.delete(key);
+        }
+      }
+      deadline.dispose();
+    }
+  }
+
+  /**
+   * Executes a streaming `Agent.stream()` call on the singleton `Mastra` agent
+   * with Zod (or JSON Schema) structured output (`structuredOutput`), exposing
+   * partial structured objects (`objectStream`) and the validated final `object`.
+   */
+  async streamStructured<TSchema extends StructuredOutputSchema>(
+    options: StructuredOutputCallOptions<TSchema>,
+  ): Promise<StructuredStreamResult<InferStructuredOutput<TSchema>>> {
+    type TOutput = InferStructuredOutput<TSchema>;
+
+    const tier = options.modelTier ?? options.session?.modelTier ?? "local";
+    const resolved = this.deps.modelRouter.resolve(tier, "chat", options.localModelId);
+    const sessionId = options.session?.id ?? `structured-${crypto.randomUUID()}`;
+    const enableTools = Boolean(options.enableTools);
+    const instructions = options.instructions ?? DEFAULT_CHAT_INSTRUCTIONS;
+
+    const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, options.signal);
+    const requestContext = this.createRequestContext({
+      sessionId,
+      modelTier: tier,
+      resolved,
+      instructions,
+      pupAutoImage: false,
+      enableTools,
+      disableMemoryProcessors: !options.session,
+      signal: options.signal,
+      deadline,
+    });
+
+    const mcpTools = enableTools
+      ? this.buildMCPCoreTools(sessionId, options.signal, deadline)
+      : {};
+    const toolsets: ToolsetsInput =
+      Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
+
+    const maxTokens = resolved.isLocal
+      ? this.deps.config.MLX_MAX_TOKENS
+      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+
+    const managedAgent = this.mastra.getAgent("matrixChat");
+    const structuredOutput = this.buildStructuredOutputOptions(options);
+
+    let resolveReady!: (handle: StructuredStreamResult<TOutput>) => void;
+    let rejectReady!: (err: unknown) => void;
+    const readyPromise = new Promise<StructuredStreamResult<TOutput>>((res, rej) => {
+      resolveReady = res;
+      rejectReady = rej;
+    });
+
+    const cleanup = () => {
+      for (const key of Array.from(this.mastraToolParts.keys())) {
+        if (key.startsWith(`${sessionId}:`)) {
+          this.mastraToolParts.delete(key);
+        }
+      }
+      deadline.dispose();
+    };
+
+    // Keep the modelRouter guard held for the full lifetime of the stream so
+    // local MLX weight swaps cannot interleave mid-generation.
+    void (async () => {
+      let settledReady = false;
+      deadline.suspend();
+      let deadlineResumed = false;
+      const resumeDeadlineOnce = () => {
+        if (!deadlineResumed) {
+          deadlineResumed = true;
+          deadline.resume();
+        }
+      };
+
+      try {
+        await this.deps.modelRouter.executeWithGuard(
+          resolved,
+          `mastra:structured:stream:${sessionId}`,
+          async () => {
+            if (resolved.isLocal) {
+              if (resolved.provider === "mlx-vlm") {
+                await this.deps.vlmModels.ensureLoaded(resolved.modelId);
+              } else {
+                await this.deps.localModels.ensureLoaded(resolved.modelId);
+              }
+            }
+            resumeDeadlineOnce();
+
+            const streamResult = await managedAgent.stream(options.prompt, {
+              requestContext,
+              structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
+              toolsets,
+              maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
+              ...(options.session
+                ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
+                : {}),
+              modelSettings: {
+                maxOutputTokens: maxTokens,
+                maxRetries: resolved.isLocal ? 0 : 2,
+              },
+              abortSignal: deadline.signal,
+            });
+
+            const objectPromise = Promise.resolve(streamResult.object) as Promise<TOutput>;
+            const textPromise = Promise.resolve(streamResult.text);
+            const usagePromise = Promise.resolve(streamResult.usage)
+              .then((raw) => normalizeUsage(raw))
+              .catch(() => undefined);
+
+            const wrapIterable = <T>(source: AsyncIterable<T>): AsyncIterable<T> => ({
+              async *[Symbol.asyncIterator]() {
+                for await (const item of source) {
+                  deadline.touch();
+                  if (options.signal?.aborted) break;
+                  yield item;
+                }
+              },
+            });
+
+            settledReady = true;
+            resolveReady({
+              objectStream: wrapIterable(
+                streamResult.objectStream as AsyncIterable<Partial<TOutput>>,
+              ),
+              textStream: wrapIterable(streamResult.textStream),
+              fullStream: wrapIterable(streamResult.fullStream),
+              object: objectPromise,
+              text: textPromise,
+              usage: usagePromise,
+              modelId: resolved.modelId,
+              provider: resolved.provider,
+            });
+
+            // Hold the guard until the stream completes, errors, or is aborted.
+            await Promise.race([
+              Promise.allSettled([objectPromise, textPromise]),
+              new Promise<void>((resolveAbort) => {
+                if (deadline.signal.aborted) {
+                  resolveAbort();
+                  return;
+                }
+                deadline.signal.addEventListener("abort", () => resolveAbort(), { once: true });
+              }),
+            ]);
+          },
+          { priority: "normal", signal: options.signal },
+        );
+      } catch (err) {
+        if (!settledReady) {
+          settledReady = true;
+          rejectReady(err);
+        }
+      } finally {
+        resumeDeadlineOnce();
+        cleanup();
+      }
+    })();
+
+    return readyPromise;
   }
 
   async handleMessage(
@@ -229,41 +731,28 @@ export class MastraChatEngine {
           .filter(Boolean)
           .join("\n\n");
 
-    // 2. Build native Mastra Memory tools + MCP tools (skipped in PUP
-    // auto-image mode: the captioner turn carries no tools).
+    // 2. Build per-turn RequestContext + MCP toolsets for the singleton Mastra
+    //    runtime (skipped in PUP auto-image mode: the captioner carries no tools).
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
-    const memoryTools = pupAutoImage
-      ? {}
-      : this.buildMastraMemoryTools(session.id, tier, signal, deadline);
     const mcpTools = pupAutoImage
       ? {}
       : this.buildMCPCoreTools(session.id, signal, deadline);
 
-    // 3. Instantiate a real Mastra runtime with `@mastra/memory` + Memory Processors
-    //    bound directly to the Chat Agent (omitted in PUP auto-image mode).
-    const chatAgent = new Agent({
-      id: "matrix-chat-assistant",
-      name: "matrix-chat-assistant",
+    const requestContext = this.createRequestContext({
+      sessionId: session.id,
+      modelTier: tier,
+      resolved,
       instructions,
-      model: resolved.model,
-      tools: memoryTools,
-      ...(!pupAutoImage
-        ? {
-            memory: this.deps.memoryEngine.getMemory(),
-            inputProcessors: this.deps.memoryEngine.buildInputProcessors({
-              isLocal: resolved.isLocal,
-              summarizerModel: resolved.model,
-            }),
-          }
-        : {}),
-      ...(this.deps.voiceEngine ? { voice: this.deps.voiceEngine.getVoice() } : {}),
+      pupAutoImage,
+      enableTools: !pupAutoImage,
+      disableMemoryProcessors: pupAutoImage,
+      signal,
+      deadline,
     });
 
-    const mastra = new Mastra({
-      agents: { matrixChat: chatAgent },
-      mcpServers: this.deps.mcpHub.getMastraMCPServers(),
-    });
-    const managedAgent = mastra.getAgent("matrixChat");
+    // 3. Reuse the singleton Mastra runtime + Chat Agent; per-turn model,
+    //    instructions, tools, and inputProcessors resolve from `requestContext`.
+    const managedAgent = this.mastra.getAgent("matrixChat");
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: assistantMessageId,
@@ -332,9 +821,10 @@ export class MastraChatEngine {
           Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
 
         // Stream natively through Mastra's `Agent.stream()` lifecycle with
-        // automatic thread management via `@mastra/memory`.
+        // automatic thread management via `@mastra/memory` and per-turn
+        // `RequestContext` injection on the singleton agent.
         const result = await managedAgent.stream(currentTurnInput, {
-          instructions,
+          requestContext,
           toolsets,
           maxSteps: 6,
           ...(!pupAutoImage

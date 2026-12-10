@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import { z } from "zod";
 import type { PgVectorStore } from "@matrix-agent/core-infra";
 import {
   EvalsBatchRequestSchema,
@@ -12,6 +13,7 @@ import {
   UpsertWorkingMemoryRequestSchema,
   VoiceTtsRequestSchema,
 } from "@matrix-agent/shared-types";
+import type { MastraChatEngine } from "../engines/mastra-engine.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
@@ -20,9 +22,26 @@ import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { streamToBuffer, type MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
+const AgentStructuredOutputRequestSchema = z.object({
+  prompt: z.string().trim().min(1).max(100_000),
+  /** JSON Schema object describing the expected structured output. */
+  outputSchema: z.record(z.unknown()),
+  instructions: z.string().max(20_000).optional(),
+  structuredInstructions: z.string().max(10_000).optional(),
+  modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).optional(),
+  localModelId: z.string().trim().min(1).optional(),
+  sessionId: z.string().trim().min(1).optional(),
+  enableTools: z.boolean().optional(),
+  maxSteps: z.number().int().min(1).max(10).optional(),
+  jsonPromptInjection: z.union([z.boolean(), z.enum(["system", "inline", "auto"])]).optional(),
+  errorStrategy: z.enum(["strict", "warn", "fallback"]).optional(),
+  fallbackValue: z.unknown().optional(),
+});
+
 export interface MastraRoutesDeps {
   store: PgVectorStore;
   memoryEngine?: MatrixMemoryEngine;
+  mastraEngine?: MastraChatEngine;
   workflowEngine: MatrixWorkflowEngine;
   ragEngine: MatrixRagEngine;
   networkEngine: MatrixAgentNetworkEngine;
@@ -41,7 +60,148 @@ export interface MastraRoutesDeps {
  * - OpenTelemetry Traces (`/api/v1/telemetry/traces`)
  */
 export function registerMastraRoutes(app: Hono, deps: MastraRoutesDeps): void {
-  const { store, memoryEngine, workflowEngine, ragEngine, networkEngine, evalsEngine, telemetry, voiceEngine } = deps;
+  const {
+    store,
+    memoryEngine,
+    mastraEngine,
+    workflowEngine,
+    ragEngine,
+    networkEngine,
+    evalsEngine,
+    telemetry,
+    voiceEngine,
+  } = deps;
+
+  // ---------------------------------------------------------------------------
+  // Mastra Structured Output (Agent.generate / Agent.stream on singleton Mastra)
+  // ---------------------------------------------------------------------------
+  if (mastraEngine) {
+    app.post("/api/v1/agent/generate", async (c) => {
+      const parsed = AgentStructuredOutputRequestSchema.safeParse(
+        await c.req.json().catch(() => ({})),
+      );
+      if (!parsed.success) {
+        return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+      }
+
+      const body = parsed.data;
+      const session = body.sessionId ? await store.getSession(body.sessionId) : null;
+      if (body.sessionId && !session) {
+        return c.json({ error: `Session "${body.sessionId}" not found` }, 404);
+      }
+
+      try {
+        const result = await mastraEngine.generateStructured({
+          prompt: body.prompt,
+          output: body.outputSchema,
+          instructions: body.instructions,
+          structuredInstructions: body.structuredInstructions,
+          modelTier: body.modelTier,
+          localModelId: body.localModelId,
+          session: session ?? undefined,
+          enableTools: body.enableTools,
+          maxSteps: body.maxSteps,
+          jsonPromptInjection: body.jsonPromptInjection,
+          errorStrategy: body.errorStrategy,
+          fallbackValue: body.fallbackValue as Record<string, unknown> | undefined,
+          signal: c.req.raw.signal,
+        });
+        return c.json(result);
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
+      }
+    });
+
+    app.post("/api/v1/agent/stream", async (c) => {
+      const parsed = AgentStructuredOutputRequestSchema.safeParse(
+        await c.req.json().catch(() => ({})),
+      );
+      if (!parsed.success) {
+        return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
+      }
+
+      const body = parsed.data;
+      const session = body.sessionId ? await store.getSession(body.sessionId) : null;
+      if (body.sessionId && !session) {
+        return c.json({ error: `Session "${body.sessionId}" not found` }, 404);
+      }
+
+      const abortController = new AbortController();
+      const onReqAbort = () => abortController.abort();
+      c.req.raw.signal.addEventListener("abort", onReqAbort, { once: true });
+
+      let handle: Awaited<ReturnType<MastraChatEngine["streamStructured"]>>;
+      try {
+        handle = await mastraEngine.streamStructured({
+          prompt: body.prompt,
+          output: body.outputSchema,
+          instructions: body.instructions,
+          structuredInstructions: body.structuredInstructions,
+          modelTier: body.modelTier,
+          localModelId: body.localModelId,
+          session: session ?? undefined,
+          enableTools: body.enableTools,
+          maxSteps: body.maxSteps,
+          jsonPromptInjection: body.jsonPromptInjection,
+          errorStrategy: body.errorStrategy,
+          fallbackValue: body.fallbackValue as Record<string, unknown> | undefined,
+          signal: abortController.signal,
+        });
+      } catch (err) {
+        c.req.raw.signal.removeEventListener("abort", onReqAbort);
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          500,
+        );
+      }
+
+      return streamSSE(c, async (sse) => {
+        sse.onAbort(() => {
+          abortController.abort();
+        });
+        try {
+          for await (const partial of handle.objectStream) {
+            if (abortController.signal.aborted) break;
+            await sse.writeSSE({
+              event: "object-delta",
+              data: JSON.stringify({ object: partial }),
+            });
+          }
+          if (!abortController.signal.aborted) {
+            const [object, text, usage] = await Promise.all([
+              handle.object,
+              handle.text,
+              handle.usage,
+            ]);
+            await sse.writeSSE({
+              event: "object-complete",
+              data: JSON.stringify({
+                object,
+                text,
+                modelId: handle.modelId,
+                provider: handle.provider,
+                usage,
+              }),
+            });
+          }
+        } catch (err) {
+          if (!abortController.signal.aborted) {
+            await sse.writeSSE({
+              event: "error",
+              data: JSON.stringify({
+                message: err instanceof Error ? err.message : String(err),
+              }),
+            });
+          }
+        } finally {
+          c.req.raw.signal.removeEventListener("abort", onReqAbort);
+        }
+      });
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // Mastra Memory (@mastra/memory — Working Memory, Semantic Recall, Threads, Processors)

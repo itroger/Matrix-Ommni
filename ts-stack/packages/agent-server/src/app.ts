@@ -47,6 +47,7 @@ export interface AgentServerRuntime {
   config: CoreConfig;
   store: PgVectorStore;
   memoryEngine: MatrixMemoryEngine;
+  mastraEngine: MastraChatEngine;
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
@@ -330,6 +331,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   registerMastraRoutes(app, {
     store,
     memoryEngine,
+    mastraEngine,
     workflowEngine,
     ragEngine,
     networkEngine,
@@ -411,5 +413,15 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     return { ok: true };
   };
 
-  return { app, config, store, memoryEngine, mcpHub, bus, voiceEngine, authorizeWebSocketRequest };
+  return {
+    app,
+    config,
+    store,
+    memoryEngine,
+    mastraEngine,
+    mcpHub,
+    bus,
+    voiceEngine,
+    authorizeWebSocketRequest,
+  };
 }

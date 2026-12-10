@@ -90,7 +90,7 @@ class InMemoryTestVector extends MastraVector {
 
   async query(params: QueryVectorParams): Promise<QueryResult[]> {
     const idx = this.indexes.get(params.indexName);
-    if (!idx) return [];
+    if (!idx || !params.queryVector) return [];
     const filter = params.filter as Record<string, unknown> | undefined;
     const scored: QueryResult[] = [];
     for (const [id, row] of idx.rows.entries()) {
@@ -421,13 +421,17 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
 
     const filtered = await filter.processLLMRequest({
       prompt,
+      model: {} as any,
+      stepNumber: 1,
+      state: {},
       steps: [],
       abort: (() => {
         throw new Error("aborted");
       }) as any,
       retryCount: 0,
     });
-    const serialized = JSON.stringify(filtered.prompt);
+    expect(filtered).toBeDefined();
+    const serialized = JSON.stringify(filtered!.prompt);
     expect(serialized).not.toContain("old-call-1");
     expect(serialized).toContain("recent-call-2");
   });
@@ -470,6 +474,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       messages,
       messageList,
       systemMessages: [],
+      state: {},
       abort: (() => {
         throw new Error("aborted");
       }) as any,
