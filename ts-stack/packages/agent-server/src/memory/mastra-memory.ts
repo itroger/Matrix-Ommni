@@ -187,6 +187,20 @@ export interface MatrixMemoryEngineDeps {
 }
 
 /**
+ * Creates the canonical `@mastra/pg` `PostgresStore` shared by `@mastra/memory`
+ * and the unified `Mastra` runtime (workflows, observability, scores, datasets,
+ * experiments, schedules, background tasks, channels, Studio / `@mastra/hono`).
+ */
+export function createMatrixMastraStorage(
+  config: Pick<CoreConfig, "DATABASE_URL">,
+): PostgresStore {
+  return new PostgresStore({
+    id: "matrix-mastra-storage",
+    connectionString: config.DATABASE_URL,
+  });
+}
+
+/**
  * `PgVector` subclass that automatically selects `halfvec` when `dimension > 2000`.
  *
  * PostgreSQL's pgvector extension caps HNSW/IVFFlat indexes on full-precision
@@ -383,13 +397,9 @@ export class MatrixMemoryEngine {
     this.telemetry = deps.telemetry;
     this.resourceId = deps.config.MEMORY_RESOURCE_ID || "matrix-default-user";
 
-    this.storage =
-      deps.storage ??
-      new PostgresStore({
-        id: "matrix-mastra-storage",
-        connectionString: deps.config.DATABASE_URL,
-      });
-    this.storageLabel = deps.storage ? "custom-storage" : "@mastra/pg:PostgresStore";
+    this.storage = deps.storage ?? createMatrixMastraStorage(deps.config);
+    this.storageLabel =
+      this.storage instanceof PostgresStore ? "@mastra/pg:PostgresStore" : "custom-storage";
 
     this.vector =
       deps.vector ??
@@ -472,6 +482,23 @@ export class MatrixMemoryEngine {
   /** Returns the underlying `@mastra/memory` `Memory` instance typed for `new Agent({ memory })`. */
   getMemory(): MastraMemory {
     return this.memory as unknown as MastraMemory;
+  }
+
+  /**
+   * Returns the underlying Mastra storage adapter (by default the `@mastra/pg`
+   * `PostgresStore`) so the unified `Mastra` runtime can share the same store
+   * and connection pool across memory, workflows, observability, datasets,
+   * schedules, scores, and Studio / `@mastra/hono`.
+   */
+  getStorage(): MastraCompositeStore | PostgresStore {
+    return this.storage;
+  }
+
+  /** Closes the underlying storage pool if owned by a `PostgresStore`. */
+  async close(): Promise<void> {
+    if (this.storage instanceof PostgresStore) {
+      await this.storage.close();
+    }
   }
 
   /** Returns the concrete `@mastra/memory` `Memory` instance for direct memory operations. */

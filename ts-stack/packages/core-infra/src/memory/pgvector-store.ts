@@ -76,8 +76,6 @@ import {
   insertEvalRun as insertEvalRunRow,
   insertTelemetrySpan as insertTelemetrySpanRow,
   listPersistedTelemetrySpans as listPersistedTelemetrySpanRows,
-  loadWorkflowSnapshot as loadWorkflowSnapshotRow,
-  upsertWorkflowSnapshot as upsertWorkflowSnapshotRow,
 } from "./pgvector-ops.ts";
 
 // Public types stay importable from this module (and from the package root).
@@ -402,20 +400,6 @@ export class PgVectorStore {
     if (this.opsSchemaReady) return;
     await ensureOpsSchemaRows(this.pool);
     this.opsSchemaReady = true;
-  }
-
-  async upsertWorkflowSnapshot(
-    workflowName: string,
-    runId: string,
-    snapshot: unknown,
-  ): Promise<void> {
-    await this.ensureOpsSchema();
-    await upsertWorkflowSnapshotRow(this.pool, workflowName, runId, snapshot);
-  }
-
-  async loadWorkflowSnapshot(workflowName: string, runId: string): Promise<unknown | null> {
-    await this.ensureOpsSchema();
-    return loadWorkflowSnapshotRow(this.pool, workflowName, runId);
   }
 
   async insertEvalRun(record: PersistedEvalRun): Promise<void> {

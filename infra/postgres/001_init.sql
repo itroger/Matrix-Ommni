@@ -115,15 +115,7 @@ CREATE TABLE IF NOT EXISTS push_devices (
 );
 
 -- 7. Mastra operational persistence, mirrors `ensureOpsSchema()`.
-CREATE TABLE IF NOT EXISTS workflow_snapshots (
-    workflow_name  TEXT NOT NULL,
-    run_id         TEXT NOT NULL,
-    snapshot       JSONB NOT NULL,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (workflow_name, run_id)
-);
-
+--    (Workflow snapshots and other Mastra storage domains are managed by `@mastra/pg` `PostgresStore`.)
 CREATE TABLE IF NOT EXISTS eval_runs (
     id             UUID PRIMARY KEY,
     source         TEXT NOT NULL,

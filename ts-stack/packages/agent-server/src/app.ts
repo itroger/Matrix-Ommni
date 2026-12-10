@@ -191,7 +191,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
 
   const mastra = createUnifiedMastra({
     config,
-    store,
+    storage: memoryEngine.getStorage(),
     mcpHub,
     deployer,
     telemetry,

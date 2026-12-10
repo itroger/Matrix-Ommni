@@ -1,7 +1,9 @@
 import { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
 import type { ObservabilityEntrypoint } from "@mastra/core/observability";
-import type { CoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
+import type { MastraCompositeStore } from "@mastra/core/storage";
+import type { PostgresStore } from "@mastra/pg";
+import type { CoreConfig } from "@matrix-agent/core-infra";
 import {
   createMatrixMastraAuth,
   type MatrixMastraAuthProvider,
@@ -14,6 +16,7 @@ import {
   type MatrixMastraLoggerBundle,
 } from "../logger/mastra-logger.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import { createMatrixMastraStorage } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import { createMatrixObservability } from "../observability/mastra-observability.ts";
 import {
@@ -21,12 +24,16 @@ import {
   type ScheduleLifecycleRecord,
 } from "../schedules/mastra-schedules.ts";
 import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
-import { createPostgresWorkflowStorage } from "../workflows/mastra-workflows.ts";
 import { createMastraDeployer } from "./deployer.ts";
 
 export interface UnifiedMastraDeps {
   config: CoreConfig;
-  store: PgVectorStore;
+  /**
+   * Shared Mastra storage adapter (typically `memoryEngine.getStorage()`, i.e.
+   * `@mastra/pg` `PostgresStore`). Defaults to a `PostgresStore` bound to
+   * `config.DATABASE_URL` when omitted.
+   */
+  storage?: MastraCompositeStore | PostgresStore;
   mcpHub: MatrixMCPHub;
   deployer?: IDeployer;
   telemetry?: MatrixTelemetry;
@@ -52,7 +59,7 @@ export interface UnifiedMastraDeps {
  * - Optional `@mastra/deployer-*` (`VercelDeployer` / `CloudflareDeployer` / `NetlifyDeployer`)
  */
 export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
-  const storage = createPostgresWorkflowStorage(deps.store);
+  const storage = deps.storage ?? createMatrixMastraStorage(deps.config);
   const deployer = deps.deployer ?? createMastraDeployer(deps.config);
   const observability =
     deps.observability ??
@@ -74,7 +81,9 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
   const backgroundTasksConfig = createMatrixBackgroundTasksConfig(deps.config);
 
   return new Mastra({
-    storage,
+    // Cast across bun's duplicate peer-dep `@mastra/core` `#private` nominal
+    // boundary when `storage` is a `@mastra/pg` `PostgresStore`.
+    storage: storage as unknown as NonNullable<ConstructorParameters<typeof Mastra>[0]>["storage"],
     observability,
     logger: loggerBundle.logger,
     loggerOptions: loggerBundle.loggerOptions,

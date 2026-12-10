@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { Mastra } from "@mastra/core";
-import { InMemoryStore } from "@mastra/core/storage";
+import { InMemoryStore, type MastraCompositeStore } from "@mastra/core/storage";
+import type { PostgresStore } from "@mastra/pg";
 import {
   createStep,
   createWorkflow,
@@ -28,7 +29,10 @@ import type {
   WorkflowSummary,
 } from "@matrix-agent/shared-types";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import {
+  createMatrixMastraStorage,
+  type MatrixMemoryEngine,
+} from "../memory/mastra-memory.ts";
 
 export type { WorkflowSummary, WorkflowStreamEventEnvelope };
 
@@ -62,6 +66,8 @@ export interface WorkflowDeps {
   mcpHub: MatrixMCPHub;
   /** Optional shared Mastra runtime (e.g. unified hub for Mastra Studio / @mastra/hono). */
   mastra?: Mastra;
+  /** Optional Mastra storage adapter when running standalone without a shared `mastra` instance. */
+  storage?: MastraCompositeStore | PostgresStore;
   /** Optional additional workflows registered at engine startup. */
   customWorkflows?: WorkflowRegistration[];
 }
@@ -93,8 +99,6 @@ export interface WorkflowRunStreamHandle {
   result: Promise<WorkflowRunOutcome>;
 }
 
-/** Max snapshots kept in the in-memory write-through cache (LRU evicted). */
-const SNAPSHOT_CACHE_LIMIT = 128;
 /** A run entry older than this is evicted from `activeRuns` / `runEvents`. */
 const ACTIVE_RUN_TTL_MS = 24 * 60 * 60_000;
 /** Max buffered stream events retained per run for late `watch()` subscribers. */
@@ -125,69 +129,6 @@ const TERMINAL_EVENT_TYPES = new Set([
   "workflow-step-suspended",
   "workflow-error",
 ]);
-
-/**
- * PostgreSQL write-through Mastra v1 storage adapter backed by `@mastra/core/storage`'s
- * `InMemoryStore` (full `getStore("workflows")` / v2 journal / fencing support) with
- * durable PostgreSQL snapshot persistence for `suspend()` / `resume()` across restarts.
- */
-export function createPostgresWorkflowStorage(store: PgVectorStore): InMemoryStore {
-  const backing = new InMemoryStore({ id: "matrix-workflow-storage" });
-  const wfStore = backing.stores.workflows;
-  if (wfStore) {
-    const origPersist = wfStore.persistWorkflowSnapshot.bind(wfStore);
-    const origLoad = wfStore.loadWorkflowSnapshot.bind(wfStore);
-    const cache = new Map<string, unknown>();
-
-    const touchCache = (key: string, value: unknown) => {
-      cache.delete(key);
-      cache.set(key, value);
-      while (cache.size > SNAPSHOT_CACHE_LIMIT) {
-        const oldest = cache.keys().next().value;
-        if (oldest === undefined) break;
-        cache.delete(oldest);
-      }
-    };
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (wfStore as any).persistWorkflowSnapshot = async (params: {
-      workflowName: string;
-      runId: string;
-      snapshot: unknown;
-      [key: string]: unknown;
-    }) => {
-      touchCache(`${params.workflowName}:${params.runId}`, params.snapshot);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await origPersist(params as any);
-      await store
-        .upsertWorkflowSnapshot(params.workflowName, params.runId, params.snapshot)
-        .catch(() => {});
-    };
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (wfStore as any).loadWorkflowSnapshot = async (params: {
-      workflowName: string;
-      runId: string;
-    }) => {
-      const local = await origLoad(params);
-      if (local) return local;
-      const key = `${params.workflowName}:${params.runId}`;
-      const cached = cache.get(key);
-      if (cached !== undefined) {
-        touchCache(key, cached);
-        return cached;
-      }
-      const persisted = await store
-        .loadWorkflowSnapshot(params.workflowName, params.runId)
-        .catch(() => null);
-      if (persisted !== null) {
-        touchCache(key, persisted);
-      }
-      return persisted;
-    };
-  }
-  return backing;
-}
 
 interface ActiveRunEntry {
   workflowId: string;
@@ -220,9 +161,14 @@ export class MatrixWorkflowEngine {
     if (deps.mastra) {
       this.mastra = deps.mastra;
     } else {
-      const snapshotStorage = createPostgresWorkflowStorage(deps.store);
+      const storage =
+        deps.storage ??
+        deps.memoryEngine?.getStorage() ??
+        (deps.config.DATABASE_URL
+          ? createMatrixMastraStorage(deps.config)
+          : new InMemoryStore({ id: "matrix-workflow-storage" }));
       this.mastra = new Mastra({
-        storage: snapshotStorage,
+        storage: storage as unknown as NonNullable<ConstructorParameters<typeof Mastra>[0]>["storage"],
       });
     }
 
@@ -512,9 +458,15 @@ export class MatrixWorkflowEngine {
       return existing;
     }
 
-    // Rehydrate suspended workflow run from PostgreSQL snapshot after server restart
+    // Rehydrate suspended workflow run from Mastra's storage adapter after server restart
     const wf = this.resolveRegisteredWorkflow(workflowId);
-    const snapshot = await this.deps.store.loadWorkflowSnapshot(workflowId, runId);
+    const wfStore = await this.mastra.getStorage()?.getStore("workflows");
+    const snapshot = wfStore
+      ? await wfStore.loadWorkflowSnapshot({
+          workflowName: wf.id || workflowId,
+          runId,
+        })
+      : null;
     if (!snapshot) {
       throw new Error(`Active workflow run "${runId}" not found for "${workflowId}"`);
     }

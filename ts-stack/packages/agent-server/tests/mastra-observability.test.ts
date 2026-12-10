@@ -62,11 +62,6 @@ function createMockLanguageModel(replyText: string) {
 
 function createFakePgStore(): PgVectorStore {
   return {
-    listWorkflowSnapshots: async () => [],
-    loadWorkflowSnapshot: async () => null,
-    saveWorkflowSnapshot: async () => {},
-    upsertWorkflowSnapshot: async () => {},
-    deleteWorkflowSnapshot: async () => {},
     insertTelemetrySpan: async () => {},
     listPersistedTelemetrySpans: async () => [],
     getPersistedTelemetryStats: async () => ({
@@ -295,7 +290,7 @@ describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra
 
     const mastra = createUnifiedMastra({
       config,
-      store: fakeStore,
+      storage: new InMemoryStore({ id: "obs-http-test-store" }),
       mcpHub,
       observability,
     });

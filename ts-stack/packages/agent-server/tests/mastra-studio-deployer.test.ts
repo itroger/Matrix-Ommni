@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CloudflareDeployer } from "@mastra/deployer-cloudflare";
 import { NetlifyDeployer } from "@mastra/deployer-netlify";
 import { VercelDeployer } from "@mastra/deployer-vercel";
+import { PostgresStore } from "@mastra/pg";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { createAgentServer } from "../src/app.ts";
 import {
@@ -143,6 +144,16 @@ describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integrat
     await runtime.ready;
 
     try {
+      // Unified Mastra shares the real @mastra/pg PostgresStore (and its pool/domains) with MatrixMemoryEngine
+      const mastraStorage = runtime.mastra.getStorage();
+      const memoryStorage = runtime.memoryEngine.getStorage();
+      expect(mastraStorage).toBeInstanceOf(PostgresStore);
+      expect(mastraStorage?.id).toBe(memoryStorage.id);
+      expect(mastraStorage?.stores).toBe(memoryStorage.stores as unknown);
+      expect((mastraStorage as unknown as PostgresStore).pool).toBe(
+        (memoryStorage as PostgresStore).pool,
+      );
+
       // Unified Mastra holds chat agent, network specialist/supervisor agents, workflows, and deployer
       expect(runtime.deployer).toBeInstanceOf(VercelDeployer);
       expect(Object.keys(runtime.mastra.listAgents())).toEqual(
@@ -286,6 +297,7 @@ describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integrat
       expect(traversalRes.status).toBe(403);
     } finally {
       await runtime.mcpHub.closeAll();
+      await runtime.memoryEngine.close();
       await runtime.store.close();
     }
   });
@@ -326,6 +338,7 @@ describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integrat
       expect(studioDisabled.status).toBe(404);
     } finally {
       await runtime.mcpHub.closeAll();
+      await runtime.memoryEngine.close();
       await runtime.store.close();
     }
   });

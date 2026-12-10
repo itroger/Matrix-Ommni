@@ -66,6 +66,7 @@ const shutdown = async () => {
   await runtime.backgroundTasksEngine.shutdown();
   await runtime.observability.shutdown();
   await runtime.mcpHub.closeAll();
+  await runtime.memoryEngine.close();
   await runtime.store.close();
   process.exit(0);
 };

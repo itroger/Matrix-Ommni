@@ -2,21 +2,12 @@ import type { Pool } from "pg";
 import type { PersistedEvalRun, PersistedTelemetrySpan } from "./pgvector-types.ts";
 
 /**
- * Creates the Mastra operational persistence tables (workflow snapshots, eval
- * runs, telemetry spans) if missing. Callers are expected to cache the result
- * (idempotent DDL, safe to re-run).
+ * Creates the Mastra operational persistence tables (eval runs, telemetry spans)
+ * if missing. Workflow snapshots and other Mastra storage domains are managed
+ * natively by `@mastra/pg` `PostgresStore`. Callers are expected to cache the
+ * result (idempotent DDL, safe to re-run).
  */
 export async function ensureOpsSchema(pool: Pool): Promise<void> {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS workflow_snapshots (
-      workflow_name TEXT NOT NULL,
-      run_id TEXT NOT NULL,
-      snapshot JSONB NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (workflow_name, run_id)
-    );
-  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS eval_runs (
       id UUID PRIMARY KEY,
@@ -49,38 +40,6 @@ export async function ensureOpsSchema(pool: Pool): Promise<void> {
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_telemetry_spans_start_time ON telemetry_spans (start_time DESC);
   `);
-}
-
-// ---------------------------------------------------------------------------
-// Workflow Snapshots
-// ---------------------------------------------------------------------------
-
-export async function upsertWorkflowSnapshot(
-  pool: Pool,
-  workflowName: string,
-  runId: string,
-  snapshot: unknown,
-): Promise<void> {
-  await pool.query(
-    `INSERT INTO workflow_snapshots (workflow_name, run_id, snapshot)
-     VALUES ($1, $2, $3::jsonb)
-     ON CONFLICT (workflow_name, run_id) DO UPDATE
-       SET snapshot = EXCLUDED.snapshot,
-           updated_at = NOW()`,
-    [workflowName, runId, JSON.stringify(snapshot)],
-  );
-}
-
-export async function loadWorkflowSnapshot(
-  pool: Pool,
-  workflowName: string,
-  runId: string,
-): Promise<unknown | null> {
-  const { rows } = await pool.query<{ snapshot: unknown }>(
-    `SELECT snapshot FROM workflow_snapshots WHERE workflow_name = $1 AND run_id = $2 LIMIT 1`,
-    [workflowName, runId],
-  );
-  return rows[0]?.snapshot ?? null;
 }
 
 // ---------------------------------------------------------------------------

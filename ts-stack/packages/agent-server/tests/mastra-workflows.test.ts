@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
+import { InMemoryStore } from "@mastra/core/storage";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { MockLanguageModelV2 } from "ai/test";
 import { Hono } from "hono";
@@ -38,6 +39,7 @@ function createHarness(options?: {
   workspaceRoot?: string;
   llmResponses?: string[];
   gitDirty?: boolean;
+  storage?: InMemoryStore;
 }) {
   const ws = options?.workspaceRoot ?? createTempWorkspace();
   const responses = options?.llmResponses ?? [
@@ -60,16 +62,9 @@ function createHarness(options?: {
 
   const savedMemories: Array<Record<string, unknown>> = [];
   const createdNotes: Array<Record<string, unknown>> = [];
-  const snapshots = new Map<string, unknown>();
 
   const store = {
     ensureOpsSchema: async () => {},
-    upsertWorkflowSnapshot: async (wfName: string, runId: string, snapshot: unknown) => {
-      snapshots.set(`${wfName}:${runId}`, snapshot);
-    },
-    loadWorkflowSnapshot: async (wfName: string, runId: string) => {
-      return snapshots.get(`${wfName}:${runId}`) ?? null;
-    },
     getWorkingMemory: async () => "用户偏好：注重架构清晰与端到端测试。",
     saveMemory: async (entry: Record<string, unknown>) => {
       savedMemories.push(entry);
@@ -125,6 +120,7 @@ function createHarness(options?: {
     store: store as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     mcpHub: mcpHub as any,
+    storage: options?.storage,
   });
 
   return {
@@ -132,7 +128,6 @@ function createHarness(options?: {
     ws,
     savedMemories,
     createdNotes,
-    snapshots,
     getLlmCallCount: () => callIndex,
   };
 }
@@ -246,6 +241,32 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     });
     expect(createdNotes).toHaveLength(0);
     expect(savedMemories).toHaveLength(0);
+  });
+
+  test("rehydrates and resumes a suspended workflow run from shared Mastra storage across engine instances", async () => {
+    const sharedStorage = new InMemoryStore({ id: "shared-wf-rehydrate-store" });
+    const first = createHarness({ storage: sharedStorage });
+
+    const started = await first.engine.startWorkflow("daily-briefing", { modelTier: "local" });
+    expect(started.status).toBe("suspended");
+
+    // Simulate a server restart with a brand-new engine sharing the same Mastra storage
+    const restarted = createHarness({ storage: sharedStorage, workspaceRoot: first.ws });
+    expect(restarted.engine.getRunState(started.runId)).toBeNull();
+
+    const resumed = await restarted.engine.resumeWorkflow(
+      "daily-briefing",
+      started.runId,
+      "save-to-notes",
+      { approved: true, customTitle: "重启后恢复的晨报" },
+    );
+    expect(resumed.status).toBe("success");
+    expect(resumed.result).toMatchObject({
+      savedToNotes: true,
+      savedToMemory: true,
+      title: "重启后恢复的晨报",
+      approved: true,
+    });
   });
 
   test("workspace-audit runs parallel scanners, foreach module inspection, deep/quick branch, and nested archive", async () => {
