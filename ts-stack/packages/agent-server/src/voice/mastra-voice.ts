@@ -18,7 +18,6 @@ import type {
   VoiceStatus,
   VoiceSttResult,
 } from "@matrix-agent/shared-types";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export type VoiceAudioFormat = "mp3" | "wav" | "opus" | "pcm";
 
@@ -993,7 +992,6 @@ export class RealtimeVoiceProvider extends MastraVoice<
 export interface MatrixVoiceEngineDeps {
   config: CoreConfig;
   modelRouter?: ModelRouter;
-  telemetry?: MatrixTelemetry;
   fetchImpl?: typeof globalThis.fetch;
 }
 
@@ -1008,7 +1006,6 @@ export interface SynthesizeSpeechResult {
 export class MatrixVoiceEngine {
   private readonly config: CoreConfig;
   private readonly modelRouter?: ModelRouter;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly sttProvider?: OpenAICompatibleSTTVoice;
   private readonly ttsProvider?: OpenAICompatibleTTSVoice | MacOSSayTTSVoice;
   private readonly voice: CompositeVoice;
@@ -1020,7 +1017,6 @@ export class MatrixVoiceEngine {
   constructor(deps: MatrixVoiceEngineDeps) {
     this.config = deps.config;
     this.modelRouter = deps.modelRouter;
-    this.telemetry = deps.telemetry;
 
     const openaiKey = deps.config.OPENAI_API_KEY?.trim() || "";
 
@@ -1168,16 +1164,7 @@ export class MatrixVoiceEngine {
       };
     };
 
-    if (!this.telemetry) return run();
-    return this.telemetry.withSpan(
-      "mastra.voice.stt",
-      {
-        provider: "openai-compatible",
-        model: this.config.VOICE_STT_MODEL,
-        language: options?.language ?? "auto",
-      },
-      () => run(),
-    );
+    return run();
   }
 
   async synthesize(
@@ -1215,17 +1202,7 @@ export class MatrixVoiceEngine {
       };
     };
 
-    if (!this.telemetry) return run();
-    return this.telemetry.withSpan(
-      "mastra.voice.tts",
-      {
-        provider: this.ttsProviderName,
-        model,
-        speaker,
-        textLength: text.length,
-      },
-      () => run(),
-    );
+    return run();
   }
 
   /**

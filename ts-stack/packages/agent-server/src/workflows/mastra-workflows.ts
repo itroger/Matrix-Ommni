@@ -291,7 +291,7 @@ export class MatrixWorkflowEngine {
     if (!reg) {
       throw new Error(`Workflow "${workflowId}" is not registered`);
     }
-    // Use Mastra's registry so storage & telemetry bindings stay attached
+    // Use Mastra's registry so storage bindings stay attached
     try {
       return this.mastra.getWorkflow(workflowId);
     } catch {

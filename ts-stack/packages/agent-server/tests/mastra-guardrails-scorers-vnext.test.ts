@@ -217,7 +217,6 @@ function createHarness(options?: {
     ragEngine: {} as any,
     networkEngine: {} as any,
     evalsEngine,
-    telemetry: { listSpans: () => [], getSummary: () => ({ totalSpans: 0, byOperation: {} }) } as any,
   });
 
   return {

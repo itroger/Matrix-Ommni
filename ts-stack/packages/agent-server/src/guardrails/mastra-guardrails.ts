@@ -16,7 +16,6 @@ import {
   type RegexRule,
 } from "@mastra/core/processors";
 import type { CoreConfig, ModelRouter } from "@matrix-agent/core-infra";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export type GuardrailRegexStrategy = "off" | "warn" | "redact" | "block";
 export type GuardrailInjectionStrategy = "off" | "warn" | "block" | "filter" | "rewrite";
@@ -130,7 +129,6 @@ export interface MatrixGuardrailsEngineDeps {
   >;
   modelRouter?: ModelRouter;
   guardrailModel?: MastraModelConfig;
-  telemetry?: MatrixTelemetry;
   customRules?: RegexRule[];
 }
 
@@ -213,7 +211,6 @@ export class MatrixGuardrailsEngine {
   private readonly maxProcessorRetries: number;
   private readonly modelRouter?: ModelRouter;
   private readonly explicitGuardrailModel?: MastraModelConfig;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly customRules: RegexRule[];
   private readonly events: GuardrailEvent[] = [];
 
@@ -235,7 +232,6 @@ export class MatrixGuardrailsEngine {
     this.maxProcessorRetries = cfg.GUARDRAILS_MAX_PROCESSOR_RETRIES ?? 1;
     this.modelRouter = deps.modelRouter;
     this.explicitGuardrailModel = deps.guardrailModel;
-    this.telemetry = deps.telemetry;
     this.customRules = deps.customRules ?? [];
   }
 
@@ -701,13 +697,6 @@ export class MatrixGuardrailsEngine {
       };
     };
 
-    if (this.telemetry) {
-      return this.telemetry.withSpan(
-        "mastra.guardrails.check",
-        { phase: params.phase, textLength: params.text.length },
-        runCheck,
-      );
-    }
     return runCheck();
   }
 }

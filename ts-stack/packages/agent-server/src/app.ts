@@ -1,5 +1,6 @@
 import type { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
+import type { Observability } from "@mastra/observability";
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -48,10 +49,7 @@ import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mcp/mastra-mcp.ts";
 import { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
-import {
-  createMatrixObservability,
-  type MatrixObservability,
-} from "./observability/mastra-observability.ts";
+import { createMatrixObservability } from "./observability/mastra-observability.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
@@ -72,7 +70,6 @@ import {
   normalizeHostHeader,
   resolveLocalAuthToken,
 } from "./security/local-access.ts";
-import { MatrixTelemetry } from "./telemetry/mastra-telemetry.ts";
 import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
 import { SessionBusyError, SessionTurnQueue } from "./turns/turn-queue.ts";
@@ -92,7 +89,8 @@ export interface AgentServerRuntime {
   memoryEngine: MatrixMemoryEngine;
   mastraEngine: MastraChatEngine;
   guardrailsEngine: MatrixGuardrailsEngine;
-  observability: MatrixObservability;
+  /** Native Mastra `Observability` subsystem (`@mastra/observability`); undefined when disabled. */
+  observability: Observability | undefined;
   datasetsEngine: MatrixDatasetsEngine;
   schedulesEngine: MatrixSchedulesEngine;
   backgroundTasksEngine: MatrixBackgroundTasksEngine;
@@ -158,20 +156,17 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // pending after a restart. Do not block startup if the DB is still warming up.
   void store.expireStaleApprovals().catch(() => {});
 
-  const telemetry = new MatrixTelemetry(store);
   const memoryEngine = new MatrixMemoryEngine({
     config,
     embedder,
     modelRouter,
-    telemetry,
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
-  const evalsEngine = new MatrixEvalsEngine({ store, telemetry, modelRouter });
-  const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter, telemetry });
+  const evalsEngine = new MatrixEvalsEngine({ store, modelRouter });
+  const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter });
   const voiceEngine = new MatrixVoiceEngine({
     config,
     modelRouter,
-    telemetry,
   });
 
   const configuredToken = config.OMNI_AUTH_TOKEN?.trim() ?? "";
@@ -179,7 +174,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const authEnabled = authResolution.persisted && authResolution.token.length > 0;
 
   const deployer = createMastraDeployer(config);
-  const observability = createMatrixObservability({ config, telemetry });
+  const observability = createMatrixObservability(config);
   const loggerBundle = createMatrixMastraLogger(config);
   const authProvider = createMatrixMastraAuth({
     config,
@@ -194,7 +189,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     storage: memoryEngine.getStorage(),
     mcpHub,
     deployer,
-    telemetry,
     observability,
     authProvider,
     loggerBundle,
@@ -203,25 +197,22 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
   registerScorersOnMastra(mastra, evalsEngine);
 
-  const datasetsEngine = new MatrixDatasetsEngine({ mastra, evalsEngine, telemetry });
+  const datasetsEngine = new MatrixDatasetsEngine({ mastra, evalsEngine });
   const schedulesEngine = new MatrixSchedulesEngine({
     mastra,
     config,
-    telemetry,
     lifecycleLog: scheduleLifecycleLog,
   });
   const backgroundTasksEngine = new MatrixBackgroundTasksEngine({
     mastra,
     config,
-    telemetry,
   });
-  const eventedWorkflowsEngine = new MatrixEventedWorkflowsEngine({ mastra, telemetry });
+  const eventedWorkflowsEngine = new MatrixEventedWorkflowsEngine({ mastra });
   const channelsEngine = new MatrixChannelsEngine({
     mastra,
     defaultProvider: channelProvider,
-    telemetry,
   });
-  const a2aHub = new MatrixA2AHub({ mastra, config, telemetry });
+  const a2aHub = new MatrixA2AHub({ mastra, config });
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -240,7 +231,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     allowedRoots: getAllowedWorkspaceRoots(config),
     embedder,
     modelRouter,
-    telemetry,
   });
 
   const networkEngine = new MatrixAgentNetworkEngine({
@@ -250,7 +240,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     mcpHub,
     ragEngine,
     evalsEngine,
-    telemetry,
   });
   registerNetworkAgentsOnMastra(mastra, networkEngine);
 
@@ -270,7 +259,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     networkEngine,
     evalsEngine,
     guardrailsEngine,
-    telemetry,
     voiceEngine,
     mastra,
   });
@@ -434,7 +422,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   }
 
   // ---------------------------------------------------------------------------
-  // Health & Telemetry
+  // Health & Observability
   // ---------------------------------------------------------------------------
   registerMastraRoutes(app, {
     store,
@@ -445,8 +433,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     ragEngine,
     networkEngine,
     evalsEngine,
-    telemetry,
-    observability,
     voiceEngine,
   });
   registerMastraExtendedRoutes(app, {

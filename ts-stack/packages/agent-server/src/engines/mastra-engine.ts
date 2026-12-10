@@ -41,7 +41,6 @@ import {
   type VNextSmoothConfig,
   type VNextStreamFormat,
 } from "../streaming/vnext-stream.ts";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
@@ -64,7 +63,6 @@ export interface MastraEngineDeps {
   evalsEngine?: MatrixEvalsEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
   streamReplayRegistry?: VNextStreamReplayRegistry;
-  telemetry?: MatrixTelemetry;
   voiceEngine?: MatrixVoiceEngine;
   /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
   mastra?: Mastra;
@@ -523,13 +521,6 @@ export class MastraChatEngine {
     const managedAgent = this.mastra.getAgent("matrixChat");
     const structuredOutput = this.buildStructuredOutputOptions(options);
 
-    const spanAttributes: Record<string, string | number | boolean> = {
-      sessionId,
-      modelId: resolved.modelId,
-      provider: resolved.provider,
-      structuredOutput: true,
-    };
-
     const runGenerate = async (): Promise<StructuredGenerateResult<TOutput>> => {
       deadline.suspend();
       let deadlineResumed = false;
@@ -585,13 +576,6 @@ export class MastraChatEngine {
     };
 
     try {
-      if (this.deps.telemetry) {
-        return await this.deps.telemetry.withSpan(
-          "mastra.structured.generate",
-          spanAttributes,
-          runGenerate,
-        );
-      }
       return await runGenerate();
     } finally {
       for (const key of Array.from(this.mastraToolParts.keys())) {
@@ -1062,14 +1046,6 @@ export class MastraChatEngine {
 
     let fullText = "";
 
-    // The OTel span must wrap the actual turn so it records real duration and
-    // captures exceptions thrown by the stream/generation lifecycle.
-    const spanAttributes: Record<string, string | number | boolean> = {
-      sessionId: session.id,
-      modelId: resolved.modelId,
-      provider: resolved.provider,
-    };
-
     const runTurn = async () => {
       // Suspend the idle deadline while waiting in the MLX serial queue and
       // while swapping/loading local model weights; resume once generation begins.
@@ -1462,16 +1438,7 @@ export class MastraChatEngine {
     };
 
     try {
-      if (this.deps.telemetry) {
-        // `withSpan` records the attributes object by reference once the wrapped
-        // fn resolves, so mutating it here persists `outputChars` into the span.
-        await this.deps.telemetry.withSpan("mastra.chat.turn", spanAttributes, async () => {
-          await runTurn();
-          spanAttributes.outputChars = fullText.length;
-        });
-      } else {
-        await runTurn();
-      }
+      await runTurn();
     } finally {
       // The turn has settled either way; drop the pending idle timer and any
       // orphaned tool-part entries left behind by aborted/throwing tools.

@@ -131,20 +131,6 @@ CREATE TABLE IF NOT EXISTS eval_runs (
 CREATE INDEX IF NOT EXISTS idx_eval_runs_created_at ON eval_runs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_eval_runs_session_id ON eval_runs (session_id);
 
-CREATE TABLE IF NOT EXISTS telemetry_spans (
-    trace_id      TEXT NOT NULL,
-    span_id       TEXT NOT NULL,
-    name          TEXT NOT NULL,
-    status        TEXT NOT NULL,
-    start_time    TIMESTAMPTZ NOT NULL,
-    duration_ms   INTEGER NOT NULL,
-    attributes    JSONB NOT NULL DEFAULT '{}'::jsonb,
-    error_message TEXT,
-    PRIMARY KEY (trace_id, span_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_telemetry_spans_start_time ON telemetry_spans (start_time DESC);
-
 -- Auto-update updated_at trigger on sessions
 CREATE OR REPLACE FUNCTION set_updated_at()
 RETURNS TRIGGER AS $$

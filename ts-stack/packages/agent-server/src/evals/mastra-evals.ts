@@ -43,7 +43,6 @@ import type {
   EvalMetricInfo,
   EvalMetricName,
 } from "@matrix-agent/shared-types";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 /**
  * Normalized per-metric result persisted in `EvalRunRecord.details`.
@@ -518,7 +517,6 @@ export interface EvaluateDatasetParams {
 
 export interface MatrixEvalsEngineOptions {
   store?: PgVectorStore;
-  telemetry?: MatrixTelemetry;
   modelRouter?: ModelRouter;
   judgeModel?: MastraModelConfig;
   defaultMetrics?: EvalMetricName[];
@@ -607,7 +605,6 @@ const MAX_EVAL_RECORDS = 100;
  */
 export class MatrixEvalsEngine {
   private readonly store?: PgVectorStore;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly modelRouter?: ModelRouter;
   private readonly explicitJudgeModel?: MastraModelConfig;
   private readonly defaultMetrics?: EvalMetricName[];
@@ -617,7 +614,6 @@ export class MatrixEvalsEngine {
 
   constructor(
     storeOrOptions?: PgVectorStore | MatrixEvalsEngineOptions,
-    telemetry?: MatrixTelemetry,
     modelRouter?: ModelRouter,
   ) {
     if (
@@ -626,13 +622,11 @@ export class MatrixEvalsEngine {
       !("insertEvalRun" in storeOrOptions)
     ) {
       this.store = storeOrOptions.store;
-      this.telemetry = storeOrOptions.telemetry;
       this.modelRouter = storeOrOptions.modelRouter;
       this.explicitJudgeModel = storeOrOptions.judgeModel;
       this.defaultMetrics = storeOrOptions.defaultMetrics;
     } else {
       this.store = storeOrOptions;
-      this.telemetry = telemetry;
       this.modelRouter = modelRouter;
     }
   }
@@ -952,16 +946,6 @@ export class MatrixEvalsEngine {
       return record;
     };
 
-    if (this.telemetry) {
-      return this.telemetry.withSpan(
-        "mastra.eval.run",
-        {
-          source: params.source,
-          modelId: params.modelId ?? "unknown",
-        },
-        runEval,
-      );
-    }
     return runEval();
   }
 
@@ -1078,16 +1062,6 @@ export class MatrixEvalsEngine {
       };
     };
 
-    if (this.telemetry) {
-      return this.telemetry.withSpan(
-        "mastra.eval.batch",
-        {
-          datasetName: params.datasetName ?? "unnamed-dataset",
-          itemCount: params.items.length,
-        },
-        runBatch,
-      );
-    }
     return runBatch();
   }
 

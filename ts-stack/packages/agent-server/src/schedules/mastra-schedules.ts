@@ -16,7 +16,6 @@ import {
   type WorkflowSchedule,
 } from "@mastra/core/schedules";
 import type { CoreConfig } from "@matrix-agent/core-infra";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export {
   AGENT_SCHEDULE_PREFIX,
@@ -44,7 +43,6 @@ export interface ScheduleLifecycleRecord {
 export interface MatrixSchedulesEngineDeps {
   mastra: Mastra;
   config: CoreConfig;
-  telemetry?: MatrixTelemetry;
   lifecycleLog?: ScheduleLifecycleRecord[];
 }
 
@@ -53,10 +51,9 @@ const MAX_LIFECYCLE_RECORDS = 100;
 /**
  * Builds the `schedules` lifecycle-hook configuration passed to `new Mastra({ schedules })`.
  * Captures every agent-schedule fire (`onPrepare`, `onFinish`, `onError`, `onAbort`)
- * into a shared ring buffer and optional telemetry spans.
+ * into a shared ring buffer.
  */
 export function createMatrixSchedulesConfig(deps?: {
-  telemetry?: MatrixTelemetry;
   lifecycleLog?: ScheduleLifecycleRecord[];
 }): {
   schedulesConfig: SchedulesConfig<Mastra>;
@@ -87,13 +84,6 @@ export function createMatrixSchedulesConfig(deps?: {
         event: "finish",
         timestamp: new Date().toISOString(),
       });
-      if (deps?.telemetry) {
-        await deps.telemetry.withSpan(
-          "mastra.schedule.finish",
-          { scheduleId: ctx.schedule.id, agentId: ctx.agentId },
-          async () => {},
-        );
-      }
     },
     onError: async (ctx) => {
       const message = ctx.error instanceof Error ? ctx.error.message : String(ctx.error);
@@ -104,13 +94,6 @@ export function createMatrixSchedulesConfig(deps?: {
         timestamp: new Date().toISOString(),
         error: message,
       });
-      if (deps?.telemetry) {
-        await deps.telemetry.withSpan(
-          "mastra.schedule.error",
-          { scheduleId: ctx.schedule.id, agentId: ctx.agentId, error: message },
-          async () => {},
-        );
-      }
     },
     onAbort: async (ctx) => {
       push({
@@ -135,13 +118,11 @@ export function createMatrixSchedulesConfig(deps?: {
 export class MatrixSchedulesEngine {
   private readonly mastra: Mastra;
   private readonly config: CoreConfig;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly lifecycleLog: ScheduleLifecycleRecord[];
 
   constructor(deps: MatrixSchedulesEngineDeps) {
     this.mastra = deps.mastra;
     this.config = deps.config;
-    this.telemetry = deps.telemetry;
     this.lifecycleLog = deps.lifecycleLog ?? [];
   }
 
@@ -155,18 +136,6 @@ export class MatrixSchedulesEngine {
       timezone: this.config.MASTRA_SCHEDULER_TIMEZONE,
       ...input,
     });
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.schedule.create",
-        {
-          scheduleId: schedule.id,
-          targetType: "agent",
-          agentId: schedule.agentId,
-          ...(schedule.cron ? { cron: schedule.cron } : {}),
-        },
-        async () => {},
-      );
-    }
     return schedule;
   }
 
@@ -175,18 +144,6 @@ export class MatrixSchedulesEngine {
       timezone: this.config.MASTRA_SCHEDULER_TIMEZONE,
       ...input,
     });
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.schedule.create",
-        {
-          scheduleId: schedule.id,
-          targetType: "workflow",
-          workflowId: schedule.workflowId,
-          ...(schedule.cron ? { cron: schedule.cron } : {}),
-        },
-        async () => {},
-      );
-    }
     return schedule;
   }
 

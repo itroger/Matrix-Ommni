@@ -3,7 +3,6 @@ import { Hono } from "hono";
 import type { AgentNetworkStreamEvent, ModelTier } from "@matrix-agent/shared-types";
 import { MatrixAgentNetworkEngine } from "../src/network/mastra-network.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
-import { MatrixTelemetry } from "../src/telemetry/mastra-telemetry.ts";
 
 function createDelegationMockModel(options?: { failStream?: boolean }) {
   let supervisorStep = 0;
@@ -136,7 +135,6 @@ function createDelegationMockModel(options?: { failStream?: boolean }) {
 }
 
 function createHarness(options?: { failStream?: boolean }) {
-  const telemetry = new MatrixTelemetry();
   const mockModel = createDelegationMockModel(options);
 
   const modelRouter = {
@@ -187,7 +185,6 @@ function createHarness(options?: { failStream?: boolean }) {
       query: async () => [],
     } as any,
     evalsEngine,
-    telemetry,
   });
 
   const app = new Hono();
@@ -198,15 +195,14 @@ function createHarness(options?: { failStream?: boolean }) {
     mcpHub: {} as any,
     networkEngine,
     evalsEngine,
-    telemetry,
   });
 
-  return { networkEngine, telemetry, app };
+  return { networkEngine, app };
 }
 
 describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
   test("streamTask emits delegation events, text deltas, and final evaluated network-result", async () => {
-    const { networkEngine, telemetry } = createHarness();
+    const { networkEngine } = createHarness();
     const handle = await networkEngine.streamTask({
       task: "结合知识库总结 Matrix-AI 架构",
       modelTier: "cloud-fast",
@@ -241,13 +237,10 @@ describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
     expect(resultEvent?.result?.delegatedAgents).toEqual(["researchAgent"]);
     expect(resultEvent?.result?.interactionHistory.researchAgent?.length).toBe(1);
     expect(resultEvent?.result?.evaluation.verdict).toBe("pass");
-
-    const spans = await telemetry.listSpans(10);
-    expect(spans.some((s) => s.name === "mastra.network.stream" && s.status === "ok")).toBe(true);
   });
 
-  test("streamTask emits network-error and marks OTel span error on model failure", async () => {
-    const { networkEngine, telemetry } = createHarness({ failStream: true });
+  test("streamTask emits network-error on model failure", async () => {
+    const { networkEngine } = createHarness({ failStream: true });
     const handle = await networkEngine.streamTask({
       task: "触发流式异常",
       modelTier: "cloud-fast",
@@ -262,11 +255,6 @@ describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
     expect(errorEvent).toBeDefined();
     expect(errorEvent?.error).toContain("Simulated network stream failure");
     expect(events.some((e) => e.type === "network-result")).toBe(false);
-
-    const spans = await telemetry.listSpans(10);
-    expect(spans.some((s) => s.name === "mastra.network.stream" && s.status === "error")).toBe(
-      true,
-    );
   });
 
   test("POST /api/v1/network/stream streams SSE events and rejects invalid payloads", async () => {

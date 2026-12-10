@@ -1,8 +1,8 @@
 import type { Pool } from "pg";
-import type { PersistedEvalRun, PersistedTelemetrySpan } from "./pgvector-types.ts";
+import type { PersistedEvalRun } from "./pgvector-types.ts";
 
 /**
- * Creates the Mastra operational persistence tables (eval runs, telemetry spans)
+ * Creates the Mastra operational persistence tables (eval runs)
  * if missing. Workflow snapshots and other Mastra storage domains are managed
  * natively by `@mastra/pg` `PostgresStore`. Callers are expected to cache the
  * result (idempotent DDL, safe to re-run).
@@ -23,22 +23,6 @@ export async function ensureOpsSchema(pool: Pool): Promise<void> {
   `);
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_eval_runs_created_at ON eval_runs (created_at DESC);
-  `);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS telemetry_spans (
-      trace_id TEXT NOT NULL,
-      span_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      status TEXT NOT NULL,
-      start_time TIMESTAMPTZ NOT NULL,
-      duration_ms INTEGER NOT NULL,
-      attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
-      error_message TEXT,
-      PRIMARY KEY (trace_id, span_id)
-    );
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_telemetry_spans_start_time ON telemetry_spans (start_time DESC);
   `);
 }
 
@@ -154,106 +138,5 @@ export async function getPersistedEvalSummary(
       details: (row.details as Record<string, unknown>) ?? {},
       createdAt: new Date(String(row.created_at)).toISOString(),
     })),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Telemetry Spans
-// ---------------------------------------------------------------------------
-
-export async function insertTelemetrySpan(
-  pool: Pool,
-  span: PersistedTelemetrySpan,
-): Promise<void> {
-  await pool.query(
-    `INSERT INTO telemetry_spans (trace_id, span_id, name, status, start_time, duration_ms, attributes, error_message)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
-     ON CONFLICT (trace_id, span_id) DO NOTHING`,
-    [
-      span.traceId,
-      span.spanId,
-      span.name,
-      span.status,
-      span.startTime,
-      Math.round(span.durationMs),
-      JSON.stringify(span.attributes ?? {}),
-      span.errorMessage ?? null,
-    ],
-  );
-}
-
-export async function listPersistedTelemetrySpans(
-  pool: Pool,
-  limit = 50,
-): Promise<PersistedTelemetrySpan[]> {
-  const safeLimit = Math.min(Math.max(limit, 1), 200);
-  const { rows } = await pool.query(
-    `SELECT * FROM telemetry_spans ORDER BY start_time DESC LIMIT $1`,
-    [safeLimit],
-  );
-  return rows.map((row) => ({
-    traceId: String(row.trace_id),
-    spanId: String(row.span_id),
-    name: String(row.name),
-    status: row.status === "error" ? "error" : "ok",
-    startTime: new Date(String(row.start_time)).toISOString(),
-    durationMs: Number(row.duration_ms ?? 0),
-    attributes: (row.attributes as Record<string, string | number | boolean>) ?? {},
-    errorMessage: row.error_message ? String(row.error_message) : undefined,
-  }));
-}
-
-export async function getPersistedTelemetryStats(
-  pool: Pool,
-): Promise<{
-  totalSpans: number;
-  errorCount: number;
-  avgDurationMs: number;
-  byOperation: Record<string, { count: number; avgDurationMs: number; errorCount: number }>;
-}> {
-  const [overallRes, groupedRes] = await Promise.all([
-    pool.query<{
-      total: string;
-      errors: string;
-      avg_ms: string | null;
-    }>(`
-      SELECT
-        COUNT(*)::text AS total,
-        COUNT(*) FILTER (WHERE status = 'error')::text AS errors,
-        AVG(duration_ms)::text AS avg_ms
-      FROM telemetry_spans
-    `),
-    pool.query<{
-      name: string;
-      count: string;
-      avg_ms: string | null;
-      errors: string;
-    }>(`
-      SELECT
-        name,
-        COUNT(*)::text AS count,
-        AVG(duration_ms)::text AS avg_ms,
-        COUNT(*) FILTER (WHERE status = 'error')::text AS errors
-      FROM telemetry_spans
-      GROUP BY name
-    `),
-  ]);
-
-  const byOperation: Record<string, { count: number; avgDurationMs: number; errorCount: number }> =
-    {};
-  for (const row of groupedRes.rows) {
-    byOperation[row.name] = {
-      count: Number(row.count),
-      avgDurationMs: row.avg_ms ? Math.round(Number(row.avg_ms)) : 0,
-      errorCount: Number(row.errors),
-    };
-  }
-
-  const overall = overallRes.rows[0];
-  return {
-    totalSpans: Number(overall?.total ?? 0),
-    errorCount: Number(overall?.errors ?? 0),
-    avgDurationMs: overall?.avg_ms ? Math.round(Number(overall.avg_ms)) : 0,
-    byOperation,
   };
 }

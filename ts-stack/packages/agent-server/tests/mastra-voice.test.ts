@@ -127,7 +127,6 @@ describe("MatrixVoiceEngine (@mastra/core/voice)", () => {
       ragEngine: {} as never,
       networkEngine: {} as never,
       evalsEngine: {} as never,
-      telemetry: {} as never,
       voiceEngine,
     });
 

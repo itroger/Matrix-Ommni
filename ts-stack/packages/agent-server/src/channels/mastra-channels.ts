@@ -14,7 +14,6 @@ import {
   type ChannelProvider,
 } from "@mastra/core/channels";
 import type { ApiRoute } from "@mastra/core/server";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export {
   AgentChannels,
@@ -157,7 +156,6 @@ export class MatrixWebhookChannelProvider implements ChannelProvider {
 export interface MatrixChannelsEngineDeps {
   mastra: Mastra;
   defaultProvider: MatrixWebhookChannelProvider;
-  telemetry?: MatrixTelemetry;
 }
 
 /**
@@ -168,13 +166,11 @@ export class MatrixChannelsEngine {
   private readonly mastra: Mastra;
   private readonly defaultProvider: MatrixWebhookChannelProvider;
   private readonly stateAdapter?: MastraStateAdapter;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly recentDispatches: ChannelDispatchResult[] = [];
 
   constructor(deps: MatrixChannelsEngineDeps) {
     this.mastra = deps.mastra;
     this.defaultProvider = deps.defaultProvider;
-    this.telemetry = deps.telemetry;
     const memoryStore = deps.mastra.getStorage()?.stores?.memory;
     if (memoryStore) {
       this.stateAdapter = new MastraStateAdapter(memoryStore);
@@ -216,13 +212,6 @@ export class MatrixChannelsEngine {
       throw new Error(`Channel provider "${providerId}" does not support connect().`);
     }
     const result = await provider.connect(agentId, options);
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.channels.connect",
-        { providerId, agentId, resultType: result.type },
-        async () => {},
-      );
-    }
     return result;
   }
 
@@ -275,18 +264,6 @@ export class MatrixChannelsEngine {
       this.recentDispatches.shift();
     }
 
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.channels.dispatch",
-        {
-          channelId: msg.channelId,
-          agentId: msg.agentId,
-          threadId: msg.threadId,
-          replyLength: result.replyText.length,
-        },
-        async () => {},
-      );
-    }
     return result;
   }
 

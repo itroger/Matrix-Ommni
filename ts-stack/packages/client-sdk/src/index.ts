@@ -45,8 +45,6 @@ import {
   type SessionSkillResponse,
   type SpecialistAgentInfo,
   type SwitchModeRequest,
-  type TelemetrySpanRecord,
-  type TelemetrySummary,
   type VoiceSpeaker,
   type VoiceStatus,
   type VoiceSttResult,
@@ -95,8 +93,6 @@ export type {
   AgentNetworkRunResult,
   AgentNetworkStreamEvent,
   AgentNetworkStreamEventType,
-  TelemetrySpanRecord,
-  TelemetrySummary,
   VoiceSpeaker,
   VoiceProviderInfo,
   VoiceRealtimeInfo,
@@ -983,7 +979,7 @@ export class OmniClient {
   }
 
   // ---------------------------------------------------------------------------
-  // Mastra Agent Network, Evals & OTel Telemetry
+  // Mastra Agent Network & Evals
   // ---------------------------------------------------------------------------
 
   async listNetworkAgents(): Promise<{ networkName: string; agents: SpecialistAgentInfo[] }> {
@@ -1113,14 +1109,6 @@ export class OmniClient {
     });
     if (!res.ok) throw new Error(`runEvalBatch failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as EvalBatchResult;
-  }
-
-  async getTelemetryTraces(limit = 50): Promise<{ summary: TelemetrySummary; spans: TelemetrySpanRecord[] }> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/telemetry/traces?limit=${limit}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`getTelemetryTraces failed: ${res.status}`);
-    return (await res.json()) as { summary: TelemetrySummary; spans: TelemetrySpanRecord[] };
   }
 
   /**

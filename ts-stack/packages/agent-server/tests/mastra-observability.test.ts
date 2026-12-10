@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
-import { scoreTraces } from "@mastra/core/evals/scoreTraces";
-import { SamplingStrategyType, SpanType, type AnySpan } from "@mastra/core/observability";
+import { scoreTraces, scoreTracesWorkflow } from "@mastra/core/evals/scoreTraces";
+import { SpanType } from "@mastra/core/observability";
 import { InMemoryStore } from "@mastra/core/storage";
 import { createTool } from "@mastra/core/tools";
+import { SensitiveDataFilter } from "@mastra/observability";
 import { Hono } from "hono";
 import { z } from "zod";
 import { loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
@@ -12,16 +13,11 @@ import { MatrixEvalsEngine } from "../src/evals/mastra-evals.ts";
 import { createUnifiedMastra, registerScorersOnMastra } from "../src/mastra/hub.ts";
 import { mountMastraStudioAndAdapter } from "../src/mastra/studio.ts";
 import { MatrixMCPHub } from "../src/mcp/mastra-mcp.ts";
-import {
-  createMatrixObservability,
-  MatrixObservability,
-  SensitiveDataSpanProcessor,
-} from "../src/observability/mastra-observability.ts";
+import { createMatrixObservability } from "../src/observability/mastra-observability.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
-import { MatrixTelemetry } from "../src/telemetry/mastra-telemetry.ts";
 
 /**
- * Deterministic AI SDK v2 mock language model compatible with Mastra Agent `.generate()` and `.stream()`.
+ * Deterministic AI SDK v2 mock language model compatible with Mastra Agent `.generate()`.
  */
 function createMockLanguageModel(replyText: string) {
   return {
@@ -62,64 +58,56 @@ function createMockLanguageModel(replyText: string) {
 
 function createFakePgStore(): PgVectorStore {
   return {
-    insertTelemetrySpan: async () => {},
-    listPersistedTelemetrySpans: async () => [],
-    getPersistedTelemetryStats: async () => ({
-      totalSpans: 0,
-      errorCount: 0,
-      avgDurationMs: 0,
-      byOperation: {},
-    }),
     getSession: async () => null,
     saveEvalRun: async () => {},
     listEvalRuns: async () => [],
   } as unknown as PgVectorStore;
 }
 
-describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra({ observability }), scoreTraces)", () => {
-  test("SensitiveDataSpanProcessor redacts secret keys, tokens, and truncates long strings", () => {
-    const processor = new SensitiveDataSpanProcessor({ redact: true, maxStringLength: 120 });
+describe("Mastra v1 native Observability (@mastra/observability, MastraStorageExporter)", () => {
+  test("SensitiveDataFilter redacts secret keys and tokens across span fields", () => {
+    const processor = new SensitiveDataFilter();
     const fakeSpan = {
       input: {
         prompt: "Using key sk-proj-abcdefghijklmnopqrstuvwxyz1234567890 for auth",
-        apiKey: "super-secret-api-key",
         nested: {
           password: "my-password",
           authorization: "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
         },
       },
-      output: "A".repeat(250),
+      output: "ok",
       metadata: {
         token: "secret-token-value",
         safeField: "keep-me",
       },
-      errorInfo: {
-        message: "Failed with ghp_1234567890abcdefghij1234567890",
-      },
-    } as unknown as AnySpan;
+    } as unknown as Parameters<SensitiveDataFilter["process"]>[0];
 
     const processed = processor.process(fakeSpan)!;
     expect(processed).toBe(fakeSpan);
 
     const input = processed.input as Record<string, unknown>;
-    expect(input.prompt).toContain("[REDACTED]");
-    expect(String(input.prompt)).not.toContain("sk-proj-");
-    expect(input.apiKey).toBe("[REDACTED]");
-    expect((input.nested as Record<string, unknown>).password).toBe("[REDACTED]");
+    expect(input.nested && (input.nested as Record<string, unknown>).password).toBe("[REDACTED]");
     expect((input.nested as Record<string, unknown>).authorization).toBe("[REDACTED]");
 
-    expect(String(processed.output)).toContain("…[truncated");
-    expect((processed.metadata as Record<string, unknown>).token).toBe("[REDACTED]");
-    expect((processed.metadata as Record<string, unknown>).safeField).toBe("keep-me");
-    expect(processed.errorInfo?.message).toContain("[REDACTED]");
+    const metadata = processed.metadata as Record<string, unknown>;
+    expect(metadata.token).toBe("[REDACTED]");
+    expect(metadata.safeField).toBe("keep-me");
   });
 
-  test("new Mastra({ storage, observability }) captures Agent.generate() spans, persists them, and bridges root span to MatrixTelemetry", async () => {
-    const telemetry = new MatrixTelemetry();
-    const observability = new MatrixObservability({
-      serviceName: "matrix-observability-test",
-      telemetry,
+  test("OBSERVABILITY_ENABLED=false returns undefined so Mastra boots without observability", () => {
+    const config = loadCoreConfig({ OBSERVABILITY_ENABLED: "false" });
+    expect(createMatrixObservability(config)).toBeUndefined();
+  });
+
+  test("new Mastra({ storage, observability }) captures Agent.generate() spans via MastraStorageExporter", async () => {
+    const config = loadCoreConfig({
+      OBSERVABILITY_SERVICE_NAME: "matrix-observability-test",
+      OBSERVABILITY_SAMPLING: "always",
+      OBSERVABILITY_EXCLUDE_SPAN_TYPES: "",
     });
+    const observability = createMatrixObservability(config);
+    expect(observability).toBeDefined();
+
     const storage = new InMemoryStore({ id: "obs-test-store" });
     const echoTool = createTool({
       id: "echo-tool",
@@ -138,48 +126,40 @@ describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra
 
     const mastra = new Mastra({
       storage,
-      observability,
+      observability: observability!,
       agents: { obsTestAgent: agent },
     });
 
     const result = await mastra.getAgent("obsTestAgent").generate("Explain TypeScript const.");
     expect(result.text).toContain("const ok = true;");
+    expect(result.traceId).toMatch(/^[0-9a-f]{1,32}$/);
 
-    await observability.flush();
+    await observability!.flush();
 
-    const listed = await observability.listTraces({ page: 0, perPage: 10 });
+    const obsStore = await storage.getStore("observability");
+    const listed = await obsStore.listTraces({ pagination: { page: 0, perPage: 10 } });
     expect(listed.spans.length).toBeGreaterThanOrEqual(1);
 
     const rootSpanRecord = listed.spans[0]!;
     expect(rootSpanRecord.traceId).toMatch(/^[0-9a-f]{32}$/);
     expect(rootSpanRecord.spanType).toBe(SpanType.AGENT_RUN);
 
-    const details = await observability.getTraceDetails(rootSpanRecord.traceId);
-    expect(details).not.toBeNull();
-    expect(details!.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
-    expect(details!.spanCount).toBeGreaterThanOrEqual(2);
-    const spanTypes = new Set(details!.spans.map((s) => s.spanType));
-    expect(spanTypes.has(SpanType.AGENT_RUN)).toBe(true);
-    expect(spanTypes.has(SpanType.MODEL_GENERATION)).toBe(true);
-
     // Hydrated RecordedTrace works via ObservabilityEntrypoint.getRecordedTrace
-    const recorded = await mastra.observability.getRecordedTrace({
+    const recorded = await mastra.observability!.getRecordedTrace!({
       traceId: rootSpanRecord.traceId,
     });
     expect(recorded).not.toBeNull();
     expect(recorded!.traceId).toBe(rootSpanRecord.traceId);
     expect(recorded!.rootSpan.type).toBe(SpanType.AGENT_RUN);
-
-    // Root span mirrored to MatrixTelemetry ring buffer
-    const telemetrySpans = await telemetry.listSpans(10);
-    expect(telemetrySpans.some((s) => s.traceId === rootSpanRecord.traceId)).toBe(true);
   });
 
   test("sampling strategy NEVER drops spans without persisting to storage", async () => {
-    const observability = new MatrixObservability({
-      serviceName: "matrix-never-sample",
-      sampling: { type: SamplingStrategyType.NEVER },
+    const config = loadCoreConfig({
+      OBSERVABILITY_SERVICE_NAME: "matrix-never-sample",
+      OBSERVABILITY_SAMPLING: "never",
+      OBSERVABILITY_EXCLUDE_SPAN_TYPES: "",
     });
+    const observability = createMatrixObservability(config)!;
     const storage = new InMemoryStore({ id: "obs-never-store" });
     const agent = new Agent({
       id: "never-agent",
@@ -197,18 +177,20 @@ describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra
     await mastra.getAgent("neverAgent").generate("Hi");
     await observability.flush();
 
-    const listed = await observability.listTraces();
+    const obsStore = await storage.getStore("observability");
+    const listed = await obsStore.listTraces({ pagination: { page: 0, perPage: 10 } });
     expect(listed.spans.length).toBe(0);
   });
 
-  test("scoreTraces (batch mode and native __batch-scoring-traces workflow mode) scores captured Agent traces and persists scores", async () => {
-    const telemetry = new MatrixTelemetry();
-    const observability = new MatrixObservability({
-      serviceName: "matrix-score-traces-test",
-      telemetry,
+  test("native scoreTraces workflow scores captured Agent traces and persists scores", async () => {
+    const config = loadCoreConfig({
+      OBSERVABILITY_SERVICE_NAME: "matrix-score-traces-test",
+      OBSERVABILITY_SAMPLING: "always",
+      OBSERVABILITY_EXCLUDE_SPAN_TYPES: "",
     });
+    const observability = createMatrixObservability(config)!;
     const storage = new InMemoryStore({ id: "obs-score-store" });
-    const evalsEngine = new MatrixEvalsEngine({ telemetry });
+    const evalsEngine = new MatrixEvalsEngine({});
 
     const agent = new Agent({
       id: "scorable-agent",
@@ -225,31 +207,21 @@ describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra
       agents: { scorableAgent: agent },
     });
     registerScorersOnMastra(mastra, evalsEngine);
+    // Mirror createUnifiedMastra's internal workflow registration
+    if (!mastra.__hasInternalWorkflow?.(scoreTracesWorkflow.id)) {
+      mastra.__registerInternalWorkflow(scoreTracesWorkflow);
+    }
 
     // Generate two traced runs
     await mastra.getAgent("scorableAgent").generate("How do I declare a constant in TS?");
     await mastra.getAgent("scorableAgent").generate("Show a short TS example.");
     await observability.flush();
 
-    const listed = await observability.listTraces({ page: 0, perPage: 10 });
+    const obsStore = await storage.getStore("observability");
+    const listed = await obsStore.listTraces({ pagination: { page: 0, perPage: 10 } });
     expect(listed.spans.length).toBe(2);
     const traceIds = listed.spans.map((s) => s.traceId);
 
-    // 1. Batch mode (`scoreTraceBatch` via MatrixObservability.scoreTraces)
-    const batchResult = await observability.scoreTraces({
-      scorerId: "matrix-code-block-validity",
-      targets: traceIds.map((traceId) => ({ traceId })),
-      mode: "batch",
-      batchId: "batch-md-check",
-    });
-
-    expect(batchResult.mode).toBe("batch");
-    expect(batchResult.batchId).toBe("batch-md-check");
-    expect(batchResult.scoredCount).toBe(2);
-    expect(batchResult.failedCount).toBe(0);
-    expect(batchResult.results?.every((r) => r.ok && r.score === 1)).toBe(true);
-
-    // 2. Native Mastra `scoreTraces({ scorerId, targets, mastra })` workflow mode
     await mastra.startWorkers();
     try {
       await scoreTraces({
@@ -260,33 +232,27 @@ describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra
     } finally {
       await mastra.stopWorkers();
     }
+    await observability.flush();
 
-    const persistedScores = await observability.listScoresByTrace(traceIds[0]!);
-    const scorerIds = new Set(persistedScores.map((s) => s.scorerId));
-    expect(scorerIds.has("matrix-code-block-validity")).toBe(true);
+    const scoreList = await obsStore.listScores({
+      filters: { traceId: traceIds[0]! },
+      pagination: { page: 0, perPage: 50 },
+    });
+    const scorerIds = new Set(scoreList.scores.map((s) => s.scorerId));
     expect(scorerIds.has("matrix-response-conciseness")).toBe(true);
-
-    // Verify score links were attached onto the trace's root span
-    const details = await observability.getTraceDetails(traceIds[0]!);
-    expect(details).not.toBeNull();
-    const rootSpan = details!.spans.find((s) => s.parentSpanId == null);
-    expect(Array.isArray(rootSpan?.links)).toBe(true);
-    expect((rootSpan?.links as Array<{ type?: string }>).some((l) => l.type === "score")).toBe(
-      true,
-    );
   });
 
-  test("REST routes (/api/v1/observability/*) and @mastra/hono (/api/mastra/observability/traces) serve traces and scoreTraces end-to-end", async () => {
+  test("@mastra/hono adapter (/api/mastra/observability/traces) serves native traces end-to-end", async () => {
     const config = loadCoreConfig({
       OBSERVABILITY_ENABLED: "true",
       OBSERVABILITY_SERVICE_NAME: "matrix-http-obs-test",
       OBSERVABILITY_SAMPLING: "always",
+      OBSERVABILITY_EXCLUDE_SPAN_TYPES: "",
     });
     const fakeStore = createFakePgStore();
     const mcpHub = new MatrixMCPHub({ enableAppleScripts: false });
-    const telemetry = new MatrixTelemetry();
-    const evalsEngine = new MatrixEvalsEngine({ telemetry });
-    const observability = createMatrixObservability({ config, telemetry });
+    const evalsEngine = new MatrixEvalsEngine({});
+    const observability = createMatrixObservability(config);
 
     const mastra = createUnifiedMastra({
       config,
@@ -311,8 +277,6 @@ describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra
       ragEngine: {} as never,
       networkEngine: {} as never,
       evalsEngine,
-      telemetry,
-      observability,
     });
 
     const studioMount = mountMastraStudioAndAdapter(app, { mastra, config });
@@ -320,79 +284,15 @@ describe("Mastra Observability Subsystem (@mastra/core/observability, new Mastra
 
     // Trigger an agent run to produce a trace
     await mastra.getAgent("httpObsAgent").generate("Say something brief.");
-    await observability.flush();
+    await observability!.flush();
 
-    // 1. GET /api/v1/observability/status
-    const statusRes = await app.request("/api/v1/observability/status");
-    expect(statusRes.status).toBe(200);
-    const statusBody = (await statusRes.json()) as {
-      enabled: boolean;
-      serviceName: string;
-      storageConnected: boolean;
-      exporters: string[];
+    const obsRes = await app.request("/api/mastra/observability/traces");
+    expect(obsRes.status).toBe(200);
+    const obsBody = (await obsRes.json()) as {
+      spans?: Array<{ traceId: string; spanType: string }>;
     };
-    expect(statusBody.enabled).toBe(true);
-    expect(statusBody.serviceName).toBe("matrix-http-obs-test");
-    expect(statusBody.storageConnected).toBe(true);
-    expect(statusBody.exporters).toContain("matrix-storage-observability-exporter");
-
-    // 2. GET /api/v1/observability/traces
-    const listRes = await app.request("/api/v1/observability/traces?perPage=10");
-    expect(listRes.status).toBe(200);
-    const listBody = (await listRes.json()) as { spans: Array<{ traceId: string }> };
-    expect(listBody.spans.length).toBeGreaterThanOrEqual(1);
-    const traceId = listBody.spans[0]!.traceId;
-
-    // 3. GET /api/v1/observability/traces/:traceId
-    const traceRes = await app.request(`/api/v1/observability/traces/${traceId}`);
-    expect(traceRes.status).toBe(200);
-    const traceBody = (await traceRes.json()) as {
-      traceId: string;
-      spanCount: number;
-      traceparent?: string;
-    };
-    expect(traceBody.traceId).toBe(traceId);
-    expect(traceBody.spanCount).toBeGreaterThanOrEqual(1);
-    expect(traceBody.traceparent).toBeDefined();
-
-    // 4. POST /api/v1/observability/traces/score
-    const scoreRes = await app.request("/api/v1/observability/traces/score", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        scorerId: "matrix-response-conciseness",
-        targets: [{ traceId }],
-        mode: "batch",
-      }),
-    });
-    expect(scoreRes.status).toBe(200);
-    const scoreBody = (await scoreRes.json()) as {
-      scoredCount: number;
-      failedCount: number;
-      results: Array<{ ok: boolean; score?: number }>;
-    };
-    expect(scoreBody.scoredCount).toBe(1);
-    expect(scoreBody.failedCount).toBe(0);
-    expect(scoreBody.results[0]?.ok).toBe(true);
-    expect(typeof scoreBody.results[0]?.score).toBe("number");
-
-    // 5. GET /api/v1/observability/traces/:traceId/scores
-    const scoresRes = await app.request(`/api/v1/observability/traces/${traceId}/scores`);
-    expect(scoresRes.status).toBe(200);
-    const scoresBody = (await scoresRes.json()) as { count: number; scores: Array<{ scorerId: string }> };
-    expect(scoresBody.count).toBeGreaterThanOrEqual(1);
-    expect(scoresBody.scores.some((s) => s.scorerId === "matrix-response-conciseness")).toBe(true);
-
-    // 6. POST /api/v1/observability/flush
-    const flushRes = await app.request("/api/v1/observability/flush", { method: "POST" });
-    expect(flushRes.status).toBe(200);
-
-    // 7. Mastra Hono adapter (`/api/mastra/observability/traces`) serves the exact same trace
-    const mastraObsRes = await app.request("/api/mastra/observability/traces");
-    expect(mastraObsRes.status).toBe(200);
-    const mastraObsBody = (await mastraObsRes.json()) as {
-      spans?: Array<{ traceId: string }>;
-    };
-    expect(mastraObsBody.spans?.some((s) => s.traceId === traceId)).toBe(true);
+    expect(obsBody.spans).toBeDefined();
+    expect(obsBody.spans!.length).toBeGreaterThanOrEqual(1);
+    expect(obsBody.spans![0]!.spanType).toBe(SpanType.AGENT_RUN);
   });
 });

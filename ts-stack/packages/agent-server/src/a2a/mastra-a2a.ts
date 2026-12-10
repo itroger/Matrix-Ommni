@@ -18,7 +18,6 @@ const A2A_ERR_INTERNAL_ERROR = -32603;
 const A2A_ERR_TASK_NOT_FOUND = -32001;
 const A2A_ERR_TASK_NOT_CANCELABLE = -32002;
 import type { CoreConfig } from "@matrix-agent/core-infra";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export {
   A2AAgent,
@@ -51,7 +50,6 @@ export interface A2APeerSummary {
 export interface MatrixA2AHubDeps {
   mastra: Mastra;
   config: CoreConfig;
-  telemetry?: MatrixTelemetry;
 }
 
 interface JsonRpcRequestPayload {
@@ -175,7 +173,6 @@ function makeRpcError(
 export class MatrixA2AHub {
   private readonly mastra: Mastra;
   private readonly config: CoreConfig;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly tasks = new Map<string, Task>();
   private readonly peers = new Map<
     string,
@@ -190,7 +187,6 @@ export class MatrixA2AHub {
   constructor(deps: MatrixA2AHubDeps) {
     this.mastra = deps.mastra;
     this.config = deps.config;
-    this.telemetry = deps.telemetry;
 
     for (const peer of parseA2APeersEnv(deps.config.A2A_PEERS_JSON)) {
       this.registerPeer(peer);
@@ -409,14 +405,6 @@ export class MatrixA2AHub {
             ],
           };
           this.saveTask(completedTask);
-
-          if (this.telemetry) {
-            await this.telemetry.withSpan(
-              "mastra.a2a.server.message_send",
-              { agentId: resolved.key, taskId, replyLength: replyText.length },
-              async () => {},
-            );
-          }
 
           return makeRpcSuccess(rpcId, completedTask);
         } catch (err) {
@@ -663,13 +651,6 @@ export class MatrixA2AHub {
       throw new Error(`Unknown A2A peer: "${peerId}"`);
     }
     const result = await entry.agent.generate(prompt);
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.a2a.client.generate",
-        { peerId, peerUrl: entry.config.url },
-        async () => {},
-      );
-    }
     return result;
   }
 

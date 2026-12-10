@@ -72,7 +72,7 @@ export function translateOmChunk(
  * - Translates raw `data-om-*` chunks via `omEventFromChunk()`
  * - Maintains per-thread OM window status (`om_status`) & counters
  * - Retains a bounded ring buffer for inspection via `/api/v1/memory/om/events`
- * - Notifies live subscribers (e.g., SSE bus / telemetry)
+ * - Notifies live subscribers (e.g., SSE bus)
  */
 export class MatrixOmEventTracker {
   private readonly maxEvents: number;

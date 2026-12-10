@@ -382,7 +382,6 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
       ragEngine: {} as never,
       networkEngine: {} as never,
       evalsEngine,
-      telemetry: {} as never,
     });
 
     const metricsRes = await app.request("/api/v1/evals/metrics");

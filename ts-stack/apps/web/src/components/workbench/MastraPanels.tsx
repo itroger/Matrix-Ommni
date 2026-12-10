@@ -15,8 +15,6 @@ import type {
   RagSearchHit,
   RagStats,
   SpecialistAgentInfo,
-  TelemetrySpanRecord,
-  TelemetrySummary,
   WorkflowRunResult,
   WorkflowStreamEventEnvelope,
   WorkflowSummary,
@@ -1138,15 +1136,11 @@ export function NetworkPanel({
 }
 
 // =============================================================================
-// 5. Observability Panel (Mastra Evals + OTel Telemetry Traces)
+// 5. Observability Panel (Mastra Evals)
 // =============================================================================
 
 export function ObservabilityPanel({ client }: { client: OmniClient }) {
   const [evals, setEvals] = useState<EvalSummary | null>(null);
-  const [telemetry, setTelemetry] = useState<{
-    summary: TelemetrySummary;
-    spans: TelemetrySpanRecord[];
-  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -1154,12 +1148,8 @@ export function ObservabilityPanel({ client }: { client: OmniClient }) {
     setLoading(true);
     setError(null);
     try {
-      const [evalData, traceData] = await Promise.all([
-        client.getEvalsSummary(20),
-        client.getTelemetryTraces(30),
-      ]);
+      const evalData = await client.getEvalsSummary(20);
       setEvals(evalData);
-      setTelemetry(traceData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载观测数据失败");
     } finally {
@@ -1265,58 +1255,6 @@ export function ObservabilityPanel({ client }: { client: OmniClient }) {
               </div>
             )}
           </>
-        )}
-      </section>
-
-      {/* OTel Telemetry Spans */}
-      <section className="rounded-xl border border-border bg-surface p-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-xs font-semibold text-ink">OpenTelemetry 链路追踪</h3>
-            <p className="mt-0.5 font-mono text-[11px] text-ink-dim">
-              {telemetry?.summary.totalSpans ?? 0} Spans · 均耗{" "}
-              {telemetry?.summary.avgDurationMs ?? 0}ms · 错误{" "}
-              {telemetry?.summary.errorCount ?? 0}
-            </p>
-          </div>
-          <Badge variant={telemetry?.summary.otelEnabled ? "success" : "muted"}>
-            {telemetry?.summary.otlpEndpoint ? "OTLP" : "Local OTel"}
-          </Badge>
-        </div>
-
-        {telemetry && telemetry.spans.length > 0 ? (
-          <div className="space-y-1.5">
-            {telemetry.spans.slice(0, 12).map((span) => (
-              <div
-                key={`${span.traceId}-${span.spanId}`}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-canvas/60 px-2.5 py-1.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 shrink-0 rounded-full",
-                        span.status === "ok" ? "bg-sage" : "bg-crimson",
-                      )}
-                    />
-                    <span className="truncate font-mono text-[11px] font-medium text-ink">
-                      {span.name}
-                    </span>
-                  </div>
-                  <p className="truncate font-mono text-[10px] text-ink-dim">
-                    trace {span.traceId.slice(0, 12)}
-                  </p>
-                </div>
-                <span className="shrink-0 font-mono text-[11px] text-amber">
-                  {span.durationMs}ms
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="py-4 text-center text-xs text-ink-dim">
-            暂无链路记录，发起对话或协作后自动采集
-          </div>
         )}
       </section>
     </div>

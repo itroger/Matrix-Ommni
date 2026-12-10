@@ -16,7 +16,6 @@ import type {
   MemoryEntry,
   MemorySourceMode,
   PersistedEvalRun,
-  PersistedTelemetrySpan,
   RagDocument,
   RagChunkInput,
   RagChunkWithEmbedding,
@@ -72,10 +71,7 @@ import {
 import {
   ensureOpsSchema as ensureOpsSchemaRows,
   getPersistedEvalSummary as getPersistedEvalSummaryRows,
-  getPersistedTelemetryStats as getPersistedTelemetryStatsRows,
   insertEvalRun as insertEvalRunRow,
-  insertTelemetrySpan as insertTelemetrySpanRow,
-  listPersistedTelemetrySpans as listPersistedTelemetrySpanRows,
 } from "./pgvector-ops.ts";
 
 // Public types stay importable from this module (and from the package root).
@@ -393,7 +389,7 @@ export class PgVectorStore {
   }
 
   // ---------------------------------------------------------------------------
-  // Mastra Operational Persistence (Workflow Snapshots, Evals, Telemetry Spans)
+  // Mastra Operational Persistence (Workflow Snapshots, Evals)
   // ---------------------------------------------------------------------------
 
   async ensureOpsSchema(): Promise<void> {
@@ -427,23 +423,4 @@ export class PgVectorStore {
     return getPersistedEvalSummaryRows(this.pool, limit);
   }
 
-  async insertTelemetrySpan(span: PersistedTelemetrySpan): Promise<void> {
-    await this.ensureOpsSchema();
-    await insertTelemetrySpanRow(this.pool, span);
-  }
-
-  async listPersistedTelemetrySpans(limit = 50): Promise<PersistedTelemetrySpan[]> {
-    await this.ensureOpsSchema();
-    return listPersistedTelemetrySpanRows(this.pool, limit);
-  }
-
-  async getPersistedTelemetryStats(): Promise<{
-    totalSpans: number;
-    errorCount: number;
-    avgDurationMs: number;
-    byOperation: Record<string, { count: number; avgDurationMs: number; errorCount: number }>;
-  }> {
-    await this.ensureOpsSchema();
-    return getPersistedTelemetryStatsRows(this.pool);
-  }
 }

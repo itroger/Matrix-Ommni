@@ -26,7 +26,6 @@ import type {
   ModelRouter,
 } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import {
   MatrixOmEventTracker,
   type OmEvent,
@@ -177,7 +176,6 @@ export interface MatrixMemoryEngineDeps {
   config: CoreConfig;
   embedder: EmbeddingProvider;
   modelRouter?: ModelRouter;
-  telemetry?: MatrixTelemetry;
   /** Optional custom storage adapter (defaults to `@mastra/pg` `PostgresStore`). */
   storage?: MastraCompositeStore | PostgresStore;
   /** Optional custom vector adapter (defaults to `MatrixPgVector` extending `@mastra/pg` `PgVector`). */
@@ -380,7 +378,6 @@ export class MatrixMemoryEngine {
   private readonly config: CoreConfig;
   private readonly embedder: EmbeddingProvider;
   private readonly modelRouter?: ModelRouter;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly storage: MastraCompositeStore | PostgresStore;
   private readonly vector: MastraVector<any> | PgVector;
   private readonly memory: Memory;
@@ -394,7 +391,6 @@ export class MatrixMemoryEngine {
     this.config = deps.config;
     this.embedder = deps.embedder;
     this.modelRouter = deps.modelRouter;
-    this.telemetry = deps.telemetry;
     this.resourceId = deps.config.MEMORY_RESOURCE_ID || "matrix-default-user";
 
     this.storage = deps.storage ?? createMatrixMastraStorage(deps.config);
@@ -837,13 +833,6 @@ export class MatrixMemoryEngine {
         ...(options?.maxInputTokens !== undefined ? { maxInputTokens: options.maxInputTokens } : {}),
       });
 
-    if (this.telemetry) {
-      return this.telemetry.withSpan(
-        "mastra.memory.summarize_thread",
-        { threadId, resourceId: this.resourceId },
-        run,
-      );
-    }
     return run();
   }
 

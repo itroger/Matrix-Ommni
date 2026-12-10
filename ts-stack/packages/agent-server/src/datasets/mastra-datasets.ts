@@ -24,7 +24,6 @@ import type {
   TargetType,
 } from "@mastra/core/storage";
 import { parseEvalDatasetJsonl, type MatrixEvalsEngine } from "../evals/mastra-evals.ts";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export {
   Dataset,
@@ -39,7 +38,6 @@ export {
 export interface MatrixDatasetsEngineDeps {
   mastra: Mastra;
   evalsEngine?: MatrixEvalsEngine;
-  telemetry?: MatrixTelemetry;
 }
 
 export interface CreateDatasetParams {
@@ -101,13 +99,11 @@ export class MatrixDatasetsEngine {
   private readonly mastra: Mastra;
   private readonly manager: DatasetsManager;
   private readonly evalsEngine?: MatrixEvalsEngine;
-  private readonly telemetry?: MatrixTelemetry;
 
   constructor(deps: MatrixDatasetsEngineDeps) {
     this.mastra = deps.mastra;
     this.manager = deps.mastra.datasets;
     this.evalsEngine = deps.evalsEngine;
-    this.telemetry = deps.telemetry;
   }
 
   /** Returns the underlying `@mastra/core/datasets` `DatasetsManager`. */
@@ -138,13 +134,6 @@ export class MatrixDatasetsEngine {
     }
 
     const details = await handle.getDetails();
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.datasets.create",
-        { datasetId: details.id, name: details.name, itemsAdded },
-        async () => {},
-      );
-    }
     return { dataset: details, itemsAdded };
   }
 
@@ -390,37 +379,10 @@ export class MatrixDatasetsEngine {
         ...(params.durable !== undefined ? { durable: params.durable } : {}),
       };
       const started = await handle.startExperimentAsync(asyncConfig);
-      if (this.telemetry) {
-        await this.telemetry.withSpan(
-          "mastra.datasets.experiment.startAsync",
-          {
-            datasetId: params.datasetId,
-            experimentId: started.experimentId,
-            targetType: params.targetType,
-            targetId: params.targetId,
-            totalItems: started.totalItems,
-          },
-          async () => {},
-        );
-      }
       return started;
     }
 
     const summary = await handle.startExperiment(baseConfig);
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.datasets.experiment.run",
-        {
-          datasetId: params.datasetId,
-          experimentId: summary.experimentId,
-          status: summary.status,
-          totalItems: summary.totalItems,
-          succeededCount: summary.succeededCount,
-          failedCount: summary.failedCount,
-        },
-        async () => {},
-      );
-    }
     return summary;
   }
 

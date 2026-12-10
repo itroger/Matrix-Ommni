@@ -402,7 +402,6 @@ describe("Mastra structured output HTTP routes (/api/v1/agent/generate & /api/v1
       ragEngine: {} as any,
       networkEngine: {} as any,
       evalsEngine: {} as any,
-      telemetry: {} as any,
     });
     return { app, harness };
   }

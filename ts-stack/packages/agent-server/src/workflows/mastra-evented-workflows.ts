@@ -7,7 +7,6 @@ import {
   WorkflowEventProcessor,
 } from "@mastra/core/workflows/evented";
 import { z } from "zod";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export {
   createEventedStep,
@@ -27,7 +26,6 @@ export interface EventedWorkflowSummary {
 
 export interface MatrixEventedWorkflowsDeps {
   mastra: Mastra;
-  telemetry?: MatrixTelemetry;
 }
 
 const EventedPipelineInputSchema = z.object({
@@ -110,7 +108,6 @@ export function buildDefaultEventedWorkflow() {
  */
 export class MatrixEventedWorkflowsEngine {
   private readonly mastra: Mastra;
-  private readonly telemetry?: MatrixTelemetry;
   private workersStarted = false;
   private readonly workflows = new Map<
     string,
@@ -122,7 +119,6 @@ export class MatrixEventedWorkflowsEngine {
 
   constructor(deps: MatrixEventedWorkflowsDeps) {
     this.mastra = deps.mastra;
-    this.telemetry = deps.telemetry;
 
     const defaultWf = buildDefaultEventedWorkflow();
     this.register(defaultWf, {
@@ -190,17 +186,6 @@ export class MatrixEventedWorkflowsEngine {
       resourceId: options?.resourceId,
     });
     const outcome = await run.start({ inputData });
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.workflows.evented.start",
-        {
-          workflowId,
-          runId: run.runId,
-          status: outcome.status,
-        },
-        async () => {},
-      );
-    }
     return {
       runId: run.runId,
       workflowId,

@@ -98,13 +98,3 @@ export interface PersistedEvalRun {
   createdAt: string;
 }
 
-export interface PersistedTelemetrySpan {
-  traceId: string;
-  spanId: string;
-  name: string;
-  status: "ok" | "error";
-  startTime: string;
-  durationMs: number;
-  attributes: Record<string, string | number | boolean>;
-  errorMessage?: string;
-}

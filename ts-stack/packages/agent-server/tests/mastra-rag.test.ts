@@ -539,7 +539,6 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       ragEngine,
       networkEngine: {} as never,
       evalsEngine: {} as never,
-      telemetry: {} as never,
     });
 
     // Ingest with extract config

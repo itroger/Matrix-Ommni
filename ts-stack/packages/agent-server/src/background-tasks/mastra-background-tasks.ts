@@ -18,7 +18,6 @@ import {
   type ToolExecutor,
 } from "@mastra/core/background-tasks";
 import type { CoreConfig } from "@matrix-agent/core-infra";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 
 export {
   BACKGROUND_TASK_WORKFLOW_ID,
@@ -38,7 +37,6 @@ export {
 export interface MatrixBackgroundTasksEngineDeps {
   mastra: Mastra;
   config: CoreConfig;
-  telemetry?: MatrixTelemetry;
 }
 
 export interface EnqueueBackgroundTaskParams {
@@ -84,14 +82,12 @@ export function createMatrixBackgroundTasksConfig(
 export class MatrixBackgroundTasksEngine {
   private readonly mastra: Mastra;
   private readonly config: CoreConfig;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly registeredExecutors = new Set<string>();
   private initialized = false;
 
   constructor(deps: MatrixBackgroundTasksEngineDeps) {
     this.mastra = deps.mastra;
     this.config = deps.config;
-    this.telemetry = deps.telemetry;
 
     // Register a safe built-in echo/delay diagnostic executor so smoke tests and
     // health checks can exercise the background task queue without external tools.
@@ -171,18 +167,6 @@ export class MatrixBackgroundTasksEngine {
       params.executor ? { executor: params.executor } : undefined,
     );
 
-    if (this.telemetry) {
-      await this.telemetry.withSpan(
-        "mastra.background_tasks.enqueue",
-        {
-          taskId: result.task.id,
-          toolName: payload.toolName,
-          agentId: payload.agentId,
-          status: result.task.status,
-        },
-        async () => {},
-      );
-    }
     return result;
   }
 

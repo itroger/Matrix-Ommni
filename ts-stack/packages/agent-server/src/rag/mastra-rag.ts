@@ -34,7 +34,6 @@ import type {
   RagRerankWeights,
 } from "@matrix-agent/shared-types";
 import type { MastraEmbeddingModelV2 } from "../memory/mastra-memory.ts";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { MATRIX_RAG_INDEX_NAME, MatrixRagVectorStore } from "./mastra-rag-vector.ts";
 
 export type RagDocType = "markdown" | "text" | "json" | "html";
@@ -133,7 +132,6 @@ export interface MatrixRagEngineOptions {
   allowedRoots?: string[];
   embedder?: EmbeddingProvider;
   modelRouter?: ModelRouter;
-  telemetry?: MatrixTelemetry;
   /** Default embedding dimension (defaults to embedder.getInfo().dimensions or EMBEDDING_DIM = 2304). */
   dimension?: number;
   /** Default cosine similarity threshold for GraphRAG edges (default 0.65). */
@@ -302,7 +300,6 @@ export class MatrixRagEngine {
   private readonly allowedRoots: string[];
   private readonly embedder?: EmbeddingProvider;
   private readonly modelRouter?: ModelRouter;
-  private readonly telemetry?: MatrixTelemetry;
   private readonly mastraEmbedder?: MastraEmbeddingModelV2;
   private readonly vectorStore: MatrixRagVectorStore;
   private readonly extractModelOverride?: MastraLanguageModel;
@@ -323,7 +320,6 @@ export class MatrixRagEngine {
     ).map((root) => resolve(root));
     this.embedder = options?.embedder;
     this.modelRouter = options?.modelRouter;
-    this.telemetry = options?.telemetry;
     this.graphThreshold = options?.graphThreshold ?? DEFAULT_GRAPH_THRESHOLD;
     this.graphDimension =
       options?.dimension ?? options?.embedder?.getInfo().dimensions ?? EMBEDDING_DIM;
@@ -1042,18 +1038,6 @@ export class MatrixRagEngine {
 
       return baseResults.slice(0, topK);
     };
-
-    if (this.telemetry) {
-      return this.telemetry.withSpan(
-        "mastra.rag.query",
-        {
-          mode: options.mode ?? "hybrid",
-          rerank: Boolean(options.rerank),
-          topK: options.topK ?? 6,
-        },
-        run,
-      );
-    }
 
     return run();
   }

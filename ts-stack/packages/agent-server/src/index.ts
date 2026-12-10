@@ -64,7 +64,7 @@ const shutdown = async () => {
   console.log("[Matrix Agent] Shutting down gracefully...");
   server.stop();
   await runtime.backgroundTasksEngine.shutdown();
-  await runtime.observability.shutdown();
+  await runtime.observability?.shutdown();
   await runtime.mcpHub.closeAll();
   await runtime.memoryEngine.close();
   await runtime.store.close();

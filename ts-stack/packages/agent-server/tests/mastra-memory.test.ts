@@ -565,7 +565,6 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       ragEngine: {} as any,
       networkEngine: {} as any,
       evalsEngine: {} as any,
-      telemetry: {} as any,
     });
 
     // Status

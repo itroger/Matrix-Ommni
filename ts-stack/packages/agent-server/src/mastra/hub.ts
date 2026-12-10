@@ -1,5 +1,6 @@
 import { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
+import { scoreTracesWorkflow } from "@mastra/core/evals/scoreTraces";
 import type { ObservabilityEntrypoint } from "@mastra/core/observability";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import type { PostgresStore } from "@mastra/pg";
@@ -23,7 +24,6 @@ import {
   createMatrixSchedulesConfig,
   type ScheduleLifecycleRecord,
 } from "../schedules/mastra-schedules.ts";
-import type { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { createMastraDeployer } from "./deployer.ts";
 
 export interface UnifiedMastraDeps {
@@ -36,7 +36,6 @@ export interface UnifiedMastraDeps {
   storage?: MastraCompositeStore | PostgresStore;
   mcpHub: MatrixMCPHub;
   deployer?: IDeployer;
-  telemetry?: MatrixTelemetry;
   observability?: ObservabilityEntrypoint;
   authProvider?: MatrixMastraAuthProvider;
   loggerBundle?: MatrixMastraLoggerBundle;
@@ -50,7 +49,7 @@ export interface UnifiedMastraDeps {
  * - `MatrixWorkflowEngine` & `MatrixEventedWorkflowsEngine` (vNext + evented workflows)
  * - `MatrixAgentNetworkEngine` (`researchAgent`, `workspaceAgent`, `writerAgent`, `networkSupervisor`)
  * - `MatrixMCPHub` (`mcpServers`)
- * - `MatrixObservability` (`@mastra/core/observability` tracing + `scoreTraces`)
+ * - Mastra native `Observability` (`@mastra/observability` tracing + `scoreTraces`)
  * - `MatrixMastraAuthProvider` (`@mastra/core/auth` -> `server.auth`)
  * - `MatrixMastraLoggerBundle` (`@mastra/core/logger` -> `logger`, `loggerOptions`)
  * - `MatrixDatasetsEngine` (`mastra.datasets`), `MatrixSchedulesEngine` (`mastra.schedules`),
@@ -61,12 +60,7 @@ export interface UnifiedMastraDeps {
 export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
   const storage = deps.storage ?? createMatrixMastraStorage(deps.config);
   const deployer = deps.deployer ?? createMastraDeployer(deps.config);
-  const observability =
-    deps.observability ??
-    createMatrixObservability({
-      config: deps.config,
-      telemetry: deps.telemetry,
-    });
+  const observability = deps.observability ?? createMatrixObservability(deps.config);
   const loggerBundle = deps.loggerBundle ?? createMatrixMastraLogger(deps.config);
   const authProvider =
     deps.authProvider ??
@@ -75,16 +69,15 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
     });
   const channelProvider = deps.channelProvider ?? new MatrixWebhookChannelProvider();
   const { schedulesConfig } = createMatrixSchedulesConfig({
-    telemetry: deps.telemetry,
     lifecycleLog: deps.scheduleLifecycleLog,
   });
   const backgroundTasksConfig = createMatrixBackgroundTasksConfig(deps.config);
 
-  return new Mastra({
+  const mastra = new Mastra({
     // Cast across bun's duplicate peer-dep `@mastra/core` `#private` nominal
     // boundary when `storage` is a `@mastra/pg` `PostgresStore`.
     storage: storage as unknown as NonNullable<ConstructorParameters<typeof Mastra>[0]>["storage"],
-    observability,
+    ...(observability ? { observability } : {}),
     logger: loggerBundle.logger,
     loggerOptions: loggerBundle.loggerOptions,
     mcpServers: deps.mcpHub.getMastraMCPServers(),
@@ -106,6 +99,15 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
       ...(authProvider.isEnabled() ? { auth: authProvider } : {}),
     },
   });
+
+  // Register Mastra's internal `__batch-scoring-traces` workflow so
+  // `scoreTraces({ scorerId, targets, mastra })` and Mastra Studio's
+  // trace-scoring UI work out of the box.
+  if (!mastra.__hasInternalWorkflow?.(scoreTracesWorkflow.id)) {
+    mastra.__registerInternalWorkflow(scoreTracesWorkflow);
+  }
+
+  return mastra;
 }
 
 /**

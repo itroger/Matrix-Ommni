@@ -403,7 +403,6 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       evalsEngine: {} as any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      telemetry: {} as any,
     });
 
     // 1. GET /api/v1/workflows

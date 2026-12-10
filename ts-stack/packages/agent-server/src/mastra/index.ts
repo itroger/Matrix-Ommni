@@ -21,7 +21,6 @@ import { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.t
 import { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import { MatrixSchedulesEngine } from "../schedules/mastra-schedules.ts";
-import { MatrixTelemetry } from "../telemetry/mastra-telemetry.ts";
 import { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import { MatrixEventedWorkflowsEngine } from "../workflows/mastra-evented-workflows.ts";
 import { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
@@ -59,30 +58,27 @@ function bootstrapStandaloneMastra() {
   });
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
-  const telemetry = new MatrixTelemetry(store);
   const memoryEngine = new MatrixMemoryEngine({
     config,
     embedder,
     modelRouter,
-    telemetry,
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
-  const evalsEngine = new MatrixEvalsEngine({ store, telemetry, modelRouter });
-  const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter, telemetry });
-  const voiceEngine = new MatrixVoiceEngine({ config, modelRouter, telemetry });
+  const evalsEngine = new MatrixEvalsEngine({ store, modelRouter });
+  const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter });
+  const voiceEngine = new MatrixVoiceEngine({ config, modelRouter });
 
   const mastra = createUnifiedMastra({
     config,
     storage: memoryEngine.getStorage(),
     mcpHub,
-    telemetry,
   });
   registerScorersOnMastra(mastra, evalsEngine);
-  new MatrixDatasetsEngine({ mastra, evalsEngine, telemetry });
-  new MatrixSchedulesEngine({ mastra, config, telemetry });
-  new MatrixBackgroundTasksEngine({ mastra, config, telemetry });
-  new MatrixEventedWorkflowsEngine({ mastra, telemetry });
-  new MatrixA2AHub({ mastra, config, telemetry });
+  new MatrixDatasetsEngine({ mastra, evalsEngine });
+  new MatrixSchedulesEngine({ mastra, config });
+  new MatrixBackgroundTasksEngine({ mastra, config });
+  new MatrixEventedWorkflowsEngine({ mastra });
+  new MatrixA2AHub({ mastra, config });
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -96,7 +92,6 @@ function bootstrapStandaloneMastra() {
     allowedRoots: getAllowedWorkspaceRoots(config),
     embedder,
     modelRouter,
-    telemetry,
   });
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
@@ -105,7 +100,6 @@ function bootstrapStandaloneMastra() {
     mcpHub,
     ragEngine,
     evalsEngine,
-    telemetry,
   });
   registerNetworkAgentsOnMastra(mastra, networkEngine);
 
@@ -125,7 +119,6 @@ function bootstrapStandaloneMastra() {
     networkEngine,
     evalsEngine,
     guardrailsEngine,
-    telemetry,
     voiceEngine,
     mastra,
   });
