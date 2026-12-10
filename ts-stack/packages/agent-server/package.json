@@ -27,6 +27,8 @@
     "@mastra/otel-exporter": "^1.6.5",
     "@mastra/pg": "^1.40.0",
     "@mastra/rag": "^2.8.3",
+    "@mastra/voice-openai": "^0.13.5",
+    "@mastra/voice-openai-realtime": "^0.14.12",
     "@matrix-agent/core-infra": "workspace:*",
     "@matrix-agent/shared-types": "workspace:*",
     "@opencode/client": "2.4.6",

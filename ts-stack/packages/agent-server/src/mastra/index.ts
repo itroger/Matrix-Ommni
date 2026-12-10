@@ -66,7 +66,7 @@ function bootstrapStandaloneMastra() {
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
   const evalsEngine = new MatrixEvalsEngine({ modelRouter });
   const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter });
-  const voiceEngine = new MatrixVoiceEngine({ config, modelRouter });
+  const voiceEngine = new MatrixVoiceEngine({ config });
 
   const mastra = createUnifiedMastra({
     config,

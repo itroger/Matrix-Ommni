@@ -1,38 +1,25 @@
 import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { OpenAIRealtimeVoice } from "@mastra/voice-openai-realtime";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
-import {
-  MatrixVoiceEngine,
-  encodePcm16ToWav,
-  streamToBuffer,
-} from "../src/voice/mastra-voice.ts";
+import { MatrixVoiceEngine, streamToBuffer } from "../src/voice/mastra-voice.ts";
 
-describe("MatrixVoiceEngine (@mastra/core/voice)", () => {
-  test("encodes PCM16 mono frames into a valid RIFF/WAVE buffer", () => {
-    const samples = new Int16Array([0, 1024, -1024, 32767, -32768]);
-    const wav = encodePcm16ToWav(samples, 16_000);
-
-    expect(wav.subarray(0, 4).toString("ascii")).toBe("RIFF");
-    expect(wav.subarray(8, 12).toString("ascii")).toBe("WAVE");
-    expect(wav.readUInt32LE(24)).toBe(16_000);
-    expect(wav.readUInt16LE(22)).toBe(1);
-    expect(wav.readUInt16LE(34)).toBe(16);
-    expect(wav.readUInt32LE(40)).toBe(samples.byteLength);
-    expect(wav.length).toBe(44 + samples.byteLength);
-  });
-
-  test("transcribe() and synthesize() route through CompositeVoice to OpenAI-compatible endpoints", async () => {
+describe("MatrixVoiceEngine (@mastra/voice-openai + @mastra/voice-openai-realtime)", () => {
+  test("transcribe() and synthesize() route through CompositeVoice and @mastra/voice-openai", async () => {
     const calls: Array<{ url: string; method: string; contentType: string }> = [];
 
     const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const headers = new Headers(init?.headers);
-      calls.push({
-        url,
-        method: init?.method ?? "GET",
-        contentType: headers.get("content-type") ?? "",
-      });
+      if (url.startsWith("http")) {
+        calls.push({
+          url,
+          method: init?.method ?? "GET",
+          contentType: headers.get("content-type") ?? "",
+        });
+      }
 
       if (url.endsWith("/audio/transcriptions")) {
         expect(headers.get("authorization")).toBe("Bearer test-stt-key");
@@ -49,6 +36,7 @@ describe("MatrixVoiceEngine (@mastra/core/voice)", () => {
         expect(body.model).toBe("tts-1");
         expect(body.voice).toBe("nova");
         expect(body.input).toBe("测试语音合成");
+        expect(body.response_format).toBe("mp3");
         return new Response(Buffer.from("FAKE_MP3_BYTES"), {
           status: 200,
           headers: { "Content-Type": "audio/mpeg" },
@@ -69,29 +57,30 @@ describe("MatrixVoiceEngine (@mastra/core/voice)", () => {
 
     const engine = new MatrixVoiceEngine({ config, fetchImpl: mockFetch });
 
-    // Status reflects both OpenAI-compatible STT & TTS + cascaded realtime
+    // Status reflects native @mastra/voice-openai STT & TTS
     const status = await engine.getStatus();
     expect(status.stt.enabled).toBe(true);
-    expect(status.stt.provider).toBe("openai-compatible");
+    expect(status.stt.provider).toBe("openai");
     expect(status.tts.enabled).toBe(true);
-    expect(status.tts.provider).toBe("openai-compatible");
-    expect(status.realtime.mode).toBe("cascaded");
+    expect(status.tts.provider).toBe("openai");
+    expect(status.realtime.mode).toBe("upstream-ws");
+    expect(status.realtime.enabled).toBe(false);
     expect(status.speakers.length).toBeGreaterThan(0);
 
-    // STT
+    // STT via @mastra/voice-openai
     const stt = await engine.transcribe(Buffer.from("fake-wav-data"), {
-      filename: "sample.wav",
       filetype: "wav",
       language: "zh",
     });
     expect(stt.text).toBe("你好，Mastra Voice 识别成功");
     expect(stt.language).toBe("zh");
-    expect(stt.provider).toBe("openai-compatible");
+    expect(stt.provider).toBe("openai");
 
-    // TTS
+    // TTS via @mastra/voice-openai
     const tts = await engine.synthesize("测试语音合成", { speaker: "nova", format: "mp3" });
     expect(tts.contentType).toBe("audio/mpeg");
     expect(tts.speaker).toBe("nova");
+    expect(tts.provider).toBe("openai");
     const audioBytes = await streamToBuffer(tts.stream);
     expect(audioBytes.toString("utf8")).toBe("FAKE_MP3_BYTES");
 
@@ -116,36 +105,41 @@ describe("MatrixVoiceEngine (@mastra/core/voice)", () => {
       voiceEngine,
     });
 
-    // GET /api/mastra/matrix/voice/status
-    // (GET speakers + POST stt/tts are covered natively by @mastra/hono at
-    // /api/mastra/agents/matrixChat/voice/*; the Matrix routes were deleted.)
     const statusRes = await app.request("/api/mastra/matrix/voice/status");
     expect(statusRes.status).toBe(200);
-    const statusBody = (await statusRes.json()) as { stt: { enabled: boolean }; tts: { enabled: boolean } };
+    const statusBody = (await statusRes.json()) as {
+      stt: { enabled: boolean; provider: string };
+      tts: { enabled: boolean; provider: string };
+    };
     expect(statusBody.stt.enabled).toBe(true);
+    expect(statusBody.stt.provider).toBe("openai");
     expect(statusBody.tts.enabled).toBe(true);
+    expect(statusBody.tts.provider).toBe("openai");
   });
 
-  test("RealtimeVoiceProvider emits error cleanly when committing empty buffer or unconfigured STT", async () => {
-    const config = loadCoreConfig({
-      VOICE_TTS_FALLBACK_MACOS_SAY: "false",
+  test("createRealtimeSession() returns null when unconfigured and OpenAIRealtimeVoice when configured", async () => {
+    const unconfigured = new MatrixVoiceEngine({
+      config: loadCoreConfig({
+        VOICE_TTS_FALLBACK_MACOS_SAY: "false",
+      }),
     });
-    const engine = new MatrixVoiceEngine({ config });
-    const session = engine.createRealtimeSession();
+    expect(unconfigured.createRealtimeSession()).toBeNull();
+    expect((await unconfigured.getStatus()).realtime.enabled).toBe(false);
 
-    const errors: Array<{ code?: string; message: string }> = [];
-    session.on("error", (err) => errors.push(err));
-
-    await session.connect();
-    await session.answer();
-    expect(errors.length).toBe(1);
-    expect(errors[0]?.code).toBe("EMPTY_AUDIO_BUFFER");
-
-    await session.send(new Int16Array([100, -100, 200, -200]));
-    await session.answer();
-    expect(errors.length).toBe(2);
-    expect(errors[1]?.code).toBe("STT_NOT_CONFIGURED");
-
-    session.close();
+    const configured = new MatrixVoiceEngine({
+      config: loadCoreConfig({
+        VOICE_REALTIME_URL: "wss://127.0.0.1:9999/v1/realtime",
+        VOICE_REALTIME_API_KEY: "test-realtime-key",
+        VOICE_REALTIME_MODEL: "gpt-4o-realtime-preview",
+        VOICE_TTS_FALLBACK_MACOS_SAY: "false",
+      }),
+    });
+    const session = configured.createRealtimeSession({ speaker: "nova" });
+    expect(session).toBeInstanceOf(OpenAIRealtimeVoice);
+    const status = await configured.getStatus();
+    expect(status.realtime.enabled).toBe(true);
+    expect(status.realtime.provider).toBe("openai-realtime");
+    expect(status.realtime.mode).toBe("upstream-ws");
+    session?.close();
   });
 });
