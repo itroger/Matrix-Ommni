@@ -60,6 +60,7 @@ export function useOmniWorkbench() {
   const opencodeCommands = useOmniWorkbenchStore((s) => s.opencodeCommands);
   const opencodeSkills = useOmniWorkbenchStore((s) => s.opencodeSkills);
   const opencodeReferences = useOmniWorkbenchStore((s) => s.opencodeReferences);
+  const chatSkills = useOmniWorkbenchStore((s) => s.chatSkills);
   const toast = useOmniWorkbenchStore((s) => s.toast);
   const modelTierByMode = useOmniWorkbenchStore((s) => s.modelTierByMode);
   const localModelByMode = useOmniWorkbenchStore((s) => s.localModelByMode);
@@ -207,6 +208,7 @@ export function useOmniWorkbench() {
     opencodeCommands,
     opencodeSkills,
     opencodeReferences,
+    chatSkills,
     toast,
     refreshTelemetry: streamApi.refreshTelemetry,
     startNewSession: sessionsApi.startNewSession,

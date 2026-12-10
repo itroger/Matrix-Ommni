@@ -324,7 +324,7 @@ public struct ClaudeComposerCard: View {
 
     public var body: some View {
         VStack(spacing: 6) {
-            if store.mode == .code, !autocompleteItems.isEmpty {
+            if !autocompleteItems.isEmpty {
                 opencodeAutocompletePanel
             }
 
@@ -341,6 +341,10 @@ public struct ClaudeComposerCard: View {
             acIndex = 0
             refreshAtFileSearch(for: newValue)
         }
+        .onChange(of: store.mode) { _, _ in
+            acDismissedFor = nil
+            acIndex = 0
+        }
         .onChange(of: autocompleteItems.count) { _, newCount in
             if newCount == 0 {
                 acIndex = 0
@@ -353,6 +357,7 @@ public struct ClaudeComposerCard: View {
     private enum OpenCodeACItem: Identifiable {
         case command(OpenCodeCommandInfo)
         case skill(OpenCodeSkillInfo)
+        case chatSkill(ChatWorkspaceSkillSummary)
         case reference(OpenCodeReferenceInfo)
         case file(OpenCodeFsEntry)
 
@@ -360,6 +365,7 @@ public struct ClaudeComposerCard: View {
             switch self {
             case .command(let c): return "cmd:\(c.name)"
             case .skill(let s): return "skill:\(s.id)"
+            case .chatSkill(let s): return "chat-skill:\(s.name)"
             case .reference(let r): return "ref:\(r.name)"
             case .file(let f): return "file:\(f.path)"
             }
@@ -369,6 +375,7 @@ public struct ClaudeComposerCard: View {
             switch self {
             case .command(let c): return "/\(c.name)"
             case .skill(let s): return s.name
+            case .chatSkill(let s): return "/skill \(s.name)"
             case .reference(let r): return "@\(r.name)"
             case .file(let f): return "@\(f.path)"
             }
@@ -378,6 +385,7 @@ public struct ClaudeComposerCard: View {
             switch self {
             case .command(let c): return c.description
             case .skill(let s): return s.description
+            case .chatSkill(let s): return s.description
             case .reference(let r): return r.description ?? r.path
             case .file: return nil
             }
@@ -387,6 +395,7 @@ public struct ClaudeComposerCard: View {
             switch self {
             case .command: return "command"
             case .skill: return "skill"
+            case .chatSkill(let s): return s.source == "workspace" ? "workspace" : "skill"
             case .reference: return "ref"
             case .file(let f): return f.type
             }
@@ -394,9 +403,24 @@ public struct ClaudeComposerCard: View {
     }
 
     private var slashQuery: String? {
-        guard store.mode == .code, acDismissedFor != draft else { return nil }
-        guard draft.hasPrefix("/"), !draft.contains(where: { $0.isWhitespace }) else { return nil }
-        return String(draft.dropFirst()).lowercased()
+        guard acDismissedFor != draft else { return nil }
+        if store.mode == .code {
+            guard draft.hasPrefix("/"), !draft.contains(where: { $0.isWhitespace }) else { return nil }
+            return String(draft.dropFirst()).lowercased()
+        }
+        guard draft.hasPrefix("/") else { return nil }
+        let body = String(draft.dropFirst())
+        let lower = body.lowercased()
+        if lower == "skill" {
+            return ""
+        }
+        if lower.hasPrefix("skill ") {
+            let afterSkill = body.dropFirst(6).drop(while: { $0.isWhitespace })
+            if afterSkill.contains(where: { $0.isWhitespace }) { return nil }
+            return String(afterSkill).lowercased()
+        }
+        if body.contains(where: { $0.isWhitespace }) { return nil }
+        return lower
     }
 
     private var atQuery: String? {
@@ -413,6 +437,17 @@ public struct ClaudeComposerCard: View {
 
     private var autocompleteItems: [OpenCodeACItem] {
         if let q = slashQuery {
+            if store.mode == .chat {
+                let showAll = q.isEmpty || "skill".hasPrefix(q)
+                return store.chatSkills
+                    .filter {
+                        showAll ||
+                        $0.name.lowercased().contains(q) ||
+                        $0.description.lowercased().contains(q)
+                    }
+                    .prefix(10)
+                    .map { OpenCodeACItem.chatSkill($0) }
+            }
             let cmds = store.opencodeCommands
                 .filter { q.isEmpty || $0.name.lowercased().contains(q) }
                 .prefix(8)
@@ -454,6 +489,10 @@ public struct ClaudeComposerCard: View {
         switch item {
         case .command(let cmd):
             let next = "/\(cmd.name) "
+            draft = next
+            acDismissedFor = next
+        case .chatSkill(let skill):
+            let next = "/skill \(skill.name) "
             draft = next
             acDismissedFor = next
         case .skill(let skill):
@@ -713,9 +752,18 @@ public struct ClaudeComposerCard: View {
             .foregroundStyle(palette.ink)
             .lineLimit(isHero ? 2...10 : 1...10)
             .focused($isFocused)
-            .onSubmit(submitDraft)
+            .onSubmit {
+                if !autocompleteItems.isEmpty {
+                    applyAutocompleteItem(autocompleteItems[clampedAcIndex])
+                } else {
+                    submitDraft()
+                }
+            }
+            .onKeyPress(.upArrow, phases: .down, action: handleAcUpPress)
+            .onKeyPress(.downArrow, phases: .down, action: handleAcDownPress)
+            .onKeyPress(.tab, phases: .down, action: handleCodeTabPress)
+            .onKeyPress(.return, phases: .down, action: handleCodeReturnPress)
             .onKeyPress(.escape, phases: .down, action: handleEscapePress)
-            .onKeyPress(.tab, phases: .down, action: handleTabPress)
             .onKeyPress("v", phases: .down, action: handlePastePress)
             .padding(.horizontal, 16)
             .padding(.top, 14)

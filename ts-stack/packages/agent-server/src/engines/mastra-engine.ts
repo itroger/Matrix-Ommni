@@ -1037,6 +1037,13 @@ export class MastraChatEngine {
       ? ""
       : await this.deps.memoryBridge.getPromptContext(session.id, "chat").catch(() => "");
 
+    const explicitSkillPrompt =
+      !pupAutoImage && this.deps.chatWorkspaceEngine
+        ? await this.deps.chatWorkspaceEngine
+            .resolveSkillDirectivePrompt(input.content)
+            .catch(() => null)
+        : null;
+
     // In PUP auto-image mode the model is a captioner, not an assistant: skip
     // the agent persona, working memory, recall, and tools so its entire
     // reply is the scene caption the image model consumes.
@@ -1051,6 +1058,7 @@ export class MastraChatEngine {
           "Use `rag_vector_query` (`@mastra/rag` createVectorQueryTool with metadata filter + rerank) and `rag_graph_query` (`@mastra/rag` GraphRAG multi-hop traversal) to search the local knowledge base; use `rag_ingest_path` (supports LLM metadata extraction via `extract: true`) to index local files or folders, and `rag_list_documents` to inspect indexed documents.",
           "For complex multi-domain tasks that require combining knowledge base research, live workspace/calendar inspection, and structured report writing, invoke `network_collaborate` to delegate across the Mastra Agent Network.",
           bridgeContext,
+          explicitSkillPrompt ?? "",
           input.context?.activeApp
             ? `[Active macOS Context] App: ${input.context.activeApp}${
                 input.context.selectedText ? `\nSelected Text:\n${input.context.selectedText}` : ""

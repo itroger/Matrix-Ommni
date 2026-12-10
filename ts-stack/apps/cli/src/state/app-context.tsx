@@ -2,6 +2,7 @@ import { useRenderer } from "@opentui/solid";
 import type { SyntaxStyle } from "@opentui/core";
 import {
   activeStreamToTranscriptEntry,
+  type ChatWorkspaceSkillSummary,
   cliOmniReduceOptions,
   type ConnectionState,
   dedupeDiffs,
@@ -128,6 +129,7 @@ export interface AppContextValue {
   opencodeCommands: () => OpenCodeCommandInfo[];
   opencodeSkills: () => OpenCodeSkillInfo[];
   opencodeReferences: () => OpenCodeReferenceInfo[];
+  chatSkills: () => ChatWorkspaceSkillSummary[];
   refreshStatus: () => Promise<void>;
   activateSkill: (skillIdOrName: string, resume?: boolean) => Promise<void>;
   findWorkspaceFiles: (query: string) => Promise<OpenCodeFsEntry[]>;
@@ -194,6 +196,7 @@ export function AppProvider(props: {
   const [opencodeCommands, setOpencodeCommands] = createSignal<OpenCodeCommandInfo[]>([]);
   const [opencodeSkills, setOpencodeSkills] = createSignal<OpenCodeSkillInfo[]>([]);
   const [opencodeReferences, setOpencodeReferences] = createSignal<OpenCodeReferenceInfo[]>([]);
+  const [chatSkills, setChatSkills] = createSignal<ChatWorkspaceSkillSummary[]>([]);
 
   const streamMetrics: OmniStreamMetrics = { startMs: 0, chars: 0 };
   const snapshotCutoff = new Map<string, number>();
@@ -411,33 +414,41 @@ export function AppProvider(props: {
   const refreshStatus = async () => {
     const workspace = activeSession()?.workspacePath ?? props.options.directory;
     const isCode = mode() === "code";
-    const [h, tools, approvals, commands, skills, references] = await Promise.all([
-      props.client.getHealth().catch(() => null),
-      isCode
-        ? props.client
-            .listOpenCodeMCP(workspace)
-            .then((servers): MCPToolSummary[] =>
-              servers.map((server) => ({
-                name: server.title || server.name,
-                serverId: server.name,
-                description: `OpenCode MCP · ${server.status}`,
-                riskLevel: "low",
-                inputSchema: {},
-              })),
-            )
-            .catch(() => [])
-        : props.client.listMCPTools().catch(() => []),
-      props.client.listPendingApprovals().catch(() => []),
-      isCode ? props.client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
-      isCode ? props.client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
-      isCode ? props.client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
-    ]);
+    const [h, tools, approvals, commands, skills, references, chatWorkspaceSkills] =
+      await Promise.all([
+        props.client.getHealth().catch(() => null),
+        isCode
+          ? props.client
+              .listOpenCodeMCP(workspace)
+              .then((servers): MCPToolSummary[] =>
+                servers.map((server) => ({
+                  name: server.title || server.name,
+                  serverId: server.name,
+                  description: `OpenCode MCP · ${server.status}`,
+                  riskLevel: "low",
+                  inputSchema: {},
+                })),
+              )
+              .catch(() => [])
+          : props.client.listMCPTools().catch(() => []),
+        props.client.listPendingApprovals().catch(() => []),
+        isCode ? props.client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
+        isCode ? props.client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
+        isCode ? props.client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
+        !isCode ? props.client.listChatWorkspaceSkills().catch(() => []) : Promise.resolve([]),
+      ]);
     if (h) setHealth(h);
-    setMcpTools(tools);
     setPendingApprovals(approvals);
-    setOpencodeCommands(commands);
-    setOpencodeSkills(skills);
-    setOpencodeReferences(references);
+    if (mode() === (isCode ? "code" : "chat")) {
+      setMcpTools(tools);
+      if (isCode) {
+        setOpencodeCommands(commands);
+        setOpencodeSkills(skills);
+        setOpencodeReferences(references);
+      } else {
+        setChatSkills(chatWorkspaceSkills);
+      }
+    }
   };
 
   const ensureCodeSession = async (title: string): Promise<Session> => {
@@ -788,9 +799,23 @@ export function AppProvider(props: {
         return true;
       case "skill":
       case "skills": {
-        if (mode() !== "code") {
-          showNotice("Skill 仅在 Code 模式下可用", "warn");
-          return true;
+        if (mode() === "chat") {
+          if (!arg) {
+            const list = chatSkills();
+            if (list.length === 0) {
+              showNotice("当前 Chat 工作区未发现 Skill", "info");
+            } else {
+              showNotice(
+                `Chat Skills (${list.length}): ${list.map((s) => `${s.name} [${s.source}]`).join(", ")}`,
+                "info",
+                "Chat Workspace Skills",
+              );
+            }
+            return true;
+          }
+          // Let `/skill <name> [prompt]` flow through to submitPrompt so
+          // MastraChatEngine resolves the referenced Chat Workspace skill.
+          return false;
         }
         if (!arg) {
           const list = opencodeSkills();
@@ -1057,6 +1082,7 @@ export function AppProvider(props: {
     opencodeCommands,
     opencodeSkills,
     opencodeReferences,
+    chatSkills,
     refreshStatus,
     activateSkill,
     findWorkspaceFiles,

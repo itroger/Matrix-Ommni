@@ -114,38 +114,46 @@ export function useStream(
     const store = useOmniWorkbenchStore.getState();
     const isCode = store.mode === "code";
     const workspace = store.workspacePath || undefined;
-    const [health, tools, approvals, list, commands, skills, references] = await Promise.all([
-      client.getHealth().catch(() => null),
-      // Code mode must mirror OpenCode's mcp.list (what CodeMcpPanel renders),
-      // not the Matrix Chat registry — same branch as the CLI's refreshStatus.
-      isCode
-        ? client
-            .listOpenCodeMCP(workspace)
-            .then((servers): MCPToolSummary[] =>
-              servers.map((server) => ({
-                name: server.title || server.name,
-                serverId: server.name,
-                description: `OpenCode MCP · ${server.status}`,
-                riskLevel: "low",
-                inputSchema: {},
-              })),
-            )
-            .catch(() => [] as MCPToolSummary[])
-        : client.listMCPTools().catch(() => [] as MCPToolSummary[]),
-      client.listPendingApprovals().catch(() => []),
-      client.listSessions().catch(() => null),
-      isCode ? client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
-      isCode ? client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
-      isCode ? client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
-    ]);
+    const [health, tools, approvals, list, commands, skills, references, chatSkills] =
+      await Promise.all([
+        client.getHealth().catch(() => null),
+        // Code mode must mirror OpenCode's mcp.list (what CodeMcpPanel renders),
+        // not the Matrix Chat registry — same branch as the CLI's refreshStatus.
+        isCode
+          ? client
+              .listOpenCodeMCP(workspace)
+              .then((servers): MCPToolSummary[] =>
+                servers.map((server) => ({
+                  name: server.title || server.name,
+                  serverId: server.name,
+                  description: `OpenCode MCP · ${server.status}`,
+                  riskLevel: "low",
+                  inputSchema: {},
+                })),
+              )
+              .catch(() => [] as MCPToolSummary[])
+          : client.listMCPTools().catch(() => [] as MCPToolSummary[]),
+        client.listPendingApprovals().catch(() => []),
+        client.listSessions().catch(() => null),
+        isCode ? client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
+        isCode ? client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
+        isCode ? client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
+        !isCode ? client.listChatWorkspaceSkills().catch(() => []) : Promise.resolve([]),
+      ]);
     const latest = useOmniWorkbenchStore.getState();
     if (health) latest.setHealth(health);
-    latest.setMcpTools(tools);
+    if (latest.mode === (isCode ? "code" : "chat")) {
+      latest.setMcpTools(tools);
+      if (isCode) {
+        latest.setOpencodeCommands(commands);
+        latest.setOpencodeSkills(skills);
+        latest.setOpencodeReferences(references);
+      } else {
+        latest.setChatSkills(chatSkills);
+      }
+    }
     latest.setPendingApprovals(approvals);
     if (list) latest.setSessions(list);
-    latest.setOpencodeCommands(commands);
-    latest.setOpencodeSkills(skills);
-    latest.setOpencodeReferences(references);
   }, [client]);
 
   const sendMessage = useCallback(

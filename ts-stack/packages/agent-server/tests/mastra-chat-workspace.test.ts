@@ -124,4 +124,32 @@ describe("Chat-mode Mastra Workspace / Sandbox / Skills (@mastra/core/workspace 
       await engine.destroy();
     }
   });
+
+  test("resolves /skill <name> directives for inline skills", async () => {
+    const engine = new MatrixChatWorkspaceEngine({
+      basePath: tempRoot,
+      allowedRoots: [tempRoot],
+      enableSandbox: false,
+      inlineSkills: [
+        createSkill({
+          name: "daily-brief",
+          description: "Summarize daily updates",
+          instructions: "Return 3 concise bullet points.",
+        }),
+      ],
+    });
+
+    try {
+      const resolved = await engine.resolveSkillDirectivePrompt(
+        "/skill daily-brief summarize today",
+      );
+      expect(resolved).toContain("Explicitly Activated Chat Skill (`daily-brief`)");
+      expect(resolved).toContain("Return 3 concise bullet points.");
+
+      const unmatched = await engine.resolveSkillDirectivePrompt("hello world");
+      expect(unmatched).toBeNull();
+    } finally {
+      await engine.destroy();
+    }
+  });
 });

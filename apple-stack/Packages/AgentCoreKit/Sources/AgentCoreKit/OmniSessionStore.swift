@@ -95,6 +95,7 @@ public final class OmniSessionStore {
     public private(set) var opencodeCommands: [OpenCodeCommandInfo] = []
     public private(set) var opencodeSkills: [OpenCodeSkillInfo] = []
     public private(set) var opencodeReferences: [OpenCodeReferenceInfo] = []
+    public private(set) var chatSkills: [ChatWorkspaceSkillSummary] = []
     /// True while the OpenCode MCP server catalog is being (re)fetched —
     /// drives the Web `McpPanel` "加载 OpenCode MCP 服务器中..." parity state.
     public private(set) var isLoadingMcpServers = true
@@ -231,6 +232,7 @@ public final class OmniSessionStore {
             async let commands = client.listOpenCodeCommands(workspacePath: ws)
             async let skills = client.listOpenCodeSkills(workspacePath: ws)
             async let references = client.listOpenCodeReferences(workspacePath: ws)
+            async let chatWorkspaceSkills = client.listChatWorkspaceSkills()
             self.sessions = try await list
             self.pendingApprovals = try await approvals
             self.health = try? await healthStatus
@@ -239,6 +241,7 @@ public final class OmniSessionStore {
             self.opencodeCommands = (try? await commands) ?? []
             self.opencodeSkills = (try? await skills) ?? []
             self.opencodeReferences = (try? await references) ?? []
+            self.chatSkills = (try? await chatWorkspaceSkills) ?? []
             self.isLoadingMcpServers = false
             if workspacePath.isEmpty, let ws = try? await client.listWorkspaces() {
                 workspacePath = ws.defaultWorkspace
@@ -260,11 +263,13 @@ public final class OmniSessionStore {
         async let commands = client.listOpenCodeCommands(workspacePath: ws)
         async let skills = client.listOpenCodeSkills(workspacePath: ws)
         async let references = client.listOpenCodeReferences(workspacePath: ws)
+        async let chatWorkspaceSkills = client.listChatWorkspaceSkills()
         chatMcpTools = (try? await tools) ?? []
         opencodeMcpServers = (try? await servers) ?? []
         opencodeCommands = (try? await commands) ?? []
         opencodeSkills = (try? await skills) ?? []
         opencodeReferences = (try? await references) ?? []
+        chatSkills = (try? await chatWorkspaceSkills) ?? []
         isLoadingMcpServers = false
     }
 

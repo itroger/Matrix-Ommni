@@ -249,6 +249,49 @@ export class MatrixChatWorkspaceEngine {
     ].join("\n");
   }
 
+  /**
+   * If a Chat Mode message starts with `/skill <name>` (produced by the Chat
+   * `/skill` quick menu or typed directly), resolves the referenced inline or
+   * workspace `SKILL.md` skill and returns a turn-scoped prompt addendum so
+   * `matrixChat` explicitly follows that skill's instructions.
+   */
+  async resolveSkillDirectivePrompt(content: string): Promise<string | null> {
+    const match = content.trim().match(/^\/skill\s+([^\s]+)/i);
+    if (!match) return null;
+    const requestedName = match[1]!;
+
+    const inline =
+      this.inlineSkills.get(requestedName) ??
+      Array.from(this.inlineSkills.values()).find(
+        (s) => s.name.toLowerCase() === requestedName.toLowerCase(),
+      );
+    if (inline) {
+      const body = inline.instructions?.trim();
+      return [
+        `Explicitly Activated Chat Skill (\`${inline.name}\`):`,
+        `Description: ${inline.description}`,
+        ...(body ? ["Follow these skill instructions for this turn:", body] : []),
+      ].join("\n");
+    }
+
+    try {
+      await this.ensureInitialized();
+      const wsSkill = await this.workspace.skills?.get(requestedName);
+      if (wsSkill) {
+        const body = wsSkill.instructions?.trim();
+        return [
+          `Explicitly Activated Chat Skill (\`${wsSkill.name}\`):`,
+          `Description: ${wsSkill.description}`,
+          ...(body ? ["Follow these skill instructions for this turn:", body] : []),
+        ].join("\n");
+      }
+    } catch {
+      // Workspace skill directory may be absent or unreadable.
+    }
+
+    return null;
+  }
+
   async destroy(): Promise<void> {
     await this.workspace.destroy().catch(() => {});
   }

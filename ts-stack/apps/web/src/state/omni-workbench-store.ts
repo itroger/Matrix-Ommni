@@ -1,5 +1,6 @@
 import {
   dedupeDiffs,
+  type ChatWorkspaceSkillSummary,
   type ConnectionState,
   type HealthStatus,
   type MCPToolSummary,
@@ -63,6 +64,7 @@ export interface OmniWorkbenchState {
   opencodeCommands: OpenCodeCommandInfo[];
   opencodeSkills: OpenCodeSkillInfo[];
   opencodeReferences: OpenCodeReferenceInfo[];
+  chatSkills: ChatWorkspaceSkillSummary[];
   toast: OmniToast | null;
 
   setSessions: (sessions: Session[]) => void;
@@ -92,6 +94,7 @@ export interface OmniWorkbenchState {
   setOpencodeCommands: (commands: OpenCodeCommandInfo[]) => void;
   setOpencodeSkills: (skills: OpenCodeSkillInfo[]) => void;
   setOpencodeReferences: (references: OpenCodeReferenceInfo[]) => void;
+  setChatSkills: (skills: ChatWorkspaceSkillSummary[]) => void;
   notify: (text: string, tone?: OmniToastTone) => void;
   setToast: (toast: OmniToast | null) => void;
   /** Clears the conversation view (new session / mode switch / deleted session). */
@@ -121,6 +124,7 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   opencodeCommands: [],
   opencodeSkills: [],
   opencodeReferences: [],
+  chatSkills: [],
   toast: null,
 
   setSessions: (sessions) => set({ sessions }),
@@ -173,6 +177,7 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   setOpencodeCommands: (opencodeCommands) => set({ opencodeCommands }),
   setOpencodeSkills: (opencodeSkills) => set({ opencodeSkills }),
   setOpencodeReferences: (opencodeReferences) => set({ opencodeReferences }),
+  setChatSkills: (chatSkills) => set({ chatSkills }),
   notify: (text, tone = "info") => {
     if (toastTimer) clearTimeout(toastTimer);
     set({ toast: { text, tone } });

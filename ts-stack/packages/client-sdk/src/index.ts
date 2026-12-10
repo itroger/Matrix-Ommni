@@ -117,6 +117,13 @@ export type {
   SessionSkillResponse,
 } from "@matrix-agent/shared-types";
 
+export interface ChatWorkspaceSkillSummary {
+  name: string;
+  description: string;
+  source: "inline" | "workspace";
+  path?: string;
+}
+
 /**
  * Route namespaces. Matrix-specific endpoints live under the custom
  * `${MASTRA_API_PREFIX}/matrix` namespace; Mastra-native capabilities are
@@ -345,6 +352,15 @@ export class OmniClient {
     if (!res.ok) throw new Error(`listOpenCodeSkills failed: ${res.status}`);
     const data = (await res.json()) as { skills: OpenCodeSkillInfo[] };
     return data.skills;
+  }
+
+  async listChatWorkspaceSkills(): Promise<ChatWorkspaceSkillSummary[]> {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/chat/workspace/skills`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`listChatWorkspaceSkills failed: ${res.status}`);
+    const data = (await res.json()) as { skills: ChatWorkspaceSkillSummary[] };
+    return data.skills ?? [];
   }
 
   async readOpenCodeSkillFile(

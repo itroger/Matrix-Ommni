@@ -354,6 +354,17 @@ public actor OmniAPIClient {
         return try decoder.decode(Response.self, from: data).skills
     }
 
+    public func listChatWorkspaceSkills() async throws -> [ChatWorkspaceSkillSummary] {
+        struct Response: Decodable { let skills: [ChatWorkspaceSkillSummary] }
+        let url = try makeURL(path: "api/mastra/matrix/chat/workspace/skills")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        let (data, response) = try await session.data(for: request)
+        try validateHTTP(response, data: data)
+        return try decoder.decode(Response.self, from: data).skills
+    }
+
     public func readOpenCodeSkillFile(
         skillId: String,
         path: String,

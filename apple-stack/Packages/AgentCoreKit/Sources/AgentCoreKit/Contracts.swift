@@ -154,6 +154,27 @@ public struct OpenCodeSkillInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Chat-mode Mastra Workspace skill — mirrors `GET /api/mastra/matrix/chat/workspace/skills`.
+public struct ChatWorkspaceSkillSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let description: String
+    public let source: String
+    public let path: String?
+
+    public init(
+        name: String,
+        description: String,
+        source: String,
+        path: String? = nil
+    ) {
+        self.name = name
+        self.description = description
+        self.source = source
+        self.path = path
+    }
+}
+
 /// Source descriptor for an OpenCode reference.
 public enum OpenCodeReferenceSource: Codable, Sendable, Equatable {
     case local(path: String)

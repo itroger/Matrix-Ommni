@@ -93,9 +93,9 @@ export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
   {
     name: "skill",
     aliases: ["skills"],
-    usage: "/skill [id|name] [--resume]",
+    usage: "/skill [id|name] [prompt|--resume]",
     category: "OpenCode",
-    description: "查看或激活 OpenCode Skill（Code 模式）",
+    description: "查看或使用 Skill（Chat 模式：chat/workspace/skills；Code 模式：OpenCode）",
   },
   {
     name: "refs",

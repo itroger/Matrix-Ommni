@@ -1,6 +1,6 @@
 "use client";
 
-import type { WorkspaceListResponse } from "@matrix-agent/client-sdk";
+import type { ChatWorkspaceSkillSummary, WorkspaceListResponse } from "@matrix-agent/client-sdk";
 import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import type {
   ChatAttachment,
@@ -60,6 +60,7 @@ export interface ComposerProps {
   opencodeCommands?: OpenCodeCommandInfo[];
   opencodeSkills?: OpenCodeSkillInfo[];
   opencodeReferences?: OpenCodeReferenceInfo[];
+  chatSkills?: ChatWorkspaceSkillSummary[];
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   cloudModel?: string;
@@ -117,6 +118,7 @@ export const Composer = memo(function Composer({
   opencodeCommands = [],
   opencodeSkills = [],
   opencodeReferences = [],
+  chatSkills = [],
   modelLocked = false,
   cloudConfigured = false,
   cloudModel,
@@ -569,11 +571,19 @@ export const Composer = memo(function Composer({
     </button>
   ) : null;
 
-  // --- Code-mode `/` (commands + skills) and `@` (files + references) autocomplete ---
+  // --- `/` (Code: commands + skills; Chat: /skill workspace skills) and `@` (Code: files + references) autocomplete ---
   const slashQuery = useMemo(() => {
-    if (mode !== "code" || acDismissedFor === draft) return null;
-    const m = draft.match(/^\/([^\s]*)$/);
-    return m ? m[1]!.toLowerCase() : null;
+    if (acDismissedFor === draft) return null;
+    if (mode === "code") {
+      const m = draft.match(/^\/([^\s]*)$/);
+      return m ? m[1]!.toLowerCase() : null;
+    }
+    const skillCmdMatch = draft.match(/^\/skill(?:\s+([^\s]*))?$/i);
+    if (skillCmdMatch) {
+      return (skillCmdMatch[1] ?? "").toLowerCase();
+    }
+    const bareMatch = draft.match(/^\/([^\s]*)$/);
+    return bareMatch ? bareMatch[1]!.toLowerCase() : null;
   }, [mode, draft, acDismissedFor]);
 
   const atQuery = useMemo(() => {
@@ -602,11 +612,31 @@ export const Composer = memo(function Composer({
   type AutocompleteItem =
     | { kind: "command"; key: string; label: string; badge: string; description?: string; name: string }
     | { kind: "skill"; key: string; label: string; badge: string; description?: string; id: string }
+    | { kind: "chat-skill"; key: string; label: string; badge: string; description?: string; name: string }
     | { kind: "ref"; key: string; label: string; badge: string; description?: string; insert: string }
     | { kind: "file"; key: string; label: string; badge: string; description?: string; insert: string };
 
   const acItems = useMemo<AutocompleteItem[]>(() => {
     if (slashQuery !== null) {
+      if (mode === "chat") {
+        const showAll = !slashQuery || "skill".startsWith(slashQuery);
+        return chatSkills
+          .filter(
+            (s) =>
+              showAll ||
+              s.name.toLowerCase().includes(slashQuery) ||
+              s.description.toLowerCase().includes(slashQuery),
+          )
+          .slice(0, 10)
+          .map((s) => ({
+            kind: "chat-skill" as const,
+            key: `chat-skill:${s.name}`,
+            label: `/skill ${s.name}`,
+            badge: s.source === "workspace" ? "workspace" : "skill",
+            description: s.description,
+            name: s.name,
+          }));
+      }
       const cmdItems: AutocompleteItem[] = opencodeCommands
         .filter((c) => !slashQuery || c.name.toLowerCase().includes(slashQuery))
         .slice(0, 8)
@@ -659,7 +689,12 @@ export const Composer = memo(function Composer({
       return [...refItems, ...fileItems].slice(0, 10);
     }
     return [];
-  }, [slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, atFiles]);
+  }, [mode, slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, chatSkills, atFiles]);
+
+  useEffect(() => {
+    setAcDismissedFor(null);
+    setAcIndex(0);
+  }, [mode]);
 
   useEffect(() => {
     if (acIndex >= acItems.length) {
@@ -671,6 +706,11 @@ export const Composer = memo(function Composer({
     (item: AutocompleteItem) => {
       if (item.kind === "command") {
         const next = `/${item.name} `;
+        setDraft(next);
+        setAcDismissedFor(next);
+        textareaRef.current?.focus();
+      } else if (item.kind === "chat-skill") {
+        const next = `/skill ${item.name} `;
         setDraft(next);
         setAcDismissedFor(next);
         textareaRef.current?.focus();
@@ -969,6 +1009,46 @@ export const Composer = memo(function Composer({
     </div>
   );
 
+  const autocompletePopover =
+    acItems.length > 0 ? (
+      <div
+        role="listbox"
+        aria-label={mode === "chat" ? "Chat Skill 快捷菜单" : "OpenCode 补全建议"}
+        className="absolute right-2 bottom-full left-2 z-40 mb-1.5 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-lg"
+      >
+        {acItems.map((item, idx) => {
+          const active = idx === acIndex;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              role="option"
+              aria-selected={active}
+              onMouseEnter={() => setAcIndex(idx)}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                applyAutocompleteItem(item);
+              }}
+              className={cn(
+                "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                active ? "bg-surface-hover text-ink" : "text-ink-dim hover:bg-surface-hover/60",
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 font-mono font-medium text-ink">{item.label}</span>
+                {item.description && (
+                  <span className="truncate text-[11px] text-ink-dim">{item.description}</span>
+                )}
+              </div>
+              <span className="shrink-0 rounded bg-sidebar px-1.5 py-0.5 font-mono text-[10px] text-amber">
+                {item.badge}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+
   return (
     <div
       className={cn(
@@ -986,12 +1066,13 @@ export const Composer = memo(function Composer({
         <div
           {...dropHandlers}
           className={cn(
-            "relative rounded-2xl border border-border bg-surface transition-all duration-150",
+            "relative overflow-visible rounded-2xl border border-border bg-surface transition-all duration-150",
             "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.16)] dark:shadow-[0_8px_32px_-8px_rgba(0,0,0,0.42)]",
             "focus-within:border-border-strong focus-within:ring-4 focus-within:ring-terracotta/8",
           )}
         >
           {dropOverlay}
+          {autocompletePopover}
           {attachmentBar}
           <textarea
             ref={textareaRef}
@@ -1037,44 +1118,7 @@ export const Composer = memo(function Composer({
           )}
         >
           {dropOverlay}
-          {acItems.length > 0 && (
-            <div
-              role="listbox"
-              aria-label="OpenCode 补全建议"
-              className="absolute right-2 bottom-full left-2 z-40 mb-1.5 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-lg"
-            >
-              {acItems.map((item, idx) => {
-                const active = idx === acIndex;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    onMouseEnter={() => setAcIndex(idx)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      applyAutocompleteItem(item);
-                    }}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
-                      active ? "bg-surface-hover text-ink" : "text-ink-dim hover:bg-surface-hover/60",
-                    )}
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 font-mono font-medium text-ink">{item.label}</span>
-                      {item.description && (
-                        <span className="truncate text-[11px] text-ink-dim">{item.description}</span>
-                      )}
-                    </div>
-                    <span className="shrink-0 rounded bg-sidebar px-1.5 py-0.5 font-mono text-[10px] text-amber">
-                      {item.badge}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {autocompletePopover}
           {attachmentBar}
           <textarea
             ref={textareaRef}
