@@ -9,10 +9,6 @@ import {
   createMastraDeployer,
   describeMastraDeployer,
 } from "../src/mastra/deployer.ts";
-import {
-  renderStudioIndexHtml,
-  resolveStudioAssetsDir,
-} from "../src/mastra/studio.ts";
 
 const TEST_TOKEN = "test-mastra-studio-token-12345";
 
@@ -96,46 +92,8 @@ describe("@mastra/deployer-* pluggable factory", () => {
   });
 });
 
-describe("Mastra Studio HTML rendering & assets discovery", () => {
-  test("resolves pre-built Studio assets from installed mastra package", () => {
-    const dir = resolveStudioAssetsDir();
-    expect(dir).not.toBeNull();
-  });
-
-  test("replaces all %%MASTRA_*%% placeholders without leaking raw tokens", () => {
-    const template = [
-      `<base href="%%MASTRA_STUDIO_BASE_PATH%%/" />`,
-      `<script>`,
-      `window.MASTRA_SERVER_PROTOCOL = '%%MASTRA_SERVER_PROTOCOL%%';`,
-      `window.MASTRA_SERVER_HOST = '%%MASTRA_SERVER_HOST%%';`,
-      `window.MASTRA_SERVER_PORT = '%%MASTRA_SERVER_PORT%%';`,
-      `window.MASTRA_API_PREFIX = '%%MASTRA_API_PREFIX%%';`,
-      `window.MASTRA_HIDE_CLOUD_CTA = '%%MASTRA_HIDE_CLOUD_CTA%%';`,
-      `window.MASTRA_UNKNOWN_FLAG = '%%MASTRA_UNKNOWN_FLAG%%';`,
-      `</script>`,
-    ].join("\n");
-
-    const rendered = renderStudioIndexHtml(template, {
-      protocol: "http",
-      host: "127.0.0.1",
-      port: "3000",
-      apiPrefix: "/api/mastra",
-      studioBasePath: "/studio",
-      hideCloudCta: true,
-      instanceId: "inst-123",
-    });
-
-    expect(rendered).toContain(`<base href="/studio/" />`);
-    expect(rendered).toContain(`window.MASTRA_SERVER_HOST = '127.0.0.1';`);
-    expect(rendered).toContain(`window.MASTRA_SERVER_PORT = '3000';`);
-    expect(rendered).toContain(`window.MASTRA_API_PREFIX = '/api/mastra';`);
-    expect(rendered).toContain(`window.MASTRA_HIDE_CLOUD_CTA = 'true';`);
-    expect(rendered).not.toContain("%%MASTRA_");
-  });
-});
-
-describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integration", () => {
-  test("mounts unified Mastra agents, workflows, OpenAPI, Studio UI, and enforces auth & CORS", async () => {
+describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI integration", () => {
+  test("mounts unified Mastra agents, workflows, OpenAPI, studio info, and enforces auth & CORS", async () => {
     const runtime = createAgentServer(
       buildTestConfig({
         MASTRA_DEPLOYER: "vercel",
@@ -247,54 +205,51 @@ describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integrat
       );
       expect(infoRes.status).toBe(200);
       const infoJson = (await infoRes.json()) as {
-        studio: { enabled: boolean; basePath: string };
+        studio: {
+          mode: string;
+          standalonePort: number;
+          standaloneUrl: string;
+          standaloneCommand: string;
+        };
         serverAdapter: { package: string; apiPrefix: string };
         deployer: { kind: string; className: string };
       };
-      expect(infoJson.studio.enabled).toBe(true);
-      expect(infoJson.studio.basePath).toBe("/studio");
+      expect(infoJson.studio.mode).toBe("standalone-cli");
+      expect(infoJson.studio.standalonePort).toBe(4111);
+      expect(infoJson.studio.standaloneUrl).toBe("http://localhost:4111");
+      expect(infoJson.studio.standaloneCommand).toContain("mastra studio");
       expect(infoJson.serverAdapter.package).toBe("@mastra/hono");
       expect(infoJson.serverAdapter.apiPrefix).toBe("/api/mastra");
       expect(infoJson.deployer.kind).toBe("vercel");
       expect(infoJson.deployer.className).toBe("VercelDeployer");
 
-      // 6. Embedded Studio HTML served at /studio/ with substituted config
+      // 6. CORS preflight allows standalone Studio CLI header `x-mastra-client-type`
+      const preflightRes = await runtime.app.fetch(
+        new Request("http://127.0.0.1:3000/api/mastra/agents", {
+          method: "OPTIONS",
+          headers: {
+            Host: "127.0.0.1:3000",
+            Origin: "http://localhost:4111",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization,x-mastra-client-type",
+          },
+        }),
+      );
+      expect(preflightRes.status).toBe(204);
+      expect(preflightRes.headers.get("access-control-allow-origin")).toBe(
+        "http://localhost:4111",
+      );
+      expect(
+        preflightRes.headers.get("access-control-allow-headers")?.toLowerCase(),
+      ).toContain("x-mastra-client-type");
+
+      // 7. Embedded Studio static hosting is not mounted on the main server
       const studioRes = await runtime.app.fetch(
         new Request("http://127.0.0.1:3000/studio/", {
           headers: { Host: "127.0.0.1:3000" },
         }),
       );
-      expect(studioRes.status).toBe(200);
-      const studioHtml = await studioRes.text();
-      expect(studioHtml).toContain("Mastra Studio");
-      expect(studioHtml).toContain(`window.MASTRA_API_PREFIX = '/api/mastra';`);
-      expect(studioHtml).toContain(`window.MASTRA_STUDIO_BASE_PATH = '/studio';`);
-      expect(studioHtml).not.toContain("%%MASTRA_");
-
-      // 7. Embedded Studio SSE refresh-events connects cleanly
-      const controller = new AbortController();
-      const refreshRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/studio/refresh-events", {
-          headers: { Host: "127.0.0.1:3000" },
-          signal: controller.signal,
-        }),
-      );
-      expect(refreshRes.status).toBe(200);
-      expect(refreshRes.headers.get("content-type")).toContain("text/event-stream");
-      const reader = refreshRes.body!.getReader();
-      const firstChunk = await reader.read();
-      const text = new TextDecoder().decode(firstChunk.value);
-      expect(text).toContain("data: connected");
-      controller.abort();
-      reader.releaseLock();
-
-      // 8. Studio path traversal is rejected
-      const traversalRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/studio/..%2F..%2Fpackage.json", {
-          headers: { Host: "127.0.0.1:3000" },
-        }),
-      );
-      expect(traversalRes.status).toBe(403);
+      expect(studioRes.status).toBe(404);
     } finally {
       await runtime.mcpHub.closeAll();
       await runtime.memoryEngine.close();
@@ -306,7 +261,6 @@ describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integrat
     const runtime = createAgentServer(
       buildTestConfig({
         MASTRA_API_PREFIX: "/mastra-rpc",
-        MASTRA_STUDIO_ENABLED: "false",
       }),
     );
     await runtime.ready;
@@ -328,14 +282,6 @@ describe("Self-built Hono + @mastra/hono MastraServer + Embedded Studio integrat
         }),
       );
       expect(authed.status).toBe(200);
-
-      // Studio disabled -> /studio/ returns 404
-      const studioDisabled = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/studio/", {
-          headers: { Host: "127.0.0.1:3000" },
-        }),
-      );
-      expect(studioDisabled.status).toBe(404);
     } finally {
       await runtime.mcpHub.closeAll();
       await runtime.memoryEngine.close();

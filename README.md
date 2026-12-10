@@ -182,7 +182,7 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 | **Observability** | `GET /api/mastra/observability/traces` · `GET /api/mastra/logs` | 原生 Observability 链路追踪（`@mastra/observability`，Studio 可视化，可选 OTLP 导出）与日志查询 |
 | **Sessions / Approvals / Events** | `POST /api/mastra/matrix/sessions/:id/messages` · `POST .../abort` · `GET /api/mastra/matrix/events`（SSE） | 会话、审批门控与全局 SSE 事件总线 |
 | **A2A** | `GET /api/mastra/.well-known/:agentId/agent-card.json` · `/api/mastra/a2a/:agentId` · `/api/mastra/matrix/a2a/peers` | Agent-to-Agent 协议端点与 Matrix A2A hub |
-| **Studio / Hono** | `GET /studio/` · `GET /api/mastra/openapi.json` | 内嵌 Mastra Studio 调试台与 `@mastra/hono` 适配器（受同一 Host / Origin / Bearer 鉴权保护），或 `bun run studio` 独立启动（`:4111`） |
+| **Studio / Hono** | `GET /api/mastra/openapi.json` · `bun run studio`（`:4111`） | `@mastra/hono` 适配器（受同一 Host / Origin / Bearer 鉴权保护），Mastra Studio 调试台由官方 CLI 独立启动并连接 |
 | **Deployers** | `MASTRA_DEPLOYER=none\|vercel\|cloudflare\|netlify` · `bun run mastra:build` | 通过 `src/mastra/index.ts` 与 `@mastra/deployer-vercel` / `-cloudflare` / `-netlify` 打包部署（默认自建 Bun + Hono） |
 
 ---

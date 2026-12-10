@@ -54,11 +54,9 @@ console.log(
   `[Mastra Hono] Adapter mounted at http://${server.hostname}:${server.port}${studioInfo.serverAdapter.apiPrefix} ` +
     `(deployer: ${studioInfo.deployer.kind}, agents: ${studioInfo.registered.agents.length}, workflows: ${studioInfo.registered.workflows.length})`,
 );
-if (studioInfo.studio.enabled) {
-  console.log(
-    `[Mastra Studio] Embedded Playground UI available at http://${server.hostname}:${server.port}${studioInfo.studio.basePath}/`,
-  );
-}
+console.log(
+  `[Mastra Studio] Launch standalone Playground UI via \`bun run studio\` (${studioInfo.studio.standaloneUrl})`,
+);
 
 const shutdown = async () => {
   console.log("[Matrix Agent] Shutting down gracefully...");

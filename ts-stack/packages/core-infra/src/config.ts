@@ -175,7 +175,7 @@ const EnvSchema = z.object({
   MEMORY_SUMMARIZE_THRESHOLD_TOKENS: z.coerce.number().int().positive().default(16_000),
   MEMORY_FILTER_TOOL_STEPS: z.coerce.number().int().min(0).default(2),
 
-  // Mastra Studio / Playground & @mastra/hono server adapter
+  // Mastra Studio CLI & @mastra/hono server adapter
   MASTRA_API_PREFIX: z
     .string()
     .default("/api/mastra")
@@ -184,23 +184,7 @@ const EnvSchema = z.object({
       if (!trimmed) return "/api/mastra";
       return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
     }),
-  MASTRA_STUDIO_ENABLED: z
-    .enum(["true", "false", "1", "0"])
-    .default("true")
-    .transform((value) => value === "true" || value === "1"),
-  MASTRA_STUDIO_BASE_PATH: z
-    .string()
-    .default("/studio")
-    .transform((v) => {
-      const trimmed = v.trim().replace(/\/+$/, "");
-      if (!trimmed) return "/studio";
-      return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-    }),
   MASTRA_STUDIO_PORT: z.coerce.number().int().positive().default(4111),
-  MASTRA_STUDIO_HIDE_CLOUD_CTA: z
-    .enum(["true", "false", "1", "0"])
-    .default("true")
-    .transform((value) => value === "true" || value === "1"),
 
   // Mastra Deployer (@mastra/deployer-vercel / -cloudflare / -netlify)
   MASTRA_DEPLOYER: z

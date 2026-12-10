@@ -95,7 +95,6 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
       host: deps.config.OMNI_HOST,
       port: deps.config.OMNI_PORT,
       apiPrefix: deps.config.MASTRA_API_PREFIX,
-      studioBase: deps.config.MASTRA_STUDIO_BASE_PATH,
       ...(authProvider.isEnabled() ? { auth: authProvider } : {}),
     },
   });

@@ -397,7 +397,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     cors({
       origin: (origin) => (allowedOrigins.has(origin) ? origin : undefined),
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "Last-Event-ID"],
+      allowHeaders: ["Content-Type", "Authorization", "Last-Event-ID", "x-mastra-client-type"],
       maxAge: 86_400,
     }),
   );
@@ -477,7 +477,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   registerPushRoutes(app, matrixApiBase, { store });
   registerDiagnosticsRoutes(app, matrixApiBase);
 
-  // Mount @mastra/hono MastraServer + optional embedded Mastra Studio / Playground UI
+  // Mount @mastra/hono MastraServer (Studio UI runs standalone via `mastra studio` CLI)
   const mastraStudio = mountMastraStudioAndAdapter(app, { mastra, config });
 
   // ---------------------------------------------------------------------------
