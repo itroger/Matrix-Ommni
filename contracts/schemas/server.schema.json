@@ -80,7 +80,24 @@
         "ok": { "type": "boolean" },
         "latencyMs": { "type": "integer", "minimum": 0 },
         "version": { "type": "string" },
-        "error": { "type": "string" }
+        "error": { "type": "string" },
+        "model": { "type": "string", "description": "Currently loaded model id, when the service hosts exactly one (MLX)." },
+        "memoryMb": { "type": "integer", "minimum": 0, "description": "Resident memory of the service process in MB, when detectable (MLX)." }
+      }
+    },
+    "OmniHealthMlxFlag": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "MlxFlag",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "latencyMs": { "type": "integer", "minimum": 0 },
+        "version": { "type": "string" },
+        "error": { "type": "string" },
+        "model": { "type": "string", "description": "Model id the mlx_lm.server was booted with (--model), null-safe: omitted when undetectable." },
+        "memoryMb": { "type": "integer", "minimum": 0, "description": "Resident memory (RSS) of the mlx_lm.server process in MB." }
       }
     },
     "OmniHealthCloudFlag": {
@@ -155,7 +172,7 @@
       "required": ["postgres", "mlxLocal", "opencodeV2", "mlxQueue", "sseConnections", "mcpToolsCount"],
       "properties": {
         "postgres": { "$ref": "#/$defs/OmniHealthServiceFlag" },
-        "mlxLocal": { "$ref": "#/$defs/OmniHealthServiceFlag" },
+        "mlxLocal": { "$ref": "#/$defs/OmniHealthMlxFlag" },
         "mlxVlm": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "opencodeV2": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "cloud": { "$ref": "#/$defs/OmniHealthCloudFlag" },

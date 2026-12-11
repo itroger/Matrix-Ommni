@@ -1748,17 +1748,55 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
         public let latencyMs: Int?
         public let version: String?
         public let error: String?
+        /// Currently loaded model id, when the service hosts exactly one (MLX).
+
+        public let model: String?
+        /// Resident memory of the service process in MB, when detectable (MLX).
+
+        public let memoryMb: Int?
 
         public init(
             ok: Bool,
             latencyMs: Int? = nil,
             version: String? = nil,
-            error: String? = nil
+            error: String? = nil,
+            model: String? = nil,
+            memoryMb: Int? = nil
         ) {
             self.ok = ok
             self.latencyMs = latencyMs
             self.version = version
             self.error = error
+            self.model = model
+            self.memoryMb = memoryMb
+        }
+    }
+    public struct MlxFlag: Codable, Sendable, Equatable {
+        public let ok: Bool
+        public let latencyMs: Int?
+        public let version: String?
+        public let error: String?
+        /// Model id the mlx_lm.server was booted with (--model), null-safe: omitted when undetectable.
+
+        public let model: String?
+        /// Resident memory (RSS) of the mlx_lm.server process in MB.
+
+        public let memoryMb: Int?
+
+        public init(
+            ok: Bool,
+            latencyMs: Int? = nil,
+            version: String? = nil,
+            error: String? = nil,
+            model: String? = nil,
+            memoryMb: Int? = nil
+        ) {
+            self.ok = ok
+            self.latencyMs = latencyMs
+            self.version = version
+            self.error = error
+            self.model = model
+            self.memoryMb = memoryMb
         }
     }
     public struct CloudFlag: Codable, Sendable, Equatable {
@@ -1850,7 +1888,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
     }
     public struct Services: Codable, Sendable, Equatable {
         public let postgres: ServiceFlag
-        public let mlxLocal: ServiceFlag
+        public let mlxLocal: MlxFlag
         public let mlxVlm: ServiceFlag?
         public let opencodeV2: ServiceFlag
         public let cloud: CloudFlag?
@@ -1863,7 +1901,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
 
         public init(
             postgres: ServiceFlag,
-            mlxLocal: ServiceFlag,
+            mlxLocal: MlxFlag,
             mlxVlm: ServiceFlag? = nil,
             opencodeV2: ServiceFlag,
             cloud: CloudFlag? = nil,

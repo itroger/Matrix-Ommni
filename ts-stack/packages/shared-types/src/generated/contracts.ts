@@ -750,9 +750,21 @@ export const OmniHealthServiceFlagSchema = z.object({
   "ok": z.boolean(),
   "latencyMs": z.number().int().min(0).optional(),
   "version": z.string().optional(),
-  "error": z.string().optional()
+  "error": z.string().optional(),
+  "model": z.string().optional(),
+  "memoryMb": z.number().int().min(0).optional()
 });
 export type OmniHealthServiceFlag = z.infer<typeof OmniHealthServiceFlagSchema>;
+
+export const OmniHealthMlxFlagSchema = z.object({
+  "ok": z.boolean(),
+  "latencyMs": z.number().int().min(0).optional(),
+  "version": z.string().optional(),
+  "error": z.string().optional(),
+  "model": z.string().optional(),
+  "memoryMb": z.number().int().min(0).optional()
+});
+export type OmniHealthMlxFlag = z.infer<typeof OmniHealthMlxFlagSchema>;
 
 export const OmniHealthCloudFlagSchema = z.object({
   "configured": z.boolean(),
@@ -795,7 +807,7 @@ export type OmniHealthMlxQueue = z.infer<typeof OmniHealthMlxQueueSchema>;
 
 export const OmniHealthServicesSchema = z.object({
   "postgres": OmniHealthServiceFlagSchema,
-  "mlxLocal": OmniHealthServiceFlagSchema,
+  "mlxLocal": OmniHealthMlxFlagSchema,
   "mlxVlm": OmniHealthServiceFlagSchema.optional(),
   "opencodeV2": OmniHealthServiceFlagSchema,
   "cloud": OmniHealthCloudFlagSchema.optional(),

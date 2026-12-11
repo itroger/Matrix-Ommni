@@ -24,6 +24,7 @@ apple-stack/iOS-App/MatrixAgentIOS.xcodeproj/
 
 # Apple / Xcode / SwiftPM
 .build/
+.index-build/
 .swiftpm/
 DerivedData/
 *.xcuserdata

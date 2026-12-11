@@ -12,6 +12,7 @@ import { ConversationStage } from "./ConversationStage.tsx";
 import { DiffInspector } from "./DiffInspector.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sidebar } from "./Sidebar.tsx";
+import { StatusBar } from "./StatusBar.tsx";
 
 export function Workbench() {
   const wb = useOmniWorkbench();
@@ -350,6 +351,12 @@ export function Workbench() {
           speakingMessageId={tts.speakingId}
           loadingTtsMessageId={tts.loadingId}
           onSpeakMessage={(id, text) => void tts.speak(id, text)}
+        />
+
+        {/* Fixed status bar: local MLX online state + resident memory. */}
+        <StatusBar
+          health={wb.health}
+          onRefresh={() => void wb.refreshTelemetry()}
         />
       </main>
 

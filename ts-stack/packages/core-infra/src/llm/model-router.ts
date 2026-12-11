@@ -1,8 +1,54 @@
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV2 } from "@ai-sdk/provider";
 import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
 import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Best-effort process snapshot of the local `mlx_lm.server` started by
+ * `infra/scripts/restart-mlx.sh` (which writes `mlx-lm.pid` into the shared
+ * log dir). Returns null when the pid file or process is absent — callers
+ * must treat every field as optional telemetry, never a health signal.
+ */
+async function readMlxLmProcessInfo(): Promise<{
+  model: string;
+  memoryMb: number;
+} | null> {
+  let pid: string;
+  try {
+    pid = (
+      await readFile(join(homedir(), "Library", "Logs", "matrix-agent", "mlx-lm.pid"), "utf8")
+    ).trim();
+    if (!/^\d+$/.test(pid)) return null;
+  } catch {
+    return null;
+  }
+  try {
+    // `rss=` is reported in KB on macOS. Combined output keeps it to one probe.
+    const { stdout } = await execFileAsync(
+      "ps",
+      ["-o", "rss=", "-o", "command=", "-p", pid],
+      { timeout: 5_000 },
+    );
+    // Output is a single line: "<rss_kb> <full command>". `rss` is in KB on macOS.
+    const rssMatch = stdout.match(/^\s*(\d+)\b/);
+    const commandMatch = stdout.match(/--model\s+(\S+)/);
+    if (!rssMatch) return null;
+    return {
+      memoryMb: Math.round(Number(rssMatch[1]) / 1024),
+      model: commandMatch?.[1] ?? "",
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Prepares multi-turn history for strict chat templates (e.g. Gemma 4):
@@ -259,10 +305,30 @@ export class ModelRouter {
   }
 
   /**
-   * Checks whether local `mlx_lm.server` (:8080) is reachable.
+   * Checks whether local `mlx_lm.server` (:8080) is reachable, and when the
+   * process can be identified via the shared pid file, also reports the model
+   * it was booted with and its resident memory footprint (RSS, MB). The
+   * process-level fields are best-effort: their absence never flips `ok`.
    */
-  async checkLocalMLXHealth(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
-    return this.probeHealth(`${this.config.MLX_BASE_URL.replace(/\/+$/, "")}/models`);
+  async checkLocalMLXHealth(): Promise<{
+    ok: boolean;
+    latencyMs: number;
+    error?: string;
+    model?: string;
+    memoryMb?: number;
+  }> {
+    const [probe, processInfo] = await Promise.all([
+      this.probeHealth(`${this.config.MLX_BASE_URL.replace(/\/+$/, "")}/models`),
+      readMlxLmProcessInfo(),
+    ]);
+    return {
+      ...probe,
+      ...(processInfo && processInfo.model
+        ? { model: processInfo.model, memoryMb: processInfo.memoryMb }
+        : processInfo
+        ? { memoryMb: processInfo.memoryMb }
+        : {}),
+    };
   }
 
   /**
