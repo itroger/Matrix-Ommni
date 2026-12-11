@@ -34,7 +34,7 @@ import type {
 } from "../guardrails/mastra-guardrails.ts";
 import type { MatrixMastraHarnessEngine } from "../harness/mastra-harness.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import { wrapToolModelOutput, type MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
@@ -2083,7 +2083,7 @@ export class MastraChatEngine {
   private getMCPCoreTools(): Record<string, Tool<any, any, any, any>> {
     if (typeof this.deps.mcpHub.getAgentTools === "function") {
       return this.deps.mcpHub.getAgentTools({
-        toModelOutput: condenseToolResultForModel,
+        toModelOutput: (result) => wrapToolModelOutput(condenseToolResultForModel(result)),
       });
     }
     return {};

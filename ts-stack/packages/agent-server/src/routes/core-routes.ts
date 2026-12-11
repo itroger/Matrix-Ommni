@@ -531,25 +531,39 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
               )
             : { reverted: false };
         if (remoteRevert.error) {
-          console.warn(
-            `[Matrix Agent] OpenCode revert failed for session ${sessionId}: ${remoteRevert.error}`,
-          );
+          throw new TranscriptSyncError("opencode", remoteRevert.error);
+        }
+
+        // Keep the primary Matrix transcript intact unless the engine's
+        // authoritative history has also been truncated successfully.
+        if (session.mode === "chat" && memoryEngine) {
+          try {
+            await memoryEngine.truncateThreadMessages(sessionId, keepCount);
+          } catch (err) {
+            throw new TranscriptSyncError(
+              "mastra",
+              err instanceof Error ? err.message : String(err),
+            );
+          }
         }
 
         const deletedCount = await store.truncateMessages(sessionId, keepCount);
-        if (session.mode === "chat" && memoryEngine) {
-          await memoryEngine.truncateThreadMessages(sessionId, keepCount).catch((err) => {
-            console.warn(
-              `[Matrix Agent] Mastra memory truncate failed for session ${sessionId}:`,
-              err,
-            );
-          });
-        }
         const remainingCount = await store.countMessages(sessionId);
         return { deletedCount, remainingCount, remoteRevert };
       });
       return c.json(value);
     } catch (err) {
+      if (err instanceof TranscriptSyncError) {
+        return c.json(
+          {
+            error: "Transcript synchronization failed; no Matrix messages were deleted.",
+            code: "TRANSCRIPT_SYNC_FAILED",
+            engine: err.engine,
+            details: err.message,
+          },
+          502,
+        );
+      }
       if (err instanceof SessionBusyError) {
         return c.json(
           { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
@@ -674,4 +688,14 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
   app.get(`${basePath}/events`, (c) => handleSSE(c, null));
   app.get(`${basePath}/sessions/:id/events`, (c) => handleSSE(c, c.req.param("id")));
+}
+
+class TranscriptSyncError extends Error {
+  constructor(
+    readonly engine: "mastra" | "opencode",
+    message: string,
+  ) {
+    super(message);
+    this.name = "TranscriptSyncError";
+  }
 }

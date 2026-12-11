@@ -433,6 +433,59 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(serialized).toContain("recent-call-2");
   });
 
+  test("token limiter trims history with a denied tool result and forwards the denial intact", async () => {
+    const { engine } = createTestEngine();
+    const limiter = engine.buildInputProcessors({ isLocal: true, tokenLimit: 512 })
+      .find((processor) => processor instanceof TokenLimiterProcessor)!;
+    const denied = {
+      role: "tool",
+      content: [{
+        type: "tool-result",
+        toolCallId: "denied-call",
+        toolName: "image.generate",
+        output: { type: "execution-denied", reason: "User declined" },
+      }],
+    };
+    const call = {
+      role: "assistant",
+      content: [{
+        type: "tool-call",
+        toolCallId: "denied-call",
+        toolName: "image.generate",
+        input: {},
+      }],
+    };
+    const user = { role: "user", content: [{ type: "text", text: "Generate an image" }] };
+    const result = await limiter.processLLMRequest({
+      prompt: [
+        { role: "user", content: [{ type: "text", text: "old message ".repeat(1000) }] },
+        user,
+        call,
+        denied,
+      ],
+    } as Parameters<typeof limiter.processLLMRequest>[0]);
+
+    expect(result?.prompt).toEqual([user, call, denied]);
+    expect(result?.prompt?.[2]).toBe(denied);
+  });
+
+  test("token limiter forwards legacy MCP results in a provider-compatible envelope", async () => {
+    const { engine } = createTestEngine();
+    const limiter = engine.buildInputProcessors({ isLocal: true })
+      .find((processor) => processor instanceof TokenLimiterProcessor)!;
+    const output = { type: "content", content: [{ type: "text", text: "file listed" }] };
+    const part = { type: "tool-result", toolCallId: "legacy", toolName: "list", output };
+    const result = await limiter.processLLMRequest({
+      prompt: [{ role: "tool", content: [part] }],
+    } as Parameters<typeof limiter.processLLMRequest>[0]);
+
+    expect(result?.prompt).toEqual([{
+      role: "tool",
+      content: [{ ...part, output: { type: "json", value: output } }],
+    }]);
+    expect(part.output).toBe(output);
+  });
+
   test("summarizeThread summarizes stored thread history via Memory.summarizeThread()", async () => {
     const { engine } = createTestEngine();
     await engine.saveContextNote({
