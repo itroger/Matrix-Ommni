@@ -79,15 +79,7 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
             || subpath.contains("\0")
             || pathSegments.contains(where: { $0 == ".." || $0 == "." || $0.isEmpty })
         if hasInvalidSegment {
-            let forbidden = HTTPURLResponse(
-                url: url, statusCode: 403, httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": "text/plain"]
-            )!
-            performWhileActive(task) {
-                task.didReceive(forbidden)
-                task.didReceive(Data("Forbidden".utf8))
-                task.didFinish()
-            }
+            respondOrFail(task, url: url, statusCode: 403, headers: ["Content-Type": "text/plain"], body: Data("Forbidden".utf8))
             return
         }
 
@@ -122,37 +114,21 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
             #if DEBUG
             print("[LocalAssetSchemeHandler] 404 \(subpath)")
             #endif
-            let notFound = HTTPURLResponse(
-                url: url, statusCode: 404, httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": "text/plain"]
-            )!
-            // Terminal sequence: response + data + finish in one locked
-            // section so `stop` cannot interleave.
-            performWhileActive(task) {
-                task.didReceive(notFound)
-                task.didReceive(Data("Not found: \(subpath)".utf8))
-                task.didFinish()
-            }
+            respondOrFail(task, url: url, statusCode: 404, headers: ["Content-Type": "text/plain"], body: Data("Not found: \(subpath)".utf8))
             return
         }
 
         do {
             let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
-            let response = HTTPURLResponse(
-                url: url,
-                statusCode: 200,
-                httpVersion: "HTTP/1.1",
-                headerFields: [
+            respondOrFail(
+                task, url: url, statusCode: 200,
+                headers: [
                     "Content-Type": Self.mime(for: url),
                     "Cache-Control": "no-store",
                     "Access-Control-Allow-Origin": allowedOrigin,
-                ]
-            )!
-            performWhileActive(task) {
-                task.didReceive(response)
-                task.didReceive(data)
-                task.didFinish()
-            }
+                ],
+                body: data
+            )
         } catch {
             // Terminal failure. Report via didFailWithError ONLY — calling
             // didFinish() afterwards (or on a task WebKit already stopped)
@@ -172,6 +148,47 @@ public final class LocalAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unche
     }
 
     // MARK: - Internals
+
+    /// Builds the HTTP response and completes the task with `body`.
+    ///
+    /// `HTTPURLResponse(url:statusCode:httpVersion:headerFields:)` returns
+    /// nil when the URL contains characters that are illegal in an HTTP
+    /// request line (non-ASCII, control chars, spaces in the wrong place…).
+    /// Force-unwrapping that result crashed the whole app on such requests;
+    /// here a nil response is reported as a terminal task failure instead.
+    private func respondOrFail(
+        _ task: WKURLSchemeTask,
+        url: URL,
+        statusCode: Int,
+        headers: [String: String],
+        body: Data
+    ) {
+        // Percent-encode any characters HTTP forbids so the response can be
+        // constructed for asset paths containing spaces / non-ASCII names.
+        let safeURL: URL = {
+            if var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                comps.path = comps.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? comps.path
+                if let rebuilt = comps.url { return rebuilt }
+            }
+            return url
+        }()
+        let response = HTTPURLResponse(
+            url: safeURL, statusCode: statusCode,
+            httpVersion: "HTTP/1.1", headerFields: headers
+        )
+        performWhileActive(task) {
+            if let response {
+                task.didReceive(response)
+                task.didReceive(body)
+                task.didFinish()
+            } else {
+                task.didFailWithError(
+                    NSError(domain: "LocalAssetSchemeHandler", code: statusCode,
+                            userInfo: [NSLocalizedDescriptionKey: "Could not build response for \(url)"])
+                )
+            }
+        }
+    }
 
     /// Runs `body` while holding the state lock, only if `task` is still
     /// active, and removes the task beforehand so the sequence is terminal.

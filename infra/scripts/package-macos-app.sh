@@ -44,6 +44,23 @@ chmod +x "$APP_BUNDLE/Contents/MacOS/$EXECUTABLE_NAME"
 rm -rf "$APP_BUNDLE/Contents/Resources/WebAssets"
 cp -R "$WEBVIEW_STAGE_DIR" "$APP_BUNDLE/Contents/Resources/WebAssets"
 
+# SPM resource bundle (BrandLogos.xcassets → `Bundle.module` accessors in
+# BrandLogos.swift). SwiftPM stages it next to the executable; the generated
+# `Bundle.module` accessor probes Contents/Resources when running from an
+# .app bundle — if it is missing, the first access (GemmaLogoView body)
+# hits fatalError and the app crashes at launch.
+SPM_BUNDLE_NAME="MatrixAgentMac_MatrixAgentMac.bundle"
+SPM_BUNDLE_PATH="$MAC_PKG_DIR/.build/release/$SPM_BUNDLE_NAME"
+if [[ ! -d "$SPM_BUNDLE_PATH" ]]; then
+  SPM_BUNDLE_PATH="$MAC_PKG_DIR/.build/debug/$SPM_BUNDLE_NAME"
+fi
+if [[ ! -d "$SPM_BUNDLE_PATH" ]]; then
+  echo "Error: SPM resource bundle missing — run 'swift build' in $MAC_PKG_DIR first" >&2
+  exit 1
+fi
+rm -rf "$APP_BUNDLE/Contents/Resources/$SPM_BUNDLE_NAME"
+cp -R "$SPM_BUNDLE_PATH" "$APP_BUNDLE/Contents/Resources/$SPM_BUNDLE_NAME"
+
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

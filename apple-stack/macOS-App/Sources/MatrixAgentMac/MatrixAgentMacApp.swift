@@ -66,7 +66,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Resident WKWebView bridge for the main workbench transcript. Seeded
     /// with the persisted appearance so the first paint already matches
     /// (Swift also injects a documentStart bootstrap for the same reason).
-    let webBridge: MarkdownWebBridge
+    ///
+    /// Lazy: WKWebView must not be created inside `AppDelegate.init()`,
+    /// which runs before `NSApplication` is fully set up — initializing
+    /// WebKit that early is a reliable source of launch-time crashes
+    /// (window/drag-region main-thread assertions under `swift run`, etc.).
+    lazy var webBridge: MarkdownWebBridge = {
+        var config = MarkdownWebBridge.Configuration()
+        config.theme = Self.preferredTheme
+        return MarkdownWebBridge(configuration: config)
+    }()
 
     /// Second, fully independent bridge for the floating launcher. Same
     /// rendering bundle (`app://local/index.html`) and the same bridge
@@ -75,24 +84,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the main window's webview, mirroring the launcher/store isolation.
     /// Owned by the app delegate so the WebContent process survives panel
     /// re-creation (show/hide remounts, not reloads).
-    let floatingWebBridge: MarkdownWebBridge
+    lazy var floatingWebBridge: MarkdownWebBridge = {
+        var config = MarkdownWebBridge.Configuration()
+        config.theme = Self.preferredTheme
+        // Floating launcher only: the vibrancy NSPanel shows through the
+        // webview (transparent page background via `data-translucent`), so
+        // the transcript area shares the composer strip's surface instead
+        // of sitting on an opaque `--cl-canvas` rectangle.
+        config.translucentBackground = true
+        return MarkdownWebBridge(configuration: config)
+    }()
+
+    private static var preferredTheme: String {
+        let raw = UserDefaults.standard.string(forKey: "matrix-mac-theme") ?? "dark"
+        return raw == "light" ? "light" : "dark"
+    }
 
     private let panelController = FloatingPanelController()
     private let hotKeyManager = GlobalHotKeyManager()
     var onRequestOpenMainWindow: (() -> Void)?
 
     override init() {
-        let preferredTheme = UserDefaults.standard.string(forKey: "matrix-mac-theme") ?? "dark"
-        var config = MarkdownWebBridge.Configuration()
-        config.theme = preferredTheme == "light" ? "light" : "dark"
-        webBridge = MarkdownWebBridge(configuration: config)
-        // Floating launcher only: the vibrancy NSPanel shows through the
-        // webview (transparent page background via `data-translucent`), so
-        // the transcript area shares the composer strip's surface instead
-        // of sitting on an opaque `--cl-canvas` rectangle.
-        var floatingConfig = config
-        floatingConfig.translucentBackground = true
-        floatingWebBridge = MarkdownWebBridge(configuration: floatingConfig)
         super.init()
     }
 
