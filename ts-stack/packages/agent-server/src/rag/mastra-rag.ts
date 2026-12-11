@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import type { MastraLanguageModel } from "@mastra/core/agent";
+import { resolveModelConfig } from "@mastra/core/llm";
 import type { RelevanceScoreProvider } from "@mastra/core/relevance";
 import {
   MastraVector,
@@ -48,7 +49,6 @@ import type {
   RagQueryMode,
   RagRerankWeights,
 } from "@matrix-agent/shared-types";
-import type { MastraEmbeddingModelV2 } from "../memory/mastra-memory.ts";
 
 export const MATRIX_RAG_INDEX_NAME = "matrix_rag_chunks";
 
@@ -320,7 +320,7 @@ export interface MatrixRagEngineOptions {
   /** Default cosine similarity threshold for GraphRAG edges (default 0.65). */
   graphThreshold?: number;
   /** Optional custom AI SDK V2 embedding model (mainly for tests). */
-  mastraEmbedder?: MastraEmbeddingModelV2;
+  mastraEmbedder?: MastraEmbeddingModel<string>;
   /** Optional custom LLM for `MDocument.chunk({ extract })` (mainly for tests). */
   extractModel?: MastraLanguageModel;
   /** Optional custom LLM for `@mastra/rag` `rerank()` (mainly for tests). */
@@ -431,7 +431,7 @@ function inferDocType(filePath: string): RagDocType {
  */
 export function createRagQueryEmbeddingModel(
   embedder: EmbeddingProvider,
-): MastraEmbeddingModelV2 {
+): MastraEmbeddingModel<string> {
   return createMastraEmbeddingModel(embedder, "query");
 }
 
@@ -465,7 +465,7 @@ export class MatrixRagEngine {
   private readonly allowedRoots: string[];
   private readonly embedder?: EmbeddingProvider;
   private readonly modelRouter?: ModelRouter;
-  private readonly mastraEmbedder?: MastraEmbeddingModelV2;
+  private readonly mastraEmbedder?: MastraEmbeddingModel<string>;
   private readonly vectorStore: MastraVector<VectorFilter>;
   private readonly extractModelOverride?: MastraLanguageModel;
   private readonly rerankModelOverride?: MastraLanguageModel;
@@ -558,22 +558,24 @@ export class MatrixRagEngine {
     this.graphDirty = true;
   }
 
-  private resolveLanguageModel(
+  private async resolveLanguageModel(
     override: MastraLanguageModel | undefined,
     preferredTier?: ModelTier,
-  ): MastraLanguageModel | null {
+  ): Promise<MastraLanguageModel | null> {
     if (override) return override;
     if (!this.modelRouter) return null;
     const tier: ModelTier = preferredTier ?? "cloud-fast";
-    try {
-      return this.modelRouter.resolve(tier, "chat").model as unknown as MastraLanguageModel;
-    } catch {
+    const candidates: ModelTier[] = tier === "local" ? ["local"] : [tier, "local"];
+    for (const candidate of candidates) {
       try {
-        return this.modelRouter.resolve("local", "chat").model as unknown as MastraLanguageModel;
+        const model = this.modelRouter.resolve(candidate, "chat").model;
+        const resolved = await resolveModelConfig(model);
+        if (resolved.specificationVersion !== "v1") return resolved;
       } catch {
-        return null;
+        // Try the next available tier.
       }
     }
+    return null;
   }
 
   private buildExtractParams(
@@ -622,7 +624,7 @@ export class MatrixRagEngine {
     let extractedFields: string[] = [];
 
     if (extractConfig) {
-      const llm = this.resolveLanguageModel(this.extractModelOverride, extractConfig.modelTier);
+      const llm = await this.resolveLanguageModel(this.extractModelOverride, extractConfig.modelTier);
       if (llm) {
         const built = this.buildExtractParams(extractConfig, llm);
         if (built.fields.length > 0) {
@@ -1033,7 +1035,7 @@ export class MatrixRagEngine {
           options: { topK, weights },
         });
       } else {
-        const model = this.resolveLanguageModel(this.rerankModelOverride, options?.modelTier);
+        const model = await this.resolveLanguageModel(this.rerankModelOverride, options?.modelTier);
         if (!model) {
           return candidates.slice(0, topK);
         }
@@ -1356,9 +1358,9 @@ export class MatrixRagEngine {
 
     let reranker: RerankConfig | undefined;
     if (options?.rerank) {
-      const rerankerModel =
-        this.rerankScorerOverride ??
-        this.resolveLanguageModel(this.rerankModelOverride, options.modelTier);
+      // Synchronous tool construction cannot await Mastra's model resolver, so
+      // only pre-wrapped models / scorers can back the built-in reranker here.
+      const rerankerModel = this.rerankScorerOverride ?? this.rerankModelOverride;
       if (rerankerModel) {
         reranker = {
           model: rerankerModel,
@@ -1377,7 +1379,7 @@ export class MatrixRagEngine {
         "Search the local @mastra/rag pgvector knowledge base using vector similarity, optional metadata filtering, and LLM reranking.",
       vectorStore: this.vectorStore,
       indexName: MATRIX_RAG_INDEX_NAME,
-      model: this.mastraEmbedder as unknown as MastraEmbeddingModel<string>,
+      model: this.mastraEmbedder,
       enableFilter: options?.enableFilter ?? true,
       includeSources: options?.includeSources ?? true,
       includeVectors: options?.includeVectors ?? false,
@@ -1399,7 +1401,7 @@ export class MatrixRagEngine {
         "Traverse the local @mastra/rag knowledge base using GraphRAG (semantic graph + random walk with restart) to find multi-hop related chunks.",
       vectorStore: this.vectorStore,
       indexName: MATRIX_RAG_INDEX_NAME,
-      model: this.mastraEmbedder as unknown as MastraEmbeddingModel<string>,
+      model: this.mastraEmbedder,
       enableFilter: options?.enableFilter ?? false,
       includeSources: options?.includeSources ?? true,
       graphOptions: {

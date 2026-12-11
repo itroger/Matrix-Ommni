@@ -614,49 +614,32 @@ public struct QuestionItem: Sendable, Equatable {
     public let multiple: Bool
 }
 
-/// Extracts the `questions` array from a `question` tool call's arguments,
-/// tolerating the shapes OpenCode produces (array, or a single object).
+/// Extracts the canonical OpenCode `questions` array from a `question` tool
+/// call's arguments.
 public enum QuestionToolPayload {
     public static func questions(from args: [String: JSONValue]?) -> [QuestionItem] {
-        guard let args else { return [] }
-        let raw: [JSONValue]
-        if case .array(let items)? = args["questions"] {
-            raw = items
-        } else if args["question"] != nil {
-            raw = [JSONValue.object(args)]
-        } else {
-            return []
-        }
+        guard let args, case .array(let raw)? = args["questions"] else { return [] }
 
         return raw.compactMap { item in
             guard case .object(let dict) = item else { return nil }
-            let questionText = stringValue(dict["question"]) ?? stringValue(dict["text"]) ?? ""
+            let questionText = stringValue(dict["question"]) ?? ""
             guard !questionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return nil
             }
 
-            let multiple: Bool
-            switch dict["multiple"] ?? dict["multiSelect"] {
-            case .bool(let value): multiple = value
-            default: multiple = false
-            }
+            var multiple = false
+            if case .bool(let value)? = dict["multiple"] { multiple = value }
 
             let options: [QuestionOption] = {
                 guard case .array(let optionItems)? = dict["options"] else { return [] }
                 return optionItems.compactMap { option in
-                    switch option {
-                    case .string(let label):
-                        return QuestionOption(label: label, description: nil)
-                    case .object(let optionDict):
-                        let label = stringValue(optionDict["label"]) ?? ""
-                        guard !label.isEmpty else { return nil }
-                        return QuestionOption(
-                            label: label,
-                            description: stringValue(optionDict["description"])
-                        )
-                    default:
-                        return nil
-                    }
+                    guard case .object(let optionDict) = option else { return nil }
+                    let label = stringValue(optionDict["label"]) ?? ""
+                    guard !label.isEmpty else { return nil }
+                    return QuestionOption(
+                        label: label,
+                        description: stringValue(optionDict["description"])
+                    )
                 }
             }()
 
@@ -670,9 +653,8 @@ public enum QuestionToolPayload {
     }
 
     public static func isQuestionTool(_ name: String?) -> Bool {
-        let set: Set<String> = ["question", "ask_question", "askuserquestion", "ask_user"]
         guard let name else { return false }
-        return set.contains(name.lowercased())
+        return name.lowercased() == "question"
     }
 
     private static func stringValue(_ value: JSONValue?) -> String? {
@@ -681,77 +663,44 @@ public enum QuestionToolPayload {
     }
 }
 
-/// Flattens a question tool result into atomic answer strings so option
-/// highlighting uses exact matches instead of substring guesses. Mirrors the
-/// Web implementation (`apps/web/src/lib/question-answers.ts`).
+/// Flattens the canonical OpenCode question summary text into atomic answer
+/// strings so option highlighting uses exact matches instead of substrings.
 public enum QuestionAnswers {
     public static func atoms(from result: JSONValue?) -> Set<String> {
         var atoms = Set<String>()
+        guard case .string(let text)? = result else { return atoms }
 
-        func addLeaf(_ value: JSONValue) {
-            switch value {
-            case .string(let text):
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                atoms.insert(trimmed)
-                for piece in trimmed.split(whereSeparator: { "\n,;，；、".contains($0) }) {
-                    let item = piece.trimmingCharacters(in: .whitespaces)
-                    guard !item.isEmpty else { continue }
-                    atoms.insert(item)
-                    if let eq = item.firstIndex(of: "=") {
-                        let value = item[item.index(after: eq)...]
-                            .trimmingCharacters(in: .whitespaces)
-                            .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                        if !value.isEmpty { atoms.insert(String(value)) }
-                    }
-                }
-            case .number(let value):
-                // Render integral doubles the way JSON/JS would ("42", not "42.0")
-                // so option labels like "42" still match exactly.
-                if value == value.rounded(), abs(value) < 1e15 {
-                    atoms.insert(String(Int(value)))
-                } else {
-                    atoms.insert(String(value))
-                }
-            case .bool(let value):
-                atoms.insert(String(value))
-            case .array(let items):
-                items.forEach(addLeaf)
-            case .object(let dict):
-                dict.values.forEach(addLeaf)
-            case .null:
-                break
-            }
-        }
-
-        if case .string(let text)? = result {
+        func addLeaf(_ text: String) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let looksLikeJSON = (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
-                || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]"))
-            if looksLikeJSON, let data = trimmed.data(using: .utf8),
-               let parsed = try? JSONDecoder().decode(JSONValue.self, from: data) {
-                addLeaf(parsed)
-            } else {
-                // OpenCode summarizes answers as `"question"="answer"` pairs;
-                // extract pair values first (the question text may contain
-                // separators that would break naive splitting).
-                let pairRegex = try? NSRegularExpression(pattern: "\"([^\"]*)\"\\s*=\\s*\"([^\"]*)\"")
-                if let pairRegex {
-                    for match in pairRegex.matches(
-                        in: trimmed,
-                        range: NSRange(trimmed.startIndex..., in: trimmed)
-                    ) where match.numberOfRanges >= 3 {
-                        if let answerRange = Range(match.range(at: 2), in: trimmed) {
-                            let answer = String(trimmed[answerRange])
-                            addLeaf(.string(answer))
-                        }
-                    }
+            guard !trimmed.isEmpty else { return }
+            atoms.insert(trimmed)
+            for piece in trimmed.split(whereSeparator: { "\n,;，；、".contains($0) }) {
+                let item = piece.trimmingCharacters(in: .whitespaces)
+                guard !item.isEmpty else { continue }
+                atoms.insert(item)
+                if let eq = item.firstIndex(of: "=") {
+                    let value = item[item.index(after: eq)...]
+                        .trimmingCharacters(in: .whitespaces)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                    if !value.isEmpty { atoms.insert(String(value)) }
                 }
-                addLeaf(.string(trimmed))
             }
-        } else if let result {
-            addLeaf(result)
         }
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return atoms }
+        let pairRegex = try? NSRegularExpression(pattern: "\"([^\"]*)\"\\s*=\\s*\"([^\"]*)\"")
+        if let pairRegex {
+            for match in pairRegex.matches(
+                in: trimmed,
+                range: NSRange(trimmed.startIndex..., in: trimmed)
+            ) where match.numberOfRanges >= 3 {
+                if let answerRange = Range(match.range(at: 2), in: trimmed) {
+                    addLeaf(String(trimmed[answerRange]))
+                }
+            }
+        }
+        addLeaf(trimmed)
         return atoms
     }
 

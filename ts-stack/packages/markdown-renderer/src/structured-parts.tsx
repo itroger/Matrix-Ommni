@@ -12,8 +12,8 @@ type ToolPart = Pick<Extract<TranscriptPart, { kind: "tool" }>, "args" | "result
 // Tool classification
 // ---------------------------------------------------------------------------
 
-const TODO_TOOLS = new Set(["todowrite", "todoread", "todo_write", "todo_read", "update_todos"]);
-const QUESTION_TOOLS = new Set(["question", "ask_question", "askuserquestion", "ask_user"]);
+const TODO_TOOLS = new Set(["todowrite", "todoread"]);
+const QUESTION_TOOLS = new Set(["question"]);
 
 export function isTodoTool(name: string): boolean {
   return TODO_TOOLS.has(name.toLowerCase());
@@ -82,26 +82,25 @@ function tryParseJson(value: unknown): unknown {
   }
 }
 
-function normalizeTodos(raw: unknown): TodoItem[] | null {
+function normalizeTodos(raw: unknown, wrapper: "todos" | "array"): TodoItem[] | null {
   const parsed = tryParseJson(raw);
-  const list = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === "object" && Array.isArray((parsed as { todos?: unknown }).todos)
-      ? (parsed as { todos: unknown[] }).todos
-      : null;
-  if (!list) return null;
+  const list =
+    wrapper === "todos"
+      ? parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as { todos?: unknown }).todos
+        : null
+      : parsed;
+  if (!Array.isArray(list)) return null;
   return list
     .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
     .map((item, index) => {
       const status = String(item.status ?? "pending").toLowerCase();
       return {
         id: String(item.id ?? index),
-        content: String(item.content ?? item.title ?? item.text ?? ""),
+        content: String(item.content ?? ""),
         status: (["pending", "in_progress", "completed", "cancelled"].includes(status)
           ? status
-          : status === "done"
-            ? "completed"
-            : "pending") as TodoItem["status"],
+          : "pending") as TodoItem["status"],
         ...(item.priority ? { priority: String(item.priority) } : {}),
       };
     })
@@ -109,7 +108,8 @@ function normalizeTodos(raw: unknown): TodoItem[] | null {
 }
 
 export function extractTodos(part: ToolPart): TodoItem[] | null {
-  return normalizeTodos(part.args) ?? normalizeTodos(part.result);
+  // OpenCode's `todowrite` takes `{ todos: [...] }` and returns the final array.
+  return normalizeTodos(part.args, "todos") ?? normalizeTodos(part.result, "array");
 }
 
 function TodoStatusIcon({ status }: { status: TodoItem["status"] }) {
@@ -219,29 +219,23 @@ interface QuestionItem {
 }
 
 function extractQuestions(args: Record<string, unknown>): QuestionItem[] {
-  const raw = Array.isArray(args.questions)
-    ? args.questions
-    : typeof args.question === "string"
-      ? [args]
-      : [];
+  const raw = Array.isArray(args.questions) ? args.questions : [];
   return raw
     .filter((q): q is Record<string, unknown> => !!q && typeof q === "object")
     .map((q) => ({
       ...(typeof q.header === "string" ? { header: q.header } : {}),
-      question: String(q.question ?? q.text ?? ""),
-      multiple: Boolean(q.multiple ?? q.multiSelect),
+      question: String(q.question ?? ""),
+      multiple: Boolean(q.multiple),
       options: (Array.isArray(q.options) ? q.options : [])
         .map((o): QuestionOption | null =>
-          typeof o === "string"
-            ? { label: o }
-            : o && typeof o === "object"
-              ? {
-                  label: String((o as Record<string, unknown>).label ?? ""),
-                  ...(typeof (o as Record<string, unknown>).description === "string"
-                    ? { description: String((o as Record<string, unknown>).description) }
-                    : {}),
-                }
-              : null,
+          o && typeof o === "object"
+            ? {
+                label: String((o as Record<string, unknown>).label ?? ""),
+                ...(typeof (o as Record<string, unknown>).description === "string"
+                  ? { description: String((o as Record<string, unknown>).description) }
+                  : {}),
+              }
+            : null,
         )
         .filter((o): o is QuestionOption => !!o && o.label.length > 0),
     }))

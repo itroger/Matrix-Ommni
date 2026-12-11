@@ -1,7 +1,7 @@
 /**
- * Minimal model metadata extracted from an OpenAI-compatible `/models`
- * response. Providers expose different field names, so extraction is tolerant
- * and returns only the values that are actually present.
+ * Minimal model metadata extracted from the canonical OpenAI-compatible
+ * `/models` fields (`context_window`, `max_output_tokens`, modality arrays and
+ * `capabilities`). Unknown field aliases are intentionally ignored.
  */
 export interface ProviderModelMetadata {
   contextWindow?: number;
@@ -45,29 +45,14 @@ export function extractModelMetadata(
     .find((item): item is Record<string, unknown> => item?.id === modelId);
   if (!entry) return null;
 
-  const architecture = asRecord(entry.architecture);
-  const modalities = asRecord(architecture?.modalities) ?? asRecord(entry.modalities);
   const capabilities = asRecord(entry.capabilities);
-  // Some catalogs nest limits under `limit: { context, output }`.
-  const limit = asRecord(entry.limit);
 
-  const inputModalities =
-    toStringArray(entry.input_modalities) ?? toStringArray(modalities?.input);
-  const outputModalities =
-    toStringArray(entry.output_modalities) ?? toStringArray(modalities?.output);
+  const inputModalities = toStringArray(entry.input_modalities);
+  const outputModalities = toStringArray(entry.output_modalities);
 
   return {
-    contextWindow:
-      toPositiveInt(entry.context_window) ??
-      toPositiveInt(entry.context_length) ??
-      toPositiveInt(entry.max_context_length) ??
-      toPositiveInt(entry.max_input_tokens) ??
-      toPositiveInt(limit?.context),
-    maxOutputTokens:
-      toPositiveInt(entry.max_output_tokens) ??
-      toPositiveInt(entry.max_completion_tokens) ??
-      toPositiveInt(entry.output_tokens) ??
-      toPositiveInt(limit?.output),
+    contextWindow: toPositiveInt(entry.context_window),
+    maxOutputTokens: toPositiveInt(entry.max_output_tokens),
     ...(inputModalities ? { inputModalities } : {}),
     ...(outputModalities ? { outputModalities } : {}),
     ...(typeof capabilities?.tools === "boolean"

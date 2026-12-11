@@ -316,14 +316,28 @@ export const EvalsBatchRequestSchema = z.object({
 });
 export type EvalsBatchRequest = z.infer<typeof EvalsBatchRequestSchema>;
 
+export const MemorySearchContextMessageSchema = z.object({
+  "id": z.string(),
+  "role": z.string(),
+  "content": z.string(),
+  "createdAt": z.string()
+});
+export type MemorySearchContextMessage = z.infer<typeof MemorySearchContextMessageSchema>;
+
+export const MemorySearchContextSchema = z.object({
+  "before": z.array(MemorySearchContextMessageSchema).optional(),
+  "after": z.array(MemorySearchContextMessageSchema).optional()
+});
+export type MemorySearchContext = z.infer<typeof MemorySearchContextSchema>;
+
 export const MemorySearchHitSchema = z.object({
   "id": z.string(),
-  "kind": z.string(),
-  "sourceMode": z.string(),
+  "role": z.string(),
   "content": z.string(),
-  "importance": z.number(),
-  "similarity": z.number().optional(),
-  "createdAt": z.string()
+  "createdAt": z.string(),
+  "threadId": z.string().optional(),
+  "threadTitle": z.string().optional(),
+  "context": MemorySearchContextSchema.optional()
 });
 export type MemorySearchHit = z.infer<typeof MemorySearchHitSchema>;
 
@@ -582,12 +596,26 @@ export type AgentNetworkStreamEvent = z.infer<typeof AgentNetworkStreamEventSche
 export const TelemetrySpanRecordSchema = z.object({
   "traceId": z.string(),
   "spanId": z.string(),
+  "parentSpanId": z.string().nullable().optional(),
   "name": z.string(),
+  "spanType": z.string(),
   "status": z.string(),
-  "startTime": z.string(),
-  "durationMs": z.number().int(),
-  "attributes": z.record(z.string(), z.unknown()),
-  "errorMessage": z.string().optional()
+  "startedAt": z.string(),
+  "endedAt": z.string(),
+  "durationMs": z.number(),
+  "entityType": z.string().nullable().optional(),
+  "entityId": z.string().nullable().optional(),
+  "entityName": z.string().nullable().optional(),
+  "threadId": z.string().nullable().optional(),
+  "runId": z.string().nullable().optional(),
+  "sessionId": z.string().nullable().optional(),
+  "serviceName": z.string().nullable().optional(),
+  "model": z.string().nullable().optional(),
+  "provider": z.string().nullable().optional(),
+  "inputPreview": z.string().nullable().optional(),
+  "outputPreview": z.string().nullable().optional(),
+  "errorPreview": z.string().nullable().optional(),
+  "timeToFirstTokenMs": z.number().nullable().optional()
 });
 export type TelemetrySpanRecord = z.infer<typeof TelemetrySpanRecordSchema>;
 

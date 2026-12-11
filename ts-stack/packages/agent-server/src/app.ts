@@ -490,6 +490,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const matrixApiBase = `${config.MASTRA_API_PREFIX}/matrix`;
   registerMastraRoutes(app, matrixApiBase, {
     store,
+    config,
     memoryEngine,
     mastraEngine,
     guardrailsEngine,

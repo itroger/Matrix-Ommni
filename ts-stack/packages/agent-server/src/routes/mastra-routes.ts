@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import {
   EvalsBatchRequestSchema,
   EvalsRunRequestSchema,
@@ -39,6 +39,7 @@ const RunScorerRequestSchema = z.object({
 
 export interface MastraRoutesDeps {
   store: MatrixPostgresStore;
+  config?: Pick<CoreConfig, "OBSERVABILITY_ENABLED" | "OBSERVABILITY_OTLP_ENDPOINT" | "OBSERVABILITY_SERVICE_NAME">;
   memoryEngine?: MatrixMemoryEngine;
   mastraEngine?: MastraChatEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
@@ -86,6 +87,15 @@ export function registerMastraRoutes(
     evalsEngine,
     voiceEngine,
   } = deps;
+
+  app.get(`${basePath}/observability/summary`, (c) => {
+    const config = deps.config;
+    return c.json({
+      serviceName: config?.OBSERVABILITY_SERVICE_NAME ?? "matrix-agent",
+      otelEnabled: config?.OBSERVABILITY_ENABLED ?? false,
+      otlpEndpoint: config?.OBSERVABILITY_OTLP_ENDPOINT ?? null,
+    });
+  });
 
   // ---------------------------------------------------------------------------
   // Mastra Memory (@mastra/memory — thread summarization)

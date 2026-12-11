@@ -75,9 +75,7 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
   const backgroundTasksConfig = createMatrixBackgroundTasksConfig(deps.config);
 
   const mastra = new Mastra({
-    // `@mastra/memory` resolves `@mastra/core` against zod 4 while agent-server
-    // resolves it against zod 3, producing nominally distinct `#private` brands.
-    storage: storage as unknown as NonNullable<ConstructorParameters<typeof Mastra>[0]>["storage"],
+    storage,
     ...(observability ? { observability } : {}),
     logger: loggerBundle.logger,
     loggerOptions: loggerBundle.loggerOptions,

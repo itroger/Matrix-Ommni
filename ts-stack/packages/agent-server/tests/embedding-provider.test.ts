@@ -20,7 +20,7 @@ describe("EmbeddingProvider — mlx-embeddings local endpoint", () => {
   });
 });
 
-describe("EmbeddingProvider — E5 query/passage prefixes", () => {
+describe("EmbeddingProvider — model-native prompts", () => {
   const originalFetch = globalThis.fetch;
 
   function mockEmbeddingsEndpoint() {
@@ -43,7 +43,7 @@ describe("EmbeddingProvider — E5 query/passage prefixes", () => {
     globalThis.fetch = originalFetch;
   });
 
-  test("E5 models get a 'passage: ' prefix for storage and 'query: ' for retrieval", async () => {
+  test("does not add E5 prefixes; the embedding server owns task prompts", async () => {
     const bodies = mockEmbeddingsEndpoint();
     const provider = new EmbeddingProvider({
       EMBEDDING_BASE_URL: "http://127.0.0.1:9/v1",
@@ -56,39 +56,11 @@ describe("EmbeddingProvider — E5 query/passage prefixes", () => {
     await provider.embed("hello world");
     await provider.embed("hello world", { input: "query" });
 
-    expect(bodies[0]?.input[0]).toBe("passage: hello world");
-    expect(bodies[1]?.input[0]).toBe("query: hello world");
-  });
-
-  test("already-prefixed text is not double-prefixed", async () => {
-    const bodies = mockEmbeddingsEndpoint();
-    const provider = new EmbeddingProvider({
-      EMBEDDING_BASE_URL: "http://127.0.0.1:9/v1",
-      EMBEDDING_API_KEY: "test",
-      EMBEDDING_MODEL: "mlx-community/multilingual-e5-small-mlx",
-      EMBEDDING_DIMENSIONS: 3,
-      EMBEDDING_TIMEOUT_MS: 500,
-    });
-
-    await provider.embed("query: hello world", { input: "query" });
-    expect(bodies[0]?.input[0]).toBe("query: hello world");
-  });
-
-  test("non-E5 models get no prefix", async () => {
-    const bodies = mockEmbeddingsEndpoint();
-    const provider = new EmbeddingProvider({
-      EMBEDDING_BASE_URL: "http://127.0.0.1:9/v1",
-      EMBEDDING_API_KEY: "test",
-      EMBEDDING_MODEL: "text-embedding-3-small",
-      EMBEDDING_DIMENSIONS: 3,
-      EMBEDDING_TIMEOUT_MS: 500,
-    });
-
-    await provider.embed("hello world", { input: "query" });
     expect(bodies[0]?.input[0]).toBe("hello world");
+    expect(bodies[1]?.input[0]).toBe("hello world");
   });
 
-  test("local-fallback vectors never carry E5 prefixes", async () => {
+  test("local-fallback vectors use the hash embedder", async () => {
     const provider = new EmbeddingProvider({
       EMBEDDING_BASE_URL: "http://127.0.0.1:9/v1",
       EMBEDDING_API_KEY: "test",

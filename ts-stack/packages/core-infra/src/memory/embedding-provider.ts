@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { embedMany, type EmbeddingModel } from "ai";
+import type { EmbeddingModelV2 } from "@ai-sdk/provider";
+import { embedMany } from "ai";
 import type { CoreConfig } from "../config.ts";
 import { computeLocalEmbedding, EMBEDDING_DIM } from "./local-embedder.ts";
 
@@ -12,10 +13,8 @@ export interface EmbeddingInfo {
 }
 
 /**
- * E5-family models (e.g. `multilingual-e5-small`) are trained with an
- * instruction prefix and require `"query: "` for retrieval queries and
- * `"passage: "` for stored documents/memories. Mixing prefixed and
- * unprefixed inputs silently degrades retrieval quality.
+ * Semantic role of an embedding input. The bundled mlx-embeddings server owns
+ * EmbeddingGemma's task prompts, so Matrix never prefixes the text itself.
  */
 export type EmbeddingInputKind = "query" | "passage";
 
@@ -79,8 +78,7 @@ export class EmbeddingProvider {
   private readonly providerName: string;
   private readonly dimensions: number;
   private readonly timeoutMs: number;
-  private readonly remoteModel: EmbeddingModel<string> | null;
-  private readonly usesE5Prefix: boolean;
+  private readonly remoteModel: EmbeddingModelV2<string> | null;
 
   constructor(config?: Partial<CoreConfig>) {
     this.dimensions = config?.EMBEDDING_DIMENSIONS ?? EMBEDDING_DIM;
@@ -107,18 +105,6 @@ export class EmbeddingProvider {
       this.providerName = "local-fallback";
       this.remoteModel = null;
     }
-    // E5 models need "query: " / "passage: " prefixes (see EmbeddingInputKind).
-    this.usesE5Prefix = /(^|[^a-z0-9])e5([^a-z0-9]|$)/i.test(this.model);
-  }
-
-  /**
-   * Prepends the E5 instruction prefix when the active model requires it.
-   * Idempotent: texts that already carry a prefix are left untouched.
-   */
-  private applyE5Prefix(text: string, kind: EmbeddingInputKind): string {
-    if (!this.usesE5Prefix) return text;
-    if (text.startsWith("query: ") || text.startsWith("passage: ")) return text;
-    return `${kind === "query" ? "query: " : "passage: "}${text}`;
   }
 
   getInfo(): EmbeddingInfo {
@@ -135,10 +121,9 @@ export class EmbeddingProvider {
   /**
    * Exposes this provider as an AI SDK `EmbeddingModelV2<string>` so Mastra
    * (`@mastra/memory`) can consume it without a bespoke adapter. The only
-   * Matrix-specific logic is the E5 prefix and the local fallback, both of
-   * which `embedBatch` already owns.
+   * Matrix-specific logic is the local hash fallback owned by `embedBatch`.
    */
-  asEmbeddingModel(input: EmbeddingInputKind = "passage"): EmbeddingModel<string> {
+  asEmbeddingModel(input: EmbeddingInputKind = "passage"): EmbeddingModelV2<string> {
     const info = this.getInfo();
     return {
       specificationVersion: "v2",
@@ -184,9 +169,7 @@ export class EmbeddingProvider {
 
     if (!this.remoteModel) return localFallback();
 
-    // The E5 prefix is part of the remote input, so "query:" and "passage:"
-    // variants never collide.
-    const values = texts.map((text) => this.applyE5Prefix((text ?? "").slice(0, 8000) || " ", kind));
+    const values = texts.map((text) => (text ?? "").slice(0, 8000) || " ");
 
     try {
       const { embeddings } = await embedMany({

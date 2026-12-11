@@ -29,22 +29,12 @@ final class QuestionAnswersTests: XCTestCase {
         XCTAssertTrue(atoms.contains("Option C"))
     }
 
-    func testParsesJsonArraysAndAnswerMaps() {
-        let fromArray = QuestionAnswers.atoms(from: .string("[\"Yes\", \"No\"]"))
-        XCTAssertTrue(fromArray.contains("Yes"))
-        XCTAssertTrue(fromArray.contains("No"))
-
+    func testIgnoresNonStringResults() {
         let fromObject = QuestionAnswers.atoms(
-            from: .object([
-                "answers": .object([
-                    "q1": .string("Use MLX"),
-                    "q2": .array([.string("Fast"), .string("Cheap")]),
-                ]),
-            ])
+            from: .object(["answers": .object(["q1": .string("Use MLX")])])
         )
-        XCTAssertTrue(fromObject.contains("Use MLX"))
-        XCTAssertTrue(fromObject.contains("Fast"))
-        XCTAssertTrue(fromObject.contains("Cheap"))
+        XCTAssertEqual(fromObject.count, 0)
+        XCTAssertEqual(QuestionAnswers.atoms(from: .array([.string("Yes")])).count, 0)
     }
 
     func testDoesNotTreatSubstringAsSelectedOption() {
@@ -57,8 +47,8 @@ final class QuestionAnswersTests: XCTestCase {
     func testHandlesEmptyAndNonStringValues() {
         XCTAssertEqual(QuestionAnswers.atoms(from: nil).count, 0)
         XCTAssertEqual(QuestionAnswers.atoms(from: .string("")).count, 0)
-        XCTAssertTrue(QuestionAnswers.atoms(from: .bool(true)).contains("true"))
-        XCTAssertTrue(QuestionAnswers.atoms(from: .number(42)).contains("42"))
+        XCTAssertEqual(QuestionAnswers.atoms(from: .bool(true)).count, 0)
+        XCTAssertEqual(QuestionAnswers.atoms(from: .number(42)).count, 0)
     }
 
     func testCollapsedSummaryJoinsChosenLabels() {
@@ -98,13 +88,16 @@ final class QuestionToolPayloadTests: XCTestCase {
                             "label": .string("补齐现有产品功能"),
                             "description": .string("和现有 Workbench 一体"),
                         ]),
-                        .string("作品集"),
+                        .object(["label": .string("作品集")]),
                     ]),
                 ]),
                 .object([
                     "question": .string("想设计哪一类页面？"),
                     "multiple": .bool(true),
-                    "options": .array([.string("A1"), .string("A2")]),
+                    "options": .array([
+                        .object(["label": .string("A1")]),
+                        .object(["label": .string("A2")]),
+                    ]),
                 ]),
             ]),
         ]
@@ -120,17 +113,6 @@ final class QuestionToolPayloadTests: XCTestCase {
         XCTAssertFalse(items[0].multiple)
     }
 
-    func testParsesSingleQuestionObject() {
-        let args: [String: JSONValue] = [
-            "question": .string("继续吗？"),
-            "options": .array([.string("继续"), .string("停止")]),
-        ]
-        let items = QuestionToolPayload.questions(from: args)
-        XCTAssertEqual(items.count, 1)
-        XCTAssertEqual(items[0].question, "继续吗？")
-        XCTAssertEqual(items[0].options.map(\.label), ["继续", "停止"])
-    }
-
     func testSkipsEmptyQuestionsAndReturnsEmptyWithoutArgs() {
         XCTAssertEqual(QuestionToolPayload.questions(from: nil).count, 0)
         XCTAssertEqual(
@@ -141,7 +123,7 @@ final class QuestionToolPayloadTests: XCTestCase {
 
     func testQuestionToolDetection() {
         XCTAssertTrue(QuestionToolPayload.isQuestionTool("question"))
-        XCTAssertTrue(QuestionToolPayload.isQuestionTool("Ask_User"))
+        XCTAssertFalse(QuestionToolPayload.isQuestionTool("Ask_User"))
         XCTAssertFalse(QuestionToolPayload.isQuestionTool("bash"))
         XCTAssertFalse(QuestionToolPayload.isQuestionTool(nil))
     }

@@ -527,19 +527,11 @@ export interface MatrixEvalsEngineOptions {
 }
 
 /**
- * Parses a JSON array or JSONL string into `EvalDatasetItem[]` for batch evaluation.
+ * Parses newline-delimited JSON (JSONL) into `EvalDatasetItem[]` for batch evaluation.
  */
 export function parseEvalDatasetJsonl(raw: string): EvalDatasetItem[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
-
-  if (trimmed.startsWith("[")) {
-    const parsed = JSON.parse(trimmed) as unknown;
-    if (!Array.isArray(parsed)) {
-      throw new Error("Expected JSON array of dataset items");
-    }
-    return parsed as EvalDatasetItem[];
-  }
 
   return trimmed
     .split(/\r?\n/)
@@ -547,7 +539,11 @@ export function parseEvalDatasetJsonl(raw: string): EvalDatasetItem[] {
     .filter((line) => line.length > 0 && !line.startsWith("#"))
     .map((line, idx) => {
       try {
-        return JSON.parse(line) as EvalDatasetItem;
+        const parsed = JSON.parse(line) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Each JSONL line must be a dataset item object");
+        }
+        return parsed as EvalDatasetItem;
       } catch (err) {
         throw new Error(
           `Invalid JSONL at line ${idx + 1}: ${err instanceof Error ? err.message : String(err)}`,

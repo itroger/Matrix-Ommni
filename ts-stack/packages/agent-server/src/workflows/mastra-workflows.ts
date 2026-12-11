@@ -114,7 +114,7 @@ const ArchiveInputSchema = z.object({
   sourceMode: z.enum(["chat", "code"]).default("chat"),
   kind: z.enum(["summary", "code_context"]).default("summary"),
   workflowTag: z.string().default("workflow"),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 type ArchiveInput = z.infer<typeof ArchiveInputSchema>;
 

@@ -133,8 +133,7 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => v !== "false"),
   // Optional JSON configuration for external MCP servers (stdio or Streamable HTTP)
-  // mounted via `@mastra/mcp` MCPClient. Accepts an array of server objects or a
-  // record keyed by server id.
+  // mounted via `@mastra/mcp` MCPClient. Shape: an object keyed by server id.
   MCP_SERVERS_JSON: z.string().optional(),
 
   // APNs (token-based .p8) credentials so the agent server can deliver
@@ -349,7 +348,7 @@ const EnvSchema = z.object({
     .default("true")
     .transform((value) => value === "true" || value === "1"),
   A2A_BASE_URL: z.string().url().optional(),
-  // Optional JSON array/record of remote A2A peer agents: [{ id, name, url, protocolVersion?, headers? }]
+  // Optional JSON array of remote A2A peer agents: [{ id, name, url, protocolVersion?, headers? }]
   A2A_PEERS_JSON: z.string().optional(),
 });
 

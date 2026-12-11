@@ -109,7 +109,7 @@ extension SettingsDialog {
                             ForEach(telemetrySpans.prefix(12)) { span in
                                 HStack {
                                     Circle()
-                                        .fill(span.status == "ok" ? palette.sage : palette.crimson)
+                                        .fill(span.status == "success" ? palette.sage : palette.crimson)
                                         .frame(width: 6, height: 6)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(span.name)
@@ -121,7 +121,7 @@ extension SettingsDialog {
                                             .foregroundStyle(palette.inkDim)
                                     }
                                     Spacer()
-                                    Text("\(span.durationMs)ms")
+                                    Text("\(Int(span.durationMs))ms")
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(palette.amber)
                                 }

@@ -46,7 +46,7 @@ export interface MatrixA2AHubDeps {
 }
 
 /**
- * Parses `A2A_PEERS_JSON` (JSON array or `{ [id]: config }` map) into normalized
+ * Parses `A2A_PEERS_JSON` (JSON array of peer configs) into normalized
  * `A2APeerConfig[]`.
  */
 export function parseA2APeersEnv(raw?: string): A2APeerConfig[] {
@@ -64,7 +64,7 @@ export function parseA2APeersEnv(raw?: string): A2APeerConfig[] {
     url: z.string(),
     protocolVersion: z.enum(["0.3", "1.0"]).optional(),
     headers: z
-      .record(z.unknown())
+      .record(z.string(), z.unknown())
       .optional()
       .transform((value) =>
         value
@@ -87,17 +87,12 @@ export function parseA2APeersEnv(raw?: string): A2APeerConfig[] {
     };
   };
 
+  if (!Array.isArray(parsed)) return [];
+
   const results: A2APeerConfig[] = [];
-  if (Array.isArray(parsed)) {
-    for (const item of parsed) {
-      const peer = toPeer("", item);
-      if (peer) results.push(peer);
-    }
-  } else if (parsed && typeof parsed === "object") {
-    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const peer = toPeer(id, value);
-      if (peer) results.push(peer);
-    }
+  for (const item of parsed) {
+    const peer = toPeer("", item);
+    if (peer) results.push(peer);
   }
   return results;
 }

@@ -33,7 +33,7 @@ const EventedPipelineInputSchema = z.object({
   items: z.array(z.string()).default([]),
   /** Optional Mastra agent ID to synthesize items via LLM over PubSub; falls back to deterministic formatting when omitted. */
   agentId: z.string().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const EventedPipelineOutputSchema = z.object({

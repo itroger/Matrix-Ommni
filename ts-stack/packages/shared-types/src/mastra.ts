@@ -15,7 +15,7 @@ import {
 
 /** Workflow input payloads are free-form objects handed to Mastra runs. */
 const WorkflowInputDataSchema = z
-  .record(z.unknown())
+  .record(z.string(), z.unknown())
   .refine((value) => !Array.isArray(value), { message: "Workflow input must be an object" });
 
 export const RunWorkflowRequestSchema = WorkflowInputDataSchema;

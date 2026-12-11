@@ -215,23 +215,22 @@ await server.startStdio();
     }
   });
 
-  test("parseExternalMCPServersEnv supports array and record JSON formats for stdio and http", () => {
-    const fromArray = parseExternalMCPServersEnv(
-      JSON.stringify([
-        { id: "fs", command: "npx", args: ["-y", "server-fs"], defaultRiskLevel: "medium" },
-        { id: "remote", url: "https://example.com/mcp", headers: { Authorization: "Bearer x" } },
-      ]),
-    );
-    expect(fromArray).toHaveLength(2);
-    expect(fromArray[0]).toMatchObject({ id: "fs", command: "npx", defaultRiskLevel: "medium" });
-    expect(fromArray[1]).toMatchObject({ id: "remote", url: "https://example.com/mcp" });
-
-    const fromRecord = parseExternalMCPServersEnv(
+  test("parseExternalMCPServersEnv reads the canonical object map for stdio and http", () => {
+    const servers = parseExternalMCPServersEnv(
       JSON.stringify({
-        github: { url: "https://api.github.com/mcp" },
+        fs: { command: "npx", args: ["-y", "server-fs"], defaultRiskLevel: "medium" },
+        remote: { url: "https://example.com/mcp", headers: { Authorization: "Bearer x" } },
       }),
     );
-    expect(fromRecord).toEqual([{ id: "github", url: "https://api.github.com/mcp" }]);
+    expect(servers).toHaveLength(2);
+    expect(servers[0]).toMatchObject({ id: "fs", command: "npx", defaultRiskLevel: "medium" });
+    expect(servers[1]).toMatchObject({ id: "remote", url: "https://example.com/mcp" });
+
+    expect(
+      parseExternalMCPServersEnv(
+        JSON.stringify([{ id: "legacy", command: "npx" }]),
+      ),
+    ).toEqual([]);
   });
 
   test("GET /api/mastra/matrix/mcp/tools and /api/mastra/matrix/mcp/servers expose MCPServer catalog", async () => {

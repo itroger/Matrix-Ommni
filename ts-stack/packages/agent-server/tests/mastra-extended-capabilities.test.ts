@@ -513,6 +513,12 @@ describe("A2A Protocol Discovery & Client (@mastra/core/a2a)", () => {
     expect(parsedPeers.length).toBe(1);
     expect(parsedPeers[0]?.id).toBe("peer-1");
 
+    expect(
+      parseA2APeersEnv(
+        JSON.stringify({ legacy: { url: "http://127.0.0.1:4200/api/mastra/a2a/helper" } }),
+      ),
+    ).toEqual([]);
+
     const regPeerRes = await app.request("/api/mastra/matrix/a2a/peers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

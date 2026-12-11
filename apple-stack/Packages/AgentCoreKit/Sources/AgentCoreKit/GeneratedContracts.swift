@@ -646,31 +646,63 @@ public struct EvalsBatchRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct MemorySearchHit: Codable, Sendable, Equatable, Identifiable {
+public struct MemorySearchContextMessage: Codable, Sendable, Equatable, Identifiable {
     public let id: String
-    public let kind: String
-    public let sourceMode: String
+    public let role: String
     public let content: String
-    public let importance: Double
-    public let similarity: Double?
     public let createdAt: String
 
     public init(
         id: String,
-        kind: String,
-        sourceMode: String,
+        role: String,
         content: String,
-        importance: Double,
-        similarity: Double? = nil,
         createdAt: String
     ) {
         self.id = id
-        self.kind = kind
-        self.sourceMode = sourceMode
+        self.role = role
         self.content = content
-        self.importance = importance
-        self.similarity = similarity
         self.createdAt = createdAt
+    }
+}
+
+public struct MemorySearchContext: Codable, Sendable, Equatable {
+    public let before: [MemorySearchContextMessage]?
+    public let after: [MemorySearchContextMessage]?
+
+    public init(
+        before: [MemorySearchContextMessage]? = nil,
+        after: [MemorySearchContextMessage]? = nil
+    ) {
+        self.before = before
+        self.after = after
+    }
+}
+
+public struct MemorySearchHit: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let role: String
+    public let content: String
+    public let createdAt: String
+    public let threadId: String?
+    public let threadTitle: String?
+    public let context: MemorySearchContext?
+
+    public init(
+        id: String,
+        role: String,
+        content: String,
+        createdAt: String,
+        threadId: String? = nil,
+        threadTitle: String? = nil,
+        context: MemorySearchContext? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.createdAt = createdAt
+        self.threadId = threadId
+        self.threadTitle = threadTitle
+        self.context = context
     }
 }
 
@@ -1319,31 +1351,73 @@ public struct AgentNetworkStreamEvent: Codable, Sendable, Equatable {
 public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
     public let traceId: String
     public let spanId: String
+    public let parentSpanId: String?
     public let name: String
+    public let spanType: String
     public let status: String
-    public let startTime: String
-    public let durationMs: Int
-    public let attributes: [String: JSONValue]
-    public let errorMessage: String?
+    public let startedAt: String
+    public let endedAt: String
+    public let durationMs: Double
+    public let entityType: String?
+    public let entityId: String?
+    public let entityName: String?
+    public let threadId: String?
+    public let runId: String?
+    public let sessionId: String?
+    public let serviceName: String?
+    public let model: String?
+    public let provider: String?
+    public let inputPreview: String?
+    public let outputPreview: String?
+    public let errorPreview: String?
+    public let timeToFirstTokenMs: Double?
 
     public init(
         traceId: String,
         spanId: String,
+        parentSpanId: String? = nil,
         name: String,
+        spanType: String,
         status: String,
-        startTime: String,
-        durationMs: Int,
-        attributes: [String: JSONValue],
-        errorMessage: String? = nil
+        startedAt: String,
+        endedAt: String,
+        durationMs: Double,
+        entityType: String? = nil,
+        entityId: String? = nil,
+        entityName: String? = nil,
+        threadId: String? = nil,
+        runId: String? = nil,
+        sessionId: String? = nil,
+        serviceName: String? = nil,
+        model: String? = nil,
+        provider: String? = nil,
+        inputPreview: String? = nil,
+        outputPreview: String? = nil,
+        errorPreview: String? = nil,
+        timeToFirstTokenMs: Double? = nil
     ) {
         self.traceId = traceId
         self.spanId = spanId
+        self.parentSpanId = parentSpanId
         self.name = name
+        self.spanType = spanType
         self.status = status
-        self.startTime = startTime
+        self.startedAt = startedAt
+        self.endedAt = endedAt
         self.durationMs = durationMs
-        self.attributes = attributes
-        self.errorMessage = errorMessage
+        self.entityType = entityType
+        self.entityId = entityId
+        self.entityName = entityName
+        self.threadId = threadId
+        self.runId = runId
+        self.sessionId = sessionId
+        self.serviceName = serviceName
+        self.model = model
+        self.provider = provider
+        self.inputPreview = inputPreview
+        self.outputPreview = outputPreview
+        self.errorPreview = errorPreview
+        self.timeToFirstTokenMs = timeToFirstTokenMs
     }
 }
 

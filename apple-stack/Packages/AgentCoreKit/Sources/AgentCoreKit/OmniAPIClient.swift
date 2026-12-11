@@ -771,63 +771,56 @@ public actor OmniAPIClient {
         )
     }
 
-    /// Native observability traces (`GET /api/mastra/observability/traces`).
-    /// The Matrix telemetry summary is derived client-side from the root spans.
+    /// Native observability traces (`GET /api/mastra/observability/traces`) plus
+    /// the server's real observability configuration. Spans and the summary are
+    /// decoded in their native Mastra shapes; nothing is synthesized client-side.
     public func getTelemetryTraces(limit: Int = 30) async throws -> (summary: TelemetrySummary, spans: [TelemetrySpanRecord]) {
-        struct NativeSpan: Decodable {
-            let traceId: String?
-            let spanId: String?
-            let name: String?
-            let spanType: String?
-            let status: String?
-            let startedAt: String?
-            let endedAt: String?
-            let error: String?
-            let attributes: [String: JSONValue]?
+        struct NativeResponse: Decodable { let spans: [TelemetrySpanRecord]? }
+        struct ConfigResponse: Decodable {
+            let serviceName: String?
+            let otelEnabled: Bool?
+            let otlpEndpoint: String?
         }
-        struct Response: Decodable { let spans: [NativeSpan]? }
 
-        let response: Response = try await request(
+        async let tracesRequest: NativeResponse = request(
             "api/mastra/observability/traces",
             queryItems: [URLQueryItem(name: "perPage", value: String(limit))]
         )
-        let native = response.spans ?? []
+        async let configRequest: ConfigResponse = request(
+            "api/mastra/matrix/observability/summary"
+        )
 
-        let spans: [TelemetrySpanRecord] = native.map { span in
-            TelemetrySpanRecord(
-                traceId: span.traceId ?? "",
-                spanId: span.spanId ?? "",
-                name: span.name ?? span.spanType ?? "span",
-                status: span.status ?? (span.error == nil ? "ok" : "error"),
-                startTime: span.startedAt ?? "",
-                durationMs: Self.durationMs(start: span.startedAt, end: span.endedAt),
-                attributes: span.attributes ?? [:],
-                errorMessage: span.error
-            )
-        }
-        let errorCount = native.filter { $0.error != nil }.count
+        let response = try await tracesRequest
+        let config = try await configRequest
+        let spans = response.spans ?? []
+        let errorCount = spans.filter { $0.status == "error" }.count
         let avgDurationMs = spans.isEmpty
             ? 0
-            : spans.map(\.durationMs).reduce(0, +) / spans.count
+            : Int(spans.map(\.durationMs).reduce(0, +) / Double(spans.count))
+
+        var byOperation: [String: JSONValue] = [:]
+        for (spanType, group) in Dictionary(grouping: spans, by: \.spanType) {
+            let groupErrors = group.filter { $0.status == "error" }.count
+            let groupAvg = group.isEmpty
+                ? 0
+                : Int(group.map(\.durationMs).reduce(0, +) / Double(group.count))
+            byOperation[spanType] = .object([
+                "count": .number(Double(group.count)),
+                "avgDurationMs": .number(Double(groupAvg)),
+                "errorCount": .number(Double(groupErrors)),
+            ])
+        }
+
         let summary = TelemetrySummary(
-            serviceName: "matrix-agent",
-            otelEnabled: false,
-            otlpEndpoint: nil,
+            serviceName: config.serviceName ?? "matrix-agent",
+            otelEnabled: config.otelEnabled ?? false,
+            otlpEndpoint: config.otlpEndpoint,
             totalSpans: spans.count,
             errorCount: errorCount,
             avgDurationMs: avgDurationMs,
-            byOperation: [:]
+            byOperation: byOperation
         )
         return (summary, spans)
-    }
-
-    /// Parses ISO-8601 span timestamps and returns the duration in milliseconds.
-    private static func durationMs(start: String?, end: String?) -> Int {
-        guard let start, let end else { return 0 }
-        let startDate = ISO8601.date(from: start)
-        let endDate = ISO8601.date(from: end)
-        guard let startDate, let endDate else { return 0 }
-        return max(0, Int(endDate.timeIntervalSince(startDate) * 1000))
     }
 
     // MARK: - Agent-server Log Streams (~/Library/Logs/matrix-agent)

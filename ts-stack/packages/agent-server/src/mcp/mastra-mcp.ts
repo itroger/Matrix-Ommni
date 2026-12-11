@@ -73,8 +73,8 @@ export interface MatrixMCPHubOptions {
 }
 
 /**
- * Parses `MCP_SERVERS_JSON` env var into `ExternalMCPServerConfig[]`.
- * Accepts either a JSON array of server configs or a record keyed by server id.
+ * Parses `MCP_SERVERS_JSON` into `ExternalMCPServerConfig[]`.
+ * The canonical shape is a JSON object keyed by server id.
  */
 export function parseExternalMCPServersEnv(raw?: string): ExternalMCPServerConfig[] {
   const trimmed = raw?.trim();
@@ -90,7 +90,7 @@ export function parseExternalMCPServersEnv(raw?: string): ExternalMCPServerConfi
   }
 
   const stringMap = z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .optional()
     .transform((value) =>
       value
@@ -143,17 +143,15 @@ export function parseExternalMCPServersEnv(raw?: string): ExternalMCPServerConfi
     return null;
   };
 
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    console.warn("[Matrix MCP] Ignoring MCP_SERVERS_JSON: expected an object keyed by server id");
+    return [];
+  }
+
   const results: ExternalMCPServerConfig[] = [];
-  if (Array.isArray(parsed)) {
-    for (const item of parsed) {
-      const normalized = normalizeEntry("", item);
-      if (normalized) results.push(normalized);
-    }
-  } else if (parsed && typeof parsed === "object") {
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const normalized = normalizeEntry(key, value);
-      if (normalized) results.push(normalized);
-    }
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const normalized = normalizeEntry(key, value);
+    if (normalized) results.push(normalized);
   }
   return results;
 }

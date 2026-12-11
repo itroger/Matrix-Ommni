@@ -677,14 +677,7 @@ export class OmniClient {
         semanticRecall: { topK: limit, messageRange: { before: 0, after: 0 } },
       },
     });
-    return response.results.map((result) => ({
-      id: result.id,
-      kind: "fact",
-      sourceMode: "chat",
-      content: result.content,
-      importance: 0.7,
-      createdAt: result.createdAt,
-    }));
+    return response.results;
   }
 
   // ---------------------------------------------------------------------------
@@ -1172,15 +1165,10 @@ export class OmniClient {
 
   /**
    * Native Mastra voice route (`GET /api/mastra/agents/:agentId/voice/speakers`)
-   * returns a plain speaker array; this adapts it to the `{defaultSpeaker,
-   * speakers}` wrapper shape callers expect (default = first speaker).
+   * returns the provider's speaker array as-is.
    */
-  async getVoiceSpeakers(): Promise<{ defaultSpeaker: string; speakers: VoiceSpeaker[] }> {
-    const speakers = await this.getMastraClient()
-      .getAgent(MATRIX_AGENT_ID)
-      .voice.getSpeakers();
-    const list = (Array.isArray(speakers) ? speakers : []) as VoiceSpeaker[];
-    return { defaultSpeaker: list[0]?.voiceId ?? "", speakers: list };
+  async getVoiceSpeakers(): Promise<VoiceSpeaker[]> {
+    return this.getMastraClient().getAgent(MATRIX_AGENT_ID).voice.getSpeakers();
   }
 
   /**

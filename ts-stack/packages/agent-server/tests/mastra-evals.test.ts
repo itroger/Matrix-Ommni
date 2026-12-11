@@ -327,6 +327,7 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
 
     const items = parseEvalDatasetJsonl(jsonl);
     expect(items.length).toBe(2);
+    expect(() => parseEvalDatasetJsonl(JSON.stringify(items))).toThrow();
 
     const completedIds: string[] = [];
     const batch = await engine.evaluateDataset({

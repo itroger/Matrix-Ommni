@@ -10,7 +10,7 @@ import {
   type InputProcessorOrWorkflow,
 } from "@mastra/core/processors";
 import type { MastraCompositeStore } from "@mastra/core/storage";
-import type { MastraVector } from "@mastra/core/vector";
+import type { MastraEmbeddingModel, MastraVector } from "@mastra/core/vector";
 import {
   Memory,
   type SummarizeConversationResult,
@@ -144,27 +144,6 @@ export interface MemoryEngineStatus {
   };
 }
 
-/**
- * Structural AI SDK V2 embedding model interface consumed by `@mastra/memory`.
- * Defined structurally here so `agent-server` does not need a direct dependency
- * on `@ai-sdk/provider` and avoids cross-peer-instance nominal type mismatches.
- */
-export interface MastraEmbeddingModelV2 {
-  readonly specificationVersion: "v2";
-  readonly provider: string;
-  readonly modelId: string;
-  readonly maxEmbeddingsPerCall: number;
-  readonly supportsParallelCalls: boolean;
-  doEmbed(options: {
-    values: string[];
-    abortSignal?: AbortSignal;
-    headers?: Record<string, string | undefined>;
-  }): Promise<{
-    embeddings: number[][];
-    usage?: { tokens: number };
-  }>;
-}
-
 export interface MatrixMemoryEngineDeps {
   config: CoreConfig;
   embedder: EmbeddingProvider;
@@ -176,7 +155,7 @@ export interface MatrixMemoryEngineDeps {
   /** Optional custom vector adapter (defaults to `MatrixPgVector` extending `@mastra/pg` `PgVector`). */
   vector?: MastraVector<any> | PgVector;
   /** Optional custom embedder (defaults to `createMastraEmbeddingModel(embedder)`). */
-  mastraEmbedder?: MastraEmbeddingModelV2;
+  mastraEmbedder?: MastraEmbeddingModel<string>;
 }
 
 /**
@@ -227,8 +206,8 @@ export class MatrixPgVector extends PgVector {
 export function createMastraEmbeddingModel(
   embedder: EmbeddingProvider,
   input: "passage" | "query" = "passage",
-): MastraEmbeddingModelV2 {
-  return embedder.asEmbeddingModel(input) as unknown as MastraEmbeddingModelV2;
+): MastraEmbeddingModel<string> {
+  return embedder.asEmbeddingModel(input);
 }
 
 /**
@@ -333,12 +312,9 @@ export class MatrixMemoryEngine {
     }
     this.observationalMemoryActive = Boolean(observationalMemoryOption);
 
-    // `@mastra/memory` resolves its own `@mastra/core` against zod 4 while the
-    // agent-server resolves it against zod 3, so the two `#private` class brands
-    // are nominally distinct. Cast across that single peer-resolution boundary.
     this.memory = new Memory({
-      storage: this.storage as unknown as NonNullable<ConstructorParameters<typeof Memory>[0]>["storage"],
-      vector: this.vector as unknown as NonNullable<ConstructorParameters<typeof Memory>[0]>["vector"],
+      storage: this.storage,
+      vector: this.vector,
       embedder: deps.mastraEmbedder ?? createMastraEmbeddingModel(deps.embedder),
       options: {
         lastMessages: deps.config.MEMORY_LAST_MESSAGES,
@@ -374,7 +350,7 @@ export class MatrixMemoryEngine {
 
   /** Returns the underlying `@mastra/memory` `Memory` instance typed for `new Agent({ memory })`. */
   getMemory(): MastraMemory {
-    return this.memory as unknown as MastraMemory;
+    return this.memory;
   }
 
   /**
@@ -737,7 +713,7 @@ export class MatrixMemoryEngine {
     let model: SummarizeModel | undefined = options?.model;
     if (!model && this.modelRouter) {
       model = this.modelRouter.resolve(options?.modelTier ?? "local", "chat")
-        .model as unknown as SummarizeModel;
+        .model;
     }
     if (!model) {
       throw new Error("No language model available to summarize thread");

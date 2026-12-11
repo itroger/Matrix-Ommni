@@ -102,21 +102,19 @@ extension SettingsDialog {
                             ForEach(memoryHits) { hit in
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
-                                        Text(hit.kind)
+                                        Text(hit.role)
                                             .font(.system(size: 10, weight: .medium, design: .monospaced))
                                             .foregroundStyle(palette.inkMuted)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(palette.surfaceHover, in: Capsule())
-                                        Text(hit.sourceMode)
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(palette.inkDim)
-                                        Spacer()
-                                        if let sim = hit.similarity {
-                                            Text(String(format: "%.1f%%", sim * 100))
-                                                .font(.system(size: 10.5, design: .monospaced))
-                                                .foregroundStyle(palette.amber)
+                                        if let threadTitle = hit.threadTitle {
+                                            Text(threadTitle)
+                                                .font(.system(size: 10, design: .monospaced))
+                                                .foregroundStyle(palette.inkDim)
+                                                .lineLimit(1)
                                         }
+                                        Spacer()
                                     }
                                     Text(hit.content)
                                         .font(.system(size: 12))

@@ -31,7 +31,7 @@ describe("provider model metadata", () => {
     });
   });
 
-  test("supports alternative OpenAI-compatible field names", () => {
+  test("ignores undocumented metadata aliases", () => {
     const metadata = extractModelMetadata(
       {
         data: [
@@ -48,10 +48,6 @@ describe("provider model metadata", () => {
     );
 
     expect(metadata).toEqual({
-      contextWindow: 32_768,
-      maxOutputTokens: 8_192,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
       supportsTools: true,
       supportsTemperature: false,
     });

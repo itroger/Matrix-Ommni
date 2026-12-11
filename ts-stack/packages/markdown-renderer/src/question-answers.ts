@@ -15,16 +15,13 @@ export function resultText(result: unknown): string {
  * Flattens an OpenCode question result into atomic answer strings so option
  * highlighting uses exact matches instead of substring guesses.
  *
- * Shapes seen in practice:
- * - OpenCode's native summary text:
- *   `User has answered your questions: "问题"="答案", "问题2"="答案2". …`
- * - bare strings, comma/newline separated multi-answers;
- * - JSON arrays and `{ answers: { q1: "…" } }` objects.
+ * The canonical result is OpenCode's summary text, e.g.
+ * `User has answered your questions: "问题"="答案", "问题2"="答案2". …`
  */
 export function answerAtoms(result: unknown): Set<string> {
   const atoms = new Set<string>();
+  if (typeof result !== "string") return atoms;
 
-  /** Adds a leaf answer string plus its separator-split pieces. */
   const addLeaf = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -33,8 +30,6 @@ export function answerAtoms(result: unknown): Set<string> {
       const item = piece.trim();
       if (!item) continue;
       atoms.add(item);
-      // `"question"="answer"` fragments survive comma splitting: keep the value
-      // side so the chosen option label becomes a comparable atom.
       const eq = item.indexOf("=");
       if (eq !== -1) {
         const value = item.slice(eq + 1).trim().replace(/^"+|"+$/g, "");
@@ -45,48 +40,13 @@ export function answerAtoms(result: unknown): Set<string> {
     }
   };
 
-  const visit = (value: unknown): void => {
-    if (value === null || value === undefined) return;
-    if (typeof value === "string") {
-      // Extract `"question"="answer"` pairs first: the question text may
-      // itself contain commas, so splitting before pairing would break them.
-      const pairRegex = /"([^"]*)"\s*=\s*"([^"]*)"/g;
-      let match: RegExpExecArray | null;
-      while ((match = pairRegex.exec(value)) !== null) {
-        addLeaf(match[2]!);
-      }
-      addLeaf(value);
-      return;
-    }
-    if (typeof value === "number" || typeof value === "boolean") {
-      atoms.add(String(value));
-      return;
-    }
-    if (Array.isArray(value)) {
-      value.forEach(visit);
-      return;
-    }
-    if (typeof value === "object") {
-      for (const entry of Object.values(value as Record<string, unknown>)) visit(entry);
-    }
-  };
-
-  if (typeof result === "string") {
-    const trimmed = result.trim();
-    const looksJson =
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"));
-    if (looksJson) {
-      try {
-        visit(JSON.parse(trimmed));
-      } catch {
-        visit(trimmed);
-      }
-    } else {
-      visit(trimmed);
-    }
-  } else {
-    visit(result);
+  const trimmed = result.trim();
+  if (!trimmed) return atoms;
+  const pairRegex = /"([^"]*)"\s*=\s*"([^"]*)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = pairRegex.exec(trimmed)) !== null) {
+    addLeaf(match[2]!);
   }
+  addLeaf(trimmed);
   return atoms;
 }

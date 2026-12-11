@@ -4,84 +4,6 @@ import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-t
 import type { CoreConfig } from "../config.ts";
 import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
 
-export function rewriteMlxSseLine(line: string): string {
-  const hasCarriageReturn = line.endsWith("\r");
-  const cleanLine = hasCarriageReturn ? line.slice(0, -1) : line;
-  if (!cleanLine.startsWith("data:")) return line;
-  const raw = cleanLine.slice(5).trim();
-  if (!raw || raw === "[DONE]") return line;
-  try {
-    const parsed = JSON.parse(raw) as {
-      choices?: Array<{
-        delta?: Record<string, unknown>;
-        message?: Record<string, unknown>;
-      }>;
-    };
-    if (!Array.isArray(parsed.choices)) return line;
-    let modified = false;
-    for (const choice of parsed.choices) {
-      for (const target of [choice?.delta, choice?.message]) {
-        if (
-          target &&
-          typeof target === "object" &&
-          "reasoning" in target &&
-          !("reasoning_content" in target)
-        ) {
-          target.reasoning_content = target.reasoning;
-          delete target.reasoning;
-          modified = true;
-        }
-      }
-    }
-    if (!modified) return line;
-    return `data: ${JSON.stringify(parsed)}${hasCarriageReturn ? "\r" : ""}`;
-  } catch {
-    return line;
-  }
-}
-
-/**
- * Normalizes `mlx_lm.server` SSE chunks so `"reasoning":` (used by mlx-lm for Gemma 4 / QwQ)
- * is mapped to `"reasoning_content":` expected by `@ai-sdk/openai-compatible`.
- */
-export const mlxCompatFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-  const res = await globalThis.fetch(input, init);
-  const contentType = res.headers.get("content-type") ?? "";
-  if (!res.body || !contentType.includes("text/event-stream")) {
-    return res;
-  }
-
-  const decoder = new TextDecoder();
-  const encoder = new TextEncoder();
-  let buffer = "";
-  const transformed = res.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        buffer += decoder.decode(chunk, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        if (lines.length > 0) {
-          const out = `${lines.map(rewriteMlxSseLine).join("\n")}\n`;
-          controller.enqueue(encoder.encode(out));
-        }
-      },
-      flush(controller) {
-        buffer += decoder.decode();
-        if (buffer.length > 0) {
-          controller.enqueue(encoder.encode(rewriteMlxSseLine(buffer)));
-          buffer = "";
-        }
-      },
-    }),
-  );
-
-  return new Response(transformed, {
-    status: res.status,
-    statusText: res.statusText,
-    headers: res.headers,
-  });
-}) as typeof globalThis.fetch;
-
 /**
  * Prepares multi-turn history for strict chat templates (e.g. Gemma 4):
  * - Drops empty messages left by failed/aborted turns
@@ -144,23 +66,17 @@ export class ModelRouter {
       name: "mlx-lm",
       baseURL: config.MLX_BASE_URL,
       apiKey: "mlx-local",
-      fetch: mlxCompatFetch,
     });
 
     // Vision channel: `mlx_lm.server` is text-only, so local image inputs go
-    // through `mlx_vlm.server`'s OpenAI-compatible endpoint instead. The same
-    // `mlxCompatFetch` reasoning rewrite applies to its SSE stream.
+    // through `mlx_vlm.server`'s OpenAI-compatible endpoint instead.
     this.mlxVlmProvider = createOpenAICompatible({
       name: "mlx-vlm",
       baseURL: config.MLX_VLM_BASE_URL,
       apiKey: "mlx-local",
-      fetch: mlxCompatFetch,
     });
 
-    // Cloud routing: DeepSeek direct API only (OpenAI-compatible, so the
-    // standard AI SDK provider reaches it). `mlxCompatFetch` is intentionally
-    // not applied here: the endpoint already streams `reasoning_content`, and
-    // rewriting `"reasoning":` could corrupt legitimate JSON in code/text deltas.
+    // Cloud routing: DeepSeek direct API only (OpenAI-compatible).
     const deepseekKey = config.DEEPSEEK_API_KEY?.trim();
     if (deepseekKey) {
       this.cloudSource = "deepseek";

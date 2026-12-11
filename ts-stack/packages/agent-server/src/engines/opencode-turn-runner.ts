@@ -218,20 +218,11 @@ export async function runOpenCodeTurn(
   ctx: OpenCodeTurnContext,
   session: Session,
   workspacePath: string,
-  dispatchOrPrompt: string | OpenCodeTurnDispatch,
+  dispatch: OpenCodeTurnDispatch,
   assistantMessageId: string,
   model: { providerID: string; id: string },
   signal?: AbortSignal,
-  promptFiles?: OpenCodePromptFile[],
 ): Promise<OpenCodeTurnResult> {
-  const dispatch: OpenCodeTurnDispatch =
-    typeof dispatchOrPrompt === "string"
-      ? {
-          kind: "prompt",
-          text: dispatchOrPrompt,
-          ...(promptFiles?.length ? { files: promptFiles } : {}),
-        }
-      : dispatchOrPrompt;
   const timeoutMs = ctx.config.OPENCODE_TIMEOUT_MS;
   // This is an idle budget, not a wall-clock limit: active turns may run for
   // longer than five minutes as long as OpenCode keeps reporting progress.

@@ -11,7 +11,7 @@ import type {
   RagStats,
 } from "@matrix-agent/core-infra";
 import { RagIngestRequestSchema, RagQueryRequestSchema } from "@matrix-agent/shared-types";
-import type { MastraEmbeddingModelV2 } from "../src/memory/mastra-memory.ts";
+import type { MastraEmbeddingModel } from "@mastra/core/vector";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
@@ -19,7 +19,7 @@ import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
  * Deterministic 8-dim mock embedding model so GraphRAG, MatrixRagVectorStore,
  * and createVectorQueryTool/createGraphRAGTool run completely offline.
  */
-function makeMockEmbedder(vectorsByNeedle: Array<[string, number[]]>): MastraEmbeddingModelV2 {
+function makeMockEmbedder(vectorsByNeedle: Array<[string, number[]]>): MastraEmbeddingModel<string> {
   const defaultVec = [1, 0, 0, 0, 0, 0, 0, 0];
   const pick = (text: string): number[] => {
     const lower = text.toLowerCase();
@@ -89,7 +89,7 @@ function cosine(a: number[], b: number[]): number {
 /**
  * Lightweight in-memory fake of `MatrixPostgresStore`'s RAG methods.
  */
-function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
+function createFakeRagStore(embedder: MastraEmbeddingModel<string>) {
   const docs = new Map<string, RagDocument>();
   const chunksByDoc = new Map<string, RagChunkWithEmbedding[]>();
   let seq = 1;

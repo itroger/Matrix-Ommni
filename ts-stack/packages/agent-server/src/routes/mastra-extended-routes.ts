@@ -23,13 +23,13 @@ const CompareExperimentsRequestSchema = z.object({
 
 const EnqueueBackgroundTaskRequestSchema = z.object({
   toolName: z.string().trim().min(1),
-  args: z.record(z.unknown()).default({}),
+  args: z.record(z.string(), z.unknown()).default({}),
   agentId: z.string().trim().min(1).optional(),
   threadId: z.string().trim().min(1).optional(),
   resourceId: z.string().trim().min(1).optional(),
   timeoutMs: z.number().int().min(0).optional(),
   maxRetries: z.number().int().min(0).max(10).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const RegisterA2APeerRequestSchema = z.object({
@@ -37,7 +37,7 @@ const RegisterA2APeerRequestSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
   url: z.string().url(),
   protocolVersion: z.enum(["0.3", "1.0"]).optional(),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
 });
 
 const OmEventIngestRequestSchema = z.object({
@@ -58,7 +58,7 @@ const PromptRequestSchema = z.object({
 const EmitSignalRequestSchema = z.object({
   source: z.string().trim().min(1),
   content: z.string().trim().min(1),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const CreateNotificationRequestSchema = z.object({
@@ -68,13 +68,13 @@ const CreateNotificationRequestSchema = z.object({
   scheduledAt: z.string().trim().min(1).optional(),
 });
 
-const WorkflowPreflightRequestSchema = z.record(z.unknown());
+const WorkflowPreflightRequestSchema = z.record(z.string(), z.unknown());
 
 const PredicateEvaluateRequestSchema = z.object({
   predicate: z.unknown().refine((value) => value !== undefined && value !== null, {
     message: "Missing required field: predicate",
   }),
-  context: z.record(z.unknown()).default({}),
+  context: z.record(z.string(), z.unknown()).default({}),
   allowedRoots: z.array(z.string()).optional(),
 });
 

@@ -197,14 +197,13 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <Badge variant="muted">{hit.kind}</Badge>
-                  <span className="font-mono text-[10px] text-ink-dim">{hit.sourceMode}</span>
+                  <Badge variant="muted">{hit.role}</Badge>
+                  {hit.threadTitle && (
+                    <span className="truncate font-mono text-[10px] text-ink-dim">
+                      {hit.threadTitle}
+                    </span>
+                  )}
                 </div>
-                {typeof hit.similarity === "number" && (
-                  <span className="font-mono text-[10px] text-amber">
-                    {(hit.similarity * 100).toFixed(1)}%
-                  </span>
-                )}
               </div>
               <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-ink">
                 {hit.content}

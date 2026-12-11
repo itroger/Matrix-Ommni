@@ -159,18 +159,37 @@
         "persist": { "type": "boolean" }
       }
     },
+    "MemorySearchContextMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role", "content", "createdAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "role": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string" }
+      }
+    },
+    "MemorySearchContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "before": { "type": "array", "items": { "$ref": "#/$defs/MemorySearchContextMessage" } },
+        "after": { "type": "array", "items": { "$ref": "#/$defs/MemorySearchContextMessage" } }
+      }
+    },
     "MemorySearchHit": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "sourceMode", "content", "importance", "createdAt"],
+      "required": ["id", "role", "content", "createdAt"],
       "properties": {
         "id": { "type": "string" },
-        "kind": { "type": "string" },
-        "sourceMode": { "type": "string" },
+        "role": { "type": "string" },
         "content": { "type": "string" },
-        "importance": { "type": "number" },
-        "similarity": { "type": "number" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string" },
+        "threadId": { "type": "string" },
+        "threadTitle": { "type": "string" },
+        "context": { "$ref": "#/$defs/MemorySearchContext" }
       }
     },
     "WorkflowSummary": {
@@ -523,16 +542,30 @@
     "TelemetrySpanRecord": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["traceId", "spanId", "name", "status", "startTime", "durationMs", "attributes"],
+      "required": ["traceId", "spanId", "name", "spanType", "status", "startedAt", "endedAt", "durationMs"],
       "properties": {
         "traceId": { "type": "string" },
         "spanId": { "type": "string" },
+        "parentSpanId": { "type": ["string", "null"] },
         "name": { "type": "string" },
+        "spanType": { "type": "string" },
         "status": { "type": "string" },
-        "startTime": { "type": "string" },
-        "durationMs": { "type": "integer" },
-        "attributes": { "type": "object", "additionalProperties": true },
-        "errorMessage": { "type": "string" }
+        "startedAt": { "type": "string" },
+        "endedAt": { "type": "string" },
+        "durationMs": { "type": "number" },
+        "entityType": { "type": ["string", "null"] },
+        "entityId": { "type": ["string", "null"] },
+        "entityName": { "type": ["string", "null"] },
+        "threadId": { "type": ["string", "null"] },
+        "runId": { "type": ["string", "null"] },
+        "sessionId": { "type": ["string", "null"] },
+        "serviceName": { "type": ["string", "null"] },
+        "model": { "type": ["string", "null"] },
+        "provider": { "type": ["string", "null"] },
+        "inputPreview": { "type": ["string", "null"] },
+        "outputPreview": { "type": ["string", "null"] },
+        "errorPreview": { "type": ["string", "null"] },
+        "timeToFirstTokenMs": { "type": ["number", "null"] }
       }
     },
     "TelemetryOperationStats": {
