@@ -117,7 +117,7 @@ export type RealtimeConnectionStatus = "disconnected" | "connecting" | "connecte
 export interface UseMastraRealtimeVoiceOptions {
   speaker?: string;
   language?: string;
-  modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
+  modelTier?: "local" | "cloud-fast";
 }
 
 export interface UseMastraRealtimeVoiceResult {

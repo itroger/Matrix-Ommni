@@ -2,9 +2,13 @@
 
 import {
   AssistantTurnRow,
+  ChatIcon,
+  ChevronDownIcon,
   CopyButton,
   IconActionButton,
   isImageTool,
+  MatrixLogoIcon,
+  RefreshIcon,
   UserTurnRow,
 } from "@matrix-agent/markdown-renderer";
 import type {
@@ -16,15 +20,7 @@ import { displayModelLabel, formatClock, formatElapsedMs } from "@matrix-agent/s
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { TranscriptEntry } from "@matrix-agent/client-sdk";
 import { cn } from "../../lib/cn.ts";
-import {
-  ChatIcon,
-  ChevronDownIcon,
-  DiffIcon,
-  MatrixLogoIcon,
-  RefreshIcon,
-  StopIcon,
-  VolumeIcon,
-} from "../icons.tsx";
+import { DiffIcon, StopIcon, VolumeIcon } from "../icons.tsx";
 import { FormBanner } from "./FormBanner.tsx";
 
 function DiffChips({

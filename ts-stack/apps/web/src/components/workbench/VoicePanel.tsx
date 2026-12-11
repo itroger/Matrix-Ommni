@@ -1,10 +1,12 @@
 "use client";
 
-import type { OmniClient, VoiceStatus } from "@matrix-agent/client-sdk";
+import type { OmniClient } from "@matrix-agent/client-sdk";
+import { RefreshIcon } from "@matrix-agent/markdown-renderer";
+import type { VoiceStatus } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMastraRealtimeVoice, useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { cn } from "../../lib/cn.ts";
-import { MicIcon, RefreshIcon, StopIcon, VolumeIcon } from "../icons.tsx";
+import { MicIcon, StopIcon, VolumeIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 
@@ -44,8 +46,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
   const realtime = useMastraRealtimeVoice(client, {
     speaker: selectedSpeaker || undefined,
     language: "zh",
-    modelTier:
-      modelTier === "cloud-fast" || modelTier === "cloud-reasoning" ? modelTier : "local",
+    modelTier: modelTier === "cloud-fast" ? modelTier : "local",
   });
 
   const loadStatus = useCallback(async () => {

@@ -3,7 +3,7 @@ import type { MastraLanguageModel } from "@mastra/core/agent";
 import type { RelevanceScoreProvider } from "@mastra/core/relevance";
 import { Hono } from "hono";
 import type {
-  PgVectorStore,
+  MatrixPostgresStore,
   RagChunkInput,
   RagChunkWithEmbedding,
   RagDocument,
@@ -87,7 +87,7 @@ function cosine(a: number[], b: number[]): number {
 }
 
 /**
- * Lightweight in-memory fake of `PgVectorStore`'s RAG methods.
+ * Lightweight in-memory fake of `MatrixPostgresStore`'s RAG methods.
  */
 function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
   const docs = new Map<string, RagDocument>();
@@ -146,7 +146,7 @@ function createFakeRagStore(embedder: MastraEmbeddingModelV2) {
   };
 
   return {
-    store: store as unknown as PgVectorStore,
+    store: store as unknown as MatrixPostgresStore,
     getStoredChunks: () => Array.from(chunksByDoc.values()).flat(),
   };
 }

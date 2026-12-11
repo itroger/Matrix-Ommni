@@ -6,7 +6,6 @@ import {
   type ConnectionState,
   dedupeDiffs,
   finalizeRunningParts,
-  type HealthStatus,
   mapPersistedMessages,
   type MCPToolSummary,
   OmniClient,
@@ -24,6 +23,7 @@ import type {
   FormRequest,
   InteractionMode,
   ModelTier,
+  OmniHealthStatus,
   OmniSSEEvent,
   OpenCodeCommandInfo,
   OpenCodeFsEntry,
@@ -60,11 +60,6 @@ export interface NoticeMessage {
   title?: string;
   text: string;
 }
-
-// Shared transcript/tool types now live in @matrix-agent/client-sdk; the
-// aliases below keep the historical import surface (`state/app-context.tsx`)
-// stable for TUI components.
-export type { ToolCallItem, TranscriptEntry };
 
 export interface ContextUsageSummary {
   usedTokens: number;
@@ -123,7 +118,7 @@ export interface AppContextValue {
 
   isRunning: () => boolean;
   connectionState: () => ConnectionState;
-  health: () => HealthStatus | null;
+  health: () => OmniHealthStatus | null;
   mcpTools: () => MCPToolSummary[];
   opencodeCommands: () => OpenCodeCommandInfo[];
   opencodeSkills: () => OpenCodeSkillInfo[];
@@ -190,7 +185,7 @@ export function AppProvider(props: {
   const [pendingTurns, setPendingTurns] = createSignal(0);
   const [liveTps, setLiveTps] = createSignal(0);
   const [connectionState, setConnectionState] = createSignal<ConnectionState>("idle");
-  const [health, setHealth] = createSignal<HealthStatus | null>(null);
+  const [health, setHealth] = createSignal<OmniHealthStatus | null>(null);
   const [mcpTools, setMcpTools] = createSignal<MCPToolSummary[]>([]);
   const [opencodeCommands, setOpencodeCommands] = createSignal<OpenCodeCommandInfo[]>([]);
   const [opencodeSkills, setOpencodeSkills] = createSignal<OpenCodeSkillInfo[]>([]);
@@ -751,7 +746,7 @@ export function AppProvider(props: {
       case "model":
       case "models":
       case "m":
-        if (arg === "local" || arg === "cloud-fast" || arg === "cloud-reasoning") {
+        if (arg === "local" || arg === "cloud-fast") {
           setModelTier(arg);
         } else {
           setActiveModal("tiers");

@@ -9,7 +9,7 @@ import type {
   Session,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
-import type { CoreConfig, PgVectorStore } from "@matrix-agent/core-infra";
+import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
@@ -25,7 +25,7 @@ import { TurnDeadline } from "./turn-deadline.ts";
  */
 export interface OpenCodeTurnContext {
   config: CoreConfig;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   bus: SSEEventBus;
   approvalGate: ApprovalGate;
   resolveClient: () => Promise<OpenCodeClient>;

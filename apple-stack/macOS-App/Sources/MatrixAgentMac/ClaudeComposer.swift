@@ -37,7 +37,7 @@ public struct ClaudeModelPickerButton: View {
 
     private var currentDisplay: (shortName: String, source: String, isCloud: Bool) {
         switch store.currentModelTier {
-        case .cloudFast, .cloudReasoning:
+        case .cloudFast:
             return (ModelDisplayName.cloud(cloudModelId), "DeepSeek", true)
         case .local:
             return (ModelDisplayName.local(store.currentLocalModelId), "MLX", false)
@@ -163,7 +163,7 @@ public struct ClaudeModelPickerButton: View {
                 let effectiveTier = store.currentModelTier
                 let isSelected = opt.tier == .local
                     ? (effectiveTier == .local && opt.modelId == store.currentLocalModelId)
-                    : (effectiveTier == .cloudFast || effectiveTier == .cloudReasoning)
+                    : effectiveTier == .cloudFast
                 let isHovered = hoveredId == opt.id
 
                 // Web parity: `selected ? bg-surface-hover : hover:bg-surface-active/70`.

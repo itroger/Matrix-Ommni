@@ -22,23 +22,6 @@ import {
 } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
 
-// Shared transcript icons live in @matrix-agent/markdown-renderer so the
-// WKWebView render bundle renders pixel-identical UI; re-export here for the
-// existing import sites inside the web app.
-export {
-  ChatIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronIcon,
-  CopyIcon,
-  MatrixLogoIcon,
-  PencilIcon,
-  RefreshIcon,
-  TerminalIcon,
-  UndoIcon,
-  XIcon,
-} from "@matrix-agent/markdown-renderer";
-
 type IconProps = SVGProps<SVGSVGElement>;
 
 /** Wraps a Lucide glyph so existing `IconProps` call sites keep working. */

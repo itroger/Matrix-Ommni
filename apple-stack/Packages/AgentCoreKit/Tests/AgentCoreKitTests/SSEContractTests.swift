@@ -113,7 +113,6 @@ final class SSEContractTests: XCTestCase {
           "type": "message.completed",
           "payload": {
             "messageId": "assistant-1",
-            "content": "done",
             "engine": "opencode",
             "modelId": "deepseek/test",
             "reasoning": "thought",

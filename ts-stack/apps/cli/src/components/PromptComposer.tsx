@@ -466,7 +466,7 @@ export function PromptComposer(props: PromptComposerProps) {
 
   const modelSummary = createMemo(() => {
     const tier = app.modelTier();
-    if (tier === "cloud-reasoning" || tier === "cloud-fast") {
+    if (tier === "cloud-fast") {
       const cloud = app.health()?.services.cloud;
       // Cloud turns always run the provider-configured default model.
       const modelId = cloud?.model ?? "deepseek-flash";

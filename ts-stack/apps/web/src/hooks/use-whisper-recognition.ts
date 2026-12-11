@@ -3,9 +3,6 @@ import { createAudioCaptureNode } from "../lib/audio-capture-worklet.ts";
 import { resampleLinear } from "../lib/pcm.ts";
 import { WhisperClient } from "../lib/whisper-client.ts";
 
-// Keep the previous public export path for existing tests / callers.
-export { resampleLinear } from "../lib/pcm.ts";
-
 /**
  * Offline voice input via Whisper (Transformers.js) running in a Web
  * Worker — no cloud speech service, works in Safari/Firefox where the

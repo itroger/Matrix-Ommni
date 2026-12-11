@@ -659,12 +659,12 @@ public final class OmniSessionStore {
     public func recallMessage(at index: Int) async -> String? {
         guard transcript.indices.contains(index), transcript[index].role == .user else { return nil }
         let recalled = transcript[index].content
-        let persistedBefore = transcript.prefix(index).filter {
+        let deleteCount = transcript.suffix(from: index).filter {
             ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
-                try await client.truncateSession(sessionId: sid, keepCount: persistedBefore)
+                try await client.truncateSession(sessionId: sid, deleteCount: deleteCount)
             }
             isRunning = false
             transcript = Array(transcript.prefix(index))
@@ -682,12 +682,12 @@ public final class OmniSessionStore {
         guard transcript.indices.contains(index), transcript[index].role == .assistant else { return }
         guard let userIndex = transcript.prefix(index).lastIndex(where: { $0.role == .user }) else { return }
         let prompt = transcript[userIndex].content
-        let persistedBefore = transcript.prefix(userIndex).filter {
+        let deleteCount = transcript.suffix(from: userIndex).filter {
             ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
-                try await client.truncateSession(sessionId: sid, keepCount: persistedBefore)
+                try await client.truncateSession(sessionId: sid, deleteCount: deleteCount)
             }
             isRunning = false
             transcript = Array(transcript.prefix(userIndex))
@@ -700,12 +700,12 @@ public final class OmniSessionStore {
     public func editAndResendMessage(at index: Int, newContent: String) async {
         let trimmed = newContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, transcript.indices.contains(index), transcript[index].role == .user else { return }
-        let persistedBefore = transcript.prefix(index).filter {
+        let deleteCount = transcript.suffix(from: index).filter {
             ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
-                try await client.truncateSession(sessionId: sid, keepCount: persistedBefore)
+                try await client.truncateSession(sessionId: sid, deleteCount: deleteCount)
             }
             isRunning = false
             transcript = Array(transcript.prefix(index))

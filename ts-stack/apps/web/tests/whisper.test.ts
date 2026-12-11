@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  cleanWhisperText,
-  resampleLinear,
-} from "../src/hooks/use-whisper-recognition.ts";
+import { cleanWhisperText } from "../src/hooks/use-whisper-recognition.ts";
+import { resampleLinear } from "../src/lib/pcm.ts";
 
 describe("cleanWhisperText", () => {
   test("strips silent-audio hallucination artifacts", () => {

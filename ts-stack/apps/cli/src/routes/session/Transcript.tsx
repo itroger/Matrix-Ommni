@@ -9,7 +9,8 @@ import {
   type ActivityPart,
 } from "@matrix-agent/shared-types";
 import { Tone } from "../../components/Tone.tsx";
-import { type ToolCallItem, type TranscriptEntry, useApp } from "../../state/app-context.tsx";
+import type { ToolCallItem, TranscriptEntry } from "@matrix-agent/client-sdk";
+import { useApp } from "../../state/app-context.tsx";
 import { resolveModeColor } from "../../theme.ts";
 import { ToolBlock } from "./ToolBlock.tsx";
 

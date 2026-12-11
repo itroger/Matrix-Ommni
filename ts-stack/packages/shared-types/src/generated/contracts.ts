@@ -45,7 +45,7 @@ export const InteractionModeSchema = z.enum(["chat", "code"]);
 export type InteractionMode = z.infer<typeof InteractionModeSchema>;
 
 /** Explicit model routing tier (local MLX or DeepSeek cloud). */
-export const ModelTierSchema = z.enum(["local", "cloud-fast", "cloud-reasoning"]);
+export const ModelTierSchema = z.enum(["local", "cloud-fast"]);
 export type ModelTier = z.infer<typeof ModelTierSchema>;
 
 export const MessageRoleSchema = z.enum(["system", "user", "assistant", "tool"]);
@@ -77,21 +77,6 @@ export const MessageErrorSchema = z.object({
 });
 export type MessageError = z.infer<typeof MessageErrorSchema>;
 
-export const ToolPartStatusSchema = z.enum(["running", "success", "error"]);
-export type ToolPartStatus = z.infer<typeof ToolPartStatusSchema>;
-
-export const ActiveStreamToolSnapshotSchema = z.object({
-  "callId": z.string(),
-  "engine": EngineKindSchema,
-  "toolName": z.string(),
-  "args": z.record(z.string(), z.unknown()),
-  "status": ToolPartStatusSchema,
-  "result": z.unknown().optional(),
-  "startedAt": z.string(),
-  "completedAt": z.string().optional()
-});
-export type ActiveStreamToolSnapshot = z.infer<typeof ActiveStreamToolSnapshotSchema>;
-
 export const CodeDiffPayloadSchema = z.object({
   "filePath": z.string(),
   "originalContent": z.string(),
@@ -104,6 +89,9 @@ export const CodeDiffPayloadSchema = z.object({
   "messageId": z.string().optional()
 });
 export type CodeDiffPayload = z.infer<typeof CodeDiffPayloadSchema>;
+
+export const ToolPartStatusSchema = z.enum(["running", "success", "error"]);
+export type ToolPartStatus = z.infer<typeof ToolPartStatusSchema>;
 
 /** Ordered assistant output part, mirroring OpenCode's SessionMessageAssistant.content[]. Strict discriminated union in TS; tolerant flat struct in Swift (x-swift-flat). */
 export const TranscriptPartSchema = z.discriminatedUnion("kind", [
@@ -134,8 +122,6 @@ export type TranscriptPart = z.infer<typeof TranscriptPartSchema>;
 /** Open object: unknown extra keys are preserved (TS passthrough, Swift ignores extras). */
 export const MessageMetadataSchema = z.object({
   "modelId": z.string().optional(),
-  "reasoning": z.string().optional(),
-  "tools": z.array(ActiveStreamToolSnapshotSchema).optional(),
   "diffs": z.array(CodeDiffPayloadSchema).optional(),
   "parts": z.array(TranscriptPartSchema).optional(),
   "finish": z.string().optional(),
@@ -205,7 +191,6 @@ export const UpdateSessionRequestSchema = z.object({
 export type UpdateSessionRequest = z.infer<typeof UpdateSessionRequestSchema>;
 
 export const TruncateSessionRequestSchema = z.object({
-  "keepCount": z.number().int().min(0).max(10000).optional(),
   "deleteCount": z.number().int().min(0).max(10000).optional(),
   "restoreFiles": z.boolean().optional()
 });
@@ -682,6 +667,18 @@ export const PushDeviceTokenRequestSchema = z.object({
 });
 export type PushDeviceTokenRequest = z.infer<typeof PushDeviceTokenRequestSchema>;
 
+export const ActiveStreamToolSnapshotSchema = z.object({
+  "callId": z.string(),
+  "engine": EngineKindSchema,
+  "toolName": z.string(),
+  "args": z.record(z.string(), z.unknown()),
+  "status": ToolPartStatusSchema,
+  "result": z.unknown().optional(),
+  "startedAt": z.string(),
+  "completedAt": z.string().optional()
+});
+export type ActiveStreamToolSnapshot = z.infer<typeof ActiveStreamToolSnapshotSchema>;
+
 export const ActiveStreamSnapshotSchema = z.object({
   "sessionId": z.string(),
   "messageId": z.string(),
@@ -854,7 +851,6 @@ export type MessageStartedPayload = z.infer<typeof MessageStartedPayloadSchema>;
 
 export const MessageCompletedPayloadSchema = z.object({
   "messageId": z.string(),
-  "content": z.string(),
   "engine": EngineKindSchema,
   "modelId": z.string(),
   "parts": z.array(TranscriptPartSchema).optional(),

@@ -121,7 +121,7 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
   test("ModelTierSchema strictly excludes legacy auto tier", () => {
     expect(ModelTierSchema.safeParse("local").success).toBe(true);
     expect(ModelTierSchema.safeParse("cloud-fast").success).toBe(true);
-    expect(ModelTierSchema.safeParse("cloud-reasoning").success).toBe(true);
+    expect(ModelTierSchema.safeParse("cloud-reasoning").success).toBe(false);
     expect(ModelTierSchema.safeParse("auto").success).toBe(false);
   });
 

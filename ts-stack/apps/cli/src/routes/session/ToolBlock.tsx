@@ -1,6 +1,7 @@
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js";
 import { Tone } from "../../components/Tone.tsx";
-import { type ToolCallItem, useApp } from "../../state/app-context.tsx";
+import type { ToolCallItem } from "@matrix-agent/client-sdk";
+import { useApp } from "../../state/app-context.tsx";
 
 type ToolCategory = "read" | "search" | "edit" | "shell" | "mcp" | "generic";
 

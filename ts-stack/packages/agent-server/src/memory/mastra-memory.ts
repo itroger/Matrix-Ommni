@@ -17,7 +17,7 @@ import {
   type SummarizeModel,
 } from "@mastra/memory";
 import { PgVector, PostgresStore } from "@mastra/pg";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type {
   CoreConfig,
   EmbeddingProvider,
@@ -169,8 +169,8 @@ export interface MatrixMemoryEngineDeps {
   config: CoreConfig;
   embedder: EmbeddingProvider;
   modelRouter?: ModelRouter;
-  /** Optional shared `pg.Pool` (reused from `PgVectorStore` for `PostgresStore` to avoid opening duplicate pools). */
-  pool?: ReturnType<PgVectorStore["getPool"]>;
+  /** Optional shared `pg.Pool` (reused from `MatrixPostgresStore` for `PostgresStore` to avoid opening duplicate pools). */
+  pool?: ReturnType<MatrixPostgresStore["getPool"]>;
   /** Optional custom storage adapter (defaults to `@mastra/pg` `PostgresStore`). */
   storage?: MastraCompositeStore | PostgresStore;
   /** Optional custom vector adapter (defaults to `MatrixPgVector` extending `@mastra/pg` `PgVector`). */
@@ -186,7 +186,7 @@ export interface MatrixMemoryEngineDeps {
  */
 export function createMatrixMastraStorage(
   config: Pick<CoreConfig, "DATABASE_URL">,
-  pool?: ReturnType<PgVectorStore["getPool"]>,
+  pool?: ReturnType<MatrixPostgresStore["getPool"]>,
 ): PostgresStore {
   if (pool) {
     return new PostgresStore({
@@ -259,7 +259,7 @@ export function extractMastraMessageText(message: MastraDBMessage): string {
  * Unified Memory Engine powered by `@mastra/memory` + `@mastra/pg` +
  * `@mastra/core/processors`.
  *
- * Replaces hand-rolled `PgVectorStore` working-memory & semantic-recall SQL +
+ * Replaces hand-rolled `MatrixPostgresStore` working-memory & semantic-recall SQL +
  * manual System Prompt concatenation with Mastra's native:
  * - Automatic thread & message history lifecycle (`Memory` + `PostgresStore`)
  * - Structured Working Memory template (`scope: "resource"`, built-in `WorkingMemory` processor & `updateWorkingMemory` tool)
@@ -268,7 +268,7 @@ export function extractMastraMessageText(message: MastraDBMessage): string {
  * - Native Observational Memory for older-turn condensation
  * - Thread summarization (`Memory.summarizeThread()`)
  *
- * Transcript ownership: `PgVectorStore`'s `sessions`/`messages` tables are the
+ * Transcript ownership: `MatrixPostgresStore`'s `sessions`/`messages` tables are the
  * single primary transcript (API/UI history). Mastra threads/messages are a
  * derived recall index kept in sync here; this engine is never used to serve
  * `GET /sessions/:id`.

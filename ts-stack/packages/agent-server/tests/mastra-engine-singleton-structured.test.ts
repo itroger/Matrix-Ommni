@@ -121,7 +121,7 @@ function createTestHarness(options?: {
           model: vlmModel,
         };
       }
-      if (tier === "cloud-fast" || tier === "cloud-reasoning") {
+      if (tier === "cloud-fast") {
         return {
           tier,
           provider: "deepseek",

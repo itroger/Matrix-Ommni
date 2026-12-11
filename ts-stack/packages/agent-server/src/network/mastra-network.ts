@@ -5,7 +5,7 @@ import { trace } from "@opentelemetry/api";
 import { z } from "zod";
 import type {
   ModelRouter,
-  PgVectorStore,
+  MatrixPostgresStore,
   ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type {
@@ -19,7 +19,7 @@ import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 
 export interface AgentNetworkDeps {
   modelRouter: ModelRouter;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   memoryEngine?: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   ragEngine: MatrixRagEngine;

@@ -157,10 +157,9 @@
     "MessageCompletedPayload": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["messageId", "content", "engine", "modelId"],
+      "required": ["messageId", "engine", "modelId"],
       "properties": {
         "messageId": { "type": "string" },
-        "content": { "type": "string", "description": "Flattened text projection for backwards compatibility." },
         "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
         "modelId": { "type": "string" },
         "parts": {

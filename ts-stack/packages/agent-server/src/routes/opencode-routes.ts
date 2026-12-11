@@ -13,14 +13,14 @@ import {
   resolveInsideRoot,
   resolveWorkspacePathInsideRoots,
   type CoreConfig,
-  type PgVectorStore,
+  type MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
 import type { OpenCodeV2Engine } from "../engines/opencode-engine.ts";
 import type { SessionTurnQueue } from "../turns/turn-queue.ts";
 
 export interface OpenCodeRoutesDeps {
   config: CoreConfig;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   opencodeEngine: OpenCodeV2Engine;
   turns: SessionTurnQueue;
 }

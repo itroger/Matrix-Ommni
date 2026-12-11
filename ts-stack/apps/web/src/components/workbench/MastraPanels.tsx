@@ -1,16 +1,23 @@
 "use client";
 
 import type {
-  AgentNetworkRunResult,
-  AgentNetworkStreamEvent,
-  EvalSummary,
   LogStreamSummary,
   LogsCatalog,
   LogTailResponse,
   MCPToolSummary,
-  MemorySearchHit,
   OmniClient,
   OpenCodeMCPServer,
+  TranscriptEntry,
+} from "@matrix-agent/client-sdk";
+import { RefreshIcon, TerminalIcon } from "@matrix-agent/markdown-renderer";
+import { toolsFromParts } from "@matrix-agent/client-sdk";
+import type {
+  AgentNetworkRunResult,
+  AgentNetworkStreamEvent,
+  EvalSummary,
+  InteractionMode,
+  MemorySearchHit,
+  OmniHealthStatus,
   RagDocumentSummary,
   RagSearchHit,
   RagStats,
@@ -18,15 +25,11 @@ import type {
   WorkflowRunResult,
   WorkflowStreamEventEnvelope,
   WorkflowSummary,
-  HealthStatus,
-  TranscriptEntry,
-} from "@matrix-agent/client-sdk";
-import { toolsFromParts } from "@matrix-agent/client-sdk";
-import type { InteractionMode } from "@matrix-agent/shared-types";
+} from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
-import { FolderIcon, RefreshIcon, SearchIcon, TerminalIcon, TrashIcon } from "../icons.tsx";
+import { FolderIcon, SearchIcon, TrashIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 
@@ -1477,7 +1480,7 @@ export function McpPanel({
   mode: InteractionMode;
   mcpTools: MCPToolSummary[];
   workspacePath: string;
-  health: HealthStatus | null;
+  health: OmniHealthStatus | null;
 }) {
   const [servers, setServers] = useState<OpenCodeMCPServer[] | null>(null);
 

@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import {
   EvalsBatchRequestSchema,
   EvalsRunRequestSchema,
@@ -38,7 +38,7 @@ const RunScorerRequestSchema = z.object({
 });
 
 export interface MastraRoutesDeps {
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   memoryEngine?: MatrixMemoryEngine;
   mastraEngine?: MastraChatEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
@@ -99,7 +99,7 @@ export function registerMastraRoutes(
     }
     const threadId = c.req.param("id");
     const body = (await c.req.json().catch(() => ({}))) as {
-      modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
+      modelTier?: "local" | "cloud-fast";
       instructions?: string;
       lastMessages?: number;
     };

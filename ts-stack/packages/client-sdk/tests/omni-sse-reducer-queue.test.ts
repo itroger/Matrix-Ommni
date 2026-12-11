@@ -68,9 +68,9 @@ describe("turn queue lifecycle reduction", () => {
       state({ pendingTurns: 1, isRunning: true }),
       event("message.completed", {
         messageId: "m-a",
-        content: "answer",
         engine: "mastra",
         modelId: "model",
+        parts: [{ kind: "text", partId: "m-a:0", text: "answer" }],
       }),
       ctx(),
     );
@@ -82,9 +82,9 @@ describe("turn queue lifecycle reduction", () => {
       state({ pendingTurns: 0, isRunning: true }),
       event("message.completed", {
         messageId: "m-a",
-        content: "answer",
         engine: "mastra",
         modelId: "model",
+        parts: [{ kind: "text", partId: "m-a:0", text: "answer" }],
       }),
       ctx(),
     );

@@ -64,7 +64,7 @@ function createHarness(options?: {
   const createdNotes: Array<Record<string, unknown>> = [];
 
   // Memory persistence goes through @mastra/memory (MatrixMemoryEngine);
-  // the legacy PgVectorStore memory track no longer exists.
+  // the legacy MatrixPostgresStore memory track no longer exists.
   const memoryEngine = {
     getStorage: () => undefined,
     getWorkingMemory: async () => "用户偏好：注重架构清晰与端到端测试。",

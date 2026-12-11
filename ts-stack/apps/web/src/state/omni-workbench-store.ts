@@ -2,7 +2,6 @@ import {
   dedupeDiffs,
   type ChatWorkspaceSkillSummary,
   type ConnectionState,
-  type HealthStatus,
   type MCPToolSummary,
   type TranscriptEntry,
 } from "@matrix-agent/client-sdk";
@@ -12,6 +11,7 @@ import type {
   FormRequest,
   InteractionMode,
   ModelTier,
+  OmniHealthStatus,
   OpenCodeCommandInfo,
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
@@ -59,7 +59,7 @@ export interface OmniWorkbenchState {
   pendingTurns: number;
   liveTps: number;
   connectionState: ConnectionState;
-  health: HealthStatus | null;
+  health: OmniHealthStatus | null;
   mcpTools: MCPToolSummary[];
   opencodeCommands: OpenCodeCommandInfo[];
   opencodeSkills: OpenCodeSkillInfo[];
@@ -89,7 +89,7 @@ export interface OmniWorkbenchState {
   setPendingTurns: (count: number) => void;
   setLiveTps: (tps: number) => void;
   setConnectionState: (state: ConnectionState) => void;
-  setHealth: (health: HealthStatus | null) => void;
+  setHealth: (health: OmniHealthStatus | null) => void;
   setMcpTools: (tools: MCPToolSummary[]) => void;
   setOpencodeCommands: (commands: OpenCodeCommandInfo[]) => void;
   setOpencodeSkills: (skills: OpenCodeSkillInfo[]) => void;

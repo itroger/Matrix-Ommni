@@ -73,7 +73,7 @@ export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
  * `pgvector-rag.ts`) and every method here is a thin delegating wrapper
  * around them.
  */
-export class PgVectorStore {
+export class MatrixPostgresStore {
   private readonly pool: Pool;
   public readonly embedder: EmbeddingProvider;
   private ragSchemaReady = false;

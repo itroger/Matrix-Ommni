@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Pool } from "pg";
-import { PgVectorStore } from "@matrix-agent/core-infra";
+import { MatrixPostgresStore } from "@matrix-agent/core-infra";
 
 // ---------------------------------------------------------------------------
 // Real-PostgreSQL integration tests (PostgreSQL 16 + pgvector).
@@ -19,13 +19,13 @@ import { PgVectorStore } from "@matrix-agent/core-infra";
 const DATABASE_URL = process.env.OMNI_PG_INTEGRATION_URL?.trim() ?? "";
 const enabled = Boolean(DATABASE_URL);
 
-describe.skipIf(!enabled)("PgVectorStore against a live PostgreSQL + pgvector", () => {
+describe.skipIf(!enabled)("MatrixPostgresStore against a live PostgreSQL + pgvector", () => {
   let pool: Pool;
-  let store: PgVectorStore;
+  let store: MatrixPostgresStore;
 
   beforeAll(() => {
     pool = new Pool({ connectionString: DATABASE_URL, max: 5 });
-    store = new PgVectorStore(DATABASE_URL, undefined, pool);
+    store = new MatrixPostgresStore(DATABASE_URL, undefined, pool);
   });
 
   afterAll(async () => {

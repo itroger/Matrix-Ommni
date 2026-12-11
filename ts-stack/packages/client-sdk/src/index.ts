@@ -64,63 +64,6 @@ export * from "./sse.ts";
 
 import { consumeEventStream } from "./sse.ts";
 
-/**
- * Wire types for REST/SSE payloads are GENERATED from contracts/schemas/*.json
- * (bun contracts/codegen/generate.ts) and re-exported here so existing client
- * import paths keep working. Do NOT hand-copy them: hand copies drift from the
- * server contract (that is how byOperation / interactionHistory / files /
- * args / result went missing before).
- */
-export type {
-  ActiveStreamToolSnapshot,
-  ActiveStreamSnapshot,
-  QueuedTurnSnapshot,
-  WorkspaceDirectoryEntry,
-  WorkspaceListResponse,
-  MemorySearchHit,
-  WorkflowSummary,
-  WorkflowRunResult,
-  WorkflowStreamEventEnvelope,
-  RagStats,
-  RagDocumentSummary,
-  RagSearchHit,
-  RagIngestPathResult,
-  RagIngestTextResult,
-  SpecialistAgentInfo,
-  EvalScores,
-  EvalRunRecord,
-  EvalSummary,
-  EvalMetricInfo,
-  EvalBatchResult,
-  EvalsBatchRequest,
-  EvalsRunRequest,
-  AgentNetworkRunResult,
-  AgentNetworkStreamEvent,
-  AgentNetworkStreamEventType,
-  VoiceSpeaker,
-  VoiceProviderInfo,
-  VoiceRealtimeInfo,
-  VoiceStatus,
-  VoiceTtsRequest,
-  VoiceSttResult,
-  OpenCodeCommandInfo,
-  OpenCodeSkillInfo,
-  OpenCodeReferenceSource,
-  OpenCodeReferenceInfo,
-  OpenCodeFsEntry,
-  OpenCodeFileReadResult,
-  OpenCodeFsWriteRequest,
-  OpenCodeFsWriteResult,
-  OpenCodeMentionRange,
-  OpenCodeFileReference,
-  OpenCodeAgentMention,
-  OpenCodeSkillMention,
-  SessionCommandRequest,
-  SessionCommandResponse,
-  SessionSkillRequest,
-  SessionSkillResponse,
-} from "@matrix-agent/shared-types";
-
 export interface ChatWorkspaceSkillSummary {
   name: string;
   description: string;
@@ -142,7 +85,6 @@ const WORKING_MEMORY_THREAD_ID = "matrix-working-memory-anchor";
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
 
 /** Canonical health payload generated from `contracts/schemas/server.schema.json`. */
-export type HealthStatus = OmniHealthStatus;
 export type { OmniHealthStatus };
 
 export interface ModelsCatalog {
@@ -283,12 +225,12 @@ export class OmniClient {
     return headers;
   }
 
-  async getHealth(): Promise<HealthStatus> {
+  async getHealth(): Promise<OmniHealthStatus> {
     const res = await this.fetchImpl(`${this.baseUrl}/health`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getHealth failed: ${res.status}`);
-    return (await res.json()) as HealthStatus;
+    return (await res.json()) as OmniHealthStatus;
   }
 
   /**
@@ -644,17 +586,13 @@ export class OmniClient {
   }
 
   /**
-   * Truncates a session's persisted history.
-   *
-   * Provide exactly one cut anchor:
-   * - `keepCount`: keep the OLDEST N rows (absolute cut).
-   * - `deleteCount`: remove the NEWEST N rows. Clients rendering only the
-   *   latest history window must use this, since an absolute `keepCount`
-   *   derived from a windowed view shifts the cut and can destroy history.
+   * Truncates a session's persisted history by removing the NEWEST
+   * `deleteCount` rows. Windowed clients use this anchor because it cannot
+   * shift the cut or destroy older history.
    */
   async truncateSession(
     sessionId: string,
-    input: { keepCount?: number; deleteCount?: number; restoreFiles?: boolean },
+    input: { deleteCount: number; restoreFiles?: boolean },
   ): Promise<{
     deletedCount: number;
     remainingCount: number;
@@ -666,8 +604,7 @@ export class OmniClient {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({
-        ...(input.keepCount === undefined ? {} : { keepCount: input.keepCount }),
-        ...(input.deleteCount === undefined ? {} : { deleteCount: input.deleteCount }),
+        deleteCount: input.deleteCount,
         ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
       }),
     });
@@ -1311,7 +1248,7 @@ export class OmniClient {
     sessionId?: string;
     speaker?: string;
     language?: string;
-    modelTier?: "local" | "cloud-fast" | "cloud-reasoning";
+    modelTier?: "local" | "cloud-fast";
     sampleRate?: number;
   }): string {
     const wsBase = this.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "");

@@ -17,7 +17,7 @@ import {
   type UpsertVectorParams,
 } from "@mastra/core/vector";
 import { PgVector } from "@mastra/pg";
-import { EmbeddingProvider, loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
+import { EmbeddingProvider, loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import {
   MATRIX_WORKING_MEMORY_TEMPLATE,
   MatrixMemoryEngine,
@@ -501,7 +501,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
 
     const app = new Hono();
     registerMastraRoutes(app, "/api/mastra/matrix", {
-      store: {} as PgVectorStore,
+      store: {} as MatrixPostgresStore,
       memoryEngine: engineWithRouter,
       workflowEngine: {} as any,
       ragEngine: {} as any,

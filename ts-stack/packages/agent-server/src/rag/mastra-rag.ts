@@ -37,7 +37,7 @@ import {
   isSensitiveFilePath,
   type EmbeddingProvider,
   type ModelRouter,
-  type PgVectorStore,
+  type MatrixPostgresStore,
   type RagDocument,
   type RagSearchResult,
   type RagStats,
@@ -458,10 +458,10 @@ function normalizeExtractConfig(extract?: RagExtractInput): RagExtractConfig | n
  * - `rerank()` / `rerankWithScorer()` semantic + vector + position reranking
  * - `GraphRAG` semantic graph construction + random-walk traversal + snapshots
  * - `createVectorQueryTool` & `createGraphRAGTool` backed by `MatrixRagVectorStore`
- * - PostgreSQL `pgvector` (`halfvec(2304)` HNSW) hybrid retrieval (`PgVectorStore`)
+ * - PostgreSQL `pgvector` (`halfvec(2304)` HNSW) hybrid retrieval (`MatrixPostgresStore`)
  */
 export class MatrixRagEngine {
-  private readonly store: PgVectorStore;
+  private readonly store: MatrixPostgresStore;
   private readonly allowedRoots: string[];
   private readonly embedder?: EmbeddingProvider;
   private readonly modelRouter?: ModelRouter;
@@ -478,7 +478,7 @@ export class MatrixRagEngine {
   private graphDimension: number;
   private graphBuiltAt: string | null = null;
 
-  constructor(store: PgVectorStore, options?: MatrixRagEngineOptions) {
+  constructor(store: MatrixPostgresStore, options?: MatrixRagEngineOptions) {
     this.store = store;
     this.allowedRoots = (options?.allowedRoots?.length
       ? options.allowedRoots

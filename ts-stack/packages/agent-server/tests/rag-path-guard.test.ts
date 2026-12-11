@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
 
 describe("RAG ingest path guard", () => {
@@ -13,7 +13,7 @@ describe("RAG ingest path guard", () => {
     writeFileSync(outsideFile, "# Secret");
 
     try {
-      const engine = new MatrixRagEngine({} as PgVectorStore, {
+      const engine = new MatrixRagEngine({} as MatrixPostgresStore, {
         allowedRoots: [allowed],
       });
 
@@ -45,7 +45,7 @@ describe("RAG ingest path guard", () => {
         ...doc,
         chunkCount: doc.chunkCount,
       }),
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
     try {
       const engine = new MatrixRagEngine(store, {
         allowedRoots: [allowed],

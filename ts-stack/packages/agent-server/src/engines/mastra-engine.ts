@@ -19,7 +19,7 @@ import type {
 import {
   type CoreConfig,
   type ModelRouter,
-  type PgVectorStore,
+  type MatrixPostgresStore,
   type ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
@@ -56,7 +56,7 @@ export interface MastraEngineDeps {
   localModels: LocalMlxModelManager;
   /** Vision channel manager (mlx_vlm.server :8083) for image attachments. */
   vlmModels: LocalMlxVlmManager;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   memoryEngine: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   approvalGate: ApprovalGate;
@@ -1563,7 +1563,6 @@ export class MastraChatEngine {
         if (!signal?.aborted) {
           this.deps.bus.emit(session.id, "message.completed", {
             messageId: assistantMessageId,
-            content: persistedContent,
             engine: "mastra",
             modelId: resolved.modelId,
             usage: validUsage,

@@ -8,7 +8,7 @@ import { createTool } from "@mastra/core/tools";
 import { SensitiveDataFilter } from "@mastra/observability";
 import { Hono } from "hono";
 import { z } from "zod";
-import { loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
+import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { MatrixEvalsEngine } from "../src/evals/mastra-evals.ts";
 import { createUnifiedMastra, registerScorersOnMastra } from "../src/mastra/hub.ts";
 import { mountMastraStudioAndAdapter } from "../src/mastra/studio.ts";
@@ -56,12 +56,12 @@ function createMockLanguageModel(replyText: string) {
   };
 }
 
-function createFakePgStore(): PgVectorStore {
+function createFakePgStore(): MatrixPostgresStore {
   return {
     getSession: async () => null,
     saveEvalRun: async () => {},
     listEvalRuns: async () => [],
-  } as unknown as PgVectorStore;
+  } as unknown as MatrixPostgresStore;
 }
 
 describe("Mastra v1 native Observability (@mastra/observability, MastraStorageExporter)", () => {

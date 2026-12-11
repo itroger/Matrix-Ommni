@@ -48,6 +48,5 @@ final class ModelDisplayNameTests: XCTestCase {
     func testModelTierRawValuesStayStableForTheAPI() {
         XCTAssertEqual(ModelTier.local.rawValue, "local")
         XCTAssertEqual(ModelTier.cloudFast.rawValue, "cloud-fast")
-        XCTAssertEqual(ModelTier.cloudReasoning.rawValue, "cloud-reasoning")
     }
 }

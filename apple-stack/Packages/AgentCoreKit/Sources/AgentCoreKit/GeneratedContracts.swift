@@ -107,7 +107,6 @@ public enum ClientPlatform: String, Codable, Sendable, CaseIterable {
 public enum ModelTier: String, Codable, Sendable, CaseIterable {
     case local
     case cloudFast = "cloud-fast"
-    case cloudReasoning = "cloud-reasoning"
 }
 
 public enum MessageRole: String, Codable, Sendable, CaseIterable {
@@ -172,8 +171,6 @@ public struct MessageError: Codable, Sendable, Equatable {
 /// Open object: unknown extra keys are preserved (TS passthrough, Swift ignores extras).
 public struct MessageMetadata: Codable, Sendable, Equatable {
     public let modelId: String?
-    public let reasoning: String?
-    public let tools: [ActiveStreamToolSnapshot]?
     public let diffs: [CodeDiffPayload]?
     public let parts: [TranscriptPart]?
     public let finish: String?
@@ -182,8 +179,6 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
 
     public init(
         modelId: String? = nil,
-        reasoning: String? = nil,
-        tools: [ActiveStreamToolSnapshot]? = nil,
         diffs: [CodeDiffPayload]? = nil,
         parts: [TranscriptPart]? = nil,
         finish: String? = nil,
@@ -191,8 +186,6 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
         error: MessageError? = nil
     ) {
         self.modelId = modelId
-        self.reasoning = reasoning
-        self.tools = tools
         self.diffs = diffs
         self.parts = parts
         self.finish = finish
@@ -279,7 +272,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     /// Explicit MLX model id when `modelTier` is `local` (e.g. the 26B vs E4B).
 
     public let localModelId: String?
-    /// Explicit cloud model id (DeepSeek catalog) when `modelTier` is `cloud-fast` or `cloud-reasoning`. Falls back to the configured default when omitted or unknown.
+    /// Explicit cloud model id (DeepSeek catalog) when `modelTier` is `cloud-fast`. Falls back to the configured default when omitted or unknown.
 
     public let cloudModelId: String?
     public let context: PromptContext?
@@ -353,16 +346,13 @@ public struct UpdateSessionRequest: Codable, Sendable, Equatable {
 }
 
 public struct TruncateSessionRequest: Codable, Sendable, Equatable {
-    public let keepCount: Int?
     public let deleteCount: Int?
     public let restoreFiles: Bool?
 
     public init(
-        keepCount: Int? = nil,
         deleteCount: Int? = nil,
         restoreFiles: Bool? = nil
     ) {
-        self.keepCount = keepCount
         self.deleteCount = deleteCount
         self.restoreFiles = restoreFiles
     }
@@ -2081,9 +2071,6 @@ public struct MessageStartedPayload: Codable, Sendable, Equatable {
 
 public struct MessageCompletedPayload: Codable, Sendable, Equatable {
     public let messageId: String
-    /// Flattened text projection for backwards compatibility.
-
-    public let content: String
     public let engine: EngineKind
     public let modelId: String
     /// Authoritative ordered parts from OpenCode's final assistant message.
@@ -2105,7 +2092,6 @@ public struct MessageCompletedPayload: Codable, Sendable, Equatable {
 
     public init(
         messageId: String,
-        content: String,
         engine: EngineKind,
         modelId: String,
         parts: [TranscriptPart]? = nil,
@@ -2116,7 +2102,6 @@ public struct MessageCompletedPayload: Codable, Sendable, Equatable {
         usage: TokenUsage? = nil
     ) {
         self.messageId = messageId
-        self.content = content
         self.engine = engine
         self.modelId = modelId
         self.parts = parts

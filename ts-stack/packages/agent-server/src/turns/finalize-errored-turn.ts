@@ -1,9 +1,9 @@
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 
 export interface FinalizeErroredTurnDeps {
   bus: SSEEventBus;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
 }
 
 /**

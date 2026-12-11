@@ -249,7 +249,7 @@ export class ModelRouter {
     if (tier === "local") {
       return "local";
     }
-    if (tier === "cloud-fast" || tier === "cloud-reasoning") {
+    if (tier === "cloud-fast") {
       return this.cloudProvider ? "cloud-fast" : "local";
     }
     throw new Error(`Unsupported model tier: ${String(tier)}`);

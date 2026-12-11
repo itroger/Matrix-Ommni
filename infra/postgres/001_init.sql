@@ -18,20 +18,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     workspace_path      TEXT,
     mastra_thread_id    TEXT,
     opencode_session_id TEXT,
-    model_tier          TEXT NOT NULL CHECK (model_tier IN ('local', 'cloud-fast', 'cloud-reasoning')) DEFAULT 'local',
+    model_tier          TEXT NOT NULL CHECK (model_tier IN ('local', 'cloud-fast')) DEFAULT 'local',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_updated_at ON sessions (updated_at DESC);
-
--- Migrate databases initialized before the "auto" tier was removed: normalize
--- legacy rows first, then align the column default and check constraint.
-UPDATE sessions SET model_tier = 'local' WHERE model_tier = 'auto';
-ALTER TABLE sessions ALTER COLUMN model_tier SET DEFAULT 'local';
-ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_model_tier_check;
-ALTER TABLE sessions ADD CONSTRAINT sessions_model_tier_check
-    CHECK (model_tier IN ('local', 'cloud-fast', 'cloud-reasoning'));
 
 -- 2. Unified conversation timeline across Chat Mode and Code Mode
 CREATE TABLE IF NOT EXISTS messages (
@@ -68,8 +60,8 @@ CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests (st
 -- FK lookup index: approval audit history per session (cascade delete path).
 CREATE INDEX IF NOT EXISTS idx_approval_requests_session_id ON approval_requests (session_id);
 
--- 4. RAG knowledge base (documents + chunked embeddings), mirrors `ensureRagSchema()`
---    in core-infra/pgvector-rag.ts.
+-- 4. RAG knowledge base document catalog. Chunk embeddings live in the
+--    `@mastra/pg` `matrix_rag_chunks` vector index, not in a local table.
 CREATE TABLE IF NOT EXISTS rag_documents (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     source        TEXT NOT NULL UNIQUE,
@@ -81,21 +73,6 @@ CREATE TABLE IF NOT EXISTS rag_documents (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE TABLE IF NOT EXISTS rag_chunks (
-    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    document_id  UUID NOT NULL REFERENCES rag_documents(id) ON DELETE CASCADE,
-    chunk_index  INTEGER NOT NULL,
-    content      TEXT NOT NULL,
-    embedding    vector(2304) NOT NULL,
-    metadata     JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_id ON rag_chunks (document_id);
-CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw
-    ON rag_chunks USING hnsw ((embedding::halfvec(2304)) halfvec_cosine_ops)
-    WITH (m = 16, ef_construction = 64);
 
 -- 5. APNs push-device registry, mirrors `ensurePushSchema()`.
 CREATE TABLE IF NOT EXISTS push_devices (

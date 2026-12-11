@@ -4,7 +4,7 @@ import {
   ImageGenProvider,
   loadCoreConfig,
   ModelRouter,
-  PgVectorStore,
+  MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
 import { MatrixA2AHub } from "../a2a/mastra-a2a.ts";
 import { ApprovalGate } from "../approval/gate.ts";
@@ -46,7 +46,7 @@ import {
 function bootstrapStandaloneMastra() {
   const config = loadCoreConfig();
   const embedder = new EmbeddingProvider(config);
-  const store = new PgVectorStore(config.DATABASE_URL, embedder);
+  const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
   const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
   const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);

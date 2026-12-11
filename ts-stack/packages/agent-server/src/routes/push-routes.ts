@@ -1,9 +1,9 @@
 import { Hono } from "hono";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { PushDeviceTokenRequestSchema } from "@matrix-agent/shared-types";
 
 export interface PushRoutesDeps {
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
 }
 
 /**

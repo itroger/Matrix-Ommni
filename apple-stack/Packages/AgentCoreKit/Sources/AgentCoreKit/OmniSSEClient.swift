@@ -3,10 +3,6 @@ import Foundation
 
 /// Swift 6 Strict-Concurrency SSE frame parser and auto-reconnecting stream.
 public struct OmniSSEStream: Sendable {
-    /// Hard cap on a single SSE line (4 MB) to prevent unbounded memory growth
-    /// from malformed or adversarial streams missing newline delimiters.
-    public static let maxLineBytes = 4 * 1024 * 1024
-
     private let config: OmniServerConfiguration
     private let session: URLSession
 
@@ -187,7 +183,6 @@ public struct OmniSSEStream: Sendable {
                 struct Body: Decodable {
                     struct Failure: Decodable { let type: String?; let message: String? }
                     let messageId: String
-                    let content: String
                     let engine: EngineKind
                     let modelId: String?
                     let usage: TokenUsage?
@@ -200,10 +195,13 @@ public struct OmniSSEStream: Sendable {
                 let payload: Body
             }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
+            let content = (parsed.payload.parts ?? [])
+                .compactMap { $0.kind == .text ? $0.text : nil }
+                .joined(separator: "\n\n")
             return .messageCompleted(
                 sessionId: env.sessionId,
                 messageId: parsed.payload.messageId,
-                content: parsed.payload.content,
+                content: content,
                 engine: parsed.payload.engine,
                 modelId: parsed.payload.modelId,
                 usage: parsed.payload.usage,

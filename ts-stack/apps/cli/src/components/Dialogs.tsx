@@ -197,8 +197,7 @@ function ModelTierDialog() {
         title: `${cloudProviderLabel} 直连`,
         subtitle: formatModelDisplayName(effectiveCloudId),
         rightBadge: cloudProviderLabel,
-        current:
-          app.modelTier() === "cloud-fast" || app.modelTier() === "cloud-reasoning",
+        current: app.modelTier() === "cloud-fast",
         value: { tier: "cloud-fast" as ModelTier },
       },
     ];

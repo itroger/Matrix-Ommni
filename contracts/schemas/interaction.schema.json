@@ -15,7 +15,7 @@
     },
     "ModelTier": {
       "type": "string",
-      "enum": ["local", "cloud-fast", "cloud-reasoning"],
+      "enum": ["local", "cloud-fast"],
       "description": "Explicit model routing tier (local MLX or DeepSeek cloud)."
     },
     "MessageRole": {
@@ -60,8 +60,6 @@
       "additionalProperties": true,
       "properties": {
         "modelId": { "type": "string" },
-        "reasoning": { "type": "string" },
-        "tools": { "type": "array", "items": { "$ref": "server.schema.json#/$defs/ActiveStreamToolSnapshot" } },
         "diffs": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/CodeDiffPayload" } },
         "parts": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/TranscriptPart" } },
         "finish": { "type": "string" },
@@ -121,7 +119,7 @@
         "cloudModelId": {
           "type": "string",
           "minLength": 1,
-          "description": "Explicit cloud model id (DeepSeek catalog) when `modelTier` is `cloud-fast` or `cloud-reasoning`. Falls back to the configured default when omitted or unknown."
+          "description": "Explicit cloud model id (DeepSeek catalog) when `modelTier` is `cloud-fast`. Falls back to the configured default when omitted or unknown."
         },
         "context": { "$ref": "#/$defs/PromptContext" },
         "attachments": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/ChatAttachment" } }
@@ -159,7 +157,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "keepCount": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "deleteCount": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "restoreFiles": { "type": "boolean" }
       }

@@ -1,6 +1,7 @@
 "use client";
 
-import { type HealthStatus, OmniClient } from "@matrix-agent/client-sdk";
+import type { OmniHealthStatus } from "@matrix-agent/shared-types";
+import { OmniClient } from "@matrix-agent/client-sdk";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApprovals } from "./use-approvals.ts";
@@ -107,7 +108,7 @@ export function useOmniWorkbench() {
     const healthInterval = setInterval(() => {
       void client
         .getHealth()
-        .then((h: HealthStatus) => useOmniWorkbenchStore.getState().setHealth(h))
+        .then((h: OmniHealthStatus) => useOmniWorkbenchStore.getState().setHealth(h))
         .catch(() => {});
     }, 15_000);
     // Approval requests can be missed during a long stream or disconnect; they

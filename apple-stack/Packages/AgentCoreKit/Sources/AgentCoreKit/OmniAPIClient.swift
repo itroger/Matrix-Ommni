@@ -196,11 +196,11 @@ public actor OmniAPIClient {
         try await sendEmpty("api/mastra/matrix/sessions/\(sessionId)/abort")
     }
 
-    public func truncateSession(sessionId: String, keepCount: Int) async throws {
-        struct Payload: Encodable { let keepCount: Int }
+    public func truncateSession(sessionId: String, deleteCount: Int) async throws {
+        struct Payload: Encodable { let deleteCount: Int }
         try await sendJSON(
             "api/mastra/matrix/sessions/\(sessionId)/truncate",
-            body: Payload(keepCount: keepCount)
+            body: Payload(deleteCount: deleteCount)
         )
     }
 

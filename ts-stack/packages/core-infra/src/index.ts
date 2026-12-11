@@ -4,7 +4,7 @@ export * from "./llm/model-router.ts";
 export * from "./llm/mlx-queue.ts";
 export * from "./memory/embedding-provider.ts";
 export * from "./memory/local-embedder.ts";
-export * from "./memory/pgvector-store.ts";
+export * from "./memory/postgres-store.ts";
 export * from "./security/path-guard.ts";
 export * from "./security/workspace-roots.ts";
 export * from "./util/bounded.ts";

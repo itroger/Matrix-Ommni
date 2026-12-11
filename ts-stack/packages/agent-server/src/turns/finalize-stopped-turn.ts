@@ -1,9 +1,9 @@
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 
 export interface FinalizeStoppedTurnDeps {
   bus: SSEEventBus;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   discardPartialOnStop: Set<string>;
 }
 
@@ -88,7 +88,6 @@ export function createStoppedTurnFinalizer(
             });
             bus.emit(sessionId, "message.completed", {
               messageId: snapshot.messageId,
-              content,
               engine: snapshot.engine,
               modelId,
               interrupted: true,

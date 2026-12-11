@@ -36,7 +36,7 @@ function parseMode(val?: string): InteractionMode {
 
 function parseTier(val?: string): ModelTier {
   const v = val?.toLowerCase();
-  if (v === "local" || v === "cloud-fast" || v === "cloud-reasoning") {
+  if (v === "local" || v === "cloud-fast") {
     return v;
   }
   return "local";
@@ -50,28 +50,6 @@ function resolveLocalAuthToken(): string | undefined {
   const envToken = process.env.OMNI_AUTH_TOKEN?.trim();
   if (envToken) return envToken;
   return readLocalAuthToken() ?? undefined;
-}
-
-/**
- * `node:util` `parseArgs` only supports one short alias per option and has no
- * notion of alias flags, so normalize the few legacy spellings before parsing.
- */
-function normalizeArgs(argv: string[]): string[] {
-  const out: string[] = [];
-  for (const arg of argv) {
-    if (arg === "-C") {
-      out.push("--dir");
-    } else if (arg === "--directory") {
-      out.push("--dir");
-    } else if (arg.startsWith("--directory=")) {
-      out.push(`--dir=${arg.slice("--directory=".length)}`);
-    } else if (arg === "--print") {
-      out.push("--pipe");
-    } else {
-      out.push(arg);
-    }
-  }
-  return out;
 }
 
 export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions {
@@ -89,7 +67,7 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions
   };
 
   const { values, positionals } = parseArgs({
-    args: normalizeArgs(argv),
+    args: argv,
     allowPositionals: true,
     strict: false,
     options: {
@@ -158,8 +136,8 @@ Options:
       --token <token>       Bearer auth token (env: OMNI_AUTH_TOKEN)
   -m, --mode <chat|code>    Initial mode: chat or code
       --code / --chat       Shorthand for --mode code / --mode chat
-      --tier <tier>         Model tier: local | cloud-fast | cloud-reasoning
-  -C, --dir <path>          Workspace directory for Code Mode (default: cwd)
+      --tier <tier>         Model tier: local | cloud-fast
+  -d, --dir <path>          Workspace directory for Code Mode (default: cwd)
   -s, --session <id>        Resume an existing session ID
   -t, --theme <name>        Color theme: matrix | opencode | tokyonight | catppuccin
   -p, --pipe                Headless pipe mode (stream response to stdout and exit)

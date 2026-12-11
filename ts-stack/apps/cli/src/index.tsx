@@ -1,5 +1,5 @@
 import { render } from "@opentui/solid";
-import { OmniClient } from "@matrix-agent/client-sdk";
+import { OmniClient, textFromParts } from "@matrix-agent/client-sdk";
 import { loadChatAttachments } from "./attachments.ts";
 import { App } from "./App.tsx";
 import { CLI_VERSION, type CliOptions, parseCliArgs, printHelp } from "./cli-args.ts";
@@ -70,10 +70,11 @@ async function runHeadlessPipeMode(client: OmniClient, options: CliOptions, prom
           wroteDelta = true;
           process.stdout.write(event.payload.delta);
         } else if (event.type === "message.completed") {
-          // Deltas can be missed on reconnect; the completed message is the
-          // authoritative fallback so pipe mode never emits an empty answer.
-          if (!wroteDelta && event.payload.content) {
-            process.stdout.write(event.payload.content);
+          // Deltas can be missed on reconnect; the completed message's parts
+          // are the authoritative fallback so pipe mode never emits an empty answer.
+          const content = textFromParts(event.payload.parts ?? []);
+          if (!wroteDelta && content) {
+            process.stdout.write(content);
           }
           process.stdout.write("\n");
           if (event.payload.error) {

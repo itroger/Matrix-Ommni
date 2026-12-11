@@ -17,7 +17,7 @@ import type {
   EmbeddingProvider,
   ImageGenProvider,
   ModelRouter,
-  PgVectorStore,
+  MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
 import {
   expandUserPath,
@@ -36,7 +36,7 @@ import { SessionBusyError, type SessionTurnQueue } from "../turns/turn-queue.ts"
 export interface CoreRoutesDeps {
   config: CoreConfig;
   embedder: EmbeddingProvider;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   memoryEngine?: MatrixMemoryEngine;
   modelRouter: ModelRouter;
   mcpHub: MatrixMCPHub;
@@ -495,14 +495,9 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     if (!parsed.success) {
       return c.json({ error: "Invalid truncate request", details: parsed.error.flatten() }, 400);
     }
-    const { keepCount: requestedKeepCount, deleteCount } = parsed.data;
-    // Exactly one cut anchor: `keepCount` keeps the OLDEST N rows, while
-    // `deleteCount` removes the NEWEST N rows. Clients that only see the
-    // latest history window (GET /sessions/:id caps at 100 messages) must
-    // use `deleteCount`, because an absolute `keepCount` derived from a
-    // windowed view silently shifts the cut and destroys kept history.
-    if ((requestedKeepCount === undefined) === (deleteCount === undefined)) {
-      return c.json({ error: "Provide exactly one of keepCount or deleteCount" }, 400);
+    const { deleteCount } = parsed.data;
+    if (deleteCount === undefined) {
+      return c.json({ error: "deleteCount is required" }, 400);
     }
     const restoreFiles = parsed.data.restoreFiles ?? config.OPENCODE_REVERT_FILES;
 
@@ -513,10 +508,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
         // Resolve the cut server-side so the client's partial view of the
         // history can never shift what gets deleted.
         const total = await store.countMessages(sessionId);
-        const keepCount =
-          requestedKeepCount !== undefined
-            ? Math.min(requestedKeepCount, total)
-            : Math.max(0, total - (deleteCount ?? 0));
+        const keepCount = Math.max(0, total - deleteCount);
         const removedCount = Math.max(0, total - keepCount);
 
         // Keep OpenCode's remote conversation in sync with the Matrix history:

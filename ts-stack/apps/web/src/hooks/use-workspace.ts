@@ -1,6 +1,7 @@
 "use client";
 
-import type { OmniClient, WorkspaceListResponse } from "@matrix-agent/client-sdk";
+import type { OmniClient } from "@matrix-agent/client-sdk";
+import type { WorkspaceListResponse } from "@matrix-agent/shared-types";
 import type { CodeDiffPayload } from "@matrix-agent/shared-types";
 import { useCallback } from "react";
 import { useOmniWorkbenchStore } from "../state/omni-workbench-store.ts";

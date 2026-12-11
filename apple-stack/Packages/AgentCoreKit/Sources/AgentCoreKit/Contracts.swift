@@ -328,14 +328,14 @@ extension ModelTier {
     public var sourceBadge: String {
         switch self {
         case .local: return "MLX"
-        case .cloudFast, .cloudReasoning: return "DeepSeek"
+        case .cloudFast: return "DeepSeek"
         }
     }
 
     public func displayTitle(for mode: InteractionMode, cloudModel: String? = nil) -> String {
         switch self {
         case .local: return "Gemma 4 12B"
-        case .cloudFast, .cloudReasoning: return ModelDisplayName.cloud(cloudModel)
+        case .cloudFast: return ModelDisplayName.cloud(cloudModel)
         }
     }
 }

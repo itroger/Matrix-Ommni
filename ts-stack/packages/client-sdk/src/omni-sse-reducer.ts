@@ -11,6 +11,7 @@ import {
   assistantEntryIndex,
   dedupeDiffs,
   finalizeRunningParts,
+  textFromParts,
   upsertPart,
   type TranscriptEntry,
 } from "./omni-transcript.ts";
@@ -313,7 +314,6 @@ export function reduceOmniEvent(
       const completedAtMs = Date.now();
       const {
         messageId,
-        content,
         engine,
         modelId,
         usage,
@@ -324,6 +324,7 @@ export function reduceOmniEvent(
       } = event.payload;
       ctx.snapshotCutoff.delete(messageId);
       const authoritativeParts = Array.isArray(completedParts) ? completedParts : undefined;
+      const content = textFromParts(authoritativeParts ?? []);
       const existing = state.transcript.findIndex((entry) => entry.id === messageId);
       if (existing === -1) {
         patch.transcript = [

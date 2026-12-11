@@ -16,7 +16,7 @@ import { z } from "zod";
 import type {
   CoreConfig,
   ModelRouter,
-  PgVectorStore,
+  MatrixPostgresStore,
   ResolvedModel,
 } from "@matrix-agent/core-infra";
 import {
@@ -63,7 +63,7 @@ export interface WorkflowRegistration {
 export interface WorkflowDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   memoryEngine?: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   /** Optional shared Mastra runtime (e.g. unified hub for Mastra Studio / @mastra/hono). */
@@ -917,7 +917,7 @@ export class MatrixWorkflowEngine {
 
   private createContextCollectorSubWorkflow() {
     const collectorInputSchema = z.object({
-      modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("local"),
+      modelTier: z.enum(["local", "cloud-fast"]).default("local"),
       workspacePath: z.string().optional(),
       maxIterations: z.number().int().min(1).max(4).optional(),
     });
@@ -1279,7 +1279,7 @@ export class MatrixWorkflowEngine {
       description:
         "Generate a daily briefing via nested parallel context collection, dountil quality loop, human approval gate, and conditional archive branch",
       inputSchema: z.object({
-        modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("local"),
+        modelTier: z.enum(["local", "cloud-fast"]).default("local"),
         workspacePath: z.string().optional(),
         maxIterations: z.number().int().min(1).max(4).optional(),
       }),
@@ -1349,7 +1349,7 @@ export class MatrixWorkflowEngine {
   ) {
     const auditInputSchema = z.object({
       workspacePath: z.string().optional(),
-      modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("cloud-fast"),
+      modelTier: z.enum(["local", "cloud-fast"]).default("cloud-fast"),
       auditMode: z.enum(["auto", "quick", "deep"]).optional(),
       maxModules: z.number().int().min(1).max(16).optional(),
     });
@@ -1480,7 +1480,7 @@ export class MatrixWorkflowEngine {
 
     const auditBranchInputSchema = z.object({
       workspacePath: z.string(),
-      modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]),
+      modelTier: z.enum(["local", "cloud-fast"]),
       auditMode: z.enum(["quick", "deep"]),
       topLevelEntries: z.array(z.string()),
       gitStatus: z.string(),
@@ -1660,7 +1660,7 @@ export class MatrixWorkflowEngine {
     const researchInputSchema = z.object({
       topic: z.string().min(1).default("Matrix-AI 架构与近期工作进展"),
       queries: z.array(z.string().min(1)).max(6).optional(),
-      modelTier: z.enum(["local", "cloud-fast", "cloud-reasoning"]).default("cloud-fast"),
+      modelTier: z.enum(["local", "cloud-fast"]).default("cloud-fast"),
       maxIterations: z.number().int().min(1).max(4).default(2),
       saveToMemory: z.boolean().default(true),
     });

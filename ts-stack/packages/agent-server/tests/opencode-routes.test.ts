@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
+import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session, SessionCommandRequest, SessionSkillRequest } from "@matrix-agent/shared-types";
 import { OmniClient } from "../../client-sdk/src/index.ts";
 import type { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
@@ -72,7 +72,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
       appendMessage: async (msg: Record<string, unknown>) => {
         appendedMessages.push(msg);
       },
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
 
     const opencodeEngine = {
       listCommands: async () => [{ name: "review", description: "Code review" }],

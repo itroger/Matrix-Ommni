@@ -1,6 +1,7 @@
 "use client";
 
-import type { ChatWorkspaceSkillSummary, WorkspaceListResponse } from "@matrix-agent/client-sdk";
+import type { ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
+import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/markdown-renderer";
 import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type {
   ChatAttachment,
@@ -10,6 +11,7 @@ import type {
   OpenCodeFsEntry,
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
+  WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
 import {
   type ClipboardEvent,
@@ -31,9 +33,6 @@ import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import {
   ArrowUpIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronIcon,
   FolderIcon,
   GlmIcon,
   GrokIcon,
@@ -46,7 +45,6 @@ import {
   OpenCodeIcon,
   PlusIcon,
   StopIcon,
-  XIcon,
 } from "../icons.tsx";
 
 export interface ComposerProps {
@@ -1011,7 +1009,7 @@ export const Composer = memo(function Composer({
                 const selected =
                   opt.tier === "local"
                     ? modelTier === "local" && opt.modelId === effectiveLocalModelId
-                    : (modelTier === "cloud-fast" || modelTier === "cloud-reasoning") &&
+                    : modelTier === "cloud-fast" &&
                       opt.modelId === defaultCloudModelId;
                 return (
                   <button

@@ -1,10 +1,11 @@
 "use client";
 
-import type { InteractionMode } from "@matrix-agent/shared-types";
-import type { HealthStatus, MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
+import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
+import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
+import { XIcon } from "@matrix-agent/markdown-renderer";
 import { useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, WaveformIcon, XIcon } from "../icons.tsx";
+import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, WaveformIcon } from "../icons.tsx";
 import { MemoryPanel, McpPanel, NetworkPanel, ObservabilityPanel, LogsPanel, RagPanel, WorkflowsPanel } from "./MastraPanels.tsx";
 import { VoicePanel } from "./VoicePanel.tsx";
 
@@ -30,7 +31,7 @@ export interface SettingsDialogProps {
   mcpTools: MCPToolSummary[];
   workspacePath: string;
   modelTier: string;
-  health: HealthStatus | null;
+  health: OmniHealthStatus | null;
   onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
   onClose: () => void;
 }

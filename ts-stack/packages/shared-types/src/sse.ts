@@ -1,14 +1,8 @@
 import { z } from "zod";
 import {
-  CodeDiffPayloadSchema,
-  FormFieldSchema,
-  FormOptionSchema,
-  FormRequestSchema,
   MessageCompletedEventSchema,
   MessageCompletedPayloadSchema,
   OMNI_SSE_EVENT_BRANCH_SCHEMAS,
-  TokenUsageSchema,
-  TranscriptPartSchema,
 } from "./generated/contracts.ts";
 
 /**
@@ -17,24 +11,6 @@ import {
  * the `message.completed` usage-token clamp, which is not expressible in
  * JSON Schema (it is a transform, not a validation).
  */
-
-export {
-  TranscriptPartSchema,
-  CodeDiffPayloadSchema,
-  TokenUsageSchema,
-  FormOptionSchema,
-  FormFieldSchema,
-  FormRequestSchema,
-} from "./generated/contracts.ts";
-
-export type {
-  TranscriptPart,
-  CodeDiffPayload,
-  TokenUsage,
-  FormOption,
-  FormField,
-  FormRequest,
-} from "./generated/contracts.ts";
 
 /** Clamps null/NaN/negative token counts to a non-negative integer. */
 const clampedTokenCount = (value: number | null): number =>

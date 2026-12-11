@@ -1,22 +1,18 @@
 "use client";
 
-import type { ConnectionState, HealthStatus } from "@matrix-agent/client-sdk";
-import type { InteractionMode, Session } from "@matrix-agent/shared-types";
+import type { ConnectionState } from "@matrix-agent/client-sdk";
+import { ChatIcon, MatrixLogoIcon, PencilIcon, TerminalIcon, XIcon } from "@matrix-agent/markdown-renderer";
+import type { InteractionMode, OmniHealthStatus, Session } from "@matrix-agent/shared-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
-  ChatIcon,
-  MatrixLogoIcon,
   MoreHorizontalIcon,
-  PencilIcon,
   PlusIcon,
   PulseIcon,
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
-  TerminalIcon,
   TrashIcon,
-  XIcon,
 } from "../icons.tsx";
 
 export interface SidebarProps {
@@ -24,7 +20,7 @@ export interface SidebarProps {
   sessions: Session[];
   activeSessionId: string | null;
   connectionState: ConnectionState;
-  health: HealthStatus | null;
+  health: OmniHealthStatus | null;
   mcpCount: number;
   onSwitchMode: (mode: InteractionMode) => void;
   onNewSession: () => void;

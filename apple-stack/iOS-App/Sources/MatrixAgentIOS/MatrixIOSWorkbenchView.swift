@@ -70,7 +70,6 @@ public struct MatrixIOSWorkbenchView: View {
                                 store.health?.services.cloud?.model ?? "deepseek-flash"
                             ),
                             isSelected: store.currentModelTier == .cloudFast
-                                || store.currentModelTier == .cloudReasoning
                         ) {
                             store.setModelSelection(.cloudFast)
                         }

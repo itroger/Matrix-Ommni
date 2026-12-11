@@ -1,10 +1,11 @@
 "use client";
 
+import { XIcon } from "@matrix-agent/markdown-renderer";
 import type { CodeDiffPayload } from "@matrix-agent/shared-types";
 import dynamic from "next/dynamic";
 import { memo, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { DiffIcon, XIcon } from "../icons.tsx";
+import { DiffIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
 
 const MonacoDiffEditor = dynamic(

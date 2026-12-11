@@ -5,7 +5,7 @@ import type {
   ClientPlatform,
   EngineKind,
 } from "@matrix-agent/shared-types";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 
 interface PendingGate {
@@ -49,12 +49,12 @@ export interface RequestApprovalInput {
  * until approved or denied from any connected client (CLI, Web, macOS NSPanel, iPhone APNs).
  */
 export class ApprovalGate {
-  private readonly store: PgVectorStore;
+  private readonly store: MatrixPostgresStore;
   private readonly bus: SSEEventBus;
   private readonly pending = new Map<string, PendingGate>();
   private readonly sessionAllowlist = new Map<string, number>();
 
-  constructor(store: PgVectorStore, bus: SSEEventBus) {
+  constructor(store: MatrixPostgresStore, bus: SSEEventBus) {
     this.store = store;
     this.bus = bus;
   }

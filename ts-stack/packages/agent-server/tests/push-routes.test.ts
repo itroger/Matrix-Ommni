@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
-import type { PgVectorStore, PushDevice, UpsertPushDeviceInput } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore, PushDevice, UpsertPushDeviceInput } from "@matrix-agent/core-infra";
 import { registerPushRoutes } from "../src/routes/push-routes.ts";
 
 interface RecordedUpsert {
@@ -20,7 +20,7 @@ function createFakeStore() {
       };
     },
   };
-  return { store: store as unknown as PgVectorStore, upserts };
+  return { store: store as unknown as MatrixPostgresStore, upserts };
 }
 
 function createApp() {

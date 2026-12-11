@@ -130,7 +130,6 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
 
     bus.emit(sid, "message.completed", {
       messageId: "m-100",
-      content: "Step 1: Done.",
       engine: "opencode",
       modelId: "deepseek-chat",
     });
@@ -264,7 +263,6 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     // ...and a late completed from the old turn must not clear the new turn.
     bus.emit(sid, "message.completed", {
       messageId: "m-old",
-      content: "stale tokens",
       engine: "opencode",
       modelId: "deepseek-chat",
     });
@@ -273,7 +271,6 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     // The new turn's own completed still clears normally.
     bus.emit(sid, "message.completed", {
       messageId: "m-new",
-      content: "fresh",
       engine: "opencode",
       modelId: "deepseek-chat",
     });

@@ -209,7 +209,6 @@ async function runSmokeTest() {
           type: "message.completed",
           payload: {
             messageId: msgId,
-            content: "### Dual-Core CLI Ready\n\nStreaming **Markdown** & inline **Diff** verified.",
             engine: "opencode",
             modelId: "claude-sonnet-4",
             usage: { promptTokens: 420, completionTokens: 80 },

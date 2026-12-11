@@ -34,11 +34,7 @@ const server = Bun.serve<VoiceRealtimeSocketData>({
       }
       const tierParam = url.searchParams.get("modelTier");
       const modelTier: ModelTier | undefined =
-        tierParam === "local" ||
-        tierParam === "cloud-fast" ||
-        tierParam === "cloud-reasoning"
-          ? tierParam
-          : undefined;
+        tierParam === "local" || tierParam === "cloud-fast" ? tierParam : undefined;
       const sampleRateParam = Number(url.searchParams.get("sampleRate") ?? "");
       const upgraded = bunServer.upgrade(req, {
         data: {

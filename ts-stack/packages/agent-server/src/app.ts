@@ -9,7 +9,7 @@ import {
   ImageGenProvider,
   loadCoreConfig,
   ModelRouter,
-  PgVectorStore,
+  MatrixPostgresStore,
   type CoreConfig,
 } from "@matrix-agent/core-infra";
 import { MatrixA2AHub } from "./a2a/mastra-a2a.ts";
@@ -84,7 +84,7 @@ import { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
 export interface AgentServerRuntime {
   app: Hono;
   config: CoreConfig;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   mastra: Mastra;
   deployer?: IDeployer;
   mastraStudio: MastraStudioMountResult;
@@ -125,7 +125,7 @@ function isLoopbackHost(host: string): boolean {
 export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime {
   const app = new Hono();
   const embedder = new EmbeddingProvider(config);
-  const store = new PgVectorStore(config.DATABASE_URL, embedder);
+  const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
   const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
   const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);

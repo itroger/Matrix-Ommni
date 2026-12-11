@@ -1,5 +1,5 @@
 import type { InteractionMode } from "@matrix-agent/shared-types";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixMemoryEngine, MemoryRecallHit } from "../memory/mastra-memory.ts";
 
@@ -17,11 +17,11 @@ import type { MatrixMemoryEngine, MemoryRecallHit } from "../memory/mastra-memor
  *   `@mastra/memory` long-term memory so Chat Mode can answer follow-ups seamlessly.
  */
 export class MemoryBridge {
-  private readonly store: PgVectorStore;
+  private readonly store: MatrixPostgresStore;
   private readonly bus: SSEEventBus;
   private readonly memoryEngine?: MatrixMemoryEngine;
 
-  constructor(store: PgVectorStore, bus: SSEEventBus, memoryEngine?: MatrixMemoryEngine) {
+  constructor(store: MatrixPostgresStore, bus: SSEEventBus, memoryEngine?: MatrixMemoryEngine) {
     this.store = store;
     this.bus = bus;
     this.memoryEngine = memoryEngine;

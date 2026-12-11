@@ -1,4 +1,4 @@
-import type { TranscriptPart } from "./sse.ts";
+import type { TranscriptPart } from "./generated/contracts.ts";
 
 export type ActivityPart = Extract<TranscriptPart, { kind: "reasoning" | "tool" }>;
 

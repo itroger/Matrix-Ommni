@@ -21,7 +21,7 @@ import {
   expandUserPath,
   type CoreConfig,
   type ModelRouter,
-  type PgVectorStore,
+  type MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
@@ -67,7 +67,7 @@ export interface OpenCodeEngineDeps {
   localModels: LocalMlxModelManager;
   /** Manages the `mlx_vlm.server` weights when MLX_VLM_MODEL is selected. */
   vlmModels: LocalMlxVlmManager;
-  store: PgVectorStore;
+  store: MatrixPostgresStore;
   approvalGate: ApprovalGate;
   memoryBridge: MemoryBridge;
   bus: SSEEventBus;
@@ -412,7 +412,6 @@ export class OpenCodeV2Engine {
 
     this.deps.bus.emit(session.id, "message.completed", {
       messageId: options.assistantMessageId,
-      content: fullText,
       engine: "opencode",
       modelId: resolved.modelId,
       ...(parts.length ? { parts } : {}),

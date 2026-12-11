@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { EmbeddingProvider, loadCoreConfig, type PgVectorStore } from "@matrix-agent/core-infra";
+import { EmbeddingProvider, loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
 
 describe("EmbeddingProvider — mlx-embeddings local endpoint", () => {
@@ -113,7 +113,7 @@ describe("reindexAllEmbeddings — vector-space safety guard", () => {
   test("refuses to reindex while the neural endpoint is down and writes nothing", async () => {
     const fakeStore = {
       embedder: unreachableProvider,
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
     const engine = new MatrixRagEngine(fakeStore, { embedder: unreachableProvider });
 
     // Warm the circuit breaker so the probe fails fast without network waits.

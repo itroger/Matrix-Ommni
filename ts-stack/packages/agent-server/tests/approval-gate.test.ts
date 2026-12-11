@@ -3,7 +3,7 @@ import type {
   ApprovalRequest,
   ApprovalStatus,
 } from "@matrix-agent/shared-types";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { ApprovalGate } from "../src/approval/gate.ts";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 
@@ -73,7 +73,7 @@ describe("ApprovalGate abort handling", () => {
       if (event.type === "approval.resolved") resolvedEvents.push(event.payload.request.status);
     });
 
-    const gate = new ApprovalGate(store as unknown as PgVectorStore, bus);
+    const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, bus);
     const controller = new AbortController();
 
     const pending = gate.requireApproval({
@@ -106,7 +106,7 @@ describe("ApprovalGate abort handling", () => {
 
   test("does not create an approval request for an already-aborted signal", async () => {
     const { store, requests } = createFakeStore();
-    const gate = new ApprovalGate(store as unknown as PgVectorStore, new SSEEventBus());
+    const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, new SSEEventBus());
     const controller = new AbortController();
     controller.abort();
 
@@ -126,7 +126,7 @@ describe("ApprovalGate abort handling", () => {
 
   test("approve_session grants a per-session allowlist and forgetSession clears it", async () => {
     const { store, requests } = createFakeStore();
-    const gate = new ApprovalGate(store as unknown as PgVectorStore, new SSEEventBus());
+    const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, new SSEEventBus());
 
     const pending = gate.requireApproval({
       sessionId: SESSION_ID,
@@ -178,7 +178,7 @@ describe("ApprovalGate abort handling", () => {
 
   test("a decision arriving after timeout/abort cannot flip the waiter to approved", async () => {
     const { store, requests } = createFakeStore();
-    const gate = new ApprovalGate(store as unknown as PgVectorStore, new SSEEventBus());
+    const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, new SSEEventBus());
 
     const pending = gate.requireApproval({
       sessionId: SESSION_ID,
@@ -204,7 +204,7 @@ describe("ApprovalGate abort handling", () => {
 
   test("approve_session is pinned to the resource scope, not the bare action", async () => {
     const { store, requests } = createFakeStore();
-    const gate = new ApprovalGate(store as unknown as PgVectorStore, new SSEEventBus());
+    const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, new SSEEventBus());
 
     const pending = gate.requireApproval({
       sessionId: SESSION_ID,

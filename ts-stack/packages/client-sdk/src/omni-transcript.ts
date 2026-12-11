@@ -1,4 +1,5 @@
 import type {
+  ActiveStreamSnapshot,
   ChatAttachment,
   CodeDiffPayload,
   EngineKind,
@@ -6,7 +7,6 @@ import type {
   Message,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
-import type { ActiveStreamSnapshot } from "./index.ts";
 
 /**
  * A single tool invocation attached to a transcript entry, normalized across
@@ -131,6 +131,13 @@ export function reasoningFromParts(parts: TranscriptPart[]): string {
     .join("\n\n");
 }
 
+export function textFromParts(parts: TranscriptPart[]): string {
+  return parts
+    .filter((part): part is Extract<TranscriptPart, { kind: "text" }> => part.kind === "text")
+    .map((part) => part.text)
+    .join("\n\n");
+}
+
 /**
  * Resolves the assistant entry for a stream event. New servers include the
  * `messageId`; older persisted/forwarded events fall back to the last
@@ -218,9 +225,8 @@ export function queuedTurnsToTranscriptEntries(
 /**
  * Maps persisted server messages into renderable transcript entries.
  *
- * The server projects legacy rows to `metadata.parts` at its DB read boundary,
- * so assistant output always arrives as ordered parts; there is no flattened
- * tools/reasoning fallback here.
+ * Assistant output always arrives as ordered `metadata.parts`; there is no
+ * flattened tools/reasoning fallback here.
  */
 export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
   return messages.map((m) => {

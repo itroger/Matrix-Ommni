@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { createStoppedTurnFinalizer } from "../src/turns/finalize-stopped-turn.ts";
@@ -46,7 +46,7 @@ describe("createStoppedTurnFinalizer", () => {
         appended.push(input);
         return input;
       },
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
 
     let completed: Record<string, unknown> | null = null;
     bus.subscribe("session-1", (event) => {
@@ -76,9 +76,12 @@ describe("createStoppedTurnFinalizer", () => {
     expect(parts[0]?.text).toBe("thinking…");
     expect(completed).toMatchObject({
       messageId: "message-1",
-      content: "partial answer",
       interrupted: true,
       reasoning: "thinking…",
+      parts: [
+        { kind: "reasoning", text: "thinking…" },
+        { kind: "text", text: "partial answer" },
+      ],
     });
     expect(bus.getActiveStream("session-1")).toBeNull();
   });
@@ -104,7 +107,7 @@ describe("createStoppedTurnFinalizer", () => {
         appendCalls += 1;
         return {};
       },
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
 
     const finalize = createStoppedTurnFinalizer({
       bus,

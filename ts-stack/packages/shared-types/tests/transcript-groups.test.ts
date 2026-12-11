@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { TranscriptPart } from "../src/sse.ts";
+import type { TranscriptPart } from "../src/generated/contracts.ts";
 import { groupTranscriptForRender, summarizeActivity } from "../src/transcript-groups.ts";
 
 const reasoning = (partId: string, text: string): TranscriptPart => ({

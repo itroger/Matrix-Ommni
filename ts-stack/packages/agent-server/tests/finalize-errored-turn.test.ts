@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { PgVectorStore } from "@matrix-agent/core-infra";
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { finalizeErroredTurn } from "../src/turns/finalize-errored-turn.ts";
@@ -46,7 +46,7 @@ describe("finalizeErroredTurn", () => {
         appended.push(input);
         return input;
       },
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
 
     // The caller (app.ts onTurnError) snapshots BEFORE emitting the SSE
     // `error` event — mirror that ordering here.
@@ -96,7 +96,7 @@ describe("finalizeErroredTurn", () => {
         appendCalls += 1;
         return {};
       },
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
 
     await finalizeErroredTurn({ bus, store }, "session-empty", new Error("model channel down"));
 
@@ -112,7 +112,7 @@ describe("finalizeErroredTurn", () => {
         appendCalls += 1;
         return {};
       },
-    } as unknown as PgVectorStore;
+    } as unknown as MatrixPostgresStore;
 
     await finalizeErroredTurn({ bus, store }, "session-none", new Error("late error"));
 

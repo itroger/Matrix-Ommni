@@ -111,22 +111,14 @@ describe("Request schema bounds (resource-exhaustion guards)", () => {
     expect(UpdateSessionRequestSchema.safeParse({ title: "x".repeat(201) }).success).toBe(false);
   });
 
-  test("TruncateSessionRequestSchema accepts exactly one bounded integer cut anchor", () => {
-    expect(TruncateSessionRequestSchema.safeParse({ keepCount: 5 }).success).toBe(true);
-    expect(TruncateSessionRequestSchema.safeParse({ keepCount: -1 }).success).toBe(false);
-    expect(TruncateSessionRequestSchema.safeParse({ keepCount: 1.5 }).success).toBe(false);
-    expect(TruncateSessionRequestSchema.safeParse({ keepCount: "3" }).success).toBe(false);
+  test("TruncateSessionRequestSchema accepts a bounded deleteCount anchor", () => {
     // deleteCount removes the NEWEST rows; it is the anchor windowed clients
     // (GET /sessions/:id caps at 100 messages) must use.
     expect(TruncateSessionRequestSchema.safeParse({ deleteCount: 2 }).success).toBe(true);
     expect(TruncateSessionRequestSchema.safeParse({ deleteCount: -1 }).success).toBe(false);
     expect(TruncateSessionRequestSchema.safeParse({ deleteCount: 1.5 }).success).toBe(false);
     expect(TruncateSessionRequestSchema.safeParse({ deleteCount: "3" }).success).toBe(false);
-    // Both optional at the schema level; the route rejects neither/both so
-    // an ambiguous cut can never silently pick the wrong end of the history.
+    // Optional at the schema level; the route rejects a missing anchor.
     expect(TruncateSessionRequestSchema.safeParse({}).success).toBe(true);
-    expect(
-      TruncateSessionRequestSchema.safeParse({ keepCount: 5, deleteCount: 2 }).success,
-    ).toBe(true);
   });
 });

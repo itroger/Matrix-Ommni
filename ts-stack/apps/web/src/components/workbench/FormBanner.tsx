@@ -1,9 +1,9 @@
 "use client";
 
+import { ChatIcon, CheckIcon, XIcon } from "@matrix-agent/markdown-renderer";
 import type { FormField, FormRequest } from "@matrix-agent/shared-types";
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { ChatIcon, CheckIcon, XIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
 
 export interface FormBannerProps {

@@ -12,7 +12,7 @@ export function resolveModelDisplay(
   cloudModel?: string,
   localModelId?: string,
 ): { shortName: string; fullModel: string; source: CloudSourceLabel } {
-  if (tier === "cloud-reasoning" || tier === "cloud-fast") {
+  if (tier === "cloud-fast") {
     const modelId = cloudModel?.trim() || "deepseek-flash";
     return {
       shortName: formatModelDisplayName(modelId),

@@ -4,7 +4,7 @@ import {
   ClientPlatformSchema,
   ModelTierSchema,
   PromptContextSchema,
-} from "./interaction.ts";
+} from "./generated/contracts.ts";
 
 /**
  * OpenCode 2.x capability & session-action wire schemas shared between
