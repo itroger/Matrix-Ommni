@@ -2,6 +2,8 @@ import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid
 import type { CodeDiffPayload, TranscriptPart } from "@matrix-agent/shared-types";
 import {
   displayModelLabel,
+  formatClock,
+  formatElapsedMs,
   groupTranscriptForRender,
   summarizeActivity,
   type ActivityPart,
@@ -10,12 +12,6 @@ import { Tone } from "../../components/Tone.tsx";
 import { type ToolCallItem, type TranscriptEntry, useApp } from "../../state/app-context.tsx";
 import { resolveModeColor } from "../../theme.ts";
 import { ToolBlock } from "./ToolBlock.tsx";
-
-function formatClock(iso?: string, ms?: number): string {
-  const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
-  if (!date || Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
 
 /**
  * OpenCode V2 `UserMessage` card:
@@ -81,10 +77,7 @@ function ActivityGroup(props: {
   const expanded = createMemo(() => app.showToolDetails() || open());
   const duration = createMemo(() => {
     const s = summary();
-    if (s.startedAtMs !== undefined && s.completedAtMs !== undefined) {
-      return `${Math.max(0.1, (s.completedAtMs - s.startedAtMs) / 1000).toFixed(1)}s`;
-    }
-    return props.elapsedSec;
+    return formatElapsedMs(s.startedAtMs, s.completedAtMs) || props.elapsedSec;
   });
   const label = createMemo(() =>
     props.active ? "Running..." : duration() ? `Worked for ${duration()}` : "Worked",
@@ -196,13 +189,9 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
   const t = () => app.theme();
   const accent = () => resolveModeColor(t(), props.entry.mode);
 
-  const durationSec = createMemo(() => {
-    const start = props.entry.startedAtMs;
-    const end = props.entry.completedAtMs;
-    if (!start || !end) return "";
-    const sec = Math.max(0.1, (end - start) / 1000);
-    return `${sec.toFixed(1)}s`;
-  });
+  const durationSec = createMemo(() =>
+    formatElapsedMs(props.entry.startedAtMs, props.entry.completedAtMs),
+  );
 
   const engineLabel = createMemo(() => (props.entry.mode === "code" ? "Code" : "Chat"));
   const hasTextPart = createMemo(() =>

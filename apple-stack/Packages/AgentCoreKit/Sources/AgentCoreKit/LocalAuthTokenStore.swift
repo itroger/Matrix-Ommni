@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 /// Single source of truth for how native apps discover the agent-server's
 /// local bearer token. The token lives in the macOS Keychain as a
@@ -13,26 +12,6 @@ public enum LocalAuthTokenStore {
 
     /// Reads the token persisted by the agent-server.
     public static func read() -> String? {
-        guard let token = readFromKeychain(), !token.isEmpty else {
-            return nil
-        }
-        return token
-    }
-
-    static func readFromKeychain() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else {
-            return nil
-        }
-        return String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        KeychainStore.read(service: keychainService, account: keychainAccount)
     }
 }

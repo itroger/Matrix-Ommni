@@ -8,19 +8,9 @@
 # the first request unless MLX_IMAGE_PRELOAD=1 is set.
 set -euo pipefail
 
-export PATH="$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-LOG_DIR="$HOME/Library/Logs/matrix-agent"
-mkdir -p "$LOG_DIR"
-
-if [ -f "$ROOT_DIR/.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT_DIR/.env"
-  set +a
-fi
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
 
 PORT="${MLX_IMAGE_PORT:-8082}"
 PID_FILE="$LOG_DIR/mlx-imagegen.pid"
@@ -32,45 +22,12 @@ if ! python3 -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
   exit 1
 fi
 
-# Only kill processes LISTENing on the port; clients holding established
-# connections (browser tabs, curl) must survive (same rationale as
-# restart-mlx.sh).
-listeners_on_port() {
-  lsof -ti "tcp:${PORT}" -sTCP:LISTEN 2>/dev/null || true
-}
-
 echo "Stopping existing mlx-imagegen on :${PORT}..."
-if [ -f "$PID_FILE" ]; then
-  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ -n "$OLD_PID" ]; then
-    kill "$OLD_PID" 2>/dev/null || true
-  fi
-fi
-for pid in $(listeners_on_port); do
-  kill "$pid" 2>/dev/null || true
-done
-for _ in $(seq 1 15); do
-  if [ -z "$(listeners_on_port)" ]; then
-    break
-  fi
-  sleep 1
-done
-if [ -n "$(listeners_on_port)" ]; then
-  echo "Port :${PORT} still occupied after SIGTERM; escalating to SIGKILL..."
-  for pid in $(listeners_on_port); do
-    kill -9 "$pid" 2>/dev/null || true
-  done
-  for _ in $(seq 1 5); do
-    if [ -z "$(listeners_on_port)" ]; then
-      break
-    fi
-    sleep 1
-  done
-  if [ -n "$(listeners_on_port)" ]; then
-    echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port | tr '\n' ' '))"
-    exit 1
-  fi
-fi
+stop_pid_file "$PID_FILE"
+force_stop_port "$PORT" 15 || {
+  echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port "$PORT" | tr '\n' ' '))"
+  exit 1
+}
 
 echo "Starting mlx-imagegen on :${PORT} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16}, pup: ${MLX_IMAGE_PUP_MODEL:-mlx-community/flux-3-image-klein-pup-4bit})..."
 nohup python3 "$ROOT_DIR/infra/mlx-imagegen/server.py" >>"$LOG_FILE" 2>&1 &

@@ -7,3 +7,4 @@ export * from "./memory/local-embedder.ts";
 export * from "./memory/pgvector-store.ts";
 export * from "./security/path-guard.ts";
 export * from "./security/workspace-roots.ts";
+export * from "./util/bounded.ts";

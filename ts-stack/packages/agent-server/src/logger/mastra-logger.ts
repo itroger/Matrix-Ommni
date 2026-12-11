@@ -9,7 +9,7 @@ import {
   type LoggerAdapterOptions,
 } from "@mastra/core/logger";
 import { PinoLogger } from "@mastra/loggers";
-import type { CoreConfig } from "@matrix-agent/core-infra";
+import { pushBounded, type CoreConfig } from "@matrix-agent/core-infra";
 
 export {
   ConsoleLogger,
@@ -54,10 +54,7 @@ export class MatrixRingBufferLogTransport extends LoggerTransport {
     try {
       const entry = this.normalizeChunk(chunk);
       if (entry) {
-        this.buffer.push(entry);
-        while (this.buffer.length > this.maxEntries) {
-          this.buffer.shift();
-        }
+        pushBounded(this.buffer, entry, this.maxEntries);
       }
     } catch {
       // Never break logger pipeline on malformed chunk

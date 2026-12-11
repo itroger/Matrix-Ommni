@@ -161,17 +161,8 @@ public final class TranscriptBridgeSync {
     }
 
     private static func parseISO(_ raw: String) -> Date? {
-        if let date = isoFractional.date(from: raw) { return date }
-        return isoPlain.date(from: raw)
+        ISO8601.date(from: raw)
     }
-
-    private static let isoFractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    private static let isoPlain = ISO8601DateFormatter()
 
     /// The TS `TranscriptPart` union requires `text` on text/reasoning parts
     /// and `args` / `startedAt` on tool parts; the Swift struct is flat and

@@ -10,6 +10,7 @@ import {
 } from "@mastra/core/evals";
 import type { MastraModelConfig } from "@mastra/core/llm";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { unshiftBounded } from "@matrix-agent/core-infra";
 import { z } from "zod";
 import {
   createAnswerRelevancyScorer as createPrebuiltAnswerRelevancyScorer,
@@ -989,10 +990,7 @@ export class MatrixEvalsEngine {
       };
 
       if (params.persist !== false) {
-        this.records.unshift(record);
-        if (this.records.length > MAX_EVAL_RECORDS) {
-          this.records.length = MAX_EVAL_RECORDS;
-        }
+        unshiftBounded(this.records, record, MAX_EVAL_RECORDS);
         await this.persistRecordToMastraStore(record);
       }
       return record;

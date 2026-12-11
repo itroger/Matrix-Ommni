@@ -8,22 +8,17 @@ import {
   Globe,
   Lock,
   type LucideProps,
-  MessageSquare,
   Mic,
   Moon,
   PanelLeft,
   PanelRight,
-  Pencil,
   Plus,
-  RefreshCw,
   Search,
   Settings,
   Square,
   Sun,
   Trash2,
-  Undo2,
   Volume2,
-  X,
 } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
 
@@ -31,12 +26,17 @@ import type { ComponentType, SVGProps } from "react";
 // WKWebView render bundle renders pixel-identical UI; re-export here for the
 // existing import sites inside the web app.
 export {
+  ChatIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronIcon,
   CopyIcon,
   MatrixLogoIcon,
+  PencilIcon,
+  RefreshIcon,
   TerminalIcon,
+  UndoIcon,
+  XIcon,
 } from "@matrix-agent/markdown-renderer";
 
 type IconProps = SVGProps<SVGSVGElement>;
@@ -55,11 +55,7 @@ export const SidebarIcon = lucide(PanelLeft, 1.6);
 export const PanelRightIcon = lucide(PanelRight, 1.6);
 export const SendIcon = lucide(ArrowUp, 2);
 export const DiffIcon = lucide(FileDiff, 1.6);
-export const ChatIcon = lucide(MessageSquare, 1.6);
 export const LockIcon = lucide(Lock);
-export const UndoIcon = lucide(Undo2);
-export const RefreshIcon = lucide(RefreshCw, 1.65);
-export const PencilIcon = lucide(Pencil, 1.65);
 export const TrashIcon = lucide(Trash2, 1.65);
 export const MoreHorizontalIcon = lucide(Ellipsis);
 export const FolderIcon = lucide(Folder, 1.65);
@@ -295,7 +291,6 @@ export function modelBrandIcon(
   return source === "MLX" ? GemmaIcon : DeepSeekIcon;
 }
 
-export const XIcon = lucide(X, 2);
 export const SunIcon = lucide(Sun);
 export const MoonIcon = lucide(Moon);
 

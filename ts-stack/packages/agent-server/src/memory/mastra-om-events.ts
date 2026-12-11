@@ -3,6 +3,7 @@ import {
   type OmEvent,
   type OmStreamPart,
 } from "@mastra/core/memory/om-events";
+import { pushBounded } from "@matrix-agent/core-infra";
 
 export type { OmEvent, OmStreamPart };
 
@@ -114,10 +115,7 @@ export class MatrixOmEventTracker {
       event,
     };
 
-    this.events.push(record);
-    while (this.events.length > this.maxEvents) {
-      this.events.shift();
-    }
+    pushBounded(this.events, record, this.maxEvents);
 
     this.byType.set(event.type, (this.byType.get(event.type) ?? 0) + 1);
 

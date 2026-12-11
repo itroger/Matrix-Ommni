@@ -78,6 +78,7 @@
       "required": ["ok"],
       "properties": {
         "ok": { "type": "boolean" },
+        "latencyMs": { "type": "integer", "minimum": 0 },
         "version": { "type": "string" },
         "error": { "type": "string" }
       }
@@ -116,7 +117,7 @@
       "required": ["id", "role"],
       "properties": {
         "id": { "type": "string" },
-        "role": { "type": "string" }
+        "role": { "enum": ["primary", "fast"], "x-swift-type": "String" }
       }
     },
     "OmniHealthEmbeddingFlag": {
@@ -133,20 +134,36 @@
         "endpoint": { "type": ["string", "null"] }
       }
     },
+    "OmniHealthMlxQueue": {
+      "x-swift-nested-in": "OmniHealthStatus",
+      "x-swift-nested-name": "MlxQueue",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["running", "activeLabel", "pendingCount", "completedCount"],
+      "properties": {
+        "running": { "type": "boolean" },
+        "activeLabel": { "type": ["string", "null"] },
+        "pendingCount": { "type": "integer", "minimum": 0 },
+        "completedCount": { "type": "integer", "minimum": 0 }
+      }
+    },
     "OmniHealthServices": {
       "x-swift-nested-in": "OmniHealthStatus",
       "x-swift-nested-name": "Services",
       "type": "object",
       "additionalProperties": false,
-      "required": ["postgres", "mlxLocal", "opencodeV2", "mcpToolsCount"],
+      "required": ["postgres", "mlxLocal", "opencodeV2", "mlxQueue", "sseConnections", "mcpToolsCount"],
       "properties": {
         "postgres": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "mlxLocal": { "$ref": "#/$defs/OmniHealthServiceFlag" },
+        "mlxVlm": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "opencodeV2": { "$ref": "#/$defs/OmniHealthServiceFlag" },
         "cloud": { "$ref": "#/$defs/OmniHealthCloudFlag" },
         "imageGen": { "$ref": "#/$defs/OmniHealthImageGenFlag" },
         "embedding": { "$ref": "#/$defs/OmniHealthEmbeddingFlag" },
         "mlxModels": { "type": "array", "items": { "$ref": "#/$defs/OmniHealthMlxModel" } },
+        "mlxQueue": { "$ref": "#/$defs/OmniHealthMlxQueue" },
+        "sseConnections": { "type": "integer", "minimum": 0 },
         "mcpToolsCount": { "type": "integer" }
       }
     },

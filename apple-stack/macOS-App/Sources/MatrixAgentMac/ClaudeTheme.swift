@@ -1,3 +1,4 @@
+import AgentCoreKit
 import SwiftUI
 
 /// Claude Desktop / Claude Code Warm Dual-Theme Palette (Warm Parchment Light & Warm Obsidian Dark).
@@ -101,10 +102,7 @@ public enum HistoryBucket: String, CaseIterable, Sendable {
     case earlier = "更早"
 
     public static func bucket(for iso: String) -> HistoryBucket {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = formatter.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
-        guard let date else { return .earlier }
+        guard let date = ISO8601.date(from: iso) else { return .earlier }
 
         let cal = Calendar.current
         if cal.isDateInToday(date) { return .today }
@@ -117,10 +115,7 @@ public enum HistoryBucket: String, CaseIterable, Sendable {
     }
 
     public static func relativeTime(for iso: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = formatter.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
-        guard let date else { return "" }
+        guard let date = ISO8601.date(from: iso) else { return "" }
         let sec = max(0, Int(Date().timeIntervalSince(date)))
         if sec < 60 { return "刚刚" }
         let min = sec / 60

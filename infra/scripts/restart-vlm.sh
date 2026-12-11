@@ -8,62 +8,21 @@
 # it hosts one model at a time, so switching weights requires a restart.
 set -euo pipefail
 
-export PATH="$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-LOG_DIR="$HOME/Library/Logs/matrix-agent"
-mkdir -p "$LOG_DIR"
-
-if [ -f "$ROOT_DIR/.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT_DIR/.env"
-  set +a
-fi
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
 
 PORT="${MLX_VLM_PORT:-8083}"
 MODEL="${1:-${MLX_VLM_MODEL:-mlx-community/flux-3-image-klein-pup-4bit}}"
 PID_FILE="$LOG_DIR/mlx-vlm.pid"
 LOG_FILE="$LOG_DIR/mlx-vlm.log"
 
-# Only kill processes LISTENing on the port (same rationale as restart-mlx.sh).
-listeners_on_port() {
-  lsof -ti "tcp:${PORT}" -sTCP:LISTEN 2>/dev/null || true
-}
-
 echo "Stopping existing mlx_vlm.server on :${PORT}..."
-if [ -f "$PID_FILE" ]; then
-  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ -n "$OLD_PID" ]; then
-    kill "$OLD_PID" 2>/dev/null || true
-  fi
-fi
-for pid in $(listeners_on_port); do
-  kill "$pid" 2>/dev/null || true
-done
-for _ in $(seq 1 15); do
-  if [ -z "$(listeners_on_port)" ]; then
-    break
-  fi
-  sleep 1
-done
-if [ -n "$(listeners_on_port)" ]; then
-  echo "Port :${PORT} still occupied after SIGTERM; escalating to SIGKILL..."
-  for pid in $(listeners_on_port); do
-    kill -9 "$pid" 2>/dev/null || true
-  done
-  for _ in $(seq 1 5); do
-    if [ -z "$(listeners_on_port)" ]; then
-      break
-    fi
-    sleep 1
-  done
-  if [ -n "$(listeners_on_port)" ]; then
-    echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port | tr '\n' ' '))"
-    exit 1
-  fi
-fi
+stop_pid_file "$PID_FILE"
+force_stop_port "$PORT" 15 || {
+  echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port "$PORT" | tr '\n' ' '))"
+  exit 1
+}
 
 echo "Starting mlx_vlm.server on :${PORT} (model: ${MODEL})..."
 if command -v mlx_vlm.server >/dev/null 2>&1; then

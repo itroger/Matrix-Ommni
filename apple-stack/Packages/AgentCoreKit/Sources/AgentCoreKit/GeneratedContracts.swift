@@ -1681,15 +1681,18 @@ public struct WorkspaceListResponse: Codable, Sendable, Equatable {
 public struct OmniHealthStatus: Codable, Sendable, Equatable {
     public struct ServiceFlag: Codable, Sendable, Equatable {
         public let ok: Bool
+        public let latencyMs: Int?
         public let version: String?
         public let error: String?
 
         public init(
             ok: Bool,
+            latencyMs: Int? = nil,
             version: String? = nil,
             error: String? = nil
         ) {
             self.ok = ok
+            self.latencyMs = latencyMs
             self.version = version
             self.error = error
         }
@@ -1763,33 +1766,60 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.endpoint = endpoint
         }
     }
+    public struct MlxQueue: Codable, Sendable, Equatable {
+        public let running: Bool
+        public let activeLabel: String?
+        public let pendingCount: Int
+        public let completedCount: Int
+
+        public init(
+            running: Bool,
+            activeLabel: String? = nil,
+            pendingCount: Int,
+            completedCount: Int
+        ) {
+            self.running = running
+            self.activeLabel = activeLabel
+            self.pendingCount = pendingCount
+            self.completedCount = completedCount
+        }
+    }
     public struct Services: Codable, Sendable, Equatable {
         public let postgres: ServiceFlag
         public let mlxLocal: ServiceFlag
+        public let mlxVlm: ServiceFlag?
         public let opencodeV2: ServiceFlag
         public let cloud: CloudFlag?
         public let imageGen: ImageGenFlag?
         public let embedding: EmbeddingFlag?
         public let mlxModels: [MlxModel]?
+        public let mlxQueue: MlxQueue
+        public let sseConnections: Int
         public let mcpToolsCount: Int
 
         public init(
             postgres: ServiceFlag,
             mlxLocal: ServiceFlag,
+            mlxVlm: ServiceFlag? = nil,
             opencodeV2: ServiceFlag,
             cloud: CloudFlag? = nil,
             imageGen: ImageGenFlag? = nil,
             embedding: EmbeddingFlag? = nil,
             mlxModels: [MlxModel]? = nil,
+            mlxQueue: MlxQueue,
+            sseConnections: Int,
             mcpToolsCount: Int
         ) {
             self.postgres = postgres
             self.mlxLocal = mlxLocal
+            self.mlxVlm = mlxVlm
             self.opencodeV2 = opencodeV2
             self.cloud = cloud
             self.imageGen = imageGen
             self.embedding = embedding
             self.mlxModels = mlxModels
+            self.mlxQueue = mlxQueue
+            self.sseConnections = sseConnections
             self.mcpToolsCount = mcpToolsCount
         }
     }

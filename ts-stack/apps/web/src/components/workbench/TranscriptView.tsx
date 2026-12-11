@@ -1,20 +1,18 @@
 "use client";
 
 import {
-  CollapsibleUserText,
+  AssistantTurnRow,
   CopyButton,
   IconActionButton,
   isImageTool,
-  PartsTimeline,
-  ThinkingDots,
+  UserTurnRow,
 } from "@matrix-agent/markdown-renderer";
 import type {
-  ChatAttachment,
   CodeDiffPayload,
   FormRequest,
   InteractionMode,
 } from "@matrix-agent/shared-types";
-import { displayModelLabel } from "@matrix-agent/shared-types";
+import { displayModelLabel, formatClock, formatElapsedMs } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { TranscriptEntry } from "@matrix-agent/client-sdk";
 import { cn } from "../../lib/cn.ts";
@@ -23,80 +21,11 @@ import {
   ChevronDownIcon,
   DiffIcon,
   MatrixLogoIcon,
-  PencilIcon,
   RefreshIcon,
   StopIcon,
-  UndoIcon,
   VolumeIcon,
 } from "../icons.tsx";
 import { FormBanner } from "./FormBanner.tsx";
-
-function formatClock(iso?: string, ms?: number): string {
-  const date = ms ? new Date(ms) : iso ? new Date(iso) : null;
-  if (!date || Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function formatAttachmentSize(bytes = 0): string {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-const SAFE_INLINE_IMAGE_MIME =
-  /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|ico)$/i;
-
-/**
- * Inline rendering of attachments uploaded with a user message: raster images
- * show as thumbnails, everything else (including SVG, which can carry scripts)
- * renders as a non-inline file chip. Mirrors the Composer's attachment bar.
- */
-function UserAttachmentList({
-  attachments,
-  entryId,
-}: {
-  attachments: ChatAttachment[];
-  entryId: string;
-}) {
-  return (
-    <div className="flex max-w-[92%] flex-wrap justify-end gap-2 sm:max-w-[85%]">
-      {attachments.map((attachment, index) =>
-        SAFE_INLINE_IMAGE_MIME.test(attachment.mime.trim()) ? (
-          <a
-            key={`${entryId}-att-${index}`}
-            href={`data:${attachment.mime};base64,${attachment.data}`}
-            target="_blank"
-            rel="noreferrer"
-            title={attachment.name}
-            className="block overflow-hidden rounded-xl border border-border transition-opacity hover:opacity-90"
-          >
-            <img
-              src={`data:${attachment.mime};base64,${attachment.data}`}
-              alt={attachment.name}
-              className="max-h-44 max-w-[220px] object-cover"
-            />
-          </a>
-        ) : (
-          <div
-            key={`${entryId}-att-${index}`}
-            title={attachment.name}
-            className="flex h-11 max-w-full items-center gap-2 rounded-xl border border-border bg-sidebar/70 px-3 py-1.5 text-ink-muted sm:max-w-[220px]"
-          >
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface font-mono text-[9px] font-semibold uppercase text-ink-dim">
-              {attachment.name.split(".").pop()?.slice(0, 4) || "file"}
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-xs text-ink">{attachment.name}</span>
-              <span className="block font-mono text-[10px] text-ink-dim">
-                {formatAttachmentSize(attachment.size)}
-              </span>
-            </span>
-          </div>
-        ),
-      )}
-    </div>
-  );
-}
 
 function DiffChips({
   diffs,
@@ -143,8 +72,14 @@ const SystemRow = memo(function SystemRow({ entry }: { entry: TranscriptEntry })
 
 interface UserRowProps {
   entry: TranscriptEntry;
+  idx: number;
   isRunning: boolean;
+  isEditing: boolean;
+  editingText: string;
   onStartEdit: (idx: number, content: string) => void;
+  onCancelEdit: () => void;
+  onEditingTextChange: (text: string) => void;
+  onCommitEdit: (idx: number) => void;
   onRecallMessage: (idx: number) => void;
 }
 
@@ -152,30 +87,28 @@ const UserRow = memo(function UserRow({
   entry,
   idx,
   isRunning,
+  isEditing,
+  editingText,
   onStartEdit,
+  onCancelEdit,
+  onEditingTextChange,
+  onCommitEdit,
   onRecallMessage,
-}: UserRowProps & { idx: number }) {
-  const attachments = entry.attachments ?? [];
+}: UserRowProps) {
   return (
-    <div className="group flex flex-col items-end gap-1">
-      {entry.content.trim().length > 0 && (
-        <div className="max-w-[92%] rounded-2xl sm:max-w-[85%] rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink">
-          <CollapsibleUserText text={entry.content} />
-        </div>
-      )}
-      {attachments.length > 0 && (
-        <UserAttachmentList attachments={attachments} entryId={entry.id} />
-      )}
-      <div className="flex items-center gap-0.5 pr-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100">
-        <IconActionButton label="编辑" disabled={isRunning} onClick={() => onStartEdit(idx, entry.content)}>
-          <PencilIcon className="h-3.5 w-3.5" />
-        </IconActionButton>
-        <CopyButton text={entry.content} />
-        <IconActionButton label="撤回" onClick={() => onRecallMessage(idx)}>
-          <UndoIcon className="h-3.5 w-3.5" />
-        </IconActionButton>
-      </div>
-    </div>
+    <UserTurnRow
+      content={entry.content}
+      entryId={entry.id}
+      attachments={entry.attachments ?? []}
+      isRunning={isRunning}
+      isEditing={isEditing}
+      editingText={editingText}
+      onStartEdit={() => onStartEdit(idx, entry.content)}
+      onCancelEdit={onCancelEdit}
+      onEditingTextChange={onEditingTextChange}
+      onCommitEdit={() => onCommitEdit(idx)}
+      onRecall={() => onRecallMessage(idx)}
+    />
   );
 });
 
@@ -202,126 +135,80 @@ const AssistantRow = memo(function AssistantRow({
   onRegenerateMessage,
   onSpeakMessage,
 }: AssistantRowProps) {
-  const elapsedSec =
-    entry.startedAtMs && entry.completedAtMs
-      ? `${Math.max(0.1, (entry.completedAtMs - entry.startedAtMs) / 1000).toFixed(1)}s`
-      : "";
+  const elapsedSec = formatElapsedMs(entry.startedAtMs, entry.completedAtMs);
   const hasImageTool = entry.parts.some(
     (part) => part.kind === "tool" && isImageTool(part),
   );
-  const hasTextPart = entry.parts.some(
-    (part) => part.kind === "text" && part.text.trim().length > 0,
-  );
-  const hasVisiblePart = entry.parts.some(
-    (part) =>
-      part.kind === "tool" ||
-      ((part.kind === "text" || part.kind === "reasoning") &&
-        part.text.trim().length > 0),
-  );
-  const showNoTextNote =
-    !hasTextPart &&
-    !entry.error &&
-    !entry.streaming &&
-    !entry.parts.some((part) => part.kind === "tool" && isImageTool(part));
   const copyText = hasImageTool
     ? ""
     : entry.parts
         .filter((part) => part.kind === "text")
         .map((part) => part.text)
         .join("\n\n");
+  const clock = formatClock(entry.createdAt, entry.completedAtMs);
 
-  // Claude-Style Editorial Assistant Turn
-  return (
-    <div className="group">
-      <div className="min-w-0 flex-1">
-        <PartsTimeline
-          parts={entry.parts}
-          elapsedSec={elapsedSec}
-          streaming={entry.streaming}
-          startedAtMs={entry.startedAtMs}
-          hideRunningQuestion={Boolean(pendingForm)}
-        />
-        {entry.streaming && !hasVisiblePart && (
-          <ThinkingDots label="正在思考…" startedAtMs={entry.startedAtMs} />
-        )}
-        <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
-        {showNoTextNote && (
-          <div className="mb-3 rounded-xl border border-border/70 bg-sidebar/60 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-dim">
-            {entry.interrupted
-              ? "本轮已中断，未生成文字回答。上方保留了思考过程与工具调用。"
-              : "本轮未生成文字回答。上方保留了思考过程与工具调用。"}
-          </div>
-        )}
-
-        {entry.error && (
-          <div className="mt-2 flex items-start justify-between gap-3 rounded-xl border border-crimson/35 bg-crimson/8 px-3.5 py-2.5 text-xs text-crimson">
-            <span className="min-w-0 break-words leading-relaxed">
-              <strong className="mr-1.5 font-semibold">生成失败</strong>
-              <span className="font-mono">{entry.error}</span>
+  const actions = (
+    <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      {copyText.length > 0 && <CopyButton text={copyText} />}
+      {copyText.length > 0 && onSpeakMessage && (
+        <IconActionButton
+          label={
+            speakingMessageId === entry.id
+              ? "停止朗读"
+              : loadingTtsMessageId === entry.id
+                ? "正在合成…"
+                : "朗读"
+          }
+          disabled={loadingTtsMessageId === entry.id}
+          onClick={() => onSpeakMessage(entry.id, copyText)}
+        >
+          {speakingMessageId === entry.id ? (
+            <StopIcon className="h-3.5 w-3.5 text-terracotta" />
+          ) : (
+            <VolumeIcon className="h-3.5 w-3.5" />
+          )}
+        </IconActionButton>
+      )}
+      <IconActionButton
+        label="重做"
+        disabled={isRunning}
+        onClick={() => onRegenerateMessage(idx)}
+      >
+        <RefreshIcon className="h-3.5 w-3.5" />
+      </IconActionButton>
+      <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
+        <span className={entry.mode === "code" ? "text-amber" : "text-terracotta"}>
+          {entry.mode === "code" ? "Code" : "Chat"}
+        </span>
+        {entry.modelId && <span>· {displayModelLabel(entry.modelId)}</span>}
+        {elapsedSec && <span>· {elapsedSec}</span>}
+        {entry.usage &&
+          entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
+            <span>
+              · {(entry.usage.promptTokens + entry.usage.completionTokens).toLocaleString()} tok
             </span>
-            {!isRunning && (
-              <button
-                type="button"
-                onClick={() => onRegenerateMessage(idx)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-crimson/35 px-2 py-0.5 font-medium hover:bg-crimson/12 cursor-pointer"
-              >
-                <RefreshIcon className="h-3 w-3" />
-                重试
-              </button>
-            )}
-          </div>
-        )}
-
-        {!entry.streaming && (
-          <div className="mt-2.5 flex flex-col gap-1.5">
-            {/* Actions first (most used), then quiet metadata */}
-            <div className="flex flex-wrap items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-              {copyText.length > 0 && <CopyButton text={copyText} />}
-              {copyText.length > 0 && onSpeakMessage && (
-                <IconActionButton
-                  label={
-                    speakingMessageId === entry.id
-                      ? "停止朗读"
-                      : loadingTtsMessageId === entry.id
-                        ? "正在合成…"
-                        : "朗读"
-                  }
-                  disabled={loadingTtsMessageId === entry.id}
-                  onClick={() => onSpeakMessage(entry.id, copyText)}
-                >
-                  {speakingMessageId === entry.id ? (
-                    <StopIcon className="h-3.5 w-3.5 text-terracotta" />
-                  ) : (
-                    <VolumeIcon className="h-3.5 w-3.5" />
-                  )}
-                </IconActionButton>
-              )}
-              <IconActionButton
-                label="重做"
-                disabled={isRunning}
-                onClick={() => onRegenerateMessage(idx)}
-              >
-                <RefreshIcon className="h-3.5 w-3.5" />
-              </IconActionButton>
-              <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
-                <span className={entry.mode === "code" ? "text-amber" : "text-terracotta"}>
-                  {entry.mode === "code" ? "Code" : "Chat"}
-                </span>
-                {entry.modelId && <span>· {displayModelLabel(entry.modelId)}</span>}
-                {elapsedSec && <span>· {elapsedSec}</span>}
-                {entry.usage &&
-                  entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
-                    <span>
-                      · {(entry.usage.promptTokens + entry.usage.completionTokens).toLocaleString()} tok
-                    </span>
-                  )}
-                <span>· {formatClock(entry.createdAt, entry.completedAtMs)}</span>
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        {clock && <span>· {clock}</span>}
+      </span>
     </div>
+  );
+
+  return (
+    <AssistantTurnRow
+      parts={entry.parts}
+      elapsedSec={elapsedSec}
+      streaming={entry.streaming}
+      startedAtMs={entry.startedAtMs}
+      error={entry.error}
+      interrupted={entry.interrupted}
+      hideRunningQuestion={Boolean(pendingForm)}
+      extra={
+        <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
+      }
+      actions={actions}
+      onRetry={() => onRegenerateMessage(idx)}
+      retryDisabled={isRunning}
+    />
   );
 });
 
@@ -396,21 +283,17 @@ export function TranscriptView({
   const lastUserIdRef = useRef<string | undefined>(undefined);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingText, setEditingText] = useState("");
-  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Stable identities: these are passed into memoized rows, so they must not
   // change on every TranscriptView render (which happens per SSE token).
   const startEdit = useCallback((idx: number, content: string) => {
     setEditingIndex(idx);
     setEditingText(content);
-    requestAnimationFrame(() => {
-      const el = editTextareaRef.current;
-      if (!el) return;
-      el.focus();
-      el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
-      el.setSelectionRange(content.length, content.length);
-    });
+  }, []);
+
+  const cancelEdit = useCallback(() => {
+    setEditingIndex(null);
+    setEditingText("");
   }, []);
 
   const commitEdit = useCallback(
@@ -511,72 +394,18 @@ export function TranscriptView({
 
           // Claude-Style Soft Warm Rounded User Message Card with Edit, Copy & Recall
           if (entry.role === "user") {
-            const isEditing = editingIndex === idx;
-            if (isEditing) {
-              return (
-                <div key={entry.id} className="flex justify-end">
-                  <div className="w-full max-w-[92%] rounded-2xl sm:max-w-[85%] border border-terracotta/50 bg-surface p-3 shadow-sm ring-2 ring-terracotta/15">
-                    <textarea
-                      ref={editTextareaRef}
-                      rows={2}
-                      value={editingText}
-                      onChange={(e) => {
-                        setEditingText(e.target.value);
-                        e.target.style.height = "auto";
-                        e.target.style.height = `${Math.min(e.target.scrollHeight, 260)}px`;
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          setEditingIndex(null);
-                          return;
-                        }
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          commitEdit(idx);
-                        }
-                      }}
-                      className="max-h-64 w-full resize-none bg-transparent text-[15px] leading-relaxed text-ink focus:outline-none"
-                    />
-                    <div className="mt-2 flex items-center justify-between gap-2 pt-1.5 border-t border-border/60">
-                      <span className="text-[11px] text-ink-dim">
-                        修改后将重新生成此条及之后的回复
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditingIndex(null)}
-                          className="rounded-lg border border-border px-2.5 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!editingText.trim()}
-                          onClick={() => commitEdit(idx)}
-                          className={cn(
-                            "rounded-lg px-3 py-1 text-xs font-medium transition-colors",
-                            editingText.trim()
-                              ? "bg-terracotta text-terracotta-fg hover:bg-terracotta-hover cursor-pointer"
-                              : "bg-surface-hover text-ink-dim opacity-50 cursor-not-allowed",
-                          )}
-                        >
-                          保存并发送
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            }
-
             return (
               <UserRow
                 key={entry.id}
                 entry={entry}
                 idx={idx}
                 isRunning={isRunning}
+                isEditing={editingIndex === idx}
+                editingText={editingText}
                 onStartEdit={startEdit}
+                onCancelEdit={cancelEdit}
+                onEditingTextChange={setEditingText}
+                onCommitEdit={commitEdit}
                 onRecallMessage={onRecallMessage}
               />
             );

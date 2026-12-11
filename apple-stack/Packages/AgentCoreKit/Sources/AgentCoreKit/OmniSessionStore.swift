@@ -513,7 +513,7 @@ public final class OmniSessionStore {
                     diffs: [],
                     streaming: false,
                     error: nil,
-                    createdAt: ISO8601DateFormatter().string(from: Date()),
+                    createdAt: ISO8601.nowString(),
                     pending: true
                 )
             )
@@ -785,7 +785,7 @@ public final class OmniSessionStore {
                 diffs: [],
                 streaming: true,
                 error: nil,
-                createdAt: ISO8601DateFormatter().string(from: Date())
+                createdAt: ISO8601.nowString()
             )
         )
         return transcript.count - 1
@@ -795,7 +795,7 @@ public final class OmniSessionStore {
         _ parts: [TranscriptPart],
         reason: String
     ) -> [TranscriptPart] {
-        let completedAt = ISO8601DateFormatter().string(from: Date())
+        let completedAt = ISO8601.nowString()
         return parts.map { part in
             guard part.kind == .tool, part.status == .running else { return part }
             return TranscriptPart(
@@ -889,7 +889,7 @@ public final class OmniSessionStore {
                         diffs: [],
                         streaming: true,
                         error: nil,
-                        createdAt: ISO8601DateFormatter().string(from: Date())
+                        createdAt: ISO8601.nowString()
                     )
                 )
             }
@@ -954,7 +954,7 @@ public final class OmniSessionStore {
                 transcript[idx].streaming = false
                 transcript[idx].finish = finish
                 transcript[idx].interrupted = interrupted ?? false
-                transcript[idx].completedAt = ISO8601DateFormatter().string(from: Date())
+                transcript[idx].completedAt = ISO8601.nowString()
                 transcript[idx].usage = usage
                 if let errorMessage { transcript[idx].error = errorMessage }
             } else {
@@ -971,8 +971,8 @@ public final class OmniSessionStore {
                         diffs: [],
                         streaming: false,
                         error: errorMessage,
-                        createdAt: ISO8601DateFormatter().string(from: Date()),
-                        completedAt: ISO8601DateFormatter().string(from: Date()),
+                        createdAt: ISO8601.nowString(),
+                        completedAt: ISO8601.nowString(),
                         usage: usage
                     )
                 )
@@ -1006,7 +1006,7 @@ public final class OmniSessionStore {
                     diffs: [],
                     streaming: false,
                     error: nil,
-                    createdAt: ISO8601DateFormatter().string(from: Date()),
+                    createdAt: ISO8601.nowString(),
                     pending: true,
                     turnMessageId: messageId
                 )

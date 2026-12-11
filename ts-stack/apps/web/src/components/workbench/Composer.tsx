@@ -1,7 +1,7 @@
 "use client";
 
 import type { ChatWorkspaceSkillSummary, WorkspaceListResponse } from "@matrix-agent/client-sdk";
-import { formatModelDisplayName } from "@matrix-agent/shared-types";
+import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type {
   ChatAttachment,
   InteractionMode,
@@ -868,7 +868,7 @@ export const Composer = memo(function Composer({
   };
 
   const fallbackLocalModels: Array<{ id: string; role: "primary" | "fast" }> = [
-    { id: "mlx-community/gemma-4-12B-it-8bit", role: "primary" },
+    { id: DEFAULT_MLX_MODEL, role: "primary" },
   ];
   const availableLocalModels = localModels.length > 0 ? localModels : fallbackLocalModels;
   const effectiveLocalModelId = localModelId ?? availableLocalModels[0]!.id;

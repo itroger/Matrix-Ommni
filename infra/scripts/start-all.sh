@@ -1,29 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export PATH="$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-LOG_DIR="$HOME/Library/Logs/matrix-agent"
-mkdir -p "$LOG_DIR"
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
 
 MAC_APP_DIR="$ROOT_DIR/apple-stack/macOS-App"
 MAC_APP_BUNDLE="$MAC_APP_DIR/dist/Matrix Agent.app"
-
-# Load .env if present
-if [ -f "$ROOT_DIR/.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT_DIR/.env"
-  set +a
-fi
 
 MLX_PORT="${MLX_PORT:-8080}"
 OPENCODE_PORT="${OPENCODE_PORT:-4096}"
 SERVER_PORT="${OMNI_PORT:-3000}"
 WEB_PORT="${WEB_PORT:-3001}"
-MLX_BOOT_MODEL="${MLX_BOOT_MODEL:-mlx-community/gemma-4-12B-it-8bit}"
+MLX_BOOT_MODEL="${MLX_BOOT_MODEL:-$MATRIX_DEFAULT_MLX_MODEL}"
 MLX_EMBEDDING_PORT="${MLX_EMBEDDING_PORT:-8081}"
 MLX_EMBEDDING_MODEL="${MLX_EMBEDDING_MODEL:-mlx-community/embeddinggemma-2-8bit}"
 
@@ -48,28 +37,6 @@ opencode_ready() {
   status="$(curl -s -o /dev/null -w '%{http_code}' \
     "http://127.0.0.1:${OPENCODE_PORT}/api/info" 2>/dev/null || true)"
   [ "$status" = "200" ] || [ "$status" = "401" ]
-}
-
-# Kill any process listening on a local port so a fresh instance started from
-# current source can bind it. `-sTCP:LISTEN` avoids killing apps/clients that
-# only hold client connections to the port.
-stop_port_listener() {
-  local port="$1"
-  lsof -ti "tcp:${port}" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
-}
-
-# Wait until a local port is free (bounded), so a restart never races the old
-# process still releasing the listener.
-wait_port_free() {
-  local port="$1"
-  local tries="${2:-20}"
-  for _ in $(seq 1 "$tries"); do
-    if ! lsof -ti "tcp:${port}" -sTCP:LISTEN >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 0.5
-  done
-  return 1
 }
 
 echo "◈ Matrix Agent — One-Click Stack Startup (CLI + Web + macOS)"
@@ -198,7 +165,7 @@ if opencode_ready && ! opencode_needs_service_restart; then
 elif command -v opencode >/dev/null 2>&1; then
   if opencode_needs_service_restart; then
     echo "  [2/6] Restarting OpenCode 2.x Serve on :${OPENCODE_PORT} with --service (enables auth discovery)..."
-    stop_port_listener "$OPENCODE_PORT"
+    stop_port_listeners "$OPENCODE_PORT"
     wait_port_free "$OPENCODE_PORT" || true
   else
     echo "  [2/6] Starting OpenCode 2.x Serve on :${OPENCODE_PORT}..."
@@ -234,7 +201,7 @@ if [ -f "$LOG_DIR/agent-server.pid" ]; then
   kill "$(cat "$LOG_DIR/agent-server.pid")" 2>/dev/null || true
   rm -f "$LOG_DIR/agent-server.pid"
 fi
-stop_port_listener "$SERVER_PORT"
+stop_port_listeners "$SERVER_PORT"
 if wait_port_free "$SERVER_PORT"; then
   echo "  [3/6] Starting agent-server on :${SERVER_PORT} (latest code)..."
   nohup bun run --cwd "$ROOT_DIR/ts-stack/packages/agent-server" start \
@@ -299,7 +266,7 @@ else
     kill "$(cat "$LOG_DIR/web.pid")" 2>/dev/null || true
     rm -f "$LOG_DIR/web.pid"
   fi
-  stop_port_listener "$WEB_PORT"
+  stop_port_listeners "$WEB_PORT"
   wait_port_free "$WEB_PORT" || true
   echo "  [4/6] Starting web workbench on :${WEB_PORT} (latest code)..."
   # Bind to loopback only: binding 0.0.0.0 would expose the workbench (and any

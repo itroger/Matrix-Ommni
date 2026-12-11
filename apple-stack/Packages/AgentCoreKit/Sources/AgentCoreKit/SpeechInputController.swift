@@ -3,8 +3,11 @@ import Foundation
 import Observation
 import Speech
 
-/// Native speech-to-text aligned with the Web workbench's
-/// `useSpeechRecognition` hook (ts-stack/apps/web/src/hooks):
+/// Cross-platform on-device speech-to-text controller shared by the iOS and
+/// macOS apps.
+///
+/// Behavior matches the Web workbench's `useSpeechRecognition` hook
+/// (ts-stack/apps/web/src/hooks):
 /// - zh-CN locale, click-to-toggle session
 /// - live partial transcripts while listening
 /// - auto-restart when the engine cuts the stream (Speech.framework caps a
@@ -12,18 +15,16 @@ import Speech
 /// - zh-CN user-facing error copy (mic denied, no mic, service unavailable)
 /// - `cleanMandarinText` collapses whitespace between CJK characters
 ///
-/// Ported from the iOS app's `SpeechInputController`, minus `AVAudioSession`
-/// (no audio-session categories on macOS). On-device recognition is
-/// preferred whenever the recognizer reports `supportsOnDeviceRecognition`
-/// (Apple Silicon Macs with downloaded zh-CN assets), keeping voice input
-/// fully offline; Macs without on-device models fall back to the
-/// server-backed engine instead of hard-failing.
+/// On iOS the controller manages `AVAudioSession`; macOS has no audio-session
+/// categories, so those calls are compiled out.
 @Observable
 @MainActor
 public final class SpeechInputController {
     public private(set) var isRecording = false
     /// Web `speech.supported` parity: false hides the mic button entirely.
     public private(set) var supported: Bool
+    /// Latest transcript, kept for the simple iOS `toggleRecording` API.
+    public private(set) var transcript = ""
     /// Last fatal error message (user-facing, zh-CN), or nil.
     public private(set) var errorMessage: String?
 
@@ -166,11 +167,40 @@ public final class SpeechInputController {
         }
     }
 
+    // MARK: - Simple API (iOS composer parity)
+
+    /// Simple toggle that reports the live transcript as it is recognized.
+    public func toggleRecording(onTextUpdate: @escaping @MainActor (String) -> Void) {
+        if isRecording {
+            stopRecording()
+        } else {
+            startRecording(onTextUpdate: onTextUpdate)
+        }
+    }
+
+    /// Simple start that reports the live transcript as it is recognized.
+    public func startRecording(onTextUpdate: @escaping @MainActor (String) -> Void) {
+        startRecording(
+            onUpdate: { [weak self] text in
+                self?.transcript = text
+                onTextUpdate(text)
+            },
+            onFinish: { [weak self] text in
+                self?.transcript = text
+                if !text.isEmpty { onTextUpdate(text) }
+            }
+        )
+    }
+
     // MARK: - Engine lifecycle
 
     private func beginSession() {
         stopEngineAndTask()
         do {
+            #if os(iOS)
+            try activateAudioSession()
+            #endif
+
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
             // No mic plugged in (or zero-channel input): Web `audio-capture`
@@ -183,9 +213,9 @@ public final class SpeechInputController {
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
-            // Prefer on-device recognition (iOS parity: offline, no audio
-            // leaves the Mac) when the recognizer reports support — Apple
-            // Silicon Macs with the zh-CN speech assets downloaded.
+            // Prefer on-device recognition (offline, no audio leaves the
+            // device) when the recognizer reports support — Apple Silicon
+            // Macs / iOS devices with the zh-CN speech assets downloaded.
             // `supportsOnDeviceRecognition` can be true while the assets
             // are not actually present, in which case every round dies
             // instantly (error 203 Retry); `handleRecognition` then falls
@@ -238,6 +268,7 @@ public final class SpeechInputController {
         }
         if let rawText {
             latestTranscript = Self.cleanMandarinText(rawText)
+            transcript = sessionText
             onUpdate?(sessionText)
         }
 
@@ -245,7 +276,7 @@ public final class SpeechInputController {
         // A round died without recognizing anything. One blip is tolerated
         // (restart, Web parity — transient network hiccup etc.); two in a
         // row means the engine is unusable — typically the on-device zh-CN
-        // assets not actually present on this Mac (error 203 retry loops).
+        // assets not actually present on this device (error 203 retry loops).
         // Fall back to the server engine once per session; if that fails
         // too, surface the error and end instead of restarting forever.
         if failed, (rawText ?? "").isEmpty {
@@ -304,6 +335,7 @@ public final class SpeechInputController {
         }
         committedBase = ""
         latestTranscript = ""
+        transcript = full
         let text = full
         let handler = onFinish
         onUpdate = nil
@@ -322,7 +354,24 @@ public final class SpeechInputController {
         recognitionRequest = nil
         recognitionRequestBox = nil
         recognitionTask = nil
+        #if os(iOS)
+        deactivateAudioSession()
+        #endif
     }
+
+    // MARK: - Audio session (iOS only)
+
+    #if os(iOS)
+    private func activateAudioSession() throws {
+        let audioSession = AVAudioSession.sharedInstance()
+        try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
+        try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+    }
+
+    private func deactivateAudioSession() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    #endif
 
     // MARK: - CJK-aware joining
 

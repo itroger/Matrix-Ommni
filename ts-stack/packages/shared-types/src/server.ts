@@ -13,6 +13,7 @@ export {
   OmniHealthServiceFlagSchema,
   OmniHealthCloudFlagSchema,
   OmniHealthMlxModelSchema,
+  OmniHealthMlxQueueSchema,
   OmniHealthServicesSchema,
   OmniHealthStatusSchema,
 } from "./generated/contracts.ts";
@@ -26,6 +27,7 @@ export type {
   OmniHealthServiceFlag,
   OmniHealthCloudFlag,
   OmniHealthMlxModel,
+  OmniHealthMlxQueue,
   OmniHealthServices,
   OmniHealthStatus,
 } from "./generated/contracts.ts";

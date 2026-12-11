@@ -527,6 +527,87 @@ export class MastraChatEngine {
   }
 
   /**
+   * Runs `fn` under the MLX serial-model guard, loading/swapping local weights
+   * first. The idle deadline is suspended while waiting in the queue and while
+   * loading, then resumed once generation starts. Shared by every orchestration
+   * path (`generateStructured` / `streamStructured` / `streamVNext` /
+   * `handleMessage`).
+   */
+  private async runWithModelGuard<T>(
+    resolved: ResolvedModel,
+    label: string,
+    deadline: TurnDeadline,
+    signal: AbortSignal | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    deadline.suspend();
+    let deadlineResumed = false;
+    const resumeDeadlineOnce = () => {
+      if (!deadlineResumed) {
+        deadlineResumed = true;
+        deadline.resume();
+      }
+    };
+
+    try {
+      return await this.deps.modelRouter.executeWithGuard(
+        resolved,
+        label,
+        async () => {
+          // The servers host one MLX model at a time; swap weights while
+          // holding the queue lock so a concurrent turn cannot change it
+          // mid-generation.
+          if (resolved.isLocal) {
+            if (resolved.provider === "mlx-vlm") {
+              await this.deps.vlmModels.ensureLoaded(resolved.modelId);
+            } else {
+              await this.deps.localModels.ensureLoaded(resolved.modelId);
+            }
+          }
+          resumeDeadlineOnce();
+          return fn();
+        },
+        { priority: "normal", signal },
+      );
+    } finally {
+      resumeDeadlineOnce();
+    }
+  }
+
+  /** Drops orphaned tool-part entries for a completed/aborted turn. */
+  private clearToolParts(sessionId: string): void {
+    for (const key of Array.from(this.mastraToolParts.keys())) {
+      if (key.startsWith(`${sessionId}:`)) {
+        this.mastraToolParts.delete(key);
+      }
+    }
+  }
+
+  /** Cloud turns keep the larger floor; local MLX uses the configured cap. */
+  private maxOutputTokensFor(resolved: ResolvedModel): number {
+    return resolved.isLocal
+      ? this.deps.config.MLX_MAX_TOKENS
+      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+  }
+
+  /** Wraps a stream so each yield refreshes the idle deadline and honors abort. */
+  private wrapTurnStream<T>(
+    source: AsyncIterable<T>,
+    deadline: TurnDeadline,
+    signal: AbortSignal | undefined,
+  ): AsyncIterable<T> {
+    return {
+      async *[Symbol.asyncIterator]() {
+        for await (const item of source) {
+          deadline.touch();
+          if (signal?.aborted) break;
+          yield item;
+        }
+      },
+    };
+  }
+
+  /**
    * Executes a non-streaming `Agent.generate()` call on the singleton `Mastra`
    * agent with Zod (or JSON Schema) structured output validation (`structuredOutput`).
    */
@@ -560,75 +641,44 @@ export class MastraChatEngine {
     const toolsets: ToolsetsInput =
       Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
 
-    const maxTokens = resolved.isLocal
-      ? this.deps.config.MLX_MAX_TOKENS
-      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+    const maxTokens = this.maxOutputTokensFor(resolved);
 
     const managedAgent = this.mastra.getAgent("matrixChat");
     const structuredOutput = this.buildStructuredOutputOptions(options);
 
-    const runGenerate = async (): Promise<StructuredGenerateResult<TOutput>> => {
-      deadline.suspend();
-      let deadlineResumed = false;
-      const resumeDeadlineOnce = () => {
-        if (!deadlineResumed) {
-          deadlineResumed = true;
-          deadline.resume();
-        }
-      };
-
-      try {
-        return await this.deps.modelRouter.executeWithGuard(
-          resolved,
-          `mastra:structured:generate:${sessionId}`,
-          async () => {
-            if (resolved.isLocal) {
-              if (resolved.provider === "mlx-vlm") {
-                await this.deps.vlmModels.ensureLoaded(resolved.modelId);
-              } else {
-                await this.deps.localModels.ensureLoaded(resolved.modelId);
-              }
-            }
-            resumeDeadlineOnce();
-
-            const result = await managedAgent.generate(options.prompt, {
-              requestContext,
-              structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
-              toolsets,
-              maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
-              ...(options.session
-                ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
-                : {}),
-              modelSettings: {
-                maxOutputTokens: maxTokens,
-                maxRetries: resolved.isLocal ? 0 : 2,
-              },
-              abortSignal: deadline.signal,
-            });
-
-            return {
-              object: result.object as TOutput,
-              text: result.text,
-              modelId: resolved.modelId,
-              provider: resolved.provider,
-              usage: normalizeUsage(result.usage),
-            };
-          },
-          { priority: "normal", signal: options.signal },
-        );
-      } finally {
-        resumeDeadlineOnce();
-      }
-    };
-
     try {
-      return await runGenerate();
+      return await this.runWithModelGuard(
+        resolved,
+        `mastra:structured:generate:${sessionId}`,
+        deadline,
+        options.signal,
+        async () => {
+          const result = await managedAgent.generate(options.prompt, {
+            requestContext,
+            structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
+            toolsets,
+            maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
+            ...(options.session
+              ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
+              : {}),
+            modelSettings: {
+              maxOutputTokens: maxTokens,
+              maxRetries: resolved.isLocal ? 0 : 2,
+            },
+            abortSignal: deadline.signal,
+          });
+
+          return {
+            object: result.object as TOutput,
+            text: result.text,
+            modelId: resolved.modelId,
+            provider: resolved.provider,
+            usage: normalizeUsage(result.usage),
+          };
+        },
+      );
     } finally {
-      for (const key of Array.from(this.mastraToolParts.keys())) {
-        if (key.startsWith(`${sessionId}:`)) {
-          this.mastraToolParts.delete(key);
-        }
-      }
+      this.clearToolParts(sessionId);
       deadline.dispose();
     }
   }
@@ -668,9 +718,7 @@ export class MastraChatEngine {
     const toolsets: ToolsetsInput =
       Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
 
-    const maxTokens = resolved.isLocal
-      ? this.deps.config.MLX_MAX_TOKENS
-      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+    const maxTokens = this.maxOutputTokensFor(resolved);
 
     const managedAgent = this.mastra.getAgent("matrixChat");
     const structuredOutput = this.buildStructuredOutputOptions(options);
@@ -683,11 +731,7 @@ export class MastraChatEngine {
     });
 
     const cleanup = () => {
-      for (const key of Array.from(this.mastraToolParts.keys())) {
-        if (key.startsWith(`${sessionId}:`)) {
-          this.mastraToolParts.delete(key);
-        }
-      }
+      this.clearToolParts(sessionId);
       deadline.dispose();
     };
 
@@ -695,29 +739,14 @@ export class MastraChatEngine {
     // local MLX weight swaps cannot interleave mid-generation.
     void (async () => {
       let settledReady = false;
-      deadline.suspend();
-      let deadlineResumed = false;
-      const resumeDeadlineOnce = () => {
-        if (!deadlineResumed) {
-          deadlineResumed = true;
-          deadline.resume();
-        }
-      };
 
       try {
-        await this.deps.modelRouter.executeWithGuard(
+        await this.runWithModelGuard(
           resolved,
           `mastra:structured:stream:${sessionId}`,
+          deadline,
+          options.signal,
           async () => {
-            if (resolved.isLocal) {
-              if (resolved.provider === "mlx-vlm") {
-                await this.deps.vlmModels.ensureLoaded(resolved.modelId);
-              } else {
-                await this.deps.localModels.ensureLoaded(resolved.modelId);
-              }
-            }
-            resumeDeadlineOnce();
-
             const streamResult = await managedAgent.stream(options.prompt, {
               requestContext,
               structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
@@ -739,23 +768,15 @@ export class MastraChatEngine {
               .then((raw) => normalizeUsage(raw))
               .catch(() => undefined);
 
-            const wrapIterable = <T>(source: AsyncIterable<T>): AsyncIterable<T> => ({
-              async *[Symbol.asyncIterator]() {
-                for await (const item of source) {
-                  deadline.touch();
-                  if (options.signal?.aborted) break;
-                  yield item;
-                }
-              },
-            });
-
             settledReady = true;
             resolveReady({
-              objectStream: wrapIterable(
+              objectStream: this.wrapTurnStream(
                 streamResult.objectStream as AsyncIterable<Partial<TOutput>>,
+                deadline,
+                options.signal,
               ),
-              textStream: wrapIterable(streamResult.textStream),
-              fullStream: wrapIterable(streamResult.fullStream),
+              textStream: this.wrapTurnStream(streamResult.textStream, deadline, options.signal),
+              fullStream: this.wrapTurnStream(streamResult.fullStream, deadline, options.signal),
               object: objectPromise,
               text: textPromise,
               usage: usagePromise,
@@ -775,7 +796,6 @@ export class MastraChatEngine {
               }),
             ]);
           },
-          { priority: "normal", signal: options.signal },
         );
       } catch (err) {
         if (!settledReady) {
@@ -783,7 +803,6 @@ export class MastraChatEngine {
           rejectReady(err);
         }
       } finally {
-        resumeDeadlineOnce();
         cleanup();
       }
     })();
@@ -827,9 +846,7 @@ export class MastraChatEngine {
     const toolsets: ToolsetsInput =
       Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
 
-    const maxTokens = resolved.isLocal
-      ? this.deps.config.MLX_MAX_TOKENS
-      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+    const maxTokens = this.maxOutputTokensFor(resolved);
 
     const managedAgent = this.mastra.getAgent("matrixChat");
     const structuredOutput = options.output
@@ -851,39 +868,20 @@ export class MastraChatEngine {
     });
 
     const cleanup = () => {
-      for (const key of Array.from(this.mastraToolParts.keys())) {
-        if (key.startsWith(`${sessionId}:`)) {
-          this.mastraToolParts.delete(key);
-        }
-      }
+      this.clearToolParts(sessionId);
       deadline.dispose();
     };
 
     void (async () => {
       let settledReady = false;
-      deadline.suspend();
-      let deadlineResumed = false;
-      const resumeDeadlineOnce = () => {
-        if (!deadlineResumed) {
-          deadlineResumed = true;
-          deadline.resume();
-        }
-      };
 
       try {
-        await this.deps.modelRouter.executeWithGuard(
+        await this.runWithModelGuard(
           resolved,
           `mastra:vnext:stream:${sessionId}`,
+          deadline,
+          options.signal,
           async () => {
-            if (resolved.isLocal) {
-              if (resolved.provider === "mlx-vlm") {
-                await this.deps.vlmModels.ensureLoaded(resolved.modelId);
-              } else {
-                await this.deps.localModels.ensureLoaded(resolved.modelId);
-              }
-            }
-            resumeDeadlineOnce();
-
             const baseStreamOpts = {
               requestContext,
               toolsets,
@@ -933,15 +931,11 @@ export class MastraChatEngine {
               () => undefined,
             );
 
-            const wrappedStream: AsyncIterable<unknown> = {
-              async *[Symbol.asyncIterator]() {
-                for await (const item of pipeline.stream) {
-                  deadline.touch();
-                  if (options.signal?.aborted) break;
-                  yield item;
-                }
-              },
-            };
+            const wrappedStream: AsyncIterable<unknown> = this.wrapTurnStream(
+              pipeline.stream,
+              deadline,
+              options.signal,
+            );
 
             settledReady = true;
             resolveReady({
@@ -977,14 +971,12 @@ export class MastraChatEngine {
               }),
             ]);
           },
-          { priority: "normal", signal: options.signal },
         );
       } catch (err) {
         if (!settledReady) {
           rejectReady(err);
         }
       } finally {
-        resumeDeadlineOnce();
         cleanup();
       }
     })();
@@ -1111,31 +1103,15 @@ export class MastraChatEngine {
     let fullText = "";
 
     const runTurn = async () => {
-      // Suspend the idle deadline while waiting in the MLX serial queue and
-      // while swapping/loading local model weights; resume once generation begins.
-      deadline.suspend();
-      let deadlineResumed = false;
-      const resumeDeadlineOnce = () => {
-        if (!deadlineResumed) {
-          deadlineResumed = true;
-          deadline.resume();
-        }
-      };
-      try {
-        await this.deps.modelRouter.executeWithGuard(
-          resolved,
-          `mastra:chat:${session.id}`,
-          async () => {
-        // The servers host one MLX model at a time; swap weights while holding
-        // the queue lock so a concurrent turn cannot change it mid-generation.
-        if (resolved.isLocal) {
-          if (resolved.provider === "mlx-vlm") {
-            await this.deps.vlmModels.ensureLoaded(resolved.modelId);
-          } else {
-            await this.deps.localModels.ensureLoaded(resolved.modelId);
-          }
-        }
-        resumeDeadlineOnce();
+      // Suspends the idle deadline while waiting in the MLX serial queue and
+      // while swapping/loading local model weights; resumes once generation
+      // begins (shared with the other orchestration paths).
+      await this.runWithModelGuard(
+        resolved,
+        `mastra:chat:${session.id}`,
+        deadline,
+        signal,
+        async () => {
         let streamError: unknown = null;
         // combinedSignal: user stop signal + idle deadline. The deadline is
         // created next to the tool builders (it must outlive the guard
@@ -1153,9 +1129,7 @@ export class MastraChatEngine {
           ? [{ role: "user", content: attachmentContent }]
           : input.content;
 
-        const maxTokens = resolved.isLocal
-          ? this.deps.config.MLX_MAX_TOKENS
-          : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+        const maxTokens = this.maxOutputTokensFor(resolved);
 
         const toolsets: ToolsetsInput =
           Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
@@ -1600,12 +1574,8 @@ export class MastraChatEngine {
 
         // Live turn scoring is handled natively by Mastra's `Agent({ scorers })`
         // sampling pipeline attached to `chatAgent` (no duplicate post-turn evaluateTurn).
-      },
-        { priority: "normal", signal },
+        },
       );
-      } finally {
-        resumeDeadlineOnce();
-      }
     };
 
     try {
@@ -1613,11 +1583,7 @@ export class MastraChatEngine {
     } finally {
       // The turn has settled either way; drop the pending idle timer and any
       // orphaned tool-part entries left behind by aborted/throwing tools.
-      for (const key of Array.from(this.mastraToolParts.keys())) {
-        if (key.startsWith(`${session.id}:`)) {
-          this.mastraToolParts.delete(key);
-        }
-      }
+      this.clearToolParts(session.id);
       deadline.dispose();
     }
   }

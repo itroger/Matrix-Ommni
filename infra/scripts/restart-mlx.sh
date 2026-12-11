@@ -8,78 +8,31 @@
 # concurrent prompts are less likely to trigger the OOM in the first place.
 set -euo pipefail
 
-export PATH="$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-LOG_DIR="$HOME/Library/Logs/matrix-agent"
-mkdir -p "$LOG_DIR"
-
-if [ -f "$ROOT_DIR/.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT_DIR/.env"
-  set +a
-fi
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
 
 PORT="${MLX_PORT:-8080}"
-MODEL="${1:-${MLX_BOOT_MODEL:-mlx-community/gemma-4-12B-it-8bit}}"
+MODEL="${1:-${MLX_BOOT_MODEL:-$MATRIX_DEFAULT_MLX_MODEL}}"
 PROMPT_CACHE_SIZE="${MLX_PROMPT_CACHE_SIZE:-4}"
 PROMPT_CONCURRENCY="${MLX_PROMPT_CONCURRENCY:-1}"
 PID_FILE="$LOG_DIR/mlx-lm.pid"
 LOG_FILE="$LOG_DIR/mlx-lm.log"
 LABEL="com.matrix-agent.mlx-lm"
-LAUNCHD_SERVICE="gui/$(id -u)/${LABEL}"
 PLIST_FILE="$HOME/Library/LaunchAgents/${LABEL}.plist"
-
-# Only kill processes LISTENing on the port. Without `-sTCP:LISTEN`,
-# `lsof -ti tcp:PORT` also matches clients holding established connections
-# (Chrome/Safari tabs with SSE streams, MatrixAgentMac, curl, etc.).
-listeners_on_port() {
-  lsof -ti "tcp:${PORT}" -sTCP:LISTEN 2>/dev/null || true
-}
 
 # If launchd owns the mlx service (KeepAlive), a plain `kill` makes launchd
 # respawn the old boot model immediately, which then races the new server
 # for :PORT and doubles unified-memory usage. Boot the service out first.
-if launchctl print "$LAUNCHD_SERVICE" >/dev/null 2>&1; then
-  echo "Stopping launchd service ${LABEL} (KeepAlive would respawn it)..."
-  launchctl bootout "$LAUNCHD_SERVICE" 2>/dev/null || true
-fi
+bootout_launchd_service "$LABEL"
 
 echo "Stopping existing mlx_lm.server on :${PORT}..."
-if [ -f "$PID_FILE" ]; then
-  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ -n "$OLD_PID" ]; then
-    kill "$OLD_PID" 2>/dev/null || true
-  fi
-fi
+stop_pid_file "$PID_FILE"
 # Also clear anything else LISTENing on the port (e.g. a manually started server).
-for pid in $(listeners_on_port); do
-  kill "$pid" 2>/dev/null || true
-done
-for _ in $(seq 1 15); do
-  if [ -z "$(listeners_on_port)" ]; then
-    break
-  fi
-  sleep 1
-done
-if [ -n "$(listeners_on_port)" ]; then
-  echo "Port :${PORT} still occupied after SIGTERM; escalating to SIGKILL..."
-  for pid in $(listeners_on_port); do
-    kill -9 "$pid" 2>/dev/null || true
-  done
-  for _ in $(seq 1 5); do
-    if [ -z "$(listeners_on_port)" ]; then
-      break
-    fi
-    sleep 1
-  done
-  if [ -n "$(listeners_on_port)" ]; then
-    echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port | tr '\n' ' '))"
-    exit 1
-  fi
-fi
+force_stop_port "$PORT" 15 || {
+  echo "✗ Could not free port :${PORT} (remaining PIDs: $(listeners_on_port "$PORT" | tr '\n' ' '))"
+  exit 1
+}
 
 echo "Starting mlx_lm.server on :${PORT} (model: ${MODEL})..."
 echo "  prompt-cache-size=${PROMPT_CACHE_SIZE} prompt-concurrency=${PROMPT_CONCURRENCY}"

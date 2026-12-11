@@ -17,6 +17,7 @@ import type {
   SessionSkillRequest,
 } from "@matrix-agent/shared-types";
 import {
+  BoundedMap,
   expandUserPath,
   type CoreConfig,
   type ModelRouter,
@@ -99,7 +100,10 @@ export class OpenCodeV2Engine {
   private cloudProviderSynced = false;
   private mlxProviderSynced = false;
   private vlmProviderSynced = false;
-  private readonly ensuredSessions = new Map<string, { workspacePath: string; modelKey?: string }>();
+  private readonly ensuredSessions = new BoundedMap<
+    string,
+    { workspacePath: string; modelKey?: string }
+  >(ENSURED_SESSIONS_LIMIT);
 
   /**
    * LRU touch for the remote-session cache: re-insertion moves the key to the
@@ -107,13 +111,7 @@ export class OpenCodeV2Engine {
    * cannot accumulate one entry per remote session ever created.
    */
   private touchEnsuredSession(remoteId: string, state: { workspacePath: string; modelKey?: string }): void {
-    this.ensuredSessions.delete(remoteId);
     this.ensuredSessions.set(remoteId, state);
-    while (this.ensuredSessions.size > ENSURED_SESSIONS_LIMIT) {
-      const oldest = this.ensuredSessions.keys().next().value;
-      if (oldest === undefined) break;
-      this.ensuredSessions.delete(oldest);
-    }
   }
 
   constructor(deps: OpenCodeEngineDeps) {

@@ -1,3 +1,4 @@
+import { pushBounded } from "@matrix-agent/core-infra";
 import type {
   ActiveStreamSnapshot,
   ActiveStreamToolSnapshot,
@@ -190,10 +191,7 @@ export class SSEEventBus {
 
     this.updateActiveStream(event);
 
-    this.history.push(event);
-    if (this.history.length > this.maxHistory) {
-      this.history.shift();
-    }
+    pushBounded(this.history, event, this.maxHistory);
 
     for (const sub of this.subscribers.values()) {
       if (sub.sessionId === null || sub.sessionId === sessionId) {

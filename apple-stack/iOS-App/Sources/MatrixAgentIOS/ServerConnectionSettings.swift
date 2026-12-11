@@ -1,7 +1,6 @@
 #if os(iOS)
 import AgentCoreKit
 import Foundation
-import Security
 
 /// Persistence for the user-configured backend connection (Tailscale / LAN
 /// address in UserDefaults; bearer token stored in the iOS Keychain with
@@ -41,52 +40,18 @@ enum ServerConnectionSettings {
         savedConfiguration ?? .localDefault
     }
 
-    // MARK: - Keychain storage
-
-    private static var baseKeychainQuery: [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-        ]
-    }
+    // MARK: - Keychain storage (shared AgentCoreKit wrapper)
 
     private static func readTokenFromKeychain() -> String? {
-        var query = baseKeychainQuery
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let token = String(data: data, encoding: .utf8),
-              !token.isEmpty else {
-            return nil
-        }
-        return token
+        KeychainStore.read(service: keychainService, account: keychainAccount)
     }
 
     private static func saveTokenToKeychain(_ token: String) {
-        let data = Data(token.utf8)
-        let updateAttributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let status = SecItemUpdate(
-            baseKeychainQuery as CFDictionary,
-            updateAttributes as CFDictionary
-        )
-        if status == errSecItemNotFound {
-            var addQuery = baseKeychainQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(addQuery as CFDictionary, nil)
-        }
+        KeychainStore.save(token, service: keychainService, account: keychainAccount)
     }
 
     private static func deleteTokenFromKeychain() {
-        SecItemDelete(baseKeychainQuery as CFDictionary)
+        KeychainStore.delete(service: keychainService, account: keychainAccount)
     }
 }
 #endif

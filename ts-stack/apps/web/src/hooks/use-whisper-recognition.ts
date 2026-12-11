@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createAudioCaptureNode } from "../lib/audio-capture-worklet.ts";
+import { resampleLinear } from "../lib/pcm.ts";
 import { WhisperClient } from "../lib/whisper-client.ts";
+
+// Keep the previous public export path for existing tests / callers.
+export { resampleLinear } from "../lib/pcm.ts";
 
 /**
  * Offline voice input via Whisper (Transformers.js) running in a Web
@@ -325,24 +329,6 @@ export function useWhisperRecognition({
   }, [teardownMic]);
 
   return { supported: true, listening, loading, progress, error, start, stop, toggle };
-}
-
-/** Linear-interpolation resample to 16kHz (in place per chunk). */
-export function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array {
-  if (fromRate === toRate) return input;
-  const ratio = fromRate / toRate;
-  const length = Math.floor(input.length / ratio);
-  if (length === 0) return new Float32Array(0);
-  const output = new Float32Array(length);
-  for (let i = 0; i < length; i++) {
-    const position = i * ratio;
-    const index = Math.floor(position);
-    const frac = position - index;
-    const a = input[index] ?? 0;
-    const b = input[index + 1] ?? a;
-    output[i] = a + (b - a) * frac;
-  }
-  return output;
 }
 
 /** Strip Whisper hallucination artifacts and tidy CJK spacing. */

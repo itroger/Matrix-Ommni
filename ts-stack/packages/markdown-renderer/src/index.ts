@@ -66,6 +66,8 @@ export {
   TodoCard,
 } from "./structured-parts.tsx";
 export { PartsTimeline } from "./parts-timeline.tsx";
+export { AssistantTurnRow, UserAttachmentList, UserTurnRow } from "./turn-rows.tsx";
+export type { AssistantTurnRowProps, UserTurnRowProps } from "./turn-rows.tsx";
 export { ImageGenerationCard, isImageTool } from "./image-card.tsx";
 export { answerAtoms, resultText } from "./question-answers.ts";
 

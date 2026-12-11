@@ -9,6 +9,7 @@ import {
   type ChunkType,
   type SmoothStreamOptions,
 } from "@mastra/core/stream";
+import { BoundedMap } from "@matrix-agent/core-infra";
 
 export type VNextStreamFormat = "mastra" | "aisdk-v5" | "ui-message";
 
@@ -33,7 +34,13 @@ const MAX_CACHED_STREAMS = 50;
  */
 export class VNextStreamReplayRegistry {
   private readonly cache: MastraServerCache;
-  private readonly entries = new Map<string, CachedStreamMeta>();
+  private readonly entries = new BoundedMap<string, CachedStreamMeta>(
+    MAX_CACHED_STREAMS,
+    (oldestKey) => {
+      void this.cache.delete(this.chunkCacheKey(oldestKey)).catch(() => {});
+      void this.cache.delete(this.metaCacheKey(oldestKey)).catch(() => {});
+    },
+  );
 
   constructor(mastra?: Mastra, cache?: MastraServerCache) {
     this.cache = cache ?? mastra?.getServerCache() ?? new InMemoryServerCache();
@@ -69,15 +76,6 @@ export class VNextStreamReplayRegistry {
     };
     this.entries.set(runId, fullMeta);
     void this.cache.set(this.metaCacheKey(runId), fullMeta).catch(() => {});
-
-    // Evict oldest entries when exceeding cap
-    while (this.entries.size > MAX_CACHED_STREAMS) {
-      const oldestKey = this.entries.keys().next().value;
-      if (!oldestKey) break;
-      this.entries.delete(oldestKey);
-      void this.cache.delete(this.chunkCacheKey(oldestKey)).catch(() => {});
-      void this.cache.delete(this.metaCacheKey(oldestKey)).catch(() => {});
-    }
 
     return source.pipeThrough(caching.pipeThrough());
   }

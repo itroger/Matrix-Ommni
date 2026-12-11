@@ -1,5 +1,5 @@
 import type { ModelTier } from "@matrix-agent/shared-types";
-import { formatModelDisplayName } from "@matrix-agent/shared-types";
+import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
 import { createMemo, For, Match, Show, Switch } from "solid-js";
 import { BUILTIN_SLASH_COMMANDS } from "../commands.ts";
 import { useApp } from "../state/app-context.tsx";
@@ -182,7 +182,7 @@ function ModelTierDialog() {
   const options = createMemo<DialogSelectOption<ModelChoice>[]>(() => {
     const configured = app.localModels();
     const fallback: Array<{ id: string; role: "primary" | "fast" }> = [
-      { id: "mlx-community/gemma-4-12B-it-8bit", role: "primary" },
+      { id: DEFAULT_MLX_MODEL, role: "primary" },
     ];
     const locals = configured.length > 0 ? configured : fallback;
     const effectiveLocalId = app.localModelId() ?? locals[0]!.id;

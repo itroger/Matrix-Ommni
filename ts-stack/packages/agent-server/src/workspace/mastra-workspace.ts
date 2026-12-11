@@ -1,4 +1,3 @@
-import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import {
@@ -9,6 +8,7 @@ import {
 } from "@mastra/core/workspace";
 import { createSkill, type Skill } from "@mastra/core/skills";
 import {
+  assertPathInsideRoots,
   getAllowedWorkspaceRoots,
   type CoreConfig,
 } from "@matrix-agent/core-infra";
@@ -36,28 +36,13 @@ export interface MatrixChatWorkspaceDeps {
   inlineSkills?: Skill[];
 }
 
-function isWithinRoot(candidate: string, root: string): boolean {
-  const normCandidate = resolvePath(candidate);
-  const normRoot = resolvePath(root);
-  if (normCandidate === normRoot) return true;
-  const prefix = normRoot.endsWith("/") ? normRoot : `${normRoot}/`;
-  return normCandidate.startsWith(prefix);
-}
-
 function resolveSafeBasePath(
   requested: string | undefined,
   allowedRoots: string[],
 ): string {
   const normalizedRoots = allowedRoots
     .filter((r) => typeof r === "string" && r.trim().length > 0)
-    .map((r) => {
-      const abs = resolvePath(r);
-      try {
-        return existsSync(abs) ? realpathSync(abs) : abs;
-      } catch {
-        return abs;
-      }
-    });
+    .map((r) => resolvePath(r));
 
   const fallback = normalizedRoots[0] ?? resolvePath(homedir());
   if (!requested || !requested.trim()) {
@@ -65,28 +50,19 @@ function resolveSafeBasePath(
   }
 
   const candidateAbs = resolvePath(requested.trim());
-  let candidateReal = candidateAbs;
-  try {
-    if (existsSync(candidateAbs)) {
-      candidateReal = realpathSync(candidateAbs);
-    }
-  } catch {
-    return fallback;
-  }
-
   if (normalizedRoots.length === 0) {
-    return candidateReal;
+    return candidateAbs;
   }
 
-  for (const root of normalizedRoots) {
-    if (isWithinRoot(candidateReal, root)) {
-      return candidateReal;
-    }
+  try {
+    // Delegates to core-infra's single path guard, which also walks the
+    // nearest existing ancestor to reject symlink escapes.
+    return assertPathInsideRoots(normalizedRoots, candidateAbs);
+  } catch {
+    throw new Error(
+      `Chat Workspace basePath "${requested}" is outside allowed OMNI_WORKSPACE_ROOTS.`,
+    );
   }
-
-  throw new Error(
-    `Chat Workspace basePath "${requested}" is outside allowed OMNI_WORKSPACE_ROOTS.`,
-  );
 }
 
 /**

@@ -723,6 +723,7 @@ export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;
 
 export const OmniHealthServiceFlagSchema = z.object({
   "ok": z.boolean(),
+  "latencyMs": z.number().int().min(0).optional(),
   "version": z.string().optional(),
   "error": z.string().optional()
 });
@@ -746,7 +747,7 @@ export type OmniHealthImageGenFlag = z.infer<typeof OmniHealthImageGenFlagSchema
 
 export const OmniHealthMlxModelSchema = z.object({
   "id": z.string(),
-  "role": z.string()
+  "role": z.enum(["primary", "fast"])
 });
 export type OmniHealthMlxModel = z.infer<typeof OmniHealthMlxModelSchema>;
 
@@ -759,14 +760,25 @@ export const OmniHealthEmbeddingFlagSchema = z.object({
 });
 export type OmniHealthEmbeddingFlag = z.infer<typeof OmniHealthEmbeddingFlagSchema>;
 
+export const OmniHealthMlxQueueSchema = z.object({
+  "running": z.boolean(),
+  "activeLabel": z.string().nullable(),
+  "pendingCount": z.number().int().min(0),
+  "completedCount": z.number().int().min(0)
+});
+export type OmniHealthMlxQueue = z.infer<typeof OmniHealthMlxQueueSchema>;
+
 export const OmniHealthServicesSchema = z.object({
   "postgres": OmniHealthServiceFlagSchema,
   "mlxLocal": OmniHealthServiceFlagSchema,
+  "mlxVlm": OmniHealthServiceFlagSchema.optional(),
   "opencodeV2": OmniHealthServiceFlagSchema,
   "cloud": OmniHealthCloudFlagSchema.optional(),
   "imageGen": OmniHealthImageGenFlagSchema.optional(),
   "embedding": OmniHealthEmbeddingFlagSchema.optional(),
   "mlxModels": z.array(OmniHealthMlxModelSchema).optional(),
+  "mlxQueue": OmniHealthMlxQueueSchema,
+  "sseConnections": z.number().int().min(0),
   "mcpToolsCount": z.number().int()
 });
 export type OmniHealthServices = z.infer<typeof OmniHealthServicesSchema>;
