@@ -8,16 +8,26 @@ import {
   queuedTurnsToTranscriptEntries,
 } from "@matrix-agent/client-sdk";
 import type { InteractionMode, Session } from "@matrix-agent/shared-types";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
+import { readSessionIdFromUrl, writeSessionUrl } from "../lib/session-url.ts";
 import { omniStreamControl, useOmniWorkbenchStore } from "../state/omni-workbench-store.ts";
 
-export function useSessions(client: OmniClient) {
+function resetActiveSession() {
+  omniStreamControl.selectSeq += 1;
+  omniStreamControl.snapshotCutoff.clear();
+  const store = useOmniWorkbenchStore.getState();
+  store.setActiveSession(null);
+  store.setPendingForms([]);
+  store.resetConversation();
+}
+
+export function useSessions(client: OmniClient, authSettled: boolean) {
   const sessions = useOmniWorkbenchStore((s) => s.sessions);
   const activeSession = useOmniWorkbenchStore((s) => s.activeSession);
   const notify = useOmniWorkbenchStore((s) => s.notify);
 
   const selectSession = useCallback(
-    async (sessionId: string) => {
+    async (sessionId: string, navigation?: "push" | "replace") => {
       const seq = ++omniStreamControl.selectSeq;
       try {
         const { session, messages, activeStream, queuedTurns } = await client.getSession(sessionId);
@@ -28,9 +38,7 @@ export function useSessions(client: OmniClient) {
         store.setActiveSession(session);
         store.setMode(session.mode);
         store.setModelTierForMode(session.mode, session.modelTier);
-        if (typeof window !== "undefined") {
-          window.sessionStorage.setItem("matrix-active-session-id", session.id);
-        }
+        if (navigation) writeSessionUrl(session.id, navigation === "replace");
         if (session.mode === "code" && session.workspacePath) {
           store.setWorkspacePath(session.workspacePath);
         }
@@ -87,15 +95,34 @@ export function useSessions(client: OmniClient) {
     [client, notify],
   );
 
-  const startNewSession = useCallback(() => {
-    omniStreamControl.selectSeq += 1;
-    omniStreamControl.snapshotCutoff.clear();
-    const store = useOmniWorkbenchStore.getState();
-    store.setActiveSession(null);
-    if (typeof window !== "undefined") {
-      window.sessionStorage.removeItem("matrix-active-session-id");
+  useEffect(() => {
+    if (!authSettled) return;
+
+    const loadSessionFromUrl = () => {
+      const sessionId = readSessionIdFromUrl();
+      resetActiveSession();
+      if (sessionId) void selectSession(sessionId);
+    };
+
+    // Migrate the old refresh-only session selection once per tab.
+    const savedSessionId = window.sessionStorage.getItem("matrix-active-session-id");
+    window.sessionStorage.removeItem("matrix-active-session-id");
+    if (savedSessionId && window.location.pathname === "/") {
+      void selectSession(savedSessionId, "replace");
+    } else {
+      loadSessionFromUrl();
     }
-    store.resetConversation();
+
+    window.addEventListener("popstate", loadSessionFromUrl);
+    return () => {
+      omniStreamControl.selectSeq += 1;
+      window.removeEventListener("popstate", loadSessionFromUrl);
+    };
+  }, [authSettled, selectSession]);
+
+  const startNewSession = useCallback(() => {
+    resetActiveSession();
+    writeSessionUrl(null);
   }, []);
 
   const renameSession = useCallback(
@@ -123,12 +150,9 @@ export function useSessions(client: OmniClient) {
         await client.deleteSession(sessionId);
         const store = useOmniWorkbenchStore.getState();
         store.removeSession(sessionId);
-        if (store.activeSession?.id === sessionId) {
-          store.setActiveSession(null);
-          if (typeof window !== "undefined") {
-            window.sessionStorage.removeItem("matrix-active-session-id");
-          }
-          store.resetConversation();
+        if (store.activeSession?.id === sessionId || readSessionIdFromUrl() === sessionId) {
+          resetActiveSession();
+          writeSessionUrl(null, true);
         }
         notify("已删除对话记录", "info");
       } catch (err) {
@@ -141,16 +165,10 @@ export function useSessions(client: OmniClient) {
   const switchMode = useCallback(async (nextMode: InteractionMode) => {
     const store = useOmniWorkbenchStore.getState();
     if (nextMode === store.mode) return;
-    omniStreamControl.selectSeq += 1;
-    omniStreamControl.snapshotCutoff.clear();
     store.setMode(nextMode);
     // Directly enter a clean new conversation page in the target mode (strict Chat/Code isolation)
-    store.setActiveSession(null);
-    if (typeof window !== "undefined") {
-      window.sessionStorage.removeItem("matrix-active-session-id");
-    }
-    store.resetConversation();
-  }, []);
+    startNewSession();
+  }, [startNewSession]);
 
   return {
     sessions,

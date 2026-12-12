@@ -11,6 +11,7 @@ import {
 } from "@matrix-agent/client-sdk";
 import type { ChatAttachment, OmniSSEEvent } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useRef } from "react";
+import { writeSessionUrl } from "../lib/session-url.ts";
 import {
   omniStreamControl,
   useOmniWorkbenchStore,
@@ -164,6 +165,7 @@ export function useStream(
         const store = useOmniWorkbenchStore.getState();
         let current = store.activeSession;
         if (!current) {
+          const selectSeq = omniStreamControl.selectSeq;
           current = await client.createSession({
             mode: store.mode,
             title: (content || attachments?.[0]?.name || "Attachment").slice(0, 56),
@@ -176,13 +178,11 @@ export function useStream(
           after.upsertSession(created);
           // If the user switched to another session while createSession was in
           // flight, do not clobber the newly selected session.
-          if (after.activeSession !== null && after.activeSession.id !== created.id) {
+          if (selectSeq !== omniStreamControl.selectSeq || after.activeSession !== null) {
             return;
           }
           after.setActiveSession(created);
-          if (typeof window !== "undefined") {
-            window.sessionStorage.setItem("matrix-active-session-id", created.id);
-          }
+          writeSessionUrl(created.id, true);
         }
         targetSessionId = current.id;
 
@@ -482,6 +482,7 @@ export function useStream(
       try {
         let current = store.activeSession;
         if (!current) {
+          const selectSeq = omniStreamControl.selectSeq;
           current = await client.createSession({
             mode: "code",
             title: `[skill] ${skill?.name ?? targetId}`.slice(0, 56),
@@ -490,10 +491,11 @@ export function useStream(
           });
           const after = useOmniWorkbenchStore.getState();
           after.upsertSession(current);
-          after.setActiveSession(current);
-          if (typeof window !== "undefined") {
-            window.sessionStorage.setItem("matrix-active-session-id", current.id);
+          if (selectSeq !== omniStreamControl.selectSeq || after.activeSession !== null) {
+            return;
           }
+          after.setActiveSession(current);
+          writeSessionUrl(current.id, true);
         }
         const latest = useOmniWorkbenchStore.getState();
         const modelTier = latest.modelTierByMode.code;

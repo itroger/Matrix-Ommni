@@ -37,7 +37,7 @@ export function useOmniWorkbench() {
     [authToken],
   );
 
-  const sessionsApi = useSessions(client);
+  const sessionsApi = useSessions(client, authSettled);
   const streamApi = useStream(client, { selectSession: sessionsApi.selectSession });
   const approvalsApi = useApprovals(client);
   const workspaceApi = useWorkspace(client);
@@ -136,16 +136,6 @@ export function useOmniWorkbench() {
     if (!authSettled) return;
     void streamApi.refreshTelemetry();
   }, [authSettled, client, mode, workspacePath, streamApi.refreshTelemetry]);
-
-  // Restore last active session on page refresh so in-flight streams resume seamlessly
-  useEffect(() => {
-    if (!authSettled) return;
-    if (typeof window === "undefined") return;
-    const savedSessionId = window.sessionStorage.getItem("matrix-active-session-id");
-    if (savedSessionId) {
-      void sessionsApi.selectSession(savedSessionId);
-    }
-  }, [authSettled, sessionsApi.selectSession]);
 
   const modelTier: ModelTier = modelTierByMode[mode];
 

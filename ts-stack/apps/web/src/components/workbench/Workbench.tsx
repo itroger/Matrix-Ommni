@@ -256,7 +256,7 @@ export function Workbench() {
             closeSidebarOnMobile();
           }}
           onSelectSession={(id) => {
-            void wb.selectSession(id);
+            void wb.selectSession(id, "push");
             closeSidebarOnMobile();
           }}
           onRenameSession={wb.renameSession}
