@@ -168,7 +168,7 @@ public final class OmniSessionStore {
     }
 
     public var modeSessions: [Session] {
-        sessions.filter { $0.mode == mode }
+        sessions
     }
 
     private var sseTask: Task<Void, Never>?
@@ -310,10 +310,6 @@ public final class OmniSessionStore {
     }
 
     public func activateSkill(id: String, resume: Bool = false) async {
-        guard mode == .code else {
-            lastError = "Skill 仅在 Code 模式下可用"
-            return
-        }
         let skill = opencodeSkills.first { $0.id == id || $0.name == id }
         let targetId = skill?.id ?? id
         do {
@@ -347,7 +343,6 @@ public final class OmniSessionStore {
     }
 
     public func findOpenCodeFiles(query: String) async -> [OpenCodeFsEntry] {
-        guard mode == .code else { return [] }
         let ws = workspacePath.isEmpty ? nil : workspacePath
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -400,9 +395,7 @@ public final class OmniSessionStore {
             activeSession = session
             mode = session.mode
             modelTierByMode[session.mode] = session.modelTier
-            if session.mode == .code, let ws = session.workspacePath {
-                workspacePath = ws
-            }
+            workspacePath = session.workspacePath ?? ""
             var mapped: [TranscriptEntry] = messages.map { message in
                 TranscriptEntry(
                     id: message.id,
@@ -424,7 +417,7 @@ public final class OmniSessionStore {
                     TranscriptEntry(
                         id: live.messageId,
                         role: .assistant,
-                        mode: live.engine == .opencode ? .code : .chat,
+                        mode: live.mode ?? (live.engine == .opencode ? .code : .chat),
                         modelId: live.modelId,
                         content: live.content,
                         parts: live.parts,
@@ -495,7 +488,7 @@ public final class OmniSessionStore {
                 let created = try await client.createSession(
                     mode: mode,
                     title: String(content.prefix(56)),
-                    workspacePath: mode == .code && !workspacePath.isEmpty ? workspacePath : nil,
+                    workspacePath: !workspacePath.isEmpty ? workspacePath : nil,
                     modelTier: currentModelTier
                 )
                 activeSession = created
@@ -520,8 +513,7 @@ public final class OmniSessionStore {
 
             isRunning = true
             let messageId: String
-            if session.mode == .code,
-               content.hasPrefix("/"),
+            if content.hasPrefix("/"),
                let spaceOrEnd = Optional(content.dropFirst()),
                let cmdToken = spaceOrEnd.split(maxSplits: 1, whereSeparator: { $0.isWhitespace }).first,
                opencodeCommands.contains(where: { $0.name == String(cmdToken) })
@@ -872,7 +864,7 @@ public final class OmniSessionStore {
         case .formResolved(_, let formId, _):
             pendingForms.removeAll { $0.id == formId }
 
-        case .messageStarted(let sessionId, let messageId, _, let modelId):
+        case .messageStarted(let sessionId, let messageId, let engine, let modelId, let turnMode):
             guard sessionId == activeSession?.id else { return }
             isRunning = true
             tpsStartMs = 0
@@ -883,7 +875,7 @@ public final class OmniSessionStore {
                     TranscriptEntry(
                         id: messageId,
                         role: .assistant,
-                        mode: mode,
+                        mode: turnMode ?? (engine == .opencode ? .code : .chat),
                         modelId: modelId,
                         content: "",
                         diffs: [],

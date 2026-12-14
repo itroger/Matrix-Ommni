@@ -14,17 +14,6 @@ function CommandPaletteDialog() {
 
   const options = createMemo<DialogSelectOption<() => void>[]>(() => [
     {
-      id: "cmd-toggle-mode",
-      title: `Switch to ${app.mode() === "chat" ? "Code" : "Chat"}`,
-      category: "Suggested",
-      rightBadge: "tab",
-      keywords: "mode chat code",
-      value: () => {
-        app.setActiveModal("none");
-        void app.toggleMode();
-      },
-    },
-    {
       id: "cmd-new",
       title: "New session",
       category: "Suggested",
@@ -140,17 +129,15 @@ function CommandPaletteDialog() {
 
 function SessionsDialog() {
   const app = useApp();
-  const modeLabel = () => (app.mode() === "code" ? "Code" : "Chat");
 
   const options = createMemo<DialogSelectOption<string>[]>(() =>
     app
       .sessions()
-      .filter((s) => s.mode === app.mode())
       .map((s) => ({
         id: s.id,
         title: s.title || s.id.slice(0, 8),
-        subtitle: `[${s.mode}]`,
-        category: modeLabel(),
+        subtitle: s.workspacePath ?? "",
+        category: "Sessions",
         rightBadge: s.modelTier,
         current: app.activeSessionId() === s.id,
         keywords: `${s.id} ${s.mode} ${s.workspacePath ?? ""}`,
@@ -160,10 +147,10 @@ function SessionsDialog() {
 
   return (
     <DialogSelect
-      title={`${modeLabel()} Sessions`}
+      title="Sessions"
       size="large"
-      placeholder={`Search ${modeLabel().toLowerCase()} sessions...`}
-      emptyText={`No ${modeLabel().toLowerCase()} sessions yet`}
+      placeholder="Search sessions..."
+      emptyText="No sessions yet"
       options={options()}
       onSelect={(opt) => {
         app.setActiveModal("none");

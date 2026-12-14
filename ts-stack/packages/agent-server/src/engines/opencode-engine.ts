@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { fileSuggestions } from "../workspace/file-suggestions.ts";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type {
@@ -571,7 +572,7 @@ export class OpenCodeV2Engine {
     keepUserTurns: number,
     restoreFiles = this.deps.config.OPENCODE_REVERT_FILES,
   ): Promise<{ reverted: boolean; error?: string }> {
-    if (session.mode !== "code" || !session.opencodeSessionId) {
+    if (!session.opencodeSessionId) {
       return { reverted: false };
     }
 
@@ -593,7 +594,7 @@ export class OpenCodeV2Engine {
 
   async listForms(session: Session): Promise<FormRequest[]> {
     session = this.formSession(session);
-    if (session.mode !== "code" || !session.opencodeSessionId) return [];
+    if (!session.opencodeSessionId) return [];
     try {
       const client = await this.resolveClient();
       return await listOpencodeForms(client, session.opencodeSessionId);
@@ -613,14 +614,14 @@ export class OpenCodeV2Engine {
     answer: Record<string, string | number | boolean | string[]>,
   ): Promise<void> {
     session = this.formSession(session);
-    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    if (!session.opencodeSessionId) return;
     const client = await this.resolveClient();
     await replyOpencodeForm(client, session.opencodeSessionId, formId, answer);
   }
 
   async cancelForm(session: Session, formId: string, message?: string): Promise<void> {
     session = this.formSession(session);
-    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    if (!session.opencodeSessionId) return;
     const client = await this.resolveClient();
     await cancelOpencodeForm(client, session.opencodeSessionId, formId, message);
   }
@@ -691,8 +692,10 @@ export class OpenCodeV2Engine {
     limit?: number;
     workspacePath?: string;
   }): Promise<OpenCodeFsEntry[]> {
-    const client = await this.resolveClient();
-    return findOpencodeFiles(client, options);
+    if (options.workspacePath && !(await this.checkHealth()).ok) {
+      return fileSuggestions(options.workspacePath, options);
+    }
+    return findOpencodeFiles(await this.resolveClient(), options);
   }
 
   /** Lists entries in a workspace directory via OpenCode's `fs.list` API. */
@@ -700,8 +703,10 @@ export class OpenCodeV2Engine {
     path?: string;
     workspacePath?: string;
   }): Promise<OpenCodeFsEntry[]> {
-    const client = await this.resolveClient();
-    return listOpencodeFiles(client, options);
+    if (options?.workspacePath && !(await this.checkHealth()).ok) {
+      return fileSuggestions(options.workspacePath, options);
+    }
+    return listOpencodeFiles(await this.resolveClient(), options);
   }
 
   /** Reads a workspace file via OpenCode's `fs.read` API. */
@@ -723,7 +728,7 @@ export class OpenCodeV2Engine {
 
   /** Best-effort title sync so OpenCode TUI/history matches Matrix. */
   async syncSessionTitle(session: Session, title: string): Promise<void> {
-    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    if (!session.opencodeSessionId) return;
     try {
       const client = await this.resolveClient();
       await syncOpencodeSessionTitle(client, session.opencodeSessionId, title);
@@ -734,7 +739,7 @@ export class OpenCodeV2Engine {
 
   /** Best-effort removal of the matching OpenCode session when Matrix deletes one. */
   async removeRemoteSession(session: Session): Promise<void> {
-    if (session.mode !== "code" || !session.opencodeSessionId) return;
+    if (!session.opencodeSessionId) return;
     try {
       const client = await this.resolveClient();
       await removeOpencodeRemoteSession(client, session.opencodeSessionId);

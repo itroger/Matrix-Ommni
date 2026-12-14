@@ -121,7 +121,7 @@ export function Sidebar(props: { overlay?: boolean }) {
               <b>Dual-Core Engine</b>
             </text>
             <text fg={app.activeModeColor()} wrapMode="none" truncate={true}>
-              ● {app.mode() === "code" ? "Code" : "Chat"}
+              ● Matrix
             </text>
             <text fg={t().textMuted} wrapMode="none">
               Tier: <Tone fg={t().textBright}>{app.modelTier()}</Tone>

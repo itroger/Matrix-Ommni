@@ -10,14 +10,12 @@ extension MainWorkbenchView {
             VStack(spacing: 8) {
                 HStack(spacing: 12) {
                     MatrixLogoView(size: 34, ink: palette.ink, accent: palette.terracotta)
-                    Text(store.mode == .code ? "准备好开始编码了吗？" : "今天想聊点什么？")
+                    Text("今天想完成什么？")
                         .font(.system(size: 30, weight: .regular, design: .serif))
                         .foregroundStyle(palette.ink)
                 }
                 Text(
-                    store.mode == .code
-                        ? "Code 模式 · OpenCode 2.x 与本地工作区工具链"
-                        : "Chat 模式 · Apple Silicon MLX 与 DeepSeek 直连统一路由"
+                    "可以直接提问，也可以选择工作区处理项目任务。"
                 )
                 .font(.system(size: 13))
                 .foregroundStyle(palette.inkDim)
@@ -28,7 +26,7 @@ extension MainWorkbenchView {
                 .padding(.horizontal, 24)
 
             HStack(spacing: 8) {
-                ForEach(quickPrompts.filter { $0.mode == store.mode }, id: \.label) { item in
+                ForEach(quickPrompts, id: \.label) { item in
                     Button {
                         Task { await store.sendPrompt(item.prompt) }
                     } label: {

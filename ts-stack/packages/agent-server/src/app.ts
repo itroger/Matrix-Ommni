@@ -29,6 +29,7 @@ import { MatrixDatasetsEngine } from "./datasets/mastra-datasets.ts";
 import { MatrixDurableLoopEngine } from "./durable/mastra-durable-loop.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
+import { routeTurn } from "./turns/intent.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
 import { MatrixMastraHarnessEngine } from "./harness/mastra-harness.ts";
@@ -326,7 +327,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       await store.appendMessage({
         sessionId: session.id,
         role: "user",
-        mode: session.mode,
+        mode: routeTurn(input).mode,
         platform: input.platform,
         content: input.content,
         // Attachments ride inside metadata so history snapshots can render
@@ -338,8 +339,11 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         },
       });
     },
-    runTurn: (session, input, assistantMessageId, signal) =>
-      mastraEngine.handleMessage(session, input, assistantMessageId, signal, opencodeEngine),
+    runTurn: (session, input, assistantMessageId, signal) => {
+      const turn = routeTurn(input);
+      if (turn.mode === "code" && !session.workspacePath) throw new Error("请先选择项目工作区");
+      return mastraEngine.handleMessage({ ...session, mode: turn.mode }, turn.input, assistantMessageId, signal, opencodeEngine);
+    },
     onTurnError: async (sessionId, err) => {
       // Persist the failed turn's partial output BEFORE the `error` event
       // clears the live snapshot, so a session switch / reload surfaces a

@@ -737,7 +737,7 @@ public enum ConnectionState: String, Sendable, Equatable {
 public enum OmniSSEEvent: Sendable {
     case heartbeat(sessionId: String, timestamp: String)
     case sessionUpdated(session: Session)
-    case messageStarted(sessionId: String, messageId: String, engine: EngineKind, modelId: String?)
+    case messageStarted(sessionId: String, messageId: String, engine: EngineKind, modelId: String?, mode: InteractionMode? = nil)
     case messagePartStarted(
         sessionId: String,
         messageId: String,

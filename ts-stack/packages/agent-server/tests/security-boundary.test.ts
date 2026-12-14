@@ -305,7 +305,7 @@ describe("session workspace allowlist", () => {
         OMNI_WORKSPACE_ROOTS: root,
       });
 
-      const createdWorkspaces: string[] = [];
+      const createdWorkspaces: Array<string | null> = [];
       const patchedWorkspaces: Array<{ id: string; path: string }> = [];
       const session = {
         id: "11111111-1111-1111-1111-111111111111",
@@ -344,14 +344,13 @@ describe("session workspace allowlist", () => {
 
       registerCoreRoutes(app, "/api/mastra/matrix", deps as never);
 
-      // Unset workspace falls back to the (allowed) default workspace.
       const fallback = await app.request("/api/mastra/matrix/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "code" }),
       });
       expect(fallback.status).toBe(201);
-      expect(createdWorkspaces.at(-1)).toBe(root);
+      expect(createdWorkspaces.at(-1)).toBeNull();
 
       // An allowed explicit workspace is stored resolved.
       const ok = await app.request("/api/mastra/matrix/sessions", {

@@ -1646,6 +1646,7 @@ public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
 public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
     public let sessionId: String
     public let messageId: String
+    public let mode: InteractionMode?
     public let engine: EngineKind
     public let modelId: String?
     public let content: String
@@ -1659,6 +1660,7 @@ public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
     public init(
         sessionId: String,
         messageId: String,
+        mode: InteractionMode? = nil,
         engine: EngineKind,
         modelId: String? = nil,
         content: String,
@@ -1671,6 +1673,7 @@ public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
     ) {
         self.sessionId = sessionId
         self.messageId = messageId
+        self.mode = mode
         self.engine = engine
         self.modelId = modelId
         self.content = content
@@ -2167,15 +2170,18 @@ public struct ModeSwitchedPayload: Codable, Sendable, Equatable {
 
 public struct MessageStartedPayload: Codable, Sendable, Equatable {
     public let messageId: String
+    public let mode: InteractionMode?
     public let engine: EngineKind
     public let modelId: String
 
     public init(
         messageId: String,
+        mode: InteractionMode? = nil,
         engine: EngineKind,
         modelId: String
     ) {
         self.messageId = messageId
+        self.mode = mode
         self.engine = engine
         self.modelId = modelId
     }
@@ -2183,6 +2189,7 @@ public struct MessageStartedPayload: Codable, Sendable, Equatable {
 
 public struct MessageCompletedPayload: Codable, Sendable, Equatable {
     public let messageId: String
+    public let mode: InteractionMode?
     public let engine: EngineKind
     public let modelId: String
     /// Authoritative ordered parts from OpenCode's final assistant message.
@@ -2204,6 +2211,7 @@ public struct MessageCompletedPayload: Codable, Sendable, Equatable {
 
     public init(
         messageId: String,
+        mode: InteractionMode? = nil,
         engine: EngineKind,
         modelId: String,
         parts: [TranscriptPart]? = nil,
@@ -2214,6 +2222,7 @@ public struct MessageCompletedPayload: Codable, Sendable, Equatable {
         usage: TokenUsage? = nil
     ) {
         self.messageId = messageId
+        self.mode = mode
         self.engine = engine
         self.modelId = modelId
         self.parts = parts

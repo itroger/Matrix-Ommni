@@ -338,13 +338,11 @@ export function TranscriptView({
             <div className="flex items-center justify-center gap-3">
               <MatrixLogoIcon className="h-8 w-8 shrink-0 text-ink sm:h-9 sm:w-9" />
               <h1 className="font-serif text-[28px] font-normal tracking-[-0.02em] text-ink sm:text-[34px]">
-                {mode === "code" ? "准备好开始编码了吗？" : "今天想聊点什么？"}
+                今天想完成什么？
               </h1>
             </div>
             <p className="mt-2 text-sm text-ink-dim">
-              {mode === "code"
-                ? "Code 模式 · 连接工作区检索、OpenCode 工具链与 Monaco Diff 审查"
-                : "Chat 模式 · 本地 Apple Silicon MLX 与云端网关统一路由"}
+              可以直接提问，也可以选择工作区处理项目任务。
             </p>
           </div>
 

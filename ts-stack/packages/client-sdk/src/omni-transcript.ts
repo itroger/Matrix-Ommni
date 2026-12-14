@@ -291,7 +291,7 @@ export function activeStreamToTranscriptEntry(activeStream: ActiveStreamSnapshot
   return {
     id: activeStream.messageId,
     role: "assistant",
-    mode: activeStream.engine === "opencode" ? "code" : "chat",
+    mode: activeStream.mode ?? (activeStream.engine === "opencode" ? "code" : "chat"),
     engine: activeStream.engine,
     modelId: activeStream.modelId,
     content: activeStream.content,

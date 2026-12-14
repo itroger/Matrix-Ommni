@@ -710,6 +710,7 @@ export type ActiveStreamToolSnapshot = z.infer<typeof ActiveStreamToolSnapshotSc
 export const ActiveStreamSnapshotSchema = z.object({
   "sessionId": z.string(),
   "messageId": z.string(),
+  "mode": InteractionModeSchema.optional(),
   "engine": EngineKindSchema,
   "modelId": z.string().optional(),
   "content": z.string(),
@@ -884,6 +885,7 @@ export type ModeSwitchedPayload = z.infer<typeof ModeSwitchedPayloadSchema>;
 
 export const MessageStartedPayloadSchema = z.object({
   "messageId": z.string(),
+  "mode": InteractionModeSchema.optional(),
   "engine": EngineKindSchema,
   "modelId": z.string()
 });
@@ -891,6 +893,7 @@ export type MessageStartedPayload = z.infer<typeof MessageStartedPayloadSchema>;
 
 export const MessageCompletedPayloadSchema = z.object({
   "messageId": z.string(),
+  "mode": InteractionModeSchema.optional(),
   "engine": EngineKindSchema,
   "modelId": z.string(),
   "parts": z.array(TranscriptPartSchema).optional(),

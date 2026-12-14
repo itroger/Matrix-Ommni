@@ -2,7 +2,7 @@
 
 import type { ConnectionState } from "@matrix-agent/client-sdk";
 import { ChatIcon, MatrixLogoIcon, PencilIcon, TerminalIcon, XIcon } from "@matrix-agent/markdown-renderer";
-import type { InteractionMode, OmniHealthStatus, Session } from "@matrix-agent/shared-types";
+import type { OmniHealthStatus, Session } from "@matrix-agent/shared-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
@@ -16,13 +16,11 @@ import {
 } from "../icons.tsx";
 
 export interface SidebarProps {
-  mode: InteractionMode;
   sessions: Session[];
   activeSessionId: string | null;
   connectionState: ConnectionState;
   health: OmniHealthStatus | null;
   mcpCount: number;
-  onSwitchMode: (mode: InteractionMode) => void;
   onNewSession: () => void;
   onSelectSession: (id: string) => void;
   onRenameSession: (id: string, title: string) => Promise<void>;
@@ -65,13 +63,11 @@ function formatRelativeTime(iso: string): string {
 const BUCKET_ORDER: TimeBucket[] = ["今天", "昨天", "过去 7 天", "更早"];
 
 export function Sidebar({
-  mode,
   sessions,
   activeSessionId,
   connectionState,
   health,
   mcpCount,
-  onSwitchMode,
   onNewSession,
   onSelectSession,
   onRenameSession,
@@ -139,14 +135,10 @@ export function Sidebar({
     await onRenameSession(session.id, trimmed);
   };
 
-  const modeSessions = useMemo(
-    () => sessions.filter((s) => s.mode === mode),
-    [sessions, mode],
-  );
 
   const groupedSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = modeSessions.filter((s) => {
+    const filtered = sessions.filter((s) => {
       if (!q) return true;
       return (s.title || "").toLowerCase().includes(q) || s.id.toLowerCase().includes(q);
     });
@@ -163,7 +155,7 @@ export function Sidebar({
       bucket,
       items: buckets.get(bucket)!,
     }));
-  }, [modeSessions, query]);
+  }, [sessions, query]);
 
   const connDot =
     connectionState === "connected"
@@ -193,38 +185,7 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Mode Switcher (Chat | Code), Primary "+ New Chat" Action & Search */}
       <div className="space-y-2 px-3 pb-2">
-        {/* Chat / Code Isolated Mode Switcher */}
-        <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/80 bg-canvas/70 p-0.5">
-          <button
-            type="button"
-            onClick={() => onSwitchMode("chat")}
-            className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium transition-all cursor-pointer",
-              mode === "chat"
-                ? "bg-surface text-terracotta shadow-xs border border-border/70"
-                : "text-ink-dim hover:text-ink-muted border border-transparent",
-            )}
-          >
-            <ChatIcon className="h-3.5 w-3.5" />
-            <span>Chat</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSwitchMode("code")}
-            className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium transition-all cursor-pointer",
-              mode === "code"
-                ? "bg-surface text-amber shadow-xs border border-border/70"
-                : "text-ink-dim hover:text-ink-muted border border-transparent",
-            )}
-          >
-            <TerminalIcon className="h-3.5 w-3.5" />
-            <span>Code</span>
-          </button>
-        </div>
-
         <button
           type="button"
           onClick={onNewSession}
@@ -234,7 +195,7 @@ export function Sidebar({
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-terracotta text-terracotta-fg">
               <PlusIcon className="h-3 w-3" />
             </span>
-            <span>{mode === "code" ? "新建 Code 对话" : "新建 Chat 对话"}</span>
+            <span>新建对话</span>
           </span>
         </button>
 
@@ -245,7 +206,7 @@ export function Sidebar({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={mode === "code" ? "搜索 Code 历史..." : "搜索 Chat 历史..."}
+            placeholder="搜索历史对话…"
             className="h-8 w-full rounded-xl border border-border/80 bg-canvas/60 pl-8 pr-7 text-xs text-ink placeholder:text-ink-dim focus:border-border-strong focus:bg-surface focus:outline-none"
           />
           {query && (
@@ -264,8 +225,8 @@ export function Sidebar({
       <div className="flex-1 overflow-y-auto px-2.5 py-2">
         {groupedSessions.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-ink-dim">
-            {modeSessions.length === 0
-              ? `暂无 ${mode === "code" ? "Code" : "Chat"} 对话记录`
+            {sessions.length === 0
+              ? "暂无对话记录"
               : "未找到匹配的对话"}
           </div>
         ) : (
@@ -278,7 +239,7 @@ export function Sidebar({
                 <div className="flex flex-col gap-0.5">
                   {group.items.map((session) => {
                     const active = session.id === activeSessionId;
-                    const isCode = session.mode === "code";
+                    const hasWorkspace = Boolean(session.workspacePath);
                     const isEditing = editingId === session.id;
                     const isMenuOpen = menuState?.session.id === session.id;
 
@@ -291,7 +252,7 @@ export function Sidebar({
                           <span
                             className={cn(
                               "h-1.5 w-1.5 shrink-0 rounded-full",
-                              isCode ? "bg-amber" : "bg-terracotta",
+                              hasWorkspace ? "bg-amber" : "bg-terracotta",
                             )}
                           />
                           <input
@@ -343,9 +304,9 @@ export function Sidebar({
                         <span
                           className={cn(
                             "h-1.5 w-1.5 shrink-0 rounded-full",
-                            isCode ? "bg-amber" : "bg-terracotta",
+                            hasWorkspace ? "bg-amber" : "bg-terracotta",
                           )}
-                          title={isCode ? "Code" : "Chat"}
+                          title={session.workspacePath ?? "对话"}
                         />
                         <span className="min-w-0 flex-1 truncate text-[13px]">
                           {session.title || session.id.slice(0, 8)}

@@ -10,6 +10,8 @@ public struct MatrixIOSWorkbenchView: View {
     let liveActivity: MatrixLiveActivityManager
     var onServerReconfigured: (() -> Void)? = nil
 
+    @State private var showProject = false
+    @State private var projectPath = ""
     @State private var draft = ""
     @State private var speech = SpeechInputController()
     @State private var showHistory = false
@@ -26,7 +28,24 @@ public struct MatrixIOSWorkbenchView: View {
                 Divider()
                 inputBar
             }
-            .navigationTitle(store.mode == .code ? "Matrix · Code" : "Matrix · Chat")
+            .navigationTitle("Matrix")
+            .alert("服务器项目目录", isPresented: $showProject) {
+                TextField("绝对路径", text: $projectPath).textInputAutocapitalization(.never)
+                Button("取消", role: .cancel) {}
+                Button("选择") {
+                    let path = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !path.isEmpty else { return }
+                    Task {
+                        let id = store.activeSession?.id
+                        do {
+                            if let id {
+                                _ = try await store.client.updateSessionWorkspace(sessionId: id, workspacePath: path)
+                            }
+                            if store.activeSession?.id == id { store.workspacePath = path }
+                        } catch { store.lastError = error.localizedDescription }
+                    }
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 if serverURLText.isEmpty {
@@ -44,15 +63,12 @@ public struct MatrixIOSWorkbenchView: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    Picker("Mode", selection: Binding(
-                        get: { store.mode },
-                        set: { store.switchMode($0) }
-                    )) {
-                        Text("Chat").tag(InteractionMode.chat)
-                        Text("Code").tag(InteractionMode.code)
+                    Button {
+                        projectPath = store.workspacePath
+                        showProject = true
+                    } label: {
+                        Label(store.workspacePath.isEmpty ? "选择工作区" : URL(fileURLWithPath: store.workspacePath).lastPathComponent, systemImage: "folder")
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 140)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -123,7 +139,7 @@ public struct MatrixIOSWorkbenchView: View {
             if store.transcript.isEmpty {
                 VStack(spacing: 10) {
                     Spacer(minLength: 100)
-                    Text(store.mode == .code ? "准备好开始编码了吗？" : "今天想聊点什么？")
+                    Text("今天想完成什么？")
                         .font(.system(.title2, design: .serif))
                     Text("\(currentModelTitle) · \(store.currentModelTier.sourceBadge)")
                         .font(.caption)
@@ -341,7 +357,7 @@ public struct MatrixIOSWorkbenchView: View {
             }
 
             TextField(
-                store.mode == .code ? "输入编码任务..." : "有什么可以帮你的？",
+                "询问问题或描述任务…",
                 text: $draft,
                 axis: .vertical
             )
@@ -400,7 +416,7 @@ public struct MatrixIOSWorkbenchView: View {
                     }
                 }
             }
-            .navigationTitle("\(store.mode.displayName) 历史记录")
+            .navigationTitle("历史记录")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { showHistory = false }

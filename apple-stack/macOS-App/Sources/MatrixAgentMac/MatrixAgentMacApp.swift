@@ -32,11 +32,8 @@ struct MatrixAgentMacApp: App {
                 NSApp.activate(ignoringOtherApps: true)
             }
             Divider()
-            Button("打开 Chat 悬浮窗 (⌥Space)") {
-                delegate.openLauncher(mode: .chat)
-            }
-            Button("打开 Code 悬浮窗 (⌥⇧Space)") {
-                delegate.openLauncher(mode: .code)
+            Button("打开悬浮窗 (⌥Space)") {
+                delegate.openLauncher()
             }
             Divider()
             Text("连接状态：\(delegate.store.connectionState.rawValue)")
@@ -122,9 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        hotKeyManager.register { [weak self] trigger in
-            self?.openLauncher(mode: trigger == .code ? .code : .chat)
-        }
+        hotKeyManager.register { [weak self] _ in self?.openLauncher() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -133,14 +128,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launcherStore.stop()
     }
 
-    func openLauncher(mode: InteractionMode) {
+    func openLauncher() {
         // Capture the real frontmost app BEFORE any panel traffic. The panel
         // is non-activating (see FloatingPanelController), so "Matrix Agent"
         // can never become the frontmost app here and pollute the context.
         let context = ActiveAppContextReader.capture()
-        if launcherStore.mode != mode {
-            launcherStore.switchMode(mode)
-        }
         panelController.toggle {
             LauncherView(
                 store: launcherStore,

@@ -46,16 +46,6 @@ extension MainWorkbenchView {
 
             // Mode Switcher, New Chat & Search
             VStack(spacing: 8) {
-                HStack(spacing: 3) {
-                    modeTab(.chat, title: "Chat", icon: "bubble.left")
-                    modeTab(.code, title: "Code", icon: "terminal")
-                }
-                .padding(3)
-                .background(palette.canvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 11))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11)
-                        .strokeBorder(palette.border.opacity(0.85), lineWidth: 1)
-                )
 
                 Button {
                     store.startNewSession()
@@ -70,7 +60,7 @@ extension MainWorkbenchView {
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.white)
                         }
-                        Text(store.mode == .code ? "新建 Code 对话" : "新建 Chat 对话")
+                        Text("新建对话")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(palette.ink)
                         Spacer()
@@ -90,7 +80,7 @@ extension MainWorkbenchView {
                         .font(.system(size: 11))
                         .foregroundStyle(palette.inkDim)
                     TextField(
-                        store.mode == .code ? "搜索 Code 历史..." : "搜索 Chat 历史...",
+                        "搜索历史对话…",
                         text: $searchQuery
                     )
                     .textFieldStyle(.plain)
@@ -119,7 +109,7 @@ extension MainWorkbenchView {
             // Time-Grouped History Rail
             ScrollView {
                 if groupedSessions.isEmpty {
-                    Text(store.modeSessions.isEmpty ? "暂无 \(store.mode.displayName) 对话记录" : "未找到匹配的对话")
+                    Text(store.modeSessions.isEmpty ? "暂无对话记录" : "未找到匹配的对话")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.inkDim)
                         .frame(maxWidth: .infinity)
@@ -298,29 +288,6 @@ extension MainWorkbenchView {
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(palette.inkMuted)
         }
-    }
-
-    private func modeTab(_ target: InteractionMode, title: String, icon: String) -> some View {
-        let active = store.mode == target
-        return Button {
-            store.switchMode(target)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 11))
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .foregroundStyle(active ? (target == .code ? palette.amber : palette.terracotta) : palette.inkDim)
-            .background(active ? palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(active ? palette.border.opacity(0.8) : Color.clear, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.wideHitPlain)
     }
 
     private func sessionRow(_ session: Session) -> some View {

@@ -94,17 +94,8 @@ export function PromptComposer(props: PromptComposerProps) {
     }>
   >([]);
 
-  createEffect(() => {
-    if (app.mode() !== "chat") {
-      setSelectedChatSkill(null);
-    }
-    if (app.mode() !== "code") {
-      setSelectedCodeTags([]);
-    }
-  });
 
   const activeAtQuery = createMemo(() => {
-    if (app.mode() !== "code") return null;
     const current = draft();
     if (!current || acDismissedForText() === current) return null;
     const match = current.match(/(?:^|\s)@([^\s]*)$/);
@@ -159,7 +150,7 @@ export function PromptComposer(props: PromptComposerProps) {
       }));
       return [...refMatches, ...fileMatches].slice(0, 10);
     }
-    if (app.mode() === "chat") {
+    {
       const skillCmdMatch = current.match(/^\/skill(?:\s+([^\s]*))?$/i);
       if (skillCmdMatch) {
         const q = (skillCmdMatch[1] ?? "").toLowerCase();
@@ -186,7 +177,7 @@ export function PromptComposer(props: PromptComposerProps) {
     }
     const baseSlash = matchSlashSuggestions(
       current,
-      app.mode() === "code" ? app.opencodeCommands() : [],
+      app.opencodeCommands(),
     ).map((item) => ({
       ...item,
       insertMode: "slash" as const,
@@ -194,7 +185,7 @@ export function PromptComposer(props: PromptComposerProps) {
       codeSkillId: undefined,
       tagKind: undefined,
     }));
-    if (app.mode() === "code") {
+    {
       const skillCmdMatch = current.match(/^\/skill(?:\s+([^\s]*))?$/i);
       if (skillCmdMatch) {
         const q = (skillCmdMatch[1] ?? "").toLowerCase();
@@ -328,8 +319,8 @@ export function PromptComposer(props: PromptComposerProps) {
     const currentText = (
       textareaRef && !textareaRef.isDestroyed ? textareaRef.plainText : draft()
     ).trim();
-    const activeSkill = app.mode() === "chat" ? selectedChatSkill() : null;
-    const activeCodeTags = app.mode() === "code" ? selectedCodeTags() : [];
+    const activeSkill = selectedChatSkill();
+    const activeCodeTags = selectedCodeTags();
     if (!currentText && !activeSkill && activeCodeTags.length === 0) return;
 
     setEditorText("");
@@ -339,7 +330,7 @@ export function PromptComposer(props: PromptComposerProps) {
     setSavedUnsentDraft("");
     setAcDismissedForText(undefined);
 
-    if (app.mode() === "code" && activeCodeTags.length > 0) {
+    if (activeCodeTags.length > 0) {
       const skillTags = activeCodeTags.filter((tag) => tag.kind === "skill" && tag.id);
       const mentionPrefix = activeCodeTags
         .filter((tag) => tag.kind !== "skill" && tag.insert)
@@ -418,13 +409,13 @@ export function PromptComposer(props: PromptComposerProps) {
     }
 
     if (key.name === "backspace" && draft() === "") {
-      if (app.mode() === "chat" && selectedChatSkill() !== null) {
+      if (selectedChatSkill() !== null) {
         key.preventDefault?.();
         key.stopPropagation?.();
         setSelectedChatSkill(null);
         return;
       }
-      if (app.mode() === "code" && selectedCodeTags().length > 0) {
+      if (selectedCodeTags().length > 0) {
         key.preventDefault?.();
         key.stopPropagation?.();
         setSelectedCodeTags((prev) => prev.slice(0, -1));
@@ -432,12 +423,6 @@ export function PromptComposer(props: PromptComposerProps) {
       }
     }
 
-    if (key.name === "tab") {
-      key.preventDefault?.();
-      key.stopPropagation?.();
-      void app.toggleMode();
-      return;
-    }
 
     if (lineCount() === 1 && (key.name === "up" || key.name === "down")) {
       const hist = app.promptHistory();
@@ -462,7 +447,7 @@ export function PromptComposer(props: PromptComposerProps) {
 
   const isNarrow = createMemo(() => dims().width < 52);
 
-  const agentLabel = createMemo(() => (app.mode() === "code" ? "Code" : "Chat"));
+  const agentLabel = () => "Matrix";
 
   const modelSummary = createMemo(() => {
     const tier = app.modelTier();
@@ -475,12 +460,6 @@ export function PromptComposer(props: PromptComposerProps) {
         provider: "DeepSeek",
       };
     }
-    if (app.mode() === "code") {
-      return {
-        model: app.localModelId() ?? "gemma-4-12B-it-8bit",
-        provider: "MLX",
-      };
-    }
     return {
       model: app.localModelId() ?? "gemma-4-12B-it-8bit",
       provider: "MLX",
@@ -491,9 +470,7 @@ export function PromptComposer(props: PromptComposerProps) {
     if (app.isRunning()) {
       return "Send a follow-up, or press esc to interrupt...";
     }
-    return app.mode() === "code"
-      ? "Ask to inspect, edit, or run commands..."
-      : "Ask anything, or query Apple Notes / Calendar...";
+    return "Ask anything or describe a project task…";
   });
 
   return (
@@ -552,7 +529,7 @@ export function PromptComposer(props: PromptComposerProps) {
         paddingX={2}
         paddingY={1}
       >
-        <Show when={app.mode() === "chat" && selectedChatSkill()}>
+        <Show when={selectedChatSkill()}>
           {(skill) => (
             <box width="100%" flexDirection="row" paddingBottom={1} gap={1} alignItems="center">
               <text fg={app.activeModeColor()} wrapMode="none">
@@ -564,7 +541,7 @@ export function PromptComposer(props: PromptComposerProps) {
             </box>
           )}
         </Show>
-        <Show when={app.mode() === "code" && selectedCodeTags().length > 0}>
+        <Show when={selectedCodeTags().length > 0}>
           <box width="100%" flexDirection="row" flexWrap="wrap" paddingBottom={1} gap={1} alignItems="center">
             <For each={selectedCodeTags()}>
               {(tag) => (
@@ -700,9 +677,6 @@ export function PromptComposer(props: PromptComposerProps) {
                 </text>
               </box>
             </Show>
-            <text fg={t().textBright} wrapMode="none" flexShrink={0}>
-              tab <Tone fg={t().textDim}>mode</Tone>
-            </text>
             <text fg={t().textBright} wrapMode="none" flexShrink={0}>
               ctrl+p <Tone fg={t().textDim}>commands</Tone>
             </text>

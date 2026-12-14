@@ -126,7 +126,7 @@ public struct OmniSSEStream: Sendable {
 
         case "message.started":
             struct P: Decodable {
-                struct Body: Decodable { let messageId: String; let engine: EngineKind; let modelId: String? }
+                struct Body: Decodable { let messageId: String; let engine: EngineKind; let modelId: String?; let mode: InteractionMode? }
                 let payload: Body
             }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
@@ -134,7 +134,8 @@ public struct OmniSSEStream: Sendable {
                 sessionId: env.sessionId,
                 messageId: parsed.payload.messageId,
                 engine: parsed.payload.engine,
-                modelId: parsed.payload.modelId
+                modelId: parsed.payload.modelId,
+                mode: parsed.payload.mode
             )
 
         case "message.part.started", "message.part.updated":

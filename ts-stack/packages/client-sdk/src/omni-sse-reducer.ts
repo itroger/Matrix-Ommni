@@ -194,7 +194,7 @@ export function reduceOmniEvent(
           index === existing
             ? {
                 ...entry,
-                mode: engine === "opencode" ? "code" : "chat",
+                mode: event.payload.mode ?? (engine === "opencode" ? "code" : "chat"),
                 engine,
                 modelId,
                 streaming: true,
@@ -207,7 +207,7 @@ export function reduceOmniEvent(
           {
             id: messageId,
             role: "assistant",
-            mode: engine === "opencode" ? "code" : "chat",
+            mode: event.payload.mode ?? (engine === "opencode" ? "code" : "chat"),
             engine,
             modelId,
             content: "",
@@ -332,7 +332,7 @@ export function reduceOmniEvent(
           {
             id: messageId,
             role: "assistant",
-            mode: engine === "opencode" ? "code" : "chat",
+            mode: event.payload.mode ?? (engine === "opencode" ? "code" : "chat"),
             engine,
             modelId,
             content,

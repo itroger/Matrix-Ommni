@@ -26,6 +26,7 @@
       "properties": {
         "sessionId": { "type": "string" },
         "messageId": { "type": "string" },
+        "mode": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
         "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
         "modelId": { "type": "string" },
         "content": { "type": "string" },

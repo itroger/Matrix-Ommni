@@ -7,7 +7,7 @@ import {
   mapPersistedMessages,
   queuedTurnsToTranscriptEntries,
 } from "@matrix-agent/client-sdk";
-import type { InteractionMode, Session } from "@matrix-agent/shared-types";
+import type { Session } from "@matrix-agent/shared-types";
 import { useCallback, useEffect } from "react";
 import { readSessionIdFromUrl, writeSessionUrl } from "../lib/session-url.ts";
 import { omniStreamControl, useOmniWorkbenchStore } from "../state/omni-workbench-store.ts";
@@ -39,9 +39,7 @@ export function useSessions(client: OmniClient, authSettled: boolean) {
         store.setMode(session.mode);
         store.setModelTierForMode(session.mode, session.modelTier);
         if (navigation) writeSessionUrl(session.id, navigation === "replace");
-        if (session.mode === "code" && session.workspacePath) {
-          store.setWorkspacePath(session.workspacePath);
-        }
+        store.setWorkspacePath(session.workspacePath ?? "");
         void client
           .listForms(session.id)
           .then((forms) => {
@@ -162,14 +160,6 @@ export function useSessions(client: OmniClient, authSettled: boolean) {
     [client, notify],
   );
 
-  const switchMode = useCallback(async (nextMode: InteractionMode) => {
-    const store = useOmniWorkbenchStore.getState();
-    if (nextMode === store.mode) return;
-    store.setMode(nextMode);
-    // Directly enter a clean new conversation page in the target mode (strict Chat/Code isolation)
-    startNewSession();
-  }, [startNewSession]);
-
   return {
     sessions,
     activeSession,
@@ -177,6 +167,5 @@ export function useSessions(client: OmniClient, authSettled: boolean) {
     startNewSession,
     renameSession,
     deleteSession,
-    switchMode,
   };
 }

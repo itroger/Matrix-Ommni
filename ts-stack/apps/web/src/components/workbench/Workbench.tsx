@@ -64,10 +64,10 @@ export function Workbench() {
 
   // Auto-open Monaco DiffInspector when a new diff arrives in Code Mode
   useEffect(() => {
-    if (wb.mode === "code" && wb.sessionDiffs.length > 0) {
+    if (wb.sessionDiffs.length > 0) {
       setInspectorOpen(true);
     }
-  }, [wb.mode, wb.sessionDiffs.length]);
+  }, [wb.sessionDiffs.length]);
 
   // Global keyboard shortcuts (⌘B sidebar, ⌘N new chat, ⌘⇧D diff inspector).
   // Deps are the stable action references — never the whole `wb` object, or
@@ -95,12 +95,9 @@ export function Workbench() {
 
   const handleQuickPrompt = useCallback(
     async (prompt: string, targetMode?: InteractionMode) => {
-      if (targetMode && targetMode !== wb.mode) {
-        await wb.switchMode(targetMode);
-      }
-      await wb.sendMessage(prompt);
+      await wb.sendMessage(targetMode ? `@${targetMode} ${prompt}` : prompt);
     },
-    [wb.mode, wb.switchMode, wb.sendMessage],
+    [wb.sendMessage],
   );
 
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
@@ -122,7 +119,6 @@ export function Workbench() {
   // only change on real user-level events, never per streamed token.
   const composerProps = useMemo(
     () => ({
-      mode: wb.mode,
       modelTier: wb.modelTier,
       localModels: wb.localModels,
       localModelId: wb.localModelId,
@@ -145,7 +141,6 @@ export function Workbench() {
       onPickWorkspace: wb.pickWorkspaceFolder,
     }),
     [
-      wb.mode,
       wb.modelTier,
       wb.localModels,
       wb.localModelId,
@@ -241,16 +236,11 @@ export function Workbench() {
       {/* Left Claude-Style History Rail */}
       {sidebarOpen && (
         <Sidebar
-          mode={wb.mode}
           sessions={wb.sessions}
           activeSessionId={wb.activeSession?.id ?? null}
           connectionState={wb.connectionState}
           health={wb.health}
           mcpCount={wb.mcpTools.length}
-          onSwitchMode={(m) => {
-            void wb.switchMode(m);
-            closeSidebarOnMobile();
-          }}
           onNewSession={() => {
             wb.startNewSession();
             closeSidebarOnMobile();
@@ -290,9 +280,6 @@ export function Workbench() {
                 <span className="truncate text-sm font-medium text-ink">
                   {wb.activeSession.title}
                 </span>
-                <Badge variant={wb.mode === "code" ? "code" : "chat"}>
-                  {wb.mode === "code" ? "Code" : "Chat"}
-                </Badge>
               </div>
             ) : (
               <span className="font-mono text-xs tracking-widest text-ink-dim">
@@ -317,7 +304,7 @@ export function Workbench() {
             </Button>
 
             {/* Right Diff Inspector Toggle (Code Mode only) */}
-            {wb.mode === "code" && (
+            {wb.sessionDiffs.length > 0 && (
               <Button
                 variant={inspectorOpen ? "secondary" : "ghost"}
                 size={wb.sessionDiffs.length > 0 ? "sm" : "icon"}

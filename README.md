@@ -12,7 +12,7 @@
   - **本地文生图 / 图片编辑（mlx-imagegen）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 mflux 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/mastra/matrix/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
-  - **同对话自由切换模型，Chat / Code 模式严格隔离**：历史记录按当前模式隔离展示，同一会话内随时可切换本地 MLX（12B / 26B / E4B，按需加载）与云端模型。
+  - **统一对话**：同一会话可交替聊天和处理项目。按每条消息的关键词、文件引用和编辑器上下文选择 Agent；`@chat`、`@code`、`/chat`、`/code` 只指定当前回合。工作区仅提供上下文，未绑定时编程请求会提示先选择目录。
 
 - **同构双核后端（`ts-stack/packages/agent-server`）**
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
@@ -102,7 +102,7 @@ cd ts-stack && bun install
 - 编辑、运行命令和委派均通过 ApprovalGate。命令仅在检测到 macOS Seatbelt 或 Linux bubblewrap 时开放，禁网，不降级为宿主 shell。命令可访问项目内容，请审核命令和任务范围，不要把主目录设为项目目录。OpenCode 是独立进程，需单独配置其服务隔离和权限策略。
 - 同一服务进程内，重叠工作区的编程工具写入、命令及 OpenCode 委派互斥；不协调外部编辑器或多进程部署。撤回对话不会回滚原生文件编辑和已销毁的委派会话，请使用版本控制。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
-- Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。
+- Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG。
 - 默认不自动启动 OpenCode。需要委派、原生命令、技能或 OpenCode 文件接口时，在 `.env` 设置 `OPENCODE_AUTOSTART=true` 后运行一键启动脚本，或自行启动服务。委派失败不会自动重试。
 
 ### 2. 启动后端与各端客户端
@@ -164,8 +164,8 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 | :--- | :--- | :--- |
 | **Web** | `⌘N` / `⌘B` / `⌘⇧D` | 新建对话 / 折叠侧边栏 / 切换右侧面板（Chat 能力面板或 Code Diff） |
 | **Web** | `Enter` / `Shift+Enter` / `Esc` | 发送 / 换行 / 中断流式生成 |
-| **CLI** | `Tab` / `Ctrl+K` / `Ctrl+S` / `Ctrl+N` | 切换 Chat/Code / 选择模型 / 切换历史会话 / 新建对话 |
-| **macOS** | `Option + Space` / `Option + Shift + Space` | 全局呼出 Chat / Code 悬浮窗（`Esc` 隐藏） |
+| **CLI** | `Ctrl+K` / `Ctrl+S` / `Ctrl+N` | 选择模型 / 切换历史会话 / 新建对话 |
+| **macOS** | `Option + Space` / `Option + Shift + Space` | 全局呼出统一悬浮窗（`Esc` 隐藏） |
 
 ---
 

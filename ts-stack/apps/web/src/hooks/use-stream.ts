@@ -133,22 +133,19 @@ export function useStream(
           : client.listMCPTools().catch(() => [] as MCPToolSummary[]),
         client.listPendingApprovals().catch(() => []),
         client.listSessions().catch(() => null),
-        isCode ? client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
-        isCode ? client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
-        isCode ? client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
-        !isCode ? client.listChatWorkspaceSkills().catch(() => []) : Promise.resolve([]),
+        client.listOpenCodeCommands(workspace).catch(() => []),
+        client.listOpenCodeSkills(workspace).catch(() => []),
+        client.listOpenCodeReferences(workspace).catch(() => []),
+        client.listChatWorkspaceSkills().catch(() => []),
       ]);
     const latest = useOmniWorkbenchStore.getState();
     if (health) latest.setHealth(health);
     if (latest.mode === (isCode ? "code" : "chat")) {
       latest.setMcpTools(tools);
-      if (isCode) {
-        latest.setOpencodeCommands(commands);
-        latest.setOpencodeSkills(skills);
-        latest.setOpencodeReferences(references);
-      } else {
-        latest.setChatSkills(chatSkills);
-      }
+      latest.setOpencodeCommands(commands);
+      latest.setOpencodeSkills(skills);
+      latest.setOpencodeReferences(references);
+      latest.setChatSkills(chatSkills);
     }
     latest.setPendingApprovals(approvals);
     if (list) latest.setSessions(list);
@@ -170,7 +167,7 @@ export function useStream(
             mode: store.mode,
             title: (content || attachments?.[0]?.name || "Attachment").slice(0, 56),
             workspacePath:
-              store.mode === "code" && store.workspacePath ? store.workspacePath : undefined,
+              store.workspacePath || undefined,
             modelTier: store.modelTierByMode[store.mode],
           });
           const created = current;
@@ -205,7 +202,7 @@ export function useStream(
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(true);
         const slashMatch =
-          current.mode === "code" ? content.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/) : null;
+          current.workspacePath ? content.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/) : null;
         const matchedCommand = slashMatch
           ? latest.opencodeCommands.find((cmd) => cmd.name === slashMatch[1])
           : undefined;
@@ -473,10 +470,6 @@ export function useStream(
   const activateSkill = useCallback(
     async (skillId: string, resume = false) => {
       const store = useOmniWorkbenchStore.getState();
-      if (store.mode !== "code") {
-        store.notify("Skill 仅在 Code 模式下可用", "warn");
-        return;
-      }
       const skill = store.opencodeSkills.find((s) => s.id === skillId || s.name === skillId);
       const targetId = skill?.id ?? skillId;
       try {
@@ -528,8 +521,8 @@ export function useStream(
   const findOpenCodeFiles = useCallback(
     async (query: string) => {
       const store = useOmniWorkbenchStore.getState();
-      if (store.mode !== "code") return [];
       const workspacePath = store.workspacePath || undefined;
+      if (!workspacePath) return [];
       try {
         if (!query.trim()) {
           return await client.listOpenCodeFiles({ workspacePath });

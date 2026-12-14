@@ -315,9 +315,7 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
     const sessionId = c.req.param("id");
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
-    if (session.mode !== "code") {
-      return c.json({ error: "OpenCode session.command requires a Code mode session" }, 400);
-    }
+    if (!session.workspacePath) return c.json({ error: "请先选择项目工作区" }, 400);
 
     const body = await readJsonBody(c);
     if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
@@ -373,7 +371,7 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
           await store.appendMessage({
             sessionId: currentSession.id,
             role: "user",
-            mode: currentSession.mode,
+            mode: "code",
             platform: commandInput.platform,
             content: displayContent,
             metadata: {
@@ -411,9 +409,7 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
     const sessionId = c.req.param("id");
     const session = await store.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
-    if (session.mode !== "code") {
-      return c.json({ error: "OpenCode session.skill requires a Code mode session" }, 400);
-    }
+    if (!session.workspacePath) return c.json({ error: "请先选择项目工作区" }, 400);
 
     const body = await readJsonBody(c);
     if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
@@ -460,7 +456,7 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
           await store.appendMessage({
             sessionId: currentSession.id,
             role: "user",
-            mode: currentSession.mode,
+            mode: "code",
             platform: skillInput.platform,
             content: displayContent,
             metadata: {

@@ -221,15 +221,6 @@ public struct MainWorkbenchView: View {
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
-                    Text(store.mode.displayName)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(store.mode == .code ? palette.amber : palette.terracotta)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(
-                            (store.mode == .code ? palette.amber : palette.terracotta).opacity(0.14),
-                            in: Capsule()
-                        )
                 }
 
                 Spacer()
@@ -248,7 +239,7 @@ public struct MainWorkbenchView: View {
 
                 // Right Diff Inspector Toggle (Code Mode only, Web parity:
                 // PanelRightIcon + amber diff count badge).
-                if store.mode == .code {
+                if !latestSessionDiffs.isEmpty {
                     let active = codeInspectorVisible
                     let diffCount = latestSessionDiffs.count
                     Button {
@@ -434,7 +425,7 @@ public struct MainWorkbenchView: View {
         if panel.runModal() == .OK, let url = panel.url {
             let path = url.path
             store.workspacePath = path
-            if let active = store.activeSession, active.mode == .code {
+            if let active = store.activeSession {
                 Task {
                     _ = try? await store.client.updateSessionWorkspace(sessionId: active.id, workspacePath: path)
                 }

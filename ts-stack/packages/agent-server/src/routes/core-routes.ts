@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { routeTurn } from "../turns/intent.ts";
 import { projectRoot, withProjectWrite } from "../workspace/coding-policy.ts";
 import { resolve } from "node:path";
 import type { Context, Hono } from "hono";
@@ -217,7 +218,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
     const normalizedTier = modelRouter.normalizeTier(parsed.data.modelTier, parsed.data.mode);
 
-    let workspacePath = defaultWorkspace;
+    let workspacePath: string | null = null;
     if (typeof parsed.data.workspacePath === "string" && parsed.data.workspacePath.trim()) {
       const resolved = resolveSessionWorkspace(parsed.data.workspacePath);
       if (!resolved) {
@@ -426,6 +427,10 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
+    const { mode } = routeTurn(parsed.data);
+    if (mode === "code" && !session.workspacePath) {
+      return c.json({ error: "请先选择项目工作区，再发送编程任务。仅讨论方案可使用 @chat。" }, 400);
+    }
     if (parsed.data.content.length > MAX_MESSAGE_CONTENT_LENGTH) {
       return c.json(
         { error: `Message content exceeds maximum length of ${MAX_MESSAGE_CONTENT_LENGTH} characters` },
@@ -469,7 +474,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
       );
     }
 
-    return c.json({ accepted: true, messageId: assistantMessageId, mode: session.mode }, 202);
+    return c.json({ accepted: true, messageId: assistantMessageId, mode }, 202);
   });
 
   app.post(`${basePath}/sessions/:id/abort`, async (c) => {

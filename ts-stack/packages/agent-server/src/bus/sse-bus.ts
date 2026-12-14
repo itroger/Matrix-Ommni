@@ -69,6 +69,7 @@ export class SSEEventBus {
       )
       .map((part) => ({
         callId: part.callId,
+        mode: snap.mode,
         engine: snap.engine,
         toolName: part.toolName,
         args: part.args,
@@ -98,6 +99,7 @@ export class SSEEventBus {
         this.activeStreams.set(sessionId, {
           sessionId,
           messageId: event.payload.messageId,
+          mode: event.payload.mode,
           engine: event.payload.engine,
           modelId: event.payload.modelId,
           content: "",

@@ -199,7 +199,6 @@ export function useOmniWorkbench() {
     renameSession: sessionsApi.renameSession,
     deleteSession: sessionsApi.deleteSession,
     selectSession: sessionsApi.selectSession,
-    switchMode: sessionsApi.switchMode,
     sendMessage: streamApi.sendMessage,
     activateSkill: streamApi.activateSkill,
     findOpenCodeFiles: streamApi.findOpenCodeFiles,

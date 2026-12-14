@@ -52,7 +52,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
           id: "chat-sess",
           mode: "chat",
           title: "Chat Session",
-          workspacePath: workspaceDir,
+          workspacePath: null,
           mastraThreadId: "thread_1",
           opencodeSessionId: null,
           modelTier: "local",
@@ -253,7 +253,6 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     const { app, client, appendedMessages, commandCalls, skillActivateCalls, skillResumeCalls } =
       buildTestApp();
 
-    // Chat-mode sessions are rejected
     expect(
       (
         await app.request("/api/mastra/matrix/sessions/chat-sess/command", {

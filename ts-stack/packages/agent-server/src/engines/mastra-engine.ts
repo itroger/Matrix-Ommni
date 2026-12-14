@@ -1159,6 +1159,7 @@ export class MastraChatEngine {
 
 
     this.deps.bus.emit(session.id, "message.started", {
+      mode: session.mode,
       messageId: assistantMessageId,
       engine: "mastra",
       modelId: resolved.modelId,
@@ -1662,6 +1663,7 @@ export class MastraChatEngine {
 
         if (!signal?.aborted) {
           this.deps.bus.emit(session.id, "message.completed", {
+            mode: session.mode,
             messageId: assistantMessageId,
             engine: "mastra",
             modelId: resolved.modelId,

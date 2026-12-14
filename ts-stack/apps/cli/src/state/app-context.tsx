@@ -86,8 +86,6 @@ export interface AppContextValue {
 
   mode: () => InteractionMode;
   activeModeColor: () => string;
-  switchMode: (nextMode: InteractionMode) => Promise<void>;
-  toggleMode: () => Promise<void>;
 
   modelTier: () => ModelTier;
   setModelTier: (tier: ModelTier) => void;
@@ -425,22 +423,19 @@ export function AppProvider(props: {
               .catch(() => [])
           : props.client.listMCPTools().catch(() => []),
         props.client.listPendingApprovals().catch(() => []),
-        isCode ? props.client.listOpenCodeCommands(workspace).catch(() => []) : Promise.resolve([]),
-        isCode ? props.client.listOpenCodeSkills(workspace).catch(() => []) : Promise.resolve([]),
-        isCode ? props.client.listOpenCodeReferences(workspace).catch(() => []) : Promise.resolve([]),
-        !isCode ? props.client.listChatWorkspaceSkills().catch(() => []) : Promise.resolve([]),
+        props.client.listOpenCodeCommands(workspace).catch(() => []),
+        props.client.listOpenCodeSkills(workspace).catch(() => []),
+        props.client.listOpenCodeReferences(workspace).catch(() => []),
+        props.client.listChatWorkspaceSkills().catch(() => []),
       ]);
     if (h) setHealth(h);
     setPendingApprovals(approvals);
     if (mode() === (isCode ? "code" : "chat")) {
       setMcpTools(tools);
-      if (isCode) {
-        setOpencodeCommands(commands);
-        setOpencodeSkills(skills);
-        setOpencodeReferences(references);
-      } else {
-        setChatSkills(chatWorkspaceSkills);
-      }
+      setOpencodeCommands(commands);
+      setOpencodeSkills(skills);
+      setOpencodeReferences(references);
+      setChatSkills(chatWorkspaceSkills);
     }
   };
 
@@ -460,10 +455,6 @@ export function AppProvider(props: {
   };
 
   const activateSkill = async (skillIdOrName: string, resume = false) => {
-    if (mode() !== "code") {
-      showNotice("Skill 仅在 Code 模式下可用", "warn");
-      return;
-    }
     const target =
       opencodeSkills().find((s) => s.id === skillIdOrName || s.name === skillIdOrName) ?? null;
     const skillId = target?.id ?? skillIdOrName;
@@ -491,7 +482,6 @@ export function AppProvider(props: {
   };
 
   const findWorkspaceFiles = async (query: string): Promise<OpenCodeFsEntry[]> => {
-    if (mode() !== "code") return [];
     const workspace = activeSession()?.workspacePath ?? props.options.directory;
     try {
       if (!query.trim()) {
@@ -637,29 +627,6 @@ export function AppProvider(props: {
     }
   };
 
-  const switchMode = async (nextMode: InteractionMode) => {
-    if (nextMode === mode()) return;
-    selectSeq += 1;
-    snapshotCutoff.clear();
-    setMode(nextMode);
-    // Strict Chat/Code isolation: switching mode enters a clean new conversation page in target mode
-    setActiveSession(null);
-    setTranscript([]);
-    setSessionDiffs([]);
-    setPendingForms([]);
-    setPendingTurns(0);
-    setLiveTps(0);
-    setIsRunning(false);
-    setRoute("home");
-    showNotice(
-      `Switched to ${nextMode === "code" ? "Code" : "Chat"}`,
-      "info",
-    );
-  };
-
-  const toggleMode = async () => {
-    await switchMode(mode() === "chat" ? "code" : "chat");
-  };
 
   const replyApproval = async (
     approvalId: string,
@@ -729,18 +696,10 @@ export function AppProvider(props: {
         setActiveModal("sessions");
         void refreshSessions();
         return true;
-      case "mode":
-        if (arg === "chat" || arg === "code") {
-          await switchMode(arg);
-        } else {
-          await toggleMode();
-        }
-        return true;
       case "chat":
-        await switchMode("chat");
-        return true;
       case "code":
-        await switchMode("code");
+        if (arg) return false;
+        showNotice("请在 /chat 或 /code 后输入本次任务", "info");
         return true;
       case "tier":
       case "model":
@@ -791,7 +750,7 @@ export function AppProvider(props: {
         return true;
       case "skill":
       case "skills": {
-        if (mode() === "chat") {
+        if (!arg || chatSkills().some(skill => skill.name === arg.split(/\s+/)[0])) {
           if (!arg) {
             const list = chatSkills();
             if (list.length === 0) {
@@ -830,10 +789,6 @@ export function AppProvider(props: {
       }
       case "refs":
       case "references": {
-        if (mode() !== "code") {
-          showNotice("References 仅在 Code 模式下可用", "warn");
-          return true;
-        }
         const refs = opencodeReferences();
         if (refs.length === 0) {
           showNotice("当前工作区未配置 OpenCode References", "info");
@@ -852,7 +807,7 @@ export function AppProvider(props: {
         await interruptActiveSession();
         return true;
       default: {
-        if (mode() === "code" && opencodeCommands().some((c) => c.name === cmd)) {
+        if (opencodeCommands().some((c) => c.name === cmd)) {
           await runOpenCodeCommand(cmd, arg);
           return true;
         }
@@ -1034,8 +989,6 @@ export function AppProvider(props: {
     syntaxStyle,
     mode,
     activeModeColor,
-    switchMode,
-    toggleMode,
     modelTier,
     setModelTier,
     localModels,

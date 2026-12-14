@@ -19,7 +19,7 @@ export function useWorkspace(client: OmniClient) {
       try {
         const store = useOmniWorkbenchStore.getState();
         const current = store.activeSession;
-        if (current && current.mode === "code") {
+        if (current) {
           const updated = await client.updateSessionWorkspace(current.id, cleaned);
           const after = useOmniWorkbenchStore.getState();
           after.setActiveSession(updated);

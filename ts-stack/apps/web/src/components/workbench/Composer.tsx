@@ -5,7 +5,6 @@ import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/ma
 import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type {
   ChatAttachment,
-  InteractionMode,
   ModelTier,
   OpenCodeCommandInfo,
   OpenCodeFsEntry,
@@ -49,7 +48,6 @@ import {
 
 export interface ComposerProps {
   variant?: "hero" | "docked";
-  mode: InteractionMode;
   modelTier: ModelTier;
   localModels: Array<{ id: string; role: "primary" | "fast" }>;
   localModelId?: string;
@@ -106,7 +104,6 @@ const joinVoiceText = (base: string, spoken: string) => {
  */
 export const Composer = memo(function Composer({
   variant = "docked",
-  mode,
   modelTier,
   localModels,
   localModelId,
@@ -171,8 +168,6 @@ export const Composer = memo(function Composer({
   // base draft + live transcript; on finish the merged text commits.
   const voiceBaseRef = useRef("");
   const discardVoiceFinishRef = useRef(false);
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
   const [voicePreview, setVoicePreview] = useState<string | null>(null);
   const handleVoiceUpdate = useCallback((committed: string, interim: string) => {
     if (discardVoiceFinishRef.current) return;
@@ -193,7 +188,7 @@ export const Composer = memo(function Composer({
       const el = textareaRef.current;
       if (!el) return;
       el.focus();
-      autoResize(el, modeRef.current === "chat" ? 240 : 260);
+      autoResize(el, 260);
       el.setSelectionRange(merged.length, merged.length);
     });
   }, []);
@@ -340,7 +335,7 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     textareaRef.current?.focus();
-  }, [mode]);
+  }, []);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -362,8 +357,8 @@ export const Composer = memo(function Composer({
 
   const handleSubmit = async () => {
     const rawText = (voice.listening && voicePreview !== null ? voicePreview : draft).trim();
-    const activeSkill = mode === "chat" ? selectedChatSkill : null;
-    const activeCodeTags = mode === "code" ? selectedCodeTags : [];
+    const activeSkill = selectedChatSkill;
+    const activeCodeTags = selectedCodeTags;
     if ((!rawText && !activeSkill && activeCodeTags.length === 0 && attachments.length === 0) || disabled) {
       return;
     }
@@ -382,7 +377,7 @@ export const Composer = memo(function Composer({
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-    if (mode === "code" && activeCodeTags.length > 0) {
+    if (activeCodeTags.length > 0) {
       const commandTag = activeCodeTags.find((tag) => tag.kind === "command" && tag.name);
       const skillTags = activeCodeTags.filter((tag) => tag.kind === "skill" && tag.id);
       const mentionPrefix = activeCodeTags
@@ -619,10 +614,10 @@ export const Composer = memo(function Composer({
   }, [draft, acDismissedFor]);
 
   const atQuery = useMemo(() => {
-    if (mode !== "code" || acDismissedFor === draft) return null;
+    if (acDismissedFor === draft) return null;
     const m = draft.match(/(?:^|\s)@([^\s]*)$/);
     return m ? m[1]! : null;
-  }, [mode, draft, acDismissedFor]);
+  }, [draft, acDismissedFor]);
 
   useEffect(() => {
     if (atQuery === null || !onFindFiles) {
@@ -650,9 +645,8 @@ export const Composer = memo(function Composer({
 
   const acItems = useMemo<AutocompleteItem[]>(() => {
     if (slashQuery !== null) {
-      if (mode === "chat") {
         const showAll = !slashQuery || "skill".startsWith(slashQuery);
-        return chatSkills
+        const chatItems = chatSkills
           .filter(
             (s) =>
               showAll ||
@@ -668,7 +662,6 @@ export const Composer = memo(function Composer({
             description: s.description,
             skill: s,
           }));
-      }
       const isSkillPrefix = /^\/skill(?:\s|$)/i.test(draft);
       const showAllSkills = isSkillPrefix ? !slashQuery : !slashQuery || "skill".startsWith(slashQuery);
       const cmdItems: AutocompleteItem[] = isSkillPrefix
@@ -700,7 +693,7 @@ export const Composer = memo(function Composer({
           description: s.description,
           id: s.id,
         }));
-      return [...cmdItems, ...skillItems];
+      return [...cmdItems, ...chatItems, ...skillItems];
     }
     if (atQuery !== null) {
       const lower = atQuery.toLowerCase();
@@ -725,18 +718,12 @@ export const Composer = memo(function Composer({
       return [...refItems, ...fileItems].slice(0, 10);
     }
     return [];
-  }, [mode, draft, slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, chatSkills, atFiles]);
+  }, [draft, slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, chatSkills, atFiles]);
 
   useEffect(() => {
     setAcDismissedFor(null);
     setAcIndex(0);
-    if (mode !== "chat") {
-      setSelectedChatSkill(null);
-    }
-    if (mode !== "code") {
-      setSelectedCodeTags([]);
-    }
-  }, [mode]);
+  }, []);
 
   useEffect(() => {
     if (acIndex >= acItems.length) {
@@ -837,12 +824,12 @@ export const Composer = memo(function Composer({
     if (e.key === "Backspace" && !e.nativeEvent.isComposing) {
       const el = e.currentTarget;
       if (el.selectionStart === 0 && el.selectionEnd === 0) {
-        if (mode === "chat" && selectedChatSkill) {
+        if (selectedChatSkill) {
           e.preventDefault();
           setSelectedChatSkill(null);
           return;
         }
-        if (mode === "code" && selectedCodeTags.length > 0) {
+        if (selectedCodeTags.length > 0) {
           e.preventDefault();
           setSelectedCodeTags((prev) => prev.slice(0, -1));
           return;
@@ -880,8 +867,8 @@ export const Composer = memo(function Composer({
   const canSend =
     (draft.trim().length > 0 ||
       attachments.length > 0 ||
-      (mode === "chat" && selectedChatSkill !== null) ||
-      (mode === "code" && selectedCodeTags.length > 0)) &&
+      (selectedChatSkill !== null) ||
+      (selectedCodeTags.length > 0)) &&
     !disabled;
 
   // Cloud tier always runs the provider-configured default model
@@ -1095,9 +1082,7 @@ export const Composer = memo(function Composer({
           className={cn(
             "flex h-8 w-8 items-center justify-center rounded-xl transition-all cursor-pointer",
             canSend
-              ? mode === "code"
-                ? "bg-amber text-terracotta-fg hover:opacity-90 shadow-xs"
-                : "bg-terracotta text-terracotta-fg hover:bg-terracotta-hover shadow-xs"
+              ? "bg-terracotta text-terracotta-fg hover:bg-terracotta-hover shadow-xs"
               : "bg-surface-hover text-ink-dim opacity-50 cursor-not-allowed",
           )}
           title="发送 (Enter)"
@@ -1112,7 +1097,7 @@ export const Composer = memo(function Composer({
     acItems.length > 0 ? (
       <div
         role="listbox"
-        aria-label={mode === "chat" ? "Chat Skill 快捷菜单" : "OpenCode 补全建议"}
+        aria-label={"技能与文件补全"}
         className="absolute right-2 bottom-full left-2 z-40 mb-1.5 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-lg"
       >
         {acItems.map((item, idx) => {
@@ -1149,7 +1134,7 @@ export const Composer = memo(function Composer({
     ) : null;
 
   const selectedSkillTagBar =
-    mode === "chat" && selectedChatSkill ? (
+    selectedChatSkill ? (
       <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-0.5 sm:px-4">
         <span
           title={selectedChatSkill.description || selectedChatSkill.name}
@@ -1175,7 +1160,7 @@ export const Composer = memo(function Composer({
     ) : null;
 
   const selectedCodeTagBar =
-    mode === "code" && selectedCodeTags.length > 0 ? (
+    selectedCodeTags.length > 0 ? (
       <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-0.5 sm:px-4">
         {selectedCodeTags.map((tag) => (
           <span
@@ -1215,55 +1200,6 @@ export const Composer = memo(function Composer({
           : undefined
       }
     >
-      {mode === "chat" ? (
-        /* Chat Mode: Stacked card — roomy textarea on top, toolbar below */
-        <div
-          {...dropHandlers}
-          className={cn(
-            "relative overflow-visible rounded-2xl border border-border bg-surface transition-all duration-150",
-            "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.16)] dark:shadow-[0_8px_32px_-8px_rgba(0,0,0,0.42)]",
-            "focus-within:border-border-strong focus-within:ring-4 focus-within:ring-terracotta/8",
-          )}
-        >
-          {dropOverlay}
-          {autocompletePopover}
-          {attachmentBar}
-          {selectedSkillTagBar}
-          <textarea
-            ref={textareaRef}
-            rows={variant === "hero" ? 2 : 1}
-            value={voicePreview ?? draft}
-            disabled={disabled}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              autoResize(e.target, 240);
-            }}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            placeholder={
-              voice.listening
-                ? voice.loading
-                  ? "正在聆听（模型下载中）……点击麦克风或按 Esc 结束"
-                  : "正在聆听……点击麦克风或按 Esc 结束"
-                : isRunning
-                  ? "输入追问内容，或按 Esc 中断当前生成..."
-                  : "有什么可以帮你的？可粘贴或拖入图片/文件"
-            }
-            className={cn(
-              "block max-h-60 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-1 text-base leading-6 sm:px-4 sm:text-[15px] text-ink placeholder:text-ink-dim focus:outline-none",
-              variant === "hero" && "min-h-[64px]",
-            )}
-          />
-          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
-            <div className="flex items-center gap-1">
-              {attachmentButton}
-              {micButton}
-            </div>
-            {rightControls}
-          </div>
-        </div>
-      ) : (
-        /* Code Mode: Dedicated Multi-Line Engineering Workspace Composer */
         <div
           {...dropHandlers}
           className={cn(
@@ -1275,6 +1211,7 @@ export const Composer = memo(function Composer({
           {dropOverlay}
           {autocompletePopover}
           {attachmentBar}
+          {selectedSkillTagBar}
           {selectedCodeTagBar}
           <textarea
             ref={textareaRef}
@@ -1294,7 +1231,7 @@ export const Composer = memo(function Composer({
                   : "正在聆听……点击麦克风或按 Esc 结束"
                 : isRunning
                   ? "输入追问内容，或按 Esc 中断当前生成..."
-                  : "描述编码任务、输入 / 调用命令与技能，或 @ 引用工作区文件..."
+                  : "询问任何问题，或描述任务。输入 / 使用技能，@ 引用文件…"
             }
             className={cn(
               "max-h-56 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-2 font-mono text-base leading-relaxed sm:px-4 sm:text-[13.5px] text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
@@ -1310,7 +1247,7 @@ export const Composer = memo(function Composer({
               <button
                 type="button"
                 onClick={toggleWorkspacePicker}
-                title={workspacePath || "点击选择 Code 模式项目目录"}
+                title={workspacePath || "选择项目工作区"}
                 className={cn(
                   "inline-flex h-8 min-w-0 max-w-20 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors cursor-pointer min-[380px]:max-w-[144px] sm:max-w-[240px] sm:gap-1.5 sm:px-2.5",
                   "text-amber hover:bg-surface-hover",
@@ -1463,7 +1400,6 @@ export const Composer = memo(function Composer({
             {rightControls}
           </div>
         </div>
-      )}
 
       {/* Subtle Bottom Status Strip (only while generating) */}
       {isRunning && (
@@ -1476,7 +1412,7 @@ export const Composer = memo(function Composer({
                   style={{ animationDelay: `${idx * 120}ms` }}
                   className={cn(
                     "claude-dot inline-block h-1.5 w-1.5 rounded-[2px]",
-                    mode === "code" ? "bg-amber" : "bg-terracotta",
+                    "bg-terracotta",
                   )}
                 />
               ))}

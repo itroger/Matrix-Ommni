@@ -102,7 +102,7 @@ async function runSmokeTest() {
           { name: "apple.notes.list", serverId: "builtin-apple", description: "List notes", riskLevel: "low", inputSchema: {} },
           { name: "apple.calendar.today", serverId: "builtin-apple", description: "Today calendar", riskLevel: "low", inputSchema: {} },
           { name: "apple.notes.create", serverId: "builtin-apple", description: "Create note", riskLevel: "medium", inputSchema: {} },
-          { name: "git.status", serverId: "builtin-git", description: "Git status", riskLevel: "low", inputSchema: {} },
+          { name: "git.log", serverId: "builtin-git", description: "Git status", riskLevel: "low", inputSchema: {} },
         ],
       });
     }
@@ -282,7 +282,7 @@ async function runSmokeTest() {
     // 1. Verify Home route
     const homeFrame = await setup.waitForFrame(
       (frame) =>
-        frame.includes("Chat ·") &&
+        frame.includes("Matrix ·") &&
         frame.includes("MLX") &&
         frame.includes("4 MCP") &&
         frame.includes("Matrix Agent v0.1.0"),
@@ -290,9 +290,7 @@ async function runSmokeTest() {
     );
     assert.ok(homeFrame.includes("█▀▀█"), "Home route should render Matrix Agent shadow-block logo");
 
-    // 2. Tab toggles Chat <-> Code
-    setup.mockInput.pressTab();
-    await setup.waitForFrame((frame) => frame.includes("Code ·"), { maxPasses: 40 });
+    assert.ok(!homeFrame.includes("tab mode"));
 
     // 3. Submit prompt -> transitions to SessionRoute + shows bottom-left Knight Rider loading + `esc interrupt` while streaming
     await setup.mockInput.typeText("Verify dual-core TUI");
@@ -320,8 +318,8 @@ async function runSmokeTest() {
     assert.ok(!sessionFrame.includes("esc interrupt"), "Loading indicator must disappear once message.completed arrives");
     assert.ok(!sessionFrame.includes("git.status"), "Completed tool steps should be folded into the Worked-for accordion");
     assert.ok(sessionFrame.includes("+1 -1"), "Sidebar should show +additions -deletions diff counts");
-    assert.ok(sessionFrame.includes("⊙ 1 MCP"), "SessionFooter should display OpenCode MCP count");
-    assert.ok(sessionFrame.includes("opencode-git"), "Sidebar should show OpenCode MCP servers");
+    assert.ok(sessionFrame.includes("⊙ 4 MCP"), "SessionFooter should display Matrix MCP count");
+    assert.ok(sessionFrame.includes("apple.notes.list"), "Sidebar should show Matrix tools");
 
     // 3.1 Ctrl+O expands the folded activity group and reveals tool calls.
     setup.mockInput.pressKey("o", { ctrl: true });

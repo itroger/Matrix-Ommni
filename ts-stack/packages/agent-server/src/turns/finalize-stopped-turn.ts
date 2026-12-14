@@ -76,7 +76,7 @@ export function createStoppedTurnFinalizer(
             await store.appendMessage({
               sessionId,
               role: "assistant",
-              mode: session.mode,
+              mode: snapshot.mode ?? session.mode,
               content,
               metadata: {
                 engine: snapshot.engine,

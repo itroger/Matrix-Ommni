@@ -32,7 +32,6 @@ export function SessionHeader() {
     return t().textMuted;
   });
 
-  const modeLabel = createMemo(() => (app.mode() === "code" ? "Code" : "Chat"));
 
   return (
     <box
@@ -66,11 +65,6 @@ export function SessionHeader() {
           </text>
         </Show>
 
-        <box onMouseDown={() => void app.toggleMode()} paddingX={1} backgroundColor={t().bgElement}>
-          <text fg={app.activeModeColor()} wrapMode="none">
-            <b>{modeLabel()}</b>
-          </text>
-        </box>
 
         <box
           onMouseDown={() => app.toggleSidebar()}

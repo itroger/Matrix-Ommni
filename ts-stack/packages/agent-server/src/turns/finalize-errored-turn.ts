@@ -81,7 +81,7 @@ export async function finalizeErroredTurn(
     await deps.store.appendMessage({
       sessionId,
       role: "assistant",
-      mode: session.mode,
+      mode: snapshot.mode ?? session.mode,
       content: snapshot.content,
       metadata: {
         engine: snapshot.engine,

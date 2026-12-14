@@ -145,7 +145,7 @@ public struct ClaudeModelPickerButton: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(palette.inkDim)
                 Spacer()
-                Text(store.mode.displayName)
+                Text("Matrix")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(store.mode == .code ? palette.amber : palette.terracotta)
                     .padding(.horizontal, 6)
@@ -335,8 +335,8 @@ public struct ClaudeComposerCard: View {
     private var canSend: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
             !attachments.isEmpty ||
-            (store.mode == .chat && selectedChatSkill != nil) ||
-            (store.mode == .code && !selectedCodeTags.isEmpty)
+            (selectedChatSkill != nil) ||
+            (!selectedCodeTags.isEmpty)
     }
 
     private var workspaceDisplayName: String {
@@ -350,11 +350,7 @@ public struct ClaudeComposerCard: View {
                 opencodeAutocompletePanel
             }
 
-            if store.mode == .chat {
-                chatStackedCard
-            } else {
-                codeWorkspaceCard
-            }
+            unifiedCard
 
             statusStrip
         }
@@ -362,16 +358,6 @@ public struct ClaudeComposerCard: View {
         .onChange(of: draft) { _, newValue in
             acIndex = 0
             refreshAtFileSearch(for: newValue)
-        }
-        .onChange(of: store.mode) { _, newMode in
-            acDismissedFor = nil
-            acIndex = 0
-            if newMode != .chat {
-                selectedChatSkill = nil
-            }
-            if newMode != .code {
-                selectedCodeTags = []
-            }
         }
         .onChange(of: autocompleteItems.count) { _, newCount in
             if newCount == 0 {
@@ -448,7 +434,7 @@ public struct ClaudeComposerCard: View {
     }
 
     private var atQuery: String? {
-        guard store.mode == .code, acDismissedFor != draft else { return nil }
+        guard acDismissedFor != draft else { return nil }
         guard let atIdx = draft.lastIndex(of: "@") else { return nil }
         if atIdx > draft.startIndex {
             let prev = draft[draft.index(before: atIdx)]
@@ -461,9 +447,8 @@ public struct ClaudeComposerCard: View {
 
     private var autocompleteItems: [OpenCodeACItem] {
         if let q = slashQuery {
-            if store.mode == .chat {
-                let showAll = q.isEmpty || "skill".hasPrefix(q)
-                return store.chatSkills
+            let showAll = q.isEmpty || "skill".hasPrefix(q)
+            let chatItems = store.chatSkills
                     .filter {
                         showAll ||
                         $0.name.lowercased().contains(q) ||
@@ -471,7 +456,6 @@ public struct ClaudeComposerCard: View {
                     }
                     .prefix(10)
                     .map { OpenCodeACItem.chatSkill($0) }
-            }
             let lowerDraft = draft.lowercased()
             let isSkillPrefix = lowerDraft == "/skill" || lowerDraft.hasPrefix("/skill ")
             let showAllSkills = isSkillPrefix ? q.isEmpty : (q.isEmpty || "skill".hasPrefix(q))
@@ -485,7 +469,7 @@ public struct ClaudeComposerCard: View {
                 .filter { showAllSkills || $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) }
                 .prefix(6)
                 .map { OpenCodeACItem.skill($0) }
-            return cmds + Array(skills)
+            return cmds + Array(chatItems) + Array(skills)
         }
         if let q = atQuery {
             let lower = q.lowercased()
@@ -620,7 +604,7 @@ public struct ClaudeComposerCard: View {
             applyAutocompleteItem(autocompleteItems[clampedAcIndex])
             return .handled
         }
-        return handleTabPress(press)
+        return .ignored
     }
 
     private func handleCodeReturnPress(_ press: KeyPress) -> KeyPress.Result {
@@ -798,17 +782,6 @@ public struct ClaudeComposerCard: View {
         }
     }
 
-    /// Tab with an empty composer toggles Chat ⇄ Code, mirroring the Web
-    /// hint "空输入按 Tab 切换模式".
-    private func handleTabPress(_ press: KeyPress) -> KeyPress.Result {
-        guard press.phase == .down,
-              draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              attachments.isEmpty,
-              !store.isRunning
-        else { return .ignored }
-        store.switchMode(store.mode == .chat ? .code : .chat)
-        return .handled
-    }
 
     /// ⌘V with files (or a raw image) on the pasteboard attaches them.
     /// `onKeyPress(_:phases:action:)` has no modifiers parameter — the
@@ -821,55 +794,20 @@ public struct ClaudeComposerCard: View {
     /// Backspace on an empty input removes the trailing skill/file tag atomically.
     private func handleDeletePress(_ press: KeyPress) -> KeyPress.Result {
         guard press.phase == .down, draft.isEmpty else { return .ignored }
-        if store.mode == .chat, selectedChatSkill != nil {
+        if selectedChatSkill != nil {
             selectedChatSkill = nil
             return .handled
         }
-        if store.mode == .code, !selectedCodeTags.isEmpty {
+        if !selectedCodeTags.isEmpty {
             selectedCodeTags.removeLast()
             return .handled
         }
         return .ignored
     }
 
-    private var chatPlaceholder: String {
-        if speech.isRecording {
-            return "正在聆听……点击麦克风或按 Esc 结束"
-        }
-        return store.isRunning
-            ? "输入追问内容，或按 Esc 中断当前生成..."
-            : "有什么可以帮你的？可粘贴或拖入图片/文件"
-    }
-
-    private var chatTextField: some View {
-        TextField(chatPlaceholder, text: draftBinding, axis: .vertical)
-            .textFieldStyle(.plain)
-            .font(.system(size: 15))
-            .foregroundStyle(palette.ink)
-            .lineLimit(isHero ? 2...10 : 1...10)
-            .focused($isFocused)
-            .onSubmit {
-                if !autocompleteItems.isEmpty {
-                    applyAutocompleteItem(autocompleteItems[clampedAcIndex])
-                } else {
-                    submitDraft()
-                }
-            }
-            .onKeyPress(.upArrow, phases: .down, action: handleAcUpPress)
-            .onKeyPress(.downArrow, phases: .down, action: handleAcDownPress)
-            .onKeyPress(.tab, phases: .down, action: handleCodeTabPress)
-            .onKeyPress(.return, phases: .down, action: handleCodeReturnPress)
-            .onKeyPress(.delete, phases: .down, action: handleDeletePress)
-            .onKeyPress(.escape, phases: .down, action: handleEscapePress)
-            .onKeyPress("v", phases: .down, action: handlePastePress)
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-    }
-
     @ViewBuilder
     private var selectedSkillTagBar: some View {
-        if store.mode == .chat, let skill = selectedChatSkill {
+        if let skill = selectedChatSkill {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
                     Text(skill.name)
@@ -911,55 +849,9 @@ public struct ClaudeComposerCard: View {
         }
     }
 
-    private var chatStackedCard: some View {
-        VStack(spacing: 0) {
-            attachmentBar
-            selectedSkillTagBar
-
-            chatTextField
-
-            // Web parity: left group `gap-1` (4px), right group `gap-1.5` (6px).
-            HStack(spacing: 4) {
-                attachButton
-                micButton
-                Spacer()
-                HStack(spacing: 6) {
-                    ClaudeModelPickerButton(store: store, palette: palette, compact: false)
-                    sendOrStopButton
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
-        }
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(
-                    isFocused ? palette.borderStrong : palette.border,
-                    lineWidth: isFocused ? 1.25 : 1
-                )
-        )
-        .overlay(
-            // Subtle terracotta focus tint, matching the Web's
-            // `focus-within:ring-terracotta/8`.
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(palette.terracotta.opacity(isFocused ? 0.35 : 0), lineWidth: 2)
-        )
-        .overlay(dropOverlay)
-        .shadow(
-            color: .black.opacity(isDark ? (isFocused ? 0.48 : 0.32) : (isFocused ? 0.12 : 0.06)),
-            radius: isFocused ? 22 : 14,
-            y: isFocused ? 8 : 4
-        )
-        .animation(.easeOut(duration: 0.15), value: isFocused)
-        .dropDestination(for: URL.self, action: handleDroppedURLs, isTargeted: handleDropTargeted)
-    }
-
-    // MARK: - Code Mode
-
     @ViewBuilder
     private var selectedCodeTagBar: some View {
-        if store.mode == .code, !selectedCodeTags.isEmpty {
+        if !selectedCodeTags.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(selectedCodeTags) { tag in
@@ -1004,9 +896,10 @@ public struct ClaudeComposerCard: View {
         }
     }
 
-    private var codeWorkspaceCard: some View {
+    private var unifiedCard: some View {
         VStack(spacing: 0) {
             attachmentBar
+            selectedSkillTagBar
             selectedCodeTagBar
 
             TextField(
@@ -1014,7 +907,7 @@ public struct ClaudeComposerCard: View {
                     ? "正在聆听……点击麦克风或按 Esc 结束"
                     : (store.isRunning
                         ? "输入追问内容，或按 Esc 中断当前生成..."
-                        : "描述编码任务、审查工作区代码或执行终端命令..."),
+                        : "询问任何问题，或描述任务。输入 / 使用技能，@ 引用文件…"),
                 text: draftBinding,
                 axis: .vertical
             )
@@ -1417,8 +1310,8 @@ public struct ClaudeComposerCard: View {
     private func submitDraft() {
         let rawText = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
-        let activeSkill = store.mode == .chat ? selectedChatSkill : nil
-        let activeCodeTags = store.mode == .code ? selectedCodeTags : []
+        let activeSkill = selectedChatSkill
+        let activeCodeTags = selectedCodeTags
         let outgoing = attachments.map(\.payload)
         draft = ""
         selectedChatSkill = nil
@@ -1426,7 +1319,7 @@ public struct ClaudeComposerCard: View {
         attachments = []
         attachmentError = nil
 
-        if store.mode == .code, !activeCodeTags.isEmpty {
+        if !activeCodeTags.isEmpty {
             let commandName = activeCodeTags.first(where: { $0.kind == .command })?.commandName
             let commandPrefix = commandName.map { "/\($0)" } ?? ""
             let skillIds = activeCodeTags.compactMap { $0.kind == .skill ? $0.skillId : nil }

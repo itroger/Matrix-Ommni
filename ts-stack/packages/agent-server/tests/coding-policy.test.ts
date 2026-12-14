@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
 import { checkedFile, withProjectWrite } from "../src/workspace/coding-policy.ts";
 import { codingTools } from "../src/workspace/coding-tools.ts";
+import { fileSuggestions } from "../src/workspace/file-suggestions.ts";
 import { ensureRemoteSession, type OpenCodeTurnContext } from "../src/engines/opencode-turn-runner.ts";
 import type { ApprovalGate } from "../src/approval/gate.ts";
 import type { Session } from "@matrix-agent/shared-types";
@@ -26,6 +27,9 @@ test("native project edits require approval, reject unsafe targets and stale mat
     await expect(edit("invalid", "first")).rejects.toThrow("exactly one");
     expect(readFileSync(join(root, "code.ts"), "utf8")).toBe("second");
     symlinkSync("code.ts", join(root, "link"));
+    expect(await fileSuggestions(root, { query: "code" })).toEqual([{ path: "code.ts", type: "file" }]);
+    expect(await fileSuggestions(root, {})).not.toContainEqual({ path: "link", type: "file" });
+    await expect(fileSuggestions(root, { path: ".." })).rejects.toThrow();
     for (const path of ["link", ".env", ".git/config", "../other"]) {
       expect(() => checkedFile(root, path)).toThrow();
     }

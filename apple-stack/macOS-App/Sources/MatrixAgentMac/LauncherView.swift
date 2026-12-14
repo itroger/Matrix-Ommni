@@ -151,17 +151,6 @@ public struct LauncherView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Matrix Agent")
 
-            Picker("模式", selection: Binding(
-                get: { store.mode },
-                set: { store.switchMode($0) }
-            )) {
-                Label("Chat", systemImage: "bubble.left.and.bubble.right").tag(InteractionMode.chat)
-                Label("Code", systemImage: "chevron.left.forwardslash.chevron.right").tag(InteractionMode.code)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 140)
-
             if let app = capturedContext?.activeApp {
                 contextBadge(app)
             }
@@ -318,14 +307,12 @@ public struct LauncherView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 12) {
                     MatrixLogoView(size: 34, ink: palette.ink, accent: palette.terracotta)
-                    Text(store.mode == .code ? "准备好开始编码了吗？" : "今天想聊点什么？")
+                    Text("今天想完成什么？")
                         .font(.system(size: 30, weight: .regular, design: .serif))
                         .foregroundStyle(palette.ink)
                 }
                 Text(
-                    store.mode == .code
-                        ? "Code 模式 · OpenCode 2.x 与本地工作区工具链"
-                        : "Chat 模式 · Apple Silicon MLX 与 DeepSeek 直连统一路由"
+                    "可以直接提问，也可以选择工作区处理项目任务。"
                 )
                 .font(.system(size: 13))
                 .foregroundStyle(palette.inkDim)
@@ -336,7 +323,7 @@ public struct LauncherView: View {
                 .padding(.horizontal, 24)
 
             HStack(spacing: 8) {
-                ForEach(quickPrompts.filter { $0.mode == store.mode }, id: \.label) { item in
+                ForEach(quickPrompts, id: \.label) { item in
                     Button {
                         submit(text: item.prompt, attachments: [])
                     } label: {
@@ -430,9 +417,7 @@ public struct LauncherView: View {
     /// workbench (chat: stacked card with attachments + model picker +
     /// status strip; code: workspace picker + model picker + status strip).
     private var composerCard: some View {
-        let pickWorkspace: (() -> Void)? = store.mode == .code
-            ? { pickWorkspaceDirectory() }
-            : nil
+        let pickWorkspace: () -> Void = { pickWorkspaceDirectory() }
         return ClaudeComposerCard(
             store: store,
             draft: $draft,
@@ -460,7 +445,7 @@ public struct LauncherView: View {
         if panel.runModal() == .OK, let url = panel.url {
             let path = url.path
             store.workspacePath = path
-            if let active = store.activeSession, active.mode == .code {
+            if let active = store.activeSession {
                 Task {
                     _ = try? await store.client.updateSessionWorkspace(sessionId: active.id, workspacePath: path)
                 }
