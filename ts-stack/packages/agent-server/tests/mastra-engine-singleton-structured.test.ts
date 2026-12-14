@@ -1,16 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryStore } from "@mastra/core/storage";
 import { Memory } from "@mastra/memory";
-import { loadCoreConfig } from "@matrix-agent/core-infra";
+import { loadCoreConfig, ModelRouter } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
 import { MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
 import { MatrixMastraHarnessEngine } from "../src/harness/mastra-harness.ts";
 import { z } from "zod";
+import { OpenCode } from "@opencode/client";
+import { Service } from "@opencode/client/service";
+import { runOpenCodeTurn } from "../src/engines/opencode-turn-runner.ts";
+import { removeRemoteSession } from "../src/engines/opencode-session-sync.ts";
 
 interface MockCallRecord {
   modelId: string;
@@ -79,6 +83,7 @@ function createMockLanguageModel(
 }
 
 function createTestHarness(options?: {
+  live?: boolean;
   approved?: boolean;
   delegation?: "manual" | "auto" | "off";
   workspace?: MatrixChatWorkspaceEngine;
@@ -91,7 +96,7 @@ function createTestHarness(options?: {
     OPENCODE_DELEGATION: options?.delegation ?? "auto",
     MLX_VLM_MODEL: "flux3-pup-vlm",
     MLX_VLM_AUTO_IMAGE: "true",
-    MLX_TIMEOUT_MS: "15000",
+    MLX_TIMEOUT_MS: options?.live ? "120000" : "15000",
   });
 
   const records: MockCallRecord[] = [];
@@ -218,7 +223,7 @@ function createTestHarness(options?: {
     harnessEngine,
     chatWorkspaceEngine: options?.workspace,
     config,
-    modelRouter: modelRouter as any,
+    modelRouter: options?.live ? new ModelRouter(config) : modelRouter as any,
     localModels: { ensureLoaded: async () => {} } as any,
     vlmModels: { ensureLoaded: async () => {} } as any,
     store: store as any,
@@ -269,6 +274,58 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     expect(appendedMessages[0]!.metadata).not.toHaveProperty("delegatedTo");
   });
 
+  test.skipIf(process.env.MATRIX_LIVE_OPENCODE !== "1")("live OpenCode delegated task uses an isolated session", async () => {
+    const config = loadCoreConfig({});
+    const endpoint = await Service.discover();
+    if (!endpoint || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint.url).hostname)) {
+      throw new Error("Expected a local OpenCode service");
+    }
+    const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
+    await client.server.info({ signal: AbortSignal.timeout(3000) });
+    const root = mkdtempSync(join(tmpdir(), "matrix-delegate-"));
+    const session = { ...makeSession(), mode: "code" as const, workspacePath: root };
+    let remoteId = "";
+    try {
+      const result = await runOpenCodeTurn({
+        config, bus: new SSEEventBus(), ensuredSessions: new Map(),
+        store: {} as never, approvalGate: { requireApproval: async () => ({ approved: false }) } as never,
+        resolveClient: async () => client, delegated: id => { remoteId = id; },
+      }, session, root, { kind: "prompt", text: "Do not use tools. Reply with only MATRIX_OK." },
+      "live-delegate", { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL }, AbortSignal.timeout(150000));
+      expect(remoteId).toBeTruthy();
+      expect(result.error).toBeUndefined();
+      expect(result.text).toContain("MATRIX_OK");
+    } finally {
+      try {
+        if (remoteId) await removeRemoteSession(client, remoteId);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  }, 160000);
+
+  test.skipIf(process.env.MATRIX_LIVE_MLX !== "1")("live MLX resolves a definition through Mastra and LSP", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-live-"));
+    try {
+      const target = "source-" + crypto.randomUUID() + ".ts";
+      writeFileSync(join(root, target), "\n\nexport const answer = 42;");
+      writeFileSync(join(root, "main.ts"), 'import { answer } from "./' + target.slice(0, -3) + '";\nanswer;');
+      const { engine, appendedMessages } = createTestHarness({ live: true, approved: false, delegation: "off" });
+      const start = performance.now();
+      await engine.handleMessage({ ...makeSession(), workspacePath: root, mode: "code" }, {
+        platform: "cli",
+        content: 'Call project_lsp once with ' + JSON.stringify({
+          path: "main.ts", related: [target], query: "definition", line: 2, column: 1,
+        }) + '. Return only the resulting path:line:column. Do not use other tools.',
+      }, "live-lsp", AbortSignal.timeout(150000));
+      console.log("MLX + Mastra + LSP ms", Math.round(performance.now() - start));
+      expect(appendedMessages[0]?.content).toContain(target + ":3:14");
+      expect(JSON.stringify(appendedMessages[0]?.metadata)).toContain("project_lsp");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 160000);
+
   test("Code edits a real file with delegation off and no OpenCode client", async () => {
     const root = mkdtempSync(join(tmpdir(), "matrix-agent-"));
     try {
@@ -281,6 +338,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
         { platform: "cli", content: "create demo.ts" }, "edit");
       expect(records[0]!.toolNames).not.toContain("delegate_opencode");
       expect(records[0]!.toolNames).toContain("project_structure");
+      expect(records[0]!.toolNames).toContain("project_lsp");
       expect(appendedMessages[0]).toMatchObject({ metadata: {
         turnId: "edit", turnMode: "code", engine: "mastra",
         diffs: [{ filePath: "demo.ts", additions: 1, deletions: 0, status: "added" }],
@@ -288,6 +346,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
       await engine.handleMessage(session, { platform: "cli", content: "summarize the change" }, "chat");
       expect(records.at(-1)!.promptText).toContain("create demo.ts");
       expect(records.at(-1)!.toolNames).not.toContain("project_edit");
+      expect(records.at(-1)!.toolNames).not.toContain("project_lsp");
       expect(readFileSync(join(root, "demo.ts"), "utf8")).toBe("export const value = 1;");
     } finally {
       rmSync(root, { recursive: true, force: true });

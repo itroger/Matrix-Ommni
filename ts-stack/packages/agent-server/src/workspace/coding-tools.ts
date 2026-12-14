@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { ApprovalGate } from "../approval/gate.ts";
 import { approveProjectAction, checkedFile, withProjectWrite } from "./coding-policy.ts";
 import { structureTool } from "./structure.ts";
+import { lspTool } from "./lsp.ts";
 
 export function codingTools(workspace: Workspace, root: string, sessionId: string, gate: ApprovalGate,
   signal: AbortSignal, onDiff?: (diff: CodeDiffPayload) => void) {
@@ -15,6 +16,7 @@ export function codingTools(workspace: Workspace, root: string, sessionId: strin
   if (!filesystem) throw new Error("Missing project filesystem");
   return {
     project_structure: structureTool(root, signal),
+    project_lsp: lspTool(root, signal),
     project_edit: createTool({
       id: "project_edit",
       description: "Create a UTF-8 file (omit original), or replace exactly one matching original substring. Read before editing.",

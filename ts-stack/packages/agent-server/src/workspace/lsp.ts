@@ -1,0 +1,111 @@
+import { open } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { relative } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { createTool } from "@mastra/core/tools";
+import * as lsp from "vscode-languageserver-protocol/browser";
+import { z } from "zod";
+import { checkedFile } from "./coding-policy.ts";
+
+const source = z.string().max(1024).regex(/\.[cm]?[jt]sx?$/);
+const schema = z.object({
+  path: source, related: z.array(source).max(31).optional(),
+  query: z.enum(["definition", "references"]),
+  line: z.number().int().positive(), column: z.number().int().positive(),
+});
+
+async function snapshot(root: string, paths: string[], signal: AbortSignal) {
+  const docs = new Map<string, lsp.TextDocumentItem>();
+  let remaining = 2 * 1024 * 1024;
+  for (const path of paths) {
+    signal.throwIfAborted();
+    const target = checkedFile(root, path);
+    const uri = pathToFileURL("/" + relative(root, target)).href;
+    if (docs.has(uri)) continue;
+    const stat = lstatSync(target);
+    if (!stat.isFile() || stat.size > Math.min(remaining, 512 * 1024)) throw new Error("Invalid or oversized LSP source");
+    const file = await open(target, "r");
+    try {
+      const actual = await file.stat();
+      if (actual.ino !== stat.ino || actual.dev !== stat.dev || actual.nlink !== 1) throw new Error("LSP source changed");
+      const bytes = Buffer.alloc(stat.size + 1);
+      const { bytesRead } = await file.read(bytes);
+      if (bytesRead !== stat.size) throw new Error("LSP source changed");
+      remaining -= bytesRead;
+      const languageId = (/\.([cm]?ts|tsx)$/.test(path) ? "typescript" : "javascript") + (path.endsWith("x") ? "react" : "");
+      docs.set(uri, { uri, languageId, version: 1, text: bytes.toString("utf8", 0, bytesRead) });
+    } finally {
+      await file.close();
+    }
+  }
+  return docs;
+}
+
+type Result = { truncated: boolean; matches: { path: string; line: number; column: number }[] };
+
+export function createLookup(root: string, signal: AbortSignal) {
+  const cache = new Map<string, Result>();
+  return async (input: z.input<typeof schema>) => {
+    const args = schema.parse(input);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+    const docs = await snapshot(root, [args.path, ...(args.related ?? [])], deadline);
+    deadline.throwIfAborted();
+    const hash = createHash("sha256").update(JSON.stringify(args));
+    for (const doc of docs.values()) hash.update(JSON.stringify(doc.uri)).update(String(Buffer.byteLength(doc.text)) + ":").update(doc.text);
+    const key = hash.digest("hex");
+    const hit = cache.get(key);
+    if (hit) return structuredClone(hit);
+    const result = await request(docs, args, deadline);
+    if (cache.size >= 16) cache.delete(cache.keys().next().value!);
+    cache.set(key, structuredClone(result));
+    return result;
+  };
+}
+
+async function request(docs: Map<string, lsp.TextDocumentItem>, args: z.output<typeof schema>, deadline: AbortSignal) {
+  const worker = new Worker(new URL("./lsp-worker.ts", import.meta.url));
+  const rpc = lsp.createProtocolConnection(new lsp.BrowserMessageReader(worker), new lsp.BrowserMessageWriter(worker));
+  const abort = () => rpc.dispose();
+  deadline.addEventListener("abort", abort, { once: true });
+  worker.onerror = abort;
+  try {
+    rpc.listen();
+    await rpc.sendRequest(lsp.InitializeRequest.type, { processId: null, rootUri: null, capabilities: {} });
+    await rpc.sendNotification(lsp.InitializedNotification.type, {});
+    for (const textDocument of docs.values()) {
+      await rpc.sendNotification(lsp.DidOpenTextDocumentNotification.type, { textDocument });
+    }
+    const params = {
+      textDocument: { uri: docs.keys().next().value! },
+      position: { line: args.line - 1, character: args.column - 1 },
+    };
+    const result = args.query === "references"
+      ? await rpc.sendRequest(lsp.ReferencesRequest.type, { ...params, context: { includeDeclaration: true } })
+      : await rpc.sendRequest(lsp.DefinitionRequest.type, params);
+    const locations = (Array.isArray(result) ? result : result ? [result] : [])
+      .filter((item): item is lsp.Location => "uri" in item && docs.has(item.uri));
+    return {
+      truncated: locations.length > 80,
+      matches: locations.slice(0, 80).map(({ uri, range }) => ({
+        path: fileURLToPath(uri).slice(1), line: range.start.line + 1, column: range.start.character + 1,
+      })),
+    };
+  } catch (error) {
+    deadline.throwIfAborted();
+    throw error;
+  } finally {
+    deadline.removeEventListener("abort", abort);
+    rpc.dispose();
+    worker.terminate();
+  }
+}
+
+export function lspTool(root: string, signal: AbortSignal) {
+  return createTool({
+    id: "project_lsp",
+    description: "Find JS/TS definitions or references including declarations. Use 1-based lines and UTF-16 columns. Supply related source paths explicitly (up to 31). Only supplied files are analyzed, with relative imports and no tsconfig or dependencies.",
+    inputSchema: schema,
+    execute: createLookup(root, signal),
+  });
+}

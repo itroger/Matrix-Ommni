@@ -17,6 +17,8 @@
 - **Mastra 主控后端（`ts-stack/packages/agent-server`）**
   - **回合与记忆**：Chat 与 Code 使用同一 Mastra 线程、Working Memory 和按配置开启的 Observational Memory。图片回合不注入对话记忆。模型网关统一选择 MLX、视觉通道或云端模型，委派沿用父回合的选择。消息元数据的 `turnId` 对应回合的 SSE messageId。
   - **代码结构分析**：编程时可要求「列出 src/app.ts 的声明和调用位置」。只读工具 `project_structure` 使用 ast-grep 解析 JS、TS、JSX、TSX 和 Swift，支持按名称过滤，返回从 1 起算的行号；每次一个文件（≤512 KiB），最多 80 项。它不做跨文件类型推断。
+  - **跨文件定位**：可要求「在 main.ts 和 lib.ts 中查找 answer 的定义和引用」。Mastra 的只读工具 `project_lsp` 在 Bun Worker 内通过 LSP 调用 TypeScript 语言服务，支持 JS、TS、JSX、TSX 的定义和引用（含声明）。`path` 和 `related` 指定全部参与文件，`line` 和 UTF-16 `column` 从 1 起算。只解析所提供源码间的相对导入，不读取项目配置、插件、依赖或标准库。缺少关联文件时结果可能不完整。单文件最多 512 KiB，每次最多 32 个文件、合计 2 MiB，最多返回 80 处，超时 10 秒。同回合最多缓存 16 项，每次重新校验权限和内容。
+  - **验证**：在 `ts-stack/packages/agent-server` 下运行 `bun run bench:lsp` 比较 21 个文件的冷查询与重复查询，各预热一次并采样 20 次。运行 `MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live` 分别验证 Mastra 经 MLX 调用 LSP 和 OpenCode SDK 独立任务。可单独设置任一开关。前者使用本机 8080 端口和内存存储，后者要求本机已注册 OpenCode 服务并配置 `mlx-local`，测试结束后清理临时任务与目录。
   - **执行状态**：四端区分排队、审批、问答、代码分析、编辑、命令执行与委派；原生编辑的有界统一补丁通过 `code.diff` 推送并随回复保存。
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
   - **Chat 内核（Mastra 全栈能力）**：

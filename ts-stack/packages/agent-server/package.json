@@ -11,6 +11,7 @@
     "mastra:build": "bun --env-file=../../../.env run mastra build --dir src/mastra",
     "mastra:build:studio": "bun --env-file=../../../.env run mastra build --dir src/mastra --studio",
     "test": "bun test",
+    "bench:lsp": "bun scripts/bench-lsp.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -40,6 +41,8 @@
     "diff": "9.0.0",
     "hono": "^4.7.10",
     "pg": "^8.16.0",
+    "typescript": "5.9.3",
+    "vscode-languageserver-protocol": "3.17.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
