@@ -9,6 +9,7 @@ import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
 import type { ToolPartEmitter } from "../tools/chat-tools.ts";
+import { ModelDegenerationError, RepetitionGuard } from "../../streaming/degeneration-guard.ts";
 
 export interface PendingToolApproval {
   runId: string;
@@ -156,6 +157,8 @@ export class MastraTurnStreamAdapter {
   private readonly textPartId: string;
   private readonly reasoningPartId: string;
   private readonly activeToolCalls = new Set<string>();
+  private readonly textGuard = new RepetitionGuard();
+  private readonly reasoningGuard = new RepetitionGuard();
 
   constructor(private readonly opts: MastraTurnStreamAdapterOptions) {
     this.textPartId = `${opts.assistantMessageId}:text`;
@@ -192,12 +195,23 @@ export class MastraTurnStreamAdapter {
 
         if (part.type === "text-delta") {
           this.fullText += part.payload.text;
+          // Abort on model degeneration instead of streaming repetition garbage.
+          const verdict = this.textGuard.observe(part.payload.text);
+          if (verdict.tripped) {
+            this.fullText = this.fullText.slice(0, verdict.cleanLength);
+            throw new ModelDegenerationError(verdict.preview);
+          }
           // In auto-image mode PUP's caption is an internal model input,
           // not an assistant answer. Keep it out of the live transcript.
           if (pupAutoImage) continue;
           this.emitTextDelta(part.payload.text);
         } else if (part.type === "reasoning-delta") {
           this.fullReasoning += part.payload.text;
+          const reasoningVerdict = this.reasoningGuard.observe(part.payload.text);
+          if (reasoningVerdict.tripped) {
+            this.fullReasoning = this.fullReasoning.slice(0, reasoningVerdict.cleanLength);
+            throw new ModelDegenerationError(reasoningVerdict.preview);
+          }
           if (pupAutoImage) continue;
           if (!this.reasoningStarted) {
             this.reasoningStarted = true;
@@ -369,13 +383,16 @@ export class MastraTurnStreamAdapter {
     }
     this.activeToolCalls.clear();
 
-    if (this.textStarted && this.fullText) {
+    // Emit final snapshots whenever a part was started — including an empty
+    // text after a degeneration trim, so the client's streamed garbage is
+    // replaced by the authoritative clean snapshot.
+    if (this.textStarted) {
       bus.emit(sessionId, "message.part.updated", {
         messageId: assistantMessageId,
         part: { kind: "text", partId: this.textPartId, text: this.fullText },
       });
     }
-    if (this.reasoningStarted && this.fullReasoning) {
+    if (this.reasoningStarted) {
       bus.emit(sessionId, "message.part.updated", {
         messageId: assistantMessageId,
         part: { kind: "reasoning", partId: this.reasoningPartId, text: this.fullReasoning },

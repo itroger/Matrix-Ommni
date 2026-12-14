@@ -32,6 +32,12 @@ export class StreamPartAccumulator {
     this.ensure(key);
   }
 
+  /** Current known text for a part (authoritative `.ended` value if present). */
+  partText(key: string): string {
+    const part = this.parts.get(key);
+    return part?.final ?? part?.emitted ?? "";
+  }
+
   /** Returns the text to stream to clients for this delta (may include a separator). */
   delta(key: string, delta: string): string {
     if (!delta) return "";

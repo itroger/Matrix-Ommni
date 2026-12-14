@@ -88,6 +88,52 @@ export interface ResolvedModel {
   model: LanguageModelV2;
 }
 
+/**
+ * `fetch` wrapper for `mlx_lm.server` (:8080): injects
+ * `repetition_penalty` / `repetition_context_size` into every chat
+ * completion body unless the caller supplied its own values. The server's
+ * default penalty is 0 (off), which lets local gemma models degenerate into
+ * unbounded repetition loops; a mild penalty suppresses them at the source.
+ * Non-JSON or non-chat requests pass through untouched.
+ */
+export function injectMlxSampling(config: CoreConfig): typeof fetch {
+  const baseFetch: typeof fetch = fetch;
+  const wrapped = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (
+        init?.method !== "POST" ||
+        !url.includes("/chat/completions") ||
+        typeof init.body !== "string"
+      ) {
+        return baseFetch(input, init);
+      }
+      try {
+        const body = JSON.parse(init.body) as Record<string, unknown>;
+        const patched: Record<string, unknown> = {
+          ...body,
+          ...(body.repetition_penalty === undefined
+            ? { repetition_penalty: config.MLX_REPETITION_PENALTY }
+            : {}),
+          ...(body.repetition_context_size === undefined
+            ? { repetition_context_size: config.MLX_REPETITION_CONTEXT_SIZE }
+            : {}),
+        };
+        return baseFetch(input, { ...init, body: JSON.stringify(patched) });
+      } catch {
+        return baseFetch(input, init);
+      }
+    },
+    { preconnect: () => {} },
+  );
+  return wrapped as typeof fetch;
+}
+
 /** The active cloud source: DeepSeek (the only supported cloud provider). */
 export type CloudSource = "deepseek";
 
@@ -112,6 +158,9 @@ export class ModelRouter {
       name: "mlx-lm",
       baseURL: config.MLX_BASE_URL,
       apiKey: "mlx-local",
+      ...(config.MLX_REPETITION_PENALTY > 0
+        ? { fetch: injectMlxSampling(config) }
+        : {}),
     });
 
     // Vision channel: `mlx_lm.server` is text-only, so local image inputs go

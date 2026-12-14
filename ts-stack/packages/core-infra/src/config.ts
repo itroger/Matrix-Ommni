@@ -69,6 +69,14 @@ const EnvSchema = z.object({
   // under IMAGEGEN_TIMEOUT_MS) and re-armed on every stream event, so this
   // only fires when the model itself goes silent mid-turn.
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  // Repetition-loop suppression for local gemma models: `mlx_lm.server`
+  // defaults to `repetition_penalty = 0` (off), letting degenerate loops run
+  // unbounded. Every chat completion sent to :8080 is injected with a mild
+  // penalty over a `MLX_REPETITION_CONTEXT_SIZE`-token window; the streaming
+  // degeneration guard (`streaming/degeneration-guard.ts`) remains the
+  // backstop. Set the penalty to 0 to disable injection.
+  MLX_REPETITION_PENALTY: z.coerce.number().min(0).default(1.1),
+  MLX_REPETITION_CONTEXT_SIZE: z.coerce.number().int().min(0).default(64),
   // Fallbacks used only when the local `/models` endpoint does not report limits.
   MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),
   MLX_MAX_TOKENS: z.coerce.number().int().positive().default(8192),

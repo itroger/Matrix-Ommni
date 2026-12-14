@@ -13,6 +13,7 @@ import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import { ModelDegenerationError, RepetitionGuard } from "../streaming/degeneration-guard.ts";
 import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
 import { reconcileTurn } from "./opencode-parts.ts";
 import { mapOpencodeForm } from "./opencode-forms.ts";
@@ -294,6 +295,8 @@ async function runOpenCodeTurnInternal(
   const toolNames = new Map<string, string>();
   const textStream = new StreamPartAccumulator();
   const reasoningStream = new StreamPartAccumulator();
+  const textGuards = new Map<string, RepetitionGuard>();
+  const reasoningGuards = new Map<string, RepetitionGuard>();
   const startedTextParts = new Set<string>();
   const startedReasoningParts = new Set<string>();
   const endedTextParts = new Set<string>();
@@ -329,6 +332,35 @@ async function runOpenCodeTurnInternal(
       kind,
       delta,
     });
+  };
+
+  /**
+   * Abort the turn when a model degenerates into a repetition loop: replace
+   * the live garbage with the clean prefix snapshot, surface an explicit
+   * error, and stop both the SSE subscription and the remote session.
+   */
+  const abortForDegeneration = (
+    kind: "text" | "reasoning",
+    key: string,
+    accumulated: string,
+    verdict: { cleanLength: number; preview: string },
+  ) => {
+    const cleanText = accumulated.slice(0, verdict.cleanLength);
+    if (kind === "text") {
+      endedTextParts.add(key);
+      if (cleanText) textStream.end(key, cleanText);
+    } else {
+      endedReasoningParts.add(key);
+      if (cleanText) reasoningStream.end(key, cleanText);
+    }
+    emitPartUpdated({ kind, partId: key, text: cleanText });
+    if (!executionError) {
+      executionError = new ModelDegenerationError(verdict.preview);
+    }
+    void client.session
+      .interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) })
+      .catch(() => {});
+    streamController.abort();
   };
 
   const partKey = (data: Record<string, unknown>): string =>
@@ -399,6 +431,13 @@ async function runOpenCodeTurnInternal(
         const key = partKey(data);
         const delta = typeof data.delta === "string" ? data.delta : "";
         textStream.delta(key, delta);
+        const guard = textGuards.get(key) ?? new RepetitionGuard();
+        if (!textGuards.has(key)) textGuards.set(key, guard);
+        const verdict = guard.observe(delta);
+        if (verdict.tripped) {
+          abortForDegeneration("text", key, textStream.partText(key), verdict);
+          break;
+        }
         if (!endedTextParts.has(key)) emitPartDelta(key, "text", delta);
         break;
       }
@@ -428,6 +467,13 @@ async function runOpenCodeTurnInternal(
         const key = partKey(data);
         const delta = typeof data.delta === "string" ? data.delta : "";
         reasoningStream.delta(key, delta);
+        const guard = reasoningGuards.get(key) ?? new RepetitionGuard();
+        if (!reasoningGuards.has(key)) reasoningGuards.set(key, guard);
+        const verdict = guard.observe(delta);
+        if (verdict.tripped) {
+          abortForDegeneration("reasoning", key, reasoningStream.partText(key), verdict);
+          break;
+        }
         if (!endedReasoningParts.has(key)) emitPartDelta(key, "reasoning", delta);
         break;
       }

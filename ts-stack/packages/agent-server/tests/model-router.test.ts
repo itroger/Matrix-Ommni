@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  injectMlxSampling,
   loadCoreConfig,
   MLXSerialQueue,
   ModelRouter,
@@ -153,5 +154,79 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
       return `outer:${inner}`;
     });
     expect(out).toBe("outer:inner-ok");
+  });
+});
+
+describe("injectMlxSampling", () => {
+  const calls: Array<Record<string, unknown> | null> = [];
+
+  function makeWrappedFetch(penaltyEnv?: Record<string, string>) {
+    const stub: typeof fetch = (async (_input: unknown, init?: RequestInit) => {
+      let parsed: Record<string, unknown> | null = null;
+      if (typeof init?.body === "string") {
+        try {
+          parsed = JSON.parse(init.body) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+      calls.push(parsed);
+      return new Response("{}");
+    }) as typeof fetch;
+    const original = globalThis.fetch;
+    globalThis.fetch = stub;
+    const config = loadCoreConfig(penaltyEnv ?? {});
+    const wrapped = injectMlxSampling(config);
+    globalThis.fetch = original;
+    return wrapped;
+  }
+
+  test("injects repetition sampling into chat completions POST bodies", async () => {
+    const wrapped = makeWrappedFetch();
+    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model: "gemma", messages: [] }),
+    });
+    const body = calls[calls.length - 1];
+    expect(body?.repetition_penalty).toBe(1.1);
+    expect(body?.repetition_context_size).toBe(64);
+    expect(body?.model).toBe("gemma");
+  });
+
+  test("keeps caller-supplied sampling values untouched", async () => {
+    const wrapped = makeWrappedFetch();
+    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model: "gemma", repetition_penalty: 1.3 }),
+    });
+    const body = calls[calls.length - 1];
+    expect(body?.repetition_penalty).toBe(1.3);
+    expect(body?.repetition_context_size).toBe(64);
+  });
+
+  test("passes through non-chat requests and non-JSON bodies", async () => {
+    const wrapped = makeWrappedFetch();
+    await wrapped("http://127.0.0.1:8080/v1/models", { method: "GET" });
+    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+      method: "POST",
+      body: "not-json{{{",
+    });
+    const [modelsCall, badJsonCall] = calls.slice(-2);
+    expect(modelsCall).toBe(null);
+    expect(badJsonCall).toBe(null);
+  });
+
+  test("honors config overrides for the penalty and context size", async () => {
+    const wrapped = makeWrappedFetch({
+      MLX_REPETITION_PENALTY: "1.2",
+      MLX_REPETITION_CONTEXT_SIZE: "128",
+    });
+    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model: "gemma", messages: [] }),
+    });
+    const body = calls[calls.length - 1];
+    expect(body?.repetition_penalty).toBe(1.2);
+    expect(body?.repetition_context_size).toBe(128);
   });
 });
