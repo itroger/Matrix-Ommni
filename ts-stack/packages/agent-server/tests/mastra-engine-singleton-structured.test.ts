@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryStore } from "@mastra/core/storage";
@@ -14,7 +14,8 @@ import { z } from "zod";
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type { CodingExecutor } from "../src/engines/coding-executor.ts";
-import { runEphemeralOpenCodeTask } from "../src/engines/opencode-turn-runner.ts";
+import { runEphemeralOpenCodeDispatch, type OpenCodeTurnDispatch } from "../src/engines/opencode-turn-runner.ts";
+import { listOpencodeSkills } from "../src/engines/opencode-capabilities.ts";
 import { removeRemoteSession } from "../src/engines/opencode-session-sync.ts";
 
 interface MockCallRecord {
@@ -259,8 +260,46 @@ function makeSession(id = "session-1", modelTier: ModelTier = "local"): Session 
   };
 }
 
+async function liveDispatch(
+  client: ReturnType<typeof OpenCode.make>,
+  root: string,
+  kind: OpenCodeTurnDispatch["kind"],
+): Promise<OpenCodeTurnDispatch> {
+  const text = "Do not use tools. Reply with only MATRIX_OK.";
+  if (kind === "prompt") return { kind, text };
+
+  const name = "matrix-check-" + crypto.randomUUID().slice(0, 8);
+  const dir = kind === "command"
+    ? join(root, ".opencode", "commands")
+    : join(root, ".opencode", "skills", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, kind === "command" ? name + ".md" : "SKILL.md"),
+    `---\nname: ${name}\ndescription: Matrix test\n---\n${text}\n`);
+  if (kind === "command") return { kind, name, text: "" };
+  const skill = (await listOpencodeSkills(client, root)).find(entry => entry.name === name);
+  if (!skill) throw new Error("OpenCode did not discover the project skill");
+  return { kind, resume: true, id: skill.id };
+}
+
 describe("MastraChatEngine singleton Mastra + RequestContext", () => {
-  test("auto delegation requires approval before contacting OpenCode", async () => {
+  test("offline auto uses local tools and explicit delegation never silently edits locally", async () => {
+    const { engine, records } = createTestHarness();
+    const session = { ...makeSession(), mode: "code" as const, workspacePath: process.cwd() };
+    const offline: CodingExecutor = {
+      id: "opencode",
+      available: async () => false,
+      execute: async () => { throw new Error("unexpected execution"); },
+      cancel: async () => {},
+    };
+    await engine.handleMessage(session, { platform: "cli", content: "review" }, "auto", undefined, offline);
+    expect(records[0]!.toolNames).toContain("project_edit");
+    expect(records[0]!.toolNames).not.toContain("delegate_opencode");
+    await expect(engine.handleMessage(session, { platform: "cli", content: "@opencode fix" },
+      "explicit", undefined, offline)).rejects.toThrow("OpenCode 服务不可用");
+    expect(records).toHaveLength(1);
+  });
+
+  test("auto delegation requires approval before dispatching to OpenCode", async () => {
     const { engine, records, appendedMessages } = createTestHarness({
       approved: false,
       localResponse: (_, index) => index === 0 ? "CALL_DELEGATE" : "declined",
@@ -280,36 +319,36 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     expect(appendedMessages[0]!.metadata).not.toHaveProperty("delegatedTo");
   });
 
-  test.skipIf(process.env.MATRIX_LIVE_OPENCODE !== "1")("live OpenCode delegated task uses an isolated session", async () => {
-    const config = loadCoreConfig({});
-    const endpoint = await Service.discover();
-    if (!endpoint || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint.url).hostname)) {
-      throw new Error("Expected a local OpenCode service");
-    }
-    const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
-    await client.server.info({ signal: AbortSignal.timeout(3000) });
-    const root = mkdtempSync(join(tmpdir(), "matrix-delegate-"));
-    const session = { ...makeSession(), mode: "code" as const, workspacePath: root };
-    let remoteId = "";
-    try {
-      const result = await runEphemeralOpenCodeTask({
-        config, bus: new SSEEventBus(),
-        approvalGate: { requireApproval: async () => ({ approved: false }) } as never,
-        resolveClient: async () => client,
-      }, session, root, "Do not use tools. Reply with only MATRIX_OK.",
-      "live-delegate", { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL }, AbortSignal.timeout(150000),
-      id => { remoteId = id; });
-      expect(remoteId).toBeTruthy();
-      expect(result.error).toBeUndefined();
-      expect(result.text).toContain("MATRIX_OK");
-    } finally {
-      try {
-        if (remoteId) await removeRemoteSession(client, remoteId);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
+  for (const kind of ["prompt", "command", "skill"] as const) {
+    test.skipIf(process.env.MATRIX_LIVE_OPENCODE !== "1")(`live OpenCode isolated ${kind}`, async () => {
+      const endpoint = await Service.discover();
+      if (!endpoint || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint.url).hostname)) {
+        throw new Error("Expected a local OpenCode service");
       }
-    }
-  }, 160000);
+      const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
+      const config = loadCoreConfig({});
+      const root = mkdtempSync(join(tmpdir(), "matrix-native-"));
+      let remoteId = "";
+      try {
+        const dispatch = await liveDispatch(client, root, kind);
+        const result = await runEphemeralOpenCodeDispatch({
+          config, bus: new SSEEventBus(), resolveClient: async () => client,
+          approvalGate: { requireApproval: async () => ({ approved: false }) } as never,
+        }, { ...makeSession(), mode: "code", workspacePath: root }, root, dispatch,
+        "live-" + kind, { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL },
+        AbortSignal.timeout(150000), id => { remoteId = id; });
+        expect(remoteId).toBeTruthy();
+        expect(result.error).toBeUndefined();
+        expect(result.text).toContain("MATRIX_OK");
+      } finally {
+        try {
+          if (remoteId) await removeRemoteSession(client, remoteId);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }
+    }, 160000);
+  }
 
   test.skipIf(process.env.MATRIX_LIVE_MLX !== "1")("live MLX resolves a definition through Mastra and LSP", async () => {
     const root = mkdtempSync(join(tmpdir(), "matrix-live-"));

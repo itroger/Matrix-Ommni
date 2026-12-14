@@ -152,7 +152,7 @@ export async function runEphemeralOpenCodeDispatch(
   assistantMessageId: string,
   model: OpenCodeModelSelection,
   signal: AbortSignal | undefined,
-  onSessionCreated?: (remoteId: string) => void,
+  onSessionCreated?: (remoteId: string, client: OpenCodeClient) => void,
 ): Promise<OpenCodeTurnResult> {
   return runOpenCodeTurnInternal(
     ctx,
@@ -166,36 +166,10 @@ export async function runEphemeralOpenCodeDispatch(
       emitTranscriptParts: false,
       acquireSession: async (client) => {
         const remoteId = await createEphemeralTaskSession(client, workspacePath, model);
-        onSessionCreated?.(remoteId);
+        onSessionCreated?.(remoteId, client);
         return remoteId;
       },
     },
-  );
-}
-
-/**
- * Convenience wrapper for a plain prompt delegated coding task in an isolated
- * ephemeral OpenCode session.
- */
-export async function runEphemeralOpenCodeTask(
-  ctx: OpenCodeBaseTurnContext,
-  session: Session,
-  workspacePath: string,
-  promptText: string,
-  assistantMessageId: string,
-  model: OpenCodeModelSelection,
-  signal: AbortSignal | undefined,
-  onSessionCreated?: (remoteId: string) => void,
-): Promise<OpenCodeTurnResult> {
-  return runEphemeralOpenCodeDispatch(
-    ctx,
-    session,
-    workspacePath,
-    { kind: "prompt", text: promptText },
-    assistantMessageId,
-    model,
-    signal,
-    onSessionCreated,
   );
 }
 
@@ -271,18 +245,27 @@ async function runOpenCodeTurnInternal(
     throw new Error("OpenCode turn aborted before start");
   }
 
-  const client = await ctx.resolveClient();
-  const opencodeSessionId = await mode.acquireSession(client);
+  let client: OpenCodeClient;
+  let opencodeSessionId: string;
+  try {
+    client = await ctx.resolveClient();
+    combinedSignal.throwIfAborted();
+    opencodeSessionId = await mode.acquireSession(client);
+  } catch (error) {
+    combinedSignal.removeEventListener("abort", onTimeout);
+    deadline.dispose();
+    throw error;
+  }
 
   const streamController = new AbortController();
   const onParentAbort = () => {
-    void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
+    void client.session.interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) }).catch(() => {});
     streamController.abort();
   };
   combinedSignal.addEventListener("abort", onParentAbort, { once: true });
 
   if (combinedSignal.aborted) {
-    void client.session.interrupt({ sessionID: opencodeSessionId }).catch(() => {});
+    onParentAbort();
     combinedSignal.removeEventListener("abort", onParentAbort);
     combinedSignal.removeEventListener("abort", onTimeout);
     deadline.dispose();
@@ -691,6 +674,7 @@ async function runOpenCodeTurnInternal(
     } finally {
       if (readyTimer) clearTimeout(readyTimer);
     }
+    combinedSignal.throwIfAborted();
     if (prime.done) {
       throw new Error("OpenCode event stream closed before connecting");
     }
@@ -706,13 +690,13 @@ async function runOpenCodeTurnInternal(
         ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
         ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
         ...(dispatch.delivery ? { delivery: dispatch.delivery } : {}),
-      });
+      }, { signal: combinedSignal });
     } else if (dispatch.kind === "skill") {
       promptPromise = client.experimental.session.skill({
         sessionID: opencodeSessionId,
         id: dispatch.id,
         resume: dispatch.resume,
-      });
+      }, { signal: combinedSignal });
     } else {
       promptPromise = client.session.prompt({
         sessionID: opencodeSessionId,
@@ -720,7 +704,7 @@ async function runOpenCodeTurnInternal(
         ...(dispatch.files?.length ? { files: dispatch.files } : {}),
         ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
         ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
-      });
+      }, { signal: combinedSignal });
     }
     void promptPromise.catch((err) => {
       promptError = err;
@@ -775,8 +759,8 @@ async function runOpenCodeTurnInternal(
     };
   } catch (err) {
     if (executionError) throw executionError;
-    if (promptError) throw promptError;
     if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
+    if (promptError && !signal?.aborted) throw promptError;
     if (signal?.aborted) {
       const reconciled = await reconcile();
       if (reconciled?.authoritative) {

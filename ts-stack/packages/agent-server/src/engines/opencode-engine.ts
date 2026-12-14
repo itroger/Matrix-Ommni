@@ -56,7 +56,6 @@ import {
 import {
   cleanupEphemeralTaskSession,
   ensurePersistentRemoteSession,
-  interruptEphemeralTaskSession,
 } from "./opencode-session-lifecycle.ts";
 import {
   findOpencodeFiles,
@@ -159,6 +158,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
    * `Service.discover()` is only a fallback when the configured server is unavailable.
    */
   private async resolveClient(): Promise<OpenCodeClient> {
+    if (this.deps.config.OPENCODE_ENABLED === false) throw new Error("OpenCode disabled");
     try {
       await this.configuredClient.server.info({ signal: AbortSignal.timeout(800) });
       if (this.discoveredUrl !== this.configuredUrl) {
@@ -240,8 +240,20 @@ export class OpenCodeV2Engine implements CodingExecutor {
     }
   }
 
+  // Share discovery across simultaneous Code turns, including offline results.
+  // Actual dispatch still checks the service again before executing.
+  private availability?: { until: number; probe: Promise<boolean> };
+
   async available(): Promise<boolean> {
-    return (await this.checkHealth()).ok;
+    if (this.deps.config.OPENCODE_ENABLED === false) return false;
+    const now = Date.now();
+    if (!this.availability || now >= this.availability.until) {
+      this.availability = {
+        until: now + 5000,
+        probe: this.checkHealth().then(({ ok }) => ok, () => false),
+      };
+    }
+    return this.availability.probe;
   }
 
   private ephemeralTurnContext(): OpenCodeBaseTurnContext {
@@ -409,7 +421,11 @@ export class OpenCodeV2Engine implements CodingExecutor {
   // CodingExecutor (ephemeral delegated task execution)
   // ---------------------------------------------------------------------------
 
-  private readonly activeTasks = new Map<string, { sessionId: string; remoteId: string }>();
+  private readonly activeTasks = new Map<string, {
+    sessionId: string;
+    controller: AbortController;
+    remote?: { client: OpenCodeClient; remoteId: string };
+  }>();
 
   private async runEphemeralDispatch(
     task: {
@@ -422,39 +438,39 @@ export class OpenCodeV2Engine implements CodingExecutor {
     context: CodingExecutionContext,
   ): Promise<CodingResult> {
     context.signal.throwIfAborted();
-    const { workspacePath, openCodeModel } = await this.prepareExecution(
-      { ...context.session, workspacePath: task.workspacePath },
-      { modelTier: task.modelTier, localModelId: task.localModelId },
-      context.parentModel,
-    );
-    context.signal.throwIfAborted();
-    const result = await runEphemeralOpenCodeDispatch(
-      this.ephemeralTurnContext(),
-      context.session,
-      workspacePath,
-      dispatch,
-      context.assistantMessageId,
-      openCodeModel,
-      context.signal,
-      (remoteId) => {
-        this.activeTasks.set(task.id, { sessionId: context.session.id, remoteId });
-      },
-    ).finally(async () => {
-      const active = this.activeTasks.get(task.id);
+    if (this.activeTasks.has(task.id)) throw new Error("Duplicate OpenCode task ID");
+    const controller = new AbortController();
+    const signal = AbortSignal.any([context.signal, controller.signal]);
+    this.activeTasks.set(task.id, { sessionId: context.session.id, controller });
+    try {
+      const { workspacePath, openCodeModel } = await this.prepareExecution(
+        { ...context.session, workspacePath: task.workspacePath },
+        { modelTier: task.modelTier, localModelId: task.localModelId },
+        context.parentModel,
+      );
+      signal.throwIfAborted();
+      const result = await runEphemeralOpenCodeDispatch(
+        this.ephemeralTurnContext(), context.session, workspacePath, dispatch,
+        context.assistantMessageId, openCodeModel, signal,
+        (remoteId, client) => {
+          // Discovery may change while a task runs. Forms and cleanup must
+          // use the same server that created this isolated session.
+          this.activeTasks.get(task.id)!.remote = { remoteId, client };
+        },
+      );
+      signal.throwIfAborted();
+      return {
+        ok: !result.error && !result.interrupted,
+        interrupted: result.interrupted,
+        error: result.error,
+        text: result.text.slice(0, 16000),
+        truncated: result.text.length > 16000,
+      };
+    } finally {
+      const remote = this.activeTasks.get(task.id)?.remote;
       this.activeTasks.delete(task.id);
-      if (!active) return;
-      await this.resolveClient()
-        .then((client) => cleanupEphemeralTaskSession(client, active.remoteId))
-        .catch(() => {});
-    });
-    context.signal.throwIfAborted();
-    return {
-      ok: !result.error && !result.interrupted,
-      interrupted: result.interrupted,
-      error: result.error,
-      text: result.text.slice(0, 16000),
-      truncated: result.text.length > 16000,
-    };
+      if (remote) await cleanupEphemeralTaskSession(remote.client, remote.remoteId);
+    }
   }
 
   async execute(task: CodingTask, context: CodingExecutionContext): Promise<CodingResult> {
@@ -489,14 +505,8 @@ export class OpenCodeV2Engine implements CodingExecutor {
   }
 
   async cancel(taskId: string): Promise<void> {
-    const active = this.activeTasks.get(taskId);
-    if (!active) return;
-    try {
-      const client = await this.resolveClient();
-      await interruptEphemeralTaskSession(client, active.remoteId);
-    } catch {
-      // Best-effort cancellation.
-    }
+    // The turn runner owns remote interruption for both cancellation paths.
+    this.activeTasks.get(taskId)?.controller.abort();
   }
 
   // ---------------------------------------------------------------------------
@@ -622,24 +632,22 @@ export class OpenCodeV2Engine implements CodingExecutor {
   }
 
   async listForms(session: Session): Promise<FormRequest[]> {
-    session = this.formSession(session);
-    if (!session.opencodeSessionId) return [];
     try {
-      const client = await this.resolveClient();
-      const forms = await listOpencodeForms(client, session.opencodeSessionId);
+      const remote = await this.formSession(session);
+      if (!remote) return [];
+      const forms = await listOpencodeForms(remote.client, remote.remoteId);
       return forms.map(form => ({ ...form, sessionId: session.id }));
     } catch {
       return [];
     }
   }
 
-  private formSession(session: Session): Session {
+  private async formSession(session: Session) {
     for (const active of this.activeTasks.values()) {
-      if (active.sessionId === session.id) {
-        return { ...session, opencodeSessionId: active.remoteId };
-      }
+      if (active.sessionId === session.id) return active.remote;
     }
-    return session;
+    if (!session.opencodeSessionId) return undefined;
+    return { client: await this.resolveClient(), remoteId: session.opencodeSessionId };
   }
 
   async replyForm(
@@ -647,17 +655,15 @@ export class OpenCodeV2Engine implements CodingExecutor {
     formId: string,
     answer: Record<string, string | number | boolean | string[]>,
   ): Promise<void> {
-    session = this.formSession(session);
-    if (!session.opencodeSessionId) return;
-    const client = await this.resolveClient();
-    await replyOpencodeForm(client, session.opencodeSessionId, formId, answer);
+    const remote = await this.formSession(session);
+    if (!remote) return;
+    await replyOpencodeForm(remote.client, remote.remoteId, formId, answer);
   }
 
   async cancelForm(session: Session, formId: string, message?: string): Promise<void> {
-    session = this.formSession(session);
-    if (!session.opencodeSessionId) return;
-    const client = await this.resolveClient();
-    await cancelOpencodeForm(client, session.opencodeSessionId, formId, message);
+    const remote = await this.formSession(session);
+    if (!remote) return;
+    await cancelOpencodeForm(remote.client, remote.remoteId, formId, message);
   }
 
   /** Lists MCP servers registered inside OpenCode. */

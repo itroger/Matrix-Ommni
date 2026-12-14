@@ -55,14 +55,6 @@ export async function createEphemeralTaskSession(
   return created.id;
 }
 
-/** Best-effort interruption of an active ephemeral OpenCode task session. */
-export async function interruptEphemeralTaskSession(
-  client: OpenCodeClient,
-  remoteId: string,
-): Promise<void> {
-  await client.session.interrupt({ sessionID: remoteId }).catch(() => {});
-}
-
 /** Best-effort deletion of an ephemeral OpenCode task session after completion. */
 export async function cleanupEphemeralTaskSession(
   client: OpenCodeClient,

@@ -62,7 +62,15 @@ export async function listOpencodeSkills(
   client: OpenCodeClient,
   workspacePath?: string,
 ): Promise<OpenCodeSkillInfo[]> {
-  const result = await client.skill.list(locationInput(workspacePath));
+  // OpenCode may return an empty list while it indexes a newly opened
+  // location. Retry discovery only, never the skill execution itself.
+  const input = locationInput(workspacePath);
+  let result = await client.skill.list(input);
+  if (workspacePath && !result.data.length) {
+    // The first update may contain only built-ins; allow project indexing too.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    result = await client.skill.list(input);
+  }
   return result.data.map((skill) => ({
     id: skill.id,
     name: skill.name,

@@ -160,7 +160,9 @@ opencode_needs_service_restart() {
   [ "$status" = "401" ] && [ ! -s "$OPENCODE_SERVICE_FILE" ]
 }
 
-if [ "${OPENCODE_AUTOSTART:-false}" != "true" ]; then
+if [ "${OPENCODE_ENABLED:-true}" = "false" ] || [ "${OPENCODE_ENABLED:-true}" = "0" ]; then
+  echo "  [2/6] OpenCode disabled"
+elif [ "${OPENCODE_AUTOSTART:-false}" != "true" ]; then
   echo "  [2/6] Optional OpenCode skipped (set OPENCODE_AUTOSTART=true to start)"
 elif opencode_ready && ! opencode_needs_service_restart; then
   echo "  [2/6] OpenCode 2.x Serve already running on :${OPENCODE_PORT}"

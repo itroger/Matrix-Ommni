@@ -73,15 +73,21 @@ function classifyOpenCodeErrorStatus(err: unknown): 404 | 409 | 502 | 503 {
  * (`command`, `skill`, `reference`, `fs`) plus session-scoped `session.command`
  * and `session.skill` actions.
  *
- * Policy boundary: `OPENCODE_DELEGATION=off` only disables Mastra's
- * `delegate_opencode` tool during ordinary Code turns; these explicit native
- * OpenCode routes remain available when directly invoked by clients.
+ * OPENCODE_DELEGATION controls Mastra tools. Only the global
+ * OPENCODE_ENABLED switch disables these native client endpoints.
  *
  * All endpoints live under the dynamic `basePath` prefix (default
  * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`).
  */
 export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCodeRoutesDeps): void {
   const { config, store, opencodeEngine, turns } = deps;
+
+  if (config.OPENCODE_ENABLED === false) {
+    for (const path of ["opencode/*", "sessions/:id/command", "sessions/:id/skill"]) {
+      app.all(`${basePath}/${path}`, (c) => c.json({ error: "OpenCode disabled" }, 503));
+    }
+    return;
+  }
 
   const allowedRoots = getAllowedWorkspaceRoots(config);
   const configuredDefaultWorkspace = resolve(expandUserPath(config.OPENCODE_DEFAULT_WORKSPACE));
@@ -379,6 +385,9 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
             platform: commandInput.platform,
             content: displayContent,
             metadata: {
+              engine: "opencode",
+              turnId: assistantMessageId,
+              executionScope: "persistent",
               opencodeCommand: { name: commandName, text: commandInput.text },
               ...(commandInput.context ? { context: commandInput.context } : {}),
               ...(commandInput.attachments?.length ? { attachments: commandInput.attachments } : {}),
@@ -464,6 +473,9 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
             platform: skillInput.platform,
             content: displayContent,
             metadata: {
+              engine: "opencode",
+              turnId: assistantMessageId,
+              executionScope: "persistent",
               opencodeSkill: { id: skillInput.id, resume: true },
             },
           });

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
+import { TurnNotDispatchedError } from "../src/turns/intent.ts";
 import { finalizeErroredTurn } from "../src/turns/finalize-errored-turn.ts";
 
 function fakeSession(id: string): Session {
@@ -101,6 +102,22 @@ describe("finalizeErroredTurn", () => {
     await finalizeErroredTurn({ bus, store }, "session-empty", new Error("model channel down"));
 
     expect(appendCalls).toBe(1);
+  });
+
+  test("records an offline delegation error without adding a memory position", async () => {
+    const bus = new SSEEventBus();
+    bus.emit("offline", "message.started", {
+      messageId: "offline-turn", engine: "mastra", mode: "code", modelId: "local",
+    });
+    const appended: unknown[] = [];
+    const store = {
+      getSession: async () => fakeSession("offline"),
+      appendMessage: async (message: unknown) => appended.push(message),
+    } as unknown as MatrixPostgresStore;
+    await finalizeErroredTurn({ bus, store }, "offline", new TurnNotDispatchedError("offline"));
+    expect(appended[0]).toMatchObject({
+      mode: "code", metadata: { turnId: "offline-turn", memoryExcluded: true, error: { message: "offline" } },
+    });
   });
 
   test("no-ops when there is no live snapshot (turn already settled)", async () => {

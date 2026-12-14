@@ -173,6 +173,8 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     // Case 2: External OpenCode native command message -> should distill into @mastra/memory
     const storeWithOpenCode = {
       listMessages: async () => [
+        { role: "user", mode: "code", content: "/review src", metadata: { opencodeCommand: { name: "review" } } },
+        { role: "user", mode: "code", content: "/skill check", metadata: { opencodeSkill: { id: "check" } } },
         { role: "assistant", mode: "code", content: "ran /review", metadata: { engine: "opencode" } },
         { role: "assistant", mode: "code", content: "mastra reply", metadata: { engine: "mastra" } },
       ],
@@ -180,6 +182,8 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     const bridge2 = new MemoryBridge(storeWithOpenCode, bus, memoryEngine);
     await bridge2.syncOnModeSwitch("sess-oc", "code", "chat");
     expect(savedNotes).toHaveLength(1);
+    expect(savedNotes[0].content).toContain("[user] /review src");
+    expect(savedNotes[0].content).toContain("[user] /skill check");
     expect(savedNotes[0].content).toContain("ran /review");
     expect(savedNotes[0].content).not.toContain("mastra reply");
   });
@@ -244,6 +248,8 @@ describe("Mastra runtime adapters (Phase 2)", () => {
       content: "Review passed.",
       metadata: {
         engine: "opencode",
+        turnId: "msg-oc-1",
+        executionScope: "persistent",
         modelId: "deepseek/chat",
         opencodeServerUsed: true,
         opencodeVersion: "2.1.0",

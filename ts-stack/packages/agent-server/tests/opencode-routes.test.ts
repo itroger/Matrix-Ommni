@@ -165,6 +165,17 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     };
   }
 
+  test("global disable blocks discovery and native execution before enqueue", async () => {
+    const { app, appendedMessages } = buildTestApp({ OPENCODE_ENABLED: "false" });
+    for (const path of ["opencode/commands", "sessions/code-sess/command", "sessions/code-sess/skill"]) {
+      const result = await app.request("/api/mastra/matrix/" + path, {
+        method: path.startsWith("sessions") ? "POST" : "GET",
+      });
+      expect(result.status).toBe(503);
+    }
+    expect(appendedMessages).toHaveLength(0);
+  });
+
   test("lists commands, skills, skill files, references, and fs via OmniClient", async () => {
     const { client } = buildTestApp();
 
@@ -298,6 +309,9 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     expect(commandCalls).toHaveLength(1);
     expect(commandCalls[0]!.input.name).toBe("review");
     expect(commandCalls[0]!.input.text).toBe("src/app.ts");
+    expect(appendedMessages[0]!.metadata).toMatchObject({
+      engine: "opencode", executionScope: "persistent", turnId: cmdRes.messageId,
+    });
     expect(appendedMessages[0]!.content).toBe("/review src/app.ts");
 
     // session.skill with resume: false activates immediately

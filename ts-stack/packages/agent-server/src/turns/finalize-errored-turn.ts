@@ -1,4 +1,5 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import { TurnNotDispatchedError } from "./intent.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 
 export interface FinalizeErroredTurnDeps {
@@ -85,6 +86,8 @@ export async function finalizeErroredTurn(
       content: snapshot.content,
       metadata: {
         engine: snapshot.engine,
+        ...(err instanceof TurnNotDispatchedError ? { memoryExcluded: true } : {}),
+        ...(snapshot.engine === "opencode" ? { executionScope: "persistent" } : {}),
         turnId: snapshot.messageId,
         modelId: snapshot.modelId ?? "unknown",
         interrupted: false,

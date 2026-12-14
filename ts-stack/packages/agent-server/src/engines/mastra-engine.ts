@@ -73,6 +73,7 @@ import {
   condenseToolResultForModel,
   getMCPCoreTools,
 } from "../mastra/tools/chat-tools.ts";
+import { TurnNotDispatchedError } from "../turns/intent.ts";
 import type { CodingExecutor } from "./coding-executor.ts";
 import {
   canDelegateToOpenCode,
@@ -684,17 +685,32 @@ export class MastraChatEngine {
   ): Promise<void> {
     const task = parseExplicitOpenCodeTask(session.mode, input.content);
     const workspace = codeWorkspace ?? this.deps.chatWorkspaceEngine;
-    const canDelegate = canDelegateToOpenCode({
+    const eligible = canDelegateToOpenCode({
       policy: this.deps.config.OPENCODE_DELEGATION,
-      hasExecutor: Boolean(executor),
+      hasExecutor: Boolean(executor) && this.deps.config.OPENCODE_ENABLED !== false,
       hasCodeWorkspace: Boolean(codeWorkspace),
       explicitTask: task,
     });
+    signal?.throwIfAborted();
+    const canDelegate = eligible && !!executor && await executor.available().catch(() => false);
+    signal?.throwIfAborted();
     const { tier, resolved, pupAutoImage } = await resolveTurnModel(
       this.deps.modelRouter,
       session,
       input,
     );
+    this.deps.bus.emit(session.id, "message.started", {
+      mode: session.mode,
+      messageId: assistantMessageId,
+      engine: "mastra",
+      modelId: resolved.modelId,
+    });
+
+    if (task && !canDelegate) {
+      throw new TurnNotDispatchedError(eligible
+        ? "OpenCode 服务不可用，未执行委派。请启动服务或移除 @opencode 后重试。"
+        : "OpenCode 委派未启用，未执行任务。请检查 OPENCODE_ENABLED 和 OPENCODE_DELEGATION。");
+    }
     const explicitSkillPrompt =
       !pupAutoImage && workspace
         ? await workspace.resolveSkillDirectivePrompt(input.content).catch(() => null)
@@ -749,13 +765,6 @@ export class MastraChatEngine {
     );
 
     let delegatedTo: string | undefined;
-
-    this.deps.bus.emit(session.id, "message.started", {
-      mode: session.mode,
-      messageId: assistantMessageId,
-      engine: "mastra",
-      modelId: resolved.modelId,
-    });
 
     try {
       await this.runWithModelGuard(

@@ -22,7 +22,16 @@ export function isMastraOwnedMessage(
   message: SyncableTranscriptMessage,
   sessionMode: Session["mode"],
 ): boolean {
-  return (message.mode ?? sessionMode) === "chat" || message.metadata?.engine === "mastra";
+  const meta = message.metadata;
+  if (meta?.memoryExcluded === true || meta?.turnMode === "image" || isNativeOpenCodeMessage(message)) return false;
+  return meta?.engine === "mastra" || (message.mode ?? sessionMode) === "chat";
+}
+
+/** Native user requests used command/skill markers before engine was recorded. */
+export function isNativeOpenCodeMessage(message: SyncableTranscriptMessage): boolean {
+  const meta = message.metadata;
+  if (meta?.engine === "mastra" || meta?.delegationScope === "task") return false;
+  return Boolean(meta?.engine === "opencode" || meta?.opencodeCommand || meta?.opencodeSkill);
 }
 
 /**
@@ -38,17 +47,10 @@ export function isPersistentOpenCodeTurn(
   message: SyncableTranscriptMessage,
   sessionMode: Session["mode"],
 ): boolean {
-  const metadata = message.metadata ?? undefined;
-  if (metadata?.engine === "mastra" || metadata?.delegationScope === "task") {
-    return false;
-  }
-  if (message.role === "user" && (metadata?.opencodeCommand || metadata?.opencodeSkill)) {
-    return true;
-  }
-  if (metadata?.delegatedTo === "opencode") {
-    return true;
-  }
-  return !isMastraOwnedMessage(message, sessionMode) && message.role === "user";
+  if (message.role !== "user" || message.metadata?.turnMode === "image" ||
+      message.metadata?.engine === "mastra" || message.metadata?.delegationScope === "task") return false;
+  return isNativeOpenCodeMessage(message) || message.metadata?.delegatedTo === "opencode" ||
+    (message.mode ?? sessionMode) === "code";
 }
 
 /**
@@ -65,8 +67,20 @@ export function planTranscriptTruncationSync(options: {
   const kept = history.slice(0, keepCount);
   const removed = history.slice(keepCount);
 
-  const shouldSyncMastra = removed.some((m) => isMastraOwnedMessage(m, sessionMode));
-  const mastraKeepCount = kept.filter((m) => isMastraOwnedMessage(m, sessionMode)).length;
+  // An interrupted image reply can lack turnMode, and a rejected request
+  // is already in the transcript when its pre-dispatch error is recorded.
+  const excludedTurns = new Set<string>();
+  for (const { metadata } of history) {
+    if (typeof metadata?.turnId === "string" &&
+        (metadata.turnMode === "image" || metadata.memoryExcluded === true)) {
+      excludedTurns.add(metadata.turnId);
+    }
+  }
+  const inMemory = (m: SyncableTranscriptMessage) =>
+    isMastraOwnedMessage(m, sessionMode) &&
+    (typeof m.metadata?.turnId !== "string" || !excludedTurns.has(m.metadata.turnId));
+  const shouldSyncMastra = removed.some(inMemory);
+  const mastraKeepCount = kept.filter(inMemory).length;
 
   const shouldRevertOpenCode = Boolean(
     opencodeSessionId && removed.some((m) => isPersistentOpenCodeTurn(m, sessionMode)),
@@ -128,5 +142,5 @@ export async function removeRemoteSession(
   client: OpenCodeClient,
   opencodeSessionId: string,
 ): Promise<void> {
-  await client.session.remove({ sessionID: opencodeSessionId });
+  await client.session.remove({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) });
 }

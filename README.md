@@ -18,7 +18,7 @@
   - **回合与记忆**：Chat 与 Code 使用同一 Mastra 线程、Working Memory 和按配置开启的 Observational Memory。图片回合不注入对话记忆。模型网关统一选择 MLX、视觉通道或云端模型，委派沿用父回合的选择。消息元数据的 `turnId` 对应回合的 SSE messageId。
   - **代码结构分析**：编程时可要求「列出 src/app.ts 的声明和调用位置」。只读工具 `project_structure` 使用 ast-grep 解析 JS、TS、JSX、TSX 和 Swift，支持按名称过滤，返回从 1 起算的行号；每次一个文件（≤512 KiB），最多 80 项。它不做跨文件类型推断。
   - **跨文件定位**：可要求「在 main.ts 和 lib.ts 中查找 answer 的定义和引用」。Mastra 的只读工具 `project_lsp` 在 Bun Worker 内通过 LSP 调用 TypeScript 语言服务，支持 JS、TS、JSX、TSX 的定义和引用（含声明）。`path` 和 `related` 指定全部参与文件，`line` 和 UTF-16 `column` 从 1 起算。只解析所提供源码间的相对导入，不读取项目配置、插件、依赖或标准库。缺少关联文件时结果可能不完整。单文件最多 512 KiB，每次最多 32 个文件、合计 2 MiB，最多返回 80 处，超时 10 秒。同回合最多缓存 16 项，每次重新校验权限和内容。
-  - **验证**：在 `ts-stack/packages/agent-server` 下运行 `bun run bench:lsp` 比较 21 个文件的冷查询与重复查询，各预热一次并采样 20 次。运行 `MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live` 分别验证 Mastra 经 MLX 调用 LSP 和 OpenCode SDK 独立任务。可单独设置任一开关。前者使用本机 8080 端口和内存存储，后者要求本机已注册 OpenCode 服务并配置 `mlx-local`，测试结束后清理临时任务与目录。
+  - **验证**：在 `ts-stack/packages/agent-server` 下运行 `bun run bench:lsp` 比较 21 个文件的冷查询与重复查询，各预热一次并采样 20 次。运行 `MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live` 分别验证 Mastra 经 MLX 调用 LSP 和 OpenCode SDK 的独立任务、命令与技能。可单独设置任一开关。前者使用本机 8080 端口和内存存储，后者要求本机已注册 OpenCode 服务并配置 `mlx-local`，测试结束后清理临时任务与目录。
   - **执行状态**：四端区分排队、审批、问答、代码分析、编辑、命令执行与委派；原生编辑的有界统一补丁通过 `code.diff` 推送并随回复保存。
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
   - **Chat 内核（Mastra 全栈能力）**：
@@ -29,7 +29,7 @@
     - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
   - **Code 模式**：Mastra AgentController 维护会话与模式，`createCodingAgent` 提供默认编程 Agent，沿用 Matrix 的 Agent.stream、记忆、审批和 SSE。原生工作区提供文件读取、目录浏览；`project_edit` 新建文件或精确替换唯一匹配文本；`project_test` 运行构建、测试和诊断命令。无需启动 OpenCode。
-  - **OpenCode 委派能力**：经审批的高级任务通过现有 OpenCode SDK 新建临时会话，仅传递任务文本、工作区及模型选择，不自动附加对话历史或附件。完成或取消后尝试删除远端会话。旧命令和技能接口仍使用原生会话。
+  - **OpenCode 委派能力**：经审批的高级任务通过现有 OpenCode SDK 新建临时会话，传递任务文本或命令、技能参数、工作区及模型选择，不自动附加对话历史或附件。完成或取消后尝试删除远端会话。旧命令和技能接口仍使用原生会话。
   - **Antigravity 风格执行折叠（四端 Code 模式）**：连续的 reasoning / tool 步骤折叠为可展开的「已工作 / Worked for …」执行组，默认收起、仅保留标题（执行中标题显示「正在执行…」，完成后显示耗时），点击即可展开；文字回答始终在折叠组外可见，避免中间步骤淹没最终答案。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
@@ -103,7 +103,9 @@ cd ts-stack && bun install
 - Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/mastra/matrix/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
 - 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/mastra/matrix/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `matrix_rag_chunks` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。新库的向量索引由 `@mastra/pg` 在首次使用时创建（2304 维 halfvec HNSW），`infra/postgres/001_init.sql` 只负责 `rag_documents` 目录表。
 - 长期记忆、工作流快照、eval 运行与遥测数据统一由 `@mastra/pg` `PostgresStore`（经 `MatrixMemoryEngine`）持久化；自建的 `memory_entries` / `eval_runs` 双轨表已删除。
+- `OPENCODE_ENABLED=true` 为默认值。设为 `false` 后，一键启动会跳过 OpenCode，Agent Server 会停止服务探测和远端同步，原生接口返回 503。需要撤回既有 OpenCode 原生回合时，请先重新启用服务。删除本地会话不会清理已禁用服务中的远端记录。
 - Code 模式默认由 Mastra 编辑和测试。`OPENCODE_DELEGATION=auto` 允许模型为复杂工程任务提出一次委派；`manual` 仅接受 `@opencode 进行跨模块重构` 形式的显式请求；`off` 不提供委派工具，不影响独立的 OpenCode 原生接口。
+- Mastra 的 `delegate_opencode`、`opencode_command`、`opencode_skill` 共用每回合一次的审批和委派额度。显式 `@opencode` 只开放任务工具。服务可用性探测结果缓存 5 秒，执行前再次检查。探测失败时，自动模式保留本地工具，显式请求会报错并停止。Web、CLI 和 Apple 客户端直接调用的原生命令和技能继续使用持久会话。
 - 编辑、运行命令和委派均通过 ApprovalGate。命令仅在检测到 macOS Seatbelt 或 Linux bubblewrap 时开放，禁网，不降级为宿主 shell。命令可访问项目内容，请审核命令和任务范围，不要把主目录设为项目目录。OpenCode 是独立进程，需单独配置其服务隔离和权限策略。
 - 同一服务进程内，重叠工作区的编程工具写入、命令及 OpenCode 委派互斥；不协调外部编辑器或多进程部署。撤回对话不会回滚原生文件编辑和已销毁的委派会话，请使用版本控制。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
@@ -196,10 +198,10 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 
 ## 会话回合与中断语义
 
-- 同一会话的请求按 **FIFO 串行**执行：上一回合结束前，`POST /api/mastra/matrix/sessions/:id/messages` 返回 `202` 并进入队列，避免同一 OpenCode Session 的流互相串台。
+- 同一会话的请求按 **FIFO 串行**执行：上一回合结束前，`POST /api/mastra/matrix/sessions/:id/messages` 返回 `202` 并进入队列，避免同一会话的并发输出互相干扰。
 - **OpenCode 原生命令和技能回合使用远端权威回复**：回合结束后读取 `session.context`，把 `content[]` 映射为有序 `text / reasoning / tool` parts，随 `message.completed.parts` 下发并持久化；SSE delta 仅用于实时预览，不再作为最终文本来源。没有文本回答时不再写入占位符，而是保留 parts 并标记 `finish / error / interrupted`。
-- **撤回与重做**：按消息来源同步 Mastra 历史与 OpenCode 远端回合，普通 Mastra 消息不占用 OpenCode 回合。
-- **实时 parts 流式渲染**：服务端在回合进行中发送 `message.part.started / delta / updated`，四端按 `partId` 增量渲染 `reasoning / tool / text` 的真实顺序；回合结束时再用 OpenCode 权威 `parts` 做最终校准。
+- **撤回与重做**：按消息来源同步 Mastra 历史与 OpenCode 远端回合。图片回合及派发前被拒绝的委派请求不计入对话记忆。临时委派只计入父级 Mastra 回合。原生命令和技能的请求、回复共享 `turnId`，以 `engine=opencode` 和 `executionScope=persistent` 标记。
+- **实时 parts 流式渲染**：服务端在回合进行中发送 `message.part.started / delta / updated`，四端按 `partId` 增量渲染 `reasoning / tool / text` 的真实顺序；OpenCode 原生回合结束时使用远端 `parts` 校准。
 - **会话删除清理远端**：删除 Matrix Code 会话时 best-effort 调用 OpenCode `session.remove`，避免遗留孤儿会话。
 - `POST /api/mastra/matrix/sessions/:id/abort` 会中断当前回合并**丢弃尚未开始的排队消息**；中断期间新的发送/截断/删除请求返回 `409 SESSION_BUSY`，完成后再重试。
 - 删除或截断会话会先停止当前回合并等待其落盘，再执行破坏性操作；删除/截断不会把中断产生的半成品答案写回会话。

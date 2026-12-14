@@ -1,6 +1,7 @@
 import type { InteractionMode } from "@matrix-agent/shared-types";
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import { isNativeOpenCodeMessage } from "../engines/opencode-session-sync.ts";
 import type { MatrixMemoryEngine, MemoryRecallHit } from "../memory/mastra-memory.ts";
 
 /**
@@ -46,9 +47,7 @@ export class MemoryBridge {
   ): Promise<{ bridgedContext: string; entriesSynced: number }> {
     if (fromMode === "code" && this.memoryEngine) {
       const recentMessages = await this.store.listMessages(sessionId, 12);
-      const externalOpenCodeMessages = recentMessages.filter(
-        (m) => m.mode === "code" && m.metadata?.engine === "opencode",
-      );
+      const externalOpenCodeMessages = recentMessages.filter(isNativeOpenCodeMessage);
       if (externalOpenCodeMessages.length > 0) {
         const digest = externalOpenCodeMessages
           .slice(-6)

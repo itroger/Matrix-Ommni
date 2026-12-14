@@ -93,6 +93,13 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     discardPartialOnStop,
   } = deps;
 
+  const openCodeEnabled = config.OPENCODE_ENABLED !== false;
+  if (!openCodeEnabled) {
+    for (const path of ["opencode/mcp", "sessions/:id/forms", "sessions/:id/forms/*"]) {
+      app.all(`${basePath}/${path}`, (c) => c.json({ error: "OpenCode disabled" }, 503));
+    }
+  }
+
   // Session workspaces must live inside the same roots as the workspace
   // browser (OMNI_WORKSPACE_ROOTS, defaulting to $HOME). Without this, a
   // client could point Code mode at arbitrary directories like / or /etc.
@@ -118,12 +125,12 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
         store.healthCheck(),
         modelRouter.checkLocalMLXHealth(),
         modelRouter.checkLocalVLMHealth(),
-        opencodeEngine.checkHealth(),
+        openCodeEnabled ? opencodeEngine.checkHealth() : { ok: false, error: "OpenCode disabled" },
         imageGen.checkHealth(),
         // Best-effort: listMcpServers already swallows errors and returns [].
         // Scoped to the default workspace so the count matches what clients
         // see on ${basePath}/opencode/mcp without a workspace param.
-        opencodeEngine.listMcpServers(defaultWorkspace),
+        openCodeEnabled ? opencodeEngine.listMcpServers(defaultWorkspace) : [],
       ]);
 
     return c.json({
@@ -269,7 +276,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     if (title !== undefined) {
       updated = await store.renameSession(sessionId, title);
       if (updated) {
-        await opencodeEngine.syncSessionTitle(updated, title);
+        if (openCodeEnabled) await opencodeEngine.syncSessionTitle(updated, title);
         await deps.memoryEngine?.syncThreadTitle(sessionId, title).catch(() => {});
       }
     }
@@ -302,7 +309,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
       const { value: deleted } = await turns.runExclusive(sessionId, async () => {
         approvalGate.forgetSession(sessionId);
         const removed = await store.deleteSession(sessionId);
-        if (removed && session) {
+        if (openCodeEnabled && removed && session) {
           await opencodeEngine.removeRemoteSession(session);
         }
         if (removed) {
@@ -526,6 +533,9 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
           history,
           keepCount,
         });
+        if (syncPlan.shouldRevertOpenCode && !openCodeEnabled) {
+          throw new TranscriptSyncError("opencode", "OpenCode disabled. Re-enable it to revert native history.");
+        }
         const revert = () =>
           opencodeEngine.revertRemoteToUserTurnCount(
             { ...session, mode: "code" },

@@ -199,6 +199,8 @@ export async function finalizeAndPersistAssistantTurn(
       content,
       metadata: {
         engine,
+        turnId: assistantMessageId,
+        ...(engine === "opencode" ? { executionScope: "persistent" } : {}),
         modelId,
         ...(extraMetadata ?? {}),
         ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
@@ -286,7 +288,6 @@ export async function persistAndCompleteAssistantMessage(
     includeModeInCompleted: true,
     signal,
     extraMetadata: {
-      turnId: assistantMessageId,
       turnMode: input.turnMode ?? session.mode,
       ...(delegatedTo ? { delegatedTo, delegationScope: "task" } : {}),
       provider: resolved.provider,

@@ -33,6 +33,72 @@ const task: CodingTask = {
 };
 
 describe("OpenCode CodingExecutor has no silent fallback", () => {
+  test("coalesces concurrent probes and never probes a disabled service", async () => {
+    for (const enabled of ["true", "false"]) {
+      const engine = new OpenCodeV2Engine({
+        config: loadCoreConfig({ OPENCODE_ENABLED: enabled }),
+      } as never);
+      let probes = 0;
+      engine.checkHealth = async () => { probes++; return { ok: false }; };
+      expect(await Promise.all([engine.available(), engine.available()])).toEqual([false, false]);
+      expect(await engine.available()).toBe(false);
+      expect(probes).toBe(enabled === "true" ? 1 : 0);
+    }
+  });
+
+  for (const phase of ["preparing", "running", "failed"] as const) {
+    test(`isolates ephemeral cleanup when task is ${phase}`, async () => {
+      const calls: string[] = [];
+      const engine = new OpenCodeV2Engine({ config: loadCoreConfig({}) } as never);
+      const started = Promise.withResolvers<void>();
+      const controller = new AbortController();
+      const client = {
+        event: {
+          async *subscribe({ signal }: { signal: AbortSignal }) {
+            yield { type: "connected" };
+            if (!signal.aborted) await new Promise<void>(resolve =>
+              signal.addEventListener("abort", () => resolve(), { once: true }));
+          },
+        },
+        session: {
+          create: async () => { calls.push("create"); return { id: "ses_task" }; },
+          prompt: async (_input: unknown, { signal }: { signal: AbortSignal }) => {
+            calls.push("prompt");
+            started.resolve();
+            if (phase === "failed") throw new Error("dispatch failed");
+            await new Promise<void>((_, reject) =>
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+          },
+          interrupt: async ({ sessionID }: { sessionID: string }) => { calls.push("interrupt " + sessionID); },
+          remove: async ({ sessionID }: { sessionID: string }) => { calls.push("remove " + sessionID); },
+          diff: async () => [],
+          context: async () => [],
+        },
+      };
+      // Stub provider registration and discovery only. Exercise the real SDK adapter and runner.
+      Object.assign(engine, {
+        prepareExecution: async () => ({ workspacePath: "/tmp", openCodeModel: {} }),
+        resolveClient: async () => { calls.push("resolve"); return client; },
+      });
+      const pending = engine.execute(task, {
+        session: { ...session, opencodeSessionId: "ses_persistent" },
+        assistantMessageId: "test", signal: controller.signal, parentModel,
+      });
+      if (phase === "preparing") {
+        await engine.cancel(task.id);
+      } else if (phase === "running") {
+        await started.promise;
+        controller.abort();
+      }
+      await expect(pending).rejects.toThrow(phase === "failed" ? /dispatch failed/ : /abort/i);
+      await engine.cancel(task.id);
+      expect(calls).toEqual(phase === "preparing" ? [] : [
+        "resolve", "create", "prompt", ...(phase === "running" ? ["interrupt ses_task"] : []),
+        "remove ses_task",
+      ]);
+    });
+  }
+
   test("reports unavailable and throws a clear error when OpenCode Serve is offline", async () => {
     const engine = new OpenCodeV2Engine({
       config: loadCoreConfig({ OPENCODE_SERVER_URL: "http://127.0.0.1:9" }),

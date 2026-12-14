@@ -80,6 +80,7 @@ export function createStoppedTurnFinalizer(
               content,
               metadata: {
                 engine: snapshot.engine,
+                ...(snapshot.engine === "opencode" ? { executionScope: "persistent" } : {}),
                 turnId: snapshot.messageId,
                 modelId,
                 interrupted: true,

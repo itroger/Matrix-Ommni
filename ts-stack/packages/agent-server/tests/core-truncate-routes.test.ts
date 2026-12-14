@@ -9,6 +9,7 @@ function buildApp(options?: {
   mode?: "chat" | "code";
   memoryError?: Error;
   openCodeError?: string;
+  enabled?: boolean;
 }) {
   const session: Session = {
     id: "sess-1",
@@ -60,7 +61,11 @@ function buildApp(options?: {
     app,
     "/api/mastra/matrix",
     {
-      config: loadCoreConfig({ OMNI_WORKSPACE_ROOTS: process.cwd(), OPENCODE_DEFAULT_WORKSPACE: process.cwd() }),
+      config: loadCoreConfig({
+        OMNI_WORKSPACE_ROOTS: process.cwd(),
+        OPENCODE_DEFAULT_WORKSPACE: process.cwd(),
+        OPENCODE_ENABLED: String(options?.enabled ?? true),
+      }),
       store,
       memoryEngine,
       opencodeEngine,
@@ -124,6 +129,50 @@ describe("session truncate synchronization", () => {
     expect(await response.json()).toMatchObject({ deletedCount: 2, remainingCount: 2 });
     expect(calls).toEqual(["opencode-revert", "matrix-truncate"]);
     expect(messages).toHaveLength(2);
+  });
+
+  test("disabling OpenCode protects persistent history and blocks forms", async () => {
+    const { app, calls } = buildApp({ mode: "code", enabled: false });
+    const path = "/api/mastra/matrix/sessions/sess-1";
+    expect((await app.request(path + "/forms")).status).toBe(503);
+    const result = await app.request(path + "/truncate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deleteCount: 2 }),
+    });
+    expect(result.status).toBe(502);
+    expect(calls).toEqual([]);
+  });
+
+  test("pre-dispatch failures exclude both halves of a rejected request", () => {
+    const plan = planTranscriptTruncationSync({
+      sessionMode: "code", keepCount: 2,
+      history: [
+        { role: "user", metadata: { engine: "mastra", turnId: "offline" } },
+        { role: "assistant", metadata: { engine: "mastra", turnId: "offline", memoryExcluded: true } },
+        { role: "user", metadata: { engine: "mastra", turnId: "next" } },
+      ],
+    });
+    expect(plan.mastraKeepCount).toBe(0);
+    expect(plan.shouldSyncMastra).toBe(true);
+  });
+
+  test("image requests and partial image replies do not consume thread positions", () => {
+    const history = ["chat", "image", "chat"].flatMap((turnMode, index) =>
+      ["user", "assistant"].map(role => ({
+        role, mode: "chat" as const,
+        metadata: { engine: "mastra", turnId: String(index),
+          ...(role === "user" ? { turnMode } : {}) },
+      })),
+    );
+    const plan = (length: number, keepCount: number) => planTranscriptTruncationSync({
+      history: history.slice(0, length), keepCount, sessionMode: "chat", opencodeSessionId: "ses_1",
+    });
+    expect(plan(6, 4)).toEqual({
+      shouldSyncMastra: true, mastraKeepCount: 2,
+      shouldRevertOpenCode: false, openCodeKeepUserTurns: 0,
+    });
+    expect(plan(4, 2).shouldSyncMastra).toBe(false);
+    expect(plan(4, 3).shouldSyncMastra).toBe(false);
   });
 
   test("planTranscriptTruncationSync isolates ephemeral task delegations from persistent OpenCode reverts", () => {
