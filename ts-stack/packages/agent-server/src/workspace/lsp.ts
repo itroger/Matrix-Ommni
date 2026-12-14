@@ -8,23 +8,48 @@ import * as lsp from "vscode-languageserver-protocol/browser";
 import { z } from "zod";
 import { checkedFile } from "./coding-policy.ts";
 
-const source = z.string().max(1024).regex(/\.[cm]?[jt]sx?$/);
+/**
+ * Hard scope cap for Matrix's lightweight built-in `project_lsp` tool.
+ *
+ * Architectural boundary:
+ * - Kept strictly for zero-OpenCode JS/TS definition & reference lookups over
+ *   explicitly supplied source files.
+ * - Do NOT expand this module into project-wide semantic indexing, tsconfig /
+ *   node_modules resolution, multi-language LSP management, rename/codeAction,
+ *   or continuous diagnostics. Those heavy capabilities belong in OpenCode
+ *   (`delegate_opencode`).
+ */
+export const LSP_SCOPE_LIMITS = {
+  supportedQueries: ["definition", "references"] as const,
+  supportedExtensionPattern: /\.[cm]?[jt]sx?$/,
+  maxPathChars: 1024,
+  maxRelatedFiles: 31,
+  maxFileBytes: 512 * 1024,
+  maxTotalBytes: 2 * 1024 * 1024,
+  maxMatches: 80,
+  timeoutMs: 10_000,
+  cacheCapacity: 16,
+} as const;
+
+const source = z.string().max(LSP_SCOPE_LIMITS.maxPathChars).regex(LSP_SCOPE_LIMITS.supportedExtensionPattern);
 const schema = z.object({
-  path: source, related: z.array(source).max(31).optional(),
-  query: z.enum(["definition", "references"]),
-  line: z.number().int().positive(), column: z.number().int().positive(),
+  path: source,
+  related: z.array(source).max(LSP_SCOPE_LIMITS.maxRelatedFiles).optional(),
+  query: z.enum(LSP_SCOPE_LIMITS.supportedQueries),
+  line: z.number().int().positive(),
+  column: z.number().int().positive(),
 });
 
 async function snapshot(root: string, paths: string[], signal: AbortSignal) {
   const docs = new Map<string, lsp.TextDocumentItem>();
-  let remaining = 2 * 1024 * 1024;
+  let remaining = LSP_SCOPE_LIMITS.maxTotalBytes;
   for (const path of paths) {
     signal.throwIfAborted();
     const target = checkedFile(root, path);
     const uri = pathToFileURL("/" + relative(root, target)).href;
     if (docs.has(uri)) continue;
     const stat = lstatSync(target);
-    if (!stat.isFile() || stat.size > Math.min(remaining, 512 * 1024)) throw new Error("Invalid or oversized LSP source");
+    if (!stat.isFile() || stat.size > Math.min(remaining, LSP_SCOPE_LIMITS.maxFileBytes)) throw new Error("Invalid or oversized LSP source");
     const file = await open(target, "r");
     try {
       const actual = await file.stat();
@@ -48,7 +73,7 @@ export function createLookup(root: string, signal: AbortSignal) {
   const cache = new Map<string, Result>();
   return async (input: z.input<typeof schema>) => {
     const args = schema.parse(input);
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(LSP_SCOPE_LIMITS.timeoutMs)]);
     const docs = await snapshot(root, [args.path, ...(args.related ?? [])], deadline);
     deadline.throwIfAborted();
     const hash = createHash("sha256").update(JSON.stringify(args));
@@ -57,7 +82,7 @@ export function createLookup(root: string, signal: AbortSignal) {
     const hit = cache.get(key);
     if (hit) return structuredClone(hit);
     const result = await request(docs, args, deadline);
-    if (cache.size >= 16) cache.delete(cache.keys().next().value!);
+    if (cache.size >= LSP_SCOPE_LIMITS.cacheCapacity) cache.delete(cache.keys().next().value!);
     cache.set(key, structuredClone(result));
     return result;
   };
@@ -86,8 +111,8 @@ async function request(docs: Map<string, lsp.TextDocumentItem>, args: z.output<t
     const locations = (Array.isArray(result) ? result : result ? [result] : [])
       .filter((item): item is lsp.Location => "uri" in item && docs.has(item.uri));
     return {
-      truncated: locations.length > 80,
-      matches: locations.slice(0, 80).map(({ uri, range }) => ({
+      truncated: locations.length > LSP_SCOPE_LIMITS.maxMatches,
+      matches: locations.slice(0, LSP_SCOPE_LIMITS.maxMatches).map(({ uri, range }) => ({
         path: fileURLToPath(uri).slice(1), line: range.start.line + 1, column: range.start.character + 1,
       })),
     };
@@ -104,7 +129,8 @@ async function request(docs: Map<string, lsp.TextDocumentItem>, args: z.output<t
 export function lspTool(root: string, signal: AbortSignal) {
   return createTool({
     id: "project_lsp",
-    description: "Find JS/TS definitions or references including declarations. Use 1-based lines and UTF-16 columns. Supply related source paths explicitly (up to 31). Only supplied files are analyzed, with relative imports and no tsconfig or dependencies.",
+    description:
+      "Lightweight JS/TS-only definition or reference lookup (1-based lines, UTF-16 columns) over explicitly supplied files (up to 31 related, relative imports only, no tsconfig/dependencies). For repo-wide symbol indexing, cross-language LSP, or large renames, use delegate_opencode when available.",
     inputSchema: schema,
     execute: createLookup(root, signal),
   });

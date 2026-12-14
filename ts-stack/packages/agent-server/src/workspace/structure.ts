@@ -9,7 +9,19 @@ const languages = new Map([
   [".js", "JavaScript"], [".jsx", "JavaScript"], [".mjs", "JavaScript"], [".cjs", "JavaScript"],
   [".swift", "swift"],
 ]);
-const maxBytes = 512 * 1024;
+/**
+ * Hard scope cap for Matrix's lightweight single-file `project_structure` tool.
+ * Kept strictly for fast read-only symbol/call listing without OpenCode;
+ * repo-wide code exploration belongs in OpenCode (`delegate_opencode`).
+ */
+export const STRUCTURE_SCOPE_LIMITS = {
+  supportedQueries: ["symbols", "calls"] as const,
+  maxFileBytes: 512 * 1024,
+  maxMatches: 80,
+  maxFilterChars: 160,
+} as const;
+
+const maxBytes = STRUCTURE_SCOPE_LIMITS.maxFileBytes;
 let swiftReady = false;
 
 export async function analyzeStructure(root: string, path: string, query: "symbols" | "calls", filter: string, signal: AbortSignal) {
@@ -46,7 +58,7 @@ export async function analyzeStructure(root: string, path: string, query: "symbo
   for (const node of nodes) {
     const name = (query === "calls" ? node.field("function") ?? node.children()[0] : node.field("name"))?.text();
     if (!name || !name.toLowerCase().includes(needle)) continue;
-    if (matches.length === 80) return { path, language, matches, truncated: true };
+    if (matches.length === STRUCTURE_SCOPE_LIMITS.maxMatches) return { path, language, matches, truncated: true };
     const range = node.range();
     matches.push({ kind: node.kind(), name: name.slice(0, 160), line: range.start.line + 1, endLine: range.end.line + 1 });
   }
@@ -59,8 +71,8 @@ export function structureTool(root: string, signal: AbortSignal) {
     description: "Read-only ast-grep: list declarations or calls with 1-based lines in one JS/TS/JSX/TSX/Swift file. Optional literal name filter.",
     inputSchema: z.object({
       path: z.string().min(1),
-      query: z.enum(["symbols", "calls"]).default("symbols"),
-      filter: z.string().max(160).default(""),
+      query: z.enum(STRUCTURE_SCOPE_LIMITS.supportedQueries).default("symbols"),
+      filter: z.string().max(STRUCTURE_SCOPE_LIMITS.maxFilterChars).default(""),
     }),
     execute: ({ path, query, filter }) => analyzeStructure(root, path, query, filter, signal),
   });

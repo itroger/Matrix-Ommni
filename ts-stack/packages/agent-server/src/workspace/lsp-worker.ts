@@ -1,3 +1,9 @@
+/**
+ * Minimal ephemeral TypeScript LanguageService worker for `project_lsp`.
+ * Intentionally capped to `definition` and `references` on explicitly supplied
+ * JS/TS snapshots (`noLib: true`, no filesystem traversal, no diagnostics/rename).
+ * Repo-wide semantic analysis and multi-language LSP belong in OpenCode.
+ */
 import ts from "typescript";
 import * as lsp from "vscode-languageserver-protocol/browser";
 

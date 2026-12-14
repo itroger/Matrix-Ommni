@@ -10,6 +10,17 @@ import type { TurnDeadline } from "./turn-deadline.ts";
 export const DELEGATE_OPENCODE_TOOL_ID = "delegate_opencode";
 
 /**
+ * Heavy coding capabilities that should be routed to OpenCode rather than
+ * re-implemented in Matrix's lightweight built-in coding tools.
+ */
+export const HEAVY_CODING_DELEGATION_CRITERIA = [
+  "repo-wide code exploration and semantic indexing",
+  "complex cross-file edits and multi-file refactors",
+  "cross-language LSP analysis and large-scale renames",
+  "long-running autonomous diagnosis and iterative test-fix loops",
+] as const;
+
+/**
  * Extracts an explicit `@opencode <task>` request in Code mode.
  * Returns `undefined` outside Code mode or when no explicit directive is present.
  */
@@ -46,11 +57,11 @@ export function buildDelegationInstruction(options: {
   explicitTask?: string;
 }): string {
   if (!options.canDelegate) {
-    return "OpenCode delegation unavailable.";
+    return "OpenCode delegation unavailable; complete routine work within lightweight local tools and be explicit if a task exceeds their scope.";
   }
   return options.explicitTask
     ? "Use delegate_opencode once for this explicit request."
-    : "Only propose delegate_opencode for large refactors, complex cross-file changes or specialist analysis. Supply a minimal standalone task without secrets.";
+    : `Propose delegate_opencode for heavy coding work (${HEAVY_CODING_DELEGATION_CRITERIA.join("; ")}). Supply a minimal standalone task without secrets.`;
 }
 
 export interface DelegateOpenCodeToolOptions {
@@ -80,7 +91,7 @@ export function createDelegateOpenCodeTool(options: DelegateOpenCodeToolOptions)
   return createTool({
     id: DELEGATE_OPENCODE_TOOL_ID,
     description:
-      "Delegate one advanced coding task to an independent OpenCode session after approval.",
+      `Delegate one heavy coding task (${HEAVY_CODING_DELEGATION_CRITERIA.join(", ")}) to an independent OpenCode session after approval.`,
     inputSchema: z.object({ task: z.string().trim().min(1).max(8000).optional() }),
     execute: async (args) => {
       const work = options.explicitTask ?? args.task;

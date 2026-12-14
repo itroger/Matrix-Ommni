@@ -2,9 +2,15 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
+import {
+  CODE_WORKSPACE_READONLY_TOOLS,
+  createCodeWorkspace,
+  MatrixChatWorkspaceEngine,
+} from "../src/workspace/mastra-workspace.ts";
 import { checkedFile, withProjectWrite } from "../src/workspace/coding-policy.ts";
-import { codingTools } from "../src/workspace/coding-tools.ts";
+import { codingTools, LIGHTWEIGHT_CODING_LIMITS } from "../src/workspace/coding-tools.ts";
+import { LSP_SCOPE_LIMITS } from "../src/workspace/lsp.ts";
+import { STRUCTURE_SCOPE_LIMITS } from "../src/workspace/structure.ts";
 import { fileSuggestions } from "../src/workspace/file-suggestions.ts";
 import { createEphemeralTaskSession } from "../src/engines/opencode-session-lifecycle.ts";
 import type { ApprovalGate } from "../src/approval/gate.ts";
@@ -75,4 +81,26 @@ test("delegation never reuses or persists the main OpenCode session", async () =
   const second = await createEphemeralTaskSession(client as never, process.cwd());
   expect([first, second]).toEqual(["ses-0", "ses-1"]);
   expect(session.opencodeSessionId).toBe("ses-main");
+});
+
+test("code workspace reuses Mastra read-only tools and caps lightweight coding scope", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-code-ws-")));
+  const workspace = createCodeWorkspace({ basePath: root, allowedRoots: [root] });
+  try {
+    await workspace.ensureInitialized();
+    const ws = workspace.getWorkspace();
+    expect(ws.name).toBe("Matrix Code Workspace");
+    expect(CODE_WORKSPACE_READONLY_TOOLS).toEqual([
+      "mastra_workspace_list_files",
+      "mastra_workspace_read_file",
+      "mastra_workspace_file_stat",
+    ]);
+    expect(LSP_SCOPE_LIMITS.supportedQueries).toEqual(["definition", "references"]);
+    expect(LSP_SCOPE_LIMITS.maxRelatedFiles).toBe(31);
+    expect(STRUCTURE_SCOPE_LIMITS.supportedQueries).toEqual(["symbols", "calls"]);
+    expect(LIGHTWEIGHT_CODING_LIMITS.maxEditTextChars).toBe(200_000);
+  } finally {
+    await workspace.destroy();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

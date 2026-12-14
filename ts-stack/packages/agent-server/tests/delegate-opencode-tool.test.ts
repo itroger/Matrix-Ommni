@@ -7,6 +7,7 @@ import {
   buildDelegationInstruction,
   canDelegateToOpenCode,
   createDelegateOpenCodeTool,
+  HEAVY_CODING_DELEGATION_CRITERIA,
   parseExplicitOpenCodeTask,
 } from "../src/engines/delegate-opencode-tool.ts";
 import { TurnDeadline } from "../src/engines/turn-deadline.ts";
@@ -76,6 +77,10 @@ describe("delegate_opencode tool & policy helpers", () => {
     expect(buildDelegationInstruction({ canDelegate: true, explicitTask: "x" })).toContain(
       "explicit request",
     );
+    const autoInstruction = buildDelegationInstruction({ canDelegate: true });
+    for (const criterion of HEAVY_CODING_DELEGATION_CRITERIA) {
+      expect(autoInstruction).toContain(criterion);
+    }
   });
 
   test("executes via CodingExecutor once per turn after approval", async () => {

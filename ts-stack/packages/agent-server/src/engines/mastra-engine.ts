@@ -43,7 +43,7 @@ import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 import { projectRoot } from "../workspace/coding-policy.ts";
 import { codingTools } from "../workspace/coding-tools.ts";
-import { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
+import { createCodeWorkspace, type MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import {
   buildApprovalScope,
   buildUserContentWithAttachments,
@@ -661,10 +661,9 @@ export class MastraChatEngine {
   ): Promise<void> {
     const codeWorkspace =
       session.mode === "code"
-        ? new MatrixChatWorkspaceEngine({
+        ? createCodeWorkspace({
             config: this.deps.config,
             basePath: projectRoot(this.deps.config, session),
-            coding: true,
           })
         : undefined;
     try {

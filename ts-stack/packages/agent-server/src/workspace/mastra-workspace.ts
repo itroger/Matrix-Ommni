@@ -98,13 +98,18 @@ function buildDefaultChatSkills(): Skill[] {
 }
 
 /**
- * Chat-Mode-only Mastra Workspace / Sandbox / Skills engine powered by
+ * Mastra Workspace / Sandbox / Skills wrapper powered by
  * `@mastra/core/workspace` (`Workspace`, `LocalFilesystem`, `LocalSandbox`) and
  * `@mastra/core/skills` (`createSkill`).
  *
  * Architectural boundary:
- * - Mounted ONLY on Chat Mode (`MastraChatEngine` / `matrixChat` Agent).
- * - Code Mode intentionally keeps OpenCode 2.x as its sole execution engine.
+ * - Chat Mode uses a shared workspace (`coding: false`) with inline + `SKILL.md` skills.
+ * - Code Mode uses a per-turn scoped workspace (`coding: true`, via `createCodeWorkspace`)
+ *   that exposes only Matrix-checked read-only Mastra Workspace tools
+ *   (`mastra_workspace_list_files`, `mastra_workspace_read_file`,
+ *   `mastra_workspace_file_stat`) while disabling unrestricted write/shell tools.
+ *   Controlled edits (`project_edit`) and sandboxed checks (`project_test`) reuse this
+ *   workspace's `LocalFilesystem` and `LocalSandbox` behind Matrix approval & write locks.
  */
 export class MatrixChatWorkspaceEngine {
   readonly mode = "chat-only" as const;
@@ -146,6 +151,7 @@ export class MatrixChatWorkspaceEngine {
           enabled: false,
           mastra_workspace_list_files: { enabled: true },
           mastra_workspace_read_file: { enabled: true },
+          mastra_workspace_file_stat: { enabled: true },
           hooks: {
             beforeToolCall: ({ input }) => {
               const args = input as Record<string, unknown>;
@@ -155,7 +161,7 @@ export class MatrixChatWorkspaceEngine {
           },
         },
       } : {}),
-      name: "Matrix Chat Workspace",
+      name: deps.coding ? "Matrix Code Workspace" : "Matrix Chat Workspace",
       filesystem,
       ...(sandbox ? { sandbox } : {}),
       skills: deps.coding ? [] : this.skillPaths,
@@ -320,4 +326,26 @@ export class MatrixChatWorkspaceEngine {
       inlineSkillCount: this.inlineSkills.size,
     };
   }
+}
+
+/**
+ * Mastra Workspace built-in read-only tools enabled for Code Mode.
+ * All unrestricted write/delete/shell tools remain disabled; controlled mutations
+ * go through Matrix's `project_edit` and `project_test` tools.
+ */
+export const CODE_WORKSPACE_READONLY_TOOLS = [
+  "mastra_workspace_list_files",
+  "mastra_workspace_read_file",
+  "mastra_workspace_file_stat",
+] as const;
+
+/**
+ * Creates a per-turn scoped Mastra Workspace for Code Mode with read-only
+ * Mastra Workspace tools protected by `checkedFile` and an optional isolated
+ * `LocalSandbox`.
+ */
+export function createCodeWorkspace(
+  deps: Omit<MatrixChatWorkspaceDeps, "coding">,
+): MatrixChatWorkspaceEngine {
+  return new MatrixChatWorkspaceEngine({ ...deps, coding: true });
 }
