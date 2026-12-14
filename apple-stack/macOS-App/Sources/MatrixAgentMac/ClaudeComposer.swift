@@ -747,10 +747,12 @@ public struct ClaudeComposerCard: View {
     /// Web `micButton` parity: quiet dim icon, crimson tile + pulsing dot
     /// while listening; hidden entirely when unsupported. Hover lights up
     /// the tile AND the icon (`hover:bg-surface-hover hover:text-ink`).
-    /// The tile uses `surfaceActive` (not `surfaceHover`) because the Code
-    /// Mode toolbar strip is tinted `sidebar/40`, which `surfaceHover` blends
-    /// into invisibly — `surfaceActive` matches the workspace pill / model
-    /// picker hover tiles rendered on the same strip.
+    /// Placement parity: lives in the right-hand controls slot and only
+    /// renders when idle + empty (swapped with send/stop, like the Web
+    /// `) : micButton}` ternary). The tile uses `surfaceActive` (not
+    /// `surfaceHover`) because the toolbar strip is tinted `sidebar/40`,
+    /// which `surfaceHover` blends into invisibly — `surfaceActive` matches
+    /// the send/stop tiles rendered on the same strip.
     @ViewBuilder
     private var micButton: some View {
         if speech.supported {
@@ -958,9 +960,9 @@ public struct ClaudeComposerCard: View {
                     .buttonStyle(.plain)
                     .help("返回聊天")
                 }
-                micButton
-
-                if let onPickWorkspace {
+                // Web parity (`Composer.tsx`): the workspace folder pill only
+                // renders inside `turnMode === "code"`; other modes hide it.
+                if store.turnMode == .code, let onPickWorkspace {
                     // Web parity: `inline-flex h-8 rounded-xl px-2.5 text-xs
                     // text-amber hover:bg-surface-hover` — a plain amber pill
                     // (no persistent border / tinted background).
@@ -1412,7 +1414,7 @@ public struct ClaudeComposerCard: View {
                 .onHover { isStopHovered = $0 }
                 .animation(.easeOut(duration: 0.12), value: isStopHovered)
                 .help("中断生成 (Esc)")
-            } else {
+            } else if canSend {
                 // Web parity:
                 // - code: `bg-amber text-terracotta-fg hover:opacity-90 shadow-xs`
                 // - chat: `bg-terracotta hover:bg-terracotta-hover shadow-xs`
@@ -1446,6 +1448,11 @@ public struct ClaudeComposerCard: View {
                 .disabled(!canSend)
                 .animation(.easeOut(duration: 0.12), value: isSendHovered)
                 .help("发送 (Enter)")
+            } else {
+                // Web parity (`Composer.tsx` rightControls): the mic button
+                // only shows when the composer is idle AND empty — it swaps
+                // with the send/stop slot (`) : micButton}`).
+                micButton
             }
         }
     }
