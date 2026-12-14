@@ -318,8 +318,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
 
   // One engine turn per session at a time. Follow-up prompts are queued instead
-  // of racing the previous turn on the same OpenCode session (which would leak
-  // the previous prompt's stream into the new assistant message).
+  // of racing the previous turn on the same session (which would interleave
+  // streams or race Mastra memory updates).
   const turns = new SessionTurnQueue({
     getSession: (sessionId) => store.getSession(sessionId),
     appendUserMessage: async (session, input, turnId) => {

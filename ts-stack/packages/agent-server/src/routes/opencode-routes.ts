@@ -73,6 +73,10 @@ function classifyOpenCodeErrorStatus(err: unknown): 404 | 409 | 502 | 503 {
  * (`command`, `skill`, `reference`, `fs`) plus session-scoped `session.command`
  * and `session.skill` actions.
  *
+ * Policy boundary: `OPENCODE_DELEGATION=off` only disables Mastra's
+ * `delegate_opencode` tool during ordinary Code turns; these explicit native
+ * OpenCode routes remain available when directly invoked by clients.
+ *
  * All endpoints live under the dynamic `basePath` prefix (default
  * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`).
  */

@@ -13,7 +13,8 @@ import { MatrixMastraHarnessEngine } from "../src/harness/mastra-harness.ts";
 import { z } from "zod";
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { runOpenCodeTurn } from "../src/engines/opencode-turn-runner.ts";
+import type { CodingExecutor } from "../src/engines/coding-executor.ts";
+import { runEphemeralOpenCodeTask } from "../src/engines/opencode-turn-runner.ts";
 import { removeRemoteSession } from "../src/engines/opencode-session-sync.ts";
 
 interface MockCallRecord {
@@ -267,7 +268,12 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     let called = false;
     await engine.handleMessage({ ...makeSession(), mode: "code", workspacePath: process.cwd() },
       { platform: "cli", content: "refactor across packages" }, "auto", undefined,
-      { delegate: async () => { called = true; throw new Error("unexpected execution"); } });
+      {
+        id: "opencode",
+        available: async () => true,
+        execute: async () => { called = true; throw new Error("unexpected execution"); },
+        cancel: async () => {},
+      });
     expect(records[0]!.toolNames).toContain("delegate_opencode");
     expect(records[1]!.promptText).toContain("declined");
     expect(called).toBe(false);
@@ -286,12 +292,13 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     const session = { ...makeSession(), mode: "code" as const, workspacePath: root };
     let remoteId = "";
     try {
-      const result = await runOpenCodeTurn({
-        config, bus: new SSEEventBus(), ensuredSessions: new Map(),
-        store: {} as never, approvalGate: { requireApproval: async () => ({ approved: false }) } as never,
-        resolveClient: async () => client, delegated: id => { remoteId = id; },
-      }, session, root, { kind: "prompt", text: "Do not use tools. Reply with only MATRIX_OK." },
-      "live-delegate", { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL }, AbortSignal.timeout(150000));
+      const result = await runEphemeralOpenCodeTask({
+        config, bus: new SSEEventBus(),
+        approvalGate: { requireApproval: async () => ({ approved: false }) } as never,
+        resolveClient: async () => client,
+      }, session, root, "Do not use tools. Reply with only MATRIX_OK.",
+      "live-delegate", { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL }, AbortSignal.timeout(150000),
+      id => { remoteId = id; });
       expect(remoteId).toBeTruthy();
       expect(result.error).toBeUndefined();
       expect(result.text).toContain("MATRIX_OK");
@@ -362,10 +369,15 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     });
     const session = makeSession();
     const tasks: string[] = [];
-    const executor = { delegate: async (_session: Session, input: SendMessageRequest) => {
-      tasks.push(input.content);
-      return { ok: true, text: "worker-output", truncated: false, interrupted: false, error: undefined };
-    } };
+    const executor: CodingExecutor = {
+      id: "opencode",
+      available: async () => true,
+      execute: async (task) => {
+        tasks.push(task.prompt);
+        return { ok: true, text: "worker-output", truncated: false, interrupted: false, error: undefined };
+      },
+      cancel: async () => {},
+    };
     const input = { platform: "cli" as const, content: "@opencode run tests" };
     await engine.handleMessage(session, input, "chat", undefined, executor);
     session.mode = "code";

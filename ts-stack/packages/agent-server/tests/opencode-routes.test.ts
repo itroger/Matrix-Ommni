@@ -29,7 +29,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     rmSync(rootDir, { recursive: true, force: true });
   });
 
-  function buildTestApp() {
+  function buildTestApp(overrides?: Record<string, string>) {
     const now = new Date().toISOString();
     const sessions = new Map<string, Session>([
       [
@@ -144,6 +144,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
       ...process.env,
       OMNI_WORKSPACE_ROOTS: join(rootDir, "allowed"),
       OPENCODE_DEFAULT_WORKSPACE: workspaceDir,
+      ...(overrides ?? {}),
     });
 
     const app = new Hono();
@@ -326,5 +327,30 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     expect(skillResumeCalls).toHaveLength(1);
     expect(skillResumeCalls[0]!.input.id).toBe("skill-1");
     expect(skillResumeCalls[0]!.input.resume).toBe(true);
+  });
+
+  test("OPENCODE_DELEGATION=off does not disable explicit native OpenCode routes", async () => {
+    const { client, commandCalls, skillActivateCalls } = buildTestApp({
+      OPENCODE_DELEGATION: "off",
+    });
+
+    const commands = await client.listOpenCodeCommands(workspaceDir);
+    expect(commands).toEqual([{ name: "review", description: "Code review" }]);
+
+    const cmdRes = await client.runSessionCommand("code-sess", {
+      name: "/review",
+      text: "src/app.ts",
+      platform: "web",
+    });
+    expect(cmdRes.accepted).toBe(true);
+    await Bun.sleep(20);
+    expect(commandCalls).toHaveLength(1);
+
+    const skillRes = await client.activateSessionSkill("code-sess", {
+      id: "skill-1",
+      resume: false,
+    });
+    expect(skillRes.activated).toBe(true);
+    expect(skillActivateCalls).toHaveLength(1);
   });
 });

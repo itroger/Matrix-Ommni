@@ -30,6 +30,12 @@ import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import { ensureAssistantParts } from "./assistant-parts.ts";
+import type {
+  CodingExecutionContext,
+  CodingExecutor,
+  CodingResult,
+  CodingTask,
+} from "./coding-executor.ts";
 import {
   ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
   ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
@@ -46,6 +52,11 @@ import {
   syncSessionTitle as syncOpencodeSessionTitle,
 } from "./opencode-session-sync.ts";
 import {
+  cleanupEphemeralTaskSession,
+  ensurePersistentRemoteSession,
+  interruptEphemeralTaskSession,
+} from "./opencode-session-lifecycle.ts";
+import {
   findOpencodeFiles,
   listOpencodeCommands,
   listOpencodeFiles,
@@ -56,10 +67,11 @@ import {
   writeOpencodeFile,
 } from "./opencode-capabilities.ts";
 import {
-  ensureRemoteSession,
-  runOpenCodeTurn,
+  runEphemeralOpenCodeTask,
+  runPersistentOpenCodeTurn,
+  type OpenCodeBaseTurnContext,
+  type OpenCodePersistentTurnContext,
   type OpenCodePromptFile,
-  type OpenCodeTurnContext,
   type OpenCodeTurnDispatch,
 } from "./opencode-turn-runner.ts";
 
@@ -76,24 +88,29 @@ export interface OpenCodeEngineDeps {
 }
 
 /**
- * Code Mode Engine powered by OpenCode 2.x (`@opencode/client`).
+ * Optional specialist coding executor and OpenCode 2.x native adapter
+ * (`@opencode/client`).
  *
- * - Connects to a local OpenCode 2.x Serve (`OPENCODE_SERVER_URL`, default `:4096`) via `@opencode/client`
- *   for session/message APIs, tool execution, live diffs, and permission handshakes.
- * - Bridges OpenCode 2.x SSE events (`session.text.*`, `session.reasoning.*`, `session.tool.*`,
- *   `permission.requested`, `session.usage.*`, `session.execution.*`) onto the Matrix SSE bus.
- * - This is the only Code mode execution path: if OpenCode Serve is offline, the turn fails
- *   with an explicit error instead of falling back to a built-in `streamText` engine.
+ * - Ordinary Chat and Code messages are handled by Mastra (`MastraChatEngine`).
+ * - Implements `CodingExecutor` (`available`, `execute`, `cancel`) for delegated
+ *   advanced coding tasks, running each task in an isolated ephemeral OpenCode
+ *   session that is cleaned up after completion.
+ * - Also bridges OpenCode 2.x native operations (commands, skills, capability
+ *   discovery, forms, and persistent remote session sync/revert) when invoked
+ *   through the explicit OpenCode routes.
+ * - When OpenCode Serve is offline, delegated tasks and native operations fail
+ *   with an explicit error instead of silently falling back.
  *
  * The heavy lifting lives in sibling modules: provider registration
- * (`opencode-provider-config.ts`), form bridging (`opencode-forms.ts`), remote
- * session lifecycle (`opencode-session-sync.ts`), and the SSE turn runner
- * (`opencode-turn-runner.ts`). This class stays the public facade.
+ * (`opencode-provider-config.ts`), form bridging (`opencode-forms.ts`), session
+ * lifecycle (`opencode-session-lifecycle.ts`, `opencode-session-sync.ts`), and
+ * the SSE turn runner (`opencode-turn-runner.ts`).
  */
 /** Max remote OpenCode sessions tracked in the engine's ensured-session cache. */
 const ENSURED_SESSIONS_LIMIT = 256;
 
-export class OpenCodeV2Engine {
+export class OpenCodeV2Engine implements CodingExecutor {
+  readonly id = "opencode";
   private readonly deps: OpenCodeEngineDeps;
   private readonly configuredClient: OpenCodeClient;
   private readonly configuredUrl: string;
@@ -135,9 +152,9 @@ export class OpenCodeV2Engine {
 
   /**
    * Resolves the OpenCode client. An explicitly configured `OPENCODE_SERVER_URL`
-   * always wins when reachable, so local Code Mode cannot silently attach to an
-   * unrelated auto-discovered OpenCode instance. `Service.discover()` is only a
-   * fallback when the configured server is unavailable.
+   * always wins when reachable, so local OpenCode delegations and native calls
+   * cannot silently attach to an unrelated auto-discovered OpenCode instance.
+   * `Service.discover()` is only a fallback when the configured server is unavailable.
    */
   private async resolveClient(): Promise<OpenCodeClient> {
     try {
@@ -221,13 +238,23 @@ export class OpenCodeV2Engine {
     }
   }
 
-  private turnContext(): OpenCodeTurnContext {
+  async available(): Promise<boolean> {
+    return (await this.checkHealth()).ok;
+  }
+
+  private ephemeralTurnContext(): OpenCodeBaseTurnContext {
     return {
       config: this.deps.config,
-      store: this.deps.store,
       bus: this.deps.bus,
       approvalGate: this.deps.approvalGate,
       resolveClient: () => this.resolveClient(),
+    };
+  }
+
+  private persistentTurnContext(): OpenCodePersistentTurnContext {
+    return {
+      ...this.ephemeralTurnContext(),
+      store: this.deps.store,
       ensuredSessions: {
         get: (remoteId) => this.ensuredSessions.get(remoteId),
         set: (remoteId, state) => this.touchEnsuredSession(remoteId, state),
@@ -341,8 +368,8 @@ export class OpenCodeV2Engine {
           await this.deps.localModels.ensureLoaded(resolved.modelId);
         }
       }
-      return runOpenCodeTurn(
-        this.turnContext(),
+      return runPersistentOpenCodeTurn(
+        this.persistentTurnContext(),
         session,
         workspacePath,
         options.dispatch,
@@ -426,29 +453,40 @@ export class OpenCodeV2Engine {
     });
   }
 
-  private readonly activeTasks = new Map<string, string>();
+  // ---------------------------------------------------------------------------
+  // CodingExecutor (ephemeral delegated task execution)
+  // ---------------------------------------------------------------------------
 
-  async delegate(
-    session: Session,
-    input: SendMessageRequest,
-    assistantMessageId: string,
-    signal: AbortSignal,
-    parentModel: ResolvedModel,
-  ) {
-    signal.throwIfAborted();
-    const { workspacePath, openCodeModel } = await this.prepareExecution(session, input, parentModel);
-    signal.throwIfAborted();
-    const result = await runOpenCodeTurn({
-      ...this.turnContext(),
-      delegated: remoteId => this.activeTasks.set(session.id, remoteId),
-    }, session, workspacePath, { kind: "prompt", text: input.content }, assistantMessageId, openCodeModel, signal)
-      .finally(async () => {
-        const remoteId = this.activeTasks.get(session.id);
-        this.activeTasks.delete(session.id);
-        if (!remoteId) return;
-        await this.resolveClient().then(client => removeOpencodeRemoteSession(client, remoteId)).catch(() => {});
-      });
-    signal.throwIfAborted();
+  private readonly activeTasks = new Map<string, { sessionId: string; remoteId: string }>();
+
+  async execute(task: CodingTask, context: CodingExecutionContext): Promise<CodingResult> {
+    context.signal.throwIfAborted();
+    const { workspacePath, openCodeModel } = await this.prepareExecution(
+      { ...context.session, workspacePath: task.workspacePath },
+      { modelTier: task.modelTier, localModelId: task.localModelId },
+      context.parentModel,
+    );
+    context.signal.throwIfAborted();
+    const result = await runEphemeralOpenCodeTask(
+      this.ephemeralTurnContext(),
+      context.session,
+      workspacePath,
+      task.prompt,
+      context.assistantMessageId,
+      openCodeModel,
+      context.signal,
+      (remoteId) => {
+        this.activeTasks.set(task.id, { sessionId: context.session.id, remoteId });
+      },
+    ).finally(async () => {
+      const active = this.activeTasks.get(task.id);
+      this.activeTasks.delete(task.id);
+      if (!active) return;
+      await this.resolveClient()
+        .then((client) => cleanupEphemeralTaskSession(client, active.remoteId))
+        .catch(() => {});
+    });
+    context.signal.throwIfAborted();
     return {
       ok: !result.error && !result.interrupted,
       interrupted: result.interrupted,
@@ -458,30 +496,20 @@ export class OpenCodeV2Engine {
     };
   }
 
-  async handleMessage(
-    session: Session,
-    input: SendMessageRequest,
-    assistantMessageId: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const promptFiles = await this.buildContextPromptFiles(
-      session,
-      input.context,
-      input.attachments,
-    );
-    await this.executeOpenCodeTurn(session, {
-      platform: input.platform,
-      modelTier: input.modelTier,
-      localModelId: input.localModelId,
-      assistantMessageId,
-      signal,
-      dispatch: {
-        kind: "prompt",
-        text: input.content,
-        ...(promptFiles.length ? { files: promptFiles } : {}),
-      },
-    });
+  async cancel(taskId: string): Promise<void> {
+    const active = this.activeTasks.get(taskId);
+    if (!active) return;
+    try {
+      const client = await this.resolveClient();
+      await interruptEphemeralTaskSession(client, active.remoteId);
+    } catch {
+      // Best-effort cancellation.
+    }
   }
+
+  // ---------------------------------------------------------------------------
+  // Persistent OpenCode native operations (commands & skills)
+  // ---------------------------------------------------------------------------
 
   /** Executes an OpenCode slash command (`session.command`) as a full streaming turn. */
   async handleCommand(
@@ -526,8 +554,14 @@ export class OpenCodeV2Engine {
       localModelId: input.localModelId,
     });
     const client = await this.resolveClient();
-    const opencodeSessionId = await ensureRemoteSession(
-      this.turnContext(),
+    const opencodeSessionId = await ensurePersistentRemoteSession(
+      {
+        store: this.deps.store,
+        ensuredSessions: {
+          get: (remoteId) => this.ensuredSessions.get(remoteId),
+          set: (remoteId, state) => this.touchEnsuredSession(remoteId, state),
+        },
+      },
       client,
       session,
       workspacePath,
@@ -608,8 +642,12 @@ export class OpenCodeV2Engine {
   }
 
   private formSession(session: Session): Session {
-    const remote = this.activeTasks.get(session.id);
-    return remote ? { ...session, opencodeSessionId: remote } : session;
+    for (const active of this.activeTasks.values()) {
+      if (active.sessionId === session.id) {
+        return { ...session, opencodeSessionId: active.remoteId };
+      }
+    }
+    return session;
   }
 
   async replyForm(
@@ -630,7 +668,7 @@ export class OpenCodeV2Engine {
     await cancelOpencodeForm(client, session.opencodeSessionId, formId, message);
   }
 
-  /** Lists MCP servers registered inside OpenCode (Code mode's real tool source). */
+  /** Lists MCP servers registered inside OpenCode. */
   async listMcpServers(
     workspacePath?: string,
   ): Promise<Array<{ name: string; title?: string; status: string }>> {

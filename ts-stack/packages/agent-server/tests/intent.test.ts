@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { routeTurn } from "../src/turns/intent.ts";
 
-test("only explicit code mode selects OpenCode", () => {
+test("only explicit code mode enters Code mode", () => {
   for (const content of ["修复 main.ts", "@opencode 继续", "/code 继续", "画一只猫"]) {
     const input = { platform: "cli" as const, content };
     expect(routeTurn(input)).toEqual({ mode: "chat", input });

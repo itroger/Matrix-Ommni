@@ -17,28 +17,32 @@ import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
 import { reconcileTurn } from "./opencode-parts.ts";
 import { mapOpencodeForm } from "./opencode-forms.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
+import {
+  createEphemeralTaskSession,
+  ensurePersistentRemoteSession,
+  type EnsuredSessionCache,
+  type OpenCodeModelSelection,
+} from "./opencode-session-lifecycle.ts";
 
 /**
- * Engine context shared by every OpenCode turn. Extracted from
- * `OpenCodeV2Engine` so the streaming runner can live in its own module while
- * the engine class keeps ownership of the client, store, bus and gate.
+ * Shared engine context for OpenCode turns (both ephemeral delegated tasks and
+ * persistent native command/skill turns).
  */
-export interface OpenCodeTurnContext {
+export interface OpenCodeBaseTurnContext {
   config: CoreConfig;
-  store: MatrixPostgresStore;
   bus: SSEEventBus;
-  delegated?: (remoteId: string) => void;
   approvalGate: ApprovalGate;
   resolveClient: () => Promise<OpenCodeClient>;
-  /**
-   * Bounded LRU cache of remote sessions already ensured on the OpenCode
-   * server. `set` inserts as most-recent and evicts the oldest entry at the
-   * engine's cap; evicted sessions are simply re-checked on their next turn.
-   */
-  ensuredSessions: {
-    get(remoteId: string): { workspacePath: string; modelKey?: string } | undefined;
-    set(remoteId: string, state: { workspacePath: string; modelKey?: string }): void;
-  };
+}
+
+/**
+ * Extended context for persistent remote OpenCode turns (native commands and
+ * skills) that track a long-lived `opencodeSessionId` in Postgres and the
+ * engine's bounded LRU cache.
+ */
+export interface OpenCodePersistentTurnContext extends OpenCodeBaseTurnContext {
+  store: MatrixPostgresStore;
+  ensuredSessions: EnsuredSessionCache;
 }
 
 export type OpenCodePromptFile = OpenCodeFileReference;
@@ -135,103 +139,91 @@ export interface OpenCodeTurnResult {
 }
 
 /**
- * Ensures the remote OpenCode session exists (creating or rehydrating it as
- * needed), keeps it on the requested workspace, and switches it to the
- * requested model.
+ * Executes a single delegated coding task in an isolated ephemeral OpenCode
+ * session. Does not stream live transcript parts onto the Matrix bus (Mastra
+ * synthesizes the final response) and never touches persistent session state.
  */
-export async function ensureRemoteSession(
-  ctx: OpenCodeTurnContext,
-  client: OpenCodeClient,
+export async function runEphemeralOpenCodeTask(
+  ctx: OpenCodeBaseTurnContext,
   session: Session,
   workspacePath: string,
-  model?: { providerID: string; id: string },
-): Promise<string> {
-  const modelKey = model ? `${model.providerID}/${model.id}` : undefined;
-  if (ctx.delegated) {
-    const created = await client.session.create({
-      title: "Matrix task " + crypto.randomUUID(),
-      location: { directory: workspacePath },
-      model,
-    });
-    ctx.delegated(created.id);
-    return created.id;
-  }
-  let remoteId =
-    session.opencodeSessionId && session.opencodeSessionId.startsWith("ses")
-      ? session.opencodeSessionId
-      : null;
-
-  const cached = remoteId ? ctx.ensuredSessions.get(remoteId) : undefined;
-
-  if (!remoteId || !cached) {
-    let exists = false;
-    if (remoteId) {
-      try {
-        await client.session.get({ sessionID: remoteId });
-        exists = true;
-      } catch {
-        exists = false;
-      }
-    }
-
-    if (!exists) {
-      const created = await client.session.create({
-        title: session.title,
-        location: { directory: workspacePath },
-        model: model ?? undefined,
-      });
-      remoteId = created.id;
-      await ctx.store.updateOpenCodeSessionId(session.id, remoteId);
-    }
-
-    // A rehydrated remote session (e.g. after restart) must still switch to the
-    // requested model, so only trust `modelKey` for newly created sessions.
-    ctx.ensuredSessions.set(remoteId!, {
-      workspacePath,
-      modelKey: exists ? undefined : modelKey,
-    });
-  } else if (cached.workspacePath !== workspacePath) {
-    await client.session
-      .move({
-        sessionID: remoteId,
-        directory: workspacePath,
-      })
-      .catch(() => {});
-    cached.workspacePath = workspacePath;
-  }
-
-  if (model && cached?.modelKey !== modelKey) {
-    try {
-      await client.session.switchModel({
-        sessionID: remoteId!,
-        model,
-      });
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `Failed to switch OpenCode session ${remoteId} to ${model.providerID}/${model.id}: ${detail}`,
-      );
-    }
-    const state = ctx.ensuredSessions.get(remoteId!);
-    if (state) state.modelKey = modelKey;
-  }
-
-  return remoteId!;
+  promptText: string,
+  assistantMessageId: string,
+  model: OpenCodeModelSelection,
+  signal: AbortSignal | undefined,
+  onSessionCreated?: (remoteId: string) => void,
+): Promise<OpenCodeTurnResult> {
+  return runOpenCodeTurnInternal(
+    ctx,
+    session,
+    workspacePath,
+    { kind: "prompt", text: promptText },
+    assistantMessageId,
+    model,
+    signal,
+    {
+      emitTranscriptParts: false,
+      acquireSession: async (client) => {
+        const remoteId = await createEphemeralTaskSession(client, workspacePath, model);
+        onSessionCreated?.(remoteId);
+        return remoteId;
+      },
+    },
+  );
 }
 
 /**
- * Executes a turn against OpenCode 2.x Serve using `@opencode/client`:
- * subscribes to the V2 SSE event stream, passes workspace directory & model, submits the prompt,
- * bridges tools/diffs/permissions, and supports `signal` interruption via `session.interrupt()`.
+ * Executes a native OpenCode command or skill turn against a persistent remote
+ * OpenCode session, streaming live transcript parts onto the Matrix SSE bus.
  */
-export async function runOpenCodeTurn(
-  ctx: OpenCodeTurnContext,
+export async function runPersistentOpenCodeTurn(
+  ctx: OpenCodePersistentTurnContext,
   session: Session,
   workspacePath: string,
   dispatch: OpenCodeTurnDispatch,
   assistantMessageId: string,
-  model: { providerID: string; id: string },
+  model: OpenCodeModelSelection,
   signal?: AbortSignal,
+): Promise<OpenCodeTurnResult> {
+  return runOpenCodeTurnInternal(
+    ctx,
+    session,
+    workspacePath,
+    dispatch,
+    assistantMessageId,
+    model,
+    signal,
+    {
+      emitTranscriptParts: true,
+      acquireSession: (client) =>
+        ensurePersistentRemoteSession(
+          { store: ctx.store, ensuredSessions: ctx.ensuredSessions },
+          client,
+          session,
+          workspacePath,
+          model,
+        ),
+    },
+  );
+}
+
+/**
+ * Shared SSE execution loop against OpenCode 2.x Serve using `@opencode/client`:
+ * subscribes to the V2 SSE event stream, dispatches the prompt/command/skill,
+ * bridges tools/diffs/permissions, and supports `signal` interruption via `session.interrupt()`.
+ */
+async function runOpenCodeTurnInternal(
+  ctx: OpenCodeBaseTurnContext,
+  session: Session,
+  workspacePath: string,
+  dispatch: OpenCodeTurnDispatch,
+  assistantMessageId: string,
+  model: OpenCodeModelSelection,
+  signal: AbortSignal | undefined,
+  mode: {
+    emitTranscriptParts: boolean;
+    acquireSession: (client: OpenCodeClient) => Promise<string>;
+  },
 ): Promise<OpenCodeTurnResult> {
   const timeoutMs = ctx.config.OPENCODE_TIMEOUT_MS;
   // This is an idle budget, not a wall-clock limit: active turns may run for
@@ -253,7 +245,7 @@ export async function runOpenCodeTurn(
   }
 
   const client = await ctx.resolveClient();
-  const opencodeSessionId = await ensureRemoteSession(ctx, client, session, workspacePath, model);
+  const opencodeSessionId = await mode.acquireSession(client);
 
   const streamController = new AbortController();
   const onParentAbort = () => {
@@ -303,7 +295,7 @@ export async function runOpenCodeTurn(
   const runningToolIds = new Set<string>();
 
   const emitPartStarted = (part: TranscriptPart) => {
-    if (ctx.delegated) return;
+    if (!mode.emitTranscriptParts) return;
     ctx.bus.emit(session.id, "message.part.started", {
       messageId: assistantMessageId,
       part,
@@ -311,7 +303,7 @@ export async function runOpenCodeTurn(
   };
 
   const emitPartUpdated = (part: TranscriptPart) => {
-    if (ctx.delegated) return;
+    if (!mode.emitTranscriptParts) return;
     ctx.bus.emit(session.id, "message.part.updated", {
       messageId: assistantMessageId,
       part,
@@ -319,7 +311,7 @@ export async function runOpenCodeTurn(
   };
 
   const emitPartDelta = (partId: string, kind: "text" | "reasoning", delta: string) => {
-    if (ctx.delegated) return;
+    if (!mode.emitTranscriptParts) return;
     if (!delta) return;
     ctx.bus.emit(session.id, "message.part.delta", {
       messageId: assistantMessageId,

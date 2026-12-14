@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import { loadCoreConfig } from "@matrix-agent/core-infra";
+import type { Session } from "@matrix-agent/shared-types";
+import { loadCoreConfig, type ResolvedModel } from "@matrix-agent/core-infra";
+import type { CodingTask } from "../src/engines/coding-executor.ts";
 import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 
 const NOW = new Date().toISOString();
@@ -17,19 +18,26 @@ const session: Session = {
   updatedAt: NOW,
 };
 
-const request: SendMessageRequest = { content: "explain this repo", platform: "web" };
+const parentModel: ResolvedModel = {
+  provider: "deepseek",
+  modelId: "deepseek/test",
+  isLocal: false,
+  model: {} as never,
+};
 
-describe("Code mode has no streamText fallback", () => {
-  test("throws a clear error when OpenCode Serve is unavailable", async () => {
+const task: CodingTask = {
+  id: "task-1",
+  prompt: "explain this repo",
+  workspacePath: "/tmp",
+  platform: "web",
+};
+
+describe("OpenCode CodingExecutor has no silent fallback", () => {
+  test("reports unavailable and throws a clear error when OpenCode Serve is offline", async () => {
     const engine = new OpenCodeV2Engine({
       config: loadCoreConfig({ OPENCODE_SERVER_URL: "http://127.0.0.1:9" }),
       modelRouter: {
-        resolve: () => ({
-          provider: "deepseek",
-          modelId: "deepseek/test",
-          isLocal: false,
-          model: {},
-        }),
+        resolve: () => parentModel,
         executeWithGuard: async (
           _resolved: unknown,
           _label: string,
@@ -47,8 +55,14 @@ describe("Code mode has no streamText fallback", () => {
       error: "connection refused",
     });
 
+    expect(await engine.available()).toBe(false);
     await expect(
-      engine.handleMessage(session, request, "assistant-1", new AbortController().signal),
+      engine.execute(task, {
+        session,
+        assistantMessageId: "assistant-1",
+        signal: new AbortController().signal,
+        parentModel,
+      }),
     ).rejects.toThrow(/OpenCode Serve is unavailable/);
   });
 });

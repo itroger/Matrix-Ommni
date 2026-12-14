@@ -102,6 +102,12 @@ const EnvSchema = z.object({
   IMAGEGEN_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
 
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
+  // Controls Mastra's optional `delegate_opencode` tool in Code mode:
+  // - `auto`: Mastra may propose one delegated OpenCode task for complex work
+  // - `manual`: only exposed for explicit `@opencode <task>` Code turns
+  // - `off`: disables `delegate_opencode` in Mastra; explicit OpenCode native
+  //   endpoints (`/opencode/*`, `/sessions/:id/command`, `/sessions/:id/skill`)
+  //   remain unaffected.
   OPENCODE_DELEGATION: z.enum(["off", "manual", "auto"]).default("auto"),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
   OPENCODE_SERVER_USERNAME: z.string().default("opencode"),

@@ -6,7 +6,7 @@ import { MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts"
 import { checkedFile, withProjectWrite } from "../src/workspace/coding-policy.ts";
 import { codingTools } from "../src/workspace/coding-tools.ts";
 import { fileSuggestions } from "../src/workspace/file-suggestions.ts";
-import { ensureRemoteSession, type OpenCodeTurnContext } from "../src/engines/opencode-turn-runner.ts";
+import { createEphemeralTaskSession } from "../src/engines/opencode-session-lifecycle.ts";
 import type { ApprovalGate } from "../src/approval/gate.ts";
 import type { Session } from "@matrix-agent/shared-types";
 
@@ -61,11 +61,18 @@ test("overlapping workspaces serialize writers and release after failures", asyn
 
 test("delegation never reuses or persists the main OpenCode session", async () => {
   const sessions: string[] = [];
-  const context = { delegated: (id: string) => sessions.push(id) } as OpenCodeTurnContext;
-  const client = { session: { create: async () => ({ id: "ses-" + sessions.length }) } };
+  const client = {
+    session: {
+      create: async () => {
+        const id = "ses-" + sessions.length;
+        sessions.push(id);
+        return { id };
+      },
+    },
+  };
   const session = { id: "matrix", opencodeSessionId: "ses-main" } as Session;
-  await ensureRemoteSession(context, client as never, session, process.cwd());
-  await ensureRemoteSession(context, client as never, session, process.cwd());
-  expect(sessions).toEqual(["ses-0", "ses-1"]);
+  const first = await createEphemeralTaskSession(client as never, process.cwd());
+  const second = await createEphemeralTaskSession(client as never, process.cwd());
+  expect([first, second]).toEqual(["ses-0", "ses-1"]);
   expect(session.opencodeSessionId).toBe("ses-main");
 });
