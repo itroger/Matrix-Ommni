@@ -342,7 +342,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     runTurn: (session, input, assistantMessageId, signal) => {
       const turn = routeTurn(input);
       if (turn.mode === "code" && !session.workspacePath) throw new Error("请先选择项目工作区");
-      return mastraEngine.handleMessage({ ...session, mode: turn.mode }, turn.input, assistantMessageId, signal, opencodeEngine);
+      if (turn.mode === "code") {
+        return opencodeEngine.handleMessage({ ...session, mode: "code" }, input, assistantMessageId, signal);
+      }
+      return mastraEngine.handleMessage({ ...session, mode: "chat" }, input, assistantMessageId, signal);
     },
     onTurnError: async (sessionId, err) => {
       // Persist the failed turn's partial output BEFORE the `error` event

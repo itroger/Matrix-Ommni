@@ -40,6 +40,9 @@ export const ApprovalDecisionRequestSchema = z.object({
 });
 export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSchema>;
 
+export const TurnModeSchema = z.enum(["chat", "code", "image"]);
+export type TurnMode = z.infer<typeof TurnModeSchema>;
+
 /** chat = Mastra assistant engine; code = OpenCode V2 coding engine */
 export const InteractionModeSchema = z.enum(["chat", "code"]);
 export type InteractionMode = z.infer<typeof InteractionModeSchema>;
@@ -159,6 +162,7 @@ export const ChatAttachmentSchema = z.object({
 export type ChatAttachment = z.infer<typeof ChatAttachmentSchema>;
 
 export const SendMessageRequestSchema = z.object({
+  "turnMode": TurnModeSchema.optional(),
   "content": z.string().min(1),
   "platform": ClientPlatformSchema.default("cli"),
   "modelTier": ModelTierSchema.optional(),

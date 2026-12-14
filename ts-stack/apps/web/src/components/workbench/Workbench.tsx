@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApprovalDecision, CodeDiffPayload, InteractionMode } from "@matrix-agent/shared-types";
+import type { ApprovalDecision, CodeDiffPayload } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
@@ -93,13 +93,6 @@ export function Workbench() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [inspectorOpen, settingsOpen, startNewSession]);
 
-  const handleQuickPrompt = useCallback(
-    async (prompt: string, targetMode?: InteractionMode) => {
-      await wb.sendMessage(targetMode === "code" ? `@code ${prompt}` : prompt);
-    },
-    [wb.sendMessage],
-  );
-
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
   const cloudModel = wb.health?.services.cloud?.model;
   const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
@@ -187,10 +180,10 @@ export function Workbench() {
   );
 
   const handleQuickPromptCb = useCallback(
-    (prompt: string, targetMode?: InteractionMode) => {
-      void handleQuickPrompt(prompt, targetMode);
+    (prompt: string) => {
+      void wb.sendMessage(prompt);
     },
-    [handleQuickPrompt],
+    [wb.sendMessage],
   );
 
   const handleRecallMessage = useCallback(

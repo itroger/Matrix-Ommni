@@ -429,7 +429,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
     const { mode } = routeTurn(parsed.data);
     if (mode === "code" && !session.workspacePath) {
-      return c.json({ error: "请先选择项目工作区，再发送编程任务。仅讨论方案可使用 @chat。" }, 400);
+      return c.json({ error: "请先选择项目工作区，再发送编程任务。" }, 400);
     }
     if (parsed.data.content.length > MAX_MESSAGE_CONTENT_LENGTH) {
       return c.json(

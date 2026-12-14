@@ -90,6 +90,12 @@ public struct ApprovalDecisionRequest: Codable, Sendable, Equatable {
     }
 }
 
+public enum TurnMode: String, Codable, Sendable, CaseIterable {
+    case chat
+    case code
+    case image
+}
+
 /// chat = Mastra assistant engine; code = OpenCode V2 coding engine
 public enum InteractionMode: String, Codable, Sendable, CaseIterable {
     case chat
@@ -266,6 +272,7 @@ public struct ChatAttachment: Codable, Sendable, Equatable {
 }
 
 public struct SendMessageRequest: Codable, Sendable, Equatable {
+    public let turnMode: TurnMode?
     public let content: String
     public let platform: ClientPlatform
     public let modelTier: ModelTier?
@@ -279,6 +286,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     public let attachments: [ChatAttachment]?
 
     public init(
+        turnMode: TurnMode? = nil,
         content: String,
         platform: ClientPlatform = .cli,
         modelTier: ModelTier? = nil,
@@ -287,6 +295,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         context: PromptContext? = nil,
         attachments: [ChatAttachment]? = nil
     ) {
+        self.turnMode = turnMode
         self.content = content
         self.platform = platform
         self.modelTier = modelTier

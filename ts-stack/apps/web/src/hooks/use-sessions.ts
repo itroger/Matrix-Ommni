@@ -16,6 +16,7 @@ function resetActiveSession() {
   omniStreamControl.selectSeq += 1;
   omniStreamControl.snapshotCutoff.clear();
   const store = useOmniWorkbenchStore.getState();
+  store.setTurnMode("chat");
   store.setActiveSession(null);
   store.setPendingForms([]);
   store.resetConversation();
@@ -35,6 +36,7 @@ export function useSessions(client: OmniClient, authSettled: boolean) {
 
         const store = useOmniWorkbenchStore.getState();
         omniStreamControl.snapshotCutoff.clear();
+        store.setTurnMode("chat");
         store.setActiveSession(session);
         store.setMode(session.mode);
         store.setModelTierForMode(session.mode, session.modelTier);

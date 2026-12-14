@@ -160,14 +160,14 @@ export function useStream(
 
       try {
         const store = useOmniWorkbenchStore.getState();
+        const { turnMode } = store;
         let current = store.activeSession;
         if (!current) {
           const selectSeq = omniStreamControl.selectSeq;
           current = await client.createSession({
             mode: store.mode,
             title: (content || attachments?.[0]?.name || "Attachment").slice(0, 56),
-            workspacePath:
-              store.workspacePath || undefined,
+            workspacePath: turnMode === "code" ? store.workspacePath || undefined : undefined,
             modelTier: store.modelTierByMode[store.mode],
           });
           const created = current;
@@ -179,6 +179,7 @@ export function useStream(
             return;
           }
           after.setActiveSession(created);
+          after.setWorkspacePath(created.workspacePath ?? "");
           writeSessionUrl(created.id, true);
         }
         targetSessionId = current.id;
@@ -202,7 +203,7 @@ export function useStream(
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(true);
         const slashMatch =
-          current.workspacePath ? content.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/) : null;
+          turnMode === "code" && current.workspacePath ? content.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/) : null;
         const matchedCommand = slashMatch
           ? latest.opencodeCommands.find((cmd) => cmd.name === slashMatch[1])
           : undefined;
@@ -219,6 +220,7 @@ export function useStream(
               ...(attachments?.length ? { attachments } : {}),
             })
           : await client.sendMessage(current.id, {
+              turnMode,
               content,
               platform: "web",
               modelTier,
@@ -470,6 +472,7 @@ export function useStream(
   const activateSkill = useCallback(
     async (skillId: string, resume = false) => {
       const store = useOmniWorkbenchStore.getState();
+      if (store.turnMode !== "code") return;
       const skill = store.opencodeSkills.find((s) => s.id === skillId || s.name === skillId);
       const targetId = skill?.id ?? skillId;
       try {

@@ -278,6 +278,7 @@ public struct ClaudeComposerCard: View {
     @State private var isMicHovered = false
     @State private var attachments: [ComposerAttachment] = []
     @State private var attachmentError: String?
+    @State private var toolsOpen = false
     @State private var dragActive = false
     @State private var hoveredAttachmentId: String?
     @State private var acIndex: Int = 0
@@ -942,6 +943,20 @@ public struct ClaudeComposerCard: View {
             // Web parity: left group `gap-1` (4px), right group `gap-1.5` (6px).
             HStack(spacing: 4) {
                 attachButton
+                if store.turnMode != .chat {
+                    Button { store.turnMode = .chat } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: store.turnMode == .code ? "chevron.left.forwardslash.chevron.right" : "photo")
+                            Text(store.turnMode == .code ? "编程" : "图片")
+                            Image(systemName: "xmark").font(.caption2)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(palette.surfaceActive, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("返回聊天")
+                }
                 micButton
 
                 if let onPickWorkspace {
@@ -985,7 +1000,7 @@ public struct ClaudeComposerCard: View {
 
                 // Web parity: the right-hand controls group uses `gap-1.5`.
                 HStack(spacing: 6) {
-                    ClaudeModelPickerButton(store: store, palette: palette, compact: false)
+                    if store.turnMode != .image { ClaudeModelPickerButton(store: store, palette: palette, compact: false) }
                     sendOrStopButton
                 }
             }
@@ -1045,15 +1060,48 @@ public struct ClaudeComposerCard: View {
     }
 
     private var attachButton: some View {
-        Button(action: pickAttachmentFiles) {
-            Image(systemName: "plus")
+        Button { toolsOpen.toggle() } label: {
+            Image(systemName: toolsOpen ? "xmark" : "plus")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(palette.inkDim)
                 .frame(width: 28, height: 28)
                 .background(Color.clear, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(ComposerIconButtonStyle(palette: palette))
-        .help("添加文件/图片附件")
+        .help("添加附件或选择模式")
+        .popover(isPresented: $toolsOpen, arrowEdge: .bottom) {
+            VStack(spacing: 4) {
+                Button {
+                    toolsOpen = false
+                    pickAttachmentFiles()
+                } label: {
+                    Label("上传文件", systemImage: "paperclip")
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                Divider()
+                modeOption(.code, "编程", "chevron.left.forwardslash.chevron.right")
+                modeOption(.image, "图片", "photo")
+            }
+            .buttonStyle(.plain)
+            .padding(14)
+            .frame(width: 210)
+        }
+    }
+
+    private func modeOption(_ mode: TurnMode, _ title: String, _ icon: String) -> some View {
+        Button {
+            store.turnMode = store.turnMode == mode ? .chat : mode
+            toolsOpen = false
+        } label: {
+            HStack {
+                Label(title, systemImage: icon)
+                Spacer()
+                if store.turnMode == mode { Image(systemName: "checkmark") }
+            }
+            .frame(height: 34)
+            .contentShape(Rectangle())
+        }
     }
 
     @ViewBuilder

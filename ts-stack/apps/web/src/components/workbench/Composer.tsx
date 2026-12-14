@@ -1,5 +1,6 @@
 "use client";
 
+import { CodeXml, Image as ImageIcon, Paperclip } from "lucide-react";
 import type { ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
 import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/markdown-renderer";
 import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
@@ -132,7 +133,11 @@ export const Composer = memo(function Composer({
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const turnMode = useOmniWorkbenchStore((s) => s.turnMode);
   const [wsOpen, setWsOpen] = useState(false);
+  useEffect(() => {
+    if (turnMode !== "code") setWsOpen(false);
+  }, [turnMode]);
   const [wsData, setWsData] = useState<WorkspaceListResponse | null>(null);
   const [wsLoading, setWsLoading] = useState(false);
   const [wsManualInput, setWsManualInput] = useState("");
@@ -546,29 +551,73 @@ export const Composer = memo(function Composer({
     </div>
   ) : null;
 
+  const setTurnMode = useOmniWorkbenchStore((s) => s.setTurnMode);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!toolsRef.current?.contains(event.target as Node)) setToolsOpen(false);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setToolsOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [toolsOpen]);
+  const options = [
+    { id: "code", label: "编程", Icon: CodeXml },
+    { id: "image", label: "图片", Icon: ImageIcon },
+  ] as const;
+  const selected = options.find(({ id }) => id === turnMode);
+  const row = "flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm hover:bg-surface-hover focus-visible:bg-surface-hover";
   const attachmentButton = (
-    <>
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={(e) => void handleFiles(e.target.files)}
-      />
-      <button
-        type="button"
-        onClick={() => fileInputRef.current?.click()}
-        disabled={disabled}
-        title="添加文件/图片附件"
-        className={cn(
-          "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-ink-dim transition-colors",
-          disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer hover:bg-surface-hover hover:text-ink",
-        )}
-      >
-        <PlusIcon className="h-3.5 w-3.5" />
+    <div ref={toolsRef} className="relative flex shrink-0 items-center gap-1">
+      <input ref={fileInputRef} type="file" multiple className="hidden"
+        onChange={(e) => void handleFiles(e.target.files)} />
+      <button type="button" disabled={disabled} aria-expanded={toolsOpen}
+        aria-label="添加附件或选择模式" title="添加附件或选择模式"
+        onClick={() => { setWsOpen(false); setToolsOpen(!toolsOpen); }}
+        className={cn("flex size-8 cursor-pointer items-center justify-center rounded-full hover:bg-surface-hover disabled:opacity-40",
+          toolsOpen && "bg-surface-active")}>
+        {toolsOpen ? <XIcon className="size-4" /> : <PlusIcon className="size-4" />}
       </button>
-    </>
+      {toolsOpen && (
+        <div className="absolute bottom-full left-0 z-50 mb-2 w-52 rounded-2xl border border-border/60 bg-sidebar p-2 text-ink shadow-xl">
+          <button type="button" className={row} onClick={() => {
+            setToolsOpen(false);
+            fileInputRef.current?.click();
+          }}>
+            <Paperclip size={17} />上传文件
+          </button>
+          <hr className="my-1.5 border-border" />
+          {options.map(({ id, label, Icon }) => (
+            <button key={id} type="button" className={row} aria-pressed={turnMode === id}
+              onClick={() => {
+                setTurnMode(turnMode === id ? "chat" : id);
+                setToolsOpen(false);
+                textareaRef.current?.focus();
+              }}>
+              <Icon size={17} />{label}
+              {turnMode === id && <CheckIcon className="ml-auto size-4" />}
+            </button>
+          ))}
+        </div>
+      )}
+      {selected && (
+        <button type="button" onClick={() => setTurnMode("chat")} title="返回聊天"
+          aria-label={`取消${selected.label}模式，返回聊天`}
+          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-surface-active px-2.5 text-xs text-ink hover:bg-surface-hover">
+          <selected.Icon size={15} />{selected.label}<XIcon className="size-3" />
+        </button>
+      )}
+    </div>
   );
+
 
   const micTitle = voice.listening
     ? "停止语音输入 (Esc)"
@@ -864,12 +913,11 @@ export const Composer = memo(function Composer({
     cloudModel,
     effectiveLocalModelId,
   );
-  const canSend =
-    (draft.trim().length > 0 ||
-      attachments.length > 0 ||
-      (selectedChatSkill !== null) ||
-      (selectedCodeTags.length > 0)) &&
-    !disabled;
+  const hasContent =
+    (voicePreview ?? draft).trim().length > 0 ||
+    attachments.length > 0 ||
+    selectedChatSkill !== null ||
+    selectedCodeTags.length > 0;
 
   // Cloud tier always runs the provider-configured default model
   // (DeepSeek DEEPSEEK_MODEL).
@@ -924,7 +972,7 @@ export const Composer = memo(function Composer({
   const rightControls = (
     <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
       {/* Right-Aligned Bespoke Model Selector Popover */}
-      <div ref={pickerRef} className="relative">
+      <div ref={pickerRef} hidden={turnMode === "image"} className="relative">
         <button
           ref={pickerAnchorRef}
           type="button"
@@ -1074,22 +1122,17 @@ export const Composer = memo(function Composer({
         >
           <StopIcon className="h-3.5 w-3.5" />
         </button>
-      ) : (
+      ) : hasContent ? (
         <button
           type="button"
-          disabled={!canSend}
+          disabled={disabled}
           onClick={() => void handleSubmit()}
-          className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-xl transition-all cursor-pointer",
-            canSend
-              ? "bg-terracotta text-terracotta-fg hover:bg-terracotta-hover shadow-xs"
-              : "bg-surface-hover text-ink-dim opacity-50 cursor-not-allowed",
-          )}
+          className="flex h-8 w-8 items-center justify-center rounded-xl bg-terracotta text-terracotta-fg shadow-xs transition-colors hover:bg-terracotta-hover cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           title="发送 (Enter)"
         >
           <ArrowUpIcon className="h-4 w-4" />
         </button>
-      )}
+      ) : micButton}
     </div>
   );
 
@@ -1231,6 +1274,8 @@ export const Composer = memo(function Composer({
                   : "正在聆听……点击麦克风或按 Esc 结束"
                 : isRunning
                   ? "输入追问内容，或按 Esc 中断当前生成..."
+                  : turnMode === "image" ? "描述你想生成的图片…"
+                  : turnMode === "code" ? "描述编程任务，输入 @ 引用文件…"
                   : "询问任何问题，或描述任务。输入 / 使用技能，@ 引用文件…"
             }
             className={cn(
@@ -1243,28 +1288,29 @@ export const Composer = memo(function Composer({
             {/* Left: Attachments + Claude Code Project Directory Picker */}
             <div ref={wsPickerRef} className="relative flex min-w-0 items-center gap-1">
               {attachmentButton}
-              {micButton}
-              <button
-                type="button"
-                onClick={toggleWorkspacePicker}
-                title={workspacePath || "选择项目工作区"}
-                className={cn(
-                  "inline-flex h-8 min-w-0 max-w-20 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors cursor-pointer min-[380px]:max-w-[144px] sm:max-w-[240px] sm:gap-1.5 sm:px-2.5",
-                  "text-amber hover:bg-surface-hover",
-                  wsOpen && "bg-surface-hover",
-                )}
-              >
-                <FolderIcon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate font-mono font-medium">{workspaceFolderName}</span>
-                <ChevronDownIcon
+              {turnMode === "code" && (
+                <button
+                  type="button"
+                  onClick={toggleWorkspacePicker}
+                  title={workspacePath || "选择项目工作区"}
                   className={cn(
-                    "h-3 w-3 shrink-0 opacity-75 transition-transform",
-                    wsOpen && "rotate-180",
+                    "inline-flex h-8 min-w-0 max-w-20 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors cursor-pointer min-[380px]:max-w-[144px] sm:max-w-[240px] sm:gap-1.5 sm:px-2.5",
+                    "text-amber hover:bg-surface-hover",
+                    wsOpen && "bg-surface-hover",
                   )}
-                />
-              </button>
+                >
+                  <FolderIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate font-mono font-medium">{workspaceFolderName}</span>
+                  <ChevronDownIcon
+                    className={cn(
+                      "h-3 w-3 shrink-0 opacity-75 transition-transform",
+                      wsOpen && "rotate-180",
+                    )}
+                  />
+                </button>
+              )}
 
-              {wsOpen && (
+              {turnMode === "code" && wsOpen && (
                 <div
                   className={cn(
                     "absolute left-0 z-50 max-h-[70dvh] w-96 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-2 shadow-2xl",

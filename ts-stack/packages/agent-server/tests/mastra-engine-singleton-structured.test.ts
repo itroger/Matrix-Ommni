@@ -345,10 +345,10 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
 
     // Turn 3: PUP auto-image mode (no tools, captioner instructions)
     const turn3: SendMessageRequest = {
+      turnMode: "image",
       content: "draw a lake",
       platform: "cli",
-      modelTier: "local",
-      localModelId: "flux3-pup-vlm",
+      modelTier: "cloud-fast",
     };
     await engine.handleMessage(session, turn3, "msg-3");
 

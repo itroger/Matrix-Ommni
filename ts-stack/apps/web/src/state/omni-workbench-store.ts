@@ -10,6 +10,7 @@ import type {
   CodeDiffPayload,
   FormRequest,
   InteractionMode,
+  TurnMode,
   ModelTier,
   OmniHealthStatus,
   OpenCodeCommandInfo,
@@ -46,6 +47,8 @@ export interface OmniWorkbenchState {
   sessions: Session[];
   activeSession: Session | null;
   mode: InteractionMode;
+  turnMode: TurnMode;
+  setTurnMode: (mode: TurnMode) => void;
   workspacePath: string;
   modelTierByMode: Record<InteractionMode, ModelTier>;
   localModelByMode: Record<InteractionMode, string | undefined>;
@@ -107,6 +110,8 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   sessions: [],
   activeSession: null,
   mode: "chat",
+  turnMode: "chat",
+  setTurnMode: (turnMode) => set({ turnMode }),
   workspacePath: "",
   modelTierByMode: { chat: "local", code: "cloud-fast" },
   localModelByMode: { chat: undefined, code: undefined },

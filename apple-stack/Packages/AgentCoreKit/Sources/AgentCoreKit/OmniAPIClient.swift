@@ -158,6 +158,7 @@ public actor OmniAPIClient {
 
     public func sendMessage(
         sessionId: String,
+        turnMode: TurnMode = .chat,
         content: String,
         platform: ClientPlatform,
         modelTier: ModelTier? = nil,
@@ -166,6 +167,7 @@ public actor OmniAPIClient {
         attachments: [ChatAttachment]? = nil
     ) async throws -> String {
         struct Payload: Encodable {
+            let turnMode: TurnMode
             let content: String
             let platform: ClientPlatform
             let modelTier: ModelTier?
@@ -181,6 +183,7 @@ public actor OmniAPIClient {
         let response: Response = try await request(
             "api/mastra/matrix/sessions/\(sessionId)/messages",
             body: Payload(
+                turnMode: turnMode,
                 content: content,
                 platform: platform,
                 modelTier: modelTier,

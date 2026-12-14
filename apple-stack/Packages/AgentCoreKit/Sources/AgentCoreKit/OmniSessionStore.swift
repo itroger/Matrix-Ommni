@@ -104,6 +104,7 @@ public final class OmniSessionStore {
     public private(set) var client: OmniAPIClient
 
     public var mode: InteractionMode = .chat
+    public var turnMode: TurnMode = .chat
     public var modelTierByMode: [InteractionMode: ModelTier] = [.chat: .local, .code: .cloudFast]
     public var localModelByMode: [InteractionMode: String] = [:]
     public var workspacePath: String = ""
@@ -378,6 +379,7 @@ public final class OmniSessionStore {
     }
 
     public func startNewSession() {
+        turnMode = .chat
         selectSeq += 1
         activeSession = nil
         transcript = []
@@ -393,6 +395,7 @@ public final class OmniSessionStore {
             let (session, messages, activeStream, queuedTurns) = try await client.getSession(sessionId: sessionId)
             guard currentSeq == selectSeq else { return }
             activeSession = session
+            turnMode = .chat
             mode = session.mode
             modelTierByMode[session.mode] = session.modelTier
             workspacePath = session.workspacePath ?? ""
@@ -469,6 +472,7 @@ public final class OmniSessionStore {
         context: PromptContext? = nil,
         attachments: [ChatAttachment]? = nil
     ) async {
+        let selectedMode = turnMode
         var content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let outgoingAttachments = (attachments ?? []).isEmpty ? nil : attachments
         guard !content.isEmpty || outgoingAttachments != nil else { return }
@@ -513,7 +517,7 @@ public final class OmniSessionStore {
 
             isRunning = true
             let messageId: String
-            if content.hasPrefix("/"),
+            if selectedMode == .code, content.hasPrefix("/"),
                let spaceOrEnd = Optional(content.dropFirst()),
                let cmdToken = spaceOrEnd.split(maxSplits: 1, whereSeparator: { $0.isWhitespace }).first,
                opencodeCommands.contains(where: { $0.name == String(cmdToken) })
@@ -532,6 +536,7 @@ public final class OmniSessionStore {
             } else {
                 messageId = try await client.sendMessage(
                     sessionId: session.id,
+                    turnMode: selectedMode,
                     content: content,
                     platform: platform,
                     modelTier: currentModelTier,

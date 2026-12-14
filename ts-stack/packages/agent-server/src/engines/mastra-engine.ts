@@ -1045,12 +1045,11 @@ export class MastraChatEngine {
     const workspace = codeWorkspace ?? this.deps.chatWorkspaceEngine;
     const policy = this.deps.config.OPENCODE_DELEGATION;
     const canDelegate = executor && codeWorkspace && policy !== "off" && (task || policy === "auto");
-    const tier = input.modelTier ?? session.modelTier;
-    let resolved = this.deps.modelRouter.resolve(
-      tier,
-      session.mode,
-      input.localModelId,
-    );
+    const pupAutoImage = !codeWorkspace && input.turnMode === "image";
+    const tier = pupAutoImage ? "local" : input.modelTier ?? session.modelTier;
+    let resolved = pupAutoImage
+      ? this.deps.modelRouter.resolveVision()
+      : this.deps.modelRouter.resolve(tier, session.mode, input.localModelId);
 
     // Channel routing: the selected model decides, except that local
     // text-model turns carrying image/audio attachments are rerouted to the
@@ -1069,15 +1068,6 @@ export class MastraChatEngine {
         resolved = this.deps.modelRouter.resolveVision();
       }
     }
-
-    // PUP auto-image mode: the user explicitly picked MLX_VLM_MODEL (the
-    // FLUX 3 Klein PUP) in the picker, so the turn is a prompt-upsampling
-    // session — PUP's reply is fed straight into image.generate below. The
-    // attachment-based vision reroute above must NOT trigger this: there the
-    // user picked a text model and PUP only stands in to see the media.
-    const pupAutoImage =
-      !codeWorkspace && this.deps.config.MLX_VLM_AUTO_IMAGE &&
-      input.localModelId === this.deps.config.MLX_VLM_MODEL;
 
     // 1. Load cross-mode bridge context (Working Memory, Message History, and
     // Semantic Recall are now managed natively by `@mastra/memory` processors).
@@ -1139,7 +1129,9 @@ export class MastraChatEngine {
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
     const mcpTools = pupAutoImage || codeWorkspace
       ? {}
-      : this.getMCPCoreTools();
+      : Object.fromEntries(Object.entries(this.getMCPCoreTools()).filter(
+          ([name]) => name !== "image_generate" && name !== "image_edit",
+        ));
 
     const requestContext = this.createRequestContext({
       sessionId: session.id,

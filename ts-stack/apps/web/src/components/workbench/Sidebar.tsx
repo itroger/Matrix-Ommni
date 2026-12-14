@@ -306,7 +306,7 @@ export function Sidebar({
                             "h-1.5 w-1.5 shrink-0 rounded-full",
                             hasWorkspace ? "bg-amber" : "bg-terracotta",
                           )}
-                          title={session.workspacePath ?? "对话"}
+                          title={hasWorkspace ? "项目对话" : "对话"}
                         />
                         <span className="min-w-0 flex-1 truncate text-[13px]">
                           {session.title || session.id.slice(0, 8)}

@@ -346,6 +346,16 @@ public struct MatrixIOSWorkbenchView: View {
 
     private var inputBar: some View {
         HStack(spacing: 10) {
+            Menu {
+                Picker("模式", selection: $store.turnMode) {
+                    Text("聊天").tag(TurnMode.chat)
+                    Label("编程", systemImage: "chevron.left.forwardslash.chevron.right").tag(TurnMode.code)
+                    Label("图片", systemImage: "photo").tag(TurnMode.image)
+                }
+            } label: {
+                if store.turnMode == .chat { Image(systemName: "plus.circle").font(.title2) }
+                else { Text(store.turnMode == .code ? "编程" : "图片") }
+            }
             Button {
                 speech.toggleRecording { text in
                     draft = text
