@@ -1,8 +1,10 @@
 import { homedir } from "node:os";
+import { checkedFile } from "./coding-policy.ts";
 import { resolve as resolvePath } from "node:path";
 import {
   LocalFilesystem,
   LocalSandbox,
+  detectIsolation,
   Workspace,
   type WorkspaceStatus,
 } from "@mastra/core/workspace";
@@ -32,6 +34,7 @@ export interface MatrixChatWorkspaceDeps {
   skillPaths?: string[];
   /** Whether to attach `LocalSandbox` for Chat-mode sandboxed execution (default: true). */
   enableSandbox?: boolean;
+  coding?: boolean;
   /** Extra inline skills created via `@mastra/core/skills` `createSkill()`. */
   inlineSkills?: Skill[];
 }
@@ -67,7 +70,7 @@ function resolveSafeBasePath(
 
 /**
  * Default inline skills for Chat Mode (`@mastra/core/skills`).
- * Strictly scoped to Chat Mode — Code Mode remains powered exclusively by OpenCode 2.x.
+ * Chat uses a shared workspace; Code uses a read-only workspace per turn.
  */
 function buildDefaultChatSkills(): Skill[] {
   return [
@@ -88,7 +91,7 @@ function buildDefaultChatSkills(): Skill[] {
       instructions: [
         "Use the Mastra LocalSandbox for lightweight, non-destructive verification or scripting tasks in Chat Mode.",
         "Keep commands short, deterministic, and confined to the workspace directory.",
-        "For full repository coding sessions, remind the user that Code Mode (OpenCode) is dedicated to software engineering.",
+        "For delegated repository edits, use Code Mode with an explicit @opencode task.",
       ].join("\n"),
     }),
   ];
@@ -118,7 +121,8 @@ export class MatrixChatWorkspaceEngine {
       (deps.config ? getAllowedWorkspaceRoots(deps.config) : [resolvePath(homedir())]);
     this.basePath = resolveSafeBasePath(deps.basePath, allowedRoots);
     this.skillPaths = deps.skillPaths ?? ["skills", ".agents/skills", ".mastra/skills"];
-    this.enableSandbox = deps.enableSandbox ?? true;
+    const isolation = deps.coding ? detectIsolation() : undefined;
+    this.enableSandbox = isolation ? isolation.available && isolation.backend !== "none" : deps.enableSandbox ?? true;
 
     const filesystem = new LocalFilesystem({
       basePath: this.basePath,
@@ -127,15 +131,34 @@ export class MatrixChatWorkspaceEngine {
     const sandbox = this.enableSandbox
       ? new LocalSandbox({
           workingDirectory: this.basePath,
+          ...(isolation ? {
+            isolation: isolation.backend,
+            nativeSandbox: { allowNetwork: false, denyWritePaths: [resolvePath(this.basePath, ".git")] },
+            timeout: 120000,
+          } : {}),
         })
       : undefined;
 
     this.workspace = new Workspace({
-      id: "matrix-chat-workspace",
+      id: deps.coding ? "matrix-code-" + crypto.randomUUID() : "matrix-chat-workspace",
+      ...(deps.coding ? {
+        tools: {
+          enabled: false,
+          mastra_workspace_list_files: { enabled: true },
+          mastra_workspace_read_file: { enabled: true },
+          hooks: {
+            beforeToolCall: ({ input }) => {
+              const args = input as Record<string, unknown>;
+              const path = args.path ?? args.filePath;
+              if (typeof path === "string" && path !== ".") checkedFile(this.basePath, path);
+            },
+          },
+        },
+      } : {}),
       name: "Matrix Chat Workspace",
       filesystem,
       ...(sandbox ? { sandbox } : {}),
-      skills: this.skillPaths,
+      skills: deps.coding ? [] : this.skillPaths,
       autoSync: false,
     });
 

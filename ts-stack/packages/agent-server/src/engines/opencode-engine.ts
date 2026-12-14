@@ -251,7 +251,7 @@ export class OpenCodeV2Engine {
         `OpenCode Serve is unavailable at ${
           opencodeHealth.url ?? this.deps.config.OPENCODE_SERVER_URL
         }${opencodeHealth.error ? ` (${opencodeHealth.error})` : ""}. ` +
-          "Code mode requires a running OpenCode 2.x server.",
+          "This delegation requires OpenCode 2.x. Ordinary Code messages use Mastra.",
       );
     }
 
@@ -423,6 +423,37 @@ export class OpenCodeV2Engine {
     });
   }
 
+  private readonly activeTasks = new Map<string, string>();
+
+  async delegate(
+    session: Session,
+    input: SendMessageRequest,
+    assistantMessageId: string,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const { workspacePath, openCodeModel } = await this.prepareExecution(session, input);
+    signal.throwIfAborted();
+    const result = await runOpenCodeTurn({
+      ...this.turnContext(),
+      delegated: remoteId => this.activeTasks.set(session.id, remoteId),
+    }, session, workspacePath, { kind: "prompt", text: input.content }, assistantMessageId, openCodeModel, signal)
+      .finally(async () => {
+        const remoteId = this.activeTasks.get(session.id);
+        this.activeTasks.delete(session.id);
+        if (!remoteId) return;
+        await this.resolveClient().then(client => removeOpencodeRemoteSession(client, remoteId)).catch(() => {});
+      });
+    signal.throwIfAborted();
+    return {
+      ok: !result.error && !result.interrupted,
+      interrupted: result.interrupted,
+      error: result.error,
+      text: result.text.slice(0, 16000),
+      truncated: result.text.length > 16000,
+    };
+  }
+
   async handleMessage(
     session: Session,
     input: SendMessageRequest,
@@ -561,6 +592,7 @@ export class OpenCodeV2Engine {
   }
 
   async listForms(session: Session): Promise<FormRequest[]> {
+    session = this.formSession(session);
     if (session.mode !== "code" || !session.opencodeSessionId) return [];
     try {
       const client = await this.resolveClient();
@@ -570,17 +602,24 @@ export class OpenCodeV2Engine {
     }
   }
 
+  private formSession(session: Session): Session {
+    const remote = this.activeTasks.get(session.id);
+    return remote ? { ...session, opencodeSessionId: remote } : session;
+  }
+
   async replyForm(
     session: Session,
     formId: string,
     answer: Record<string, string | number | boolean | string[]>,
   ): Promise<void> {
+    session = this.formSession(session);
     if (session.mode !== "code" || !session.opencodeSessionId) return;
     const client = await this.resolveClient();
     await replyOpencodeForm(client, session.opencodeSessionId, formId, answer);
   }
 
   async cancelForm(session: Session, formId: string, message?: string): Promise<void> {
+    session = this.formSession(session);
     if (session.mode !== "code" || !session.opencodeSessionId) return;
     const client = await this.resolveClient();
     await cancelOpencodeForm(client, session.opencodeSessionId, formId, message);

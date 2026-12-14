@@ -1,6 +1,6 @@
 # Matrix Agent
 
-个人全栈多端 AI Agent 系统，完整支持 **Chat 模式（Mastra）** 与 **Code 模式（OpenCode 2.x）**，打通 **CLI、Web、macOS、iPhone** 四端统一体验。
+个人全栈多端 AI Agent 系统，CLI、Web、macOS、iPhone 的 Chat 和 Code 普通消息统一由 **Mastra** 编排，**OpenCode 2.x** 作为可选执行器。
 
 ---
 
@@ -23,8 +23,8 @@
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
     - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
-  - **Code 内核（OpenCode 2.5.1，唯一执行路径）**：通过 `@opencode/client/service` 自动发现并鉴权本机 OpenCode 2.x 服务，透传项目目录（`location.directory`）与 DeepSeek 直连 provider（`deepseek-direct`）凭证；本地 MLX 也由 OpenCode 的 `mlx-local` provider 执行。Code 模式不再内置 `streamText` 降级引擎，OpenCode Serve 不可用时直接返回明确错误。
-  - **Code 模式优先复用 OpenCode 原生能力**：记忆/编辑器上下文通过 prompt file 附加，不污染用户消息；provider 的上下文/输出上限与输入模态优先从 `/models` 元数据读取，缺失时回退 `.env` 配置；权限请求透传 OpenCode action/resource，风险等级按 action + resource 共同判定（`external_directory`、敏感文件、工作区外读取一律高危，不再仅凭 read/list 动作名放行）；「本会话允许」映射为 OpenCode `once` 并由 `ApprovalGate` 以「action + resource 精确 scope」内存白名单承接本会话重复请求，绝不回 `always`（避免 OpenCode 持久化项目级 allow 规则、也避免整会话免审）；MCP 面板读取 OpenCode `mcp.list`；重命名同步 `session.update`；Diff 使用 OpenCode 的 additions/deletions/status；回合结束等待 `session.wait` 后再读取权威消息。
+  - **Code 模式**：Mastra AgentController 维护会话与模式，`createCodingAgent` 提供默认编程 Agent，沿用 Matrix 的 Agent.stream、记忆、审批和 SSE。原生工作区提供文件读取、目录浏览；`project_edit` 新建文件或精确替换唯一匹配文本；`project_test` 运行构建、测试和诊断命令。无需启动 OpenCode。
+  - **OpenCode 委派能力**：经审批的高级任务通过现有 OpenCode SDK 新建临时会话，仅传递任务文本、工作区及模型选择，不自动附加对话历史或附件。完成或取消后尝试删除远端会话。旧命令和技能接口仍使用原生会话。
   - **Antigravity 风格执行折叠（四端 Code 模式）**：连续的 reasoning / tool 步骤折叠为可展开的「已工作 / Worked for …」执行组，默认收起、仅保留标题（执行中标题显示「正在执行…」，完成后显示耗时），点击即可展开；文字回答始终在折叠组外可见，避免中间步骤淹没最终答案。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
@@ -52,7 +52,7 @@
 │   │   ├── client-sdk/             # HTTP/SSE 客户端与断线重连状态机
 │   │   ├── core-infra/             # ModelRouter、MLXSerialQueue、pgvector 记忆/RAG 存储、MCP 注册中心
 │   │   ├── markdown-renderer/      # 共享聊天渲染内核（Streamdown 排版 + WKWebView 桥接协议），Web 与 WebView 复用
-│   │   └── agent-server/           # Hono 网关 + Mastra (Memory/Workflows/RAG/Network/Evals/OTel) + OpenCode 2.x 双核
+│   │   └── agent-server/           # Hono 网关 + Mastra (Memory/Workflows/RAG/Network/Evals/OTel) + OpenCode 2.x 可选执行器
 │   └── apps/
 │       ├── cli/                    # OpenTUI 终端应用 (dist/matrix-agent)
 │       ├── web/                    # Next.js 15 + Streamdown + Shiki + Monaco 工作台
@@ -98,14 +98,16 @@ cd ts-stack && bun install
 - Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/mastra/matrix/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
 - 切换嵌入模型（例如从本地哈希切到 mlx-embeddings）后需重建索引：`POST /api/mastra/matrix/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `matrix_rag_chunks` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。新库的向量索引由 `@mastra/pg` 在首次使用时创建（2304 维 halfvec HNSW），`infra/postgres/001_init.sql` 只负责 `rag_documents` 目录表。
 - 长期记忆、工作流快照、eval 运行与遥测数据统一由 `@mastra/pg` `PostgresStore`（经 `MatrixMemoryEngine`）持久化；自建的 `memory_entries` / `eval_runs` 双轨表已删除。
-- Code 模式的文件/shell 工具由 OpenCode Serve 在会话项目目录内执行；OpenCode 的 `permission.asked` 事件会桥接到 `ApprovalGate`，由任一端审批。
+- Code 模式默认由 Mastra 编辑和测试。`OPENCODE_DELEGATION=auto` 允许模型为复杂工程任务提出一次委派；`manual` 仅接受 `@opencode 进行跨模块重构` 形式的显式请求；`off` 不提供委派工具，不影响独立的 OpenCode 原生接口。
+- 编辑、运行命令和委派均通过 ApprovalGate。命令仅在检测到 macOS Seatbelt 或 Linux bubblewrap 时开放，禁网，不降级为宿主 shell。命令可访问项目内容，请审核命令和任务范围，不要把主目录设为项目目录。OpenCode 是独立进程，需单独配置其服务隔离和权限策略。
+- 同一服务进程内，重叠工作区的编程工具写入、命令及 OpenCode 委派互斥；不协调外部编辑器或多进程部署。撤回对话不会回滚原生文件编辑和已销毁的委派会话，请使用版本控制。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG；Code 模式本身不再有内置执行器。
-- Code 模式（含本地 MLX）必须通过 OpenCode 2.x Serve 执行；OpenCode 不可用时不会回退到内置引擎。
+- 默认不自动启动 OpenCode。需要委派、原生命令、技能或 OpenCode 文件接口时，在 `.env` 设置 `OPENCODE_AUTOSTART=true` 后运行一键启动脚本，或自行启动服务。委派失败不会自动重试。
 
 ### 2. 启动后端与各端客户端
 
-#### 一键启动全栈（PostgreSQL + MLX + OpenCode + Agent Server + Web + macOS + CLI）
+#### 一键启动全栈（PostgreSQL + MLX + 可选 OpenCode + Agent Server + Web + macOS + CLI）
 ```bash
 ./infra/scripts/start-all.sh
 ```
@@ -190,8 +192,8 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 ## 会话回合与中断语义
 
 - 同一会话的请求按 **FIFO 串行**执行：上一回合结束前，`POST /api/mastra/matrix/sessions/:id/messages` 返回 `202` 并进入队列，避免同一 OpenCode Session 的流互相串台。
-- **Code 模式的最终回答以 OpenCode 权威 assistant message 为准**：回合结束后读取 `session.context`，把 `content[]` 映射为有序 `text / reasoning / tool` parts，随 `message.completed.parts` 下发并持久化；SSE delta 仅用于实时预览，不再作为最终文本来源。没有文本回答时不再写入占位符，而是保留 parts 并标记 `finish / error / interrupted`。
-- **Code 模式撤回/重做同步 OpenCode 历史**：`POST /sessions/:id/truncate` 会在截断 Matrix 消息前调用 OpenCode 的 `session.revert.stage` + `session.revert.commit`，确保模型不再看到 UI 已撤回的回合。默认保留工作区文件改动；设置 `OPENCODE_REVERT_FILES=true` 或请求体 `restoreFiles: true` 可同时恢复文件。
+- **OpenCode 原生命令和技能回合使用远端权威回复**：回合结束后读取 `session.context`，把 `content[]` 映射为有序 `text / reasoning / tool` parts，随 `message.completed.parts` 下发并持久化；SSE delta 仅用于实时预览，不再作为最终文本来源。没有文本回答时不再写入占位符，而是保留 parts 并标记 `finish / error / interrupted`。
+- **撤回与重做**：按消息来源同步 Mastra 历史与 OpenCode 远端回合，普通 Mastra 消息不占用 OpenCode 回合。
 - **实时 parts 流式渲染**：服务端在回合进行中发送 `message.part.started / delta / updated`，四端按 `partId` 增量渲染 `reasoning / tool / text` 的真实顺序；回合结束时再用 OpenCode 权威 `parts` 做最终校准。
 - **会话删除清理远端**：删除 Matrix Code 会话时 best-effort 调用 OpenCode `session.remove`，避免遗留孤儿会话。
 - `POST /api/mastra/matrix/sessions/:id/abort` 会中断当前回合并**丢弃尚未开始的排队消息**；中断期间新的发送/截断/删除请求返回 `409 SESSION_BUSY`，完成后再重试。

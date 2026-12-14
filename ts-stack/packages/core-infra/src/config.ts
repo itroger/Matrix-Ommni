@@ -102,6 +102,7 @@ const EnvSchema = z.object({
   IMAGEGEN_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
 
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
+  OPENCODE_DELEGATION: z.enum(["off", "manual", "auto"]).default("auto"),
   OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
   OPENCODE_SERVER_USERNAME: z.string().default("opencode"),
   OPENCODE_SERVER_PASSWORD: z.string().optional(),

@@ -27,6 +27,7 @@ export interface OpenCodeTurnContext {
   config: CoreConfig;
   store: MatrixPostgresStore;
   bus: SSEEventBus;
+  delegated?: (remoteId: string) => void;
   approvalGate: ApprovalGate;
   resolveClient: () => Promise<OpenCodeClient>;
   /**
@@ -146,6 +147,15 @@ export async function ensureRemoteSession(
   model?: { providerID: string; id: string },
 ): Promise<string> {
   const modelKey = model ? `${model.providerID}/${model.id}` : undefined;
+  if (ctx.delegated) {
+    const created = await client.session.create({
+      title: "Matrix task " + crypto.randomUUID(),
+      location: { directory: workspacePath },
+      model,
+    });
+    ctx.delegated(created.id);
+    return created.id;
+  }
   let remoteId =
     session.opencodeSessionId && session.opencodeSessionId.startsWith("ses")
       ? session.opencodeSessionId
@@ -293,6 +303,7 @@ export async function runOpenCodeTurn(
   const runningToolIds = new Set<string>();
 
   const emitPartStarted = (part: TranscriptPart) => {
+    if (ctx.delegated) return;
     ctx.bus.emit(session.id, "message.part.started", {
       messageId: assistantMessageId,
       part,
@@ -300,6 +311,7 @@ export async function runOpenCodeTurn(
   };
 
   const emitPartUpdated = (part: TranscriptPart) => {
+    if (ctx.delegated) return;
     ctx.bus.emit(session.id, "message.part.updated", {
       messageId: assistantMessageId,
       part,
@@ -307,6 +319,7 @@ export async function runOpenCodeTurn(
   };
 
   const emitPartDelta = (partId: string, kind: "text" | "reasoning", delta: string) => {
+    if (ctx.delegated) return;
     if (!delta) return;
     ctx.bus.emit(session.id, "message.part.delta", {
       messageId: assistantMessageId,
@@ -556,7 +569,7 @@ export async function runOpenCodeTurn(
           // Session grants are pinned to the exact resource (command, URL or
           // path), never to the bare action, so one approval cannot whitelist
           // every later argument of the same tool.
-          const scope = resourcesLabel || action;
+          const scope = JSON.stringify([workspacePath, action, resourcesLabel]);
           deadline.suspend();
           void ctx.approvalGate
             .requireApproval({

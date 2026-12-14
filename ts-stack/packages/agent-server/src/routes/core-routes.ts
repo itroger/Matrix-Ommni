@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { projectRoot, withProjectWrite } from "../workspace/coding-policy.ts";
 import { resolve } from "node:path";
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -515,20 +516,21 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
         // a withdrawn user turn must disappear from the model's context too.
         // The newest `removedCount` rows are exactly the set deleted below,
         // so counting user turns inside it stays correct for any history size.
-        const removed =
-          removedCount > 0 ? await store.listMessages(sessionId, removedCount) : [];
-        const totalUserTurns = await store.countMessages(sessionId, "user");
-        const keepUserTurns = Math.max(
-          0,
-          totalUserTurns - removed.filter((message) => message.role === "user").length,
+        const history = removedCount ? await store.listMessages(sessionId, total) : [];
+        const removed = history.slice(keepCount);
+        const kept = history.slice(0, keepCount);
+        const usesMastra = (message: typeof history[number]) =>
+          (message.mode ?? session.mode) === "chat" || message.metadata?.engine === "mastra";
+        const usesRemote = (message: typeof history[number]) =>
+          (message.metadata?.delegatedTo === "opencode" && message.metadata?.delegationScope !== "task") ||
+          (!usesMastra(message) && message.role === "user");
+        const keepUserTurns = kept.filter(usesRemote).length;
+        const revert = () => opencodeEngine.revertRemoteToUserTurnCount(
+          { ...session, mode: "code" }, keepUserTurns, restoreFiles,
         );
         const remoteRevert =
-          session.mode === "code"
-            ? await opencodeEngine.revertRemoteToUserTurnCount(
-                session,
-                keepUserTurns,
-                restoreFiles,
-              )
+          session.opencodeSessionId && removed.some(usesRemote)
+            ? restoreFiles ? await withProjectWrite(projectRoot(config, session), c.req.raw.signal, revert) : await revert()
             : { reverted: false };
         if (remoteRevert.error) {
           throw new TranscriptSyncError("opencode", remoteRevert.error);
@@ -536,9 +538,9 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
         // Keep the primary Matrix transcript intact unless the engine's
         // authoritative history has also been truncated successfully.
-        if (session.mode === "chat" && memoryEngine) {
+        if (memoryEngine && removed.some(usesMastra)) {
           try {
-            await memoryEngine.truncateThreadMessages(sessionId, keepCount);
+            await memoryEngine.truncateThreadMessages(session.mastraThreadId || sessionId, kept.filter(usesMastra).length);
           } catch (err) {
             throw new TranscriptSyncError(
               "mastra",

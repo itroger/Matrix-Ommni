@@ -332,15 +332,14 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         // Attachments ride inside metadata so history snapshots can render
         // them in the transcript and later turns keep the full user input.
         metadata: {
+          engine: "mastra",
           ...(input.context ? { context: input.context } : {}),
           ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         },
       });
     },
     runTurn: (session, input, assistantMessageId, signal) =>
-      session.mode === "code"
-        ? opencodeEngine.handleMessage(session, input, assistantMessageId, signal)
-        : mastraEngine.handleMessage(session, input, assistantMessageId, signal),
+      mastraEngine.handleMessage(session, input, assistantMessageId, signal, opencodeEngine),
     onTurnError: async (sessionId, err) => {
       // Persist the failed turn's partial output BEFORE the `error` event
       // clears the live snapshot, so a session switch / reload surfaces a

@@ -71,6 +71,18 @@ function buildApp(options?: {
 }
 
 describe("session truncate synchronization", () => {
+  test("ordinary Code turns do not rewind an earlier OpenCode session", async () => {
+    const { app, calls, messages } = buildApp({ mode: "code" });
+    for (const message of messages.slice(-2)) Object.assign(message, { metadata: { engine: "mastra" } });
+    const response = await app.request("/api/mastra/matrix/sessions/sess-1/truncate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deleteCount: 2 }),
+    });
+    expect(response.status).toBe(200);
+    expect(calls).toEqual(["mastra-truncate", "matrix-truncate"]);
+  });
+
   test("keeps Matrix transcript intact when Mastra memory truncation fails", async () => {
     const { app, calls, messages } = buildApp({ memoryError: new Error("db unavailable") });
     const response = await app.request("/api/mastra/matrix/sessions/sess-1/truncate", {

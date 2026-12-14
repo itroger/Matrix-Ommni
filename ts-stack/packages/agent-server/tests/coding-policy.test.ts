@@ -1,0 +1,67 @@
+import { test, expect } from "bun:test";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
+import { checkedFile, withProjectWrite } from "../src/workspace/coding-policy.ts";
+import { codingTools } from "../src/workspace/coding-tools.ts";
+import { ensureRemoteSession, type OpenCodeTurnContext } from "../src/engines/opencode-turn-runner.ts";
+import type { ApprovalGate } from "../src/approval/gate.ts";
+import type { Session } from "@matrix-agent/shared-types";
+
+test("native project edits require approval, reject unsafe targets and stale matches", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-coding-")));
+  const workspace = new MatrixChatWorkspaceEngine({ coding: true, basePath: root, allowedRoots: [root] });
+  try {
+    await workspace.ensureInitialized();
+    let approved = false;
+    const gate = { requireApproval: async () => ({ approved }) } as ApprovalGate;
+    const tools = codingTools(workspace.getWorkspace(), root, "test", gate, new AbortController().signal);
+    const edit = (replacement: string, original?: string) =>
+      tools.project_edit.execute!({ path: "code.ts", replacement, original }, {} as never);
+    await expect(edit("first")).rejects.toThrow("declined");
+    approved = true;
+    await edit("first");
+    await edit("second", "first");
+    await expect(edit("invalid", "first")).rejects.toThrow("exactly one");
+    expect(readFileSync(join(root, "code.ts"), "utf8")).toBe("second");
+    symlinkSync("code.ts", join(root, "link"));
+    for (const path of ["link", ".env", ".git/config", "../other"]) {
+      expect(() => checkedFile(root, path)).toThrow();
+    }
+  } finally {
+    await workspace.destroy();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("overlapping workspaces serialize writers and release after failures", async () => {
+  const root = mkdtempSync(join(tmpdir(), "matrix-lock-"));
+  try {
+    const child = join(root, "nested");
+    mkdirSync(child);
+    const order: string[] = [];
+    const first = withProjectWrite(root, undefined, async () => {
+      await Promise.resolve();
+      order.push("first");
+      throw new Error("failed");
+    });
+    const second = withProjectWrite(child, undefined, async () => { order.push("second"); });
+    await expect(first).rejects.toThrow("failed");
+    await second;
+    expect(order).toEqual(["first", "second"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("delegation never reuses or persists the main OpenCode session", async () => {
+  const sessions: string[] = [];
+  const context = { delegated: (id: string) => sessions.push(id) } as OpenCodeTurnContext;
+  const client = { session: { create: async () => ({ id: "ses-" + sessions.length }) } };
+  const session = { id: "matrix", opencodeSessionId: "ses-main" } as Session;
+  await ensureRemoteSession(context, client as never, session, process.cwd());
+  await ensureRemoteSession(context, client as never, session, process.cwd());
+  expect(sessions).toEqual(["ses-0", "ses-1"]);
+  expect(session.opencodeSessionId).toBe("ses-main");
+});

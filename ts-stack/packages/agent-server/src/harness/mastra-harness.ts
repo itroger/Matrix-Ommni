@@ -13,15 +13,15 @@ import {
 } from "@mastra/core/browser";
 import { buildBasePrompt, createCodingAgent } from "@mastra/core/coding-agent";
 import {
-  Harness,
+  AgentController as Harness,
   askUserTool,
   submitPlanTool,
   taskCheckTool,
   taskCompleteTool,
   taskUpdateTool,
   taskWriteTool,
-  type HarnessMode,
-} from "@mastra/core/harness";
+  type AgentControllerMode as HarnessMode,
+} from "@mastra/core/agent-controller";
 import type { MastraMemory } from "@mastra/core/memory";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import { createTool, type Tool } from "@mastra/core/tools";
@@ -44,7 +44,7 @@ export {
   taskWriteTool,
 };
 
-export type MatrixChatHarnessModeId = "chat" | "plan";
+export type MatrixChatHarnessModeId = "chat" | "plan" | "code";
 
 export interface MatrixMacOSBrowserOptions {
   headless?: boolean;
@@ -363,7 +363,7 @@ export interface MatrixMastraHarnessOptions {
  *
  * - Chat Mode instantiates and wires `Harness` + `MatrixMacOSBrowser` +
  *   `BrowserContextProcessor` into the live `MastraChatEngine` pipeline.
- * - Code Mode remains powered by OpenCode 2.x (unchanged).
+ * - Code turns use Mastra with optional OpenCode delegation.
  */
 export class MatrixMastraHarnessEngine {
   private readonly basePath: string;
@@ -378,6 +378,7 @@ export class MatrixMastraHarnessEngine {
   private harnessInitPromise?: Promise<void>;
   private harnessInitialized = false;
   private readonly activeSessionIds = new Set<string>();
+  private modeIds: string[] = [];
 
   constructor(options: MatrixMastraHarnessOptions = {}) {
     this.basePath = options.basePath ?? process.cwd();
@@ -411,6 +412,7 @@ export class MatrixMastraHarnessEngine {
   bindChatAgent(
     chatAgent: Agent<any, any, any, any>,
     mastra?: Mastra,
+    codingAgent?: Agent,
   ): Harness<{ activeMode?: MatrixChatHarnessModeId }> {
     if (mastra) {
       this.mastra = mastra;
@@ -432,6 +434,7 @@ export class MatrixMastraHarnessEngine {
       },
     ];
 
+    if (codingAgent) modes.push({ id: "code", name: "Code", agent: codingAgent });
     const harness = new Harness<{ activeMode?: MatrixChatHarnessModeId }>({
       id: "matrix-chat-harness",
       resourceId: this.resourceId,
@@ -450,6 +453,7 @@ export class MatrixMastraHarnessEngine {
     }
 
     this.harness = harness;
+    this.modeIds = modes.map(mode => mode.id);
     this.harnessInitPromise = undefined;
     this.harnessInitialized = false;
     this.activeSessionIds.clear();
@@ -628,13 +632,13 @@ export class MatrixMastraHarnessEngine {
         "@mastra/core/coding-agent",
         "@mastra/core/browser",
       ],
-      note: "Chat Mode runs Mastra Harness + MastraBrowser + BrowserContextProcessor (Code Mode remains powered by OpenCode 2.x).",
+      note: "Mastra handles Chat and Code messages with optional OpenCode delegation.",
       basePath: this.basePath,
       harness: {
         id: this.harness?.id ?? null,
         bound: Boolean(this.harness),
         initialized: this.harnessInitialized,
-        modes: ["chat", "plan"],
+        modes: this.modeIds,
         activeSessions: Array.from(this.activeSessionIds),
       },
       browser: {

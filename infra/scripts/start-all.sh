@@ -160,7 +160,9 @@ opencode_needs_service_restart() {
   [ "$status" = "401" ] && [ ! -s "$OPENCODE_SERVICE_FILE" ]
 }
 
-if opencode_ready && ! opencode_needs_service_restart; then
+if [ "${OPENCODE_AUTOSTART:-false}" != "true" ]; then
+  echo "  [2/6] Optional OpenCode skipped (set OPENCODE_AUTOSTART=true to start)"
+elif opencode_ready && ! opencode_needs_service_restart; then
   echo "  [2/6] OpenCode 2.x Serve already running on :${OPENCODE_PORT}"
 elif command -v opencode >/dev/null 2>&1; then
   if opencode_needs_service_restart; then
@@ -185,10 +187,10 @@ elif command -v opencode >/dev/null 2>&1; then
   if [ "$OC_READY" -eq 1 ]; then
     echo "        ✓ OpenCode 2.x Serve ready"
   else
-    echo "        ⚠ OpenCode 2.x Serve did not respond on :${OPENCODE_PORT} (Code Mode unavailable until it starts)"
+    echo "        ⚠ OpenCode delegation unavailable on :${OPENCODE_PORT}"
   fi
 else
-  echo "  [2/6] opencode binary not found; Code Mode is unavailable (no built-in fallback)"
+  echo "  [2/6] opencode binary not found; optional delegation unavailable"
 fi
 
 # 4. Dual-Core Agent Server (:3000)

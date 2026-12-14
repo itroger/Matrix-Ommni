@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { checkedFile, projectRoot, withProjectWrite } from "../workspace/coding-policy.ts";
 import type { Context, Hono } from "hono";
 import {
   OpenCodeFsWriteRequestSchema,
@@ -293,12 +294,10 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
       );
     }
     try {
-      const result = await opencodeEngine.writeFile(
-        parsed.data.path,
-        parsed.data.content,
-        parsed.data.encoding,
-        workspace,
-      );
+      const result = await withProjectWrite(workspace, c.req.raw.signal, async () => {
+        checkedFile(workspace, parsed.data.path);
+        return opencodeEngine.writeFile(parsed.data.path, parsed.data.content, parsed.data.encoding, workspace);
+      });
       return c.json(result);
     } catch (err) {
       const status = classifyOpenCodeErrorStatus(err);
@@ -385,7 +384,8 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
           });
         },
         runTurn: (currentSession, msgId, signal) =>
-          opencodeEngine.handleCommand(currentSession, commandInput, msgId, signal),
+          withProjectWrite(projectRoot(config, currentSession), signal, () =>
+            opencodeEngine.handleCommand(currentSession, commandInput, msgId, signal)),
       },
     );
 
@@ -424,7 +424,8 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
 
     if (!parsed.data.resume) {
       try {
-        const { opencodeSessionId } = await opencodeEngine.activateSkill(session, parsed.data);
+        const { opencodeSessionId } = await withProjectWrite(projectRoot(config, session), c.req.raw.signal,
+          () => opencodeEngine.activateSkill(session, parsed.data));
         return c.json({
           activated: true as const,
           skillId: parsed.data.id,
@@ -468,7 +469,8 @@ export function registerOpenCodeRoutes(app: Hono, basePath: string, deps: OpenCo
           });
         },
         runTurn: (currentSession, msgId, signal) =>
-          opencodeEngine.handleSkillResume(currentSession, skillInput, msgId, signal),
+          withProjectWrite(projectRoot(config, currentSession), signal, () =>
+            opencodeEngine.handleSkillResume(currentSession, skillInput, msgId, signal)),
       },
     );
 
