@@ -95,7 +95,7 @@ export function Workbench() {
 
   const handleQuickPrompt = useCallback(
     async (prompt: string, targetMode?: InteractionMode) => {
-      await wb.sendMessage(targetMode ? `@${targetMode} ${prompt}` : prompt);
+      await wb.sendMessage(targetMode === "code" ? `@code ${prompt}` : prompt);
     },
     [wb.sendMessage],
   );
