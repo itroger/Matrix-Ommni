@@ -1,3 +1,4 @@
+import { expandCapabilities } from "../workspace/capabilities.ts";
 import { Mastra } from "@mastra/core";
 import type {
   Agent,
@@ -774,12 +775,15 @@ export class MastraChatEngine {
         signal,
         async () => {
           const combinedSignal = deadline.signal;
-          const attachmentContent = buildUserContentWithAttachments(input, resolved.provider);
+          const content = codeWorkspace && !task
+            ? await expandCapabilities(codeWorkspace.getBasePath(), input.content)
+            : input.content;
+          const attachmentContent = buildUserContentWithAttachments({ ...input, content }, resolved.provider);
           const currentTurnInput:
             | string
             | Array<{ role: "user"; content: UserContent }> = attachmentContent
             ? [{ role: "user", content: attachmentContent }]
-            : input.content;
+            : content;
 
           const toolsets: ToolsetsInput =
             Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};

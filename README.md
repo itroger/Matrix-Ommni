@@ -105,12 +105,36 @@ cd ts-stack && bun install
 - 长期记忆、工作流快照、eval 运行与遥测数据统一由 `@mastra/pg` `PostgresStore`（经 `MatrixMemoryEngine`）持久化；自建的 `memory_entries` / `eval_runs` 双轨表已删除。
 - `OPENCODE_ENABLED=true` 为默认值。设为 `false` 后，一键启动会跳过 OpenCode，Agent Server 会停止服务探测和远端同步，原生接口返回 503。需要撤回既有 OpenCode 原生回合时，请先重新启用服务。删除本地会话不会清理已禁用服务中的远端记录。
 - Code 模式默认由 Mastra 编辑和测试。`OPENCODE_DELEGATION=auto` 允许模型为复杂工程任务提出一次委派；`manual` 仅接受 `@opencode 进行跨模块重构` 形式的显式请求；`off` 不提供委派工具，不影响独立的 OpenCode 原生接口。
-- Mastra 的 `delegate_opencode`、`opencode_command`、`opencode_skill` 共用每回合一次的审批和委派额度。显式 `@opencode` 只开放任务工具。服务可用性探测结果缓存 5 秒，执行前再次检查。探测失败时，自动模式保留本地工具，显式请求会报错并停止。Web、CLI 和 Apple 客户端直接调用的原生命令和技能继续使用持久会话。
+- Mastra 的 `delegate_opencode`、`opencode_command`、`opencode_skill` 共用每回合一次的审批和委派额度。显式 `@opencode` 只开放任务工具。服务可用性探测结果缓存 5 秒，执行前再次检查。探测失败时，自动模式保留本地工具，显式请求会报错并停止。旧版原生执行 API 继续使用持久会话。新版客户端的项目补全和发送走 Matrix。
 - 编辑、运行命令和委派均通过 ApprovalGate。命令仅在检测到 macOS Seatbelt 或 Linux bubblewrap 时开放，禁网，不降级为宿主 shell。命令可访问项目内容，请审核命令和任务范围，不要把主目录设为项目目录。OpenCode 是独立进程，需单独配置其服务隔离和权限策略。
 - 同一服务进程内，重叠工作区的编程工具写入、命令及 OpenCode 委派互斥；不协调外部编辑器或多进程部署。撤回对话不会回滚原生文件编辑和已销毁的委派会话，请使用版本控制。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG。
 - 默认不自动启动 OpenCode。需要委派、原生命令、技能或 OpenCode 文件接口时，在 `.env` 设置 `OPENCODE_AUTOSTART=true` 后运行一键启动脚本，或自行启动服务。委派失败不会自动重试。
+
+#### Matrix 项目命令、技能与引用
+
+选择项目目录后，Matrix 通过 `GET /api/mastra/matrix/capabilities/{commands,skills,references,fs/list,fs/find}?workspace=...` 提供补全。`fs/find` 还需 `query` 参数。设置 `OPENCODE_ENABLED=false` 仍可使用。聊天技能沿用共享 Chat Workspace，CLI 的会话管理命令仍由客户端处理。
+
+| 输入 | 项目内的来源（同名条目优先使用靠前的目录） |
+| --- | --- |
+| `/review` | `.matrix/commands/review.md`、`.opencode/commands/review.md` |
+| `/skill audit` | 在 `.matrix/skills`、`skills`、`.agents/skills`、`.mastra/skills`、`.opencode/skills` 下查找 `audit/SKILL.md` |
+| `@entry` | `.matrix/references.json` 中指向现有项目文件或目录的别名 |
+| `@文件名` | Matrix 直接搜索工作区，跳过隐藏项、敏感文件、符号链接和 node_modules |
+
+Markdown 可以用 YAML 前置元数据指定 `name` 和 `description`，省略名称时取命令文件名或技能目录名。单份文档上限 64 KiB。例如在 `.matrix/commands/review.md` 写入以下内容。
+
+```markdown
+---
+description: 审查指定模块
+---
+检查 $ARGUMENTS 的错误处理和测试覆盖情况。
+```
+
+在 `.matrix/references.json` 中配置本地别名，例如 `[{"name":"entry","path":"src/main.ts","description":"应用入口"}]`。在编程模式发送 `/review @entry` 后，Mastra 会收到展开的命令和路径映射。技能正文和引用只用于当前请求的用户输入，引用不会自动加载文件正文。项目模板不执行 shell 插值。只在信任的项目中使用这些模板。
+
+OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入。迁移时应将需要的提示词和技能放到上述目录，为已检出的文件建立本地别名。旧版 `/opencode/*` 和原生执行接口保留兼容性，需要单独启用 OpenCode。
 
 ### 2. 启动后端与各端客户端
 

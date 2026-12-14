@@ -119,12 +119,11 @@ export interface AppContextValue {
   connectionState: () => ConnectionState;
   health: () => OmniHealthStatus | null;
   mcpTools: () => MCPToolSummary[];
-  opencodeCommands: () => OpenCodeCommandInfo[];
-  opencodeSkills: () => OpenCodeSkillInfo[];
-  opencodeReferences: () => OpenCodeReferenceInfo[];
+  projectCommands: () => OpenCodeCommandInfo[];
+  projectSkills: () => OpenCodeSkillInfo[];
+  projectReferences: () => OpenCodeReferenceInfo[];
   chatSkills: () => ChatWorkspaceSkillSummary[];
   refreshStatus: () => Promise<void>;
-  activateSkill: (skillIdOrName: string, resume?: boolean) => Promise<void>;
   findWorkspaceFiles: (query: string) => Promise<OpenCodeFsEntry[]>;
 
   sidebarOpen: () => boolean;
@@ -186,9 +185,9 @@ export function AppProvider(props: {
   const [connectionState, setConnectionState] = createSignal<ConnectionState>("idle");
   const [health, setHealth] = createSignal<OmniHealthStatus | null>(null);
   const [mcpTools, setMcpTools] = createSignal<MCPToolSummary[]>([]);
-  const [opencodeCommands, setOpencodeCommands] = createSignal<OpenCodeCommandInfo[]>([]);
-  const [opencodeSkills, setOpencodeSkills] = createSignal<OpenCodeSkillInfo[]>([]);
-  const [opencodeReferences, setOpencodeReferences] = createSignal<OpenCodeReferenceInfo[]>([]);
+  const [projectCommands, setProjectCommands] = createSignal<OpenCodeCommandInfo[]>([]);
+  const [projectSkills, setProjectSkills] = createSignal<OpenCodeSkillInfo[]>([]);
+  const [projectReferences, setProjectReferences] = createSignal<OpenCodeReferenceInfo[]>([]);
   const [chatSkills, setChatSkills] = createSignal<ChatWorkspaceSkillSummary[]>([]);
 
   const streamMetrics: OmniStreamMetrics = { startMs: 0, chars: 0 };
@@ -410,61 +409,19 @@ export function AppProvider(props: {
         props.client.getHealth().catch(() => null),
         props.client.listMCPTools().catch(() => []),
         props.client.listPendingApprovals().catch(() => []),
-        props.client.listOpenCodeCommands(workspace).catch(() => []),
-        props.client.listOpenCodeSkills(workspace).catch(() => []),
-        props.client.listOpenCodeReferences(workspace).catch(() => []),
+        props.client.listProjectCommands(workspace).catch(() => []),
+        props.client.listProjectSkills(workspace).catch(() => []),
+        props.client.listProjectReferences(workspace).catch(() => []),
         props.client.listChatWorkspaceSkills().catch(() => []),
       ]);
     if (h) setHealth(h);
     setPendingApprovals(approvals);
     if ((activeSession()?.workspacePath ?? props.options.directory) === workspace) {
       setMcpTools(tools);
-      setOpencodeCommands(commands);
-      setOpencodeSkills(skills);
-      setOpencodeReferences(references);
+      setProjectCommands(commands);
+      setProjectSkills(skills);
+      setProjectReferences(references);
       setChatSkills(chatWorkspaceSkills);
-    }
-  };
-
-  const ensureCodeSession = async (title: string): Promise<Session> => {
-    let current = activeSession();
-    if (!current) {
-      current = await props.client.createSession({
-        mode: "code",
-        title: title.slice(0, 56),
-        workspacePath: props.options.directory,
-        modelTier: modelTier(),
-      });
-      setActiveSession(current);
-      setSessions((prev) => [current!, ...prev]);
-    }
-    return current;
-  };
-
-  const activateSkill = async (skillIdOrName: string, resume = false) => {
-    const target =
-      opencodeSkills().find((s) => s.id === skillIdOrName || s.name === skillIdOrName) ?? null;
-    const skillId = target?.id ?? skillIdOrName;
-    try {
-      const current = await ensureCodeSession(`[skill] ${target?.name ?? skillId}`);
-      setRoute("session");
-      if (resume) setIsRunning(true);
-      await props.client.activateSessionSkill(current.id, {
-        id: skillId,
-        resume,
-        platform: "cli",
-        modelTier: modelTier(),
-        ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
-      });
-      showNotice(
-        resume
-          ? `已激活并续跑 Skill: ${target?.name ?? skillId}`
-          : `已激活 Skill: ${target?.name ?? skillId}`,
-        "success",
-      );
-    } catch (err) {
-      if (resume) setIsRunning(false);
-      showNotice(err instanceof Error ? err.message : "Skill 激活失败", "error");
     }
   };
 
@@ -472,71 +429,15 @@ export function AppProvider(props: {
     const workspace = activeSession()?.workspacePath ?? props.options.directory;
     try {
       if (!query.trim()) {
-        return await props.client.listOpenCodeFiles({ workspacePath: workspace });
+        return await props.client.listProjectFiles({ workspacePath: workspace });
       }
-      return await props.client.findOpenCodeFiles({
+      return await props.client.findProjectFiles({
         query: query.trim(),
         limit: 12,
         workspacePath: workspace,
       });
     } catch {
       return [];
-    }
-  };
-
-  const runOpenCodeCommand = async (
-    name: string,
-    text: string,
-    attachments?: ChatAttachment[],
-  ) => {
-    let localUserId: string | null = null;
-    const displayContent = text.trim() ? `/${name} ${text}` : `/${name}`;
-    try {
-      const current = await ensureCodeSession(displayContent);
-      setRoute("session");
-      localUserId = `user-${crypto.randomUUID()}`;
-      setTranscript((prev) => [
-        ...prev,
-        {
-          id: localUserId!,
-          role: "user" as const,
-          mode: current.mode,
-          content: displayContent,
-          parts: [],
-          diffs: [],
-          streaming: false,
-          pending: true,
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-      setIsRunning(true);
-      const { messageId } = await props.client.runSessionCommand(current.id, {
-        name,
-        text,
-        platform: "cli",
-        modelTier: modelTier(),
-        ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
-        ...(attachments?.length ? { attachments } : {}),
-      });
-      if (activeSession()?.id !== current.id) return;
-      const echoedQueued = transcript().some((entry) => entry.id === `queued-${messageId}`);
-      setTranscript((prev) =>
-        echoedQueued
-          ? prev.filter((entry) => entry.id !== localUserId)
-          : prev.map((entry) =>
-              entry.id === localUserId
-                ? { ...entry, turnMessageId: messageId, pending: true }
-                : entry,
-            ),
-      );
-    } catch (err) {
-      if (localUserId) {
-        setTranscript((prev) => prev.filter((entry) => entry.id !== localUserId));
-      }
-      if (pendingTurns() === 0 && !transcript().some((entry) => entry.streaming)) {
-        setIsRunning(false);
-      }
-      showNotice(err instanceof Error ? err.message : `执行 /${name} 失败`, "error");
     }
   };
 
@@ -737,53 +638,21 @@ export function AppProvider(props: {
         return true;
       case "skill":
       case "skills": {
-        if (!arg || chatSkills().some(skill => skill.name === arg.split(/\s+/)[0])) {
-          if (!arg) {
-            const list = chatSkills();
-            if (list.length === 0) {
-              showNotice("当前 Chat 工作区未发现 Skill", "info");
-            } else {
-              showNotice(
-                `Chat Skills (${list.length}): ${list.map((s) => `${s.name} [${s.source}]`).join(", ")}`,
-                "info",
-                "Chat Workspace Skills",
-              );
-            }
-            return true;
-          }
-          // Let `/skill <name> [prompt]` flow through to submitPrompt so
-          // MastraChatEngine resolves the referenced Chat Workspace skill.
-          return false;
-        }
-        if (!arg) {
-          const list = opencodeSkills();
-          if (list.length === 0) {
-            showNotice("当前工作区未发现 OpenCode Skill", "info");
-          } else {
-            showNotice(
-              `Skills (${list.length}): ${list.map((s) => s.name).join(", ")}`,
-              "info",
-              "OpenCode Skills",
-            );
-          }
-          return true;
-        }
-        const tokens = arg.split(/\s+/);
-        const resume = tokens.includes("--resume");
-        const target = tokens.find((tok) => tok !== "--resume") ?? "";
-        if (target) await activateSkill(target, resume);
+        if (arg) return false;
+        const names = [...new Set([...chatSkills(), ...projectSkills()].map(s => s.name))];
+        showNotice(names.join(", ") || "当前工作区未发现技能", "info", "Matrix Skills");
         return true;
       }
       case "refs":
       case "references": {
-        const refs = opencodeReferences();
+        const refs = projectReferences();
         if (refs.length === 0) {
-          showNotice("当前工作区未配置 OpenCode References", "info");
+          showNotice("当前工作区未配置 Matrix References", "info");
         } else {
           showNotice(
             `References (${refs.length}): ${refs.map((r) => r.name).join(", ")}`,
             "info",
-            "OpenCode References",
+            "Matrix References",
           );
         }
         return true;
@@ -794,9 +663,8 @@ export function AppProvider(props: {
         await interruptActiveSession();
         return true;
       default: {
-        if (opencodeCommands().some((c) => c.name === cmd)) {
-          await runOpenCodeCommand(cmd, arg);
-          return true;
+        if (projectCommands().some((c) => c.name === cmdToken)) {
+          return false;
         }
         showNotice(`Unknown command: /${cmd}`, "warn");
         return true;
@@ -850,8 +718,11 @@ export function AppProvider(props: {
 
       setIsRunning(true);
       const prefix = /^[@/](code|chat)\s+([\s\S]+)$/i.exec(text);
+      const [directive, skill] = text.split(/\s+/);
+      const projectDirective = text.startsWith("/") && (projectCommands().some(c => "/" + c.name === directive)
+        || (directive === "/skill" && projectSkills().some(s => s.id === skill)));
       const turnMode = prefix ? (prefix[1]!.toLowerCase() === "code" ? "code" : "chat")
-        : /^@opencode\s+/i.test(text) ? "code" : mode();
+        : projectDirective || /^@opencode\s+/i.test(text) ? "code" : mode();
       const { messageId } = await props.client.sendMessage(current.id, {
         turnMode,
         content: prefix?.[2] || text || "请查看附件。",
@@ -1005,12 +876,11 @@ export function AppProvider(props: {
     connectionState,
     health,
     mcpTools,
-    opencodeCommands,
-    opencodeSkills,
-    opencodeReferences,
+    projectCommands,
+    projectSkills,
+    projectReferences,
     chatSkills,
     refreshStatus,
-    activateSkill,
     findWorkspaceFiles,
     sidebarOpen,
     setSidebarOpen,

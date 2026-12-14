@@ -51,9 +51,9 @@ export function useOmniWorkbench() {
   // TranscriptView instead.
   const health = useOmniWorkbenchStore((s) => s.health);
   const mcpTools = useOmniWorkbenchStore((s) => s.mcpTools);
-  const opencodeCommands = useOmniWorkbenchStore((s) => s.opencodeCommands);
-  const opencodeSkills = useOmniWorkbenchStore((s) => s.opencodeSkills);
-  const opencodeReferences = useOmniWorkbenchStore((s) => s.opencodeReferences);
+  const projectCommands = useOmniWorkbenchStore((s) => s.projectCommands);
+  const projectSkills = useOmniWorkbenchStore((s) => s.projectSkills);
+  const projectReferences = useOmniWorkbenchStore((s) => s.projectReferences);
   const chatSkills = useOmniWorkbenchStore((s) => s.chatSkills);
   const toast = useOmniWorkbenchStore((s) => s.toast);
   const modelTierByMode = useOmniWorkbenchStore((s) => s.modelTierByMode);
@@ -189,9 +189,9 @@ export function useOmniWorkbench() {
     connectionState: streamApi.connectionState,
     health,
     mcpTools,
-    opencodeCommands,
-    opencodeSkills,
-    opencodeReferences,
+    projectCommands,
+    projectSkills,
+    projectReferences,
     chatSkills,
     toast,
     refreshTelemetry: streamApi.refreshTelemetry,
@@ -200,8 +200,7 @@ export function useOmniWorkbench() {
     deleteSession: sessionsApi.deleteSession,
     selectSession: sessionsApi.selectSession,
     sendMessage: streamApi.sendMessage,
-    activateSkill: streamApi.activateSkill,
-    findOpenCodeFiles: streamApi.findOpenCodeFiles,
+    findProjectFiles: streamApi.findProjectFiles,
     abortGeneration: streamApi.abortGeneration,
     recallMessage: streamApi.recallMessage,
     regenerateMessage: streamApi.regenerateMessage,

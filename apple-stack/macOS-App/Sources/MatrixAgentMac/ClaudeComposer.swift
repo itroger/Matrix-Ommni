@@ -457,24 +457,25 @@ public struct ClaudeComposerCard: View {
                     }
                     .prefix(10)
                     .map { OpenCodeACItem.chatSkill($0) }
+            guard store.turnMode == .code else { return Array(chatItems) }
             let lowerDraft = draft.lowercased()
             let isSkillPrefix = lowerDraft == "/skill" || lowerDraft.hasPrefix("/skill ")
             let showAllSkills = isSkillPrefix ? q.isEmpty : (q.isEmpty || "skill".hasPrefix(q))
             let cmds: [OpenCodeACItem] = isSkillPrefix
                 ? []
-                : store.opencodeCommands
+                : store.projectCommands
                     .filter { q.isEmpty || $0.name.lowercased().contains(q) }
                     .prefix(8)
                     .map { OpenCodeACItem.command($0) }
-            let skills = store.opencodeSkills
+            let skills = store.projectSkills
                 .filter { showAllSkills || $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) }
                 .prefix(6)
                 .map { OpenCodeACItem.skill($0) }
             return cmds + Array(chatItems) + Array(skills)
         }
-        if let q = atQuery {
+        if store.turnMode == .code, let q = atQuery {
             let lower = q.lowercased()
-            let refs = store.opencodeReferences
+            let refs = store.projectReferences
                 .filter { $0.hidden != true && (lower.isEmpty || $0.name.lowercased().contains(lower)) }
                 .prefix(4)
                 .map { OpenCodeACItem.reference($0) }
@@ -486,14 +487,14 @@ public struct ClaudeComposerCard: View {
 
     private func refreshAtFileSearch(for text: String) {
         atSearchTask?.cancel()
-        guard let q = atQuery else {
+        guard store.turnMode == .code, let q = atQuery else {
             atFiles = []
             return
         }
         atSearchTask = Task {
             try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled else { return }
-            let entries = await store.findOpenCodeFiles(query: q)
+            let entries = await store.findProjectFiles(query: q)
             guard !Task.isCancelled else { return }
             atFiles = Array(entries.prefix(8))
         }
@@ -1374,21 +1375,10 @@ public struct ClaudeComposerCard: View {
             let mentionPrefix = activeCodeTags
                 .compactMap { ($0.kind == .file || $0.kind == .ref) ? $0.insert : nil }
                 .joined(separator: " ")
-            let combinedText = [commandPrefix, mentionPrefix, rawText]
+            let combinedText = [commandPrefix, skillIds.map { "/skill \($0)" }.joined(separator: " "), mentionPrefix, rawText]
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !skillIds.isEmpty {
-                Task {
-                    for skillId in skillIds {
-                        await store.activateSkill(id: skillId, resume: false)
-                    }
-                    if !combinedText.isEmpty || !outgoing.isEmpty {
-                        onSubmit(combinedText, outgoing)
-                    }
-                }
-                return
-            }
             onSubmit(combinedText, outgoing)
             return
         }

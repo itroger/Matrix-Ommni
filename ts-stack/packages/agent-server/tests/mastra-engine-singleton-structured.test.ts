@@ -372,6 +372,27 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     }
   }, 160000);
 
+  test("Code resolves Matrix commands, skills and references in a normal Mastra turn", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-catalog-"));
+    try {
+      const { engine, records } = createTestHarness({ delegation: "off" });
+      mkdirSync(join(root, ".matrix/commands"), { recursive: true });
+      mkdirSync(join(root, ".matrix/skills/audit"), { recursive: true });
+      writeFileSync(join(root, ".matrix/commands/check.md"), "Verify changes to $ARGUMENTS");
+      writeFileSync(join(root, ".matrix/skills/audit/SKILL.md"), "Check for missing tests");
+      writeFileSync(join(root, ".matrix/references.json"), '[{"name":"entry","path":"main.ts"}]');
+      writeFileSync(join(root, "main.ts"), "export {}");
+      await engine.handleMessage({ ...makeSession(), workspacePath: root, mode: "code" },
+        { platform: "web", content: "/check @entry /skill audit" }, "catalog");
+      expect(records[0]!.promptText).toContain("Verify changes to @entry");
+      expect(records[0]!.promptText).toContain("Check for missing tests");
+      expect(records[0]!.promptText).toContain("@entry = main.ts");
+      expect(records[0]!.toolNames).not.toContain("delegate_opencode");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("Code edits a real file with delegation off and no OpenCode client", async () => {
     const root = mkdtempSync(join(tmpdir(), "matrix-agent-"));
     try {

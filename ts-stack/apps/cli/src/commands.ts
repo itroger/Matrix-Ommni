@@ -4,7 +4,7 @@ export interface BuiltinSlashCommand {
   name: string;
   aliases: string[];
   usage: string;
-  category: "Session" | "Mode & Model" | "View & Theme" | "System" | "OpenCode";
+  category: "Session" | "Mode & Model" | "View & Theme" | "System" | "Workspace";
   keybindHint?: string;
   description: string;
 }
@@ -99,16 +99,16 @@ export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
   {
     name: "skill",
     aliases: ["skills"],
-    usage: "/skill [id|name] [prompt|--resume]",
-    category: "OpenCode",
-    description: "查看或使用 Skill（Chat 模式：chat/workspace/skills；Code 模式：OpenCode）",
+    usage: "/skill [id|name] [prompt]",
+    category: "Workspace",
+    description: "查看或使用聊天和项目技能",
   },
   {
     name: "refs",
     aliases: ["references"],
     usage: "/refs",
-    category: "OpenCode",
-    description: "查看当前工作区 OpenCode References（Code 模式）",
+    category: "Workspace",
+    description: "查看当前工作区引用（Code 模式）",
   },
   {
     name: "quit",
@@ -128,7 +128,7 @@ export interface SlashSuggestionItem {
 
 export function matchSlashSuggestions(
   input: string,
-  opencodeCommands: OpenCodeCommandInfo[] = [],
+  projectCommands: OpenCodeCommandInfo[] = [],
 ): SlashSuggestionItem[] {
   const trimmed = input.trimStart();
   if (!trimmed.startsWith("/")) return [];
@@ -144,13 +144,13 @@ export function matchSlashSuggestions(
       keybindHint: cmd.keybindHint,
       description: cmd.description,
     })),
-    ...opencodeCommands
+    ...projectCommands
       .filter((cmd) => !builtinNames.has(cmd.name))
       .map((cmd) => ({
         command: `/${cmd.name}`,
         aliases: [] as string[],
-        keybindHint: "opencode",
-        description: cmd.description || "OpenCode command",
+        keybindHint: "project",
+        description: cmd.description || "项目命令",
       })),
   ];
 

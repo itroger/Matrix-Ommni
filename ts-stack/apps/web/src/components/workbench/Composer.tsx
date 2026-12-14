@@ -53,9 +53,9 @@ export interface ComposerProps {
   localModels: Array<{ id: string; role: "primary" | "fast" }>;
   localModelId?: string;
   workspacePath?: string;
-  opencodeCommands?: OpenCodeCommandInfo[];
-  opencodeSkills?: OpenCodeSkillInfo[];
-  opencodeReferences?: OpenCodeReferenceInfo[];
+  projectCommands?: OpenCodeCommandInfo[];
+  projectSkills?: OpenCodeSkillInfo[];
+  projectReferences?: OpenCodeReferenceInfo[];
   chatSkills?: ChatWorkspaceSkillSummary[];
   modelLocked?: boolean;
   cloudConfigured?: boolean;
@@ -65,7 +65,6 @@ export interface ComposerProps {
   disabled?: boolean;
   externalDraft?: { text: string; seq: number } | null;
   onSend: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
-  onActivateSkill?: (skillId: string, resume?: boolean) => Promise<void>;
   onFindFiles?: (query: string) => Promise<OpenCodeFsEntry[]>;
   onAbort: () => Promise<void>;
   onSelectModel: (tier: ModelTier, modelId?: string) => void;
@@ -109,9 +108,9 @@ export const Composer = memo(function Composer({
   localModels,
   localModelId,
   workspacePath = "",
-  opencodeCommands = [],
-  opencodeSkills = [],
-  opencodeReferences = [],
+  projectCommands = [],
+  projectSkills = [],
+  projectReferences = [],
   chatSkills = [],
   modelLocked = false,
   cloudConfigured = false,
@@ -121,7 +120,6 @@ export const Composer = memo(function Composer({
   disabled,
   externalDraft,
   onSend,
-  onActivateSkill,
   onFindFiles,
   onAbort,
   onSelectModel,
@@ -390,11 +388,8 @@ export const Composer = memo(function Composer({
         .filter((tag) => (tag.kind === "file" || tag.kind === "ref") && tag.insert)
         .map((tag) => tag.insert!)
         .join(" ");
-      for (const skillTag of skillTags) {
-        await onActivateSkill?.(skillTag.id!, false);
-      }
       const commandPrefix = commandTag?.name ? `/${commandTag.name}` : "";
-      const combinedText = [commandPrefix, mentionPrefix, rawText].filter(Boolean).join(" ").trim();
+      const combinedText = [commandPrefix, ...skillTags.map(tag => `/skill ${tag.id}`), mentionPrefix, rawText].filter(Boolean).join(" ").trim();
       if (combinedText || outgoing.length > 0) {
         await onSend(combinedText || "请查看附件。", outgoing.length > 0 ? outgoing : undefined);
       }
@@ -670,7 +665,7 @@ export const Composer = memo(function Composer({
   }, [draft, acDismissedFor]);
 
   useEffect(() => {
-    if (atQuery === null || !onFindFiles) {
+    if (turnMode !== "code" || atQuery === null || !onFindFiles) {
       setAtFiles([]);
       return;
     }
@@ -684,7 +679,7 @@ export const Composer = memo(function Composer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [atQuery, onFindFiles]);
+  }, [turnMode, atQuery, onFindFiles]);
 
   type AutocompleteItem =
     | { kind: "command"; key: string; label: string; badge: string; description?: string; name: string }
@@ -712,11 +707,12 @@ export const Composer = memo(function Composer({
             description: s.description,
             skill: s,
           }));
+      if (turnMode !== "code") return chatItems;
       const isSkillPrefix = /^\/skill(?:\s|$)/i.test(draft);
       const showAllSkills = isSkillPrefix ? !slashQuery : !slashQuery || "skill".startsWith(slashQuery);
       const cmdItems: AutocompleteItem[] = isSkillPrefix
         ? []
-        : opencodeCommands
+        : projectCommands
             .filter((c) => !slashQuery || c.name.toLowerCase().includes(slashQuery))
             .slice(0, 8)
             .map((c) => ({
@@ -727,7 +723,7 @@ export const Composer = memo(function Composer({
               description: c.description,
               name: c.name,
             }));
-      const skillItems: AutocompleteItem[] = opencodeSkills
+      const skillItems: AutocompleteItem[] = projectSkills
         .filter(
           (s) =>
             showAllSkills ||
@@ -745,9 +741,9 @@ export const Composer = memo(function Composer({
         }));
       return [...cmdItems, ...chatItems, ...skillItems];
     }
-    if (atQuery !== null) {
+    if (turnMode === "code" && atQuery !== null) {
       const lower = atQuery.toLowerCase();
-      const refItems: AutocompleteItem[] = opencodeReferences
+      const refItems: AutocompleteItem[] = projectReferences
         .filter((r) => !r.hidden && (!lower || r.name.toLowerCase().includes(lower)))
         .slice(0, 4)
         .map((r) => ({
@@ -768,7 +764,7 @@ export const Composer = memo(function Composer({
       return [...refItems, ...fileItems].slice(0, 10);
     }
     return [];
-  }, [draft, slashQuery, atQuery, opencodeCommands, opencodeSkills, opencodeReferences, chatSkills, atFiles]);
+  }, [turnMode, draft, slashQuery, atQuery, projectCommands, projectSkills, projectReferences, chatSkills, atFiles]);
 
   useEffect(() => {
     setAcDismissedFor(null);

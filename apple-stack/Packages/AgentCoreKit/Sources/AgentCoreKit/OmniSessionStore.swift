@@ -119,9 +119,9 @@ public final class OmniSessionStore {
     /// health on SSE (re)connect and via `refreshMcpCatalog()`.
     public private(set) var chatMcpTools: [MCPToolSummary] = []
     public private(set) var opencodeMcpServers: [OpenCodeMCPServer] = []
-    public private(set) var opencodeCommands: [OpenCodeCommandInfo] = []
-    public private(set) var opencodeSkills: [OpenCodeSkillInfo] = []
-    public private(set) var opencodeReferences: [OpenCodeReferenceInfo] = []
+    public private(set) var projectCommands: [OpenCodeCommandInfo] = []
+    public private(set) var projectSkills: [OpenCodeSkillInfo] = []
+    public private(set) var projectReferences: [OpenCodeReferenceInfo] = []
     public private(set) var chatSkills: [ChatWorkspaceSkillSummary] = []
     /// True while the OpenCode MCP server catalog is being (re)fetched —
     /// drives the Web `McpPanel` "加载 OpenCode MCP 服务器中..." parity state.
@@ -276,18 +276,18 @@ public final class OmniSessionStore {
             let ws = workspacePath.isEmpty ? nil : workspacePath
             async let mcpTools = client.listMCPTools()
             async let opencodeMcp = client.listOpenCodeMCP(workspacePath: ws)
-            async let commands = client.listOpenCodeCommands(workspacePath: ws)
-            async let skills = client.listOpenCodeSkills(workspacePath: ws)
-            async let references = client.listOpenCodeReferences(workspacePath: ws)
+            async let commands = client.listProjectCommands(workspacePath: ws)
+            async let skills = client.listProjectSkills(workspacePath: ws)
+            async let references = client.listProjectReferences(workspacePath: ws)
             async let chatWorkspaceSkills = client.listChatWorkspaceSkills()
             self.sessions = try await list
             self.pendingApprovals = try await approvals
             self.health = try? await healthStatus
             self.chatMcpTools = (try? await mcpTools) ?? []
             self.opencodeMcpServers = (try? await opencodeMcp) ?? []
-            self.opencodeCommands = (try? await commands) ?? []
-            self.opencodeSkills = (try? await skills) ?? []
-            self.opencodeReferences = (try? await references) ?? []
+            self.projectCommands = (try? await commands) ?? []
+            self.projectSkills = (try? await skills) ?? []
+            self.projectReferences = (try? await references) ?? []
             self.chatSkills = (try? await chatWorkspaceSkills) ?? []
             self.isLoadingMcpServers = false
             if workspacePath.isEmpty, let ws = try? await client.listWorkspaces() {
@@ -307,31 +307,31 @@ public final class OmniSessionStore {
         let ws = workspacePath.isEmpty ? nil : workspacePath
         async let tools = client.listMCPTools()
         async let servers = client.listOpenCodeMCP(workspacePath: ws)
-        async let commands = client.listOpenCodeCommands(workspacePath: ws)
-        async let skills = client.listOpenCodeSkills(workspacePath: ws)
-        async let references = client.listOpenCodeReferences(workspacePath: ws)
+        async let commands = client.listProjectCommands(workspacePath: ws)
+        async let skills = client.listProjectSkills(workspacePath: ws)
+        async let references = client.listProjectReferences(workspacePath: ws)
         async let chatWorkspaceSkills = client.listChatWorkspaceSkills()
         chatMcpTools = (try? await tools) ?? []
         opencodeMcpServers = (try? await servers) ?? []
-        opencodeCommands = (try? await commands) ?? []
-        opencodeSkills = (try? await skills) ?? []
-        opencodeReferences = (try? await references) ?? []
+        projectCommands = (try? await commands) ?? []
+        projectSkills = (try? await skills) ?? []
+        projectReferences = (try? await references) ?? []
         chatSkills = (try? await chatWorkspaceSkills) ?? []
         isLoadingMcpServers = false
     }
 
-    public func refreshOpenCodeCatalog() async {
+    public func refreshProjectCatalog() async {
         let ws = workspacePath.isEmpty ? nil : workspacePath
-        async let commands = client.listOpenCodeCommands(workspacePath: ws)
-        async let skills = client.listOpenCodeSkills(workspacePath: ws)
-        async let references = client.listOpenCodeReferences(workspacePath: ws)
-        opencodeCommands = (try? await commands) ?? []
-        opencodeSkills = (try? await skills) ?? []
-        opencodeReferences = (try? await references) ?? []
+        async let commands = client.listProjectCommands(workspacePath: ws)
+        async let skills = client.listProjectSkills(workspacePath: ws)
+        async let references = client.listProjectReferences(workspacePath: ws)
+        projectCommands = (try? await commands) ?? []
+        projectSkills = (try? await skills) ?? []
+        projectReferences = (try? await references) ?? []
     }
 
     public func activateSkill(id: String, resume: Bool = false) async {
-        let skill = opencodeSkills.first { $0.id == id || $0.name == id }
+        let skill = projectSkills.first { $0.id == id || $0.name == id }
         let targetId = skill?.id ?? id
         do {
             let session: Session
@@ -363,13 +363,13 @@ public final class OmniSessionStore {
         }
     }
 
-    public func findOpenCodeFiles(query: String) async -> [OpenCodeFsEntry] {
+    public func findProjectFiles(query: String) async -> [OpenCodeFsEntry] {
         let ws = workspacePath.isEmpty ? nil : workspacePath
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return (try? await client.listOpenCodeFiles(workspacePath: ws)) ?? []
+            return (try? await client.listProjectFiles(workspacePath: ws)) ?? []
         }
-        return (try? await client.findOpenCodeFiles(query: trimmed, limit: 12, workspacePath: ws)) ?? []
+        return (try? await client.findProjectFiles(query: trimmed, limit: 12, workspacePath: ws)) ?? []
     }
 
     public func readOpenCodeFile(path: String) async throws -> OpenCodeFileReadResult {
@@ -536,35 +536,16 @@ public final class OmniSessionStore {
             )
 
             isRunning = true
-            let messageId: String
-            if selectedMode == .code, content.hasPrefix("/"),
-               let spaceOrEnd = Optional(content.dropFirst()),
-               let cmdToken = spaceOrEnd.split(maxSplits: 1, whereSeparator: { $0.isWhitespace }).first,
-               opencodeCommands.contains(where: { $0.name == String(cmdToken) })
-            {
-                let cmdName = String(cmdToken)
-                let remainder = spaceOrEnd.dropFirst(cmdName.count).trimmingCharacters(in: .whitespacesAndNewlines)
-                let cmdRes = try await client.runSessionCommand(
-                    sessionId: session.id,
-                    name: cmdName,
-                    text: remainder,
-                    platform: platform,
-                    modelTier: currentModelTier,
-                    localModelId: currentModelTier == .local ? currentLocalModelId : nil
-                )
-                messageId = cmdRes.messageId
-            } else {
-                messageId = try await client.sendMessage(
-                    sessionId: session.id,
-                    turnMode: selectedMode,
-                    content: content,
-                    platform: platform,
-                    modelTier: currentModelTier,
-                    localModelId: currentModelTier == .local ? currentLocalModelId : nil,
-                    context: context,
-                    attachments: outgoingAttachments
-                )
-            }
+            let messageId = try await client.sendMessage(
+                sessionId: session.id,
+                turnMode: selectedMode,
+                content: content,
+                platform: platform,
+                modelTier: currentModelTier,
+                localModelId: currentModelTier == .local ? currentLocalModelId : nil,
+                context: context,
+                attachments: outgoingAttachments
+            )
             // Tag the optimistic bubble with the turn's reserved id so SSE
             // turn.queued/turn.started/turn.queue.cleared events can reconcile
             // it. If the queued echo already raced the HTTP response, drop the

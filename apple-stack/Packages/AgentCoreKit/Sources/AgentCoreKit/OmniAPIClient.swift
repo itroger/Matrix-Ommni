@@ -260,21 +260,23 @@ public actor OmniAPIClient {
         return response.servers
     }
 
-    public func listOpenCodeCommands(workspacePath: String? = nil) async throws -> [OpenCodeCommandInfo] {
+    public func listProjectCommands(workspacePath: String? = nil) async throws -> [OpenCodeCommandInfo] {
+        guard let workspacePath, !workspacePath.isEmpty else { return [] }
         struct Response: Decodable { let commands: [OpenCodeCommandInfo] }
-        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
+        let queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
         let response: Response = try await request(
-            "api/mastra/matrix/opencode/commands",
+            "api/mastra/matrix/capabilities/commands",
             queryItems: queryItems
         )
         return response.commands
     }
 
-    public func listOpenCodeSkills(workspacePath: String? = nil) async throws -> [OpenCodeSkillInfo] {
+    public func listProjectSkills(workspacePath: String? = nil) async throws -> [OpenCodeSkillInfo] {
+        guard let workspacePath, !workspacePath.isEmpty else { return [] }
         struct Response: Decodable { let skills: [OpenCodeSkillInfo] }
-        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
+        let queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
         let response: Response = try await request(
-            "api/mastra/matrix/opencode/skills",
+            "api/mastra/matrix/capabilities/skills",
             queryItems: queryItems
         )
         return response.skills
@@ -286,7 +288,7 @@ public actor OmniAPIClient {
         return response.skills
     }
 
-    public func readOpenCodeSkillFile(
+    public func readProjectSkillFile(
         skillId: String,
         path: String,
         workspacePath: String? = nil
@@ -297,27 +299,29 @@ public actor OmniAPIClient {
         }
         let encodedId = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? skillId
         return try await request(
-            "api/mastra/matrix/opencode/skills/\(encodedId)/file",
+            "api/mastra/matrix/capabilities/skills/\(encodedId)/file",
             queryItems: queryItems
         )
     }
 
-    public func listOpenCodeReferences(workspacePath: String? = nil) async throws -> [OpenCodeReferenceInfo] {
+    public func listProjectReferences(workspacePath: String? = nil) async throws -> [OpenCodeReferenceInfo] {
+        guard let workspacePath, !workspacePath.isEmpty else { return [] }
         struct Response: Decodable { let references: [OpenCodeReferenceInfo] }
-        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
+        let queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
         let response: Response = try await request(
-            "api/mastra/matrix/opencode/references",
+            "api/mastra/matrix/capabilities/references",
             queryItems: queryItems
         )
         return response.references
     }
 
-    public func findOpenCodeFiles(
+    public func findProjectFiles(
         query: String,
         type: String? = nil,
         limit: Int? = nil,
         workspacePath: String? = nil
     ) async throws -> [OpenCodeFsEntry] {
+        guard let workspacePath, !workspacePath.isEmpty else { return [] }
         struct Response: Decodable { let entries: [OpenCodeFsEntry] }
         var queryItems = [URLQueryItem(name: "query", value: query)]
         if let type, !type.isEmpty {
@@ -326,30 +330,27 @@ public actor OmniAPIClient {
         if let limit {
             queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
         }
-        if let workspacePath, !workspacePath.isEmpty {
-            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
-        }
+        queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
         let response: Response = try await request(
-            "api/mastra/matrix/opencode/fs/find",
+            "api/mastra/matrix/capabilities/fs/find",
             queryItems: queryItems
         )
         return response.entries
     }
 
-    public func listOpenCodeFiles(
+    public func listProjectFiles(
         path: String? = nil,
         workspacePath: String? = nil
     ) async throws -> [OpenCodeFsEntry] {
+        guard let workspacePath, !workspacePath.isEmpty else { return [] }
         struct Response: Decodable { let entries: [OpenCodeFsEntry] }
         var queryItems: [URLQueryItem] = []
         if let path, !path.isEmpty {
             queryItems.append(URLQueryItem(name: "path", value: path))
         }
-        if let workspacePath, !workspacePath.isEmpty {
-            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
-        }
+        queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
         let response: Response = try await request(
-            "api/mastra/matrix/opencode/fs/list",
+            "api/mastra/matrix/capabilities/fs/list",
             queryItems: queryItems.isEmpty ? nil : queryItems
         )
         return response.entries

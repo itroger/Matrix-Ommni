@@ -64,9 +64,9 @@ export interface OmniWorkbenchState {
   connectionState: ConnectionState;
   health: OmniHealthStatus | null;
   mcpTools: MCPToolSummary[];
-  opencodeCommands: OpenCodeCommandInfo[];
-  opencodeSkills: OpenCodeSkillInfo[];
-  opencodeReferences: OpenCodeReferenceInfo[];
+  projectCommands: OpenCodeCommandInfo[];
+  projectSkills: OpenCodeSkillInfo[];
+  projectReferences: OpenCodeReferenceInfo[];
   chatSkills: ChatWorkspaceSkillSummary[];
   toast: OmniToast | null;
 
@@ -94,9 +94,9 @@ export interface OmniWorkbenchState {
   setConnectionState: (state: ConnectionState) => void;
   setHealth: (health: OmniHealthStatus | null) => void;
   setMcpTools: (tools: MCPToolSummary[]) => void;
-  setOpencodeCommands: (commands: OpenCodeCommandInfo[]) => void;
-  setOpencodeSkills: (skills: OpenCodeSkillInfo[]) => void;
-  setOpencodeReferences: (references: OpenCodeReferenceInfo[]) => void;
+  setProjectCommands: (commands: OpenCodeCommandInfo[]) => void;
+  setProjectSkills: (skills: OpenCodeSkillInfo[]) => void;
+  setProjectReferences: (references: OpenCodeReferenceInfo[]) => void;
   setChatSkills: (skills: ChatWorkspaceSkillSummary[]) => void;
   notify: (text: string, tone?: OmniToastTone) => void;
   setToast: (toast: OmniToast | null) => void;
@@ -126,9 +126,9 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   connectionState: "connecting",
   health: null,
   mcpTools: [],
-  opencodeCommands: [],
-  opencodeSkills: [],
-  opencodeReferences: [],
+  projectCommands: [],
+  projectSkills: [],
+  projectReferences: [],
   chatSkills: [],
   toast: null,
 
@@ -179,9 +179,9 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   setConnectionState: (connectionState) => set({ connectionState }),
   setHealth: (health) => set({ health }),
   setMcpTools: (mcpTools) => set({ mcpTools }),
-  setOpencodeCommands: (opencodeCommands) => set({ opencodeCommands }),
-  setOpencodeSkills: (opencodeSkills) => set({ opencodeSkills }),
-  setOpencodeReferences: (opencodeReferences) => set({ opencodeReferences }),
+  setProjectCommands: (projectCommands) => set({ projectCommands }),
+  setProjectSkills: (projectSkills) => set({ projectSkills }),
+  setProjectReferences: (projectReferences) => set({ projectReferences }),
   setChatSkills: (chatSkills) => set({ chatSkills }),
   notify: (text, tone = "info") => {
     if (toastTimer) clearTimeout(toastTimer);

@@ -127,7 +127,7 @@ export function PromptComposer(props: PromptComposerProps) {
     if (atQ !== null) {
       const lower = atQ.toLowerCase();
       const refMatches = app
-        .opencodeReferences()
+        .projectReferences()
         .filter((r) => !r.hidden && (!lower || r.name.toLowerCase().includes(lower)))
         .slice(0, 4)
         .map((r) => ({
@@ -172,12 +172,12 @@ export function PromptComposer(props: PromptComposerProps) {
             codeSkillId: undefined,
             tagKind: undefined,
           }));
-        if (skillItems.length > 0) return skillItems;
+        if (skillItems.length > 0 && app.mode() !== "code") return skillItems;
       }
     }
     const baseSlash = matchSlashSuggestions(
       current,
-      app.opencodeCommands(),
+      app.projectCommands(),
     ).map((item) => ({
       ...item,
       insertMode: "slash" as const,
@@ -190,7 +190,7 @@ export function PromptComposer(props: PromptComposerProps) {
       if (skillCmdMatch) {
         const q = (skillCmdMatch[1] ?? "").toLowerCase();
         const codeSkillItems = app
-          .opencodeSkills()
+          .projectSkills()
           .filter(
             (s) =>
               !q ||
@@ -214,7 +214,7 @@ export function PromptComposer(props: PromptComposerProps) {
         const q = (codeSlashMatch[1] ?? "").toLowerCase();
         const showAllSkills = !q || "skill".startsWith(q);
         const codeSkillItems = app
-          .opencodeSkills()
+          .projectSkills()
           .filter(
             (s) =>
               showAllSkills ||
@@ -336,10 +336,7 @@ export function PromptComposer(props: PromptComposerProps) {
         .filter((tag) => tag.kind !== "skill" && tag.insert)
         .map((tag) => tag.insert!)
         .join(" ");
-      for (const skillTag of skillTags) {
-        await app.activateSkill(skillTag.id!, false);
-      }
-      const combined = [mentionPrefix, currentText].filter(Boolean).join(" ").trim();
+      const combined = [...skillTags.map(tag => `/skill ${tag.id}`), mentionPrefix, currentText].filter(Boolean).join(" ").trim();
       if (combined) {
         await app.submitPrompt(combined);
       }

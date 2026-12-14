@@ -90,6 +90,11 @@ async function runSmokeTest() {
       });
     }
 
+    if (u.pathname === "/api/mastra/matrix/capabilities/commands") return json({ commands: [{ name: "review" }] });
+    if (u.pathname === "/api/mastra/matrix/capabilities/skills") return json({ skills: [] });
+    if (u.pathname === "/api/mastra/matrix/capabilities/references") return json({ references: [] });
+    if (u.pathname === "/api/mastra/matrix/chat/workspace/skills") return json({ skills: [] });
+
     if (u.pathname === "/api/mastra/matrix/opencode/mcp") {
       return json({
         servers: [{ name: "opencode-git", title: "opencode-git", status: "connected" }],

@@ -107,7 +107,7 @@ public struct OpenCodeMCPServer: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// OpenCode slash command — mirrors `GET /api/mastra/matrix/opencode/commands`.
+/// Matrix project command — mirrors `GET /api/mastra/matrix/capabilities/commands`.
 public struct OpenCodeCommandInfo: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let description: String?
@@ -120,7 +120,7 @@ public struct OpenCodeCommandInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// OpenCode skill — mirrors `GET /api/mastra/matrix/opencode/skills`.
+/// Matrix project skill — mirrors `GET /api/mastra/matrix/capabilities/skills`.
 public struct OpenCodeSkillInfo: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
@@ -210,7 +210,7 @@ public enum OpenCodeReferenceSource: Codable, Sendable, Equatable {
     }
 }
 
-/// OpenCode reference — mirrors `GET /api/mastra/matrix/opencode/references`.
+/// Matrix project reference — mirrors `GET /api/mastra/matrix/capabilities/references`.
 public struct OpenCodeReferenceInfo: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let path: String

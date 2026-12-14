@@ -266,6 +266,46 @@ export class OmniClient {
     return data.servers;
   }
 
+  private async capability<T>(path: string, workspace?: string, params = new URLSearchParams()): Promise<T> {
+    if (workspace) params.set("workspace", workspace);
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/capabilities/${path}?${params}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw new Error(`Matrix ${path} failed: ${res.status}`);
+    return await res.json() as T;
+  }
+
+  async listProjectCommands(workspace?: string) {
+    if (!workspace) return [];
+    return (await this.capability<{ commands: OpenCodeCommandInfo[] }>("commands", workspace)).commands;
+  }
+
+  async listProjectSkills(workspace?: string) {
+    if (!workspace) return [];
+    return (await this.capability<{ skills: OpenCodeSkillInfo[] }>("skills", workspace)).skills;
+  }
+
+  async listProjectReferences(workspace?: string) {
+    if (!workspace) return [];
+    return (await this.capability<{ references: OpenCodeReferenceInfo[] }>("references", workspace)).references;
+  }
+
+  async readProjectSkillFile(id: string, path: string, workspace: string) {
+    return this.capability<OpenCodeFileReadResult>(`skills/${encodeURIComponent(id)}/file`, workspace, new URLSearchParams({ path }));
+  }
+
+  async findProjectFiles(options: { workspacePath?: string; query: string; limit?: number }) {
+    if (!options.workspacePath) return [];
+    const params = new URLSearchParams({ query: options.query });
+    if (options.limit) params.set("limit", String(options.limit));
+    return (await this.capability<{ entries: OpenCodeFsEntry[] }>("fs/find", options.workspacePath, params)).entries;
+  }
+
+  async listProjectFiles(options: { workspacePath?: string }) {
+    if (!options.workspacePath) return [];
+    return (await this.capability<{ entries: OpenCodeFsEntry[] }>("fs/list", options.workspacePath)).entries;
+  }
+
   async listOpenCodeCommands(workspacePath?: string): Promise<OpenCodeCommandInfo[]> {
     const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
     const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/commands${query}`, {

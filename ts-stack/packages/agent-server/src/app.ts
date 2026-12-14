@@ -1,3 +1,4 @@
+import { registerCapabilityRoutes } from "./routes/capability-routes.ts";
 import type { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
 import type { Observability } from "@mastra/observability";
@@ -536,6 +537,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     turns,
     discardPartialOnStop,
   });
+  registerCapabilityRoutes(app, matrixApiBase, config);
   registerOpenCodeRoutes(app, matrixApiBase, {
     config,
     store,
