@@ -40,6 +40,40 @@ export interface CodingResult {
 }
 
 /**
+ * A standalone OpenCode slash-command task delegated from Mastra into an
+ * isolated ephemeral OpenCode session.
+ */
+export interface CodingCommandTask {
+  /** Unique task identifier used for tracking and explicit cancellation. */
+  id: string;
+  /** OpenCode command name (without leading slash). */
+  name: string;
+  /** Optional argument text passed to the command. */
+  text: string;
+  /** Resolved project workspace root for this task. */
+  workspacePath: string;
+  platform: ClientPlatform;
+  modelTier?: ModelTier;
+  localModelId?: string;
+}
+
+/**
+ * A standalone OpenCode skill execution task delegated from Mastra into an
+ * isolated ephemeral OpenCode session.
+ */
+export interface CodingSkillTask {
+  /** Unique task identifier used for tracking and explicit cancellation. */
+  id: string;
+  /** OpenCode skill identifier. */
+  skillId: string;
+  /** Resolved project workspace root for this task. */
+  workspacePath: string;
+  platform: ClientPlatform;
+  modelTier?: ModelTier;
+  localModelId?: string;
+}
+
+/**
  * Unified interface for optional specialist coding executors (e.g., OpenCode).
  *
  * Mastra interacts with specialist executors exclusively through this contract;
@@ -50,5 +84,7 @@ export interface CodingExecutor {
   readonly id: string;
   available(): Promise<boolean>;
   execute(task: CodingTask, context: CodingExecutionContext): Promise<CodingResult>;
+  executeCommand?(task: CodingCommandTask, context: CodingExecutionContext): Promise<CodingResult>;
+  executeSkill?(task: CodingSkillTask, context: CodingExecutionContext): Promise<CodingResult>;
   cancel(taskId: string): Promise<void>;
 }

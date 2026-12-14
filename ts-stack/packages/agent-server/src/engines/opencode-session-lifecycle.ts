@@ -18,6 +18,21 @@ export interface PersistentSessionDeps {
   ensuredSessions: EnsuredSessionCache;
 }
 
+/**
+ * Explicit boundary between ephemeral task sessions and persistent remote
+ * OpenCode sessions:
+ * - Mastra tool invocations (`delegate_opencode`, `opencode_command`,
+ *   `opencode_skill`) always run in isolated ephemeral sessions that are
+ *   cleaned up immediately and never create `session.opencodeSessionId`.
+ * - Persistent remote sessions are retained strictly for explicit HTTP native
+ *   OpenCode routes (`POST /sessions/:id/command`, `POST /sessions/:id/skill`)
+ *   that support stateful client-driven command/skill activation.
+ */
+export const OPENCODE_SESSION_LIFECYCLE_POLICY = {
+  ephemeralToolEntries: ["delegate_opencode", "opencode_command", "opencode_skill"] as const,
+  persistentHttpRoutes: ["POST /sessions/:id/command", "POST /sessions/:id/skill"] as const,
+} as const;
+
 // ---------------------------------------------------------------------------
 // Ephemeral task session lifecycle (used by CodingExecutor delegations)
 // ---------------------------------------------------------------------------

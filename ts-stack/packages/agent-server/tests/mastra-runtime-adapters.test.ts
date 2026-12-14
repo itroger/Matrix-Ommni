@@ -6,6 +6,7 @@ import {
   MastraTurnStreamAdapter,
   MatrixToolPartEmitter,
 } from "../src/mastra/adapters/stream-adapter.ts";
+import { persistAndCompleteOpenCodeMessage } from "../src/mastra/adapters/message-adapter.ts";
 import {
   createTurnRequestContext,
   createTypedRequestContext,
@@ -181,5 +182,83 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     expect(savedNotes).toHaveLength(1);
     expect(savedNotes[0].content).toContain("ran /review");
     expect(savedNotes[0].content).not.toContain("mastra reply");
+  });
+
+  it("persistAndCompleteOpenCodeMessage persists and broadcasts via the unified finalizer", async () => {
+    const bus = new SSEEventBus();
+    const persisted: Array<Record<string, unknown>> = [];
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    const unsubscribe = bus.subscribe("sess-oc-final", (ev) => {
+      emitted.push({ type: ev.type, payload: ev.payload });
+    });
+
+    bus.emit("sess-oc-final", "message.started", {
+      messageId: "msg-oc-1",
+      engine: "opencode",
+      modelId: "deepseek/chat",
+    });
+
+    const store = {
+      appendMessage: async (row: Record<string, unknown>) => {
+        persisted.push(row);
+      },
+    } as any;
+
+    await persistAndCompleteOpenCodeMessage({
+      store,
+      bus,
+      session: {
+        id: "sess-oc-final",
+        mode: "code",
+        title: "OC",
+        workspacePath: "/tmp/ws",
+        mastraThreadId: null,
+        opencodeSessionId: "ses_1",
+        modelTier: "cloud-fast",
+        createdAt: new Date(0).toISOString(),
+        updatedAt: new Date(0).toISOString(),
+      },
+      platform: "cli",
+      assistantMessageId: "msg-oc-1",
+      workspacePath: "/tmp/ws",
+      modelId: "deepseek/chat",
+      opencodeVersion: "2.1.0",
+      extraMetadata: { opencodeCommand: { name: "review", text: "" } },
+      result: {
+        text: "Review passed.",
+        reasoning: "checked diff",
+        parts: [],
+        authoritative: true,
+        finish: "stop",
+        interrupted: false,
+        usage: { promptTokens: 10, completionTokens: 5 },
+      },
+    });
+    unsubscribe();
+
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]).toMatchObject({
+      sessionId: "sess-oc-final",
+      role: "assistant",
+      mode: "code",
+      content: "Review passed.",
+      metadata: {
+        engine: "opencode",
+        modelId: "deepseek/chat",
+        opencodeServerUsed: true,
+        opencodeVersion: "2.1.0",
+        opencodeCommand: { name: "review", text: "" },
+        finish: "stop",
+        partsVersion: 1,
+      },
+    });
+    const completed = emitted.find((e) => e.type === "message.completed");
+    expect(completed?.payload).toMatchObject({
+      messageId: "msg-oc-1",
+      engine: "opencode",
+      modelId: "deepseek/chat",
+      finish: "stop",
+      reasoning: "checked diff",
+    });
   });
 });

@@ -139,15 +139,16 @@ export interface OpenCodeTurnResult {
 }
 
 /**
- * Executes a single delegated coding task in an isolated ephemeral OpenCode
- * session. Does not stream live transcript parts onto the Matrix bus (Mastra
- * synthesizes the final response) and never touches persistent session state.
+ * Executes a single delegated coding dispatch (`prompt`, `command`, or `skill`)
+ * in an isolated ephemeral OpenCode session. Does not stream live transcript
+ * parts onto the Matrix bus (Mastra synthesizes the final response) and never
+ * touches persistent `opencodeSessionId` state.
  */
-export async function runEphemeralOpenCodeTask(
+export async function runEphemeralOpenCodeDispatch(
   ctx: OpenCodeBaseTurnContext,
   session: Session,
   workspacePath: string,
-  promptText: string,
+  dispatch: OpenCodeTurnDispatch,
   assistantMessageId: string,
   model: OpenCodeModelSelection,
   signal: AbortSignal | undefined,
@@ -157,7 +158,7 @@ export async function runEphemeralOpenCodeTask(
     ctx,
     session,
     workspacePath,
-    { kind: "prompt", text: promptText },
+    dispatch,
     assistantMessageId,
     model,
     signal,
@@ -169,6 +170,32 @@ export async function runEphemeralOpenCodeTask(
         return remoteId;
       },
     },
+  );
+}
+
+/**
+ * Convenience wrapper for a plain prompt delegated coding task in an isolated
+ * ephemeral OpenCode session.
+ */
+export async function runEphemeralOpenCodeTask(
+  ctx: OpenCodeBaseTurnContext,
+  session: Session,
+  workspacePath: string,
+  promptText: string,
+  assistantMessageId: string,
+  model: OpenCodeModelSelection,
+  signal: AbortSignal | undefined,
+  onSessionCreated?: (remoteId: string) => void,
+): Promise<OpenCodeTurnResult> {
+  return runEphemeralOpenCodeDispatch(
+    ctx,
+    session,
+    workspacePath,
+    { kind: "prompt", text: promptText },
+    assistantMessageId,
+    model,
+    signal,
+    onSessionCreated,
   );
 }
 

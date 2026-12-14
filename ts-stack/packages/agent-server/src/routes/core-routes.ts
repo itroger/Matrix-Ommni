@@ -31,6 +31,7 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../engines/opencode-engine.ts";
+import { planTranscriptTruncationSync } from "../engines/opencode-session-sync.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../turns/turn-queue.ts";
@@ -517,35 +518,37 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
         const keepCount = Math.max(0, total - deleteCount);
         const removedCount = Math.max(0, total - keepCount);
 
-        // Keep OpenCode's remote conversation in sync with the Matrix history:
-        // a withdrawn user turn must disappear from the model's context too.
-        // The newest `removedCount` rows are exactly the set deleted below,
-        // so counting user turns inside it stays correct for any history size.
+        // Compute converged Mastra Memory + persistent OpenCode revert plan.
         const history = removedCount ? await store.listMessages(sessionId, total) : [];
-        const removed = history.slice(keepCount);
-        const kept = history.slice(0, keepCount);
-        const usesMastra = (message: typeof history[number]) =>
-          (message.mode ?? session.mode) === "chat" || message.metadata?.engine === "mastra";
-        const usesRemote = (message: typeof history[number]) =>
-          (message.metadata?.delegatedTo === "opencode" && message.metadata?.delegationScope !== "task") ||
-          (!usesMastra(message) && message.role === "user");
-        const keepUserTurns = kept.filter(usesRemote).length;
-        const revert = () => opencodeEngine.revertRemoteToUserTurnCount(
-          { ...session, mode: "code" }, keepUserTurns, restoreFiles,
-        );
-        const remoteRevert =
-          session.opencodeSessionId && removed.some(usesRemote)
-            ? restoreFiles ? await withProjectWrite(projectRoot(config, session), c.req.raw.signal, revert) : await revert()
-            : { reverted: false };
+        const syncPlan = planTranscriptTruncationSync({
+          sessionMode: session.mode,
+          opencodeSessionId: session.opencodeSessionId,
+          history,
+          keepCount,
+        });
+        const revert = () =>
+          opencodeEngine.revertRemoteToUserTurnCount(
+            { ...session, mode: "code" },
+            syncPlan.openCodeKeepUserTurns,
+            restoreFiles,
+          );
+        const remoteRevert = syncPlan.shouldRevertOpenCode
+          ? restoreFiles
+            ? await withProjectWrite(projectRoot(config, session), c.req.raw.signal, revert)
+            : await revert()
+          : { reverted: false };
         if (remoteRevert.error) {
           throw new TranscriptSyncError("opencode", remoteRevert.error);
         }
 
         // Keep the primary Matrix transcript intact unless the engine's
         // authoritative history has also been truncated successfully.
-        if (memoryEngine && removed.some(usesMastra)) {
+        if (memoryEngine && syncPlan.shouldSyncMastra) {
           try {
-            await memoryEngine.truncateThreadMessages(session.mastraThreadId || sessionId, kept.filter(usesMastra).length);
+            await memoryEngine.truncateThreadMessages(
+              session.mastraThreadId || sessionId,
+              syncPlan.mastraKeepCount,
+            );
           } catch (err) {
             throw new TranscriptSyncError(
               "mastra",

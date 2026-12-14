@@ -76,7 +76,7 @@ import {
 import type { CodingExecutor } from "./coding-executor.ts";
 import {
   canDelegateToOpenCode,
-  createDelegateOpenCodeTool,
+  createOpenCodeTools,
   parseExplicitOpenCodeTask,
 } from "./delegate-opencode-tool.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
@@ -790,25 +790,23 @@ export class MastraChatEngine {
             );
           }
           if (canDelegate && executor && codeWorkspace) {
-            toolsets.delegation = {
-              delegate_opencode: createDelegateOpenCodeTool({
-                executor,
-                approvalGate: this.deps.approvalGate,
-                deadline,
-                signal: combinedSignal,
-                session,
-                workspaceRoot: codeWorkspace.getBasePath(),
-                platform: input.platform,
-                modelTier: tier,
-                localModelId: input.localModelId,
-                resolvedModel: resolved,
-                assistantMessageId,
-                explicitTask: task,
-                onDelegated: (executorId) => {
-                  delegatedTo = executorId;
-                },
-              }),
-            };
+            toolsets.delegation = createOpenCodeTools({
+              executor,
+              approvalGate: this.deps.approvalGate,
+              deadline,
+              signal: combinedSignal,
+              session,
+              workspaceRoot: codeWorkspace.getBasePath(),
+              platform: input.platform,
+              modelTier: tier,
+              localModelId: input.localModelId,
+              resolvedModel: resolved,
+              assistantMessageId,
+              explicitTask: task,
+              onDelegated: (executorId) => {
+                delegatedTo = executorId;
+              },
+            });
           }
           if (!pupAutoImage && !codeWorkspace && this.deps.chatWorkspaceEngine) {
             await this.deps.chatWorkspaceEngine.ensureInitialized().catch(() => {});

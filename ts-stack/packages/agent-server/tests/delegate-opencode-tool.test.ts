@@ -2,14 +2,24 @@ import { describe, expect, test } from "bun:test";
 import type { Session } from "@matrix-agent/shared-types";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../src/approval/gate.ts";
-import type { CodingExecutor, CodingTask } from "../src/engines/coding-executor.ts";
+import type {
+  CodingCommandTask,
+  CodingExecutor,
+  CodingSkillTask,
+  CodingTask,
+} from "../src/engines/coding-executor.ts";
 import {
   buildDelegationInstruction,
   canDelegateToOpenCode,
   createDelegateOpenCodeTool,
+  createOpenCodeTools,
+  DELEGATE_OPENCODE_TOOL_ID,
   HEAVY_CODING_DELEGATION_CRITERIA,
+  OPENCODE_COMMAND_TOOL_ID,
+  OPENCODE_SKILL_TOOL_ID,
   parseExplicitOpenCodeTask,
 } from "../src/engines/delegate-opencode-tool.ts";
+import { OPENCODE_SESSION_LIFECYCLE_POLICY } from "../src/engines/opencode-session-lifecycle.ts";
 import { TurnDeadline } from "../src/engines/turn-deadline.ts";
 
 const NOW = new Date().toISOString();
@@ -125,6 +135,125 @@ describe("delegate_opencode tool & policy helpers", () => {
       expect(second).toEqual({ ok: false, error: "Already requested delegation this turn" });
     } finally {
       deadline.dispose();
+    }
+  });
+
+  test("createOpenCodeTools wraps command & skill tools with shared per-turn guard and ephemeral lifecycle policy", async () => {
+    const commandTasks: CodingCommandTask[] = [];
+    const skillTasks: CodingSkillTask[] = [];
+    const executor: CodingExecutor = {
+      id: "opencode",
+      available: async () => true,
+      execute: async () => ({ ok: true, interrupted: false, text: "task ok", truncated: false }),
+      executeCommand: async (task) => {
+        commandTasks.push(task);
+        return { ok: true, interrupted: false, text: `cmd:${task.name}:${task.text}`, truncated: false };
+      },
+      executeSkill: async (task) => {
+        skillTasks.push(task);
+        return { ok: true, interrupted: false, text: `skill:${task.skillId}`, truncated: false };
+      },
+      cancel: async () => {},
+    };
+    const gate = {
+      requireApproval: async () => ({ approved: true }),
+    } as unknown as ApprovalGate;
+
+    expect(OPENCODE_SESSION_LIFECYCLE_POLICY.ephemeralToolEntries).toContain(OPENCODE_COMMAND_TOOL_ID);
+    expect(OPENCODE_SESSION_LIFECYCLE_POLICY.ephemeralToolEntries).toContain(OPENCODE_SKILL_TOOL_ID);
+
+    const deadline1 = new TurnDeadline(60_000);
+    try {
+      const tools = createOpenCodeTools({
+        executor,
+        approvalGate: gate,
+        deadline: deadline1,
+        signal: deadline1.signal,
+        session,
+        workspaceRoot: process.cwd(),
+        platform: "cli",
+        modelTier: "cloud-fast",
+        resolvedModel,
+        assistantMessageId: "msg-cmd",
+      });
+      expect(Object.keys(tools).sort()).toEqual([
+        DELEGATE_OPENCODE_TOOL_ID,
+        OPENCODE_COMMAND_TOOL_ID,
+        OPENCODE_SKILL_TOOL_ID,
+      ]);
+
+      const cmdRes = await tools[OPENCODE_COMMAND_TOOL_ID]!.execute!(
+        { name: "/review", text: "src/index.ts" },
+        {} as never,
+      );
+      expect(cmdRes).toEqual({
+        ok: true,
+        interrupted: false,
+        text: "cmd:review:src/index.ts",
+        truncated: false,
+      });
+      expect(commandTasks).toHaveLength(1);
+      expect(commandTasks[0]!.name).toBe("review");
+
+      // Shared turn guard prevents a second OpenCode execution via skill in the same turn.
+      const blockedSkill = await tools[OPENCODE_SKILL_TOOL_ID]!.execute!(
+        { skillId: "tdd" },
+        {} as never,
+      );
+      expect(blockedSkill).toEqual({ ok: false, error: "Already requested delegation this turn" });
+      expect(skillTasks).toHaveLength(0);
+    } finally {
+      deadline1.dispose();
+    }
+
+    const deadline2 = new TurnDeadline(60_000);
+    try {
+      const tools = createOpenCodeTools({
+        executor,
+        approvalGate: gate,
+        deadline: deadline2,
+        signal: deadline2.signal,
+        session,
+        workspaceRoot: process.cwd(),
+        platform: "cli",
+        modelTier: "cloud-fast",
+        resolvedModel,
+        assistantMessageId: "msg-skill",
+      });
+      const skillRes = await tools[OPENCODE_SKILL_TOOL_ID]!.execute!(
+        { skillId: "tdd" },
+        {} as never,
+      );
+      expect(skillRes).toEqual({
+        ok: true,
+        interrupted: false,
+        text: "skill:tdd",
+        truncated: false,
+      });
+      expect(skillTasks).toHaveLength(1);
+    } finally {
+      deadline2.dispose();
+    }
+
+    // Explicit @opencode task mode exposes only delegate_opencode.
+    const deadline3 = new TurnDeadline(60_000);
+    try {
+      const explicitTools = createOpenCodeTools({
+        executor,
+        approvalGate: gate,
+        deadline: deadline3,
+        signal: deadline3.signal,
+        session,
+        workspaceRoot: process.cwd(),
+        platform: "cli",
+        modelTier: "cloud-fast",
+        resolvedModel,
+        assistantMessageId: "msg-explicit",
+        explicitTask: "refactor auth",
+      });
+      expect(Object.keys(explicitTools)).toEqual([DELEGATE_OPENCODE_TOOL_ID]);
+    } finally {
+      deadline3.dispose();
     }
   });
 });

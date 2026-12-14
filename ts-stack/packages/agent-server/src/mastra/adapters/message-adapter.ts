@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { UserContent } from "ai";
-import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type {
+  ClientPlatform,
+  SendMessageRequest,
+  Session,
+  TranscriptPart,
+} from "@matrix-agent/shared-types";
 import type { MatrixPostgresStore, ResolvedModel } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { GuardrailTripwireInfo } from "../../guardrails/mastra-guardrails.ts";
@@ -110,6 +115,113 @@ export function buildUserContentWithAttachments(
   return parts;
 }
 
+export interface FinalizeAssistantTurnParams {
+  store: MatrixPostgresStore;
+  bus: SSEEventBus;
+  sessionId: string;
+  mode: Session["mode"];
+  platform: ClientPlatform;
+  assistantMessageId: string;
+  engine: "mastra" | "opencode";
+  modelId: string;
+  content: string;
+  reasoning?: string;
+  overrideParts?: TranscriptPart[];
+  usage?: StructuredOutputUsage;
+  extraMetadata?: Record<string, unknown>;
+  extraCompletedPayload?: Record<string, unknown>;
+  forcePersist?: boolean;
+  includeModeInCompleted?: boolean;
+  signal?: AbortSignal;
+}
+
+/**
+ * Single unified persistence + SSE completion entrypoint for all assistant
+ * turns across both Mastra (ordinary Chat/Code + ephemeral OpenCode tool
+ * delegations) and explicit native OpenCode routes.
+ *
+ * Authority boundary:
+ * - `@mastra/memory` owns LLM conversation history, Working Memory, and
+ *   Observational Memory (persisted natively by `Agent.stream()`).
+ * - `MatrixPostgresStore` owns product UI transcripts, ordered `TranscriptPart`
+ *   snapshots, attachments, diffs, and multi-device sync state.
+ */
+export async function finalizeAndPersistAssistantTurn(
+  params: FinalizeAssistantTurnParams,
+): Promise<{ parts: TranscriptPart[]; persisted: boolean }> {
+  const {
+    store,
+    bus,
+    sessionId,
+    mode,
+    platform,
+    assistantMessageId,
+    engine,
+    modelId,
+    content,
+    reasoning = "",
+    overrideParts,
+    usage,
+    extraMetadata,
+    extraCompletedPayload,
+    forcePersist = false,
+    includeModeInCompleted = false,
+    signal,
+  } = params;
+
+  if (signal?.aborted) {
+    // A stopped turn must not persist or broadcast a completion: the
+    // stopped-turn finalizer owns interrupted output end to end.
+    return { parts: [], persisted: false };
+  }
+
+  const liveSnap = bus.getActiveStream(sessionId);
+  const resolvedReasoning = reasoning || liveSnap?.reasoning || "";
+  const parts = ensureAssistantParts({
+    id: assistantMessageId,
+    parts: overrideParts && overrideParts.length > 0 ? overrideParts : (liveSnap?.parts ?? []),
+    content,
+    reasoning: resolvedReasoning,
+    tools: liveSnap?.tools ?? [],
+  });
+  const hasTurnContent =
+    content.trim().length > 0 ||
+    parts.length > 0 ||
+    resolvedReasoning.trim().length > 0 ||
+    forcePersist;
+
+  if (hasTurnContent) {
+    await store.appendMessage({
+      sessionId,
+      role: "assistant",
+      mode,
+      platform,
+      content,
+      metadata: {
+        engine,
+        modelId,
+        ...(extraMetadata ?? {}),
+        ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
+        ...(usage !== undefined ? { usage } : {}),
+        ...(parts.length ? { parts, partsVersion: 1 } : {}),
+      },
+    });
+  }
+
+  bus.emit(sessionId, "message.completed", {
+    ...(includeModeInCompleted ? { mode } : {}),
+    messageId: assistantMessageId,
+    engine,
+    modelId,
+    ...(usage !== undefined ? { usage } : {}),
+    ...(parts.length ? { parts } : {}),
+    ...(resolvedReasoning ? { reasoning: resolvedReasoning } : {}),
+    ...(extraCompletedPayload ?? {}),
+  });
+
+  return { parts, persisted: hasTurnContent };
+}
+
 export interface PersistAssistantTurnParams {
   store: MatrixPostgresStore;
   bus: SSEEventBus;
@@ -131,14 +243,8 @@ export interface PersistAssistantTurnParams {
 }
 
 /**
- * Persists the finished assistant turn into Matrix's product store
- * (`MatrixPostgresStore`) and broadcasts `message.completed` on the SSE bus.
- *
- * Authority boundary:
- * - `@mastra/memory` owns LLM conversation history, Working Memory, and
- *   Observational Memory (persisted natively by `Agent.stream()`).
- * - `MatrixPostgresStore` owns product UI transcripts, ordered `TranscriptPart`
- *   snapshots, attachments, diffs, and multi-device sync state.
+ * Persists a finished Mastra assistant turn into `MatrixPostgresStore` and
+ * broadcasts `message.completed` through the unified finalizer.
  */
 export async function persistAndCompleteAssistantMessage(
   params: PersistAssistantTurnParams,
@@ -163,57 +269,132 @@ export async function persistAndCompleteAssistantMessage(
     signal,
   } = params;
 
-  if (signal?.aborted) {
-    // A stopped turn must not persist or broadcast a completion: the
-    // stopped-turn finalizer owns interrupted output end to end.
-    return;
-  }
-
-  const liveSnap = bus.getActiveStream(session.id);
   const persistedContent = pupAutoImage ? "" : fullText;
-  const parts = ensureAssistantParts({
-    id: assistantMessageId,
-    parts: liveSnap?.parts ?? [],
-    content: persistedContent,
-    reasoning: fullReasoning || liveSnap?.reasoning || "",
-    tools: liveSnap?.tools ?? [],
-  });
-  const hasTurnContent = persistedContent.trim().length > 0 || parts.length > 0;
 
-  if (hasTurnContent) {
-    await store.appendMessage({
-      sessionId: session.id,
-      role: "assistant",
-      mode: session.mode,
-      platform: input.platform,
-      content: persistedContent,
-      metadata: {
-        engine: "mastra",
-        turnId: assistantMessageId,
-        turnMode: input.turnMode ?? session.mode,
-        ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
-        ...(delegatedTo ? { delegatedTo, delegationScope: "task" } : {}),
-        modelId: resolved.modelId,
-        provider: resolved.provider,
-        memoryEngine: "@mastra/memory",
-        usage,
-        ...(stepCount > 0 ? { steps: stepCount } : {}),
-        ...(finishReason ? { finishReason } : {}),
-        ...(tripwireInfo ? { tripwire: tripwireInfo } : {}),
-        ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
-        ...(collectedFiles.length > 0 ? { files: collectedFiles } : {}),
-        ...(parts.length ? { parts, partsVersion: 1 } : {}),
-      },
-    });
-  }
-
-  bus.emit(session.id, "message.completed", {
+  await finalizeAndPersistAssistantTurn({
+    store,
+    bus,
+    sessionId: session.id,
     mode: session.mode,
-    messageId: assistantMessageId,
+    platform: input.platform,
+    assistantMessageId,
     engine: "mastra",
     modelId: resolved.modelId,
+    content: persistedContent,
+    reasoning: fullReasoning,
     usage,
-    ...(parts.length ? { parts } : {}),
-    ...(fullReasoning ? { reasoning: fullReasoning } : {}),
+    includeModeInCompleted: true,
+    signal,
+    extraMetadata: {
+      turnId: assistantMessageId,
+      turnMode: input.turnMode ?? session.mode,
+      ...(delegatedTo ? { delegatedTo, delegationScope: "task" } : {}),
+      provider: resolved.provider,
+      memoryEngine: "@mastra/memory",
+      ...(stepCount > 0 ? { steps: stepCount } : {}),
+      ...(finishReason ? { finishReason } : {}),
+      ...(tripwireInfo ? { tripwire: tripwireInfo } : {}),
+      ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
+      ...(collectedFiles.length > 0 ? { files: collectedFiles } : {}),
+    },
+  });
+}
+
+export interface PersistOpenCodeTurnParams {
+  store: MatrixPostgresStore;
+  bus: SSEEventBus;
+  session: Session;
+  platform: ClientPlatform;
+  assistantMessageId: string;
+  workspacePath: string;
+  modelId: string;
+  opencodeVersion?: string;
+  result: {
+    text: string;
+    reasoning: string;
+    parts: TranscriptPart[];
+    authoritative: boolean;
+    finish?: string;
+    error?: { type: string; message: string };
+    interrupted: boolean;
+    usage?: StructuredOutputUsage;
+  };
+  extraMetadata?: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
+/**
+ * Persists a finished native OpenCode command/skill turn into
+ * `MatrixPostgresStore` and broadcasts `message.completed` through the same
+ * unified finalizer used by Mastra turns.
+ */
+export async function persistAndCompleteOpenCodeMessage(
+  params: PersistOpenCodeTurnParams,
+): Promise<void> {
+  const {
+    store,
+    bus,
+    session,
+    platform,
+    assistantMessageId,
+    workspacePath,
+    modelId,
+    opencodeVersion,
+    result,
+    extraMetadata,
+    signal,
+  } = params;
+
+  if (signal?.aborted) return;
+
+  const liveSnap = bus.getActiveStream(session.id);
+  const fullText =
+    result.text.trim().length > 0
+      ? result.text
+      : result.authoritative
+        ? ""
+        : (liveSnap?.content ?? "");
+
+  const provisionalParts = ensureAssistantParts({
+    id: assistantMessageId,
+    parts: result.parts.length > 0 ? result.parts : (liveSnap?.parts ?? []),
+    content: fullText,
+    reasoning: result.reasoning || liveSnap?.reasoning || "",
+    tools: liveSnap?.tools ?? [],
+  });
+  const hasTextPart = provisionalParts.some((part) => part.kind === "text");
+
+  await finalizeAndPersistAssistantTurn({
+    store,
+    bus,
+    sessionId: session.id,
+    mode: "code",
+    platform,
+    assistantMessageId,
+    engine: "opencode",
+    modelId,
+    content: fullText,
+    reasoning: result.reasoning,
+    overrideParts: result.parts,
+    usage: result.usage,
+    forcePersist: Boolean(result.error),
+    signal,
+    extraMetadata: {
+      workspacePath,
+      opencodeServerUsed: true,
+      opencodeVersion: opencodeVersion ?? "2.x",
+      ...(extraMetadata ?? {}),
+      ...(result.finish ? { finish: result.finish } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.interrupted ? { interrupted: true } : {}),
+      ...(!hasTextPart && !result.error && !result.interrupted && provisionalParts.length
+        ? { noText: true }
+        : {}),
+    },
+    extraCompletedPayload: {
+      ...(result.finish ? { finish: result.finish } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.interrupted ? { interrupted: true } : {}),
+    },
   });
 }

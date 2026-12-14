@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import { registerCoreRoutes } from "../src/routes/core-routes.ts";
+import { planTranscriptTruncationSync } from "../src/engines/opencode-session-sync.ts";
 
 function buildApp(options?: {
   mode?: "chat" | "code";
@@ -123,5 +124,29 @@ describe("session truncate synchronization", () => {
     expect(await response.json()).toMatchObject({ deletedCount: 2, remainingCount: 2 });
     expect(calls).toEqual(["opencode-revert", "matrix-truncate"]);
     expect(messages).toHaveLength(2);
+  });
+
+  test("planTranscriptTruncationSync isolates ephemeral task delegations from persistent OpenCode reverts", () => {
+    const plan = planTranscriptTruncationSync({
+      sessionMode: "code",
+      opencodeSessionId: "ses_remote_1",
+      keepCount: 2,
+      history: [
+        { role: "user", mode: "code", metadata: { opencodeCommand: { name: "review" } } },
+        { role: "assistant", mode: "code", metadata: { engine: "opencode" } },
+        { role: "user", mode: "code", metadata: { engine: "mastra" } },
+        {
+          role: "assistant",
+          mode: "code",
+          metadata: { engine: "mastra", delegatedTo: "opencode", delegationScope: "task" },
+        },
+      ],
+    });
+    expect(plan).toEqual({
+      shouldSyncMastra: true,
+      mastraKeepCount: 0,
+      shouldRevertOpenCode: false,
+      openCodeKeepUserTurns: 1,
+    });
   });
 });

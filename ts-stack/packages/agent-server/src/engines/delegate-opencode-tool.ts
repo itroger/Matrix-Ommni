@@ -1,3 +1,4 @@
+import type { ToolsInput } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import type { ClientPlatform, ModelTier, Session } from "@matrix-agent/shared-types";
@@ -8,6 +9,8 @@ import type { CodingExecutor } from "./coding-executor.ts";
 import type { TurnDeadline } from "./turn-deadline.ts";
 
 export const DELEGATE_OPENCODE_TOOL_ID = "delegate_opencode";
+export const OPENCODE_COMMAND_TOOL_ID = "opencode_command";
+export const OPENCODE_SKILL_TOOL_ID = "opencode_skill";
 
 /**
  * Heavy coding capabilities that should be routed to OpenCode rather than
@@ -61,7 +64,7 @@ export function buildDelegationInstruction(options: {
   }
   return options.explicitTask
     ? "Use delegate_opencode once for this explicit request."
-    : `Propose delegate_opencode for heavy coding work (${HEAVY_CODING_DELEGATION_CRITERIA.join("; ")}). Supply a minimal standalone task without secrets.`;
+    : `Propose delegate_opencode for heavy coding work (${HEAVY_CODING_DELEGATION_CRITERIA.join("; ")}), or opencode_command / opencode_skill when an OpenCode slash command or skill is requested. Supply a minimal standalone task without secrets.`;
 }
 
 export interface DelegateOpenCodeToolOptions {
@@ -80,14 +83,61 @@ export interface DelegateOpenCodeToolOptions {
   onDelegated?: (executorId: string) => void;
 }
 
+interface DelegationTurnGuard {
+  requested: boolean;
+}
+
+async function runGuardedOpenCodeTool<TResult>(
+  options: DelegateOpenCodeToolOptions,
+  guard: DelegationTurnGuard,
+  toolId: string,
+  approvalArgs: Record<string, unknown>,
+  executeTask: () => Promise<TResult>,
+): Promise<TResult | { ok: false; error: string }> {
+  if (guard.requested) {
+    return { ok: false, error: "Already requested delegation this turn" };
+  }
+  guard.requested = true;
+  options.deadline.suspend();
+  try {
+    await approveProjectAction(
+      options.approvalGate,
+      options.session.id,
+      options.workspaceRoot,
+      toolId,
+      approvalArgs,
+      options.signal,
+    );
+    return await withProjectWrite(options.workspaceRoot, options.signal, () => {
+      options.onDelegated?.(options.executor.id);
+      return executeTask();
+    });
+  } catch (error) {
+    options.signal.throwIfAborted();
+    return { ok: false, error: String(error) };
+  } finally {
+    options.deadline.resume();
+  }
+}
+
+function buildExecutionContext(options: DelegateOpenCodeToolOptions) {
+  return {
+    session: { ...options.session, workspacePath: options.workspaceRoot },
+    assistantMessageId: options.assistantMessageId,
+    signal: options.signal,
+    parentModel: options.resolvedModel,
+  };
+}
+
 /**
  * Creates the per-turn `delegate_opencode` Mastra tool backed by a
  * `CodingExecutor`. Enforces one delegation request per turn, user approval,
  * project write serialization, and turn deadline suspension.
  */
-export function createDelegateOpenCodeTool(options: DelegateOpenCodeToolOptions) {
-  let delegationRequested = false;
-
+export function createDelegateOpenCodeTool(
+  options: DelegateOpenCodeToolOptions,
+  guard: DelegationTurnGuard = { requested: false },
+) {
   return createTool({
     id: DELEGATE_OPENCODE_TOOL_ID,
     description:
@@ -96,45 +146,133 @@ export function createDelegateOpenCodeTool(options: DelegateOpenCodeToolOptions)
     execute: async (args) => {
       const work = options.explicitTask ?? args.task;
       if (!work) return { ok: false, error: "Specify the task" };
-      if (delegationRequested) {
-        return { ok: false, error: "Already requested delegation this turn" };
+      return runGuardedOpenCodeTool(options, guard, DELEGATE_OPENCODE_TOOL_ID, { task: work }, () =>
+        options.executor.execute(
+          {
+            id: crypto.randomUUID(),
+            prompt: work,
+            workspacePath: options.workspaceRoot,
+            platform: options.platform,
+            modelTier: options.modelTier,
+            localModelId: options.localModelId,
+          },
+          buildExecutionContext(options),
+        ),
+      );
+    },
+  });
+}
+
+/**
+ * Creates the per-turn `opencode_command` Mastra tool backed by
+ * `CodingExecutor.executeCommand`. Runs an OpenCode slash command inside an
+ * isolated ephemeral session after approval so Mastra remains the single
+ * orchestrator and synthesizes the final response.
+ */
+export function createOpenCodeCommandTool(
+  options: DelegateOpenCodeToolOptions,
+  guard: DelegationTurnGuard = { requested: false },
+) {
+  return createTool({
+    id: OPENCODE_COMMAND_TOOL_ID,
+    description:
+      "Run one OpenCode native slash command (e.g. review, init) in an isolated ephemeral OpenCode session after approval, returning its output to Mastra.",
+    inputSchema: z.object({
+      name: z.string().trim().min(1).max(120),
+      text: z.string().max(4000).optional().default(""),
+    }),
+    execute: async (args) => {
+      if (!options.executor.executeCommand) {
+        return { ok: false, error: "Executor does not support OpenCode commands" };
       }
-      delegationRequested = true;
-      options.deadline.suspend();
-      try {
-        await approveProjectAction(
-          options.approvalGate,
-          options.session.id,
-          options.workspaceRoot,
-          DELEGATE_OPENCODE_TOOL_ID,
-          { task: work },
-          options.signal,
-        );
-        return await withProjectWrite(options.workspaceRoot, options.signal, () => {
-          options.onDelegated?.(options.executor.id);
-          return options.executor.execute(
+      const commandName = args.name.replace(/^\/+/, "").trim();
+      if (!commandName) {
+        return { ok: false, error: "Specify a non-empty command name" };
+      }
+      const commandText = args.text ?? "";
+      return runGuardedOpenCodeTool(
+        options,
+        guard,
+        OPENCODE_COMMAND_TOOL_ID,
+        { name: commandName, text: commandText },
+        () =>
+          options.executor.executeCommand!(
             {
               id: crypto.randomUUID(),
-              prompt: work,
+              name: commandName,
+              text: commandText,
               workspacePath: options.workspaceRoot,
               platform: options.platform,
               modelTier: options.modelTier,
               localModelId: options.localModelId,
             },
-            {
-              session: { ...options.session, workspacePath: options.workspaceRoot },
-              assistantMessageId: options.assistantMessageId,
-              signal: options.signal,
-              parentModel: options.resolvedModel,
-            },
-          );
-        });
-      } catch (error) {
-        options.signal.throwIfAborted();
-        return { ok: false, error: String(error) };
-      } finally {
-        options.deadline.resume();
-      }
+            buildExecutionContext(options),
+          ),
+      );
     },
   });
+}
+
+/**
+ * Creates the per-turn `opencode_skill` Mastra tool backed by
+ * `CodingExecutor.executeSkill`. Runs an OpenCode native skill inside an
+ * isolated ephemeral session after approval so Mastra remains the single
+ * orchestrator and synthesizes the final response.
+ */
+export function createOpenCodeSkillTool(
+  options: DelegateOpenCodeToolOptions,
+  guard: DelegationTurnGuard = { requested: false },
+) {
+  return createTool({
+    id: OPENCODE_SKILL_TOOL_ID,
+    description:
+      "Execute one OpenCode native skill by skillId in an isolated ephemeral OpenCode session after approval, returning its output to Mastra.",
+    inputSchema: z.object({
+      skillId: z.string().trim().min(1).max(200),
+    }),
+    execute: async (args) => {
+      if (!options.executor.executeSkill) {
+        return { ok: false, error: "Executor does not support OpenCode skills" };
+      }
+      return runGuardedOpenCodeTool(
+        options,
+        guard,
+        OPENCODE_SKILL_TOOL_ID,
+        { skillId: args.skillId },
+        () =>
+          options.executor.executeSkill!(
+            {
+              id: crypto.randomUUID(),
+              skillId: args.skillId,
+              workspacePath: options.workspaceRoot,
+              platform: options.platform,
+              modelTier: options.modelTier,
+              localModelId: options.localModelId,
+            },
+            buildExecutionContext(options),
+          ),
+      );
+    },
+  });
+}
+
+/**
+ * Builds the per-turn OpenCode delegation toolset exposed to Mastra's Code Agent.
+ * All tools share a single per-turn delegation guard so at most one ephemeral
+ * OpenCode execution is dispatched per turn.
+ */
+export function createOpenCodeTools(options: DelegateOpenCodeToolOptions): ToolsInput {
+  const guard: DelegationTurnGuard = { requested: false };
+  const tools: ToolsInput = {
+    [DELEGATE_OPENCODE_TOOL_ID]: createDelegateOpenCodeTool(options, guard),
+  };
+  if (!options.explicitTask) {
+    if (options.executor.executeCommand) {
+      tools[OPENCODE_COMMAND_TOOL_ID] = createOpenCodeCommandTool(options, guard);
+    }
+    if (options.executor.executeSkill) {
+      tools[OPENCODE_SKILL_TOOL_ID] = createOpenCodeSkillTool(options, guard);
+    }
+  }
+  return tools;
 }

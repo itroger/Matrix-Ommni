@@ -29,11 +29,13 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
-import { ensureAssistantParts } from "./assistant-parts.ts";
+import { persistAndCompleteOpenCodeMessage } from "../mastra/adapters/message-adapter.ts";
 import type {
+  CodingCommandTask,
   CodingExecutionContext,
   CodingExecutor,
   CodingResult,
+  CodingSkillTask,
   CodingTask,
 } from "./coding-executor.ts";
 import {
@@ -67,7 +69,7 @@ import {
   writeOpencodeFile,
 } from "./opencode-capabilities.ts";
 import {
-  runEphemeralOpenCodeTask,
+  runEphemeralOpenCodeDispatch,
   runPersistentOpenCodeTurn,
   type OpenCodeBaseTurnContext,
   type OpenCodePersistentTurnContext,
@@ -388,68 +390,18 @@ export class OpenCodeV2Engine implements CodingExecutor {
         )
       : await runOpenCode();
 
-    if (options.signal?.aborted) return;
-
-    const liveSnap = this.deps.bus.getActiveStream(session.id);
-    const authoritative = result.authoritative;
-    const fullText =
-      result.text.trim().length > 0
-        ? result.text
-        : authoritative
-          ? ""
-          : (liveSnap?.content ?? "");
-    const reasoningText = result.reasoning || liveSnap?.reasoning || "";
-    const parts = ensureAssistantParts({
-      id: options.assistantMessageId,
-      parts: result.parts.length > 0 ? result.parts : (liveSnap?.parts ?? []),
-      content: fullText,
-      reasoning: reasoningText,
-      tools: liveSnap?.tools ?? [],
-    });
-    const hasAnyContent =
-      parts.length > 0 ||
-      fullText.trim().length > 0 ||
-      reasoningText.trim().length > 0 ||
-      Boolean(result.error);
-    const hasTextPart = parts.some((part) => part.kind === "text");
-
-    if (hasAnyContent) {
-      await this.deps.store.appendMessage({
-        sessionId: session.id,
-        role: "assistant",
-        mode: "code",
-        platform: options.platform,
-        content: fullText,
-        metadata: {
-          engine: "opencode",
-          workspacePath,
-          opencodeServerUsed: true,
-          modelId: resolved.modelId,
-          opencodeVersion: opencodeHealth.version ?? "2.x",
-          ...(options.extraMetadata ?? {}),
-          ...(parts.length ? { parts, partsVersion: 1 } : {}),
-          ...(result.finish ? { finish: result.finish } : {}),
-          ...(result.error ? { error: result.error } : {}),
-          ...(result.interrupted ? { interrupted: true } : {}),
-          ...(!hasTextPart && !result.error && !result.interrupted && parts.length
-            ? { noText: true }
-            : {}),
-          ...(liveSnap?.diffs.length ? { diffs: liveSnap.diffs } : {}),
-          ...(result.usage ? { usage: result.usage } : {}),
-        },
-      });
-    }
-
-    this.deps.bus.emit(session.id, "message.completed", {
-      messageId: options.assistantMessageId,
-      engine: "opencode",
+    await persistAndCompleteOpenCodeMessage({
+      store: this.deps.store,
+      bus: this.deps.bus,
+      session,
+      platform: options.platform,
+      assistantMessageId: options.assistantMessageId,
+      workspacePath,
       modelId: resolved.modelId,
-      ...(parts.length ? { parts } : {}),
-      ...(result.finish ? { finish: result.finish } : {}),
-      ...(result.error ? { error: result.error } : {}),
-      ...(result.interrupted ? { interrupted: true } : {}),
-      ...(reasoningText ? { reasoning: reasoningText } : {}),
-      ...(result.usage ? { usage: result.usage } : {}),
+      opencodeVersion: opencodeHealth.version,
+      result,
+      extraMetadata: options.extraMetadata,
+      signal: options.signal,
     });
   }
 
@@ -459,7 +411,16 @@ export class OpenCodeV2Engine implements CodingExecutor {
 
   private readonly activeTasks = new Map<string, { sessionId: string; remoteId: string }>();
 
-  async execute(task: CodingTask, context: CodingExecutionContext): Promise<CodingResult> {
+  private async runEphemeralDispatch(
+    task: {
+      id: string;
+      workspacePath: string;
+      modelTier?: ModelTier;
+      localModelId?: string;
+    },
+    dispatch: OpenCodeTurnDispatch,
+    context: CodingExecutionContext,
+  ): Promise<CodingResult> {
     context.signal.throwIfAborted();
     const { workspacePath, openCodeModel } = await this.prepareExecution(
       { ...context.session, workspacePath: task.workspacePath },
@@ -467,11 +428,11 @@ export class OpenCodeV2Engine implements CodingExecutor {
       context.parentModel,
     );
     context.signal.throwIfAborted();
-    const result = await runEphemeralOpenCodeTask(
+    const result = await runEphemeralOpenCodeDispatch(
       this.ephemeralTurnContext(),
       context.session,
       workspacePath,
-      task.prompt,
+      dispatch,
       context.assistantMessageId,
       openCodeModel,
       context.signal,
@@ -494,6 +455,37 @@ export class OpenCodeV2Engine implements CodingExecutor {
       text: result.text.slice(0, 16000),
       truncated: result.text.length > 16000,
     };
+  }
+
+  async execute(task: CodingTask, context: CodingExecutionContext): Promise<CodingResult> {
+    return this.runEphemeralDispatch(
+      task,
+      { kind: "prompt", text: task.prompt },
+      context,
+    );
+  }
+
+  async executeCommand(
+    task: CodingCommandTask,
+    context: CodingExecutionContext,
+  ): Promise<CodingResult> {
+    const commandName = task.name.replace(/^\/+/, "").trim();
+    return this.runEphemeralDispatch(
+      task,
+      { kind: "command", name: commandName, text: task.text },
+      context,
+    );
+  }
+
+  async executeSkill(
+    task: CodingSkillTask,
+    context: CodingExecutionContext,
+  ): Promise<CodingResult> {
+    return this.runEphemeralDispatch(
+      task,
+      { kind: "skill", id: task.skillId, resume: true },
+      context,
+    );
   }
 
   async cancel(taskId: string): Promise<void> {
@@ -782,6 +774,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
   /** Best-effort removal of the matching OpenCode session when Matrix deletes one. */
   async removeRemoteSession(session: Session): Promise<void> {
     if (!session.opencodeSessionId) return;
+    this.ensuredSessions.delete(session.opencodeSessionId);
     try {
       const client = await this.resolveClient();
       await removeOpencodeRemoteSession(client, session.opencodeSessionId);
