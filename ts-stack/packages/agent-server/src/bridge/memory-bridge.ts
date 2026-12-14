@@ -4,17 +4,19 @@ import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixMemoryEngine, MemoryRecallHit } from "../memory/mastra-memory.ts";
 
 /**
- * Bidirectional Memory Bridge between Chat Mode (Mastra) and Code Mode (OpenCode V2).
+ * Cross-mode Memory Bridge between Mastra's unified `@mastra/memory` thread
+ * (used by both Chat and Code turns) and external OpenCode native sessions.
  *
- * All long-term memory (mode-switch digests, cross-mode context notes, user
- * preferences) is persisted and read back exclusively through the
- * `@mastra/memory` engine backed by `@mastra/pg` `PostgresStore` — there is no
- * separate legacy memory table anymore.
+ * Data-authority contract:
+ * - `@mastra/memory` is the source of truth for LLM conversation history,
+ *   Working Memory, and Observational Memory across both Chat and Code turns.
+ * - `MatrixPostgresStore` is the source of truth for product UI history,
+ *   attachments, session metadata, and multi-device sync state.
  *
- * - Chat -> Code: surfaces user preferences, architectural decisions, and personal context
- *   captured in Mastra so OpenCode V2 stays aligned with user intent.
- * - Code -> Chat: distills workspace edits, build outcomes, and coding milestones into
- *   `@mastra/memory` long-term memory so Chat Mode can answer follow-ups seamlessly.
+ * Because ordinary Code turns now execute directly on Mastra and share the
+ * same `@mastra/memory` thread, `syncOnModeSwitch` ONLY distills messages
+ * produced by external OpenCode native endpoints (`metadata.engine === "opencode"`)
+ * to avoid duplicating turns that Mastra Memory already recorded.
  */
 export class MemoryBridge {
   private readonly store: MatrixPostgresStore;
@@ -30,8 +32,10 @@ export class MemoryBridge {
   /**
    * Synchronizes recent context when switching a session between `chat` and `code`.
    *
-   * - `code -> chat`: OpenCode turns are not natively stored in `@mastra/memory`,
-   *   so we persist a compact digest of recent code-mode turns into `@mastra/memory`.
+   * - `code -> chat`: Ordinary Code turns already run on Mastra and share the
+   *   same `@mastra/memory` thread. Only external OpenCode native turns
+   *   (`metadata.engine === "opencode"`) are missing from `@mastra/memory` and
+   *   therefore distilled into a compact context note.
    * - `chat -> code`: Chat turns are already natively persisted in `@mastra/memory`
    *   by Mastra `Agent.stream()`, so we avoid re-writing duplicate digest messages.
    */
@@ -42,9 +46,11 @@ export class MemoryBridge {
   ): Promise<{ bridgedContext: string; entriesSynced: number }> {
     if (fromMode === "code" && this.memoryEngine) {
       const recentMessages = await this.store.listMessages(sessionId, 12);
-      const codeMessages = recentMessages.filter((m) => m.mode === "code");
-      if (codeMessages.length > 0) {
-        const digest = codeMessages
+      const externalOpenCodeMessages = recentMessages.filter(
+        (m) => m.mode === "code" && m.metadata?.engine === "opencode",
+      );
+      if (externalOpenCodeMessages.length > 0) {
+        const digest = externalOpenCodeMessages
           .slice(-6)
           .map((m) => `[${m.role}] ${m.content.slice(0, 300)}`)
           .join("\n");
@@ -56,7 +62,7 @@ export class MemoryBridge {
             kind: "code_context",
             content: `Mode switch digest (code -> ${toMode}):\n${digest}`,
             importance: 0.7,
-            metadata: { fromMode, toMode, messageCount: codeMessages.length },
+            metadata: { fromMode, toMode, messageCount: externalOpenCodeMessages.length },
           })
           .catch(() => {});
       }

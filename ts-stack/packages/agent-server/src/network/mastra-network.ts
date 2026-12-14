@@ -1,5 +1,6 @@
 import { Agent } from "@mastra/core/agent";
-import { RequestContext } from "@mastra/core/request-context";
+import type { RequestContext } from "@mastra/core/request-context";
+import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
 import { createTool } from "@mastra/core/tools";
 import { trace } from "@opentelemetry/api";
 import { z } from "zod";
@@ -159,10 +160,10 @@ export class MatrixAgentNetworkEngine {
     resolved: ResolvedModel,
     tier: ModelTier,
   ): RequestContext<NetworkRequestContextValues> {
-    const ctx = new RequestContext<NetworkRequestContextValues>();
-    ctx.set("resolved", resolved);
-    ctx.set("tier", tier);
-    return ctx;
+    return createTypedRequestContext<NetworkRequestContextValues>({
+      resolved,
+      tier,
+    });
   }
 
   listSpecialists(): SpecialistAgentInfo[] {

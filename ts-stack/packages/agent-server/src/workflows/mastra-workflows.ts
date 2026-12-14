@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { resolve } from "node:path";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
-import { RequestContext } from "@mastra/core/request-context";
+import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
 import { InMemoryStore, type MastraCompositeStore } from "@mastra/core/storage";
 import type { PostgresStore } from "@mastra/pg";
 import {
@@ -272,8 +272,7 @@ export class MatrixWorkflowEngine {
     prompt: string,
     maxOutputTokens: number,
   ): Promise<string> {
-    const requestContext = new RequestContext();
-    requestContext.set("resolvedModel", resolved);
+    const requestContext = createTypedRequestContext({ resolvedModel: resolved });
     const res = await this.workflowStepAgent.generate(prompt, {
       requestContext,
       modelSettings: { maxOutputTokens },

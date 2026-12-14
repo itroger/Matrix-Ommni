@@ -1,0 +1,185 @@
+import { describe, expect, it } from "bun:test";
+import { SSEEventBus } from "../src/bus/sse-bus.ts";
+import { MemoryBridge } from "../src/bridge/memory-bridge.ts";
+import { TurnDeadline } from "../src/engines/turn-deadline.ts";
+import {
+  MastraTurnStreamAdapter,
+  MatrixToolPartEmitter,
+} from "../src/mastra/adapters/stream-adapter.ts";
+import {
+  createTurnRequestContext,
+  createTypedRequestContext,
+} from "../src/mastra/context/turn-context.ts";
+
+describe("Mastra runtime adapters (Phase 2)", () => {
+  it("createTypedRequestContext populates only defined keys", () => {
+    const ctx = createTypedRequestContext<{ a: string; b?: number }>({
+      a: "hello",
+      b: undefined,
+    });
+    expect(ctx.get("a")).toBe("hello");
+    expect(ctx.get("b")).toBeUndefined();
+  });
+
+  it("createTurnRequestContext binds codeWorkspace and skips browser in PUP mode", () => {
+    let threadBound: string | null = null;
+    const fakeHarness = {
+      getBrowser: () => ({
+        setCurrentThread: (id: string) => {
+          threadBound = id;
+        },
+      }),
+      buildBrowserContext: (id: string) => ({ sessionId: id }),
+    } as any;
+    const fakeWorkspace = { getBasePath: () => "/tmp/repo" } as any;
+    const resolved = {
+      model: {} as any,
+      modelId: "test-model",
+      provider: "mlx",
+      isLocal: true,
+    } as any;
+
+    const normalCtx = createTurnRequestContext(
+      {
+        sessionId: "sess-1",
+        modelTier: "local",
+        resolved,
+        instructions: "hi",
+        pupAutoImage: false,
+        enableTools: true,
+        codeWorkspace: fakeWorkspace,
+      },
+      fakeHarness,
+    );
+    expect(threadBound).toBe("sess-1");
+    expect(normalCtx.get("codeWorkspace")).toBe(fakeWorkspace);
+    expect(normalCtx.get("browser")).toEqual({ sessionId: "sess-1" } as any);
+
+    threadBound = null;
+    const pupCtx = createTurnRequestContext(
+      {
+        sessionId: "sess-2",
+        modelTier: "local",
+        resolved,
+        instructions: "caption",
+        pupAutoImage: true,
+        enableTools: false,
+      },
+      fakeHarness,
+    );
+    expect(threadBound).toBeNull();
+    expect(pupCtx.get("browser")).toBeUndefined();
+  });
+
+  it("MastraTurnStreamAdapter translates chunks to SSE parts and collects approvals", async () => {
+    const bus = new SSEEventBus();
+    const toolEmitter = new MatrixToolPartEmitter(bus);
+    const deadline = new TurnDeadline(30_000);
+    const sessionId = "sess-stream";
+    const assistantMessageId = "msg-1";
+
+    bus.emit(sessionId, "message.started", {
+      mode: "chat",
+      messageId: assistantMessageId,
+      engine: "mastra",
+      modelId: "test-model",
+    });
+
+    const adapter = new MastraTurnStreamAdapter({
+      sessionId,
+      assistantMessageId,
+      pupAutoImage: false,
+      bus,
+      toolEmitter,
+      mcpHub: { resolveToolName: (n: string) => n } as any,
+      memoryEngine: {} as any,
+      deadline,
+    });
+
+    async function* chunks() {
+      yield { type: "step-start", payload: {} };
+      yield { type: "reasoning-delta", payload: { text: "think..." } };
+      yield { type: "text-delta", payload: { text: "Hello " } };
+      yield { type: "text-delta", payload: { text: "world" } };
+      yield {
+        type: "tool-call",
+        payload: { toolCallId: "tc-1", toolName: "memory.recall", args: { query: "hi" } },
+      };
+      yield {
+        type: "tool-result",
+        payload: { toolCallId: "tc-1", toolName: "memory.recall", result: { ok: true } },
+      };
+      yield {
+        type: "tool-call-approval",
+        payload: {
+          runId: "run-1",
+          toolCallId: "tc-2",
+          toolName: "project_edit",
+          args: { path: "a.ts" },
+        },
+      };
+      yield { type: "finish", payload: { stepResult: { reason: "stop" } } };
+    }
+
+    const approvals = await adapter.consumePass(chunks());
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]).toEqual({
+      runId: "run-1",
+      toolCallId: "tc-2",
+      toolName: "project_edit",
+      args: { path: "a.ts" },
+    });
+
+    adapter.recordApprovalDenied(approvals[0]!, "Rejected by user");
+    adapter.finalizeParts();
+    deadline.dispose();
+
+    expect(adapter.fullText).toBe("Hello world");
+    expect(adapter.fullReasoning).toBe("think...");
+    expect(adapter.stepCount).toBe(1);
+    expect(adapter.finishReason).toBe("stop");
+
+    const snap = bus.getActiveStream(sessionId);
+    expect(snap?.content).toBe("Hello world");
+    expect(snap?.reasoning).toBe("think...");
+    expect(snap?.tools).toHaveLength(2);
+    expect(snap?.tools[0]?.status).toBe("success");
+    expect(snap?.tools[1]?.status).toBe("error");
+  });
+
+  it("MemoryBridge.syncOnModeSwitch skips Mastra-managed code turns and only distills external OpenCode turns", async () => {
+    const savedNotes: any[] = [];
+    const bus = new SSEEventBus();
+    const memoryEngine = {
+      saveContextNote: async (note: any) => {
+        savedNotes.push(note);
+        return { id: "note-1" };
+      },
+      listRecentMessages: async () => [],
+    } as any;
+
+    // Case 1: Only Mastra-managed code messages -> should NOT duplicate into @mastra/memory
+    const storeMastraOnly = {
+      listMessages: async () => [
+        { role: "user", mode: "code", content: "fix bug", metadata: { engine: "mastra" } },
+        { role: "assistant", mode: "code", content: "fixed", metadata: { engine: "mastra" } },
+      ],
+    } as any;
+    const bridge1 = new MemoryBridge(storeMastraOnly, bus, memoryEngine);
+    await bridge1.syncOnModeSwitch("sess-m", "code", "chat");
+    expect(savedNotes).toHaveLength(0);
+
+    // Case 2: External OpenCode native command message -> should distill into @mastra/memory
+    const storeWithOpenCode = {
+      listMessages: async () => [
+        { role: "assistant", mode: "code", content: "ran /review", metadata: { engine: "opencode" } },
+        { role: "assistant", mode: "code", content: "mastra reply", metadata: { engine: "mastra" } },
+      ],
+    } as any;
+    const bridge2 = new MemoryBridge(storeWithOpenCode, bus, memoryEngine);
+    await bridge2.syncOnModeSwitch("sess-oc", "code", "chat");
+    expect(savedNotes).toHaveLength(1);
+    expect(savedNotes[0].content).toContain("ran /review");
+    expect(savedNotes[0].content).not.toContain("mastra reply");
+  });
+});

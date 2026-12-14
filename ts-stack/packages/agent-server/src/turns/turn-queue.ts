@@ -100,13 +100,14 @@ export class SessionBusyError extends Error {
 }
 
 /**
- * Per-session FIFO turn queue.
+ * Per-session FIFO turn queue (Matrix product-layer orchestration).
  *
- * - Only one engine turn may run per session at a time (prevents concurrent
- *   OpenCode prompts from interleaving streams on the same remote session).
- * - Follow-up messages are queued instead of racing the active turn.
- * - `runExclusive` stops the active turn, drops queued turns, blocks new
- *   enqueues, and runs maintenance (truncate/delete) without races.
+ * Responsibility boundary:
+ * - Owns multi-device FIFO ordering, queued-turn notifications, optimistic UI
+ *   reconciliation, and exclusive maintenance (`truncate` / `delete`).
+ * - Delegates actual agent execution, cancellation (`AbortSignal`), and durable
+ *   resumable runs to Mastra's native runtime (`Agent.stream()`, Harness,
+ *   and `DurableAgent`).
  */
 export class SessionTurnQueue {
   private readonly active = new Map<string, ActiveTurn>();
