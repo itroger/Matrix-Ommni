@@ -132,6 +132,26 @@ public final class OmniSessionStore {
     /// Turns accepted (HTTP 202) but still queued behind the active turn.
     /// While non-zero, `message.completed` must not clear `isRunning`.
     public private(set) var pendingTurns: Int = 0
+    public var taskStatus: String {
+        let queued = pendingTurns > 0 ? " · 排队 \(pendingTurns)" : ""
+        if pendingApprovals.contains(where: { $0.sessionId == activeSession?.id }) { return "等待审批" + queued }
+        if pendingForms.contains(where: { $0.sessionId == activeSession?.id }) { return "等待回答" + queued }
+        let entry = transcript.last { $0.role == .assistant && $0.streaming }
+        guard let tool = entry?.parts.last(where: { $0.kind == .tool && $0.status == .running }) else {
+            return (entry?.mode == .code ? "编程中" : "思考中") + queued
+        }
+        let phase = switch tool.toolName {
+        case "project_structure": "分析代码结构"
+        case "project_edit": "编辑文件"
+        case "project_test": "执行命令"
+        case "delegate_opencode": "委派 OpenCode"
+        case "mastra_workspace_read_file": "读取文件"
+        case "mastra_workspace_list_files": "浏览目录"
+        case "image_generate": "生成图片"
+        default: "执行工具"
+        }
+        return phase + queued
+    }
     /// Live generation speed in tok/s while streaming (chars/4 heuristic,
     /// identical to the Web workbench's SSE reducer); 0 when idle.
     public private(set) var liveTps: Double = 0

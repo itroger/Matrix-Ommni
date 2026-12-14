@@ -22,6 +22,7 @@ import {
   expandUserPath,
   type CoreConfig,
   type ModelRouter,
+  type ResolvedModel,
   type MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
@@ -240,11 +241,12 @@ export class OpenCodeV2Engine {
       modelTier?: ModelTier;
       localModelId?: string;
     },
+    parentModel?: ResolvedModel,
   ) {
     const workspacePath =
       session.workspacePath ?? resolve(expandUserPath(this.deps.config.OPENCODE_DEFAULT_WORKSPACE));
     const tier = options.modelTier ?? session.modelTier;
-    const resolved = this.deps.modelRouter.resolve(tier, "code", options.localModelId);
+    const resolved = parentModel ?? this.deps.modelRouter.resolve(tier, "code", options.localModelId);
 
     const opencodeHealth = await this.checkHealth();
     if (!opencodeHealth.ok) {
@@ -431,9 +433,10 @@ export class OpenCodeV2Engine {
     input: SendMessageRequest,
     assistantMessageId: string,
     signal: AbortSignal,
+    parentModel: ResolvedModel,
   ) {
     signal.throwIfAborted();
-    const { workspacePath, openCodeModel } = await this.prepareExecution(session, input);
+    const { workspacePath, openCodeModel } = await this.prepareExecution(session, input, parentModel);
     signal.throwIfAborted();
     const result = await runOpenCodeTurn({
       ...this.turnContext(),
@@ -597,7 +600,8 @@ export class OpenCodeV2Engine {
     if (!session.opencodeSessionId) return [];
     try {
       const client = await this.resolveClient();
-      return await listOpencodeForms(client, session.opencodeSessionId);
+      const forms = await listOpencodeForms(client, session.opencodeSessionId);
+      return forms.map(form => ({ ...form, sessionId: session.id }));
     } catch {
       return [];
     }

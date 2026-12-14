@@ -1,7 +1,7 @@
 import os from "node:os";
 import type { KeyBinding, TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
-import type { ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
+import { taskStatus, type ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
 import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { OpenCodeFsEntry } from "@matrix-agent/shared-types";
@@ -636,7 +636,10 @@ export function PromptComposer(props: PromptComposerProps) {
                 <box flexDirection="row" alignItems="center" gap={2}>
                   <KnightRiderSpinner active={true} width={8} />
                   <text fg={t().textBright} wrapMode="none">
-                    esc <Tone fg={t().textDim}>interrupt</Tone>
+                    {taskStatus({
+                      transcript: app.transcript(), activeSession: app.activeSession(),
+                      pendingApprovals: app.pendingApprovals(), pendingForms: app.pendingForms(), pendingTurns: app.pendingTurns(),
+                    })} · esc <Tone fg={t().textDim}>interrupt</Tone>
                     <Show when={app.liveTps() > 0}>
                       <Tone fg={t().textDim}> · {app.liveTps().toFixed(1)} tok/s</Tone>
                     </Show>

@@ -1,7 +1,7 @@
 "use client";
 
 import { CodeXml, Image as ImageIcon, Paperclip } from "lucide-react";
-import type { ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
+import { taskStatus, type ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
 import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/markdown-renderer";
 import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type {
@@ -134,6 +134,7 @@ export const Composer = memo(function Composer({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const turnMode = useOmniWorkbenchStore((s) => s.turnMode);
+  const phase = useOmniWorkbenchStore(taskStatus);
   const [wsOpen, setWsOpen] = useState(false);
   useEffect(() => {
     if (turnMode !== "code") setWsOpen(false);
@@ -1464,7 +1465,7 @@ export const Composer = memo(function Composer({
               ))}
             </span>
             <span className="text-ink-muted">
-              <strong className="font-medium text-ink">esc</strong> interrupt
+              <span role="status">{phase}</span> · <strong className="font-medium text-ink">esc</strong> 中断
               <LiveTpsText />
             </span>
           </div>

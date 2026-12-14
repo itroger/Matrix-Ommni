@@ -11,7 +11,7 @@ export interface TurnQueueDeps {
   /** Re-loads the session at execution time so deleted sessions are skipped. */
   getSession: (sessionId: string) => Promise<Session | null>;
   /** Persists the user message immediately before the engine turn starts. */
-  appendUserMessage: (session: Session, input: SendMessageRequest) => Promise<void>;
+  appendUserMessage: (session: Session, input: SendMessageRequest, turnId: string) => Promise<void>;
   /** Runs one engine turn. Must resolve/reject when the turn is finished. */
   runTurn: TurnRunner;
   /** Reports engine failures without aborting the rest of the queue. */
@@ -377,7 +377,7 @@ export class SessionTurnQueue {
     if (turn.appendUserMessageOverride) {
       await turn.appendUserMessageOverride(session);
     } else {
-      await this.deps.appendUserMessage(session, turn.input);
+      await this.deps.appendUserMessage(session, turn.input, turn.assistantMessageId);
     }
     if (turn.abortController.signal.aborted) return;
 

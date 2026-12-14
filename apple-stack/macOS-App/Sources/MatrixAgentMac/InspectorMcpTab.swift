@@ -62,7 +62,7 @@ extension SettingsDialog {
                 }
 
                 // Code engine: OpenCode MCP servers (Web McpPanel parity)
-                mcpSection("OpenCode MCP 服务器", subtitle: "代码模式读取 OpenCode 的 MCP 配置，而非 Matrix Chat 注册表") {
+                mcpSection("OpenCode MCP 服务器", subtitle: "仅用于委派及原生命令；日常编程由 Mastra 执行") {
                     HStack(spacing: 6) {
                         Spacer()
                         engineBadge(.code)
@@ -289,14 +289,11 @@ extension SettingsDialog {
         }
     }
 
-    /// Web engine `Badge` parity: active Chat reads "当前引擎" on a terracotta
-    /// badge, active Code on amber; the inactive engine shows its plain name
-    /// in the muted style.
     private func engineBadge(_ engine: InteractionMode) -> some View {
-        let active = store.mode == engine
+        let active = engine == .chat
         let tint: Color = engine == .chat ? palette.terracotta : palette.amber
         return badge(
-            active ? "当前引擎" : engine == .chat ? "Chat" : "Code",
+            active ? "Mastra 主控" : "可选委派",
             tint: tint,
             muted: !active
         )

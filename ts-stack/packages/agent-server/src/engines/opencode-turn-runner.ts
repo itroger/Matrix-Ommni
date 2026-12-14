@@ -510,7 +510,7 @@ export async function runOpenCodeTurn(
         const form = data.form as Record<string, unknown> | undefined;
         if (form) {
           const mapped = mapOpencodeForm(form);
-          ctx.bus.emit(session.id, "form.requested", { form: mapped });
+          ctx.bus.emit(session.id, "form.requested", { form: { ...mapped, sessionId: session.id } });
         }
         break;
       }

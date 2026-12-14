@@ -9,7 +9,6 @@ import {
 import { MatrixA2AHub } from "../a2a/mastra-a2a.ts";
 import { ApprovalGate } from "../approval/gate.ts";
 import { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-background-tasks.ts";
-import { MemoryBridge } from "../bridge/memory-bridge.ts";
 import { SSEEventBus } from "../bus/sse-bus.ts";
 import { MatrixDatasetsEngine } from "../datasets/mastra-datasets.ts";
 import { MastraChatEngine } from "../engines/mastra-engine.ts";
@@ -65,7 +64,6 @@ function bootstrapStandaloneMastra() {
     modelRouter,
     pool: store.getPool(),
   });
-  const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
   const evalsEngine = new MatrixEvalsEngine({ modelRouter });
   const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter });
   const voiceEngine = new MatrixVoiceEngine({ config });
@@ -122,7 +120,6 @@ function bootstrapStandaloneMastra() {
     memoryEngine,
     mcpHub,
     approvalGate,
-    memoryBridge,
     bus,
     workflowEngine,
     ragEngine,

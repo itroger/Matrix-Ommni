@@ -59,6 +59,7 @@ import {
 // Shared pure transcript/tool logic and the framework-agnostic SSE reducer
 // used by both the Web workbench and the CLI TUI.
 export * from "./omni-transcript.ts";
+export { taskStatus } from "./task-status.ts";
 export * from "./omni-sse-reducer.ts";
 export * from "./sse.ts";
 

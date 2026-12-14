@@ -85,6 +85,7 @@ export async function finalizeErroredTurn(
       content: snapshot.content,
       metadata: {
         engine: snapshot.engine,
+        turnId: snapshot.messageId,
         modelId: snapshot.modelId ?? "unknown",
         interrupted: false,
         error: { type: "ENGINE_EXECUTION_ERROR", message },

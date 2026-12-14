@@ -12,9 +12,12 @@
   - **本地文生图 / 图片编辑（mlx-imagegen）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 mflux 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/mastra/matrix/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
-  - **统一对话**：同一会话可交替聊天和处理项目。按每条消息的关键词、文件引用和编辑器上下文选择 Agent；`@chat`、`@code`、`/chat`、`/code` 只指定当前回合。工作区仅提供上下文，未绑定时编程请求会提示先选择目录。
+  - **统一对话**：同一会话可交替聊天、编程和生成图片。Web、macOS、iOS 在输入框的「+」中选择编程并绑定项目目录。CLI 可使用 `/chat`、`/code`、`@chat`、`@code` 指定本轮，或 `@opencode` 请求委派。API 使用 `turnMode`，缺省为聊天。
 
-- **同构双核后端（`ts-stack/packages/agent-server`）**
+- **Mastra 主控后端（`ts-stack/packages/agent-server`）**
+  - **回合与记忆**：Chat 与 Code 使用同一 Mastra 线程、Working Memory 和按配置开启的 Observational Memory。图片回合不注入对话记忆。模型网关统一选择 MLX、视觉通道或云端模型，委派沿用父回合的选择。消息元数据的 `turnId` 对应回合的 SSE messageId。
+  - **代码结构分析**：编程时可要求「列出 src/app.ts 的声明和调用位置」。只读工具 `project_structure` 使用 ast-grep 解析 JS、TS、JSX、TSX 和 Swift，支持按名称过滤，返回从 1 起算的行号；每次一个文件（≤512 KiB），最多 80 项。它不做跨文件类型推断。
+  - **执行状态**：四端区分排队、审批、问答、代码分析、编辑、命令执行与委派；原生编辑的有界统一补丁通过 `code.diff` 推送并随回复保存。
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
   - **Chat 内核（Mastra 全栈能力）**：
     - **Native Runtime + Memory**：真实 `Mastra` + `Agent.stream()` 运行时，内置持久化 `Working Memory`（用户画像）与 PostgreSQL 16 `pgvector`（2304 维本地嵌入）跨会话语义召回，提供 `memory_update_working_memory` / `memory_save_fact` / `memory_recall` 原生工具。

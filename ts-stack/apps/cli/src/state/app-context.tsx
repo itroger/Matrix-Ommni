@@ -108,6 +108,7 @@ export interface AppContextValue {
   replyApproval: (approvalId: string, decision: ApprovalDecision, reason?: string) => Promise<void>;
   /** OpenCode question forms awaiting an answer in the active session. */
   pendingForms: () => FormRequest[];
+  pendingTurns: () => number;
   replyForm: (
     formId: string,
     answer: Record<string, string | number | boolean | string[]>,
@@ -404,24 +405,10 @@ export function AppProvider(props: {
 
   const refreshStatus = async () => {
     const workspace = activeSession()?.workspacePath ?? props.options.directory;
-    const isCode = mode() === "code";
     const [h, tools, approvals, commands, skills, references, chatWorkspaceSkills] =
       await Promise.all([
         props.client.getHealth().catch(() => null),
-        isCode
-          ? props.client
-              .listOpenCodeMCP(workspace)
-              .then((servers): MCPToolSummary[] =>
-                servers.map((server) => ({
-                  name: server.title || server.name,
-                  serverId: server.name,
-                  description: `OpenCode MCP · ${server.status}`,
-                  riskLevel: "low",
-                  inputSchema: {},
-                })),
-              )
-              .catch(() => [])
-          : props.client.listMCPTools().catch(() => []),
+        props.client.listMCPTools().catch(() => []),
         props.client.listPendingApprovals().catch(() => []),
         props.client.listOpenCodeCommands(workspace).catch(() => []),
         props.client.listOpenCodeSkills(workspace).catch(() => []),
@@ -430,7 +417,7 @@ export function AppProvider(props: {
       ]);
     if (h) setHealth(h);
     setPendingApprovals(approvals);
-    if (mode() === (isCode ? "code" : "chat")) {
+    if ((activeSession()?.workspacePath ?? props.options.directory) === workspace) {
       setMcpTools(tools);
       setOpencodeCommands(commands);
       setOpencodeSkills(skills);
@@ -862,8 +849,12 @@ export function AppProvider(props: {
       ]);
 
       setIsRunning(true);
+      const prefix = /^[@/](code|chat)\s+([\s\S]+)$/i.exec(text);
+      const turnMode = prefix ? (prefix[1]!.toLowerCase() === "code" ? "code" : "chat")
+        : /^@opencode\s+/i.test(text) ? "code" : mode();
       const { messageId } = await props.client.sendMessage(current.id, {
-        content: text || "请查看附件。",
+        turnMode,
+        content: prefix?.[2] || text || "请查看附件。",
         platform: "cli",
         modelTier: modelTier(),
         ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
@@ -1007,6 +998,7 @@ export function AppProvider(props: {
     pendingApprovals,
     replyApproval,
     pendingForms,
+    pendingTurns,
     replyForm,
     cancelForm,
     isRunning,

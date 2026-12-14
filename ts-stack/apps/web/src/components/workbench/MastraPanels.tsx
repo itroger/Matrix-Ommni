@@ -1558,9 +1558,7 @@ export function McpPanel({
               聊天模式加载的 MCP 工具注册表
             </p>
           </div>
-          <Badge variant={mode === "chat" ? "chat" : "muted"}>
-            {mode === "chat" ? "当前引擎" : "Chat"}
-          </Badge>
+          <Badge variant="chat">Mastra 主控</Badge>
         </div>
 
         {mcpTools.length === 0 ? (
@@ -1606,13 +1604,11 @@ export function McpPanel({
           <div>
             <h3 className="text-xs font-semibold text-ink">OpenCode MCP 服务器</h3>
             <p className="mt-0.5 text-[11px] text-ink-dim">
-              代码模式读取 OpenCode 的 MCP 配置，而非 Matrix Chat 注册表
+              仅用于委派及原生命令；日常编程由 Mastra 执行
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            <Badge variant={mode === "code" ? "code" : "muted"}>
-              {mode === "code" ? "当前引擎" : "Code"}
-            </Badge>
+            <Badge variant="muted">可选委派</Badge>
             <Button
               variant="ghost"
               size="icon"

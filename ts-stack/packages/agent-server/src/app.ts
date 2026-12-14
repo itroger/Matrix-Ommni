@@ -284,7 +284,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     memoryEngine,
     mcpHub,
     approvalGate,
-    memoryBridge,
     bus,
     workflowEngine,
     ragEngine,
@@ -323,7 +322,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // the previous prompt's stream into the new assistant message).
   const turns = new SessionTurnQueue({
     getSession: (sessionId) => store.getSession(sessionId),
-    appendUserMessage: async (session, input) => {
+    appendUserMessage: async (session, input, turnId) => {
       await store.appendMessage({
         sessionId: session.id,
         role: "user",
@@ -334,6 +333,8 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         // them in the transcript and later turns keep the full user input.
         metadata: {
           engine: "mastra",
+          turnId,
+          turnMode: input.turnMode ?? "chat",
           ...(input.context ? { context: input.context } : {}),
           ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         },
@@ -342,10 +343,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     runTurn: (session, input, assistantMessageId, signal) => {
       const turn = routeTurn(input);
       if (turn.mode === "code" && !session.workspacePath) throw new Error("请先选择项目工作区");
-      if (turn.mode === "code") {
-        return opencodeEngine.handleMessage({ ...session, mode: "code" }, input, assistantMessageId, signal);
-      }
-      return mastraEngine.handleMessage({ ...session, mode: "chat" }, input, assistantMessageId, signal);
+      return mastraEngine.handleMessage({ ...session, mode: turn.mode }, turn.input, assistantMessageId, signal, opencodeEngine);
     },
     onTurnError: async (sessionId, err) => {
       // Persist the failed turn's partial output BEFORE the `error` event

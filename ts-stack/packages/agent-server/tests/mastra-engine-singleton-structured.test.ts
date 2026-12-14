@@ -225,7 +225,6 @@ function createTestHarness(options?: {
     memoryEngine: memoryEngine as any,
     mcpHub: mcpHub as any,
     approvalGate: { requireApproval: async () => ({ approved: options?.approved ?? true }) } as any,
-    memoryBridge: { getPromptContext: async () => "" } as any,
     bus,
   });
 
@@ -273,7 +272,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
   test("Code edits a real file with delegation off and no OpenCode client", async () => {
     const root = mkdtempSync(join(tmpdir(), "matrix-agent-"));
     try {
-      const { engine, records } = createTestHarness({
+      const { engine, records, appendedMessages } = createTestHarness({
         delegation: "off",
         localResponse: (_, index) => index === 0 ? "CALL_EDIT" : "done",
       });
@@ -281,6 +280,14 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
       await engine.handleMessage({ ...session, workspacePath: root, mode: "code" },
         { platform: "cli", content: "create demo.ts" }, "edit");
       expect(records[0]!.toolNames).not.toContain("delegate_opencode");
+      expect(records[0]!.toolNames).toContain("project_structure");
+      expect(appendedMessages[0]).toMatchObject({ metadata: {
+        turnId: "edit", turnMode: "code", engine: "mastra",
+        diffs: [{ filePath: "demo.ts", additions: 1, deletions: 0, status: "added" }],
+      } });
+      await engine.handleMessage(session, { platform: "cli", content: "summarize the change" }, "chat");
+      expect(records.at(-1)!.promptText).toContain("create demo.ts");
+      expect(records.at(-1)!.toolNames).not.toContain("project_edit");
       expect(readFileSync(join(root, "demo.ts"), "utf8")).toBe("export const value = 1;");
     } finally {
       rmSync(root, { recursive: true, force: true });

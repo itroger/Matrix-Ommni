@@ -25,6 +25,13 @@ public struct MatrixIOSWorkbenchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 transcriptList
+                if store.isRunning {
+                    Label(store.taskStatus, systemImage: "waveform")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                }
                 Divider()
                 inputBar
             }
@@ -118,18 +125,127 @@ public struct MatrixIOSWorkbenchView: View {
                 approvalSheet(approval)
                     .presentationDetents([.medium])
             }
-            .onChange(of: store.isRunning) { _, running in
+            .sheet(item: Binding(
+                get: { store.pendingApprovals.isEmpty ? store.pendingForms.first { $0.sessionId == store.activeSession?.id } : nil },
+                set: { _ in }
+            )) { request in
+                TaskQuestionSheet(store: store, request: request)
+                    .id(request.id)
+                    .interactiveDismissDisabled()
+            }
+            .onChange(of: store.isRunning ? store.taskStatus : nil) { _, status in
                 Task {
-                    if running {
+                    if let status {
                         await liveActivity.startOrUpdate(
                             sessionTitle: store.activeSession?.title ?? "Matrix Agent",
-                            statusLabel: "正在推理...",
-                            mode: store.mode
+                            statusLabel: status,
+                            mode: store.transcript.last(where: { $0.streaming })?.mode ?? store.mode
                         )
                     } else {
                         await liveActivity.end()
                     }
                 }
+            }
+        }
+    }
+
+    private struct TaskQuestionSheet: View {
+        let store: OmniSessionStore
+        let request: FormRequest
+        @State private var answers: [String: FormAnswerValue] = [:]
+        @State private var error: String?
+        @State private var sending = false
+
+        var body: some View {
+            NavigationStack {
+                Form {
+                    ForEach(request.fields.filter { $0.hidden != true }, id: \.key) { field in
+                        Section(field.title ?? field.key) {
+                            if let description = field.description { Text(description).foregroundStyle(.secondary) }
+                            control(field)
+                        }
+                    }
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+                .navigationTitle(request.title)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { Task { await store.cancelForm(request.id) } }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("提交") { submit() }
+                    }
+                }
+                .disabled(sending)
+                .onAppear {
+                    for field in request.fields {
+                        if let value = field.default { answers[field.key] = value }
+                        else if field.type == "boolean" { answers[field.key] = .bool(false) }
+                        else if field.type == "multiselect" { answers[field.key] = .list([]) }
+                    }
+                }
+            }
+        }
+
+        @ViewBuilder private func control(_ field: FormField) -> some View {
+            let key = field.key
+            if field.type == "boolean" {
+                Toggle("是", isOn: Binding(get: { answers[key] == .bool(true) }, set: { answers[key] = .bool($0) }))
+            } else if field.type == "external" {
+                Text(field.url ?? "").textSelection(.enabled)
+            } else if let options = field.options, !options.isEmpty {
+                ForEach(options, id: \.value) { option in
+                    let multi = field.type == "multiselect"
+                    let values = selection(key)
+                    let selected = multi ? values.contains(option.value) : answers[key] == .text(option.value)
+                    Button {
+                        if multi {
+                            answers[key] = .list(selected ? values.filter { $0 != option.value } : values + [option.value])
+                        } else { answers[key] = .text(option.value) }
+                    } label: {
+                        Label(option.label, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+            } else {
+                TextField(field.placeholder ?? "请输入", text: Binding(get: {
+                    if case .text(let value) = answers[key] { return value }
+                    if case .number(let value) = answers[key] { return String(value) }
+                    return ""
+                }, set: { answers[key] = .text($0) }))
+            }
+        }
+
+        private func selection(_ key: String) -> [String] {
+            if case .list(let values) = answers[key] { return values }
+            return []
+        }
+
+        private func submit() {
+            var result: [String: FormAnswerValue] = [:]
+            for field in request.fields where field.type != "external" {
+                var value = answers[field.key]
+                if case .text(let text) = value {
+                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value = nil }
+                    else if field.type == "integer" || field.type == "number" {
+                        guard let number = Double(text), number.isFinite,
+                              field.type != "integer" || number.rounded() == number else {
+                            error = "请输入有效数字：\(field.title ?? field.key)"
+                            return
+                        }
+                        value = .number(number)
+                    }
+                }
+                if field.required == true && (value == nil || value == .list([])) {
+                    error = "请填写：\(field.title ?? field.key)"
+                    return
+                }
+                result[field.key] = value
+            }
+            sending = true
+            Task {
+                defer { sending = false }
+                do { try await store.replyForm(request.id, answer: result) }
+                catch { self.error = error.localizedDescription }
             }
         }
     }

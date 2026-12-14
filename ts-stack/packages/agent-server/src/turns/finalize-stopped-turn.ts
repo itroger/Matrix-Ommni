@@ -80,6 +80,7 @@ export function createStoppedTurnFinalizer(
               content,
               metadata: {
                 engine: snapshot.engine,
+                turnId: snapshot.messageId,
                 modelId,
                 interrupted: true,
                 ...(parts.length ? { parts, partsVersion: 1 } : {}),
@@ -87,6 +88,7 @@ export function createStoppedTurnFinalizer(
               },
             });
             bus.emit(sessionId, "message.completed", {
+              mode: snapshot.mode ?? session.mode,
               messageId: snapshot.messageId,
               engine: snapshot.engine,
               modelId,

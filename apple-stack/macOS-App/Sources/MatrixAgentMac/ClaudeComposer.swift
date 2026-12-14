@@ -1467,6 +1467,7 @@ public struct ClaudeComposerCard: View {
             if store.isRunning {
                 HStack(spacing: 8) {
                     StreamingDots(tint: store.mode == .code ? palette.amber : palette.terracotta)
+                    Text(store.taskStatus).font(.caption).foregroundStyle(palette.inkMuted)
                     (
                         Text("esc")
                             .fontWeight(.medium)
