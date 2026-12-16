@@ -269,3 +269,41 @@ Last updated: 2026-12-17
   - **实际改动**: 明确普通 Chat/Code 统一走 Mastra 主循环，OpenCode 仅作为可选执行器；工具委派使用一次性临时会话并立即清理，仅显式 `sessions/:id/command` 与 `sessions/:id/skill`（resume）可创建/复用持久化原生会话；补充绑定关系、标题/删除/截断同步、MemoryBridge 蒸馏边界、审批/表单、离线门禁、并发与历史权威契约及非目标。
   - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/opencode-routes.test.ts packages/agent-server/tests/opencode-engine-no-fallback.test.ts packages/agent-server/tests/opencode-capabilities.test.ts`
   - **验证结果**: 通过。
+
+## 第五阶段 - 提升本地 Agent 质量
+
+- [x] 动态工具加载
+  - **修改文件**: `ts-stack/packages/agent-server/src/mastra/tools/tool-loader.ts`, `src/mastra/agents/chat-agent.ts`, `src/engines/turn-toolsets.ts`, `src/engines/mastra-engine.ts`, `tests/dynamic-tool-loading.test.ts`
+  - **实际改动**: 在 Mastra 原生动态 `tools`/`toolsets` 钩子上增加按模型 `maxTools`/`supportsTools` 与中英文查询相关性裁剪的工具选择器；Chat 常驻 memory 工具、Code 常驻 project/workspace/delegate 工具，多个 toolset 共享同一预算。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/dynamic-tool-loading.test.ts packages/agent-server/tests/mastra-engine-singleton-structured.test.ts`
+  - **验证结果**: 通过（既有引擎集成测试断言全部保持兼容）。
+- [x] 动态上下文预算
+  - **修改文件**: `ts-stack/packages/agent-server/src/mastra/context/context-budget.ts`, `src/mastra/context/turn-context.ts`, `src/mastra/agents/chat-agent.ts`, `src/mastra/agents/code-agent.ts`, `src/engines/mastra-engine.ts`, `tests/model-profile.test.ts`
+  - **实际改动**: 基于模型档案计算 `contextWindow * safetyRatio - outputReserve - instructions - toolSchema` 的每回合 `promptTokenLimit`，通过 `RequestContext.contextBudget` 注入原生 `MatrixTokenLimiter`，并动态推导输出 token 上限。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/model-profile.test.ts packages/agent-server/tests/mastra-memory.test.ts`
+  - **验证结果**: 通过。
+- [x] 本地模型能力档案
+  - **修改文件**: `ts-stack/packages/core-infra/src/llm/model-profile.ts`, `src/llm/model-router.ts`, `src/index.ts`, `ts-stack/packages/agent-server/src/engines/model-metadata.ts`, `src/routes/core-routes.ts`, `src/runtime.ts`, `tests/model-profile.test.ts`
+  - **实际改动**: 新增内置 + `/models` 元数据 + OpenAI 兼容缓存的能力档案（上下文、输出、工具/多模态/推理能力、`maxTools`、安全比例），`ModelRouter.resolve()` 附带档案，`/models` 响应暴露 `profiles`，启动时后台预热元数据缓存。
+  - **验证命令**: `cd ts-stack && bunx tsc --noEmit -p packages/core-infra/tsconfig.json && bunx tsc --noEmit -p packages/agent-server/tsconfig.json`
+  - **验证结果**: 通过。
+- [x] 本地模型专项评测集
+  - **修改文件**: `ts-stack/evals/local-model-suite.json`, `ts-stack/packages/agent-server/src/evals/local-quality-suites.ts`, `ts-stack/scripts/evaluate-local-models.ts`, `tests/local-quality-suites.test.ts`
+  - **实际改动**: 建立 16 个确定性本地模型专项用例（中英文/推理/代码/JSON/长上下文/记忆/工具选择/安全/多模态），支持离线校验、录制输出评分与 `--live` 本地 MLX 评分。
+  - **验证命令**: `bun run ts-stack/scripts/evaluate-local-models.ts --json`
+  - **验证结果**: 通过（16 cases / 10 categories，ID 唯一）。
+- [x] 工具调用可靠性评测
+  - **修改文件**: `ts-stack/evals/tool-calling-suite.json`, `ts-stack/scripts/evaluate-tool-calling.ts`, `tests/local-quality-suites.test.ts`
+  - **实际改动**: 建立 15 个用例 / 8 个工具定义的工具调用评测集，校验工具选择、参数 schema/enum/类型、禁止工具、无工具场景、幻觉工具、重复调用循环与审批元数据；支持离线动态加载可发现率校验、`--traces` 与 `--live`。
+  - **验证命令**: `bun run ts-stack/scripts/evaluate-tool-calling.ts --json`
+  - **验证结果**: 通过（动态加载可发现率 `1.0`）。
+- [x] RAG 与记忆效果评测
+  - **修改文件**: `ts-stack/evals/rag-memory-suite.json`, `ts-stack/scripts/evaluate-rag-memory.ts`, `tests/local-quality-suites.test.ts`
+  - **实际改动**: 建立 12 文档 / 12 查询 RAG 评测集与 8 记录 / 7 查询记忆评测集（含过期偏好去重与 thread 隔离），离线 Hash 基线与 `--live` 神经 Embedding 两种模式，输出 Recall@5/10、Precision@5、MRR、nDCG@5、forbiddenHitRate 与延迟。
+  - **验证命令**: `bun run ts-stack/scripts/evaluate-rag-memory.ts --json`
+  - **验证结果**: 通过；离线确定性基线 RAG Recall@5/MRR/nDCG@5 = `1.0`、Memory Recall@5/MRR = `1.0`、forbiddenHitRate = `0.0`；真实 `--live` 未启动本地模型服务，如实标注未测量。
+- [x] 第五阶段文档与 CI
+  - **修改文件**: `docs/refactor/11-local-agent-quality.md`, `.github/workflows/ci.yml`
+  - **实际改动**: 汇总六项能力实现、评测集说明、验证命令与实测结果；在 CI 的 TS 测试任务中增加三套离线质量评测校验步骤。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/model-profile.test.ts packages/agent-server/tests/dynamic-tool-loading.test.ts packages/agent-server/tests/local-quality-suites.test.ts` 与三条离线评测脚本。
+  - **验证结果**: 通过。

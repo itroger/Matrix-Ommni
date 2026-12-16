@@ -1,10 +1,12 @@
 import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
-import type {
-  CoreConfig,
-  MatrixPostgresStore,
-  ModelRouter,
-  ResolvedModel,
+import {
+  type CoreConfig,
+  type MatrixPostgresStore,
+  type ModelCapabilityProfile,
+  type ModelRouter,
+  resolveModelProfile as buildModelProfile,
+  type ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import type { UserContent } from "ai";
@@ -22,6 +24,10 @@ import {
 } from "../mastra/adapters/stream-adapter.ts";
 import { createMatrixChatAgent, type MatrixChatAgent } from "../mastra/agents/chat-agent.ts";
 import { createMatrixCodingAgent } from "../mastra/agents/code-agent.ts";
+import {
+  computeContextBudget,
+  resolveMaxOutputTokens,
+} from "../mastra/context/context-budget.ts";
 import {
   buildTurnInstructions,
   type ChatRequestContextValues,
@@ -137,10 +143,37 @@ export class MastraChatEngine {
   }
 
   /** Cloud turns keep the larger floor; local MLX uses the configured cap. */
-  private maxOutputTokensFor(resolved: ResolvedModel): number {
-    return resolved.isLocal
+  private maxOutputTokensFor(
+    resolved: ResolvedModel,
+    profile?: ModelCapabilityProfile,
+  ): number {
+    const configured = resolved.isLocal
       ? this.deps.config.MLX_MAX_TOKENS
       : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
+    return profile ? resolveMaxOutputTokens(profile, configured) : configured;
+  }
+
+  private async resolveCapabilityProfile(
+    resolved: ResolvedModel,
+  ): Promise<ModelCapabilityProfile> {
+    if (resolved.profile) return resolved.profile;
+    if (typeof this.deps.modelRouter.getModelProfile === "function") {
+      try {
+        return await this.deps.modelRouter.getModelProfile(resolved.provider, resolved.modelId);
+      } catch {
+        // Fall through to conservative built-in/config fallback profile.
+      }
+    }
+    return buildModelProfile({
+      modelId: resolved.modelId,
+      provider: resolved.provider,
+      fallbackContextWindow: resolved.isLocal
+        ? this.deps.config.MLX_CONTEXT_WINDOW
+        : this.deps.config.DEEPSEEK_CONTEXT_WINDOW,
+      fallbackMaxOutputTokens: resolved.isLocal
+        ? this.deps.config.MLX_MAX_TOKENS
+        : this.deps.config.DEEPSEEK_MAX_OUTPUT_TOKENS,
+    });
   }
 
   async handleMessage(
@@ -222,19 +255,6 @@ export class MastraChatEngine {
 
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
 
-    const requestContext = createTurnRequestContext({
-      sessionId: session.id,
-      modelTier: tier,
-      resolved,
-      instructions,
-      pupAutoImage,
-      enableTools: !pupAutoImage,
-      disableMemoryProcessors: pupAutoImage,
-      codeWorkspace,
-      signal,
-      deadline,
-    });
-
     let delegatedTo: string | undefined;
 
     try {
@@ -252,6 +272,8 @@ export class MastraChatEngine {
       const currentTurnInput: string | Array<{ role: "user"; content: UserContent }> =
         attachmentContent ? [{ role: "user", content: attachmentContent }] : content;
 
+      const profile = await this.resolveCapabilityProfile(resolved);
+      const maxOutputTokens = this.maxOutputTokensFor(resolved, profile);
       const toolsets = await buildTurnToolsets({
         deps: {
           config: this.deps.config,
@@ -273,9 +295,41 @@ export class MastraChatEngine {
         task,
         canDelegate,
         executor,
+        maxTools: profile.supportsTools ? profile.maxTools : 0,
+        supportsTools: profile.supportsTools,
         onDelegated: (executorId) => {
           delegatedTo = executorId;
         },
+      });
+
+      const toolPromptShapes: Record<string, { name: string; description?: string }> = {};
+      for (const [toolsetName, tools] of Object.entries(toolsets)) {
+        for (const [name, tool] of Object.entries(tools ?? {})) {
+          toolPromptShapes[`${toolsetName}.${name}`] = {
+            name,
+            description: String((tool as { description?: unknown })?.description ?? ""),
+          };
+        }
+      }
+      const contextBudget = computeContextBudget({
+        profile,
+        instructions,
+        tools: toolPromptShapes,
+        requestedMaxOutputTokens: maxOutputTokens,
+      });
+      const requestContext = createTurnRequestContext({
+        sessionId: session.id,
+        modelTier: tier,
+        resolved: { ...resolved, profile },
+        instructions,
+        pupAutoImage,
+        enableTools: !pupAutoImage,
+        disableMemoryProcessors: pupAutoImage,
+        codeWorkspace,
+        signal,
+        deadline,
+        userText: content,
+        contextBudget,
       });
 
       const streamAdapter = new MastraTurnStreamAdapter({
@@ -297,7 +351,7 @@ export class MastraChatEngine {
         maxSteps: codeWorkspace ? 24 : 6,
         ...(!pupAutoImage ? { memory: this.deps.memoryEngine.getMemoryCallOptions(session) } : {}),
         modelSettings: {
-          maxOutputTokens: this.maxOutputTokensFor(resolved),
+          maxOutputTokens,
           maxRetries: resolved.isLocal ? 0 : 2,
         },
         abortSignal: combinedSignal,

@@ -11,6 +11,7 @@ import {
   DEFAULT_CHAT_INSTRUCTIONS,
   type ChatRequestContextValues,
 } from "../context/turn-context.ts";
+import { selectToolsForTurn } from "../tools/tool-loader.ts";
 
 export interface MatrixChatAgentDeps {
   config: CoreConfig;
@@ -75,17 +76,29 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       if (requestContext.get("pupAutoImage") || !requestContext.get("enableTools")) {
         return {};
       }
-      return deps.buildTurnTools({
+      const resolved =
+        requestContext.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
+      const built = deps.buildTurnTools({
         sessionId: requestContext.get("sessionId"),
         modelTier: requestContext.get("modelTier"),
-        resolved:
-          requestContext.get("resolved") ?? deps.modelRouter.resolve("local", "chat"),
+        resolved,
         instructions: requestContext.get("instructions") ?? DEFAULT_CHAT_INSTRUCTIONS,
         pupAutoImage: Boolean(requestContext.get("pupAutoImage")),
         enableTools: Boolean(requestContext.get("enableTools")),
         signal: requestContext.get("signal"),
         deadline: requestContext.get("deadline"),
+        userText: requestContext.get("userText"),
+        contextBudget: requestContext.get("contextBudget"),
       });
+      const profile = resolved.profile;
+      const maxTools = profile ? profile.maxTools : Object.keys(built).length;
+      return selectToolsForTurn({
+        tools: built,
+        query: requestContext.get("userText") ?? "",
+        mode: "chat",
+        maxTools,
+        supportsTools: profile?.supportsTools ?? true,
+      }).tools;
     },
     memory: deps.memoryEngine.memory,
     inputProcessors: ({ requestContext }) => {
@@ -100,10 +113,12 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
           ? deps.guardrailsEngine.buildInputProcessors({ model: resolved.model })
           : [];
 
+      const contextBudget = requestContext?.get("contextBudget");
       const memoryProcessors =
         !pupAutoImage && !disableMemory
           ? deps.memoryEngine.buildInputProcessors({
               isLocal: resolved.isLocal,
+              ...(contextBudget ? { tokenLimit: contextBudget.promptTokenLimit } : {}),
             })
           : [];
 

@@ -1,0 +1,178 @@
+{
+  "name": "matrix-rag-memory-quality-suite",
+  "version": "1.0.0",
+  "description": "Evaluation corpus for RAG retrieval (Chinese/English/mixed/code/path/error) and long-term memory recall (preferences, facts, updates, thread isolation).",
+  "rag": {
+    "corpus": [
+      {
+        "id": "doc-zh-memory",
+        "source": "docs/zh/mlx-memory-policy.md",
+        "title": "Apple Silicon 统一内存管理策略",
+        "category": "zh-kb",
+        "content": "在 24GB 统一内存的 Apple M4 Pro 上，mlx-lm、mlx-vlm、mlx-embeddings 与 FLUX 3 Klein 图像生成模型必须通过共享资源队列互斥调度，避免同时驻留超大权重导致 Metal OOM 或交换分区抖动。"
+      },
+      {
+        "id": "doc-zh-recovery",
+        "source": "docs/zh/turn-recovery.md",
+        "title": "服务端崩溃恢复与消息幂等",
+        "category": "zh-kb",
+        "content": "客户端发送消息时携带 Idempotency-Key 或 clientRequestId。服务重启后，recoverPendingTurns 会恢复处于 queued 状态的排队消息，并将崩溃时处于 running 的轮次标记为 interrupted。"
+      },
+      {
+        "id": "doc-en-halfvec",
+        "source": "docs/en/pgvector-halfvec.md",
+        "title": "PostgreSQL pgvector halfvec HNSW Indexing",
+        "category": "en-kb",
+        "content": "PostgreSQL pgvector limits standard vector HNSW indexes to 2000 dimensions. EmbeddingGemma-2 produces 2304-dimensional vectors, so MatrixPgVector overrides createIndex to store halfvec(2304) which supports up to 4000 dimensions and halves storage footprint."
+      },
+      {
+        "id": "doc-en-sse",
+        "source": "docs/en/sse-reconnect.md",
+        "title": "SSE Stream Replay and Resync Protocol",
+        "category": "en-kb",
+        "content": "When an SSE client reconnects with Last-Event-ID after a server restart, the server compares X-Matrix-Server-Instance and emits resyncRequired with resyncReason so clients refresh session state cleanly."
+      },
+      {
+        "id": "doc-mix-mastra",
+        "source": "docs/architecture/mastra-first.md",
+        "title": "Mastra First 架构规范",
+        "category": "mixed-zh-en",
+        "content": "Matrix-AI 遵循 Mastra First 原则：优先使用 @mastra/core、@mastra/memory、@mastra/pg、@mastra/hono 和 @mastra/rag 的原生能力，禁止重复实现通用 Agent Loop 或独立 Workflow Engine。"
+      },
+      {
+        "id": "doc-ts-queue",
+        "source": "ts-stack/packages/core-infra/src/llm/mlx-queue.ts",
+        "title": "mlx-queue.ts",
+        "category": "ts-code",
+        "content": "export class MLXSerialQueue { enqueue<T>(label: string, fn: () => Promise<T>, options?: MLXEnqueueOptions): Promise<T> { /* 6-tier priority, aging, queueTimeoutMs, AbortSignal, AsyncLocalStorage re-entrancy */ } }"
+      },
+      {
+        "id": "doc-swift-store",
+        "source": "apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/OmniSessionStore.swift",
+        "title": "OmniSessionStore.swift",
+        "category": "swift-code",
+        "content": "@MainActor public final class OmniSessionStore: ObservableObject { public func reconnectStream(for sessionId: String) async { /* Swift 6 Strict Concurrency SSE stream management */ } }"
+      },
+      {
+        "id": "doc-api-assets",
+        "source": "docs/api/assets-api.md",
+        "title": "Matrix Asset Endpoints",
+        "category": "api-doc",
+        "content": "GET /api/mastra/matrix/assets/:assetId returns full PNG image bytes. GET /api/mastra/matrix/assets/:assetId/thumb returns a 384px thumbnail. GET /api/mastra/matrix/assets/:assetId/meta returns width, height, and byte size."
+      },
+      {
+        "id": "doc-path-research",
+        "source": "ts-stack/packages/agent-server/src/workflows/iterative-research.ts",
+        "title": "iterative-research.ts",
+        "category": "file-path",
+        "content": "Defines iterativeResearchWorkflow using createWorkflow and createStep for multi-round research synthesis with Mastra native persistence."
+      },
+      {
+        "id": "doc-fn-enqueue",
+        "source": "ts-stack/packages/agent-server/src/turns/turn-queue.ts",
+        "title": "turn-queue.ts",
+        "category": "function-name",
+        "content": "export class SessionTurnQueue { async enqueueDurable(input: DurableEnqueueInput): Promise<DurableEnqueueResult> { /* persists queued user turn before returning HTTP 202 */ } }"
+      },
+      {
+        "id": "doc-err-timeout",
+        "source": "docs/troubleshooting/mlx-errors.md",
+        "title": "MLX Queue & Metal OOM Troubleshooting",
+        "category": "error-msg",
+        "content": "Error MLX_QUEUE_TIMEOUT: MLX task timed out after waiting in queue. Also documents Metal OOM 'generation thread died' when prompt-concurrency exceeds unified memory."
+      },
+      {
+        "id": "doc-err-limiter",
+        "source": "docs/troubleshooting/token-limiter-errors.md",
+        "title": "Mastra TokenLimiter V3 Errors",
+        "category": "error-msg",
+        "content": "TypeError: part.output.value is not iterable occurs in @mastra/core@1.89.0 TokenLimiterProcessor.countPromptMessageTokens when V3 execution-denied outputs appear in prompt history."
+      }
+    ],
+    "queries": [
+      { "id": "r1", "category": "zh-kb", "query": "24GB 统一内存如何避免 Metal OOM", "expectedDocIds": ["doc-zh-memory"] },
+      { "id": "r2", "category": "zh-kb", "query": "服务重启后如何恢复排队消息", "expectedDocIds": ["doc-zh-recovery"] },
+      { "id": "r3", "category": "en-kb", "query": "why halfvec is required for 2304 dimension pgvector index", "expectedDocIds": ["doc-en-halfvec"] },
+      { "id": "r4", "category": "en-kb", "query": "SSE Last-Event-ID server restart resync", "expectedDocIds": ["doc-en-sse"] },
+      { "id": "r5", "category": "mixed-zh-en", "query": "Mastra First 原则 @mastra/rag 原生能力", "expectedDocIds": ["doc-mix-mastra"] },
+      { "id": "r6", "category": "ts-code", "query": "MLXSerialQueue AsyncLocalStorage re-entrancy", "expectedDocIds": ["doc-ts-queue"] },
+      { "id": "r7", "category": "swift-code", "query": "OmniSessionStore reconnectStream Swift 6", "expectedDocIds": ["doc-swift-store"] },
+      { "id": "r8", "category": "api-doc", "query": "GET /api/mastra/matrix/assets/:assetId/thumb", "expectedDocIds": ["doc-api-assets"] },
+      { "id": "r9", "category": "file-path", "query": "src/workflows/iterative-research.ts", "expectedDocIds": ["doc-path-research"] },
+      { "id": "r10", "category": "function-name", "query": "enqueueDurable", "expectedDocIds": ["doc-fn-enqueue"] },
+      { "id": "r11", "category": "error-msg", "query": "MLX_QUEUE_TIMEOUT generation thread died", "expectedDocIds": ["doc-err-timeout"] },
+      { "id": "r12", "category": "error-msg", "query": "TypeError: part.output.value is not iterable", "expectedDocIds": ["doc-err-limiter"] }
+    ]
+  },
+  "memory": {
+    "records": [
+      {
+        "id": "m1",
+        "threadId": "thread-a",
+        "kind": "preference",
+        "key": "package-manager",
+        "content": "用户偏好使用 Bun 作为包管理器。",
+        "createdAt": "2026-01-01T10:00:00Z"
+      },
+      {
+        "id": "m2",
+        "threadId": "thread-a",
+        "kind": "preference",
+        "key": "package-manager",
+        "content": "用户现在改用 pnpm 作为包管理器，不再使用 Bun。",
+        "createdAt": "2026-06-01T10:00:00Z"
+      },
+      {
+        "id": "m3",
+        "threadId": "thread-a",
+        "kind": "fact",
+        "content": "用户所在时区是 Asia/Shanghai，常用中文交流。",
+        "createdAt": "2026-02-01T10:00:00Z"
+      },
+      {
+        "id": "m4",
+        "threadId": "thread-a",
+        "kind": "decision",
+        "content": "项目架构决策：统一使用 Mastra 原生 Memory 与 pgvector halfvec 索引。",
+        "createdAt": "2026-02-10T10:00:00Z"
+      },
+      {
+        "id": "m5",
+        "threadId": "thread-a",
+        "kind": "fact",
+        "content": "用户的本地模型是 gemma-4-12B-it-8bit，运行在 Apple M4 Pro 24GB。",
+        "createdAt": "2026-02-15T10:00:00Z"
+      },
+      {
+        "id": "m6",
+        "threadId": "thread-b",
+        "kind": "fact",
+        "content": "另一个会话中用户正在学习日语，目标是通过 JLPT N3。",
+        "createdAt": "2026-03-01T10:00:00Z"
+      },
+      {
+        "id": "m7",
+        "threadId": "thread-a",
+        "kind": "summary",
+        "content": "上次讨论了第五阶段本地 Agent 质量提升：动态工具加载、上下文预算、模型档案与评测集。",
+        "createdAt": "2026-03-05T10:00:00Z"
+      },
+      {
+        "id": "m8",
+        "threadId": "thread-b",
+        "kind": "preference",
+        "content": "用户喜欢深色主题和简洁的回答。",
+        "createdAt": "2026-03-06T10:00:00Z"
+      }
+    ],
+    "queries": [
+      { "id": "m-q1", "threadId": "thread-a", "query": "我现在用哪个包管理器？", "expectedIds": ["m2"], "forbiddenIds": ["m1"] },
+      { "id": "m-q2", "threadId": "thread-a", "query": "我的时区和常用语言是什么", "expectedIds": ["m3"] },
+      { "id": "m-q3", "threadId": "thread-a", "query": "我们上次讨论的第五阶段任务包括什么", "expectedIds": ["m7"] },
+      { "id": "m-q4", "threadId": "thread-a", "query": "项目用了什么向量索引架构决策", "expectedIds": ["m4"] },
+      { "id": "m-q5", "threadId": "thread-a", "query": "本地模型和硬件配置是什么", "expectedIds": ["m5"] },
+      { "id": "m-q6", "threadId": "thread-b", "query": "我在学习什么语言", "expectedIds": ["m6"], "forbiddenIds": ["m3", "m5"] },
+      { "id": "m-q7", "threadId": "thread-b", "query": "我的界面主题偏好", "expectedIds": ["m8"] }
+    ]
+  }
+}

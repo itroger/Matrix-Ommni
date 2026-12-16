@@ -4,6 +4,7 @@ import type { ModelRouter, ResolvedModel } from "@matrix-agent/core-infra";
 import type { MatrixGuardrailsEngine } from "../../guardrails/mastra-guardrails.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
+import type { ContextBudget } from "../context/context-budget.ts";
 
 export interface MatrixCodingAgentDeps {
   modelRouter: ModelRouter;
@@ -32,9 +33,13 @@ export function createMatrixCodingAgent(deps: MatrixCodingAgentDeps): Agent {
       const resolved =
         (requestContext?.get("resolved") as ResolvedModel | undefined) ??
         deps.modelRouter.resolve("local", "code");
+      const contextBudget = requestContext?.get("contextBudget") as ContextBudget | undefined;
       return [
         ...(deps.guardrailsEngine?.buildInputProcessors({ model: resolved.model }) ?? []),
-        ...deps.memoryEngine.buildInputProcessors({ isLocal: resolved.isLocal }),
+        ...deps.memoryEngine.buildInputProcessors({
+          isLocal: resolved.isLocal,
+          ...(contextBudget ? { tokenLimit: contextBudget.promptTokenLimit } : {}),
+        }),
       ];
     },
     outputProcessors: ({ requestContext }) => {

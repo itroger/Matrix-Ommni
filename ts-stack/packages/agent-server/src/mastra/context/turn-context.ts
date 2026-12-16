@@ -8,6 +8,7 @@ import type { ResolvedModel } from "@matrix-agent/core-infra";
 import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
 import { buildDelegationInstruction } from "../../engines/delegate-opencode-tool.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
+import type { ContextBudget } from "./context-budget.ts";
 
 export const DEFAULT_CHAT_INSTRUCTIONS =
   "You are Matrix Agent in Chat Mode (powered by Mastra). Be concise and helpful.";
@@ -45,6 +46,10 @@ export interface ChatRequestContextValues {
   disableGuardrails?: boolean;
   signal?: AbortSignal;
   deadline?: TurnDeadline;
+  /** Raw user turn text used for relevance-based dynamic tool loading. */
+  userText?: string;
+  /** Per-turn context budget derived from the active model capability profile. */
+  contextBudget?: ContextBudget;
 }
 
 export interface StructuredOutputUsage {

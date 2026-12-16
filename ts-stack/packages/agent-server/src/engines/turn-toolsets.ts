@@ -4,6 +4,7 @@ import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/share
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { getMCPCoreTools } from "../mastra/tools/chat-tools.ts";
+import { selectToolsetsForTurn } from "../mastra/tools/tool-loader.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import { codingTools } from "../workspace/coding-tools.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
@@ -39,6 +40,9 @@ export async function buildTurnToolsets(args: {
   canDelegate: boolean;
   executor?: CodingExecutor;
   onDelegated: (executorId: string) => void;
+  /** Per-turn tool budget derived from the model capability profile. */
+  maxTools?: number;
+  supportsTools?: boolean;
 }): Promise<ToolsetsInput> {
   const { deps, session, input, codeWorkspace, task, canDelegate, executor } = args;
   const toolsets: ToolsetsInput =
@@ -85,7 +89,16 @@ export async function buildTurnToolsets(args: {
     await args.chatWorkspaceEngine.ensureInitialized().catch(() => {});
   }
 
-  return toolsets;
+  if (args.maxTools === undefined && args.supportsTools === undefined) {
+    return toolsets;
+  }
+  return selectToolsetsForTurn({
+    toolsets: toolsets as Record<string, Record<string, any>>,
+    query: args.task ?? input.content,
+    mode: session.mode,
+    maxTools: args.maxTools ?? Number.MAX_SAFE_INTEGER,
+    supportsTools: args.supportsTools,
+  }) as ToolsetsInput;
 }
 
 function filteredMCPTools(mcpHub: MatrixMCPHub) {

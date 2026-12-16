@@ -89,6 +89,14 @@ export interface MatrixRuntime {
 
 export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): MatrixRuntime {
   const modelRouter = new ModelRouter(config);
+  // Warm cached provider `/models` capability profiles in the background; all
+  // callers keep synchronous conservative fallbacks until metadata arrives.
+  for (const modelId of new Set([config.MLX_DEFAULT_MODEL, config.MLX_FAST_MODEL])) {
+    void modelRouter.getModelProfile("mlx", modelId).catch(() => {});
+  }
+  if (modelRouter.getCloudStatus().configured) {
+    void modelRouter.getModelProfile("deepseek", config.DEEPSEEK_MODEL).catch(() => {});
+  }
   const embedder = new EmbeddingProvider(config, modelRouter.mlxQueue);
   const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
   const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);

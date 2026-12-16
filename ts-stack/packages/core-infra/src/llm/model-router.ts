@@ -9,6 +9,11 @@ import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-t
 import type { CoreConfig } from "../config.ts";
 import { createMlxGuardedLanguageModel } from "./mlx-guarded-model.ts";
 import { type MLXEnqueueOptions, MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
+import {
+  extractModelMetadata,
+  type ModelCapabilityProfile,
+  resolveModelProfile as buildModelProfile,
+} from "./model-profile.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -87,6 +92,8 @@ export interface ResolvedModel {
   model: LanguageModelV2;
   /** Hardware scheduling tier applied when this model runs on local MLX. */
   priority?: QueuePriority;
+  /** Conservative capability profile used for context budgeting/tool loading. */
+  profile?: ModelCapabilityProfile;
 }
 
 export interface ResolveModelOptions {
@@ -156,6 +163,10 @@ export class ModelRouter {
   private readonly cloudBaseUrl: string;
   private readonly cloudApiKey: string;
   private localModelLoader?: LocalModelLoader;
+  private readonly profileCache = new Map<
+    string,
+    { expiresAt: number; profile: ModelCapabilityProfile }
+  >();
 
   constructor(config: CoreConfig, mlxQueue = new MLXSerialQueue()) {
     this.config = config;
@@ -312,6 +323,7 @@ export class ModelRouter {
         modelId: this.cloudModelId,
         isLocal: false,
         model: this.cloudProvider(this.cloudModelId),
+        profile: this.cachedOrBuiltinProfile(this.cloudSource, this.cloudModelId),
       };
     }
 
@@ -329,6 +341,7 @@ export class ModelRouter {
       modelId,
       isLocal: true,
       priority,
+      profile: this.cachedOrBuiltinProfile("mlx", modelId),
       model: createMlxGuardedLanguageModel({
         queue: this.mlxQueue,
         model: this.mlxProvider(modelId),
@@ -356,6 +369,7 @@ export class ModelRouter {
       modelId,
       isLocal: true,
       priority,
+      profile: this.cachedOrBuiltinProfile("mlx-vlm", modelId),
       model: createMlxGuardedLanguageModel({
         queue: this.mlxQueue,
         model: this.mlxVlmProvider(modelId),
@@ -378,6 +392,93 @@ export class ModelRouter {
    */
   resolveVision(priority: QueuePriority = "interactive-chat"): ResolvedModel {
     return this.vlmModel(this.config.MLX_VLM_MODEL, priority);
+  }
+
+  private buildProfileInput(
+    provider: ResolvedModel["provider"],
+    modelId: string,
+  ): {
+    modelId: string;
+    provider: ResolvedModel["provider"];
+    fallbackContextWindow: number;
+    fallbackMaxOutputTokens: number;
+  } {
+    return provider === "deepseek"
+      ? {
+          modelId,
+          provider,
+          fallbackContextWindow: this.config.DEEPSEEK_CONTEXT_WINDOW,
+          fallbackMaxOutputTokens: this.config.DEEPSEEK_MAX_OUTPUT_TOKENS,
+        }
+      : {
+          modelId,
+          provider,
+          fallbackContextWindow: this.config.MLX_CONTEXT_WINDOW,
+          fallbackMaxOutputTokens: this.config.MLX_MAX_TOKENS,
+        };
+  }
+
+  private cachedOrBuiltinProfile(
+    provider: ResolvedModel["provider"],
+    modelId: string,
+  ): ModelCapabilityProfile {
+    const cached = this.profileCache.get(`${provider}:${modelId}`);
+    if (cached && cached.expiresAt > Date.now()) return cached.profile;
+    return buildModelProfile(this.buildProfileInput(provider, modelId));
+  }
+
+  /** Returns the cached/profile-fallback capability profile without network I/O. */
+  getConfiguredModelProfile(
+    provider: ResolvedModel["provider"],
+    modelId: string,
+  ): ModelCapabilityProfile {
+    return this.cachedOrBuiltinProfile(provider, modelId);
+  }
+
+  /**
+   * Resolves a capability profile from `/models` metadata when reachable,
+   * falling back to built-in/configured limits. Cached for 5 minutes so the
+   * per-turn budget calculation never adds repeated network latency.
+   */
+  async getModelProfile(
+    provider: ResolvedModel["provider"],
+    modelId: string,
+    options?: { refresh?: boolean },
+  ): Promise<ModelCapabilityProfile> {
+    const cacheKey = `${provider}:${modelId}`;
+    const cached = this.profileCache.get(cacheKey);
+    if (!options?.refresh && cached && cached.expiresAt > Date.now()) {
+      return cached.profile;
+    }
+
+    const baseUrl =
+      provider === "deepseek"
+        ? this.cloudBaseUrl
+        : provider === "mlx-vlm"
+          ? this.config.MLX_VLM_BASE_URL
+          : this.config.MLX_BASE_URL;
+    const apiKey =
+      provider === "deepseek" ? this.cloudApiKey : provider === "mlx-vlm" ? "mlx-local" : "mlx-local";
+
+    let metadata = null;
+    try {
+      const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/models`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(1500),
+      });
+      if (response.ok) {
+        metadata = extractModelMetadata(await response.json(), modelId);
+      }
+    } catch {
+      // Offline/unavailable model server: use conservative profile fallback.
+    }
+
+    const profile = buildModelProfile({
+      ...this.buildProfileInput(provider, modelId),
+      metadata,
+    });
+    this.profileCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, profile });
+    return profile;
   }
 
   /**

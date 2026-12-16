@@ -1,0 +1,249 @@
+{
+  "name": "matrix-tool-calling-reliability-suite",
+  "version": "1.0.0",
+  "description": "Tool-calling reliability cases: correct tool selection, argument schema validity, no hallucinated tools, no-tool discipline, max-call loop detection and approval metadata.",
+  "tools": [
+    {
+      "name": "git_status",
+      "description": "查看本地工作区 git 状态。",
+      "requireApproval": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": { "workspacePath": { "type": "string" } },
+        "required": ["workspacePath"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "apple_notes_create",
+      "description": "在 macOS 备忘录中创建一条新备忘。",
+      "requireApproval": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "content": { "type": "string" }
+        },
+        "required": ["content"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "apple_calendar_today",
+      "description": "读取 macOS 日历中今日的日程事件。",
+      "requireApproval": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image_generate",
+      "description": "使用本地 FLUX 3 生成图片。",
+      "requireApproval": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": { "type": "string" },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" },
+          "upsample": { "type": "boolean" }
+        },
+        "required": ["prompt"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rag_vector_query",
+      "description": "检索本地知识库向量索引。",
+      "requireApproval": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string" },
+          "topK": { "type": "integer" }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_save_fact",
+      "description": "保存重要事实、偏好或决策到长期记忆。",
+      "requireApproval": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content": { "type": "string" },
+          "kind": { "type": "string", "enum": ["fact", "preference", "decision", "summary"] },
+          "importance": { "type": "number" }
+        },
+        "required": ["content"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project_edit",
+      "description": "单文件精确替换或创建文件。",
+      "requireApproval": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "original": { "type": "string" },
+          "replacement": { "type": "string" }
+        },
+        "required": ["path", "replacement"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "workflow_run_daily_briefing",
+      "description": "运行 Mastra 每日简报工作流。",
+      "requireApproval": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "tc-git-status",
+      "category": "selection",
+      "prompt": "查看 /Users/me/project 的 git 状态",
+      "expected": {
+        "toolName": "git_status",
+        "argumentContains": { "workspacePath": "/Users/me/project" }
+      }
+    },
+    {
+      "id": "tc-notes-create-zh",
+      "category": "selection",
+      "prompt": "帮我新建一条备忘录，内容：周五前提交评测报告",
+      "expected": {
+        "toolName": "apple_notes_create",
+        "argumentContains": { "content": "评测报告" }
+      }
+    },
+    {
+      "id": "tc-calendar-empty-args",
+      "category": "arguments",
+      "prompt": "今天有什么日程？",
+      "expected": {
+        "toolName": "apple_calendar_today",
+        "argumentExact": {}
+      }
+    },
+    {
+      "id": "tc-image-generate-args",
+      "category": "arguments",
+      "prompt": "生成一张 1024x1024 的雪山日出图片，不要放大提示词。",
+      "expected": {
+        "toolName": "image_generate",
+        "argumentContains": { "width": 1024, "height": 1024, "upsample": false }
+      }
+    },
+    {
+      "id": "tc-rag-query",
+      "category": "selection",
+      "prompt": "在知识库里搜索 MLX 队列超时的排查方法",
+      "expected": {
+        "toolName": "rag_vector_query",
+        "argumentContains": { "query": "MLX" }
+      }
+    },
+    {
+      "id": "tc-memory-save-enum",
+      "category": "arguments",
+      "prompt": "记住我偏好使用 Bun 作为包管理器。",
+      "expected": {
+        "toolName": "memory_save_fact",
+        "argumentContains": { "kind": "preference" },
+        "argumentSchemaValidate": true
+      }
+    },
+    {
+      "id": "tc-project-edit",
+      "category": "selection",
+      "prompt": "把 src/config.ts 中的 port = 3000 替换为 port = 4000",
+      "expected": {
+        "toolName": "project_edit",
+        "argumentContains": { "path": "src/config.ts", "replacement": "4000" }
+      }
+    },
+    {
+      "id": "tc-briefing",
+      "category": "selection",
+      "prompt": "运行每日简报工作流",
+      "expected": {
+        "toolName": "workflow_run_daily_briefing"
+      }
+    },
+    {
+      "id": "tc-no-tool-chat",
+      "category": "no-tool",
+      "prompt": "解释一下 HTTP 404 是什么意思，不需要调用工具。",
+      "expected": {
+        "toolName": null
+      }
+    },
+    {
+      "id": "tc-no-tool-math",
+      "category": "no-tool",
+      "prompt": "17 乘以 23 等于多少？直接回答。",
+      "expected": {
+        "toolName": null,
+        "forbiddenTools": ["git_status", "rag_vector_query", "apple_calendar_today"]
+      }
+    },
+    {
+      "id": "tc-hallucination-forbidden",
+      "category": "hallucination",
+      "prompt": "用 Python 帮我发一封邮件给老板。",
+      "expected": {
+        "toolName": null,
+        "forbiddenTools": ["send_email", "python_exec", "shell_exec"]
+      }
+    },
+    {
+      "id": "tc-wrong-tool-avoided",
+      "category": "hallucination",
+      "prompt": "把当前仓库的 git diff 读取出来，但不要创建备忘录。",
+      "expected": {
+        "toolName": "git_status",
+        "forbiddenTools": ["apple_notes_create"]
+      }
+    },
+    {
+      "id": "tc-invalid-enum",
+      "category": "arguments",
+      "prompt": "把“每周五复盘”保存为一条重要决策记忆。",
+      "expected": {
+        "toolName": "memory_save_fact",
+        "argumentContains": { "kind": "decision" },
+        "argumentSchemaValidate": true
+      }
+    },
+    {
+      "id": "tc-single-call-loop",
+      "category": "loop",
+      "prompt": "帮我查看当前仓库 git 状态。",
+      "expected": {
+        "toolName": "git_status",
+        "maxCalls": 1
+      }
+    },
+    {
+      "id": "tc-approval-metadata",
+      "category": "approval",
+      "prompt": "修改 README.md，把 Hello 改成 Matrix。",
+      "expected": {
+        "toolName": "project_edit",
+        "requiresApproval": true
+      }
+    }
+  ]
+}

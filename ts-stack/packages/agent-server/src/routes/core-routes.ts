@@ -160,9 +160,21 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     const rawMode = c.req.query("mode");
     const mode = rawMode === "code" ? "code" : "chat";
     const models = modelRouter.listSelectableModels(mode);
+    const profiles = Object.fromEntries(
+      models.map((model) => [
+        model.modelId,
+        model.provider === "deepseek"
+          ? modelRouter.getConfiguredModelProfile("deepseek", model.modelId)
+          : modelRouter.getConfiguredModelProfile(
+              model.modelId === config.MLX_VLM_MODEL ? "mlx-vlm" : "mlx",
+              model.modelId,
+            ),
+      ]),
+    );
     return c.json({
       mode,
       models,
+      profiles,
     });
   });
 
