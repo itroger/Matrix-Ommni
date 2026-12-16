@@ -6,6 +6,8 @@ private final class RetryRecordingURLProtocol: URLProtocol {
     struct Recorded {
         let body: [String: Any]
         let idempotencyKey: String?
+
+        var clientRequestId: String? { body["clientRequestId"] as? String }
     }
 
     nonisolated(unsafe) private static var recorded: [Recorded] = []
@@ -125,5 +127,98 @@ final class OmniSessionStoreRetryTests: XCTestCase {
         XCTAssertEqual(store.transcript[0].id, failedId)
         XCTAssertFalse(store.transcript[0].failed)
         XCTAssertEqual(store.transcript[0].turnMessageId, "msg-1")
+    }
+
+    func testRetryReplaysCompleteFailedRequestSnapshot() async throws {
+        RetryRecordingURLProtocol.reset()
+        let config = OmniServerConfiguration(
+            baseURL: URL(string: "http://127.0.0.1:1")!,
+            authToken: nil
+        )
+        let store = OmniSessionStore(configuration: config, platform: .macos)
+        let sessionId = "11111111-1111-4111-8111-111111111111"
+        store.adoptSession(
+            Session(
+                id: sessionId,
+                mode: .chat,
+                title: "retry snapshot",
+                modelTier: .local,
+                createdAt: "2026-12-04T00:00:00.000Z",
+                updatedAt: "2026-12-04T00:00:00.000Z"
+            )
+        )
+        store.mode = .chat
+        store.turnMode = .chat
+        store.modelTierByMode[.chat] = .local
+        store.localModelByMode[.chat] = "model-a"
+
+        let urlConfig = URLSessionConfiguration.ephemeral
+        urlConfig.protocolClasses = [RetryRecordingURLProtocol.self]
+        store.client = OmniAPIClient(
+            config: config,
+            session: URLSession(configuration: urlConfig)
+        )
+
+        let context = PromptContext(
+            activeApp: "Notes",
+            selectedText: "quoted",
+            activeFilePath: "/tmp/a.txt",
+            cursorLine: 7
+        )
+        let attachments = [
+            ChatAttachment(name: "a.png", mime: "image/png", data: "YWJj", size: 3)
+        ]
+        await store.sendPrompt("hello", context: context, attachments: attachments)
+        XCTAssertEqual(store.transcript.count, 1)
+        XCTAssertTrue(store.transcript[0].failed)
+        XCTAssertEqual(store.transcript[0].failedRequest?.context, context)
+        XCTAssertEqual(store.transcript[0].failedRequest?.attachments, attachments)
+        XCTAssertEqual(store.transcript[0].failedRequest?.localModelId, "model-a")
+        XCTAssertEqual(store.transcript[0].failedRequest?.turnMode, .chat)
+
+        // Change every live composer control before retrying: the retry must
+        // still replay the original snapshot, not the new selection.
+        store.mode = .code
+        store.turnMode = .code
+        store.modelTierByMode[.code] = .cloudFast
+        store.modelTierByMode[.chat] = .cloudFast
+
+        await store.retryFailedMessage(at: 0)
+
+        let records = RetryRecordingURLProtocol.records()
+        XCTAssertEqual(records.count, 2)
+        let first = try XCTUnwrap(records.first)
+        let second = try XCTUnwrap(records.last)
+        let firstBody = first.body
+        let secondBody = second.body
+        XCTAssertEqual(first.clientRequestId, second.clientRequestId)
+        XCTAssertEqual(second.idempotencyKey, first.idempotencyKey)
+        for key in [
+            "turnMode", "content", "platform", "modelTier",
+            "localModelId", "context", "attachments",
+        ] {
+            XCTAssertEqual(
+                secondBody[key] as? NSObject,
+                firstBody[key] as? NSObject,
+                "retry must preserve \(key)"
+            )
+        }
+        for key in ["content", "platform", "localModelId"] {
+            XCTAssertEqual(secondBody[key] as? String, firstBody[key] as? String)
+        }
+        XCTAssertEqual(secondBody["turnMode"] as? String, "chat")
+        XCTAssertEqual(secondBody["modelTier"] as? String, "local")
+        XCTAssertEqual(secondBody["localModelId"] as? String, "model-a")
+        let secondContext = try XCTUnwrap(secondBody["context"] as? [String: Any])
+        XCTAssertEqual(secondContext["activeApp"] as? String, "Notes")
+        XCTAssertEqual(secondContext["selectedText"] as? String, "quoted")
+        XCTAssertEqual(secondContext["activeFilePath"] as? String, "/tmp/a.txt")
+        XCTAssertEqual(secondContext["cursorLine"] as? Int, 7)
+        let secondAttachments = try XCTUnwrap(secondBody["attachments"] as? [[String: Any]])
+        XCTAssertEqual(secondAttachments.count, 1)
+        XCTAssertEqual(secondAttachments[0]["name"] as? String, "a.png")
+        XCTAssertEqual(secondAttachments[0]["data"] as? String, "YWJj")
+        XCTAssertFalse(store.transcript[0].failed)
+        XCTAssertNil(store.transcript[0].failedRequest)
     }
 }

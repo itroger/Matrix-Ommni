@@ -5,6 +5,7 @@ import {
   type ChatWorkspaceSkillSummary,
   type ConnectionState,
   dedupeDiffs,
+  type FailedRequestSnapshot,
   finalizeRunningParts,
   mapPersistedMessages,
   type MCPToolSummary,
@@ -26,6 +27,7 @@ import type {
   OmniHealthStatus,
   OmniSSEEvent,
   OpenCodeCommandInfo,
+  PromptContext,
   OpenCodeFsEntry,
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
@@ -616,31 +618,72 @@ export function AppProvider(props: {
   const submitPrompt = async (
     rawText: string,
     attachments?: ChatAttachment[],
-    options?: { originalMessageId?: string },
+    options?: {
+      originalMessageId?: string;
+      context?: PromptContext;
+      failedRequest?: FailedRequestSnapshot;
+    },
   ) => {
-    const text = rawText.trim();
-    if (!text && !attachments?.length) return;
+    const presetSnapshot = options?.failedRequest;
+    const text = (presetSnapshot?.content ?? rawText).trim();
+    const outgoingAttachments = presetSnapshot
+      ? presetSnapshot.attachments
+      : attachments;
+    if (!text && !outgoingAttachments?.length) return;
 
     const originalMessageId = options?.originalMessageId?.trim();
     const localUserId = originalMessageId || `user-${crypto.randomUUID()}`;
 
     setPromptHistory((prev) => [text, ...prev.filter((h) => h !== text)].slice(0, 50));
 
-    if (!originalMessageId && (await handleSlashCommand(text))) {
+    if (!originalMessageId && !presetSnapshot && (await handleSlashCommand(text))) {
       return;
     }
 
     let targetSessionId: string | null = null;
     let failedSendKey: string | null = null;
     let clientRequestId = "";
+    let requestSnapshot: FailedRequestSnapshot | undefined = presetSnapshot
+      ? {
+          ...presetSnapshot,
+          ...(presetSnapshot.context ? { context: { ...presetSnapshot.context } } : {}),
+          ...(presetSnapshot.attachments
+            ? { attachments: presetSnapshot.attachments.map((a) => ({ ...a })) }
+            : {}),
+        }
+      : undefined;
+    if (!requestSnapshot) {
+      const prefix = /^[@/](code|chat)\s+([\s\S]+)$/i.exec(text);
+      const [directive, skill] = text.split(/\s+/);
+      const projectDirective = text.startsWith("/") && (projectCommands().some(c => "/" + c.name === directive)
+        || (directive === "/skill" && projectSkills().some(s => s.id === skill)));
+      const turnMode = prefix ? (prefix[1]!.toLowerCase() === "code" ? "code" : "chat")
+        : projectDirective || /^@opencode\s+/i.test(text) ? "code" : mode();
+      const tier = modelTier();
+      const localId = tier === "local" ? localModelId() : undefined;
+      const context = options?.context;
+      requestSnapshot = {
+        mode: activeSession()?.mode ?? mode(),
+        turnMode,
+        content: prefix?.[2] || text || "请查看附件。",
+        platform: "cli",
+        modelTier: tier,
+        ...(localId ? { localModelId: localId } : {}),
+        ...(context ? { context: { ...context } } : {}),
+        ...(outgoingAttachments?.length
+          ? { attachments: outgoingAttachments.map((a) => ({ ...a })) }
+          : {}),
+      };
+    }
+    const snapshot = requestSnapshot;
     try {
       let current = activeSession();
       if (!current) {
         current = await props.client.createSession({
-          mode: mode(),
+          mode: snapshot.mode,
           title: text.slice(0, 56),
           workspacePath: props.options.directory,
-          modelTier: modelTier(),
+          modelTier: snapshot.modelTier ?? modelTier(),
         });
         setActiveSession(current);
         setSessions((prev) => [current!, ...prev]);
@@ -659,15 +702,16 @@ export function AppProvider(props: {
       const optimisticEntry: TranscriptEntry = {
         id: localUserId,
         role: "user",
-        mode: current.mode,
-        content: text || "请查看附件。",
-        ...(attachments?.length ? { attachments } : {}),
+        mode: snapshot.mode,
+        content: snapshot.content,
+        ...(snapshot.attachments?.length ? { attachments: snapshot.attachments } : {}),
         parts: [],
         diffs: [],
         streaming: false,
         // No DB row yet: the server persists the user message only when the
         // turn actually starts executing (it may be queued, HTTP 202).
         pending: true,
+        failedRequest: snapshot,
         createdAt: new Date().toISOString(),
       };
       setTranscript((prev) =>
@@ -677,20 +721,18 @@ export function AppProvider(props: {
       );
 
       setIsRunning(true);
-      const prefix = /^[@/](code|chat)\s+([\s\S]+)$/i.exec(text);
-      const [directive, skill] = text.split(/\s+/);
-      const projectDirective = text.startsWith("/") && (projectCommands().some(c => "/" + c.name === directive)
-        || (directive === "/skill" && projectSkills().some(s => s.id === skill)));
-      const turnMode = prefix ? (prefix[1]!.toLowerCase() === "code" ? "code" : "chat")
-        : projectDirective || /^@opencode\s+/i.test(text) ? "code" : mode();
       const { messageId } = await props.client.sendMessage(current.id, {
-        turnMode,
-        content: prefix?.[2] || text || "请查看附件。",
-        platform: "cli",
-        modelTier: modelTier(),
+        turnMode: snapshot.turnMode,
+        content: snapshot.content,
+        platform: snapshot.platform,
+        ...(snapshot.modelTier ? { modelTier: snapshot.modelTier } : {}),
         clientRequestId,
-        ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
-        ...(attachments?.length ? { attachments } : {}),
+        ...(snapshot.localModelId ? { localModelId: snapshot.localModelId } : {}),
+        ...(snapshot.cloudModelId ? { cloudModelId: snapshot.cloudModelId } : {}),
+        ...(snapshot.context ? { context: snapshot.context } : {}),
+        ...(snapshot.attachments?.length
+          ? { attachments: snapshot.attachments }
+          : {}),
       });
       if (failedSendKey) failedSendRequestIds.delete(failedSendKey);
       if (activeSession()?.id !== current.id) return;
@@ -710,6 +752,7 @@ export function AppProvider(props: {
                     pending: true,
                     failed: false,
                     error: undefined,
+                    failedRequest: undefined,
                   }
                 : entry,
             ),
@@ -726,19 +769,57 @@ export function AppProvider(props: {
       }
       const failureMessage =
         err instanceof Error ? err.message : "Failed to send message";
-      setTranscript((prev) =>
-        prev.map((entry) =>
-          entry.id === localUserId
-            ? {
-                ...entry,
-                pending: false,
-                failed: true,
-                error: failureMessage,
-                streaming: false,
-              }
-            : entry,
-        ),
-      );
+      const fallbackSnapshot: FailedRequestSnapshot =
+        requestSnapshot ?? {
+          mode: activeSession()?.mode ?? mode(),
+          turnMode: presetSnapshot?.turnMode ?? mode(),
+          content: text || "请查看附件。",
+          platform: "cli",
+          modelTier: modelTier(),
+          ...(modelTier() === "local" && localModelId()
+            ? { localModelId: localModelId() }
+            : {}),
+          ...(options?.context ? { context: { ...options.context } } : {}),
+          ...(outgoingAttachments?.length
+            ? { attachments: outgoingAttachments.map((a) => ({ ...a })) }
+            : {}),
+        };
+      setTranscript((prev) => {
+        if (prev.some((entry) => entry.id === localUserId)) {
+          return prev.map((entry) =>
+            entry.id === localUserId
+              ? {
+                  ...entry,
+                  pending: false,
+                  failed: true,
+                  error: failureMessage,
+                  streaming: false,
+                  failedRequest: fallbackSnapshot,
+                }
+              : entry,
+          );
+        }
+        return [
+          ...prev,
+          {
+            id: localUserId,
+            role: "user" as const,
+            mode: fallbackSnapshot.mode,
+            content: fallbackSnapshot.content,
+            ...(fallbackSnapshot.attachments?.length
+              ? { attachments: fallbackSnapshot.attachments }
+              : {}),
+            parts: [],
+            diffs: [],
+            streaming: false,
+            pending: false,
+            failed: true,
+            error: failureMessage,
+            failedRequest: fallbackSnapshot,
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      });
       if (pendingTurns() === 0 && !transcript().some((entry) => entry.streaming)) {
         setIsRunning(false);
       }
@@ -759,8 +840,21 @@ export function AppProvider(props: {
       showNotice("当前仍在生成，请先停止或等待完成", "warn");
       return;
     }
-    await submitPrompt(target.content, target.attachments, {
+    const snapshot: FailedRequestSnapshot =
+      target.failedRequest ?? {
+        mode: target.mode,
+        turnMode: mode(),
+        content: target.content,
+        platform: "cli",
+        modelTier: modelTier(),
+        ...(modelTier() === "local" && localModelId()
+          ? { localModelId: localModelId() }
+          : {}),
+        ...(target.attachments?.length ? { attachments: target.attachments } : {}),
+      };
+    await submitPrompt(snapshot.content, snapshot.attachments, {
       originalMessageId: target.id,
+      failedRequest: snapshot,
     });
   };
 

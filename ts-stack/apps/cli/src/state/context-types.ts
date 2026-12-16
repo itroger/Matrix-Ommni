@@ -1,6 +1,7 @@
 import type {
   ChatWorkspaceSkillSummary,
   ConnectionState,
+  FailedRequestSnapshot,
   MCPToolSummary,
   OmniClient,
   TranscriptEntry,
@@ -18,6 +19,7 @@ import type {
   OpenCodeFsEntry,
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
+  PromptContext,
   Session,
 } from "@matrix-agent/shared-types";
 import type { SyntaxStyle } from "@opentui/core";
@@ -117,7 +119,11 @@ export interface AppContextValue {
   submitPrompt: (
     rawText: string,
     attachments?: ChatAttachment[],
-    options?: { originalMessageId?: string },
+    options?: {
+      originalMessageId?: string;
+      context?: PromptContext;
+      failedRequest?: FailedRequestSnapshot;
+    },
   ) => Promise<void>;
   retryFailedMessage: (messageId?: string) => Promise<void>;
   interruptActiveSession: () => Promise<void>;

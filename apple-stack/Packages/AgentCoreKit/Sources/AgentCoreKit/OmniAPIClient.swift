@@ -179,6 +179,7 @@ public actor OmniAPIClient {
         platform: ClientPlatform,
         modelTier: ModelTier? = nil,
         localModelId: String? = nil,
+        cloudModelId: String? = nil,
         context: PromptContext? = nil,
         attachments: [ChatAttachment]? = nil,
         clientRequestId: String? = nil
@@ -189,6 +190,7 @@ public actor OmniAPIClient {
             let platform: ClientPlatform
             let modelTier: ModelTier?
             let localModelId: String?
+            let cloudModelId: String?
             let context: PromptContext?
             let attachments: [ChatAttachment]?
             let clientRequestId: String
@@ -204,6 +206,7 @@ public actor OmniAPIClient {
             platform: platform,
             modelTier: modelTier,
             localModelId: localModelId,
+            cloudModelId: cloudModelId,
             context: context,
             attachments: attachments,
             clientRequestId: requestId

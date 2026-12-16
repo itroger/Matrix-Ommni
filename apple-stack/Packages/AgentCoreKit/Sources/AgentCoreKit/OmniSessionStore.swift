@@ -39,6 +39,42 @@ public struct TranscriptToolItem: Sendable, Identifiable, Equatable {
     }
 }
 
+/// Complete snapshot of a send request that failed to be accepted. Retrying
+/// replays these exact fields instead of reading the current composer state.
+public struct FailedRequestSnapshot: Sendable, Equatable {
+    public var mode: InteractionMode
+    public var turnMode: TurnMode
+    public var content: String
+    public var platform: ClientPlatform
+    public var modelTier: ModelTier?
+    public var localModelId: String?
+    public var cloudModelId: String?
+    public var context: PromptContext?
+    public var attachments: [ChatAttachment]?
+
+    public init(
+        mode: InteractionMode,
+        turnMode: TurnMode,
+        content: String,
+        platform: ClientPlatform,
+        modelTier: ModelTier? = nil,
+        localModelId: String? = nil,
+        cloudModelId: String? = nil,
+        context: PromptContext? = nil,
+        attachments: [ChatAttachment]? = nil
+    ) {
+        self.mode = mode
+        self.turnMode = turnMode
+        self.content = content
+        self.platform = platform
+        self.modelTier = modelTier
+        self.localModelId = localModelId
+        self.cloudModelId = cloudModelId
+        self.context = context
+        self.attachments = attachments
+    }
+}
+
 public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     public let id: String
     public let role: MessageRole
@@ -96,6 +132,8 @@ public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     public var turnMessageId: String? = nil
     /// True when the client failed to deliver this optimistic user message.
     public var failed: Bool = false
+    /// Exact request payload captured for a failed send, reused on retry.
+    public var failedRequest: FailedRequestSnapshot? = nil
 }
 
 /// Shared `@Observable @MainActor` state machine powering both macOS and iOS apps.
@@ -501,16 +539,27 @@ public final class OmniSessionStore {
         _ rawText: String,
         context: PromptContext? = nil,
         attachments: [ChatAttachment]? = nil,
-        originalMessageId: String? = nil
+        originalMessageId: String? = nil,
+        requestSnapshot: FailedRequestSnapshot? = nil
     ) async {
-        let selectedMode = turnMode
-        var content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let outgoingAttachments = (attachments ?? []).isEmpty ? nil : attachments
-        guard !content.isEmpty || outgoingAttachments != nil else { return }
-        if content.isEmpty, outgoingAttachments != nil {
-            // Same contract as the Web composer: an attachment-only turn still
-            // needs a textual prompt for the transcript.
-            content = "请查看附件。"
+        let presetSnapshot = requestSnapshot
+        var content: String
+        var outgoingAttachments: [ChatAttachment]?
+        let selectedMode: TurnMode
+        if let presetSnapshot {
+            content = presetSnapshot.content
+            outgoingAttachments = presetSnapshot.attachments
+            selectedMode = presetSnapshot.turnMode
+        } else {
+            selectedMode = turnMode
+            content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            outgoingAttachments = (attachments ?? []).isEmpty ? nil : attachments
+            guard !content.isEmpty || outgoingAttachments != nil else { return }
+            if content.isEmpty, outgoingAttachments != nil {
+                // Same contract as the Web composer: an attachment-only turn still
+                // needs a textual prompt for the transcript.
+                content = "请查看附件。"
+            }
         }
         lastError = nil
         let retryMessageId = originalMessageId?
@@ -524,6 +573,7 @@ public final class OmniSessionStore {
         }
         var clientRequestId = UUID().uuidString
         var failedSendKey: String?
+        var effectiveSnapshot: FailedRequestSnapshot? = presetSnapshot
 
         do {
             let session: Session
@@ -531,10 +581,10 @@ public final class OmniSessionStore {
                 session = existing
             } else {
                 let created = try await client.createSession(
-                    mode: mode,
+                    mode: presetSnapshot?.mode ?? mode,
                     title: String(content.prefix(56)),
                     workspacePath: !workspacePath.isEmpty ? workspacePath : nil,
-                    modelTier: currentModelTier
+                    modelTier: presetSnapshot?.modelTier ?? currentModelTier
                 )
                 activeSession = created
                 upsertSession(created)
@@ -550,17 +600,37 @@ public final class OmniSessionStore {
                 clientRequestId = retryId
             }
 
+            let snapshot: FailedRequestSnapshot
+            if let presetSnapshot {
+                snapshot = presetSnapshot
+            } else {
+                let tier = currentModelTier
+                snapshot = FailedRequestSnapshot(
+                    mode: session.mode,
+                    turnMode: selectedMode,
+                    content: content,
+                    platform: platform,
+                    modelTier: tier,
+                    localModelId: tier == .local ? currentLocalModelId : nil,
+                    cloudModelId: nil,
+                    context: context,
+                    attachments: outgoingAttachments
+                )
+            }
+            effectiveSnapshot = snapshot
+
             let optimisticEntry = TranscriptEntry(
                 id: optimisticId,
                 role: .user,
-                mode: session.mode,
+                mode: snapshot.mode,
                 modelId: nil,
-                content: content,
+                content: snapshot.content,
                 diffs: [],
                 streaming: false,
                 error: nil,
                 createdAt: ISO8601.nowString(),
-                pending: true
+                pending: true,
+                failedRequest: snapshot
             )
             if let existing = transcript.firstIndex(where: { $0.id == optimisticId }) {
                 // Retrying the same failed message updates its bubble in place.
@@ -572,13 +642,14 @@ public final class OmniSessionStore {
             isRunning = true
             let messageId = try await client.sendMessage(
                 sessionId: session.id,
-                turnMode: selectedMode,
-                content: content,
-                platform: platform,
-                modelTier: currentModelTier,
-                localModelId: currentModelTier == .local ? currentLocalModelId : nil,
-                context: context,
-                attachments: outgoingAttachments,
+                turnMode: snapshot.turnMode,
+                content: snapshot.content,
+                platform: snapshot.platform,
+                modelTier: snapshot.modelTier,
+                localModelId: snapshot.localModelId,
+                cloudModelId: snapshot.cloudModelId,
+                context: snapshot.context,
+                attachments: snapshot.attachments,
                 clientRequestId: clientRequestId
             )
             failedSendRequestIds.removeValue(forKey: failedSendKey ?? "")
@@ -592,6 +663,7 @@ public final class OmniSessionStore {
                 transcript[idx].turnMessageId = messageId
                 transcript[idx].failed = false
                 transcript[idx].error = nil
+                transcript[idx].failedRequest = nil
             }
         } catch {
             if let failedSendKey {
@@ -601,29 +673,88 @@ public final class OmniSessionStore {
                 }
                 failedSendRequestIds[failedSendKey] = clientRequestId
             }
-            // Keep the failed user bubble so it can be explicitly retried with
-            // the same original clientRequestId.
+            // Keep the failed user bubble together with the complete request
+            // snapshot so an explicit retry replays the same attachment,
+            // context, model and mode payload with the original request key.
+            let fallbackSnapshot: FailedRequestSnapshot
+            if let effectiveSnapshot {
+                fallbackSnapshot = effectiveSnapshot
+            } else {
+                let tier = currentModelTier
+                fallbackSnapshot = FailedRequestSnapshot(
+                    mode: activeSession?.mode ?? mode,
+                    turnMode: presetSnapshot?.turnMode ?? turnMode,
+                    content: content,
+                    platform: platform,
+                    modelTier: presetSnapshot?.modelTier ?? tier,
+                    localModelId: presetSnapshot?.localModelId
+                        ?? (tier == .local ? currentLocalModelId : nil),
+                    cloudModelId: presetSnapshot?.cloudModelId,
+                    context: presetSnapshot?.context ?? context,
+                    attachments: presetSnapshot?.attachments ?? outgoingAttachments
+                )
+            }
             if let idx = transcript.firstIndex(where: { $0.id == optimisticId }) {
                 transcript[idx].pending = false
                 transcript[idx].streaming = false
                 transcript[idx].failed = true
                 transcript[idx].error = error.localizedDescription
+                transcript[idx].failedRequest = fallbackSnapshot
+            } else {
+                transcript.append(
+                    TranscriptEntry(
+                        id: optimisticId,
+                        role: .user,
+                        mode: fallbackSnapshot.mode,
+                        modelId: nil,
+                        content: fallbackSnapshot.content,
+                        diffs: [],
+                        streaming: false,
+                        error: error.localizedDescription,
+                        createdAt: ISO8601.nowString(),
+                        pending: false,
+                        failed: true,
+                        failedRequest: fallbackSnapshot
+                    )
+                )
             }
             isRunning = false
             lastError = error.localizedDescription
         }
     }
 
-    /// Retries the same failed user message, reusing its original message id
-    /// (and therefore its stored clientRequestId) so a request that actually
-    /// reached the server is deduplicated instead of creating a duplicate turn.
+    /// Retries the same failed user message by replaying its complete saved
+    /// request snapshot (attachments, context, model and modes) and reusing its
+    /// original message id (and therefore its stored clientRequestId) so a
+    /// request that actually reached the server is deduplicated instead of
+    /// creating a duplicate turn.
     public func retryFailedMessage(at index: Int) async {
         guard !isRunning,
               transcript.indices.contains(index),
               transcript[index].role == .user,
               transcript[index].failed else { return }
         let entry = transcript[index]
-        await sendPrompt(entry.content, originalMessageId: entry.id)
+        let snapshot: FailedRequestSnapshot
+        if let saved = entry.failedRequest {
+            snapshot = saved
+        } else {
+            let tier = currentModelTier
+            snapshot = FailedRequestSnapshot(
+                mode: entry.mode,
+                turnMode: turnMode,
+                content: entry.content,
+                platform: platform,
+                modelTier: tier,
+                localModelId: tier == .local ? currentLocalModelId : nil
+            )
+        }
+        await sendPrompt(
+            snapshot.content,
+            context: snapshot.context,
+            attachments: snapshot.attachments,
+            originalMessageId: entry.id,
+            requestSnapshot: snapshot
+        )
     }
 
     public func retryFailedMessage(messageId: String) async {

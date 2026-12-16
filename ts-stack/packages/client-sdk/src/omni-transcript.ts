@@ -1,11 +1,15 @@
 import type {
   ActiveStreamSnapshot,
   ChatAttachment,
+  ClientPlatform,
   CodeDiffPayload,
   EngineKind,
   InteractionMode,
   Message,
+  ModelTier,
+  PromptContext,
   TranscriptPart,
+  TurnMode,
 } from "@matrix-agent/shared-types";
 
 /**
@@ -21,6 +25,24 @@ export interface ToolCallItem {
   result?: unknown;
   startedAtMs?: number;
   completedAtMs?: number;
+}
+
+/**
+ * Complete client-side snapshot of a send request that failed to be accepted.
+ * Retrying a failed user message replays this exact payload (content,
+ * attachments, prompt context, model selection and modes) with the original
+ * idempotency key instead of reading the current composer state.
+ */
+export interface FailedRequestSnapshot {
+  mode: InteractionMode;
+  turnMode: TurnMode;
+  content: string;
+  platform: ClientPlatform;
+  modelTier?: ModelTier;
+  localModelId?: string;
+  cloudModelId?: string;
+  context?: PromptContext;
+  attachments?: ChatAttachment[];
 }
 
 /**
@@ -53,6 +75,8 @@ export interface TranscriptEntry {
   error?: string;
   /** True when the client failed to deliver this optimistic user message. */
   failed?: boolean;
+  /** Exact request payload captured for a failed send, reused on retry. */
+  failedRequest?: FailedRequestSnapshot;
   finish?: string;
   interrupted?: boolean;
   createdAt: string;

@@ -1,12 +1,17 @@
 import {
   type ConnectionState,
   countPersistedMessageRows,
+  type FailedRequestSnapshot,
   finalizeRunningParts,
   type OmniClient,
   type OmniStreamState,
   reduceOmniEvent,
 } from "@matrix-agent/client-sdk";
-import type { ChatAttachment, OmniSSEEvent } from "@matrix-agent/shared-types";
+import type {
+  ChatAttachment,
+  OmniSSEEvent,
+  PromptContext,
+} from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useRef } from "react";
 import { writeSessionUrl } from "../lib/session-url.ts";
 import {
@@ -181,14 +186,31 @@ export function useStream(
     async (
       rawText: string,
       attachments?: ChatAttachment[],
-      options?: { originalMessageId?: string },
+      options?: {
+        originalMessageId?: string;
+        context?: PromptContext;
+        failedRequest?: FailedRequestSnapshot;
+      },
     ) => {
-      const content = rawText.trim();
-      if (!content && !attachments?.length) return;
+      const presetSnapshot = options?.failedRequest;
+      const content = (presetSnapshot?.content ?? rawText).trim();
+      const outgoingAttachments = presetSnapshot
+        ? presetSnapshot.attachments
+        : attachments;
+      if (!content && !outgoingAttachments?.length) return;
       const originalMessageId = options?.originalMessageId?.trim();
       const localUserId = originalMessageId || `user-${crypto.randomUUID()}`;
       let targetSessionId: string | null = null;
       let failedSendKey: string | null = null;
+      let requestSnapshot: FailedRequestSnapshot | undefined = presetSnapshot
+        ? {
+            ...presetSnapshot,
+            ...(presetSnapshot.context ? { context: { ...presetSnapshot.context } } : {}),
+            ...(presetSnapshot.attachments
+              ? { attachments: presetSnapshot.attachments.map((a) => ({ ...a })) }
+              : {}),
+          }
+        : undefined;
 
       // Capture the stop generation and previous stop synchronously so a stop
       // triggered right after this call deterministically supersedes the send.
@@ -223,15 +245,36 @@ export function useStream(
         }
 
         const store = useOmniWorkbenchStore.getState();
-        const { turnMode } = store;
+        const requestedTurnMode = presetSnapshot?.turnMode ?? store.turnMode;
+        const requestedMode = presetSnapshot?.mode ?? store.mode;
+        if (!requestSnapshot) {
+          const modelTier = store.modelTierByMode[requestedMode];
+          const localModelId =
+            modelTier === "local" ? store.localModelByMode[requestedMode] : undefined;
+          const context = options?.context;
+          requestSnapshot = {
+            mode: store.activeSession?.mode ?? requestedMode,
+            turnMode: requestedTurnMode,
+            content,
+            platform: "web",
+            modelTier,
+            ...(localModelId ? { localModelId } : {}),
+            ...(context ? { context: { ...context } } : {}),
+            ...(outgoingAttachments?.length
+              ? { attachments: outgoingAttachments.map((a) => ({ ...a })) }
+              : {}),
+          };
+        }
+        const snapshot = requestSnapshot;
         let current = store.activeSession;
         if (!current) {
           const selectSeq = omniStreamControl.selectSeq;
           current = await client.createSession({
-            mode: store.mode,
-            title: (content || attachments?.[0]?.name || "Attachment").slice(0, 56),
-            workspacePath: turnMode === "code" ? store.workspacePath || undefined : undefined,
-            modelTier: store.modelTierByMode[store.mode],
+            mode: snapshot.mode,
+            title: (snapshot.content || snapshot.attachments?.[0]?.name || "Attachment").slice(0, 56),
+            workspacePath:
+              snapshot.turnMode === "code" ? store.workspacePath || undefined : undefined,
+            modelTier: snapshot.modelTier ?? store.modelTierByMode[requestedMode],
           });
           const created = current;
           // The user pressed "stop" while the session was being created: do
@@ -261,18 +304,20 @@ export function useStream(
         tracker.taskSeq = ++omniStreamControl.sendSeq;
         omniStreamControl.latestSendSeqBySession.set(targetSessionId, tracker.taskSeq);
 
+        const latest = useOmniWorkbenchStore.getState();
         const optimisticEntry = {
           id: localUserId,
           role: "user" as const,
-          mode: current.mode,
-          content,
-          ...(attachments?.length ? { attachments } : {}),
+          mode: snapshot.mode,
+          content: snapshot.content,
+          ...(snapshot.attachments?.length ? { attachments: snapshot.attachments } : {}),
           parts: [],
           diffs: [],
           streaming: false,
           // No DB row yet: the server persists the user message only when the
           // turn actually starts executing (it may be queued, HTTP 202).
           pending: true,
+          failedRequest: snapshot,
           createdAt: new Date().toISOString(),
         };
         const beforeSend = useOmniWorkbenchStore.getState();
@@ -288,21 +333,21 @@ export function useStream(
           beforeSend.appendTranscriptEntry(optimisticEntry);
         }
 
-        const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(true);
-        const modelTier = latest.modelTierByMode[latest.mode];
-        const localModelId =
-          modelTier === "local" ? latest.localModelByMode[latest.mode] : undefined;
         const { messageId } = await client.sendMessage(
           current.id,
           {
-            turnMode,
-            content,
-            platform: "web",
-            modelTier,
+            turnMode: snapshot.turnMode,
+            content: snapshot.content,
+            platform: snapshot.platform,
+            ...(snapshot.modelTier ? { modelTier: snapshot.modelTier } : {}),
             clientRequestId,
-            ...(localModelId ? { localModelId } : {}),
-            ...(attachments?.length ? { attachments } : {}),
+            ...(snapshot.localModelId ? { localModelId: snapshot.localModelId } : {}),
+            ...(snapshot.cloudModelId ? { cloudModelId: snapshot.cloudModelId } : {}),
+            ...(snapshot.context ? { context: snapshot.context } : {}),
+            ...(snapshot.attachments?.length
+              ? { attachments: snapshot.attachments }
+              : {}),
           },
           sendController.signal,
         );
@@ -334,6 +379,7 @@ export function useStream(
                     pending: true,
                     failed: false,
                     error: undefined,
+                    failedRequest: undefined,
                   }
                 : entry,
             ),
@@ -364,23 +410,66 @@ export function useStream(
         }
         const store = useOmniWorkbenchStore.getState();
         if (targetSessionId === null || store.activeSession?.id === targetSessionId) {
-          // Keep the failed user bubble so the user can explicitly retry the
-          // same message with its original clientRequestId.
+          // Keep the failed user bubble together with the complete request
+          // snapshot so an explicit retry replays the same attachment,
+          // context, model and mode payload with the original clientRequestId.
           const failureMessage =
             err instanceof Error ? err.message : "Failed to send message";
-          store.setTranscript(
-            store.transcript.map((entry) =>
-              entry.id === localUserId
-                ? {
-                    ...entry,
-                    pending: false,
-                    failed: true,
-                    error: failureMessage,
-                    streaming: false,
-                  }
-                : entry,
-            ),
-          );
+          const fallbackSnapshot: FailedRequestSnapshot =
+            requestSnapshot ?? (() => {
+              const fallbackMode = store.activeSession?.mode ?? store.mode;
+              const fallbackTier = store.modelTierByMode[fallbackMode];
+              const fallbackLocalId =
+                fallbackTier === "local" ? store.localModelByMode[fallbackMode] : undefined;
+              return {
+                mode: fallbackMode,
+                turnMode: presetSnapshot?.turnMode ?? store.turnMode,
+                content,
+                platform: "web" as const,
+                modelTier: fallbackTier,
+                ...(fallbackLocalId ? { localModelId: fallbackLocalId } : {}),
+                ...(options?.context ? { context: { ...options.context } } : {}),
+                ...(outgoingAttachments?.length
+                  ? { attachments: outgoingAttachments.map((a) => ({ ...a })) }
+                  : {}),
+              };
+            })();
+          const failedEntry = {
+            id: localUserId,
+            role: "user" as const,
+            mode: fallbackSnapshot.mode,
+            content: fallbackSnapshot.content,
+            ...(fallbackSnapshot.attachments?.length
+              ? { attachments: fallbackSnapshot.attachments }
+              : {}),
+            parts: [],
+            diffs: [],
+            streaming: false,
+            pending: false,
+            failed: true,
+            error: failureMessage,
+            failedRequest: fallbackSnapshot,
+            createdAt: new Date().toISOString(),
+          };
+          const existing = store.transcript.find((entry) => entry.id === localUserId);
+          if (existing) {
+            store.setTranscript(
+              store.transcript.map((entry) =>
+                entry.id === localUserId
+                  ? {
+                      ...entry,
+                      pending: false,
+                      failed: true,
+                      error: failureMessage,
+                      streaming: false,
+                      failedRequest: fallbackSnapshot,
+                    }
+                  : entry,
+              ),
+            );
+          } else {
+            store.appendTranscriptEntry(failedEntry);
+          }
           const afterFailure = useOmniWorkbenchStore.getState();
           // Do not clobber isRunning if an earlier turn is still streaming or queued.
           if (
@@ -685,11 +774,25 @@ export function useStream(
 
   const retryFailedMessage = useCallback(
     async (entryIndex: number): Promise<void> => {
-      const transcript = useOmniWorkbenchStore.getState().transcript;
-      const target = transcript[entryIndex];
+      const store = useOmniWorkbenchStore.getState();
+      const target = store.transcript[entryIndex];
       if (!target || target.role !== "user" || !target.failed) return;
-      await sendMessage(target.content, target.attachments, {
+      const snapshot: FailedRequestSnapshot =
+        target.failedRequest ?? {
+          mode: target.mode,
+          turnMode: store.turnMode,
+          content: target.content,
+          platform: "web",
+          modelTier: store.modelTierByMode[store.mode],
+          ...(store.modelTierByMode[store.mode] === "local" &&
+          store.localModelByMode[store.mode]
+            ? { localModelId: store.localModelByMode[store.mode] }
+            : {}),
+          ...(target.attachments?.length ? { attachments: target.attachments } : {}),
+        };
+      await sendMessage(snapshot.content, snapshot.attachments, {
         originalMessageId: target.id,
+        failedRequest: snapshot,
       });
     },
     [sendMessage],
