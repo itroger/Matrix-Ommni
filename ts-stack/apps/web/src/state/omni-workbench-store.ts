@@ -41,6 +41,12 @@ export interface InFlightSend {
   superseded: boolean;
   /** True once the server accepted this send (HTTP 202). */
   accepted: boolean;
+  /** Per-session send sequence once the target session is known. */
+  taskSeq: number;
+  /** Aborts the underlying send POST when stop cleanup times out. */
+  controller: AbortController;
+  /** True once the send's HTTP request has settled. */
+  settled: boolean;
   /** Resolves once the send's HTTP request has settled. */
   done: Promise<void>;
 }
@@ -58,6 +64,9 @@ export const omniStreamControl = {
    * those late sends is accepted after the first stop request settled.
    */
   inflightSends: new Set<InFlightSend>(),
+  /** Monotonic per-session send sequence; guards late aborts from killing newer tasks. */
+  sendSeq: 0,
+  latestSendSeqBySession: new Map<string, number>(),
   /** Deltas at/before these timestamps are already in an activeStream snapshot. */
   snapshotCutoff: new Map<string, number>(),
   /** Live TPS sampling window. */

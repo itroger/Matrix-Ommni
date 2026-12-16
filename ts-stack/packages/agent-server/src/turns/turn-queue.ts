@@ -244,6 +244,8 @@ export class SessionTurnQueue {
   private readonly lastSessionStopSeq = new Map<string, number>();
   /** Serializes deferred `onTurnQueued` broadcasts in arrival order per session. */
   private readonly queuedEventChains = new Map<string, Promise<void>>();
+  /** Tracks crash-recovery rows cancelled by a concurrent stop, per session. */
+  private readonly recoveryStoppedSessions = new Map<string, number>();
 
   constructor(
     private readonly deps: TurnQueueDeps,
@@ -304,13 +306,20 @@ export class SessionTurnQueue {
     }
   }
 
-  hasPendingTurns(sessionId: string): boolean {
-    return this.active.has(sessionId) || (this.queued.get(sessionId)?.length ?? 0) > 0;
+  /** Accepted, persisted, executable queued turns (excludes preparing/dropped). */
+  private effectiveQueuedTurns(sessionId: string): QueuedTurn[] {
+    return (this.queued.get(sessionId) ?? []).filter(
+      (turn) => turn.ready && !turn.dropped && !turn.abortController.signal.aborted,
+    );
   }
 
-  /** Active turn plus queued follow-ups for observability/debugging. */
+  hasPendingTurns(sessionId: string): boolean {
+    return this.active.has(sessionId) || this.effectiveQueuedTurns(sessionId).length > 0;
+  }
+
+  /** Active turn plus effective queued follow-ups for observability/debugging. */
   pendingCount(sessionId: string): number {
-    return (this.active.has(sessionId) ? 1 : 0) + (this.queued.get(sessionId)?.length ?? 0);
+    return (this.active.has(sessionId) ? 1 : 0) + this.effectiveQueuedTurns(sessionId).length;
   }
 
   /**
@@ -402,14 +411,35 @@ export class SessionTurnQueue {
 
         let persistedMessageId: string | undefined;
         if (this.deps.persistQueuedMessage) {
-          const persisted = await this.deps.persistQueuedMessage(
-            session,
-            input,
-            assistantMessageId,
-            clientRequestId,
-            { enqueuedAt: new Date(enqueuedAtMs).toISOString() },
-          );
-          persistedMessageId = persisted.id;
+          try {
+            const persisted = await this.deps.persistQueuedMessage(
+              session,
+              input,
+              assistantMessageId,
+              clientRequestId,
+              { enqueuedAt: new Date(enqueuedAtMs).toISOString() },
+            );
+            persistedMessageId = persisted.id;
+          } catch (persistError) {
+            // Another process/request may have won a DB-level idempotency
+            // unique constraint race; resolve to the existing accepted row.
+            if (clientRequestId && this.deps.findByClientRequestId) {
+              const existing = await this.deps
+                .findByClientRequestId(session.id, clientRequestId)
+                .catch(() => null);
+              if (existing) {
+                turn.dropped = true;
+                this.removeQueuedTurn(session.id, turn);
+                settlePrepared({ run: false });
+                return {
+                  accepted: true,
+                  deduplicated: true,
+                  messageId: existing.turnId,
+                };
+              }
+            }
+            throw persistError;
+          }
         }
 
         // Re-check after awaiting DB persistence: if a stop/delete/abort raced
@@ -525,6 +555,10 @@ export class SessionTurnQueue {
         // re-enqueueing them after the stop finishes.
         if ((this.lastSessionStopSeq.get(msg.sessionId) ?? 0) > recoveryStartStopSeq) {
           await this.cancelPersistedTurns(msg.sessionId, [msg.id]);
+          this.recoveryStoppedSessions.set(
+            msg.sessionId,
+            (this.recoveryStoppedSessions.get(msg.sessionId) ?? 0) + 1,
+          );
           continue;
         }
 
@@ -627,8 +661,8 @@ export class SessionTurnQueue {
           .then(async () => {
             const emit = await eventReady;
             if (!emit || turn.dropped) return;
-            const currentQueue = this.queued.get(sessionId);
-            const index = currentQueue?.indexOf(turn) ?? -1;
+            const effective = this.effectiveQueuedTurns(sessionId);
+            const index = effective.indexOf(turn);
             this.deps.onTurnQueued?.(sessionId, {
               messageId: assistantMessageId,
               content: input.content,
@@ -707,17 +741,12 @@ export class SessionTurnQueue {
     platform: SendMessageRequest["platform"];
     enqueuedAt: string;
   }> {
-    return (this.queued.get(sessionId) ?? [])
-      .filter(
-        (turn) =>
-          turn.ready && !turn.dropped && !turn.abortController.signal.aborted,
-      )
-      .map((turn) => ({
-        messageId: turn.assistantMessageId,
-        content: turn.input.content,
-        platform: turn.input.platform,
-        enqueuedAt: new Date(turn.enqueuedAtMs).toISOString(),
-      }));
+    return this.effectiveQueuedTurns(sessionId).map((turn) => ({
+      messageId: turn.assistantMessageId,
+      content: turn.input.content,
+      platform: turn.input.platform,
+      enqueuedAt: new Date(turn.enqueuedAtMs).toISOString(),
+    }));
   }
 
   /** Stops the active turn (if any) and drops all queued follow-ups. */
@@ -739,6 +768,7 @@ export class SessionTurnQueue {
     this.cancelAdmissions(sessionId);
     this.stopSequence += 1;
     this.lastSessionStopSeq.set(sessionId, this.stopSequence);
+    const recoveryAtStop = this.recoveryBarrier;
     // A user that just pressed "stop" often immediately presses "regenerate":
     // wait for the in-flight stop to finish instead of failing with 409.
     await this.waitForStopToSettle(sessionId);
@@ -750,7 +780,13 @@ export class SessionTurnQueue {
     try {
       const aborted = await this.stopActive(sessionId);
       const value = await fn(aborted);
-      return { aborted, value };
+      // If startup recovery was still running, wait until it observes this stop
+      // and durably cancels any pending queued rows for the session before we
+      // report the stop as complete.
+      if (recoveryAtStop) await recoveryAtStop.catch(() => {});
+      const recoveryCancelled = this.recoveryStoppedSessions.get(sessionId) ?? 0;
+      this.recoveryStoppedSessions.delete(sessionId);
+      return { aborted: aborted || recoveryCancelled > 0, value };
     } finally {
       // `fn` may need the live snapshot (e.g. to persist partial output), so
       // only release it after maintenance has finished. Always unblock the
@@ -819,7 +855,11 @@ export class SessionTurnQueue {
     const dropped = this.queued.get(sessionId) ?? [];
     const droppedQueuedTurns = dropped.length > 0;
     let cancelError: unknown;
+    let cleanupPromise: Promise<void> = Promise.resolve();
     if (droppedQueuedTurns) {
+      const effectiveDropped = dropped.filter(
+        (turn) => turn.ready && !turn.dropped && !turn.abortController.signal.aborted,
+      ).length;
       this.queued.delete(sessionId);
       for (const turn of dropped) {
         turn.dropped = true;
@@ -829,19 +869,28 @@ export class SessionTurnQueue {
       const persistedIds = dropped
         .map((turn) => turn.persistedMessageId)
         .filter((id): id is string => typeof id === "string" && id.length > 0);
-      try {
-        await this.cancelPersistedTurns(sessionId, persistedIds);
-      } catch (err) {
-        cancelError = err;
-      } finally {
-        // Drop matching optimistic bubbles on connected clients even if the
-        // durable cleanup failed; the error is still surfaced to the caller.
-        this.deps.onQueueCleared?.(sessionId, dropped.length);
-      }
+      const preparingTurns = dropped
+        .map((turn) => turn.prepared)
+        .filter((prepared): prepared is Promise<PreparedTurn> => Boolean(prepared));
+      cleanupPromise = (async () => {
+        try {
+          // Wait for in-flight inserts to settle, then cancel every row they
+          // may have persisted, so a restart cannot resurrect stopped prompts.
+          await Promise.allSettled(preparingTurns.map((prepared) => prepared.catch(() => {})));
+          await this.cancelPersistedTurns(sessionId, persistedIds);
+        } catch (err) {
+          cancelError = err;
+        } finally {
+          // Drop matching optimistic bubbles on connected clients even if the
+          // durable cleanup failed; the error is still surfaced to the caller.
+          this.deps.onQueueCleared?.(sessionId, effectiveDropped);
+        }
+      })();
     }
 
     const active = this.active.get(sessionId);
     if (!active) {
+      await cleanupPromise;
       if (cancelError) throw cancelError;
       return droppedQueuedTurns;
     }
@@ -853,7 +902,7 @@ export class SessionTurnQueue {
     // wait is safe: its completion handler skips persistence for aborted turns
     // and the identity guard below keeps it from touching a newer turn.
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
+    const activeSettled = Promise.race([
       active.completion.catch(() => {}),
       new Promise<void>((resolve) => {
         graceTimer = setTimeout(resolve, this.abortGraceMs);
@@ -861,6 +910,7 @@ export class SessionTurnQueue {
     ]).finally(() => {
       if (graceTimer !== undefined) clearTimeout(graceTimer);
     });
+    await Promise.all([activeSettled, cleanupPromise]);
 
     if (this.active.get(sessionId)?.abortController === active.abortController) {
       this.active.delete(sessionId);
@@ -932,7 +982,7 @@ export class SessionTurnQueue {
     if (turn.wasQueued) {
       this.deps.onTurnStarted?.(turn.sessionId, {
         messageId: turn.assistantMessageId,
-        remaining: this.queued.get(turn.sessionId)?.length ?? 0,
+        remaining: this.effectiveQueuedTurns(turn.sessionId).length,
       });
     }
 

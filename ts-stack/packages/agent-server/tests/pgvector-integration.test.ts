@@ -147,6 +147,38 @@ describe.skipIf(!enabled)("MatrixPostgresStore against a live PostgreSQL + pgvec
     }
   });
 
+  test("database enforces clientRequestId idempotency per session", async () => {
+    const session = await store.createSession({
+      mode: "chat",
+      title: "CI idempotency constraint session",
+      modelTier: "local",
+    });
+    try {
+      await store.appendMessage({
+        sessionId: session.id,
+        role: "user",
+        mode: "chat",
+        platform: "web",
+        content: "first",
+        metadata: { clientRequestId: "ci-dup-key" },
+      });
+      await expect(
+        store.appendMessage({
+          sessionId: session.id,
+          role: "user",
+          mode: "chat",
+          platform: "web",
+          content: "duplicate",
+          metadata: { clientRequestId: "ci-dup-key" },
+        }),
+      ).rejects.toThrow();
+      const history = await store.listMessages(session.id, 10);
+      expect(history.map((m) => m.content)).toEqual(["first"]);
+    } finally {
+      await store.deleteSession(session.id);
+    }
+  });
+
   test("approval request lifecycle: pending → approved, expired sweep", async () => {
     const session = await store.createSession({
       mode: "code",

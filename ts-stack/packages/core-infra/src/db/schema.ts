@@ -17,6 +17,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -68,6 +69,9 @@ export const messages = pgTable(
   },
   (table) => [
     index("idx_messages_session_created").on(table.sessionId, table.createdAt.asc()),
+    uniqueIndex("idx_messages_session_client_request")
+      .on(table.sessionId, sql`(${table.metadata}->>'clientRequestId')`)
+      .where(sql`${table.role} = 'user' AND ${table.metadata} ? 'clientRequestId'`),
     check("messages_role_check", sql`${table.role} IN ('system', 'user', 'assistant', 'tool')`),
     check("messages_mode_check", sql`${table.mode} IN ('chat', 'code')`),
     check("messages_platform_check", sql`${table.platform} IN ('cli', 'web', 'macos', 'ios')`),

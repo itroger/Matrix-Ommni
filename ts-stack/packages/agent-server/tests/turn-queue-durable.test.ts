@@ -489,8 +489,9 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     });
 
     const recovery = queue.recoverPendingTurns();
-    await queue.abort("sess-1");
+    const abortPromise = queue.abort("sess-1");
     pendingGate.resolve(h.dbMessages.filter((m) => m.metadata?.turnState === "queued"));
+    await expect(abortPromise).resolves.toBe(true);
     const summary = await recovery;
 
     expect(summary).toEqual({ recoveredQueued: 0, markedInterrupted: 0 });
@@ -545,6 +546,151 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await queue.enqueueDurable(s1, { content: "queued", platform: "web" }, "t-q");
 
     await expect(queue.abort("sess-1")).rejects.toThrow("delete failed");
+  });
+
+  test("stop waits for in-flight queued persistence and deletes the newly inserted row", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const persistGate = deferred<void>();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+        if (input.content === "slow-persist") await persistGate.promise;
+        return baseDeps.persistQueuedMessage!(
+          session,
+          input,
+          turnId,
+          clientRequestId,
+          options,
+        );
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+    const pendingQueued = queue.enqueueDurable(
+      s1,
+      { content: "slow-persist", platform: "web" },
+      "t-slow",
+    );
+    await tick();
+
+    let abortResolved = false;
+    const abortPromise = queue.abort("sess-1").then((result) => {
+      abortResolved = true;
+      return result;
+    });
+    await tick();
+    expect(abortResolved).toBe(false);
+
+    persistGate.resolve();
+    await expect(abortPromise).resolves.toBe(true);
+    await expect(pendingQueued).resolves.toEqual({
+      accepted: false,
+      messageId: "t-slow",
+    });
+    expect(h.dbMessages.some((m) => m.content === "slow-persist")).toBe(false);
+
+    // A fresh server instance must not recover the stopped prompt.
+    const restarted = new SessionTurnQueue(h.makeDeps());
+    await expect(restarted.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 0,
+      markedInterrupted: 0,
+    });
+  });
+
+  test("effective queued count stays aligned between snapshots and SSE events", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const persistGate = deferred<void>();
+    const events: string[] = [];
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+        if (input.content === "preparing") await persistGate.promise;
+        return baseDeps.persistQueuedMessage!(
+          session,
+          input,
+          turnId,
+          clientRequestId,
+          options,
+        );
+      },
+      onTurnQueued: (_sessionId, info) => {
+        events.push(`queued:${info.content}:${info.position}`);
+      },
+      onTurnStarted: (_sessionId, info) => {
+        events.push(`started:${info.messageId}:${info.remaining}`);
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+    const preparing = queue.enqueueDurable(
+      s1,
+      { content: "preparing", platform: "web" },
+      "t-p",
+    );
+    const ready = queue.enqueueDurable(s1, { content: "ready", platform: "web" }, "t-r");
+    await expect(ready).resolves.toEqual({ accepted: true, messageId: "t-r" });
+    // The later ready turn is persisted, but broadcasts wait for the earlier
+    // preparing turn to settle; snapshot reflects the effective ready queue.
+    expect(queue.queuedSnapshot("sess-1").map((t) => t.content)).toEqual(["ready"]);
+    expect(queue.pendingCount("sess-1")).toBe(2);
+    expect(events).toEqual([]);
+
+    persistGate.resolve();
+    await expect(preparing).resolves.toEqual({ accepted: true, messageId: "t-p" });
+    await tick();
+    expect(queue.queuedSnapshot("sess-1").map((t) => t.content)).toEqual([
+      "preparing",
+      "ready",
+    ]);
+    expect(events).toEqual(["queued:preparing:1", "queued:ready:2"]);
+
+    h.gates.get("sess-1:active")?.resolve();
+    await tick();
+    expect(events).toContain("started:t-p:1");
+    h.gates.get("sess-1:preparing")?.resolve();
+    await tick();
+    expect(events).toContain("started:t-r:0");
+    h.gates.get("sess-1:ready")?.resolve();
+    await tick();
+  });
+
+  test("deduplicates when persistence hits a database unique constraint race", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    let lookupCount = 0;
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      findByClientRequestId: async (sessionId, clientRequestId) => {
+        lookupCount += 1;
+        if (lookupCount === 1) return null;
+        return { turnId: "t-existing", messageId: "msg-existing" };
+      },
+      persistQueuedMessage: async () => {
+        const err = new Error("duplicate key value violates unique constraint");
+        (err as Error & { code?: string }).code = "23505";
+        throw err;
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+
+    const result = await queue.enqueueDurable(
+      s1,
+      { content: "retry", platform: "web", clientRequestId: "req-race" },
+      "t-new",
+    );
+    expect(result).toEqual({
+      accepted: true,
+      deduplicated: true,
+      messageId: "t-existing",
+    });
+    expect(h.dbMessages).toEqual([]);
+    expect(queue.queuedSnapshot("sess-1")).toEqual([]);
+    await tick();
+    expect(h.executed).toEqual([]);
   });
 
   test("deduplicates sequential and concurrent retries with the same clientRequestId", async () => {

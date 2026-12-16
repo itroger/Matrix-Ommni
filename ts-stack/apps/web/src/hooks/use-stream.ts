@@ -38,14 +38,20 @@ function errorStatus(err: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string,
+  onTimeout?: () => void,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      onTimeout?.();
       reject(new Error(message));
-    }, timeoutMs);
+    }, Math.max(0, timeoutMs));
     promise.then(
       (value) => {
         if (settled) return;
@@ -182,11 +188,15 @@ export function useStream(
       const done = new Promise<void>((resolve) => {
         resolveDone = resolve;
       });
+      const sendController = new AbortController();
       const tracker: InFlightSend = {
         sessionId: useOmniWorkbenchStore.getState().activeSession?.id ?? null,
         stopSeq: startStopSeq,
         superseded: false,
         accepted: false,
+        taskSeq: 0,
+        controller: sendController,
+        settled: false,
         done,
       };
       omniStreamControl.inflightSends.add(tracker);
@@ -227,6 +237,8 @@ export function useStream(
         }
         targetSessionId = current.id;
         tracker.sessionId = targetSessionId;
+        tracker.taskSeq = ++omniStreamControl.sendSeq;
+        omniStreamControl.latestSendSeqBySession.set(targetSessionId, tracker.taskSeq);
 
         localUserId = `user-${crypto.randomUUID()}`;
         useOmniWorkbenchStore.getState().appendTranscriptEntry({
@@ -249,14 +261,18 @@ export function useStream(
         const modelTier = latest.modelTierByMode[latest.mode];
         const localModelId =
           modelTier === "local" ? latest.localModelByMode[latest.mode] : undefined;
-        const { messageId } = await client.sendMessage(current.id, {
-          turnMode,
-          content,
-          platform: "web",
-          modelTier,
-          ...(localModelId ? { localModelId } : {}),
-          ...(attachments?.length ? { attachments } : {}),
-        });
+        const { messageId } = await client.sendMessage(
+          current.id,
+          {
+            turnMode,
+            content,
+            platform: "web",
+            modelTier,
+            ...(localModelId ? { localModelId } : {}),
+            ...(attachments?.length ? { attachments } : {}),
+          },
+          sendController.signal,
+        );
         tracker.accepted = true;
         // A stop that raced this POST already cleared the optimistic bubble;
         // its cleanup pass aborts this accepted turn once the request settles.
@@ -310,6 +326,7 @@ export function useStream(
         }
         store.notify(err instanceof Error ? err.message : "Failed to send message", "error");
       } finally {
+        tracker.settled = true;
         omniStreamControl.inflightSends.delete(tracker);
         resolveDone();
       }
@@ -361,19 +378,26 @@ export function useStream(
       }),
     );
 
+    const cleanupDeadline = Date.now() + STOP_CLEANUP_TIMEOUT_MS;
     const initialTargets = new Set<string>();
     if (sid) initialTargets.add(sid);
     for (const send of supersededSends) {
       if (send.sessionId) initialTargets.add(send.sessionId);
     }
-    const abortTargets = async (targets: Set<string>): Promise<unknown[]> => {
+    const abortTargets = async (
+      targets: Set<string>,
+      deadline: number,
+    ): Promise<unknown[]> => {
       const results = await Promise.all(
         [...targets].map(async (target) => {
+          if (deadline - Date.now() <= 0) return new Error("停止请求超时");
+          const controller = new AbortController();
           try {
             await withTimeout(
-              client.abortSession(target),
-              STOP_CLEANUP_TIMEOUT_MS,
+              client.abortSession(target, controller.signal),
+              deadline - Date.now(),
               "停止请求超时",
+              () => controller.abort(),
             );
             return null;
           } catch (err) {
@@ -393,7 +417,7 @@ export function useStream(
     };
     // Send the stop request right away instead of waiting for in-flight send
     // POSTs, which may be slow or stalled.
-    const initialAbort = abortTargets(initialTargets);
+    const initialAbort = abortTargets(initialTargets, cleanupDeadline);
 
     let request: Promise<void> | null = null;
     request = (async (): Promise<void> => {
@@ -401,28 +425,68 @@ export function useStream(
         const initialErrors = await initialAbort;
         // Wait for any earlier stop's cleanup before attaching late aborts, so
         // an old send can never abort a newer turn started after this stop.
+        let previousTimedOut = false;
         if (previousAbort) {
-          await withTimeout(previousAbort, STOP_CLEANUP_TIMEOUT_MS, "之前的停止清理超时").catch(
-            () => {},
-          );
+          if (cleanupDeadline - Date.now() > 0) {
+            try {
+              await withTimeout(
+                previousAbort,
+                cleanupDeadline - Date.now(),
+                "之前的停止清理超时",
+              );
+            } catch {
+              previousTimedOut = true;
+            }
+          } else {
+            previousTimedOut = true;
+          }
         }
+        const pendingSends = supersededSends.filter((send) => !send.settled);
         let sendsSettled = true;
-        try {
-          await withTimeout(
-            Promise.all(supersededSends.map((send) => send.done.catch(() => {}))),
-            STOP_CLEANUP_TIMEOUT_MS,
-            "等待发送请求超时",
-          );
-        } catch {
-          sendsSettled = false;
+        if (pendingSends.length > 0) {
+          const budget = cleanupDeadline - Date.now();
+          if (budget <= 0) {
+            sendsSettled = false;
+          } else {
+            try {
+              await withTimeout(
+                Promise.all(pendingSends.map((send) => send.done.catch(() => {}))),
+                budget,
+                "等待发送请求超时",
+              );
+            } catch {
+              sendsSettled = false;
+            }
+          }
+        }
+        if (!sendsSettled) {
+          // Cancel the underlying fetch requests so a timed-out cleanup does
+          // not leave them running in the background.
+          for (const send of pendingSends) {
+            if (!send.settled) send.controller.abort();
+          }
         }
         const lateTargets = new Set<string>();
         for (const send of supersededSends) {
-          if (send.accepted && send.sessionId) lateTargets.add(send.sessionId);
+          if (!send.accepted || !send.sessionId) continue;
+          const latestTaskSeq = omniStreamControl.latestSendSeqBySession.get(send.sessionId);
+          // Never let a late cleanup abort a newer task started after this send.
+          if (send.taskSeq > 0 && latestTaskSeq !== undefined && latestTaskSeq > send.taskSeq) {
+            continue;
+          }
+          lateTargets.add(send.sessionId);
         }
-        const lateErrors = await abortTargets(lateTargets);
+        let cleanupTimedOut = !sendsSettled || previousTimedOut;
+        let lateErrors: unknown[] = [];
+        if (lateTargets.size > 0) {
+          if (cleanupDeadline - Date.now() > 0) {
+            lateErrors = await abortTargets(lateTargets, cleanupDeadline);
+          } else {
+            cleanupTimedOut = true;
+          }
+        }
         if (lateErrors.length > 0) notifyAbortErrors(lateErrors, "停止清理失败");
-        if (!sendsSettled) {
+        if (cleanupTimedOut) {
           useOmniWorkbenchStore
             .getState()
             .notify("停止清理超时，稍后可能需要再次停止", "warn");
