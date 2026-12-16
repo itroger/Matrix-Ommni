@@ -3,15 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { InMemoryStore } from "@mastra/core/storage";
-import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { MockLanguageModelV2 } from "ai/test";
-import { Hono } from "hono";
-import { z } from "zod";
-import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
-import {
-  MatrixWorkflowEngine,
-  type WorkflowStreamEventEnvelope,
-} from "../src/workflows/mastra-workflows.ts";
+import { MatrixWorkflowEngine } from "../src/workflows/mastra-workflows.ts";
 
 const tempDirs: string[] = [];
 
@@ -136,54 +129,15 @@ function createHarness(options?: {
   };
 }
 
-describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", () => {
-  test("lists built-in workflows with controlFlow metadata and supports dynamic registration", async () => {
+describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & streaming", () => {
+  test("registers built-in workflows and sub-workflows directly on Mastra", () => {
     const { engine } = createHarness();
-
-    const publicList = engine.listWorkflows();
-    const ids = publicList.map((w) => w.id);
+    const ids = Object.keys(engine.getMastra().listWorkflows());
     expect(ids).toContain("daily-briefing");
     expect(ids).toContain("workspace-audit");
     expect(ids).toContain("iterative-research");
-    // Sub-workflows hidden by default
-    expect(ids).not.toContain("context-collector");
-    expect(ids).not.toContain("memory-archive");
-
-    const allList = engine.listWorkflows({ includeSubWorkflows: true });
-    expect(allList.map((w) => w.id)).toContain("context-collector");
-    expect(allList.map((w) => w.id)).toContain("memory-archive");
-
-    // Register a custom dynamic workflow at runtime
-    const echoStep = createStep({
-      id: "echo",
-      inputSchema: z.object({ text: z.string() }),
-      outputSchema: z.object({ echoed: z.string() }),
-      execute: async ({ inputData }) => ({ echoed: `ECHO:${inputData.text}` }),
-    });
-    const customWf = createWorkflow({
-      id: "custom-echo",
-      inputSchema: z.object({ text: z.string() }),
-      outputSchema: z.object({ echoed: z.string() }),
-    })
-      .then(echoStep)
-      .commit();
-
-    engine.registerWorkflow({
-      id: "custom-echo",
-      name: "自定义回显工作流",
-      description: "动态注册测试工作流",
-      supportsSuspendResume: false,
-      controlFlow: ["map"],
-      workflow: customWf,
-    });
-
-    expect(engine.hasWorkflow("custom-echo")).toBe(true);
-    const outcome = await engine.startWorkflow("custom-echo", { text: "hello" });
-    expect(outcome.status).toBe("success");
-    expect(outcome.result).toEqual({ echoed: "ECHO:hello" });
-
-    expect(engine.unregisterWorkflow("custom-echo")).toBe(true);
-    expect(engine.hasWorkflow("custom-echo")).toBe(false);
+    expect(ids).toContain("context-collector");
+    expect(ids).toContain("memory-archive");
   });
 
   test("daily-briefing executes nested parallel collector, dountil loop, suspend/resume, and branch to archive sub-workflow", async () => {
@@ -256,7 +210,6 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
 
     // Simulate a server restart with a brand-new engine sharing the same Mastra storage
     const restarted = createHarness({ storage: sharedStorage, workspaceRoot: first.ws });
-    expect(restarted.engine.getRunState(started.runId)).toBeNull();
 
     const resumed = await restarted.engine.resumeWorkflow(
       "daily-briefing",
@@ -348,66 +301,35 @@ describe("MatrixWorkflowEngine — dynamic registry, control flow & streaming", 
     expect(savedMemories).toHaveLength(1);
   });
 
-  test("startWorkflowStream, resumeWorkflowStream, and watchWorkflowRun emit real-time workflow status events", async () => {
+  test("native Mastra run.stream(), run.resumeStream(), and workflow.listWorkflowRuns() work end-to-end", async () => {
     const { engine } = createHarness();
+    const wf = engine.getWorkflow("daily-briefing");
+    const run = await wf.createRun();
 
-    const handle = await engine.startWorkflowStream("daily-briefing", {
-      modelTier: "local",
-    });
-    const streamedEvents: WorkflowStreamEventEnvelope[] = [];
-    for await (const evt of handle.stream) {
-      streamedEvents.push(evt);
+    const startStream = run.stream({ inputData: { modelTier: "local" }, closeOnSuspend: true });
+    const startTypes: string[] = [];
+    for await (const evt of startStream.fullStream) {
+      startTypes.push(evt.type);
     }
-    const startOutcome = await handle.result;
+    const startOutcome = await startStream.result;
     expect(startOutcome.status).toBe("suspended");
-    expect(streamedEvents.some((e) => e.type === "workflow-start")).toBe(true);
-    expect(streamedEvents.some((e) => e.type === "workflow-step-start")).toBe(true);
-    expect(streamedEvents.some((e) => e.type === "workflow-step-suspended")).toBe(true);
+    expect(startTypes).toContain("workflow-start");
+    expect(startTypes).toContain("workflow-step-start");
+    expect(startTypes).toContain("workflow-step-suspended");
 
-    // Late watcher receives replayed events + live events during resumeStream
-    const watchedEvents: WorkflowStreamEventEnvelope[] = [];
-    const unwatch = engine.watchWorkflowRun(handle.runId, (evt) => {
-      watchedEvents.push(evt);
+    const resumeStream = run.resumeStream({
+      step: "approval-gate",
+      resumeData: { approved: true },
     });
-    expect(watchedEvents.length).toBeGreaterThan(0);
-
-    const resumeHandle = await engine.resumeWorkflowStream(
-      "daily-briefing",
-      handle.runId,
-      "approval-gate",
-      { approved: true },
-    );
-    const resumedEvents: WorkflowStreamEventEnvelope[] = [];
-    for await (const evt of resumeHandle.stream) {
-      resumedEvents.push(evt);
+    const resumeTypes: string[] = [];
+    for await (const evt of resumeStream.fullStream) {
+      resumeTypes.push(evt.type);
     }
-    const resumeOutcome = await resumeHandle.result;
-    unwatch();
-
+    const resumeOutcome = await resumeStream.result;
     expect(resumeOutcome.status).toBe("success");
-    expect(resumedEvents.some((e) => e.type === "workflow-finish")).toBe(true);
-    expect(watchedEvents.some((e) => e.type === "workflow-finish")).toBe(true);
+    expect(resumeTypes).toContain("workflow-finish");
 
-    const state = engine.getRunState(handle.runId);
-    expect(state?.status).toBe("success");
-    expect(state?.eventCount).toBeGreaterThan(0);
-  });
-
-  test("Engine listPersistedRuns exposes workflow runs (REST served natively by @mastra/hono)", async () => {
-    const { engine } = createHarness();
-
-    // Workflow listing, runs, /stream, /resume-stream, and /watch are served
-    // natively by @mastra/hono at /api/mastra/workflows/*.
-    const handle = await engine.startWorkflowStream("daily-briefing", {
-      modelTier: "local",
-    });
-    for await (const _evt of handle.stream) {
-      // drain until suspension
-    }
-    const outcome = await handle.result;
-    expect(outcome.status).toBe("suspended");
-
-    const runs = await engine.listPersistedRuns();
-    expect(runs.some((r) => r.runId === handle.runId)).toBe(true);
+    const persisted = await wf.listWorkflowRuns({ perPage: 10, page: 0 });
+    expect(persisted.runs.some((r) => r.runId === run.runId)).toBe(true);
   });
 });

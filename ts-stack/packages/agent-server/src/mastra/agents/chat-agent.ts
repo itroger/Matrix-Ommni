@@ -1,10 +1,9 @@
 import { Agent } from "@mastra/core/agent";
 import type { Tool } from "@mastra/core/tools";
 import type { CoreConfig, ModelRouter } from "@matrix-agent/core-infra";
-import type { MatrixBackgroundTasksEngine } from "../../background-tasks/mastra-background-tasks.ts";
+import { buildMatrixBackgroundTasksPrompt } from "../../background-tasks/mastra-background-tasks.ts";
 import type { MatrixEvalsEngine } from "../../evals/mastra-evals.ts";
 import type { MatrixGuardrailsEngine } from "../../guardrails/mastra-guardrails.ts";
-import type { MatrixMastraHarnessEngine } from "../../harness/mastra-harness.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { MatrixVoiceEngine } from "../../voice/mastra-voice.ts";
 import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
@@ -21,8 +20,7 @@ export interface MatrixChatAgentDeps {
   guardrailsEngine?: MatrixGuardrailsEngine;
   voiceEngine?: MatrixVoiceEngine;
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
-  harnessEngine?: MatrixMastraHarnessEngine;
-  backgroundTasksEngine?: MatrixBackgroundTasksEngine;
+  backgroundTaskTools?: readonly string[];
   buildTurnTools: (
     ctx: ChatRequestContextValues,
   ) => Record<string, Tool<any, any, any, any>>;
@@ -61,7 +59,9 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       if (skillsAddendum) {
         parts.push(skillsAddendum);
       }
-      const bgPrompt = deps.backgroundTasksEngine?.buildSystemPrompt();
+      const bgPrompt = deps.backgroundTaskTools
+        ? buildMatrixBackgroundTasksPrompt(deps.backgroundTaskTools)
+        : "";
       if (bgPrompt) {
         parts.push(bgPrompt);
       }
@@ -136,6 +136,5 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
             (requestContext?.get("codeWorkspace") ?? deps.chatWorkspaceEngine)?.getWorkspace(),
         }
       : {}),
-    ...(deps.harnessEngine ? { browser: deps.harnessEngine.getBrowser() } : {}),
   });
 }

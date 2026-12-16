@@ -13,26 +13,19 @@ import {
   MatrixPostgresStore,
   type CoreConfig,
 } from "@matrix-agent/core-infra";
-import { MatrixA2AHub } from "./a2a/mastra-a2a.ts";
 import { ApprovalGate } from "./approval/gate.ts";
 import {
   createMatrixMastraAuth,
   type MatrixMastraAuthProvider,
 } from "./auth/mastra-auth.ts";
-import { MatrixBackgroundTasksEngine } from "./background-tasks/mastra-background-tasks.ts";
+import { registerMatrixBackgroundExecutors } from "./background-tasks/mastra-background-tasks.ts";
 import { MemoryBridge } from "./bridge/memory-bridge.ts";
 import { SSEEventBus } from "./bus/sse-bus.ts";
-import {
-  MatrixChannelsEngine,
-  MatrixWebhookChannelProvider,
-} from "./channels/mastra-channels.ts";
-import { MatrixDurableLoopEngine } from "./durable/mastra-durable-loop.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { routeTurn } from "./turns/intent.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
-import { MatrixMastraHarnessEngine } from "./harness/mastra-harness.ts";
 import {
   createMatrixMastraLogger,
   type MatrixMastraLoggerBundle,
@@ -52,10 +45,8 @@ import { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { createMatrixObservability } from "./observability/mastra-observability.ts";
-import { MatrixOrchestrationEngine } from "./orchestration/mastra-orchestration.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
-import { MatrixSemanticEngine } from "./semantic/mastra-semantic.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerMastraExtendedRoutes } from "./routes/mastra-extended-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
@@ -75,7 +66,6 @@ import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
 import { SessionBusyError, SessionTurnQueue } from "./turns/turn-queue.ts";
 import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
-import { MatrixEventedWorkflowsEngine } from "./workflows/mastra-evented-workflows.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
 import { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
 
@@ -93,21 +83,13 @@ export interface AgentServerRuntime {
   guardrailsEngine: MatrixGuardrailsEngine;
   /** Native Mastra `Observability` subsystem (`@mastra/observability`); undefined when disabled. */
   observability: Observability | undefined;
-  backgroundTasksEngine: MatrixBackgroundTasksEngine;
-  eventedWorkflowsEngine: MatrixEventedWorkflowsEngine;
-  channelsEngine: MatrixChannelsEngine;
   authProvider: MatrixMastraAuthProvider;
   loggerBundle: MatrixMastraLoggerBundle;
-  a2aHub: MatrixA2AHub;
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   voiceEngine: MatrixVoiceEngine;
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine: MatrixChatWorkspaceEngine;
-  durableLoopEngine: MatrixDurableLoopEngine;
-  orchestrationEngine: MatrixOrchestrationEngine;
-  semanticEngine: MatrixSemanticEngine;
-  harnessEngine: MatrixMastraHarnessEngine;
   /** Validates Host, Origin, and Bearer token (header or ?token=) for WS upgrades. */
   authorizeWebSocketRequest: (req: Request) => { ok: true } | { ok: false; status: number; error: string };
 }
@@ -183,7 +165,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   // Matrix routes and WebSocket upgrades must never re-derive it from the raw
   // token, otherwise the two checks can diverge.
   const authEnabled = authProvider.isEnabled();
-  const channelProvider = new MatrixWebhookChannelProvider();
   const scheduleLifecycleLog: ScheduleLifecycleRecord[] = [];
 
   const mastra = createUnifiedMastra({
@@ -194,21 +175,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     observability,
     authProvider,
     loggerBundle,
-    channelProvider,
     scheduleLifecycleLog,
   });
   registerScorersOnMastra(mastra, evalsEngine);
-
-  const backgroundTasksEngine = new MatrixBackgroundTasksEngine({
-    mastra,
-    config,
-  });
-  const eventedWorkflowsEngine = new MatrixEventedWorkflowsEngine({ mastra });
-  const channelsEngine = new MatrixChannelsEngine({
-    mastra,
-    defaultProvider: channelProvider,
-  });
-  const a2aHub = new MatrixA2AHub({ mastra, config });
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -229,7 +198,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     modelRouter,
     vectorStore: memoryEngine.getVectorStore(),
   });
-  backgroundTasksEngine.registerDefaultExecutors({
+  const backgroundTaskTools = registerMatrixBackgroundExecutors(mastra, {
     workflowEngine,
     ragEngine,
     mcpHub,
@@ -246,23 +215,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   registerNetworkAgentsOnMastra(mastra, networkEngine);
 
   const chatWorkspaceEngine = new MatrixChatWorkspaceEngine({ config });
-  const durableLoopEngine = new MatrixDurableLoopEngine({ mastra });
-  const orchestrationEngine = new MatrixOrchestrationEngine({ mastra });
-  const semanticEngine = new MatrixSemanticEngine({ mastra });
-  const harnessEngine = new MatrixMastraHarnessEngine({
-    basePath: config.OPENCODE_DEFAULT_WORKSPACE || process.cwd(),
-    resourceId: memoryEngine.getResourceId(),
-    mastra,
-    storage: memoryEngine.getStorage(),
-    memory: memoryEngine.getMemory(),
-    workspace: chatWorkspaceEngine.getWorkspace(),
-    openExternalUrl: async (url, browserApp) => {
-      await mcpHub.invokeTool("apple.browser.open_url", {
-        url,
-        ...(browserApp ? { browser: browserApp } : {}),
-      });
-    },
-  });
 
   const mastraEngine = new MastraChatEngine({
     config,
@@ -281,8 +233,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     guardrailsEngine,
     voiceEngine,
     chatWorkspaceEngine,
-    harnessEngine,
-    backgroundTasksEngine,
+    backgroundTaskTools,
     mastra,
   });
 
@@ -486,7 +437,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     memoryEngine,
     guardrailsEngine,
-    workflowEngine,
     ragEngine,
     networkEngine,
     evalsEngine,
@@ -494,17 +444,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
   registerMastraExtendedRoutes(app, matrixApiBase, {
     memoryEngine,
-    backgroundTasksEngine,
-    eventedWorkflowsEngine,
-    channelsEngine,
     authProvider,
     loggerBundle,
-    a2aHub,
     chatWorkspaceEngine,
-    durableLoopEngine,
-    orchestrationEngine,
-    semanticEngine,
-    harnessEngine,
   });
   registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub });
   registerCoreRoutes(app, matrixApiBase, {
@@ -597,20 +539,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     mastraEngine,
     guardrailsEngine,
     observability,
-    backgroundTasksEngine,
-    eventedWorkflowsEngine,
-    channelsEngine,
     authProvider,
     loggerBundle,
-    a2aHub,
     mcpHub,
     bus,
     voiceEngine,
     chatWorkspaceEngine,
-    durableLoopEngine,
-    orchestrationEngine,
-    semanticEngine,
-    harnessEngine,
     authorizeWebSocketRequest,
   };
 }

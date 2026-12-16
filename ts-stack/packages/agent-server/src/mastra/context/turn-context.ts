@@ -1,4 +1,3 @@
-import type { BrowserContext } from "@mastra/core/browser";
 import { RequestContext } from "@mastra/core/request-context";
 import type {
   ModelTier,
@@ -6,7 +5,6 @@ import type {
   Session,
 } from "@matrix-agent/shared-types";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
-import type { MatrixMastraHarnessEngine } from "../../harness/mastra-harness.ts";
 import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
 import { buildDelegationInstruction } from "../../engines/delegate-opencode-tool.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
@@ -45,7 +43,6 @@ export interface ChatRequestContextValues {
   enableTools: boolean;
   disableMemoryProcessors?: boolean;
   disableGuardrails?: boolean;
-  browser?: BrowserContext;
   signal?: AbortSignal;
   deadline?: TurnDeadline;
 }
@@ -79,17 +76,8 @@ export function createTypedRequestContext<TValues extends Record<string, any>>(
  */
 export function createTurnRequestContext(
   values: ChatRequestContextValues,
-  harnessEngine?: MatrixMastraHarnessEngine,
 ): RequestContext<ChatRequestContextValues> {
-  let browser = values.browser;
-  if (!values.pupAutoImage && harnessEngine) {
-    harnessEngine.getBrowser().setCurrentThread(values.sessionId);
-    browser = browser ?? harnessEngine.buildBrowserContext(values.sessionId);
-  }
-  return createTypedRequestContext<ChatRequestContextValues>({
-    ...values,
-    browser,
-  });
+  return createTypedRequestContext<ChatRequestContextValues>(values);
 }
 
 export function buildTurnInstructions(params: {

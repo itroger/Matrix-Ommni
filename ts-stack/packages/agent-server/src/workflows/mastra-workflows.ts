@@ -9,8 +9,6 @@ import {
   createStep,
   createWorkflow,
   type AnyWorkflow,
-  type Run,
-  type WorkflowStreamEvent,
 } from "@mastra/core/workflows";
 import { z } from "zod";
 import type {
@@ -25,40 +23,12 @@ import {
   isSensitiveFilePath,
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
-import type {
-  ModelTier,
-  WorkflowStreamEventEnvelope,
-  WorkflowSummary,
-} from "@matrix-agent/shared-types";
+import type { ModelTier } from "@matrix-agent/shared-types";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import {
   createMatrixMastraStorage,
   type MatrixMemoryEngine,
 } from "../memory/mastra-memory.ts";
-
-export type { WorkflowSummary, WorkflowStreamEventEnvelope };
-
-export type WorkflowControlFlowPrimitive =
-  | "parallel"
-  | "branch"
-  | "dowhile"
-  | "dountil"
-  | "foreach"
-  | "map"
-  | "nested"
-  | "suspend-resume";
-
-export interface WorkflowRegistration {
-  id: string;
-  name: string;
-  description: string;
-  supportsSuspendResume: boolean;
-  controlFlow: WorkflowControlFlowPrimitive[];
-  tags?: string[];
-  /** Hidden from default user-facing list when used only as a reusable nested sub-workflow. */
-  isSubWorkflow?: boolean;
-  workflow: AnyWorkflow;
-}
 
 export interface WorkflowDeps {
   config: CoreConfig;
@@ -70,8 +40,6 @@ export interface WorkflowDeps {
   mastra?: Mastra;
   /** Optional Mastra storage adapter when running standalone without a shared `mastra` instance. */
   storage?: MastraCompositeStore | PostgresStore;
-  /** Optional additional workflows registered at engine startup. */
-  customWorkflows?: WorkflowRegistration[];
 }
 
 export interface WorkflowRunOutcome {
@@ -83,28 +51,6 @@ export interface WorkflowRunOutcome {
   suspendPayload?: Record<string, unknown>;
   error?: string;
 }
-
-export interface WorkflowRunStateSummary {
-  runId: string;
-  workflowId: string;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-  eventCount: number;
-  stepStatuses: Record<string, string>;
-}
-
-export interface WorkflowRunStreamHandle {
-  runId: string;
-  workflowId: string;
-  stream: AsyncGenerator<WorkflowStreamEventEnvelope, void, unknown>;
-  result: Promise<WorkflowRunOutcome>;
-}
-
-/** A run entry older than this is evicted from `activeRuns` / `runEvents`. */
-const ACTIVE_RUN_TTL_MS = 24 * 60 * 60_000;
-/** Max buffered stream events retained per run for late `watch()` subscribers. */
-const MAX_RUN_EVENTS_BUFFER = 256;
 
 const ArchiveInputSchema = z.object({
   title: z.string(),
@@ -125,41 +71,19 @@ const ArchiveOutputSchema = z.object({
   markdown: z.string(),
 });
 
-const TERMINAL_EVENT_TYPES = new Set([
-  "workflow-finish",
-  "workflow-canceled",
-  "workflow-step-suspended",
-  "workflow-error",
-]);
-
-interface ActiveRunEntry {
-  workflowId: string;
-  run: Run;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-  lastActiveAt: number;
-  stepStatuses: Record<string, string>;
-  events: WorkflowStreamEventEnvelope[];
-  watchers: Set<(event: WorkflowStreamEventEnvelope) => void>;
-  unwatchMastra?: () => void;
-}
-
 /**
- * Hosts native Mastra vNext Workflows with dynamic registration, rich control-flow
- * primitives (`.parallel()`, `.branch()`, `.dowhile()`, `.dountil()`, `.foreach()`,
- * `.map()`, nested sub-workflows, `suspend/resume`), and real-time streaming / watch
- * subscriptions (`run.stream()`, `run.resumeStream()`, `run.watch()`).
+ * Registers Matrix business workflows (`daily-briefing`, `workspace-audit`,
+ * `iterative-research`) and reusable sub-workflows (`context-collector`,
+ * `memory-archive`) directly on the unified `Mastra` instance.
+ *
+ * Listing, streaming, watching, and run persistence are handled natively by
+ * Mastra (`mastra.getWorkflow()`, `run.stream()`, `run.resumeStream()`,
+ * `workflow.listWorkflowRuns()`, and `@mastra/hono` `/api/mastra/workflows/*`).
  */
-type WorkflowDisplayMeta = Omit<WorkflowRegistration, "workflow">;
-
 export class MatrixWorkflowEngine {
   private readonly deps: WorkflowDeps;
   private readonly mastra: Mastra;
   private readonly workflowStepAgent: Agent;
-  /** Lightweight display metadata (UI labels/tags); workflows themselves live solely in `this.mastra`. */
-  private readonly workflowMeta = new Map<string, WorkflowDisplayMeta>();
-  private readonly activeRuns = new Map<string, ActiveRunEntry>();
 
   constructor(deps: WorkflowDeps) {
     this.deps = deps;
@@ -189,82 +113,31 @@ export class MatrixWorkflowEngine {
     });
     this.workflowStepAgent.__registerMastra(this.mastra);
 
-    // Reusable nested sub-workflows
     const contextCollectorSubWorkflow = this.createContextCollectorSubWorkflow();
     const memoryArchiveSubWorkflow = this.createMemoryArchiveSubWorkflow();
 
-    this.registerWorkflow({
-      id: "context-collector",
-      name: "上下文并行采集子工作流",
-      description: "使用 .parallel() 并行采集日历、Apple Notes、Working Memory 与 Git 状态并经 .map() 归约。",
-      supportsSuspendResume: false,
-      controlFlow: ["parallel", "map"],
-      tags: ["subworkflow", "context"],
-      isSubWorkflow: true,
-      workflow: contextCollectorSubWorkflow,
-    });
-
-    this.registerWorkflow({
-      id: "memory-archive",
-      name: "多目标归档子工作流",
-      description: "使用 .branch() 按目标路由归档至 Apple Notes 与 pgvector 长期记忆并经 .map() 汇总回执。",
-      supportsSuspendResume: false,
-      controlFlow: ["branch", "map"],
-      tags: ["subworkflow", "archive"],
-      isSubWorkflow: true,
-      workflow: memoryArchiveSubWorkflow,
-    });
-
-    // Built-in top-level workflows (registered dynamically, never hardcoded)
-    this.registerWorkflow({
-      id: "daily-briefing",
-      name: "每日晨报工作流",
-      description:
-        "嵌套并行上下文采集子工作流，经 .dountil() 质量打磨循环生成晨报，挂起等待人工审批后按 .branch() 路由至归档子工作流或仅预览。",
-      supportsSuspendResume: true,
-      controlFlow: ["nested", "parallel", "map", "dountil", "suspend-resume", "branch"],
-      tags: ["briefing", "apple-notes", "memory"],
-      workflow: this.createDailyBriefingWorkflow(
-        contextCollectorSubWorkflow,
-        memoryArchiveSubWorkflow,
-      ),
-    });
-
-    this.registerWorkflow({
-      id: "workspace-audit",
-      name: "项目架构与健康度巡检",
-      description:
-        "使用 .parallel() 并行采集仓库目录、README 与 Git 状态，.foreach() 并发扫描各子模块，按 .branch() 分流深度/快速巡检并嵌套归档子工作流。",
-      supportsSuspendResume: false,
-      controlFlow: ["parallel", "map", "foreach", "branch", "nested"],
-      tags: ["workspace", "audit", "code"],
-      workflow: this.createWorkspaceAuditWorkflow(memoryArchiveSubWorkflow),
-    });
-
-    this.registerWorkflow({
-      id: "iterative-research",
-      name: "迭代研究与证据综合工作流",
-      description:
-        "将主题拆解为子检索词，通过 .foreach() 并发检索记忆与笔记证据，经 .dowhile() 循环迭代优化研报并按 .branch() 决定是否归档。",
-      supportsSuspendResume: false,
-      controlFlow: ["foreach", "map", "dowhile", "branch", "nested"],
-      tags: ["research", "memory", "iterative"],
-      workflow: this.createIterativeResearchWorkflow(memoryArchiveSubWorkflow),
-    });
-
-    for (const custom of deps.customWorkflows ?? []) {
-      this.registerWorkflow(custom);
-    }
+    this.mastra.addWorkflow(contextCollectorSubWorkflow, "context-collector");
+    this.mastra.addWorkflow(memoryArchiveSubWorkflow, "memory-archive");
+    this.mastra.addWorkflow(
+      this.createDailyBriefingWorkflow(contextCollectorSubWorkflow, memoryArchiveSubWorkflow),
+      "daily-briefing",
+    );
+    this.mastra.addWorkflow(
+      this.createWorkspaceAuditWorkflow(memoryArchiveSubWorkflow),
+      "workspace-audit",
+    );
+    this.mastra.addWorkflow(
+      this.createIterativeResearchWorkflow(memoryArchiveSubWorkflow),
+      "iterative-research",
+    );
   }
 
-  // ---------------------------------------------------------------------------
-  // Dynamic Workflow Registry
-  // ---------------------------------------------------------------------------
+  getMastra(): Mastra {
+    return this.mastra;
+  }
 
-  registerWorkflow(registration: WorkflowRegistration): void {
-    const { workflow, ...meta } = registration;
-    this.workflowMeta.set(registration.id, meta);
-    this.mastra.addWorkflow(workflow, registration.id);
+  getWorkflow(workflowId: string): AnyWorkflow {
+    return this.mastra.getWorkflow(workflowId);
   }
 
   private async generateWorkflowText(
@@ -278,183 +151,6 @@ export class MatrixWorkflowEngine {
       modelSettings: { maxOutputTokens },
     });
     return (res.text ?? "").trim();
-  }
-
-  unregisterWorkflow(workflowId: string): boolean {
-    const deleted = this.workflowMeta.delete(workflowId);
-    const mastraAny = this.mastra as unknown as {
-      removeWorkflow?: (id: string) => void;
-    };
-    if (typeof mastraAny.removeWorkflow === "function") {
-      try {
-        mastraAny.removeWorkflow(workflowId);
-      } catch {
-        // Ignore if workflow was not present in Mastra
-      }
-    }
-    return deleted;
-  }
-
-  hasWorkflow(workflowId: string): boolean {
-    return this.workflowMeta.has(workflowId);
-  }
-
-  getMastra(): Mastra {
-    return this.mastra;
-  }
-
-  getRegisteredWorkflows(): Record<string, AnyWorkflow> {
-    return this.mastra.listWorkflows() as unknown as Record<string, AnyWorkflow>;
-  }
-
-  listWorkflows(options?: { includeSubWorkflows?: boolean }): WorkflowSummary[] {
-    const includeSub = options?.includeSubWorkflows ?? false;
-    const summaries: WorkflowSummary[] = [];
-    const seen = new Set<string>();
-    for (const meta of this.workflowMeta.values()) {
-      seen.add(meta.id);
-      if (!includeSub && meta.isSubWorkflow) continue;
-      summaries.push({
-        id: meta.id,
-        name: meta.name,
-        description: meta.description,
-        supportsSuspendResume: meta.supportsSuspendResume,
-        controlFlow: [...meta.controlFlow],
-        tags: meta.tags ? [...meta.tags] : undefined,
-      });
-    }
-    // Include any additional workflows registered directly on `this.mastra`
-    // (e.g. evented workflows) so callers see the unified Mastra registry.
-    for (const [id, wf] of Object.entries(this.getRegisteredWorkflows())) {
-      if (seen.has(id) || id.startsWith("__")) continue;
-      const wfObj = wf as unknown as { description?: string };
-      summaries.push({
-        id,
-        name: id,
-        description: wfObj?.description ?? "",
-        supportsSuspendResume: true,
-        controlFlow: [],
-      });
-    }
-    return summaries;
-  }
-
-  private resolveRegisteredWorkflow(workflowId: string): AnyWorkflow {
-    if (!this.workflowMeta.has(workflowId)) {
-      throw new Error(`Workflow "${workflowId}" is not registered`);
-    }
-    return this.mastra.getWorkflow(workflowId);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Run Lifecycle, Watch Subscriptions & Streaming
-  // ---------------------------------------------------------------------------
-
-  private sweepStaleActiveRuns(): void {
-    const cutoff = Date.now() - ACTIVE_RUN_TTL_MS;
-    for (const [runId, entry] of Array.from(this.activeRuns)) {
-      if (entry.lastActiveAt < cutoff) {
-        entry.unwatchMastra?.();
-        entry.watchers.clear();
-        this.activeRuns.delete(runId);
-      }
-    }
-  }
-
-  private normalizeStreamEvent(
-    workflowId: string,
-    runId: string,
-    raw: WorkflowStreamEvent,
-  ): WorkflowStreamEventEnvelope {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const payload = (raw as any)?.payload as Record<string, unknown> | undefined;
-    const stepId =
-      typeof payload?.id === "string"
-        ? payload.id
-        : typeof (raw as { id?: unknown })?.id === "string"
-          ? String((raw as { id?: unknown }).id)
-          : undefined;
-    const status =
-      typeof payload?.status === "string"
-        ? payload.status
-        : typeof payload?.workflowStatus === "string"
-          ? payload.workflowStatus
-          : undefined;
-
-    return {
-      runId,
-      workflowId,
-      type: raw.type,
-      stepId,
-      status,
-      timestamp: new Date().toISOString(),
-      payload: payload ?? {},
-    };
-  }
-
-  private recordRunEvent(entry: ActiveRunEntry, event: WorkflowStreamEventEnvelope): void {
-    entry.lastActiveAt = Date.now();
-    entry.updatedAt = event.timestamp;
-
-    if (event.stepId && event.status) {
-      entry.stepStatuses[event.stepId] = event.status;
-    } else if (event.stepId && event.type === "workflow-step-start") {
-      entry.stepStatuses[event.stepId] = "running";
-    } else if (event.stepId && event.type === "workflow-step-finish") {
-      if (entry.stepStatuses[event.stepId] === "running") {
-        entry.stepStatuses[event.stepId] = "success";
-      }
-    }
-
-    if (event.type === "workflow-start") {
-      entry.status = "running";
-    } else if (event.type === "workflow-step-suspended") {
-      entry.status = "suspended";
-    } else if (event.type === "workflow-finish" && event.status) {
-      entry.status = event.status;
-    } else if (event.type === "workflow-canceled") {
-      entry.status = "canceled";
-    } else if (event.type === "workflow-error") {
-      entry.status = "failed";
-    }
-
-    entry.events.push(event);
-    if (entry.events.length > MAX_RUN_EVENTS_BUFFER) {
-      entry.events.shift();
-    }
-
-    for (const listener of Array.from(entry.watchers)) {
-      try {
-        listener(event);
-      } catch {
-        // Ignore downstream subscriber errors so workflow execution is never disrupted.
-      }
-    }
-  }
-
-  private createActiveRunEntry(workflowId: string, run: Run): ActiveRunEntry {
-    const now = new Date().toISOString();
-    const entry: ActiveRunEntry = {
-      workflowId,
-      run,
-      status: "running",
-      createdAt: now,
-      updatedAt: now,
-      lastActiveAt: Date.now(),
-      stepStatuses: {},
-      events: [],
-      watchers: new Set(),
-    };
-    this.activeRuns.set(run.runId, entry);
-    return entry;
-  }
-
-  private attachMastraWatch(entry: ActiveRunEntry): void {
-    if (entry.unwatchMastra) return;
-    entry.unwatchMastra = entry.run.watch((rawEvent: WorkflowStreamEvent) => {
-      const envelope = this.normalizeStreamEvent(entry.workflowId, entry.run.runId, rawEvent);
-      this.recordRunEvent(entry, envelope);
-    });
   }
 
   private extractRunOutcome(
@@ -494,400 +190,28 @@ export class MatrixWorkflowEngine {
     };
   }
 
-  private async getOrRehydrateRunEntry(
-    workflowId: string,
-    runId: string,
-  ): Promise<ActiveRunEntry> {
-    this.sweepStaleActiveRuns();
-    const existing = this.activeRuns.get(runId);
-    if (existing) {
-      existing.lastActiveAt = Date.now();
-      return existing;
-    }
-
-    // Rehydrate suspended workflow run from Mastra's storage adapter after server restart
-    const wf = this.resolveRegisteredWorkflow(workflowId);
-    const wfStore = await this.mastra.getStorage()?.getStore("workflows");
-    const snapshot = wfStore
-      ? await wfStore.loadWorkflowSnapshot({
-          workflowName: wf.id || workflowId,
-          runId,
-        })
-      : null;
-    if (!snapshot) {
-      throw new Error(`Active workflow run "${runId}" not found for "${workflowId}"`);
-    }
-    const run = await wf.createRun({ runId });
-    return this.createActiveRunEntry(workflowId, run);
-  }
-
-  /**
-   * Subscribes to real-time `WorkflowStreamEventEnvelope` notifications for a run.
-   * Replays buffered events (when `replay !== false`) before delivering live events.
-   */
-  watchWorkflowRun(
-    runId: string,
-    onEvent: (event: WorkflowStreamEventEnvelope) => void,
-    options?: { replay?: boolean },
-  ): () => void {
-    const entry = this.activeRuns.get(runId);
-    if (!entry) {
-      throw new Error(`Workflow run "${runId}" not found`);
-    }
-
-    if (options?.replay !== false) {
-      for (const evt of entry.events) {
-        onEvent(evt);
-      }
-    }
-
-    entry.watchers.add(onEvent);
-    return () => {
-      entry.watchers.delete(onEvent);
-    };
-  }
-
-  getRunState(runId: string): WorkflowRunStateSummary | null {
-    const entry = this.activeRuns.get(runId);
-    if (!entry) return null;
-    return {
-      runId,
-      workflowId: entry.workflowId,
-      status: entry.status,
-      createdAt: entry.createdAt,
-      updatedAt: entry.updatedAt,
-      eventCount: entry.events.length,
-      stepStatuses: { ...entry.stepStatuses },
-    };
-  }
-
-  listRuns(): WorkflowRunStateSummary[] {
-    this.sweepStaleActiveRuns();
-    return Array.from(this.activeRuns.entries()).map(([runId, entry]) => ({
-      runId,
-      workflowId: entry.workflowId,
-      status: entry.status,
-      createdAt: entry.createdAt,
-      updatedAt: entry.updatedAt,
-      eventCount: entry.events.length,
-      stepStatuses: { ...entry.stepStatuses },
-    }));
-  }
-
-  private mapStoredRunRow(row: {
-    runId: string;
-    workflowName: string;
-    snapshot?: unknown;
-    createdAt?: Date | string;
-    updatedAt?: Date | string;
-  }): WorkflowRunStateSummary {
-    const snap =
-      row.snapshot && typeof row.snapshot === "object"
-        ? (row.snapshot as {
-            status?: string;
-            context?: Record<string, { status?: string }>;
-          })
-        : undefined;
-    const stepStatuses: Record<string, string> = {};
-    if (snap?.context && typeof snap.context === "object") {
-      for (const [stepId, stepVal] of Object.entries(snap.context)) {
-        if (stepVal && typeof stepVal.status === "string") {
-          stepStatuses[stepId] = stepVal.status;
-        }
-      }
-    }
-    const createdAt =
-      row.createdAt instanceof Date
-        ? row.createdAt.toISOString()
-        : typeof row.createdAt === "string"
-          ? row.createdAt
-          : new Date().toISOString();
-    const updatedAt =
-      row.updatedAt instanceof Date
-        ? row.updatedAt.toISOString()
-        : typeof row.updatedAt === "string"
-          ? row.updatedAt
-          : createdAt;
-    return {
-      runId: row.runId,
-      workflowId: row.workflowName,
-      status: (snap?.status as WorkflowRunStateSummary["status"]) ?? "running",
-      createdAt,
-      updatedAt,
-      eventCount: Object.keys(stepStatuses).length,
-      stepStatuses,
-    };
-  }
-
-  /**
-   * Lists workflow runs via Mastra's native `workflow.listWorkflowRuns()` (or
-   * `workflows` storage domain when listing across all workflows), supplemented
-   * by any in-flight `activeRuns` not yet flushed to storage.
-   */
-  async listPersistedRuns(workflowId?: string, limit = 50): Promise<WorkflowRunStateSummary[]> {
-    const merged = new Map<string, WorkflowRunStateSummary>();
-    const perPage = Math.min(Math.max(limit, 1), 100);
-
-    try {
-      if (workflowId) {
-        const workflow = this.workflowMeta.has(workflowId)
-          ? this.mastra.getWorkflow(workflowId)
-          : undefined;
-        const stored = workflow
-          ? await workflow.listWorkflowRuns({ perPage, page: 0 })
-          : await (await this.mastra.getStorage()?.getStore("workflows"))?.listWorkflowRuns({
-              workflowName: workflowId,
-              perPage,
-              page: 0,
-            });
-        for (const row of stored?.runs ?? []) {
-          merged.set(row.runId, this.mapStoredRunRow(row));
-        }
-      } else {
-        const wfStore = await this.mastra.getStorage()?.getStore("workflows");
-        const stored = await wfStore?.listWorkflowRuns({ perPage, page: 0 });
-        for (const row of stored?.runs ?? []) {
-          merged.set(row.runId, this.mapStoredRunRow(row));
-        }
-      }
-    } catch {
-      // Storage may be unavailable in offline/mocked setups.
-    }
-
-    for (const run of this.listRuns()) {
-      if (workflowId && run.workflowId !== workflowId) continue;
-      if (!merged.has(run.runId)) {
-        merged.set(run.runId, run);
-      }
-    }
-
-    return Array.from(merged.values()).sort((a, b) =>
-      b.updatedAt > a.updatedAt ? 1 : -1,
-    );
-  }
-
-  /**
-   * Returns run state for a specific `runId`, delegating to Mastra's native
-   * `workflow.getWorkflowRunById()` when not currently in memory.
-   */
-  async getPersistedRunState(
-    runId: string,
-    workflowId?: string,
-  ): Promise<WorkflowRunStateSummary | null> {
-    const live = this.getRunState(runId);
-    if (live) return live;
-    try {
-      const workflow =
-        workflowId && this.workflowMeta.has(workflowId)
-          ? this.mastra.getWorkflow(workflowId)
-          : undefined;
-      const row = workflow
-        ? await workflow.getWorkflowRunById(runId)
-        : await (await this.mastra.getStorage()?.getStore("workflows"))?.getWorkflowRunById({
-            runId,
-            ...(workflowId ? { workflowName: workflowId } : {}),
-          });
-      return row ? this.mapStoredRunRow(row) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Starts a workflow synchronously (awaits completion or suspension) while
-   * attaching `run.watch()` so external subscribers can observe live progress.
-   */
   async startWorkflow(
     workflowId: string,
     inputData: Record<string, unknown>,
   ): Promise<WorkflowRunOutcome> {
-    const wf = this.resolveRegisteredWorkflow(workflowId);
-    this.sweepStaleActiveRuns();
+    const wf = this.mastra.getWorkflow(workflowId);
     const run = await wf.createRun();
-    const entry = this.createActiveRunEntry(workflowId, run);
-    this.attachMastraWatch(entry);
-
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let output: any;
-    try {
-      output = await run.start({ inputData: inputData as any });
-    } catch (err) {
-      entry.status = "failed";
-      entry.unwatchMastra?.();
-      entry.unwatchMastra = undefined;
-      this.recordRunEvent(entry, {
-        runId: run.runId,
-        workflowId,
-        type: "workflow-error",
-        status: "failed",
-        timestamp: new Date().toISOString(),
-        payload: { message: err instanceof Error ? err.message : String(err) },
-      });
-      throw err;
-    }
-
-    const outcome = this.extractRunOutcome(workflowId, run.runId, output);
-    entry.status = outcome.status;
-    entry.lastActiveAt = Date.now();
-    if (outcome.status !== "suspended") {
-      entry.unwatchMastra?.();
-      entry.unwatchMastra = undefined;
-    }
-    return outcome;
+    const output = await run.start({ inputData: inputData as any });
+    return this.extractRunOutcome(workflowId, run.runId, output);
   }
 
-  private wrapRunStreamOutput(
-    workflowId: string,
-    runId: string,
-    entry: ActiveRunEntry,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    runOutput: {
-      fullStream: {
-        getReader(): {
-          read(): Promise<{ done: boolean; value?: any }>;
-          releaseLock(): void;
-        };
-      };
-      result: Promise<any>;
-    },
-  ): WorkflowRunStreamHandle {
-    let resolveOutcome!: (outcome: WorkflowRunOutcome) => void;
-    let rejectOutcome!: (err: unknown) => void;
-    const resultPromise = new Promise<WorkflowRunOutcome>((resolveFn, rejectFn) => {
-      resolveOutcome = resolveFn;
-      rejectOutcome = rejectFn;
-    });
-
-    const self = this;
-    async function* eventGenerator(): AsyncGenerator<WorkflowStreamEventEnvelope, void, unknown> {
-      const reader = runOutput.fullStream.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-          const envelope = self.normalizeStreamEvent(workflowId, runId, value);
-          self.recordRunEvent(entry, envelope);
-          yield envelope;
-        }
-        const finalRaw = await runOutput.result;
-        const outcome = self.extractRunOutcome(workflowId, runId, finalRaw);
-        entry.status = outcome.status;
-        entry.lastActiveAt = Date.now();
-        resolveOutcome(outcome);
-      } catch (err) {
-        entry.status = "failed";
-        const errEnvelope: WorkflowStreamEventEnvelope = {
-          runId,
-          workflowId,
-          type: "workflow-error",
-          status: "failed",
-          timestamp: new Date().toISOString(),
-          payload: { message: err instanceof Error ? err.message : String(err) },
-        };
-        self.recordRunEvent(entry, errEnvelope);
-        yield errEnvelope;
-        rejectOutcome(err);
-      } finally {
-        reader.releaseLock();
-      }
-    }
-
-    return {
-      runId,
-      workflowId,
-      stream: eventGenerator(),
-      result: resultPromise,
-    };
-  }
-
-  /**
-   * Starts a workflow via Mastra's native `run.stream()` and yields real-time
-   * `WorkflowStreamEventEnvelope` items while also notifying `watchWorkflowRun()` listeners.
-   */
-  async startWorkflowStream(
-    workflowId: string,
-    inputData: Record<string, unknown>,
-  ): Promise<WorkflowRunStreamHandle> {
-    const wf = this.resolveRegisteredWorkflow(workflowId);
-    this.sweepStaleActiveRuns();
-    const run = await wf.createRun();
-    const entry = this.createActiveRunEntry(workflowId, run);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const runOutput = run.stream({ inputData: inputData as any, closeOnSuspend: true });
-    return this.wrapRunStreamOutput(workflowId, run.runId, entry, runOutput);
-  }
-
-  /**
-   * Resumes a suspended workflow synchronously while keeping `run.watch()` active.
-   */
   async resumeWorkflow(
     workflowId: string,
     runId: string,
     stepId: string,
     resumeData: Record<string, unknown>,
   ): Promise<WorkflowRunOutcome> {
-    const entry = await this.getOrRehydrateRunEntry(workflowId, runId);
-    this.attachMastraWatch(entry);
-
+    const wf = this.mastra.getWorkflow(workflowId);
+    const run = await wf.createRun({ runId });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let output: any;
-    try {
-      output = await entry.run.resume({
-        step: stepId,
-        resumeData: resumeData as any,
-      });
-    } catch (err) {
-      entry.status = "failed";
-      entry.unwatchMastra?.();
-      entry.unwatchMastra = undefined;
-      this.recordRunEvent(entry, {
-        runId,
-        workflowId,
-        type: "workflow-error",
-        status: "failed",
-        timestamp: new Date().toISOString(),
-        payload: { message: err instanceof Error ? err.message : String(err) },
-      });
-      throw err;
-    }
-
-    const outcome = this.extractRunOutcome(workflowId, runId, output);
-    entry.status = outcome.status;
-    entry.lastActiveAt = Date.now();
-    if (outcome.status !== "suspended") {
-      entry.unwatchMastra?.();
-      entry.unwatchMastra = undefined;
-    }
-    return outcome;
-  }
-
-  /**
-   * Resumes a suspended workflow via Mastra's native `run.resumeStream()`.
-   */
-  async resumeWorkflowStream(
-    workflowId: string,
-    runId: string,
-    stepId: string,
-    resumeData: Record<string, unknown>,
-  ): Promise<WorkflowRunStreamHandle> {
-    const entry = await this.getOrRehydrateRunEntry(workflowId, runId);
-    // Avoid duplicate events if a previous run.watch was attached
-    entry.unwatchMastra?.();
-    entry.unwatchMastra = undefined;
-
-    const runOutput = entry.run.resumeStream({
-      step: stepId,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      resumeData: resumeData as any,
-    });
-    return this.wrapRunStreamOutput(workflowId, runId, entry, runOutput);
-  }
-
-  /** Helper indicating whether a stream event represents a terminal state for SSE watch. */
-  static isTerminalEvent(event: WorkflowStreamEventEnvelope): boolean {
-    return TERMINAL_EVENT_TYPES.has(event.type);
+    const output = await run.resume({ step: stepId, resumeData: resumeData as any });
+    return this.extractRunOutcome(workflowId, runId, output);
   }
 
   // ---------------------------------------------------------------------------

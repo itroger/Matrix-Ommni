@@ -15,7 +15,6 @@ import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
-import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
 const GuardrailCheckRequestSchema = z.object({
   phase: z.enum(["input", "output"]).default("input"),
@@ -40,7 +39,6 @@ export interface MastraRoutesDeps {
   config?: Pick<CoreConfig, "OBSERVABILITY_ENABLED" | "OBSERVABILITY_OTLP_ENDPOINT" | "OBSERVABILITY_SERVICE_NAME">;
   memoryEngine?: MatrixMemoryEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
-  workflowEngine?: MatrixWorkflowEngine;
   ragEngine: MatrixRagEngine;
   networkEngine: MatrixAgentNetworkEngine;
   evalsEngine: MatrixEvalsEngine;

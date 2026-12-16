@@ -14,11 +14,9 @@ import type {
   ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../approval/gate.ts";
-import type { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-background-tasks.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
-import type { MatrixMastraHarnessEngine } from "../harness/mastra-harness.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
@@ -87,10 +85,8 @@ export interface MastraEngineDeps {
   voiceEngine?: MatrixVoiceEngine;
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
-  /** Chat-mode Mastra Harness (`@mastra/core/harness`) + `MastraBrowser` (`@mastra/core/browser`). */
-  harnessEngine?: MatrixMastraHarnessEngine;
-  /** Mastra Background Tasks engine (`@mastra/core/background-tasks`). */
-  backgroundTasksEngine?: MatrixBackgroundTasksEngine;
+  /** Registered background-task executor tool names for system prompt guidance. */
+  backgroundTaskTools?: readonly string[];
   /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
   mastra?: Mastra;
 }
@@ -123,8 +119,7 @@ export class MastraChatEngine {
       guardrailsEngine: deps.guardrailsEngine,
       voiceEngine: deps.voiceEngine,
       chatWorkspaceEngine: deps.chatWorkspaceEngine,
-      harnessEngine: deps.harnessEngine,
-      backgroundTasksEngine: deps.backgroundTasksEngine,
+      backgroundTaskTools: deps.backgroundTaskTools,
       buildTurnTools: (ctx) =>
         buildMastraChatTools(
           {
@@ -158,10 +153,6 @@ export class MastraChatEngine {
       guardrailsEngine: deps.guardrailsEngine,
     });
     this.codingAgent.__registerMastra(this.mastra);
-
-    if (this.deps.harnessEngine) {
-      this.deps.harnessEngine.bindChatAgent(this.chatAgent, this.mastra, this.codingAgent);
-    }
   }
 
   /** Returns the singleton `Mastra` runtime instance reused across all turns. */
@@ -297,17 +288,7 @@ export class MastraChatEngine {
       explicitSkillPrompt,
     });
 
-    let managedAgent = codeWorkspace ? this.codingAgent : this.mastra.getAgent("matrixChat");
-    if (!pupAutoImage && this.deps.harnessEngine) {
-      const effectiveThreadId = session.mastraThreadId || session.id;
-      const live = await this.deps.harnessEngine.getOrCreateChatSession({
-        sessionId: session.id,
-        threadId: effectiveThreadId,
-        resourceId: this.deps.memoryEngine.getResourceId(),
-        modeId: session.mode,
-      });
-      managedAgent = live.mode.resolve().agent ?? managedAgent;
-    }
+    const managedAgent = codeWorkspace ? this.codingAgent : this.mastra.getAgent("matrixChat");
 
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
     const mcpTools =
@@ -319,21 +300,18 @@ export class MastraChatEngine {
             ),
           );
 
-    const requestContext = createTurnRequestContext(
-      {
-        sessionId: session.id,
-        modelTier: tier,
-        resolved,
-        instructions,
-        pupAutoImage,
-        enableTools: !pupAutoImage,
-        disableMemoryProcessors: pupAutoImage,
-        codeWorkspace,
-        signal,
-        deadline,
-      },
-      this.deps.harnessEngine,
-    );
+    const requestContext = createTurnRequestContext({
+      sessionId: session.id,
+      modelTier: tier,
+      resolved,
+      instructions,
+      pupAutoImage,
+      enableTools: !pupAutoImage,
+      disableMemoryProcessors: pupAutoImage,
+      codeWorkspace,
+      signal,
+      deadline,
+    });
 
     let delegatedTo: string | undefined;
 

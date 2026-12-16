@@ -10,7 +10,6 @@ import {
   type MatrixMastraAuthProvider,
 } from "../auth/mastra-auth.ts";
 import { createMatrixBackgroundTasksConfig } from "../background-tasks/mastra-background-tasks.ts";
-import { MatrixWebhookChannelProvider } from "../channels/mastra-channels.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import {
   createMatrixMastraLogger,
@@ -40,7 +39,6 @@ export interface UnifiedMastraDeps {
   observability?: ObservabilityEntrypoint;
   authProvider?: MatrixMastraAuthProvider;
   loggerBundle?: MatrixMastraLoggerBundle;
-  channelProvider?: MatrixWebhookChannelProvider;
   scheduleLifecycleLog?: ScheduleLifecycleRecord[];
 }
 
@@ -68,7 +66,6 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
     createMatrixMastraAuth({
       config: deps.config,
     });
-  const channelProvider = deps.channelProvider ?? new MatrixWebhookChannelProvider();
   const { schedulesConfig } = createMatrixSchedulesConfig({
     lifecycleLog: deps.scheduleLifecycleLog,
   });
@@ -85,9 +82,6 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
     scheduler: {
       enabled: deps.config.MASTRA_SCHEDULER_ENABLED,
       tickIntervalMs: deps.config.MASTRA_SCHEDULER_POLL_INTERVAL_MS,
-    },
-    channels: {
-      [channelProvider.id]: channelProvider,
     },
     ...(deployer ? { deployer } : {}),
     server: {

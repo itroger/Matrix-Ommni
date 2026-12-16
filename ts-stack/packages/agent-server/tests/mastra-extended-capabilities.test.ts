@@ -5,16 +5,12 @@ import { createScorer } from "@mastra/core/evals";
 import { InMemoryStore } from "@mastra/core/storage";
 import { Hono } from "hono";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
-import { MatrixA2AHub, parseA2APeersEnv } from "../src/a2a/mastra-a2a.ts";
 import { MatrixMastraAuthProvider } from "../src/auth/mastra-auth.ts";
 import {
+  buildMatrixBackgroundTasksPrompt,
   createMatrixBackgroundTasksConfig,
-  MatrixBackgroundTasksEngine,
+  registerMatrixBackgroundExecutors,
 } from "../src/background-tasks/mastra-background-tasks.ts";
-import {
-  MatrixChannelsEngine,
-  MatrixWebhookChannelProvider,
-} from "../src/channels/mastra-channels.ts";
 import { parseDatasetSnapshot } from "@mastra/core/datasets";
 import { createMatrixDatasetSnapshot } from "../src/datasets/mastra-datasets.ts";
 import { createMatrixMastraLogger } from "../src/logger/mastra-logger.ts";
@@ -24,7 +20,6 @@ import {
 } from "../src/memory/mastra-om-events.ts";
 import { registerMastraExtendedRoutes } from "../src/routes/mastra-extended-routes.ts";
 import { createMatrixSchedulesConfig } from "../src/schedules/mastra-schedules.ts";
-import { MatrixEventedWorkflowsEngine } from "../src/workflows/mastra-evented-workflows.ts";
 
 /**
  * Deterministic mock AI SDK v2 language model so Agent / Dataset Experiments /
@@ -79,8 +74,7 @@ function createTestHarness() {
     enabled: true,
     resourceId: "operator-test",
   });
-  const channelProvider = new MatrixWebhookChannelProvider();
-  const { schedulesConfig, lifecycleLog } = createMatrixSchedulesConfig();
+  const { schedulesConfig } = createMatrixSchedulesConfig();
 
   const echoAgent = new Agent({
     id: "echoAgent",
@@ -107,38 +101,24 @@ function createTestHarness() {
     scorers: { nonEmptyScorer },
     backgroundTasks: createMatrixBackgroundTasksConfig(config),
     schedules: schedulesConfig,
-    channels: { [channelProvider.id]: channelProvider },
     server: { auth: authProvider },
   });
 
-  const backgroundTasksEngine = new MatrixBackgroundTasksEngine({ mastra, config });
-  const eventedWorkflowsEngine = new MatrixEventedWorkflowsEngine({ mastra });
-  const channelsEngine = new MatrixChannelsEngine({
-    mastra,
-    defaultProvider: channelProvider,
-  });
-  const a2aHub = new MatrixA2AHub({ mastra, config });
+  const registeredBgTools = registerMatrixBackgroundExecutors(mastra);
 
   const app = new Hono();
   registerMastraExtendedRoutes(app, "/api/mastra/matrix", {
-    backgroundTasksEngine,
-    eventedWorkflowsEngine,
-    channelsEngine,
     authProvider,
     loggerBundle,
-    a2aHub,
   });
 
   return {
     app,
     config,
     mastra,
-    backgroundTasksEngine,
-    eventedWorkflowsEngine,
-    channelsEngine,
+    registeredBgTools,
     authProvider,
     loggerBundle,
-    a2aHub,
   };
 }
 
@@ -335,95 +315,30 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
     expect(afterDelete.some((s: { id: string }) => s.id === created.id)).toBe(false);
   });
 
-  test("Background Tasks enqueue, execute static executor, and complete", async () => {
-    const { app, backgroundTasksEngine } = createTestHarness();
+  test("Background Tasks enqueue, execute static executor, and complete natively via mastra.backgroundTaskManager", async () => {
+    const { mastra, registeredBgTools } = createTestHarness();
+    const manager = mastra.backgroundTaskManager!;
+    await manager.init(mastra.pubsub);
 
     try {
-      const enqueueRes = await app.request("/api/mastra/matrix/background-tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          toolName: "matrix.background.noop",
-          args: { payload: "hello-bg" },
-          agentId: "echoAgent",
-        }),
+      const enqueued = await manager.enqueue({
+        runId: crypto.randomUUID(),
+        toolName: "matrix.background.noop",
+        toolCallId: `tc_${crypto.randomUUID()}`,
+        args: { payload: "hello-bg" },
+        agentId: "echoAgent",
       });
-      expect(enqueueRes.status).toBe(202);
-      const enqueued = (await enqueueRes.json()) as { task: { id: string } };
       expect(enqueued.task.id).toBeTruthy();
 
-      const completed = await backgroundTasksEngine.waitForNextTask([enqueued.task.id], 5000);
+      const completed = await manager.waitForNextTask([enqueued.task.id], { timeoutMs: 5000 });
       expect(completed.status).toBe("completed");
       expect((completed.result as { echo?: string })?.echo).toBe("hello-bg");
 
-      const prompt = backgroundTasksEngine.buildSystemPrompt({
-        "matrix.background.noop": { description: "No-op diagnostic task" },
-      });
+      const prompt = buildMatrixBackgroundTasksPrompt(registeredBgTools);
       expect(typeof prompt).toBe("string");
     } finally {
-      await backgroundTasksEngine.shutdown();
+      await manager.shutdown();
     }
-  });
-
-  test("Evented Workflows execute multi-step pipeline over Mastra PubSub", async () => {
-    const { app, eventedWorkflowsEngine } = createTestHarness();
-
-    const listRes = await app.request("/api/mastra/matrix/workflows/evented");
-    expect(listRes.status).toBe(200);
-    const status = (await listRes.json()) as {
-      engine: string;
-      workflows: Array<{ id: string }>;
-    };
-    expect(status.engine).toBe("@mastra/core/workflows/evented");
-    expect(status.workflows.some((w) => w.id === "evented-task-pipeline")).toBe(true);
-
-    // Workflow start/resume/cancel are served natively by @mastra/hono; exercise via engine.
-    const outcome = (await eventedWorkflowsEngine.start("evented-task-pipeline", {
-      topic: "Release Checklist",
-      items: ["  Build ", "Test", ""],
-    })) as {
-      status: string;
-      result?: { itemCount: number; summary: string; synthesizedBy: string; engineType: string };
-    };
-    expect(outcome.status).toBe("success");
-    expect(outcome.result?.itemCount).toBe(2);
-    expect(outcome.result?.engineType).toBe("evented");
-    expect(outcome.result?.synthesizedBy).toBe("deterministic");
-    expect(outcome.result?.summary).toContain("Release Checklist");
-
-    // Verify optional Mastra Agent synthesis over PubSub
-    const agentOutcome = (await eventedWorkflowsEngine.start("evented-task-pipeline", {
-      topic: "Agent Brief",
-      items: ["Check memory", "Ship release"],
-      agentId: "echoAgent",
-    })) as {
-      status: string;
-      result?: { synthesizedBy: string; summary: string };
-    };
-    expect(agentOutcome.status).toBe("success");
-    expect(agentOutcome.result?.synthesizedBy).toBe("agent:echoAgent");
-    expect(agentOutcome.result?.summary).toContain("Echo:");
-  });
-
-  test("Channels connect agent and dispatch messages via MatrixWebhookChannelProvider", async () => {
-    const { channelsEngine } = createTestHarness();
-
-    // Installation/connect/webhook dispatch are served natively by @mastra/hono; exercise via engine.
-    await channelsEngine.connectAgent("matrix-webhook", "echoAgent");
-
-    const dispatched = await channelsEngine.dispatchMessage({
-      channelId: "matrix-webhook",
-      agentId: "echoAgent",
-      threadId: "chan-thread-1",
-      text: "Hello from webhook channel",
-    });
-    expect(dispatched.threadId).toBe("chan-thread-1");
-    expect(dispatched.replyText).toContain("Echo:");
-
-    // Verify MastraStateAdapter persisted thread state
-    const threadState = await channelsEngine.getThreadState("matrix-webhook", "chan-thread-1");
-    expect(threadState?.agentId).toBe("echoAgent");
-    expect(threadState?.threadId).toBe("chan-thread-1");
   });
 });
 
@@ -464,51 +379,5 @@ describe("Mastra Auth & Logger (@mastra/core/auth, @mastra/core/logger)", () => 
     });
     expect(logsJson.total).toBeGreaterThanOrEqual(1);
     expect(logsJson.logs[0]?.runId).toBe("run-log-42");
-  });
-});
-
-describe("A2A Protocol Discovery & Client (@mastra/core/a2a)", () => {
-  test("serves root Agent Card, lists exposed agents, and manages A2AAgent peers", async () => {
-    const { app, a2aHub: a2a } = createTestHarness();
-
-    // Root Agent Card discovery (per-agent cards & JSON-RPC are served natively by @mastra/hono)
-    const cardRes = await app.request("/.well-known/agent-card.json");
-    expect(cardRes.status).toBe(200);
-    const card = (await cardRes.json()) as { name: string; protocolVersion: string; url: string };
-    expect(card.name).toBe("Echo Agent");
-    expect(card.protocolVersion).toBe("0.3.0");
-    expect(card.url).toContain("/api/mastra/a2a/echoAgent");
-
-    const exposed = a2a.listExposedAgents();
-    expect(exposed.some((agent) => agent.id === "echoAgent")).toBe(true);
-
-    // A2A Client peer registry & env parser
-    const parsedPeers = parseA2APeersEnv(
-      JSON.stringify([{ id: "peer-1", url: "http://127.0.0.1:4200/api/mastra/a2a/helper" }]),
-    );
-    expect(parsedPeers.length).toBe(1);
-    expect(parsedPeers[0]?.id).toBe("peer-1");
-
-    expect(
-      parseA2APeersEnv(
-        JSON.stringify({ legacy: { url: "http://127.0.0.1:4200/api/mastra/a2a/helper" } }),
-      ),
-    ).toEqual([]);
-
-    const regPeerRes = await app.request("/api/mastra/matrix/a2a/peers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: "remote-coder",
-        name: "Remote Coder",
-        url: "http://127.0.0.1:4200/api/mastra/a2a/coder",
-      }),
-    });
-    expect(regPeerRes.status).toBe(201);
-
-    const peersRes = await app.request("/api/mastra/matrix/a2a/peers");
-    expect(peersRes.status).toBe(200);
-    const peersJson = (await peersRes.json()) as { peers: Array<{ id: string }> };
-    expect(peersJson.peers.some((p) => p.id === "remote-coder")).toBe(true);
   });
 });

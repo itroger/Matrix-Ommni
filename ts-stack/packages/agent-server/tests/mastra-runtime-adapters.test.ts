@@ -22,16 +22,7 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     expect(ctx.get("b")).toBeUndefined();
   });
 
-  it("createTurnRequestContext binds codeWorkspace and skips browser in PUP mode", () => {
-    let threadBound: string | null = null;
-    const fakeHarness = {
-      getBrowser: () => ({
-        setCurrentThread: (id: string) => {
-          threadBound = id;
-        },
-      }),
-      buildBrowserContext: (id: string) => ({ sessionId: id }),
-    } as any;
+  it("createTurnRequestContext binds session, codeWorkspace, and PUP flags", () => {
     const fakeWorkspace = { getBasePath: () => "/tmp/repo" } as any;
     const resolved = {
       model: {} as any,
@@ -40,36 +31,30 @@ describe("Mastra runtime adapters (Phase 2)", () => {
       isLocal: true,
     } as any;
 
-    const normalCtx = createTurnRequestContext(
-      {
-        sessionId: "sess-1",
-        modelTier: "local",
-        resolved,
-        instructions: "hi",
-        pupAutoImage: false,
-        enableTools: true,
-        codeWorkspace: fakeWorkspace,
-      },
-      fakeHarness,
-    );
-    expect(threadBound).toBe("sess-1");
+    const normalCtx = createTurnRequestContext({
+      sessionId: "sess-1",
+      modelTier: "local",
+      resolved,
+      instructions: "hi",
+      pupAutoImage: false,
+      enableTools: true,
+      codeWorkspace: fakeWorkspace,
+    });
+    expect(normalCtx.get("sessionId")).toBe("sess-1");
     expect(normalCtx.get("codeWorkspace")).toBe(fakeWorkspace);
-    expect(normalCtx.get("browser")).toEqual({ sessionId: "sess-1" } as any);
+    expect(normalCtx.get("enableTools")).toBe(true);
 
-    threadBound = null;
-    const pupCtx = createTurnRequestContext(
-      {
-        sessionId: "sess-2",
-        modelTier: "local",
-        resolved,
-        instructions: "caption",
-        pupAutoImage: true,
-        enableTools: false,
-      },
-      fakeHarness,
-    );
-    expect(threadBound).toBeNull();
-    expect(pupCtx.get("browser")).toBeUndefined();
+    const pupCtx = createTurnRequestContext({
+      sessionId: "sess-2",
+      modelTier: "local",
+      resolved,
+      instructions: "caption",
+      pupAutoImage: true,
+      enableTools: false,
+    });
+    expect(pupCtx.get("pupAutoImage")).toBe(true);
+    expect(pupCtx.get("enableTools")).toBe(false);
+    expect(pupCtx.get("codeWorkspace")).toBeUndefined();
   });
 
   it("MastraTurnStreamAdapter translates chunks to SSE parts and collects approvals", async () => {

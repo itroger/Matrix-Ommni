@@ -9,8 +9,6 @@ import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/share
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
 import { MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
-import { MatrixMastraHarnessEngine } from "../src/harness/mastra-harness.ts";
-import { z } from "zod";
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type { CodingExecutor } from "../src/engines/coding-executor.ts";
@@ -220,9 +218,7 @@ function createTestHarness(options?: {
 
   const bus = new SSEEventBus();
 
-  const harnessEngine = options?.workspace ? new MatrixMastraHarnessEngine({ memory }) : undefined;
   const engine = new MastraChatEngine({
-    harnessEngine,
     chatWorkspaceEngine: options?.workspace,
     config,
     modelRouter: options?.live ? new ModelRouter(config) : modelRouter as any,
@@ -237,7 +233,6 @@ function createTestHarness(options?: {
 
   return {
     engine,
-    harnessEngine,
     records,
     appendedMessages,
     mcpInvocations,
@@ -422,7 +417,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
 
   test("only explicitly opted-in Code turns can delegate, with one Mastra answer", async () => {
     const workspace = new MatrixChatWorkspaceEngine({ basePath: process.cwd(), enableSandbox: false });
-    const { engine, records, appendedMessages, harnessEngine } = createTestHarness({
+    const { engine, records, appendedMessages } = createTestHarness({
       workspace,
       delegation: "manual",
       localResponse: (_, index) => index === 1 ? "CALL_DELEGATE" : "final answer",
@@ -445,7 +440,6 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     await engine.handleMessage(session, input, "code", undefined, executor);
     await engine.handleMessage(session, { ...input, content: "review" }, "review", undefined, executor);
     expect(tasks).toEqual(["run tests"]);
-    expect((await harnessEngine?.getChatSession(session.id))?.mode.resolve().id).toBe("code");
     await workspace.destroy();
     expect(records[1]!.toolNames).toContain("mastra_workspace_read_file");
     expect(records[0]!.toolNames).not.toContain("delegate_opencode");

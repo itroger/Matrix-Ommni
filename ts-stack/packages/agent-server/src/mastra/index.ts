@@ -6,9 +6,8 @@ import {
   ModelRouter,
   MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
-import { MatrixA2AHub } from "../a2a/mastra-a2a.ts";
 import { ApprovalGate } from "../approval/gate.ts";
-import { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-background-tasks.ts";
+import { registerMatrixBackgroundExecutors } from "../background-tasks/mastra-background-tasks.ts";
 import { SSEEventBus } from "../bus/sse-bus.ts";
 import { MastraChatEngine } from "../engines/mastra-engine.ts";
 import { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
@@ -19,7 +18,6 @@ import { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.t
 import { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
-import { MatrixEventedWorkflowsEngine } from "../workflows/mastra-evented-workflows.ts";
 import { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 import { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import {
@@ -72,9 +70,6 @@ function bootstrapStandaloneMastra() {
     mcpHub,
   });
   registerScorersOnMastra(mastra, evalsEngine);
-  const backgroundTasksEngine = new MatrixBackgroundTasksEngine({ mastra, config });
-  new MatrixEventedWorkflowsEngine({ mastra });
-  new MatrixA2AHub({ mastra, config });
 
   const workflowEngine = new MatrixWorkflowEngine({
     config,
@@ -90,7 +85,7 @@ function bootstrapStandaloneMastra() {
     modelRouter,
     vectorStore: memoryEngine.getVectorStore(),
   });
-  backgroundTasksEngine.registerDefaultExecutors({
+  const backgroundTaskTools = registerMatrixBackgroundExecutors(mastra, {
     workflowEngine,
     ragEngine,
     mcpHub,
@@ -124,7 +119,7 @@ function bootstrapStandaloneMastra() {
     guardrailsEngine,
     voiceEngine,
     chatWorkspaceEngine,
-    backgroundTasksEngine,
+    backgroundTaskTools,
     mastra,
   });
 
