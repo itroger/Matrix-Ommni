@@ -1,10 +1,11 @@
+import type { MastraClient } from "@mastra/client-js";
 import type {
   AgentNetworkRunResult,
-  AgentNetworkStreamEvent,
   OmniSSEEvent,
 } from "@matrix-agent/shared-types";
 import { OmniSSEEventSchema } from "@matrix-agent/shared-types";
-import { MATRIX_API, MatrixClientError, type OmniHttpContext } from "./http.ts";
+import { MATRIX_API, type OmniHttpContext } from "./http.ts";
+import { MastraRequestContext } from "./mastra-client.ts";
 import { consumeEventStream } from "./sse.ts";
 
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "closed";
@@ -21,51 +22,197 @@ export interface SubscribeEventsHandlers {
   onResyncRequired?: (reason: "server_restarted" | "replay_window_expired") => void;
 }
 
-export async function streamNetworkTask(
-  ctx: OmniHttpContext,
-  input: { task: string; modelTier?: string },
-  onEvent?: (event: AgentNetworkStreamEvent) => void,
-  signal?: AbortSignal,
-): Promise<AgentNetworkRunResult> {
-  const res = await ctx.fetchImpl(`${ctx.baseUrl}${MATRIX_API}/network/stream`, {
-    method: "POST",
-    headers: ctx.headers({ Accept: "text/event-stream" }),
-    body: JSON.stringify(input),
-    signal,
-  });
-  if (!res.ok) {
-    throw new MatrixClientError("streamNetworkTask", res.status, await res.text().catch(() => ""));
-  }
-  if (!res.body) {
-    throw new Error("streamNetworkTask received empty response body");
-  }
+type NetworkStreamResponse = Awaited<
+  ReturnType<ReturnType<MastraClient["getAgent"]>["network"]>
+>;
 
-  let finalResult: AgentNetworkRunResult | null = null;
+/** Native Mastra network stream chunk emitted by `agent.network()`. */
+export type MastraNetworkChunk = Parameters<
+  Parameters<NetworkStreamResponse["processDataStream"]>[0]["onChunk"]
+>[0];
+
+export interface AgentNetworkStreamResult {
+  networkName: string;
+  traceId: string;
+  modelId: string;
+  durationMs: number;
+  finalAnswer: string;
+  delegatedAgents: string[];
+  interactionHistory: Record<
+    string,
+    Array<{ input: string; output: string; timestamp: string }>
+  >;
+  interactionSummary: string;
+  evaluation?: AgentNetworkRunResult["evaluation"];
+}
+
+const NETWORK_AGENT_ID = "networkSupervisor";
+const NETWORK_NAME = "matrix-collaborative-network";
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function serializePayload(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value ?? {});
+  } catch {
+    return String(value ?? "");
+  }
+}
+
+function getNestedAgentChunk(
+  chunk: MastraNetworkChunk,
+): { type: string; payload: Record<string, unknown> } | null {
+  const outer = chunk as unknown as {
+    type?: string;
+    payload?: unknown;
+  };
+  if (!outer.type?.startsWith("agent-execution-event-")) return null;
+  const inner = asRecord(outer.payload);
+  if (!inner) return null;
+  const innerType =
+    typeof inner.type === "string"
+      ? inner.type
+      : outer.type.slice("agent-execution-event-".length);
+  const payload = asRecord(inner.payload) ?? inner;
+  return { type: innerType, payload };
+}
+
+function abortError(): Error {
+  return typeof DOMException !== "undefined"
+    ? new DOMException("Aborted", "AbortError")
+    : Object.assign(new Error("Aborted"), { name: "AbortError" });
+}
+
+/**
+ * Runs an Agent Network task through the official `@mastra/client-js`
+ * `agent.network()` stream (`POST /api/mastra/agents/networkSupervisor/network`)
+ * and aggregates native `NetworkChunkType` frames into a UI-friendly result.
+ */
+export async function streamNetworkTask(
+  mastraClient: MastraClient,
+  input: { task: string; modelTier?: string },
+  onChunk?: (chunk: MastraNetworkChunk) => void,
+  signal?: AbortSignal,
+): Promise<AgentNetworkStreamResult> {
+  if (signal?.aborted) throw abortError();
+
+  const startedAt = Date.now();
+  const agent = mastraClient.getAgent(NETWORK_AGENT_ID);
+  const requestContext = new MastraRequestContext<{ modelTier?: string }>();
+  if (input.modelTier) requestContext.set("modelTier", input.modelTier);
+  const response = await agent.network(input.task, {
+    maxSteps: 12,
+    ...(input.modelTier ? { requestContext } : {}),
+  });
+
+  const interactionHistory: AgentNetworkStreamResult["interactionHistory"] = {};
+  const runningAgents = new Map<string, { agentId: string; input: string }>();
+  const agentByStep = new Map<string, string>();
+  let routingText = "";
+  let finishResult = "";
+  let traceId = "";
   let streamError: string | null = null;
 
-  await consumeEventStream(res.body, {
-    onEvent: (frame) => {
-      try {
-        const event = JSON.parse(frame.data) as AgentNetworkStreamEvent;
-        onEvent?.(event);
-        if (event.type === "network-result" && event.result) {
-          finalResult = event.result;
-        } else if (event.type === "network-error") {
-          streamError = event.error ?? "Agent network stream failed";
-        }
-      } catch {
-        // Ignore malformed SSE frame
-      }
-    },
-  });
+  const onAbort = () => {
+    void response.body?.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
 
-  if (streamError) {
-    throw new Error(streamError);
+  try {
+    await response.processDataStream({
+      onChunk: (chunk: MastraNetworkChunk) => {
+        onChunk?.(chunk);
+        const outer = chunk as unknown as {
+          type: string;
+          runId?: string;
+          payload?: Record<string, unknown>;
+        };
+        if (!traceId && typeof outer.runId === "string") {
+          traceId = outer.runId;
+        }
+        const payload = asRecord(outer.payload) ?? {};
+
+        if (outer.type === "routing-agent-text-delta") {
+          if (typeof payload.text === "string") routingText += payload.text;
+        } else if (outer.type === "agent-execution-start") {
+          const agentId =
+            typeof payload.agentId === "string" ? payload.agentId : "unknown-agent";
+          const stepId = typeof payload.runId === "string" ? payload.runId : "";
+          const args = asRecord(payload.args);
+          const key = stepId || `${agentId}-${Date.now()}`;
+          const inputPayload = serializePayload(
+            args?.prompt ?? args?.task ?? args ?? {},
+          );
+          runningAgents.set(key, { agentId, input: inputPayload });
+          if (stepId) agentByStep.set(stepId, key);
+        } else if (outer.type === "agent-execution-end") {
+          const stepId = typeof payload.runId === "string" ? payload.runId : "";
+          const key = stepId ? (agentByStep.get(stepId) ?? stepId) : "";
+          const tracked = key ? runningAgents.get(key) : undefined;
+          const agentId =
+            (typeof payload.agentId === "string" ? payload.agentId : undefined) ??
+            tracked?.agentId ??
+            "unknown-agent";
+          const output = serializePayload(payload.result ?? "");
+          const entries = interactionHistory[agentId] ?? [];
+          entries.push({
+            input: tracked?.input ?? "{}",
+            output,
+            timestamp: new Date().toISOString(),
+          });
+          interactionHistory[agentId] = entries;
+          if (key) runningAgents.delete(key);
+        } else if (outer.type === "network-execution-event-finish") {
+          if (typeof payload.result === "string") finishResult = payload.result;
+        } else if (outer.type === "error") {
+          const err = asRecord(payload.error);
+          streamError =
+            (typeof err?.message === "string" ? err.message : undefined) ??
+            (typeof payload.error === "string" ? payload.error : "Agent network stream failed");
+        } else {
+          const nested = getNestedAgentChunk(chunk);
+          if (nested?.type === "error") {
+            const err = asRecord(nested.payload.error);
+            streamError =
+              (typeof err?.message === "string" ? err.message : undefined) ??
+              "Agent network stream failed";
+          }
+        }
+      },
+    });
+  } catch (err) {
+    if (signal?.aborted) throw abortError();
+    throw err;
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
   }
-  if (!finalResult) {
-    throw new Error("streamNetworkTask ended without receiving network-result");
-  }
-  return finalResult;
+  if (signal?.aborted) throw abortError();
+  if (streamError) throw new Error(streamError);
+
+  const finalAnswer = (routingText || finishResult).trim();
+  const delegatedAgents = Object.keys(interactionHistory).filter(
+    (agentId) => (interactionHistory[agentId]?.length ?? 0) > 0,
+  );
+  const interactionSummary =
+    Object.entries(interactionHistory)
+      .map(([agentId, entries]) => `${agentId}: ${entries.map((e) => e.output).join(" | ")}`)
+      .join("\n") || "(no specialist delegation occurred)";
+
+  return {
+    networkName: NETWORK_NAME,
+    traceId,
+    modelId: "",
+    durationMs: Date.now() - startedAt,
+    finalAnswer: finalAnswer || "(Agent Network returned empty output)",
+    delegatedAgents,
+    interactionHistory,
+    interactionSummary,
+  };
 }
 
 /**

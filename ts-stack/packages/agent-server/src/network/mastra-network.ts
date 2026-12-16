@@ -9,10 +9,7 @@ import type {
   MatrixPostgresStore,
   ResolvedModel,
 } from "@matrix-agent/core-infra";
-import type {
-  AgentNetworkStreamEvent,
-  ModelTier,
-} from "@matrix-agent/shared-types";
+import type { ModelTier } from "@matrix-agent/shared-types";
 import type { EvalRunRecord, MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
@@ -49,12 +46,6 @@ export interface AgentNetworkRunResult {
   evaluation: EvalRunRecord;
 }
 
-export interface AgentNetworkStreamHandle {
-  networkName: string;
-  modelId: string;
-  stream: AsyncIterable<AgentNetworkStreamEvent>;
-}
-
 const NETWORK_NAME = "matrix-collaborative-network";
 
 function serializePayload(value: unknown): string {
@@ -64,30 +55,6 @@ function serializePayload(value: unknown): string {
   } catch {
     return String(value ?? "");
   }
-}
-
-function extractSubagentOutputDelta(output: unknown): string | null {
-  if (typeof output === "string") {
-    return output.length > 0 ? output : null;
-  }
-  if (!output || typeof output !== "object") return null;
-  const record = output as Record<string, unknown>;
-  const type = typeof record.type === "string" ? record.type : "";
-  const payload =
-    record.payload && typeof record.payload === "object"
-      ? (record.payload as Record<string, unknown>)
-      : null;
-
-  if (type === "text-delta" && payload && typeof payload.text === "string") {
-    return payload.text.length > 0 ? payload.text : null;
-  }
-  if (typeof record.text === "string" && record.text.length > 0) {
-    return record.text;
-  }
-  if (payload && typeof payload.output === "object" && payload.output !== null) {
-    return extractSubagentOutputDelta(payload.output);
-  }
-  return null;
 }
 
 function summarizeInteractionHistory(
@@ -101,24 +68,6 @@ function summarizeInteractionHistory(
     (k) => (interactionHistory[k]?.length ?? 0) > 0,
   );
   return { delegatedAgents, interactionSummary };
-}
-
-async function* iterateReadable<T>(readable: ReadableStream<T>): AsyncGenerator<T> {
-  const reader = readable.getReader();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      yield value;
-    }
-  } finally {
-    try {
-      await reader.cancel();
-    } catch {
-      // Already closed or errored
-    }
-    reader.releaseLock();
-  }
 }
 
 /**
@@ -205,9 +154,16 @@ export class MatrixAgentNetworkEngine {
       requestContext,
     }: {
       requestContext?: RequestContext<NetworkRequestContextValues>;
-    }) =>
-      requestContext?.get("resolved")?.model ??
-      this.deps.modelRouter.resolve("local", "chat").model;
+    }) => {
+      const resolved = requestContext?.get("resolved");
+      if (resolved?.model) return resolved.model;
+      // Native `/agents/networkSupervisor/network` requests arrive from
+      // `@mastra/client-js` with a JSON `requestContext` (for example
+      // `{ modelTier }`), so resolve the tier through the Matrix ModelRouter.
+      const requestedTier = requestContext?.get("modelTier" as never) as unknown;
+      const tier: ModelTier = requestedTier === "cloud-fast" ? "cloud-fast" : "local";
+      return this.deps.modelRouter.resolve(tier, "chat").model;
+    };
 
     const ragTools: Record<string, any> = {};
     try {
@@ -399,305 +355,92 @@ export class MatrixAgentNetworkEngine {
     task: string;
     modelTier?: ModelTier;
   }): Promise<AgentNetworkRunResult> {
-    const handle = await this.streamTask(params);
-    let finalResult: AgentNetworkRunResult | undefined;
-    let streamError: string | undefined;
-    for await (const event of handle.stream) {
-      if (event.type === "network-result") {
-        finalResult = event.result as AgentNetworkRunResult;
-      } else if (event.type === "network-error") {
-        streamError = event.error;
-      }
-    }
-    if (streamError) {
-      throw new Error(streamError);
-    }
-    if (!finalResult) {
-      throw new Error("Agent Network stream ended without a network-result event");
-    }
-    return finalResult;
-  }
-
-  /**
-   * Executes the Agent Network via `supervisor.stream()` and yields live
-   * `AgentNetworkStreamEvent` frames (delegation calls/deltas/results,
-   * reasoning/text deltas, step lifecycle, and the final evaluated
-   * `AgentNetworkRunResult`).
-   */
-  async streamTask(params: {
-    task: string;
-    modelTier?: ModelTier;
-    signal?: AbortSignal;
-  }): Promise<AgentNetworkStreamHandle> {
     const tier: ModelTier = params.modelTier ?? "cloud-fast";
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
     const requestContext = this.createNetworkRequestContext(resolved, tier);
     const { supervisor } = this.getOrCreateAgentSuite();
     const startedAt = Date.now();
+    const traceId = resolveNetworkTraceId();
+    const callArgs = new Map<string, unknown>();
+    const callAgents = new Map<string, string>();
+    const interactionHistory: AgentNetworkRunResult["interactionHistory"] = {};
+    let fullText = "";
 
-    const internalAbort = new AbortController();
-    const onExternalAbort = () => internalAbort.abort(params.signal?.reason);
-    if (params.signal) {
-      if (params.signal.aborted) {
-        internalAbort.abort(params.signal.reason);
-      } else {
-        params.signal.addEventListener("abort", onExternalAbort, { once: true });
-      }
-    }
+    await this.deps.modelRouter.executeWithGuard(
+      resolved,
+      `mastra:network:run:${traceId.slice(0, 8)}`,
+      async () => {
+        const streamResult = await supervisor.stream(params.task, {
+          maxSteps: 12,
+          requestContext,
+        });
 
-    const readable = new ReadableStream<AgentNetworkStreamEvent>({
-      start: async (controller) => {
-        let closed = false;
-        const emit = (event: AgentNetworkStreamEvent) => {
-          if (closed || internalAbort.signal.aborted) return;
-          try {
-            controller.enqueue(event);
-          } catch {
-            closed = true;
-          }
-        };
-        const close = () => {
-          if (closed) return;
-          closed = true;
-          try {
-            controller.close();
-          } catch {
-            // Already closed
-          }
-        };
-
-        try {
-          const traceId = resolveNetworkTraceId();
-          const now = () => new Date().toISOString();
-          emit({
-            type: "network-start",
-            traceId,
-            networkName: NETWORK_NAME,
-            modelId: resolved.modelId,
-            timestamp: now(),
-          });
-
-          const callArgs = new Map<string, unknown>();
-          const callAgents = new Map<string, string>();
-          const interactionHistory: AgentNetworkRunResult["interactionHistory"] = {};
-          let fullText = "";
-          let stepIndex = 0;
-
-          try {
-            await this.deps.modelRouter.executeWithGuard(
-              resolved,
-              `mastra:network:stream:${traceId.slice(0, 8)}`,
-              async () => {
-                const streamResult = await supervisor.stream(params.task, {
-                  maxSteps: 12,
-                  requestContext,
-                  abortSignal: internalAbort.signal,
-                });
-
-                let streamError: unknown = null;
-                for await (const part of streamResult.fullStream) {
-                  if (internalAbort.signal.aborted) break;
-
-                  if (part.type === "step-start") {
-                    stepIndex += 1;
-                    emit({
-                      type: "step-start",
-                      traceId,
-                      networkName: NETWORK_NAME,
-                      stepIndex,
-                      timestamp: now(),
-                    });
-                  } else if (part.type === "tool-call") {
-                    const { toolName, toolCallId, args } = part.payload;
-                    if (toolName?.startsWith("agent-")) {
-                      const agentKey = toolName.slice("agent-".length);
-                      callArgs.set(toolCallId, args);
-                      callAgents.set(toolCallId, agentKey);
-                      emit({
-                        type: "agent-delegation-start",
-                        traceId,
-                        networkName: NETWORK_NAME,
-                        agent: agentKey,
-                        toolCallId,
-                        input: serializePayload(args),
-                        timestamp: now(),
-                      });
-                    }
-                  } else if (part.type === "tool-output") {
-                    const payload = part.payload as {
-                      toolCallId?: string;
-                      toolName?: string;
-                      output?: unknown;
-                    };
-                    const toolCallId = payload.toolCallId;
-                    const agentKey =
-                      (toolCallId ? callAgents.get(toolCallId) : undefined) ??
-                      (payload.toolName?.startsWith("agent-")
-                        ? payload.toolName.slice("agent-".length)
-                        : undefined);
-                    const delta = extractSubagentOutputDelta(payload.output);
-                    if (agentKey && delta) {
-                      emit({
-                        type: "agent-delegation-delta",
-                        traceId,
-                        networkName: NETWORK_NAME,
-                        agent: agentKey,
-                        toolCallId,
-                        delta,
-                        timestamp: now(),
-                      });
-                    }
-                  } else if (part.type === "tool-result") {
-                    const { toolName, toolCallId, result } = part.payload;
-                    if (toolName?.startsWith("agent-")) {
-                      const agentKey =
-                        callAgents.get(toolCallId) ?? toolName.slice("agent-".length);
-                      const serializedInput = serializePayload(callArgs.get(toolCallId));
-                      const serializedOutput = serializePayload(result);
-                      const timestamp = now();
-                      const entries = interactionHistory[agentKey] ?? [];
-                      entries.push({
-                        input: serializedInput,
-                        output: serializedOutput,
-                        timestamp,
-                      });
-                      interactionHistory[agentKey] = entries;
-                      emit({
-                        type: "agent-delegation-finish",
-                        traceId,
-                        networkName: NETWORK_NAME,
-                        agent: agentKey,
-                        toolCallId,
-                        output: serializedOutput,
-                        timestamp,
-                      });
-                    }
-                  } else if (part.type === "reasoning-delta") {
-                    const delta = part.payload.text;
-                    if (delta) {
-                      emit({
-                        type: "reasoning-delta",
-                        traceId,
-                        networkName: NETWORK_NAME,
-                        delta,
-                        timestamp: now(),
-                      });
-                    }
-                  } else if (part.type === "text-delta") {
-                    const delta = part.payload.text;
-                    if (delta) {
-                      fullText += delta;
-                      emit({
-                        type: "text-delta",
-                        traceId,
-                        networkName: NETWORK_NAME,
-                        delta,
-                        timestamp: now(),
-                      });
-                    }
-                  } else if (part.type === "step-finish") {
-                    const payload = part.payload as {
-                      stepResult?: { reason?: string };
-                    };
-                    emit({
-                      type: "step-finish",
-                      traceId,
-                      networkName: NETWORK_NAME,
-                      stepIndex,
-                      finishReason: payload.stepResult?.reason,
-                      timestamp: now(),
-                    });
-                  } else if (part.type === "error") {
-                    if (!internalAbort.signal.aborted) {
-                      streamError = part.payload.error;
-                    }
-                    break;
-                  }
-                }
-
-                if (streamError) {
-                  throw streamError instanceof Error
-                    ? streamError
-                    : new Error(String(streamError));
-                }
-
-                if (!internalAbort.signal.aborted && !fullText.trim()) {
-                  const resolvedText = await streamResult.text.catch(() => "");
-                  if (resolvedText?.trim()) {
-                    fullText = resolvedText;
-                  }
-                }
-              },
-              { priority: "normal" },
-            );
-
-            if (internalAbort.signal.aborted) {
-              return;
+        let streamError: unknown = null;
+        for await (const part of streamResult.fullStream) {
+          if (part.type === "tool-call") {
+            const { toolName, toolCallId, args } = part.payload;
+            if (toolName?.startsWith("agent-")) {
+              callArgs.set(toolCallId, args);
+              callAgents.set(toolCallId, toolName.slice("agent-".length));
             }
-
-            const finalAnswer = fullText.trim() || "(Agent Network returned empty output)";
-            const { delegatedAgents, interactionSummary } =
-              summarizeInteractionHistory(interactionHistory);
-
-            const evaluation = await this.deps.evalsEngine.evaluateTurn({
-              source: "network",
-              input: params.task,
-              output: finalAnswer,
-              context: interactionSummary,
-              modelId: resolved.modelId,
-            });
-
-            const result: AgentNetworkRunResult = {
-              networkName: NETWORK_NAME,
-              traceId,
-              modelId: resolved.modelId,
-              durationMs: Date.now() - startedAt,
-              finalAnswer,
-              delegatedAgents,
-              interactionHistory,
-              interactionSummary,
-              evaluation,
-            };
-
-            emit({
-              type: "network-result",
-              traceId,
-              networkName: NETWORK_NAME,
-              modelId: resolved.modelId,
-              result,
-              timestamp: now(),
-            });
-          } catch (err) {
-            if (!internalAbort.signal.aborted) {
-              emit({
-                type: "network-error",
-                traceId,
-                networkName: NETWORK_NAME,
-                modelId: resolved.modelId,
-                error: err instanceof Error ? err.message : String(err),
-                timestamp: now(),
+          } else if (part.type === "tool-result") {
+            const { toolName, toolCallId, result } = part.payload;
+            if (toolName?.startsWith("agent-")) {
+              const agentKey =
+                callAgents.get(toolCallId) ?? toolName.slice("agent-".length);
+              const entries = interactionHistory[agentKey] ?? [];
+              entries.push({
+                input: serializePayload(callArgs.get(toolCallId)),
+                output: serializePayload(result),
+                timestamp: new Date().toISOString(),
               });
+              interactionHistory[agentKey] = entries;
             }
-            throw err;
+          } else if (part.type === "text-delta") {
+            const delta = part.payload.text;
+            if (delta) fullText += delta;
+          } else if (part.type === "error") {
+            streamError = part.payload.error;
+            break;
           }
-        } catch {
-          // Error already emitted as `network-error` event
-        } finally {
-          if (params.signal) {
-            params.signal.removeEventListener("abort", onExternalAbort);
-          }
-          close();
+        }
+
+        if (streamError) {
+          throw streamError instanceof Error
+            ? streamError
+            : new Error(String(streamError));
+        }
+
+        if (!fullText.trim()) {
+          const resolvedText = await streamResult.text.catch(() => "");
+          if (resolvedText?.trim()) fullText = resolvedText;
         }
       },
-      cancel: () => {
-        internalAbort.abort();
-      },
+      { priority: "normal" },
+    );
+
+    const finalAnswer = fullText.trim() || "(Agent Network returned empty output)";
+    const { delegatedAgents, interactionSummary } = summarizeInteractionHistory(
+      interactionHistory,
+    );
+    const evaluation = await this.deps.evalsEngine.evaluateTurn({
+      source: "network",
+      input: params.task,
+      output: finalAnswer,
+      context: interactionSummary,
+      modelId: resolved.modelId,
     });
 
     return {
       networkName: NETWORK_NAME,
+      traceId,
       modelId: resolved.modelId,
-      stream: iterateReadable(readable),
+      durationMs: Date.now() - startedAt,
+      finalAnswer,
+      delegatedAgents,
+      interactionHistory,
+      interactionSummary,
+      evaluation,
     };
   }
 }

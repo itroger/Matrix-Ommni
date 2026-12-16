@@ -180,65 +180,126 @@ describe("mode.switched SSE replay deduplication", () => {
   });
 });
 
-describe("OmniClient.streamNetworkTask SSE consumption", () => {
-  test("streams AgentNetworkStreamEvent frames and resolves final AgentNetworkRunResult", async () => {
+describe("OmniClient.streamNetworkTask native Mastra network stream", () => {
+  test("consumes @mastra/client-js native network chunks and aggregates the result", async () => {
     const encoder = new TextEncoder();
-    const finalResult = {
-      networkName: "matrix-collaborative-network",
-      traceId: "trace-1234",
-      modelId: "deepseek-chat",
-      durationMs: 420,
-      finalAnswer: "协作完成结果",
-      delegatedAgents: ["researchAgent"],
-      interactionHistory: {
-        researchAgent: [
-          { input: "{\"prompt\":\"lookup\"}", output: "facts", timestamp: "2026-12-10T00:00:00.000Z" },
-        ],
-      },
-      interactionSummary: "researchAgent: facts",
-      evaluation: {
-        id: "eval-1",
-        timestamp: "2026-12-10T00:00:00.000Z",
-        source: "network" as const,
-        modelId: "deepseek-chat",
-        inputPreview: "test",
-        outputPreview: "协作完成结果",
-        scores: { completeness: 0.9, relevancy: 0.9, faithfulness: 0.9, overall: 0.9 },
-        verdict: "pass" as const,
-      },
-    };
-
     const frames = [
-      `event: network-start\ndata: ${JSON.stringify({ type: "network-start", traceId: "trace-1234", networkName: "matrix-collaborative-network", modelId: "deepseek-chat", timestamp: "2026-12-10T00:00:00.000Z" })}\n\n`,
-      `event: text-delta\ndata: ${JSON.stringify({ type: "text-delta", traceId: "trace-1234", networkName: "matrix-collaborative-network", delta: "协作完成", timestamp: "2026-12-10T00:00:00.100Z" })}\n\n`,
-      `event: text-delta\ndata: ${JSON.stringify({ type: "text-delta", traceId: "trace-1234", networkName: "matrix-collaborative-network", delta: "结果", timestamp: "2026-12-10T00:00:00.200Z" })}\n\n`,
-      `event: network-result\ndata: ${JSON.stringify({ type: "network-result", traceId: "trace-1234", networkName: "matrix-collaborative-network", result: finalResult, timestamp: "2026-12-10T00:00:00.300Z" })}\n\n`,
+      {
+        type: "routing-agent-start",
+        runId: "network-run-1",
+        payload: {
+          agentId: "matrix-network-supervisor",
+          networkId: "matrix-collaborative-network",
+          runId: "network-run-1",
+          inputData: {
+            task: "test",
+            primitiveId: "",
+            primitiveType: "none",
+            iteration: -1,
+            isOneOff: false,
+            verboseIntrospection: true,
+          },
+        },
+      },
+      {
+        type: "agent-execution-start",
+        runId: "network-run-1",
+        payload: {
+          agentId: "research-agent",
+          args: {
+            task: "lookup",
+            prompt: "lookup",
+            primitiveId: "researchAgent",
+            primitiveType: "agent",
+            result: "",
+            selectionReason: "need facts",
+            iteration: 0,
+          },
+          runId: "step-1",
+        },
+      },
+      {
+        type: "agent-execution-event-text-delta",
+        runId: "network-run-1",
+        payload: {
+          type: "text-delta",
+          payload: { text: "facts" },
+          runId: "step-1",
+        },
+      },
+      {
+        type: "agent-execution-end",
+        runId: "network-run-1",
+        payload: {
+          agentId: "research-agent",
+          task: "lookup",
+          result: "facts",
+          isComplete: false,
+          iteration: 0,
+          usage: {},
+          runId: "step-1",
+        },
+      },
+      {
+        type: "routing-agent-text-delta",
+        runId: "network-run-1",
+        payload: { text: "协作完成" },
+      },
+      {
+        type: "routing-agent-text-delta",
+        runId: "network-run-1",
+        payload: { text: "结果" },
+      },
+      {
+        type: "network-execution-event-finish",
+        runId: "network-run-1",
+        payload: { result: "协作完成结果", completionReason: "Task complete", iteration: 1 },
+      },
     ];
+    const chunked = frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("");
 
+    const seenUrls: string[] = [];
+    let seenBody: Record<string, unknown> | undefined;
     const client = new OmniClient({
       baseUrl: "http://localhost:3000",
-      fetch: async () =>
-        new Response(
+      fetch: async (input, init) => {
+        seenUrls.push(String(input));
+        if (init?.body) seenBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return new Response(
           new ReadableStream({
             start(controller) {
-              for (const frame of frames) {
-                controller.enqueue(encoder.encode(frame));
-              }
+              controller.enqueue(encoder.encode(chunked));
               controller.close();
             },
           }),
           { status: 200, headers: { "Content-Type": "text/event-stream" } },
-        ),
+        );
+      },
     });
 
     const seenTypes: string[] = [];
     const result = await client.streamNetworkTask(
       { task: "test", modelTier: "cloud-fast" },
-      (ev) => seenTypes.push(ev.type),
+      (chunk) => seenTypes.push(chunk.type),
     );
 
-    expect(seenTypes).toEqual(["network-start", "text-delta", "text-delta", "network-result"]);
+    expect(seenUrls[0]).toBe(
+      "http://localhost:3000/api/mastra/agents/networkSupervisor/network",
+    );
+    expect(seenBody?.messages).toBe("test");
+    expect(seenBody?.requestContext).toEqual({ modelTier: "cloud-fast" });
+    expect(seenTypes).toEqual([
+      "routing-agent-start",
+      "agent-execution-start",
+      "agent-execution-event-text-delta",
+      "agent-execution-end",
+      "routing-agent-text-delta",
+      "routing-agent-text-delta",
+      "network-execution-event-finish",
+    ]);
     expect(result.finalAnswer).toBe("协作完成结果");
-    expect(result.delegatedAgents).toEqual(["researchAgent"]);
+    expect(result.delegatedAgents).toEqual(["research-agent"]);
+    expect(result.interactionHistory["research-agent"]?.[0]?.output).toBe("facts");
+    expect(result.traceId).toBe("network-run-1");
   });
 });

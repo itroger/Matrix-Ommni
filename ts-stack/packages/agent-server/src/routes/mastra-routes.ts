@@ -1,5 +1,4 @@
 import type { Hono } from "hono";
-import { streamSSE } from "hono/streaming";
 import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import {
   NetworkRunRequestSchema,
@@ -30,7 +29,8 @@ export interface MastraRoutesDeps {
  * Only Matrix-specific business endpoints consumed by clients remain here:
  * - Observability config summary (`{basePath}/observability/summary`)
  * - Local RAG Knowledge Base (`{basePath}/rag/*`)
- * - Agent Network Matrix orchestration (`{basePath}/network/agents|run|stream`)
+ * - Agent Network Matrix orchestration (`{basePath}/network/agents|run`; live streaming uses the
+ *   native Mastra `POST {MASTRA_API_PREFIX}/agents/networkSupervisor/network` stream)
  * - Evals summary (`{basePath}/evals`)
  * - Voice engine status (`{basePath}/voice/status`)
  */
@@ -201,65 +201,9 @@ export function registerMastraRoutes(
     }
   });
 
-  app.post(`${basePath}/network/stream`, async (c) => {
-    const parsed = NetworkRunRequestSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
-    }
-
-    const abortController = new AbortController();
-    const onReqAbort = () => abortController.abort();
-    c.req.raw.signal.addEventListener("abort", onReqAbort, { once: true });
-
-    let handle: Awaited<ReturnType<MatrixAgentNetworkEngine["streamTask"]>>;
-    try {
-      handle = await networkEngine.streamTask({
-        task: parsed.data.task,
-        modelTier: parsed.data.modelTier,
-        signal: abortController.signal,
-      });
-    } catch (err) {
-      c.req.raw.signal.removeEventListener("abort", onReqAbort);
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
-
-    return streamSSE(c, async (sse) => {
-      sse.onAbort(() => {
-        abortController.abort();
-      });
-      try {
-        for await (const event of handle.stream) {
-          if (abortController.signal.aborted) break;
-          await sse.writeSSE({
-            event: event.type,
-            data: JSON.stringify(event),
-          });
-        }
-      } catch (err) {
-        if (!abortController.signal.aborted) {
-          await sse.writeSSE({
-            event: "network-error",
-            data: JSON.stringify({
-              type: "network-error",
-              traceId: "",
-              networkName: handle.networkName,
-              modelId: handle.modelId,
-              error: err instanceof Error ? err.message : String(err),
-              timestamp: new Date().toISOString(),
-            }),
-          });
-        }
-      } finally {
-        c.req.raw.signal.removeEventListener("abort", onReqAbort);
-      }
-    });
-  });
-
   // Native `POST {MASTRA_API_PREFIX}/agents/networkSupervisor/network` serves
-  // the raw Mastra `supervisor.network()` routing loop.
+  // the raw Mastra `supervisor.network()` routing loop for clients
+  // (`@mastra/client-js` `agent.network()`).
 
   // ---------------------------------------------------------------------------
   // Mastra Evals (@mastra/evals summary)

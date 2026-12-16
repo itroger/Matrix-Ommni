@@ -1,8 +1,6 @@
 import type { MastraClient } from "@mastra/client-js";
 import type {
   ActiveStreamSnapshot,
-  AgentNetworkRunResult,
-  AgentNetworkStreamEvent,
   ApprovalDecisionRequest,
   ApprovalRequest,
   CreateSessionRequest,
@@ -51,6 +49,8 @@ import * as sessionsApi from "./sessions.ts";
 import {
   streamNetworkTask,
   subscribeEvents,
+  type AgentNetworkStreamResult,
+  type MastraNetworkChunk,
   type SubscribeEventsHandlers,
 } from "./streaming.ts";
 import * as voiceApi from "./voice.ts";
@@ -662,10 +662,10 @@ export class OmniClient {
 
   streamNetworkTask(
     input: { task: string; modelTier?: string },
-    onEvent?: (event: AgentNetworkStreamEvent) => void,
+    onChunk?: (chunk: MastraNetworkChunk) => void,
     signal?: AbortSignal,
-  ): Promise<AgentNetworkRunResult> {
-    return streamNetworkTask(this.http, input, onEvent, signal);
+  ): Promise<AgentNetworkStreamResult> {
+    return streamNetworkTask(this.getMastraClient(), input, onChunk, signal);
   }
 
   getEvalsSummary(limit = 30, signal?: AbortSignal): Promise<EvalSummary> {

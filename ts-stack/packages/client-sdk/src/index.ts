@@ -18,7 +18,12 @@ export {
 export { MatrixClientError, type FetchLike } from "./http.ts";
 export { getAssetUrl } from "./assets.ts";
 export { OmniClient, type OmniClientOptions } from "./client.ts";
-export type { ConnectionState, SubscribeEventsHandlers } from "./streaming.ts";
+export type {
+  AgentNetworkStreamResult,
+  ConnectionState,
+  MastraNetworkChunk,
+  SubscribeEventsHandlers,
+} from "./streaming.ts";
 export type {
   ChatWorkspaceSkillSummary,
   LogStreamSummary,

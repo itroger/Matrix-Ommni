@@ -577,27 +577,6 @@ export const AgentNetworkRunResultSchema = z.object({
 });
 export type AgentNetworkRunResult = z.infer<typeof AgentNetworkRunResultSchema>;
 
-export const AgentNetworkStreamEventTypeSchema = z.enum(["network-start", "step-start", "agent-delegation-start", "agent-delegation-delta", "agent-delegation-finish", "reasoning-delta", "text-delta", "step-finish", "network-result", "network-error"]);
-export type AgentNetworkStreamEventType = z.infer<typeof AgentNetworkStreamEventTypeSchema>;
-
-export const AgentNetworkStreamEventSchema = z.object({
-  "type": AgentNetworkStreamEventTypeSchema,
-  "traceId": z.string(),
-  "networkName": z.string(),
-  "timestamp": z.string(),
-  "modelId": z.string().optional(),
-  "agent": z.string().optional(),
-  "toolCallId": z.string().optional(),
-  "delta": z.string().optional(),
-  "input": z.string().optional(),
-  "output": z.string().optional(),
-  "stepIndex": z.number().int().optional(),
-  "finishReason": z.string().optional(),
-  "result": AgentNetworkRunResultSchema.optional(),
-  "error": z.string().optional()
-});
-export type AgentNetworkStreamEvent = z.infer<typeof AgentNetworkStreamEventSchema>;
-
 export const TelemetrySpanRecordSchema = z.object({
   "traceId": z.string(),
   "spanId": z.string(),

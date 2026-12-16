@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
-import type { AgentNetworkStreamEvent, ModelTier } from "@matrix-agent/shared-types";
+import type { ModelTier } from "@matrix-agent/shared-types";
 import { MatrixAgentNetworkEngine } from "../src/network/mastra-network.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
@@ -201,99 +201,39 @@ function createHarness(options?: { failStream?: boolean }) {
   return { networkEngine, app };
 }
 
-describe("MatrixAgentNetworkEngine streaming (network.stream)", () => {
-  test("streamTask emits delegation events, text deltas, and final evaluated network-result", async () => {
+describe("MatrixAgentNetworkEngine task execution (native network stream)", () => {
+  test("runTask emits delegation history and final evaluated result", async () => {
     const { networkEngine } = createHarness();
-    const handle = await networkEngine.streamTask({
+    const result = await networkEngine.runTask({
       task: "结合知识库总结 Matrix-AI 架构",
       modelTier: "cloud-fast",
     });
 
-    const events: AgentNetworkStreamEvent[] = [];
-    for await (const event of handle.stream) {
-      events.push(event);
-    }
-
-    const types = events.map((e) => e.type);
-    expect(types[0]).toBe("network-start");
-    expect(types).toContain("agent-delegation-start");
-    expect(types).toContain("agent-delegation-finish");
-    expect(types).toContain("text-delta");
-    expect(types[types.length - 1]).toBe("network-result");
-
-    const delegationStart = events.find((e) => e.type === "agent-delegation-start");
-    expect(delegationStart?.agent).toBe("researchAgent");
-    expect(delegationStart?.toolCallId).toBe("call-research-stream-1");
-
-    const streamedText = events
-      .filter((e) => e.type === "text-delta")
-      .map((e) => e.delta ?? "")
-      .join("");
-    expect(streamedText).toContain("多智能体协作结论：");
-    expect(streamedText).toContain("pgvector");
-
-    const resultEvent = events.find((e) => e.type === "network-result");
-    expect(resultEvent?.result).toBeDefined();
-    expect(resultEvent?.result?.finalAnswer).toBe(streamedText);
-    expect(resultEvent?.result?.delegatedAgents).toEqual(["researchAgent"]);
-    expect(resultEvent?.result?.interactionHistory.researchAgent?.length).toBe(1);
-    expect(resultEvent?.result?.evaluation.verdict).toBe("pass");
+    expect(result.finalAnswer).toContain("多智能体协作结论：");
+    expect(result.finalAnswer).toContain("pgvector");
+    expect(result.delegatedAgents).toEqual(["researchAgent"]);
+    expect(result.interactionHistory.researchAgent?.length).toBe(1);
+    expect(result.evaluation.verdict).toBe("pass");
   });
 
-  test("streamTask emits network-error on model failure", async () => {
+  test("runTask rejects on model failure", async () => {
     const { networkEngine } = createHarness({ failStream: true });
-    const handle = await networkEngine.streamTask({
-      task: "触发流式异常",
-      modelTier: "cloud-fast",
-    });
-
-    const events: AgentNetworkStreamEvent[] = [];
-    for await (const event of handle.stream) {
-      events.push(event);
-    }
-
-    const errorEvent = events.find((e) => e.type === "network-error");
-    expect(errorEvent).toBeDefined();
-    expect(errorEvent?.error).toContain("Simulated network stream failure");
-    expect(events.some((e) => e.type === "network-result")).toBe(false);
+    await expect(
+      networkEngine.runTask({
+        task: "触发流式异常",
+        modelTier: "cloud-fast",
+      }),
+    ).rejects.toThrow("Simulated network stream failure");
   });
 
-  test("POST /api/mastra/matrix/network/stream streams SSE events and rejects invalid payloads", async () => {
+  test("custom POST /network/stream route is removed in favor of native Mastra agent.network()", async () => {
     const { app } = createHarness();
-
-    // Invalid payload returns 400
-    const badRes = await app.request("/api/mastra/matrix/network/stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task: "" }),
-    });
-    expect(badRes.status).toBe(400);
-
-    // Valid streaming request returns text/event-stream
-    const streamRes = await app.request("/api/mastra/matrix/network/stream", {
+    const res = await app.request("/api/mastra/matrix/network/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ task: "分析项目架构", modelTier: "cloud-fast" }),
     });
-    expect(streamRes.status).toBe(200);
-    expect(streamRes.headers.get("content-type")).toContain("text/event-stream");
-
-    const rawSse = await streamRes.text();
-    const received: AgentNetworkStreamEvent[] = [];
-    for (const block of rawSse.split("\n\n")) {
-      const dataLine = block
-        .split("\n")
-        .find((line) => line.startsWith("data:"));
-      if (!dataLine) continue;
-      received.push(JSON.parse(dataLine.slice(5).trim()) as AgentNetworkStreamEvent);
-    }
-
-    expect(received.some((e) => e.type === "network-start")).toBe(true);
-    expect(received.some((e) => e.type === "agent-delegation-start")).toBe(true);
-    expect(received.some((e) => e.type === "text-delta")).toBe(true);
-    const resultEvent = received.find((e) => e.type === "network-result");
-    expect(resultEvent?.result?.delegatedAgents).toEqual(["researchAgent"]);
-    expect(resultEvent?.result?.finalAnswer).toContain("多智能体协作结论：");
+    expect(res.status).toBe(404);
   });
 
   test("POST /api/mastra/matrix/network/run remains backwards compatible", async () => {

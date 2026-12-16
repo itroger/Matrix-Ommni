@@ -1,5 +1,4 @@
-import type { OmniClient } from "@matrix-agent/client-sdk";
-import type { AgentNetworkRunResult, AgentNetworkStreamEvent } from "@matrix-agent/shared-types";
+import type { AgentNetworkStreamResult, MastraNetworkChunk, OmniClient } from "@matrix-agent/client-sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../../lib/query-client.ts";
@@ -22,7 +21,7 @@ export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelT
       preview: string;
     }>
   >([]);
-  const [result, setResult] = useState<AgentNetworkRunResult | null>(null);
+  const [result, setResult] = useState<AgentNetworkStreamResult | null>(null);
   const [showTrace, setShowTrace] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -41,44 +40,71 @@ export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelT
       try {
         const res = await client.streamNetworkTask(
           { task: trimmedTask, modelTier },
-          (event: AgentNetworkStreamEvent) => {
-            if (event.type === "text-delta" && event.delta) {
-              setStreamingText((prev) => prev + event.delta);
-            } else if (event.type === "agent-delegation-start" && event.agent) {
-              const id = event.toolCallId ?? `${event.agent}-${event.timestamp}`;
+          (chunk: MastraNetworkChunk) => {
+            const event = chunk as unknown as {
+              type: string;
+              payload?: Record<string, unknown>;
+              runId?: string;
+            };
+            const payload = event.payload ?? {};
+            if (event.type === "routing-agent-text-delta") {
+              const delta = typeof payload.text === "string" ? payload.text : "";
+              if (delta) setStreamingText((prev) => prev + delta);
+            } else if (event.type === "agent-execution-start") {
+              const agent =
+                typeof payload.agentId === "string" ? payload.agentId : "unknown-agent";
+              const id =
+                (typeof payload.runId === "string" && payload.runId) ||
+                `${agent}-${Date.now()}`;
               setLiveDelegations((prev) => [
                 ...prev,
-                {
-                  id,
-                  agent: event.agent!,
-                  status: "running",
-                  preview: "",
-                },
+                { id, agent, status: "running", preview: "" },
               ]);
-            } else if (event.type === "agent-delegation-delta" && event.delta) {
+            } else if (event.type === "agent-execution-event-text-delta") {
+              const inner = payload as {
+                type?: string;
+                payload?: { text?: string };
+                text?: string;
+              };
+              const delta =
+                inner.type === "text-delta"
+                  ? (inner.payload?.text ?? inner.text ?? "")
+                  : "";
+              const stepId =
+                (typeof (inner as { runId?: string }).runId === "string"
+                  ? (inner as { runId?: string }).runId
+                  : undefined) ??
+                (typeof payload.runId === "string" ? payload.runId : undefined);
+              if (!delta) return;
               setLiveDelegations((prev) =>
                 prev.map((item) =>
-                  (event.toolCallId && item.id === event.toolCallId) ||
-                  (!event.toolCallId && item.agent === event.agent && item.status === "running")
-                    ? { ...item, preview: item.preview + event.delta }
+                  (stepId && item.id === stepId) ||
+                  (!stepId && item.status === "running")
+                    ? { ...item, preview: item.preview + delta }
                     : item,
                 ),
               );
-            } else if (event.type === "agent-delegation-finish" && event.agent) {
+            } else if (event.type === "agent-execution-end") {
+              const stepId = typeof payload.runId === "string" ? payload.runId : undefined;
+              const agent = typeof payload.agentId === "string" ? payload.agentId : undefined;
+              const output = payload.result;
               setLiveDelegations((prev) =>
                 prev.map((item) =>
-                  (event.toolCallId && item.id === event.toolCallId) ||
-                  (!event.toolCallId && item.agent === event.agent && item.status === "running")
+                  (stepId && item.id === stepId) ||
+                  (!stepId && agent && item.agent === agent && item.status === "running")
                     ? {
                         ...item,
                         status: "done",
-                        preview: event.output ?? item.preview,
+                        preview:
+                          typeof output === "string"
+                            ? output
+                            : output !== undefined
+                              ? JSON.stringify(output)
+                              : item.preview,
                       }
                     : item,
                 ),
               );
-            } else if (event.type === "network-result" && event.result) {
-              setResult(event.result);
             }
           },
           controller.signal,
@@ -172,7 +198,7 @@ export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelT
         />
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="font-mono text-[10px] text-ink-dim">
-            实时 SSE 流式推送委派过程 · 自动记录 OTel Trace 与 Evals 评分
+            Mastra 原生 agent.network() 流式推送委派过程 · 自动记录 OTel Trace
           </span>
           <div className="flex items-center gap-1.5">
             {running && (
@@ -240,11 +266,14 @@ export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelT
         <section className="rounded-xl border border-border bg-surface p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="success">
-                总评 {(result.evaluation.scores.overall * 100).toFixed(0)}分
-              </Badge>
+              {result.evaluation && (
+                <Badge variant="success">
+                  总评 {(result.evaluation.scores.overall * 100).toFixed(0)}分
+                </Badge>
+              )}
               <span className="font-mono text-[10px] text-ink-dim">
-                {(result.durationMs / 1000).toFixed(1)}s · trace {result.traceId.slice(0, 8)}
+                {(result.durationMs / 1000).toFixed(1)}s
+                {result.traceId ? ` · trace ${result.traceId.slice(0, 8)}` : ""}
               </span>
             </div>
             <button

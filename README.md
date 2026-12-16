@@ -210,7 +210,7 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 | **Memory** | `/api/mastra/memory/*`（原生） | Working Memory 用户画像、`pgvector` 长期记忆检索与线程管理 |
 | **Workflows** | `GET /api/mastra/workflows` · `POST /api/mastra/workflows/*` | 运行工作流并恢复 `suspend()` 人工审批节点 |
 | **RAG** | `GET /api/mastra/matrix/rag/documents` · `POST /api/mastra/matrix/rag/ingest` · `POST /api/mastra/matrix/rag/query` · `DELETE .../rag/documents/:id` · `POST .../rag/reindex` | `@mastra/rag` 文档切片入库、混合语义检索与索引重建 |
-| **Network** | `GET /api/mastra/matrix/network/agents` · `POST /api/mastra/matrix/network/run` · `POST /api/mastra/matrix/network/stream` | 专家列表与多智能体协同任务执行（非流式 & SSE 流式推送） |
+| **Network** | `GET /api/mastra/matrix/network/agents` · `POST /api/mastra/matrix/network/run` · `POST /api/mastra/agents/networkSupervisor/network`（原生流） | 专家列表与多智能体协同任务执行（非流式 + `@mastra/client-js` 原生 `agent.network()` 流） |
 | **Evals / Scorers** | `GET /api/mastra/matrix/evals` · `GET /api/mastra/scores/scorers` | Mastra Evals 质量汇总与原生 scorers 能力 |
 | **Observability** | `GET /api/mastra/observability/traces` · `GET /api/mastra/matrix/observability/summary` · `GET /api/mastra/logs` | 原生 Observability 链路追踪（`@mastra/observability`，Studio 可视化，可选 OTLP 导出）与日志查询 |
 | **Sessions / Approvals / Events** | `POST /api/mastra/matrix/sessions/:id/messages` · `POST .../abort` · `GET /api/mastra/matrix/events`（SSE） | 会话、审批门控与全局 SSE 事件总线 |
