@@ -160,19 +160,13 @@ public final class OmniSessionStore {
     /// Streaming metrics backing `liveTps` (mirrors `omniStreamControl.metrics`).
     var tpsStartMs: Double = 0
     var tpsChars: Int = 0
-    /// Idempotency keys of failed prompt sends, keyed by session + content +
-    /// attachments. Retrying the same failed prompt reuses the original key.
+    /// Idempotency keys of failed prompt sends, keyed by session + original
+    /// message id. Only an explicit retry of that same message reuses its key;
+    /// a new logical request with identical content gets a fresh key.
     private var failedSendRequestIds: [String: String] = [:]
 
-    private func failedSendFingerprint(
-        sessionId: String,
-        content: String,
-        attachments: [ChatAttachment]?
-    ) -> String {
-        let attachmentKey = (attachments ?? []).map { attachment in
-            "\(attachment.name):\(attachment.mime):\(attachment.size ?? 0):\(attachment.data.count):\(attachment.data.prefix(64))"
-        }.joined(separator: "|")
-        return "\(sessionId)\u{0}\(content)\u{0}\(attachmentKey)"
+    private func failedSendMessageKey(sessionId: String, messageId: String) -> String {
+        "\(sessionId)\u{0}\(messageId)"
     }
 
     public var currentModelTier: ModelTier {
@@ -504,7 +498,8 @@ public final class OmniSessionStore {
     public func sendPrompt(
         _ rawText: String,
         context: PromptContext? = nil,
-        attachments: [ChatAttachment]? = nil
+        attachments: [ChatAttachment]? = nil,
+        originalMessageId: String? = nil
     ) async {
         let selectedMode = turnMode
         var content = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -516,7 +511,15 @@ public final class OmniSessionStore {
             content = "请查看附件。"
         }
         lastError = nil
-        let optimisticId = "user-\(UUID().uuidString)"
+        let retryMessageId = originalMessageId?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasOriginalMessageId = !(retryMessageId ?? "").isEmpty
+        let optimisticId: String
+        if hasOriginalMessageId, let retryMessageId {
+            optimisticId = retryMessageId
+        } else {
+            optimisticId = "user-\(UUID().uuidString)"
+        }
         var clientRequestId = UUID().uuidString
         var failedSendKey: String?
 
@@ -536,13 +539,12 @@ public final class OmniSessionStore {
                 session = created
             }
 
-            let key = failedSendFingerprint(
+            let key = failedSendMessageKey(
                 sessionId: session.id,
-                content: content,
-                attachments: outgoingAttachments
+                messageId: optimisticId
             )
             failedSendKey = key
-            if let retryId = failedSendRequestIds[key] {
+            if hasOriginalMessageId, let retryId = failedSendRequestIds[key] {
                 clientRequestId = retryId
             }
 

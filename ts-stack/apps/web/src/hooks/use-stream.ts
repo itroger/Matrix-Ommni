@@ -69,18 +69,8 @@ function withTimeout<T>(
   });
 }
 
-function failedSendFingerprint(
-  sessionId: string,
-  content: string,
-  attachments?: ChatAttachment[],
-): string {
-  const attachmentKey = (attachments ?? [])
-    .map(
-      (attachment) =>
-        `${attachment.name}:${attachment.mime}:${attachment.size ?? 0}:${attachment.data.length}:${attachment.data.slice(0, 64)}`,
-    )
-    .join("|");
-  return `${sessionId}\u0000${content}\u0000${attachmentKey}`;
+function failedSendMessageKey(sessionId: string, messageId: string): string {
+  return `${sessionId}\u0000${messageId}`;
 }
 
 function streamStateFromStore(store: OmniWorkbenchState): OmniStreamState {
@@ -188,10 +178,15 @@ export function useStream(
   }, [client]);
 
   const sendMessage = useCallback(
-    async (rawText: string, attachments?: ChatAttachment[]) => {
+    async (
+      rawText: string,
+      attachments?: ChatAttachment[],
+      options?: { originalMessageId?: string },
+    ) => {
       const content = rawText.trim();
       if (!content && !attachments?.length) return;
-      let localUserId: string | null = null;
+      const originalMessageId = options?.originalMessageId?.trim();
+      const localUserId = originalMessageId || `user-${crypto.randomUUID()}`;
       let targetSessionId: string | null = null;
       let failedSendKey: string | null = null;
 
@@ -254,9 +249,10 @@ export function useStream(
           writeSessionUrl(created.id, true);
         }
         targetSessionId = current.id;
-        failedSendKey = failedSendFingerprint(targetSessionId, content, attachments);
-        const retryRequestId =
-          omniStreamControl.failedSendClientRequestIds.get(failedSendKey);
+        failedSendKey = failedSendMessageKey(targetSessionId, localUserId);
+        const retryRequestId = originalMessageId
+          ? omniStreamControl.failedSendClientRequestIds.get(failedSendKey)
+          : undefined;
         if (retryRequestId) {
           clientRequestId = retryRequestId;
           tracker.clientRequestId = retryRequestId;
@@ -265,7 +261,6 @@ export function useStream(
         tracker.taskSeq = ++omniStreamControl.sendSeq;
         omniStreamControl.latestSendSeqBySession.set(targetSessionId, tracker.taskSeq);
 
-        localUserId = `user-${crypto.randomUUID()}`;
         useOmniWorkbenchStore.getState().appendTranscriptEntry({
           id: localUserId,
           role: "user",
@@ -327,12 +322,13 @@ export function useStream(
           );
         }
       } catch (err) {
-        // Keep the idempotency key for a manual retry of this failed send (for
-        // example after the response was lost or all automatic retries failed).
+        // Keep the idempotency key for an explicit retry of this same failed
+        // message (for example after the response was lost or all automatic
+        // retries failed). The key is bound to the original message id so a
+        // different logical request with identical content never reuses it.
         if (!tracker.superseded && targetSessionId) {
           const key =
-            failedSendKey ??
-            failedSendFingerprint(targetSessionId, content, attachments);
+            failedSendKey ?? failedSendMessageKey(targetSessionId, localUserId);
           if (omniStreamControl.failedSendClientRequestIds.size >= 50) {
             const oldest = omniStreamControl.failedSendClientRequestIds.keys().next().value;
             if (oldest !== undefined) {
@@ -345,18 +341,14 @@ export function useStream(
         // already removed by abortGeneration, and any server error (typically a
         // 409 because the stop won) should not surface as a failure toast.
         if (tracker.superseded) {
-          if (localUserId) {
-            useOmniWorkbenchStore.getState().removeTranscriptEntry(localUserId);
-          }
+          useOmniWorkbenchStore.getState().removeTranscriptEntry(localUserId);
           return;
         }
         const store = useOmniWorkbenchStore.getState();
         if (targetSessionId === null || store.activeSession?.id === targetSessionId) {
           // The server never accepted this turn (e.g. SESSION_BUSY): roll back the
           // optimistic user bubble so the transcript matches the persisted history.
-          if (localUserId) {
-            store.removeTranscriptEntry(localUserId);
-          }
+          store.removeTranscriptEntry(localUserId);
           const afterRollback = useOmniWorkbenchStore.getState();
           // Do not clobber isRunning if an earlier turn is still streaming or queued.
           if (

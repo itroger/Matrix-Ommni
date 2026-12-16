@@ -113,21 +113,14 @@ export function AppProvider(props: {
 
   const streamMetrics: OmniStreamMetrics = { startMs: 0, chars: 0 };
   const snapshotCutoff = new Map<string, number>();
-  /** Idempotency keys of failed sends so retrying the same prompt reuses its id. */
+  /**
+   * Idempotency keys of failed sends, keyed by session + original message id.
+   * Only an explicit retry of that same message reuses its key; a new logical
+   * request with identical content gets a fresh key.
+   */
   const failedSendRequestIds = new Map<string, string>();
-  const failedSendFingerprint = (
-    sessionId: string,
-    content: string,
-    attachments?: ChatAttachment[],
-  ): string => {
-    const attachmentKey = (attachments ?? [])
-      .map(
-        (attachment) =>
-          `${attachment.name}:${attachment.mime}:${attachment.size ?? 0}:${attachment.data.length}:${attachment.data.slice(0, 64)}`,
-      )
-      .join("|");
-    return `${sessionId}\u0000${content}\u0000${attachmentKey}`;
-  };
+  const failedSendMessageKey = (sessionId: string, messageId: string): string =>
+    `${sessionId}\u0000${messageId}`;
   let selectSeq = 0;
 
   const contextUsage = createMemo<ContextUsageSummary>(() => {
@@ -608,7 +601,11 @@ export function AppProvider(props: {
     }
   };
 
-  const submitPrompt = async (rawText: string, attachments?: ChatAttachment[]) => {
+  const submitPrompt = async (
+    rawText: string,
+    attachments?: ChatAttachment[],
+    options?: { originalMessageId?: string },
+  ) => {
     const text = rawText.trim();
     if (!text && !attachments?.length) return;
 
@@ -618,7 +615,9 @@ export function AppProvider(props: {
       return;
     }
 
-    let localUserId: string | null = null;
+    const originalMessageId = options?.originalMessageId?.trim();
+    const localUserId = originalMessageId || `user-${crypto.randomUUID()}`;
+    let targetSessionId: string | null = null;
     let failedSendKey: string | null = null;
     let clientRequestId = "";
     try {
@@ -636,15 +635,18 @@ export function AppProvider(props: {
 
       setRoute("session");
 
-      failedSendKey = failedSendFingerprint(current.id, text, attachments);
-      clientRequestId =
-        failedSendRequestIds.get(failedSendKey) ?? crypto.randomUUID();
-      failedSendRequestIds.delete(failedSendKey);
-      localUserId = `user-${crypto.randomUUID()}`;
+      targetSessionId = current.id;
+      failedSendKey = failedSendMessageKey(targetSessionId, localUserId);
+      if (originalMessageId) {
+        clientRequestId =
+          failedSendRequestIds.get(failedSendKey) ?? crypto.randomUUID();
+      } else {
+        clientRequestId = crypto.randomUUID();
+      }
       setTranscript((prev) => [
         ...prev,
         {
-          id: localUserId!,
+          id: localUserId,
           role: "user" as const,
           mode: current!.mode,
           content: text || "请查看附件。",
@@ -691,16 +693,16 @@ export function AppProvider(props: {
             ),
       );
     } catch (err) {
-      if (failedSendKey && clientRequestId) {
+      if (targetSessionId && clientRequestId) {
+        const key =
+          failedSendKey ?? failedSendMessageKey(targetSessionId, localUserId);
         if (failedSendRequestIds.size >= 50) {
           const oldest = failedSendRequestIds.keys().next().value;
           if (oldest !== undefined) failedSendRequestIds.delete(oldest);
         }
-        failedSendRequestIds.set(failedSendKey, clientRequestId);
+        failedSendRequestIds.set(key, clientRequestId);
       }
-      if (localUserId) {
-        setTranscript((prev) => prev.filter((entry) => entry.id !== localUserId));
-      }
+      setTranscript((prev) => prev.filter((entry) => entry.id !== localUserId));
       if (pendingTurns() === 0 && !transcript().some((entry) => entry.streaming)) {
         setIsRunning(false);
       }

@@ -8,6 +8,7 @@ import type {
 import type {
   ApprovalDecision,
   ApprovalRequest,
+  ChatAttachment,
   CodeDiffPayload,
   FormRequest,
   InteractionMode,
@@ -113,7 +114,11 @@ export interface AppContextValue {
   notice: () => NoticeMessage | null;
   showNotice: (text: string, level?: NoticeMessage["level"], title?: string) => void;
 
-  submitPrompt: (rawText: string) => Promise<void>;
+  submitPrompt: (
+    rawText: string,
+    attachments?: ChatAttachment[],
+    options?: { originalMessageId?: string },
+  ) => Promise<void>;
   interruptActiveSession: () => Promise<void>;
   quitApp: () => void;
 }
