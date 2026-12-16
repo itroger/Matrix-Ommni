@@ -12,7 +12,7 @@ import { MLXSerialQueue, type MLXEnqueueOptions, type QueuePriority } from "./ml
 const execFileAsync = promisify(execFile);
 
 /**
- * Best-effort process snapshot of the local `mlx_lm.server` started by
+ * Best-effort process snapshot of the local MLX Swift text server started by
  * `infra/scripts/restart-mlx.sh` (which writes `mlx-lm.pid` into the shared
  * log dir). Returns null when the pid file or process is absent — callers
  * must treat every field as optional telemetry, never a health signal.
@@ -89,7 +89,7 @@ export interface ResolvedModel {
 }
 
 /**
- * `fetch` wrapper for `mlx_lm.server` (:8080): injects
+ * `fetch` wrapper for the MLX Swift text server (:8080): injects
  * `repetition_penalty` / `repetition_context_size` into every chat
  * completion body unless the caller supplied its own values. The server's
  * default penalty is 0 (off), which lets local gemma models degenerate into
@@ -163,8 +163,8 @@ export class ModelRouter {
         : {}),
     });
 
-    // Vision channel: `mlx_lm.server` is text-only, so local image inputs go
-    // through `mlx_vlm.server`'s OpenAI-compatible endpoint instead.
+    // Vision channel: the text server is text-only, so local image inputs go
+    // through the Swift VLM server's OpenAI-compatible endpoint instead.
     this.mlxVlmProvider = createOpenAICompatible({
       name: "mlx-vlm",
       baseURL: config.MLX_VLM_BASE_URL,
@@ -270,7 +270,7 @@ export class ModelRouter {
    * Resolves a Vercel AI SDK LanguageModelV2 for the requested tier and interaction mode.
    * When `overrideModelId` matches a configured MLX model, routes directly to it under the MLX serial queue.
    * A model that also backs the VLM channel (`MLX_VLM_MODEL`, e.g. the FLUX 3
-   * Klein PUP) is served by `mlx_vlm.server`, not the text-only `mlx_lm.server`.
+   * Klein PUP) is served by the MLX Swift VLM server, not the text-only server.
    * Cloud turns always use the configured default DeepSeek model
    * (`DEEPSEEK_MODEL`); per-message cloud model selection has been removed.
    */
@@ -311,11 +311,11 @@ export class ModelRouter {
 
   /**
    * Resolves a model served by the local vision-language channel
-   * (`mlx_vlm.server`, :8083). Two callers:
+   * (MLX Swift VLM server, :8083). Two callers:
    * - `resolve()` when the user explicitly selects `MLX_VLM_MODEL` (the
    *   FLUX 3 Klein PUP) in the picker.
    * - local text-model turns that carry image/audio attachments: pure-text
-   *   turns stay on `mlx_lm.server`, multimodal turns are rerouted here.
+   *   turns stay on the text server, multimodal turns are rerouted here.
    */
   private vlmModel(modelId: string): ResolvedModel {
     return {
@@ -328,8 +328,8 @@ export class ModelRouter {
 
   /**
    * Resolves the local vision-language model (`MLX_VLM_MODEL` via
-   * `mlx_vlm.server`, :8083) for local turns that carry image/audio
-   * attachments. `mlx_lm.server` cannot accept those parts, so multimodal
+   * MLX Swift VLM server, :8083) for local turns that carry image/audio
+   * attachments. The text server cannot accept those parts, so multimodal
    * local turns are routed to the VLM channel instead of degrading to text
    * placeholders. Falls back to the text model when VLM is unavailable.
    */
@@ -338,8 +338,8 @@ export class ModelRouter {
   }
 
   /**
-   * Wraps execution through `MLXSerialQueue` when targeting local `mlx_lm.server`
-   * or `mlx_vlm.server`, while allowing cloud API calls to run concurrently
+   * Wraps execution through `MLXSerialQueue` when targeting the local MLX Swift
+   * text/VLM servers, while allowing cloud API calls to run concurrently
    * without blocking local Apple Silicon unified memory.
    */
   async executeWithGuard<T>(
@@ -365,7 +365,7 @@ export class ModelRouter {
   }
 
   /**
-   * Checks whether local `mlx_lm.server` (:8080) is reachable, and when the
+   * Checks whether the local MLX Swift text server (:8080) is reachable, and when the
    * process can be identified via the shared pid file, also reports the model
    * it was booted with and its resident memory footprint (RSS, MB). The
    * process-level fields are best-effort: their absence never flips `ok`.
@@ -392,7 +392,7 @@ export class ModelRouter {
   }
 
   /**
-   * Checks whether the local vision channel `mlx_vlm.server` (:8083) is reachable.
+   * Checks whether the local MLX Swift VLM server (:8083) is reachable.
    */
   async checkLocalVLMHealth(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
     return this.probeHealth(`${this.config.MLX_VLM_BASE_URL.replace(/\/+$/, "")}/models`);

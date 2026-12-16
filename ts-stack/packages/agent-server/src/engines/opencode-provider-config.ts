@@ -140,7 +140,7 @@ async function ensureOpenAICompatibleCloudProvider(options: {
 
 /**
  * Ensures `~/.config/opencode/opencode.json` also registers the local VLM
- * provider (`mlx-vlm-local`, `mlx_vlm.server` :8083) so Code mode can execute
+ * provider (`mlx-vlm-local`, MLX Swift VLM server :8083) so Code mode can execute
  * `MLX_VLM_MODEL` natively when the user picks it in the model picker.
  */
 export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<boolean> {

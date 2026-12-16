@@ -18,7 +18,7 @@ from infra.common import security  # noqa: E402
 
 
 class InfraPythonTests(unittest.TestCase):
-    def test_pyproject_toml_is_valid_and_defines_mlx_extras(self) -> None:
+    def test_pyproject_toml_is_valid_and_defines_imagegen_extra(self) -> None:
         pyproject_path = ROOT / "infra" / "pyproject.toml"
         self.assertTrue(pyproject_path.is_file(), "infra/pyproject.toml must exist")
         data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
@@ -26,8 +26,10 @@ class InfraPythonTests(unittest.TestCase):
         self.assertEqual(project.get("name"), "matrix-agent-infra")
         self.assertIn(">=3.11", project.get("requires-python", ""))
         extras = project.get("optional-dependencies", {})
-        for expected in ("lm", "embeddings", "imagegen", "vlm", "all"):
-            self.assertIn(expected, extras)
+        self.assertIn("imagegen", extras)
+        self.assertIn("all", extras)
+        self.assertNotIn("lm", extras)
+        self.assertNotIn("embeddings", extras)
 
     def test_security_header_lookup_is_case_insensitive(self) -> None:
         scope = {

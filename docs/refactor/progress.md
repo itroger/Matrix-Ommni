@@ -191,3 +191,8 @@ Last updated: 2026-12-16
 - [x] 最终报告
   - **修改文件**: `docs/refactor/07-final-report.md`, `docs/refactor/progress.md`
   - **实际改动**: 汇总 Phase 0 – Phase 5 全部成果、Mastra 原生化结论、代码变更统计、真实性能对比、全量测试结果与剩余风险。
+
+- [x] MLX Swift 原生推理迁移
+  - **修改文件**: `apple-stack/MLXSwiftServer/**`, `infra/scripts/build-mlx-swift.sh`, `restart-mlx.sh`, `restart-vlm.sh`, `restart-embeddings.sh`, `start-all.sh`, `bootstrap-macos.sh`, `install-launchd.sh`, `stop-all.sh`, `infra/launchd/com.matrix-agent.mlx-lm.plist`, `infra/pyproject.toml`, `infra/tests/test_infra_python.py`, `.env.example`, `README.md`, `docs/refactor/08-mlx-swift-native.md`, `.github/workflows/ci.yml`
+  - **实际改动**: 使用 `mlx-swift-lm` 在 `apple-stack/MLXSwiftServer` 实现原生 OpenAI 兼容服务（文本 `:8080`、VLM `:8083`、嵌入 `:8081`），支持 SSE 流式、工具调用、reasoning_content、图片/音频 data URL、嵌入维度截断与 `/unload`；复用已有 Hugging Face 快照不重复下载；删除 Python `mlx-embeddings` 服务并更新脚本、launchd、uv extra、CI 与文档。FLUX 3 图像生成因 MLX Swift 尚无原生扩散管线而保留 Python `infra/mlx-imagegen/server.py`。
+  - **验证命令**: `cd apple-stack/MLXSwiftServer && swift test && swift build -c release`；`python3 -m py_compile infra/common/security.py infra/mlx-imagegen/server.py && python3 -m unittest discover -s infra/tests -v`；`bash -n infra/scripts/*.sh`；真实模型验证 embeddinggemma-2-8bit / gemma-4-e4b-it-OptiQ-4bit / flux-3-image-klein-pup-4bit。

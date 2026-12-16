@@ -1,6 +1,0 @@
-# Runtime deps for infra/mlx-embeddings/server.py
-# Install with: pip3 install -r infra/mlx-embeddings/requirements.txt
-mlx-embeddings
-fastapi
-uvicorn
-numpy

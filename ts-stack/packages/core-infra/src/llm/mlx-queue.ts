@@ -112,7 +112,7 @@ export interface MLXQueueSnapshot {
 
 /**
  * Local Apple Silicon unified-memory resource controller for MLX workloads
- * (`mlx-lm`, `mlx-vlm`, `mlx-embeddings`, `mlx-imagegen`).
+ * (MLX Swift text/VLM/embeddings and the Python `mlx-imagegen` service).
  *
  * Strictly manages local hardware mutual exclusion, priority ordering,
  * starvation aging, queue timeouts, cancellation, and observability — never

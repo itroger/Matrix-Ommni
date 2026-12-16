@@ -46,10 +46,10 @@ const EnvSchema = z.object({
         .map((s) => s.trim())
         .filter(Boolean),
     ),
-  // Local vision-language channel served by `mlx_vlm.server` (:8083,
+  // Local vision-language channel served by the MLX Swift VLM server (:8083,
   // started by start-all.sh). `MLX_VLM_MODEL` (the FLUX 3 Klein PUP, a
   // Qwen3.5-9B VLM fine-tune) always runs here when selected in the picker.
-  // Other MLX models stay on the text-only `mlx_lm.server` for pure-text
+  // Other MLX models stay on the text-only MLX Swift server for pure-text
   // turns, but their turns with image/audio attachments are rerouted to
   // this channel instead of degrading media to placeholders.
   MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
@@ -69,7 +69,7 @@ const EnvSchema = z.object({
   // under IMAGEGEN_TIMEOUT_MS) and re-armed on every stream event, so this
   // only fires when the model itself goes silent mid-turn.
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
-  // Repetition-loop suppression for local gemma models: `mlx_lm.server`
+  // Repetition-loop suppression for local gemma models: the Swift server
   // defaults to `repetition_penalty = 0` (off), letting degenerate loops run
   // unbounded. Every chat completion sent to :8080 is injected with a mild
   // penalty over a `MLX_REPETITION_CONTEXT_SIZE`-token window; the streaming
@@ -91,7 +91,7 @@ const EnvSchema = z.object({
 
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 
-  // Local neural embeddings served by `infra/mlx-embeddings/server.py`
+  // Local neural embeddings served by the MLX Swift embeddings server
   // (`start-all.sh` launches it on :8081). EmbeddingGemma-2 natively outputs
   // 2304 dims, matching the vector(2304) pgvector schema.
   EMBEDDING_BASE_URL: z.string().url().default("http://127.0.0.1:8081/v1"),

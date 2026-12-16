@@ -53,12 +53,12 @@ if command -v pg_isready >/dev/null 2>&1; then
   fi
 fi
 
-# 2. Local MLX Server (:8080)
-# `GET /v1/models` keeps returning 200 after the generation thread dies from a
-# Metal OOM ("generation thread died"), so verify with a tiny completion before
-# trusting an existing server; otherwise restart it with memory guards.
+# 2. Local MLX Swift Server (:8080) — native Apple Silicon inference.
+# `GET /v1/models` answers 200 while weights are loading (and an old Python
+# mlx_lm.server has no /health engine marker), so verify both the Swift engine
+# marker and a real one-token generation before reusing an existing server.
 mlx_alive() {
-  curl -sf "http://127.0.0.1:${MLX_PORT}/v1/models" >/dev/null 2>&1
+  curl -sf "http://127.0.0.1:${MLX_PORT}/health" 2>/dev/null | grep -q '"engine":"mlx-swift"'
 }
 mlx_generation_ok() {
   local resp
@@ -68,51 +68,34 @@ mlx_generation_ok() {
   if [ -z "$resp" ]; then
     return 1
   fi
-  if [[ "$resp" == *"generation thread died"* ]]; then
+  if [[ "$resp" == *'"error"'* ]]; then
     return 1
   fi
   return 0
 }
 if mlx_alive && mlx_generation_ok; then
-  echo "  [1/6] mlx_lm.server already running on :${MLX_PORT}"
+  echo "  [1/6] MLX Swift text server already running on :${MLX_PORT}"
 else
-  echo "  [1/6] Starting mlx_lm.server on :${MLX_PORT} (model: ${MLX_BOOT_MODEL})..."
+  echo "  [1/6] Starting MLX Swift text server on :${MLX_PORT} (model: ${MLX_BOOT_MODEL})..."
   "$SCRIPT_DIR/restart-mlx.sh" "${MLX_BOOT_MODEL}"
+fi
+
+# 2.5 Local MLX Swift Embeddings Server (:8081, EmbeddingGemma-2 2304-d)
+if curl -sf "http://127.0.0.1:${MLX_EMBEDDING_PORT}/health" >/dev/null 2>&1; then
+  echo "        ✓ MLX Swift embeddings server already running on :${MLX_EMBEDDING_PORT}"
+elif bash "$SCRIPT_DIR/restart-embeddings.sh" "$MLX_EMBEDDING_MODEL" >/dev/null 2>&1; then
+  echo "        ✓ MLX Swift embeddings server ready (model: ${MLX_EMBEDDING_MODEL})"
+else
+  echo "        ⚠ MLX Swift embeddings server did not respond on :${MLX_EMBEDDING_PORT} ($LOG_DIR/mlx-embeddings.log)"
 fi
 
 MATRIX_PYTHON_BIN="$(resolve_matrix_python)"
 
-# 2.5 Local MLX Embeddings Server (:8081, mlx-embeddings)
-if curl -sf "http://127.0.0.1:${MLX_EMBEDDING_PORT}/health" >/dev/null 2>&1; then
-  echo "        ✓ mlx-embeddings already running on :${MLX_EMBEDDING_PORT}"
-elif "$MATRIX_PYTHON_BIN" -c "import mlx_embeddings" >/dev/null 2>&1; then
-  echo "        Starting mlx-embeddings on :${MLX_EMBEDDING_PORT} (model: ${MLX_EMBEDDING_MODEL})..."
-  MLX_EMBEDDING_MODEL="$MLX_EMBEDDING_MODEL" MLX_EMBEDDING_PORT="$MLX_EMBEDDING_PORT" \
-    nohup "$MATRIX_PYTHON_BIN" "$ROOT_DIR/infra/mlx-embeddings/server.py" \
-    >"$LOG_DIR/mlx-embeddings.log" 2>&1 &
-  echo $! >"$LOG_DIR/mlx-embeddings.pid"
-
-  EMB_READY=0
-  for _ in $(seq 1 40); do
-    if curl -sf "http://127.0.0.1:${MLX_EMBEDDING_PORT}/health" >/dev/null 2>&1; then
-      EMB_READY=1
-      break
-    fi
-    sleep 0.5
-  done
-  if [ "$EMB_READY" -eq 1 ]; then
-    echo "        ✓ mlx-embeddings ready"
-  else
-    echo "        ⚠ mlx-embeddings did not respond on :${MLX_EMBEDDING_PORT} ($LOG_DIR/mlx-embeddings.log)"
-  fi
-else
-  echo "        ⚠ mlx-embeddings not installed; embeddings fall back to local hash (pip3 install mlx-embeddings)"
-fi
-
-# 2.6 Local MLX Image Generation (:8082, mlx-vlm / FLUX 3 Image Klein)
-# Heavy service (~20 GB weights, lazy model load). Skipped unless mlx-vlm with
-# FLUX 3 pipeline support is installed; the image.generate/image.edit MCP tools
-# then report the service as unreachable instead of silently hanging.
+# 2.6 Local MLX Image Generation (:8082, FLUX 3 Image Klein)
+# Text / VLM / embeddings now run natively via MLX Swift. FLUX 3 diffusion
+# still requires the Python mlx-vlm Flux3 pipeline (no Swift FLUX 3 port yet),
+# so this is the only remaining Python MLX service; it is skipped unless
+# mlx-vlm with FLUX 3 support is installed.
 if curl -sf "http://127.0.0.1:${MLX_IMAGE_PORT:-8082}/health" >/dev/null 2>&1; then
   echo "        ✓ mlx-imagegen already running on :${MLX_IMAGE_PORT:-8082}"
 elif "$MATRIX_PYTHON_BIN" -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
@@ -126,24 +109,17 @@ else
   echo "        ⚠ mlx-imagegen not installed; image tools disabled (pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt)"
 fi
 
-# 2.7 Local MLX Vision Server (:8083, mlx-vlm)
-# Serves the vision-language channel for local image inputs. `mlx_lm.server`
-# is text-only, so image attachments need this OpenAI-compatible server that
-# accepts `image_url` parts. Skipped unless mlx-vlm is installed; the chat
-# engine then keeps degrading images to text placeholders.
+# 2.7 Local MLX Swift Vision Server (:8083, VLM)
+# Serves the vision-language channel for local image/audio inputs and the
+# selectable VLM model (default: FLUX 3 Klein PUP).
 MLX_VLM_PORT="${MLX_VLM_PORT:-8083}"
 MLX_VLM_MODEL="${MLX_VLM_MODEL:-mlx-community/flux-3-image-klein-pup-4bit}"
-if curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/v1/models" >/dev/null 2>&1; then
-  echo "        ✓ mlx_vlm.server already running on :${MLX_VLM_PORT}"
-elif "$MATRIX_PYTHON_BIN" -c "import mlx_vlm" >/dev/null 2>&1; then
-  echo "        Starting mlx_vlm.server on :${MLX_VLM_PORT} (model: ${MLX_VLM_MODEL})..."
-  if bash "$SCRIPT_DIR/restart-vlm.sh" "$MLX_VLM_MODEL" >/dev/null 2>&1; then
-    echo "        ✓ mlx-vlm ready (local image input enabled)"
-  else
-    echo "        ⚠ mlx-vlm did not respond on :${MLX_VLM_PORT} ($LOG_DIR/mlx-vlm.log)"
-  fi
+if curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/health" 2>/dev/null | grep -q '"engine":"mlx-swift"'; then
+  echo "        ✓ MLX Swift VLM server already running on :${MLX_VLM_PORT}"
+elif bash "$SCRIPT_DIR/restart-vlm.sh" "$MLX_VLM_MODEL" >/dev/null 2>&1; then
+  echo "        ✓ MLX Swift VLM server ready (model: ${MLX_VLM_MODEL})"
 else
-  echo "        ⚠ mlx-vlm not installed; local models stay text-only (pip3 install mlx-vlm)"
+  echo "        ⚠ MLX Swift VLM server did not respond on :${MLX_VLM_PORT} ($LOG_DIR/mlx-vlm.log)"
 fi
 
 # 3. Local OpenCode 2.x Serve (:4096) for Code Mode

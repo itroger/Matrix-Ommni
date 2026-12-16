@@ -10,21 +10,18 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/env</string>
-        <string>python3</string>
-        <string>-m</string>
-        <string>mlx_lm.server</string>
+        <string>__REPO_ROOT__/apple-stack/MLXSwiftServer/.build/release/mlx-swift-server</string>
+        <string>text</string>
         <string>--model</string>
         <string>mlx-community/gemma-4-12B-it-8bit</string>
         <string>--host</string>
         <string>127.0.0.1</string>
         <string>--port</string>
         <string>8080</string>
-        <string>--prompt-cache-size</string>
-        <string>4</string>
-        <string>--prompt-concurrency</string>
-        <string>1</string>
     </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO_ROOT__</string>
 
     <key>RunAtLoad</key>
     <true/>
@@ -44,8 +41,6 @@
     <dict>
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
-        <key>HF_HUB_ENABLE_HF_TRANSFER</key>
-        <string>1</string>
     </dict>
 </dict>
 </plist>

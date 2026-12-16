@@ -255,7 +255,7 @@ extension MainWorkbenchView {
                 .help(
                     store.health?.services.embedding.map { flag in
                         "向量检索 · \(flag.model)" + (flag.mode == "neural" ? "" : " · 本地降级特征哈希")
-                    } ?? "向量检索服务 (infra/mlx-embeddings)"
+                    } ?? "向量检索服务 (MLX Swift embeddings)"
                 )
             }
         }

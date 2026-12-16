@@ -1,7 +1,7 @@
 [project]
 name = "matrix-agent-infra"
 version = "0.1.0"
-description = "Local MLX inference services for Matrix Agent (mlx-lm, mlx-embeddings, mlx-imagegen, mlx-vlm)"
+description = "Local FLUX 3 image generation service for Matrix Agent (text, VLM and embeddings use the native MLX Swift server)"
 requires-python = ">=3.11,<3.14"
 dependencies = [
   "fastapi>=0.115.0",
@@ -11,29 +11,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-lm = [
-  "mlx-lm>=0.22.0",
-]
-embeddings = [
-  "mlx-embeddings>=0.0.5",
-  "numpy>=1.26.0",
-]
 imagegen = [
   "mlx-vlm>=0.8.2",
 ]
-vlm = [
-  "mlx-vlm>=0.8.2",
-]
 all = [
-  "mlx-lm>=0.22.0",
-  "mlx-embeddings>=0.0.5",
-  "numpy>=1.26.0",
   "mlx-vlm>=0.8.2",
 ]
 
 [tool.uv]
-# Keep a dedicated virtual environment under infra/.venv so local MLX
+# Keep a dedicated virtual environment under infra/.venv so local FLUX 3
 # dependencies never pollute system Python. Generate/update infra/uv.lock via:
 #   uv lock --project infra
-#   uv sync --project infra --extra all
+#   uv sync --project infra --extra imagegen
 package = false

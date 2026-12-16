@@ -1,6 +1,6 @@
 """Shared ASGI guardrails for the bundled loopback-only MLX services.
 
-Both `infra/mlx-embeddings/server.py` and `infra/mlx-imagegen/server.py` bind to
+The Python `infra/mlx-imagegen/server.py` binds to
 loopback and have no authentication, so they need the same two protections:
 
 * a Host allowlist (Starlette's `TrustedHostMiddleware`) against DNS rebinding;

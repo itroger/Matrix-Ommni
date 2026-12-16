@@ -80,7 +80,7 @@ export interface OpenCodeEngineDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
   localModels: LocalMlxModelManager;
-  /** Manages the `mlx_vlm.server` weights when MLX_VLM_MODEL is selected. */
+  /** Manages the MLX Swift VLM server weights when MLX_VLM_MODEL is selected. */
   vlmModels: LocalMlxVlmManager;
   store: MatrixPostgresStore;
   approvalGate: ApprovalGate;

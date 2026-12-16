@@ -26,7 +26,6 @@ jobs:
         run: |
           python3 -m py_compile \
             infra/common/security.py \
-            infra/mlx-embeddings/server.py \
             infra/mlx-imagegen/server.py
 
       - name: Python infra unit tests
@@ -177,6 +176,21 @@ jobs:
         run: |
           export OMNI_PG_INTEGRATION_URL="postgres://127.0.0.1:5432/$PG_DATABASE"
           bun test packages/agent-server/tests/pgvector-integration.test.ts
+
+  swift-mlx-server:
+    name: MLX Swift server tests
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apple-stack/MLXSwiftServer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run MLX Swift server tests
+        run: swift test
+
+      - name: Build MLX Swift server (release)
+        run: swift build -c release
 
   swift:
     name: Swift tests

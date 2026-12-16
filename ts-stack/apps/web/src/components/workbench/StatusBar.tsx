@@ -77,7 +77,7 @@ export function StatusBar({ health, onRefresh }: StatusBarProps) {
       {memory && (
         <span
           className="text-ink-dim"
-          title={`mlx_lm.server 进程常驻内存 (RSS)`}
+          title={`MLX Swift 服务进程常驻内存 (RSS)`}
         >
           {memory}
         </span>

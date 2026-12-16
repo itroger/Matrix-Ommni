@@ -22,7 +22,7 @@ export interface EmbeddingVectorSpace {
 }
 
 /**
- * Semantic role of an embedding input. The bundled mlx-embeddings server owns
+ * Semantic role of an embedding input. The bundled MLX Swift embeddings server owns
  * EmbeddingGemma's task prompts, so Matrix never prefixes the text itself.
  */
 export type EmbeddingInputKind = "query" | "passage";
@@ -107,8 +107,8 @@ function validateAndNormalizeVector(
  *    embedder when no endpoint is configured or a request fails (only when
  *    `allowFallback !== false`).
  *
- * When targeting a local loopback endpoint (`infra/mlx-embeddings/server.py`
- * on `:8081`) and a shared `MLXSerialQueue` is supplied, local embedding calls
+ * When targeting the local loopback MLX Swift embeddings server
+ * (`:8081`) and a shared `MLXSerialQueue` is supplied, local embedding calls
  * coordinate through the unified Apple Silicon memory queue so they never
  * contend with heavy LLM/FLUX workloads.
  */

@@ -23,7 +23,38 @@ fi
 # Keep in sync with shared-types `DEFAULT_MLX_MODEL` / CoreConfig.
 MATRIX_DEFAULT_MLX_MODEL="mlx-community/gemma-4-12B-it-8bit"
 
-# Resolve the Python interpreter for local MLX services:
+MATRIX_MLX_SWIFT_DIR="$ROOT_DIR/apple-stack/MLXSwiftServer"
+MATRIX_MLX_SWIFT_BIN="${MATRIX_MLX_SWIFT_BIN:-$MATRIX_MLX_SWIFT_DIR/.build/release/mlx-swift-server}"
+
+# Resolve the native MLX Swift server binary (text / VLM / embeddings).
+# Builds the release binary on first use or when Swift sources are newer.
+resolve_mlx_swift_bin() {
+  if [ -n "${MATRIX_MLX_SWIFT_BIN_OVERRIDE:-}" ] && [ -x "${MATRIX_MLX_SWIFT_BIN_OVERRIDE}" ]; then
+    echo "$MATRIX_MLX_SWIFT_BIN_OVERRIDE"
+    return 0
+  fi
+  if [ "${MATRIX_MLX_SWIFT_NO_BUILD:-0}" != "1" ]; then
+    local needs_build=0
+    if [ ! -x "$MATRIX_MLX_SWIFT_BIN" ] || [ "${MATRIX_MLX_SWIFT_REBUILD:-0}" = "1" ]; then
+      needs_build=1
+    elif find "$MATRIX_MLX_SWIFT_DIR/Sources" "$MATRIX_MLX_SWIFT_DIR/Package.swift" \
+      -type f -newer "$MATRIX_MLX_SWIFT_BIN" -print -quit 2>/dev/null | grep -q .; then
+      needs_build=1
+    fi
+    if [ "$needs_build" -eq 1 ]; then
+      bash "$SCRIPT_DIR/build-mlx-swift.sh" >&2
+    fi
+  fi
+  if [ ! -x "$MATRIX_MLX_SWIFT_BIN" ]; then
+    echo "✗ MLX Swift server binary not found at $MATRIX_MLX_SWIFT_BIN" >&2
+    echo "  Build it with: ./infra/scripts/build-mlx-swift.sh" >&2
+    return 1
+  fi
+  echo "$MATRIX_MLX_SWIFT_BIN"
+}
+
+# Resolve the Python interpreter for the remaining Python FLUX 3 image
+# generation service:
 # 1. Explicit MATRIX_PYTHON override
 # 2. Dedicated uv-managed virtualenv under infra/.venv
 # 3. Fallback to system/Homebrew python3 (preserves existing environments)

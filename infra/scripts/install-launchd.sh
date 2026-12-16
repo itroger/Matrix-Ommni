@@ -38,6 +38,9 @@ PY
   echo "✓ Installed $dest"
 }
 
+# The MLX launchd agent runs the native Swift server binary; make sure it is built.
+bash "$SCRIPT_DIR/build-mlx-swift.sh" >/dev/null
+
 DOMAIN="gui/$(id -u)"
 for plist in com.matrix-agent.server.plist com.matrix-agent.mlx-lm.plist; do
   render "$plist"

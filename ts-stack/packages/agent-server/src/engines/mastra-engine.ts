@@ -70,7 +70,7 @@ export interface MastraEngineDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
   localModels: LocalMlxModelManager;
-  /** Vision channel manager (mlx_vlm.server :8083) for image attachments. */
+  /** Vision channel manager (MLX Swift VLM server :8083) for image attachments. */
   vlmModels: LocalMlxVlmManager;
   store: MatrixPostgresStore;
   memoryEngine: MatrixMemoryEngine;

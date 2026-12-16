@@ -7,8 +7,8 @@ import {
 } from "../src/rag/mastra-rag.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
-describe("EmbeddingProvider — mlx-embeddings local endpoint", () => {
-  test("defaults to the local mlx-embeddings server on :8081", () => {
+describe("EmbeddingProvider — MLX Swift embeddings local endpoint", () => {
+  test("defaults to the local MLX Swift embeddings server on :8081", () => {
     const provider = new EmbeddingProvider(loadCoreConfig({}));
     const info = provider.getInfo();
     expect(info.endpoint).toBe("http://127.0.0.1:8081/v1/embeddings");

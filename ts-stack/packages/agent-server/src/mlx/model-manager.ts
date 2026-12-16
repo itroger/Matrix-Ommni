@@ -21,7 +21,7 @@ const DEFAULT_VERIFIED_TTL_MS = 15_000;
 
 /**
  * Ensures a single-model MLX OpenAI-compatible server is running the requested
- * weights (`mlx_lm.server` for text, `mlx_vlm.server` for vision).
+ * weights (`mlx-swift-server text` for text, `vlm` for vision).
  *
  * These servers can only host one model at a time and ignore the `model` field
  * on requests, so switching models requires restarting the server process.
@@ -274,7 +274,7 @@ export class MlxServerModelManager {
 
   /**
    * Tiny generation probe: HTTP 200 means the server can actually generate.
-   * The `model` field is included because `mlx_vlm.server`'s request schema
+   * The `model` field is included because the server's request schema
    * requires it (omitting it yields a 422 before any generation happens).
    */
   protected async probeGeneration(modelId: string): Promise<boolean> {
@@ -320,14 +320,14 @@ export class MlxServerModelManager {
   }
 }
 
-/** Manages the text-only `mlx_lm.server` (:8080). */
+/** Manages the native MLX Swift text server (:8080). */
 export class LocalMlxModelManager extends MlxServerModelManager {
   constructor(baseUrl = "http://127.0.0.1:8080/v1") {
     super({ pidFile: "mlx-lm.pid", restartScript: "restart-mlx.sh", baseUrl });
   }
 
   /**
-   * `mlx_lm.server` exposes no per-model `loaded` metadata, so use the process
+   * Falls back to a process-age heuristic when `/v1/models` omits the `loaded` flag, so use the process
    * age as the cheap gate: a recently (re)started process may still be loading
    * weights and gets the full generation probe; long-running processes are
    * assumed ready so normal turns pay no extra latency.
@@ -340,7 +340,7 @@ export class LocalMlxModelManager extends MlxServerModelManager {
   }
 }
 
-/** Manages the vision `mlx_vlm.server` (:8083). */
+/** Manages the native MLX Swift VLM server (:8083). */
 export class LocalMlxVlmManager extends MlxServerModelManager {
   constructor(baseUrl = "http://127.0.0.1:8083/v1") {
     super({
@@ -354,7 +354,7 @@ export class LocalMlxVlmManager extends MlxServerModelManager {
   }
 
   /**
-   * `mlx_vlm.server` reports a per-model `loaded` flag on `GET /v1/models`
+   * The MLX Swift server reports a per-model `loaded` flag on `GET /v1/models`
    * (200 even while loading), which is an instant readiness signal with no
    * generation cost. Falls back to the process-age heuristic when the server
    * build does not include the flag.

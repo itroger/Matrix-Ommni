@@ -3,7 +3,7 @@
 mlx-vlm ships a Python API (`mlx_vlm.models.flux3.pipeline.Flux3Image`) that
 consumes the official BFL MLX export layout (mlx-community/flux-3-image-klein-*
 repos), so this file wraps it in a small HTTP service the Matrix agent-server
-can call. It mirrors the shape of `infra/mlx-embeddings/server.py`:
+can call. It mirrors the OpenAI-compatible shape of the native MLX Swift servers:
 loopback-only, no auth, host-header guard, lazy single-model load, and a
 single-flight inference lock.
 
@@ -11,7 +11,7 @@ The model is heavy: `mlx-community/flux-3-image-klein-bf16` needs ~19 GB on
 disk (transformer ~11 GB resident in bf16, text encoder ~8 GB evicted after
 prompt encoding, VAE ~0.4 GB). It therefore loads lazily on the first request
 (set MLX_IMAGE_PRELOAD=1 to load at startup) and must coexist with
-`mlx_lm.server` — keep resident weights in mind when both are in use.
+the native MLX Swift text server — keep resident weights in mind when both are in use.
 
 Prompts are expanded by the FLUX 3 Klein prompt upsampler (PUP,
 `mlx-community/flux-3-image-klein-pup-4bit`, a Qwen3.5-9B VLM fine-tune)

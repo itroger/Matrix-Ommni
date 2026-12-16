@@ -64,33 +64,26 @@ for migration in \
   fi
 done
 
-# 4. Python / uv environment for local MLX services (preserves existing HF cache)
+# 4. Native MLX Swift server (text / VLM / embeddings)
+echo "[4/4] Building native MLX Swift inference server..."
+if bash "$SCRIPT_DIR/build-mlx-swift.sh"; then
+  echo "[4/4] MLX Swift server is ready."
+else
+  echo "[4/4] ⚠ MLX Swift server build failed; text/VLM/embeddings will be unavailable."
+fi
+
+# 4.5 Python / uv environment for the remaining FLUX 3 image-generation service
 INFRA_DIR="$SCRIPT_DIR/.."
 if command -v uv >/dev/null 2>&1; then
-  echo "[4/4] uv detected: $(uv --version)"
+  echo "[4.5/4] uv detected: $(uv --version)"
   if [ "${MATRIX_BOOTSTRAP_UV_SYNC:-0}" = "1" ]; then
-    echo "      Syncing isolated MLX virtualenv at $INFRA_DIR/.venv..."
-    uv sync --project "$INFRA_DIR" --extra all
+    echo "      Syncing imagegen virtualenv at $INFRA_DIR/.venv..."
+    uv sync --project "$INFRA_DIR" --extra imagegen
   else
-    echo "      Run 'uv sync --project infra --extra all' to provision the isolated MLX virtualenv."
+    echo "      Run 'uv sync --project infra --extra imagegen' to provision the FLUX 3 imagegen environment."
   fi
-fi
-
-PYTHON_BIN="$INFRA_DIR/.venv/bin/python"
-if [ ! -x "$PYTHON_BIN" ]; then
-  PYTHON_BIN="$(command -v python3)"
-fi
-
-if ! "$PYTHON_BIN" -c "import mlx_lm" >/dev/null 2>&1; then
-  echo "[4/4] mlx-lm not detected in $PYTHON_BIN. Install via: uv sync --project infra --extra all (or pip3 install mlx-lm)"
 else
-  echo "[4/4] mlx-lm is installed ($PYTHON_BIN)."
-fi
-
-if ! "$PYTHON_BIN" -c "import mlx_embeddings" >/dev/null 2>&1; then
-  echo "[4/4] mlx-embeddings not detected in $PYTHON_BIN. Install via: uv sync --project infra --extra all (or pip3 install mlx-embeddings)"
-else
-  echo "[4/4] mlx-embeddings is installed ($PYTHON_BIN)."
+  echo "[4.5/4] uv not found; install uv or pip3 install -r infra/mlx-imagegen/requirements.txt for FLUX 3 images."
 fi
 
 echo "=== Bootstrap complete ==="
