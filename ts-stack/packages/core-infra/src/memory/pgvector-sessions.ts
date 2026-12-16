@@ -318,7 +318,9 @@ export async function deleteMessagesByIds(
 
 /**
  * Lists all user messages whose durable turn state is still `queued` or
- * `running`, ordered FIFO by creation time, for startup crash recovery.
+ * `running`, ordered FIFO by durable acceptance time (`metadata.enqueuedAt`)
+ * so crash recovery restores arrival order even when concurrent inserts
+ * finished out of order. Legacy rows without it fall back to `createdAt`.
  */
 export async function listPendingTurnMessages(db: MatrixDb): Promise<Message[]> {
   const rows = await db
@@ -330,7 +332,11 @@ export async function listPendingTurnMessages(db: MatrixDb): Promise<Message[]> 
         sql`${messages.metadata}->>'turnState' IN ('queued', 'running')`,
       ),
     )
-    .orderBy(asc(messages.createdAt), asc(messages.id));
+    .orderBy(
+      sql`COALESCE((NULLIF(${messages.metadata}->>'enqueuedAt', ''))::timestamptz, ${messages.createdAt})`,
+      asc(messages.createdAt),
+      asc(messages.id),
+    );
   return rows.map((row) => mapMessageRow(row));
 }
 

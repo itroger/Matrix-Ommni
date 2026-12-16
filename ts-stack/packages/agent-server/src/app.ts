@@ -294,7 +294,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         },
       });
     },
-    persistQueuedMessage: async (session, input, turnId, clientRequestId) => {
+    persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
       const persisted = await store.appendMessage({
         sessionId: session.id,
         role: "user",
@@ -305,7 +305,9 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
           engine: "mastra",
           turnId,
           turnState: "queued",
-          enqueuedAt: new Date().toISOString(),
+          // Stamped synchronously at admission before any DB await, so restart
+          // recovery restores arrival FIFO even if inserts completed out of order.
+          enqueuedAt: options?.enqueuedAt ?? new Date().toISOString(),
           turnMode: input.turnMode ?? "chat",
           ...(input.modelTier ? { modelTier: input.modelTier } : {}),
           ...(input.localModelId ? { localModelId: input.localModelId } : {}),

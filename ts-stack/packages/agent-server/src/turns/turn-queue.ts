@@ -85,6 +85,7 @@ export interface TurnQueueDeps {
     input: SendMessageRequest,
     turnId: string,
     clientRequestId?: string,
+    options?: { enqueuedAt: string },
   ) => Promise<{ id: string }>;
   /**
    * Transitions a durably persisted user message's `metadata.turnState`
@@ -180,6 +181,22 @@ export interface SessionTurnQueueOptions {
   abortGraceMs?: number;
 }
 
+/**
+ * Authoritative durable enqueue time for crash recovery. `metadata.enqueuedAt`
+ * is stamped synchronously at admission before any DB await, so it reflects
+ * arrival order even when concurrent inserts finish out of order. Legacy rows
+ * without it fall back to `createdAt`.
+ */
+function pendingEnqueuedAtMs(msg: Message): number {
+  const meta = (msg.metadata ?? {}) as Record<string, unknown>;
+  if (typeof meta.enqueuedAt === "string") {
+    const parsed = Date.parse(meta.enqueuedAt);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const created = Date.parse(msg.createdAt);
+  return Number.isFinite(created) ? created : 0;
+}
+
 /** Raised when abort/truncate/delete is already running for a session. */
 export class SessionBusyError extends Error {
   constructor(readonly sessionId: string) {
@@ -209,6 +226,10 @@ export class SessionTurnQueue {
   private readonly stopSettleTimeoutMs: number;
   private readonly stopSettlePollMs: number;
   private readonly abortGraceMs: number;
+  /** Monotonic acceptance timestamp; preserves arrival FIFO across concurrent DB writes. */
+  private lastEnqueuedAtMs = 0;
+  /** Blocks new durable enqueues until startup crash recovery has restored old turns. */
+  private recoveryBarrier: Promise<void> | null = null;
 
   constructor(
     private readonly deps: TurnQueueDeps,
@@ -221,6 +242,13 @@ export class SessionTurnQueue {
 
   isStopping(sessionId: string): boolean {
     return this.stopping.has(sessionId);
+  }
+
+  /** Strictly increasing wall-clock ms so same-ms prompts keep arrival order. */
+  private nextEnqueuedAtMs(): number {
+    const now = Date.now();
+    this.lastEnqueuedAtMs = Math.max(now, this.lastEnqueuedAtMs + 1);
+    return this.lastEnqueuedAtMs;
   }
 
   /** Registers a send request synchronously at route entry. */
@@ -300,6 +328,17 @@ export class SessionTurnQueue {
       return { accepted: false, messageId: assistantMessageId };
     }
 
+    // Requests arriving while a restart is still restoring previously accepted
+    // queued turns must wait, so recovered turns keep their place at the front.
+    if (this.recoveryBarrier) {
+      await this.recoveryBarrier;
+      if (admission?.cancelled || this.stopping.has(session.id)) {
+        return { accepted: false, messageId: assistantMessageId };
+      }
+    }
+
+    const enqueuedAtMs = this.nextEnqueuedAtMs();
+
     // Reserve the FIFO slot synchronously before awaiting persistence. When
     // several prompts arrive concurrently, their queue order is their arrival
     // order even if the PostgreSQL inserts finish out of order. The turn's
@@ -308,7 +347,10 @@ export class SessionTurnQueue {
     const prepared = new Promise<PreparedTurn>((resolve) => {
       settlePrepared = resolve;
     });
-    const turn = this.pushToQueue(session.id, input, assistantMessageId, { prepared });
+    const turn = this.pushToQueue(session.id, input, assistantMessageId, {
+      prepared,
+      enqueuedAtMs,
+    });
 
     const work = (async (): Promise<EnqueueDurableResult> => {
       try {
@@ -332,6 +374,7 @@ export class SessionTurnQueue {
             input,
             assistantMessageId,
             clientRequestId,
+            { enqueuedAt: new Date(enqueuedAtMs).toISOString() },
           );
           persistedMessageId = persisted.id;
         }
@@ -388,11 +431,32 @@ export class SessionTurnQueue {
     recoveredQueued: number;
     markedInterrupted: number;
   }> {
+    const task = this.recoverPendingTurnsInternal();
+    // Swallow rejection only for waiters: callers of recoverPendingTurns still
+    // receive the original error from `task`.
+    const barrier = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.recoveryBarrier = barrier;
+    try {
+      return await task;
+    } finally {
+      if (this.recoveryBarrier === barrier) this.recoveryBarrier = null;
+    }
+  }
+
+  private async recoverPendingTurnsInternal(): Promise<{
+    recoveredQueued: number;
+    markedInterrupted: number;
+  }> {
     if (!this.deps.listPendingTurnMessages) {
       return { recoveredQueued: 0, markedInterrupted: 0 };
     }
 
-    const pending = await this.deps.listPendingTurnMessages();
+    const pending = [...(await this.deps.listPendingTurnMessages())].sort((a, b) => {
+      return pendingEnqueuedAtMs(a) - pendingEnqueuedAtMs(b);
+    });
     let recoveredQueued = 0;
     let markedInterrupted = 0;
 
@@ -437,9 +501,11 @@ export class SessionTurnQueue {
             : {}),
         };
 
+        const enqueuedAtMs = pendingEnqueuedAtMs(msg);
+        this.lastEnqueuedAtMs = Math.max(this.lastEnqueuedAtMs, enqueuedAtMs);
         this.pushToQueue(msg.sessionId, recoveredInput, turnId, {
           persistedMessageId: msg.id,
-          enqueuedAtMs: Date.parse(msg.createdAt) || Date.now(),
+          enqueuedAtMs,
         });
         recoveredQueued += 1;
       }
@@ -480,7 +546,7 @@ export class SessionTurnQueue {
       persistedMessageId: options?.persistedMessageId,
       prepared: options?.prepared,
       abortController: new AbortController(),
-      enqueuedAtMs: options?.enqueuedAtMs ?? Date.now(),
+      enqueuedAtMs: options?.enqueuedAtMs ?? this.nextEnqueuedAtMs(),
       wasQueued,
     };
     queue.push(turn);
@@ -522,7 +588,7 @@ export class SessionTurnQueue {
       },
       assistantMessageId,
       abortController: new AbortController(),
-      enqueuedAtMs: Date.now(),
+      enqueuedAtMs: this.nextEnqueuedAtMs(),
       wasQueued,
       appendUserMessageOverride: handlers.appendUserMessage,
       runTurnOverride: handlers.runTurn,

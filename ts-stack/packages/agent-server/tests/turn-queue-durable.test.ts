@@ -56,7 +56,7 @@ function createDurableHarness() {
     appendUserMessage: async () => {
       throw new Error("appendUserMessage should not be called for durably persisted turns");
     },
-    persistQueuedMessage: async (session, input, turnId, clientRequestId) => {
+    persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
       idSeq += 1;
       const msg: Message = {
         id: `msg-${idSeq}`,
@@ -69,6 +69,7 @@ function createDurableHarness() {
           engine: "mastra",
           turnId,
           turnState: "queued" as DurableTurnState,
+          ...(options?.enqueuedAt ? { enqueuedAt: options.enqueuedAt } : {}),
           ...(clientRequestId ? { clientRequestId } : {}),
           ...(input.modelTier ? { modelTier: input.modelTier } : {}),
         },
@@ -217,6 +218,52 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await tick();
     expect(h.executed).toEqual(["sess-1:first"]);
 
+    h.gates.get("sess-1:first")?.resolve();
+    await tick();
+    expect(h.executed).toEqual(["sess-1:first", "sess-1:second"]);
+    h.gates.get("sess-1:second")?.resolve();
+    await tick();
+  });
+
+  test("restores arrival FIFO order after restart even when concurrent persistence finished out of order", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const persistGates = new Map<string, Deferred<void>>();
+    const neverLoadSession = deferred<Session | null>();
+    const queueBeforeCrash = new SessionTurnQueue({
+      ...baseDeps,
+      getSession: () => neverLoadSession.promise,
+      persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+        const gate = deferred();
+        persistGates.set(input.content, gate);
+        await gate.promise;
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+
+    const first = queueBeforeCrash.enqueueDurable(s1, { content: "first", platform: "web" }, "turn-1");
+    const second = queueBeforeCrash.enqueueDurable(s1, { content: "second", platform: "web" }, "turn-2");
+    await tick();
+
+    // "second" inserts first; "first" inserts later. Both remain queued because
+    // the process crashes before either engine turn starts.
+    persistGates.get("second")?.resolve();
+    await expect(second).resolves.toEqual({ accepted: true, messageId: "turn-2" });
+    persistGates.get("first")?.resolve();
+    await expect(first).resolves.toEqual({ accepted: true, messageId: "turn-1" });
+    await tick();
+    expect(h.dbMessages.map((m) => m.content)).toEqual(["second", "first"]);
+    expect(h.dbMessages.every((m) => m.metadata?.turnState === "queued")).toBe(true);
+    expect(h.executed).toEqual([]);
+
+    h.executed.length = 0;
+    const queueAfterRestart = new SessionTurnQueue(h.makeDeps());
+    const summary = await queueAfterRestart.recoverPendingTurns();
+    expect(summary).toEqual({ recoveredQueued: 2, markedInterrupted: 0 });
+    await tick();
+
+    expect(h.executed).toEqual(["sess-1:first"]);
     h.gates.get("sess-1:first")?.resolve();
     await tick();
     expect(h.executed).toEqual(["sess-1:first", "sess-1:second"]);
