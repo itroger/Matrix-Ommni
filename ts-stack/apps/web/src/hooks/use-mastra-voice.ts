@@ -1,5 +1,3 @@
-"use client";
-
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createAudioCaptureNode } from "../lib/audio-capture-worklet.ts";

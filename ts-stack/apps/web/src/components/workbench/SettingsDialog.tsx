@@ -1,5 +1,3 @@
-"use client";
-
 import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
 import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { XIcon } from "@matrix-agent/markdown-renderer";

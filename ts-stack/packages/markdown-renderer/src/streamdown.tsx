@@ -95,7 +95,7 @@ export const STREAMDOWN_CONTROLS: NonNullable<ComponentProps<typeof Streamdown>[
 // and same-origin relative/absolute paths. Everything else (http/https and
 // unknown schemes) degrades to a plain link the user must click on
 // deliberately. The Web app additionally enforces this via a CSP
-// img-src header (apps/web/next.config.ts) and the WKWebView bundle via a
+// img-src header/meta (apps/web/vite.config.ts, apps/web/index.html) and the WKWebView bundle via a
 // CSP meta tag (apps/webview/index.html).
 
 const IMAGE_SCHEME_ALLOWLIST =

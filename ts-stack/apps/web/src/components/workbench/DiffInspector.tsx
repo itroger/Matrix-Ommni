@@ -1,23 +1,12 @@
-"use client";
-
 import { XIcon } from "@matrix-agent/markdown-renderer";
 import type { CodeDiffPayload } from "@matrix-agent/shared-types";
-import dynamic from "next/dynamic";
-import { memo, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, memo, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { DiffIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
 
-const MonacoDiffEditor = dynamic(
-  () => import("@monaco-editor/react").then((mod) => mod.DiffEditor),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-full items-center justify-center font-mono text-xs text-ink-dim">
-        Loading Monaco DiffEditor...
-      </div>
-    ),
-  },
+const MonacoDiffEditor = lazy(() =>
+  import("@monaco-editor/react").then((mod) => ({ default: mod.DiffEditor })),
 );
 
 function detectLanguage(filePath: string, explicit?: string): string {
@@ -252,14 +241,22 @@ export const DiffInspector = memo(function DiffInspector({
               <UnifiedPatchView patch={activeDiff.unifiedDiff} filePath={activeDiff.filePath} />
             ) : (
             <div className="relative min-h-0 flex-1 bg-canvas">
-              <MonacoDiffEditor
-                original={activeDiff.originalContent}
-                modified={activeDiff.modifiedContent}
-                language={detectLanguage(activeDiff.filePath, activeDiff.language)}
-                theme={themeMode === "light" ? "claude-warm-light" : "claude-warm-dark"}
-                beforeMount={defineClaudeMonacoThemes}
-                options={editorOptions}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center font-mono text-xs text-ink-dim">
+                    Loading Monaco DiffEditor...
+                  </div>
+                }
+              >
+                <MonacoDiffEditor
+                  original={activeDiff.originalContent}
+                  modified={activeDiff.modifiedContent}
+                  language={detectLanguage(activeDiff.filePath, activeDiff.language)}
+                  theme={themeMode === "light" ? "claude-warm-light" : "claude-warm-dark"}
+                  beforeMount={defineClaudeMonacoThemes}
+                  options={editorOptions}
+                />
+              </Suspense>
             </div>
             )
           ) : (

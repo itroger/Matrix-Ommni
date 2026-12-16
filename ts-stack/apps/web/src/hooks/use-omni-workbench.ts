@@ -1,5 +1,3 @@
-"use client";
-
 import type { OmniHealthStatus } from "@matrix-agent/shared-types";
 import { OmniClient } from "@matrix-agent/client-sdk";
 import type { ModelTier } from "@matrix-agent/shared-types";
@@ -14,7 +12,7 @@ import {
 } from "../state/omni-workbench-store.ts";
 
 const DEFAULT_SERVER_URL =
-  process.env.NEXT_PUBLIC_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
+  import.meta.env.VITE_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
 
 /**
  * Thin facade composing the focused workbench hooks (sessions, stream,
@@ -62,7 +60,7 @@ export function useOmniWorkbench() {
 
   // The agent server generates a per-machine token on first start and stores
   // it in the macOS Keychain. The browser bundle must never inline it
-  // (NEXT_PUBLIC_* would expose it to the LAN), so fetch it from the
+  // (VITE_* would expose it to the LAN), so fetch it from the
   // same-origin web route, which is restricted to loopback hosts.
   useEffect(() => {
     let cancelled = false;

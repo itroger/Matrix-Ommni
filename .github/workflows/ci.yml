@@ -69,7 +69,7 @@ jobs:
       - name: Build CLI
         run: bun run build:cli
 
-      - name: Build Web (Next.js)
+      - name: Build Web (Vite)
         run: bun run build:web
 
       - name: Build WebView (Vite render bundle)

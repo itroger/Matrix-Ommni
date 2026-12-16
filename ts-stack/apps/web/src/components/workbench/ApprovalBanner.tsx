@@ -1,5 +1,3 @@
-"use client";
-
 import { CheckIcon, XIcon } from "@matrix-agent/markdown-renderer";
 import type { ApprovalDecision, ApprovalRequest } from "@matrix-agent/shared-types";
 import { memo } from "react";

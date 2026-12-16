@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
  *
  * The token is stored as a generic-password Keychain item. The `security`
  * CLI is used instead of a native module so the same code works under bun,
- * node and Next.js without extra dependencies.
+ * node and Vite without extra dependencies.
  */
 export const LOCAL_AUTH_KEYCHAIN_SERVICE = "com.matrix-agent.server";
 export const LOCAL_AUTH_KEYCHAIN_ACCOUNT = "local-api-token";

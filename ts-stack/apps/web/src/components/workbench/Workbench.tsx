@@ -1,5 +1,3 @@
-"use client";
-
 import type { ApprovalDecision, CodeDiffPayload } from "@matrix-agent/shared-types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";

@@ -1,5 +1,3 @@
-"use client";
-
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
 import type { VoiceStatus } from "@matrix-agent/shared-types";

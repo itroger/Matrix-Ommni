@@ -1,5 +1,3 @@
-"use client";
-
 import { CodeXml, Image as ImageIcon, Paperclip } from "lucide-react";
 import { taskStatus, type ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
 import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/markdown-renderer";

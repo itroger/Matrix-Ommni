@@ -249,7 +249,7 @@ store_keychain_token() {
 }
 if [ -n "${OMNI_AUTH_TOKEN:-}" ]; then
   store_keychain_token "$OMNI_AUTH_TOKEN"
-  # NOTE: never export this as NEXT_PUBLIC_* — Next.js inlines those into the
+  # NOTE: never export this as VITE_* — Vite inlines those into the
   # unauthenticated browser bundle. The web UI fetches it server-side via the
   # loopback-only /api/local-token route instead.
 else
@@ -259,13 +259,12 @@ else
   fi
 fi
 
-# 5. Web Workbench (Next.js :3001)
+# 5. Web Workbench (Vite :3001)
 if [ "$SKIP_WEB" = "1" ]; then
   echo "  [4/6] Web workbench skipped (MATRIX_SKIP_WEB=1)"
 else
-  # Always restart the dev server from current source: `next dev` compiles at
-  # startup, so a fresh process is guaranteed to serve the latest code instead
-  # of reusing a session-old listener.
+  # Always restart the dev server from current source so a fresh process is
+  # guaranteed to serve the latest code instead of reusing a session-old listener.
   if [ -f "$LOG_DIR/web.pid" ]; then
     kill "$(cat "$LOG_DIR/web.pid")" 2>/dev/null || true
     rm -f "$LOG_DIR/web.pid"
@@ -275,7 +274,7 @@ else
   echo "  [4/6] Starting web workbench on :${WEB_PORT} (latest code)..."
   # Bind to loopback only: binding 0.0.0.0 would expose the workbench (and any
   # token it holds) to every device on the LAN.
-  nohup bun run --cwd "$ROOT_DIR/ts-stack/apps/web" dev -- --port "$WEB_PORT" --hostname 127.0.0.1 \
+  nohup bun run --cwd "$ROOT_DIR/ts-stack/apps/web" dev -- --port "$WEB_PORT" --host 127.0.0.1 \
     >"$LOG_DIR/web.log" 2>&1 &
   echo $! >"$LOG_DIR/web.pid"
   echo "$WEB_PORT" >"$LOG_DIR/web.port"

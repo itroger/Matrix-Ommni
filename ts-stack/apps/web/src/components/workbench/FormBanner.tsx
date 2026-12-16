@@ -1,5 +1,3 @@
-"use client";
-
 import { ChatIcon, CheckIcon, XIcon } from "@matrix-agent/markdown-renderer";
 import type { FormField, FormRequest } from "@matrix-agent/shared-types";
 import { useEffect, useState } from "react";

@@ -3,10 +3,10 @@
 /* KaTeX styles for $$...$$ math rendering (@streamdown/math) */
 @import "katex/dist/katex.min.css";
 @import "@matrix-agent/markdown-renderer/theme.css";
-@source "../../node_modules/streamdown/dist/*.js";
+@source "../node_modules/streamdown/dist/*.js";
 /* Shared transcript components live in the workspace package; scan their
    source so the utility classes they use are generated for the web host. */
-@source "../../../../packages/markdown-renderer/src";
+@source "../../../packages/markdown-renderer/src";
 @custom-variant dark (&:where(.dark, .dark *));
 
 html,

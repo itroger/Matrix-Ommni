@@ -1,5 +1,3 @@
-"use client";
-
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import type { ApprovalDecision } from "@matrix-agent/shared-types";
 import { useCallback } from "react";

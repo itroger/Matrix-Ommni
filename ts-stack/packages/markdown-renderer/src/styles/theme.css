@@ -3,7 +3,7 @@
    warm obsidian dark), Streamdown prose refinement, and transcript motion.
 
    Consumed by:
-   - apps/web/src/app/globals.css      (Next.js workbench)
+   - apps/web/src/styles.css            (Vite web workbench)
    - apps/webview/src/styles.css        (WKWebView render bundle)
 
    Tailwind v4 processes the `@theme inline` block in both hosts; the raw

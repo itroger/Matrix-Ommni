@@ -1,5 +1,3 @@
-"use client";
-
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import {
   activeStreamToTranscriptEntry,
