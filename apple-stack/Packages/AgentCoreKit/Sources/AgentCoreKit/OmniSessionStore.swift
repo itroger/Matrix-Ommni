@@ -717,6 +717,7 @@ public final class OmniSessionStore {
         guard transcript.indices.contains(index), transcript[index].role == .assistant else { return }
         guard let userIndex = transcript.prefix(index).lastIndex(where: { $0.role == .user }) else { return }
         let prompt = transcript[userIndex].content
+        let originalMessageId = transcript[userIndex].id
         let deleteCount = transcript.suffix(from: userIndex).filter {
             ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
         }.count
@@ -726,7 +727,7 @@ public final class OmniSessionStore {
             }
             isRunning = false
             transcript = Array(transcript.prefix(userIndex))
-            await sendPrompt(prompt)
+            await sendPrompt(prompt, originalMessageId: originalMessageId)
         } catch {
             lastError = error.localizedDescription
         }

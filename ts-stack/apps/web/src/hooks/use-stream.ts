@@ -641,7 +641,9 @@ export function useStream(
         latest.setIsRunning(false);
         latest.setLiveTps(0);
         latest.setTranscript(latest.transcript.slice(0, latestCutIndex));
-        await sendMessage(userPrompt, userAttachments);
+        // An explicit retry of the same user turn reuses its original message
+        // id so a request that already reached the server is deduplicated.
+        await sendMessage(userPrompt, userAttachments, { originalMessageId: userId });
       } catch (err) {
         useOmniWorkbenchStore.getState().notify(err instanceof Error ? err.message : "重做失败", "error");
       }
