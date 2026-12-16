@@ -20,11 +20,12 @@
     "build:web": "bun run --cwd apps/web build",
     "dev:webview": "bun run --cwd apps/webview dev",
     "build:webview": "bun run --cwd apps/webview build",
-    "test": "bun test packages/agent-server/tests packages/shared-types/tests packages/client-sdk/tests packages/markdown-renderer/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test",
+    "build": "bun run --filter '*' build",
+    "test": "bun run --filter '*' test",
+    "typecheck": "bun run --filter '*' typecheck",
     "test:swift": "swift test --package-path ../apple-stack/Packages/AgentCoreKit",
     "contracts:generate": "cd .. && bun contracts/codegen/generate.ts",
-    "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check",
-    "typecheck": "bun run --filter '*' typecheck"
+    "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check"
   },
   "overrides": {
     "@mastra/core": "1.89.0",

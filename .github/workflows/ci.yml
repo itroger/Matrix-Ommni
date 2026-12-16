@@ -61,19 +61,13 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run tests
-        run: bun test packages/agent-server/tests packages/shared-types/tests packages/client-sdk/tests packages/markdown-renderer/tests && bun run --cwd apps/cli test && bun run --cwd apps/web test
+        run: bun run test
 
       - name: Typecheck all workspaces
         run: bun run typecheck
 
-      - name: Build CLI
-        run: bun run build:cli
-
-      - name: Build Web (Vite)
-        run: bun run build:web
-
-      - name: Build WebView (Vite render bundle)
-        run: bun run build:webview
+      - name: Build all workspaces
+        run: bun run build
 
   postgres-integration:
     name: PostgreSQL 16 + pgvector integration tests

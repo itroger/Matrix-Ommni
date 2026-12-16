@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "bun run src/index.tsx",
     "start": "bun run src/index.tsx",
-    "test": "bun test tests/*.test.ts && bun run tests/smoke.tsx",
+    "test": "bun test tests && bun run tests/smoke.tsx",
     "build": "bun run scripts/build.ts",
     "typecheck": "tsc --noEmit"
   },

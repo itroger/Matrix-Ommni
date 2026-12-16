@@ -8,6 +8,7 @@
     "./theme.css": "./src/styles/theme.css"
   },
   "scripts": {
+    "test": "bun test tests",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

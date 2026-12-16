@@ -237,16 +237,17 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 # 全仓 TypeScript 类型检查
 cd ts-stack && bun run typecheck
 
-# 全仓测试（agent-server / shared-types / CLI / Web）
+# 全仓测试（所有 TS 工作区）
 cd ts-stack && bun run test
+
+# 全仓构建（CLI + Web + WebView）
+cd ts-stack && bun run build
 
 # Swift 单元测试（AgentCoreKit）
 cd ts-stack && bun run test:swift
 
-# Web 工作台生产构建（Vite）
+# 按需单独构建 Web / WKWebView 渲染包
 cd ts-stack && bun run build:web
-
-# WKWebView 渲染包（Vite 静态产物，打进 .app 的 WebAssets）
 cd ts-stack && bun run build:webview
 
 # Swift 6 严格并发构建（AgentCoreKit + macOS App）
