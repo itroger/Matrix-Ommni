@@ -8,27 +8,27 @@
 
 import Foundation
 
-public enum ApprovalRiskLevel: String, Codable, Sendable, CaseIterable {
+public enum ApprovalRiskLevel: String, Codable, Hashable, Sendable, CaseIterable {
     case low
     case medium
     case high
     case critical
 }
 
-public enum ApprovalStatus: String, Codable, Sendable, CaseIterable {
+public enum ApprovalStatus: String, Codable, Hashable, Sendable, CaseIterable {
     case pending
     case approved
     case denied
     case expired
 }
 
-public enum ApprovalDecision: String, Codable, Sendable, CaseIterable {
+public enum ApprovalDecision: String, Codable, Hashable, Sendable, CaseIterable {
     case approveOnce = "approve_once"
     case approveSession = "approve_session"
     case deny
 }
 
-public struct ApprovalRequest: Codable, Sendable, Equatable, Identifiable {
+public struct ApprovalRequest: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let sessionId: String
     public let engine: String
@@ -74,7 +74,7 @@ public struct ApprovalRequest: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct ApprovalDecisionRequest: Codable, Sendable, Equatable {
+public struct ApprovalDecisionRequest: Codable, Hashable, Sendable, Equatable {
     public let decision: ApprovalDecision
     public let platform: ClientPlatform
     public let reason: String?
@@ -90,19 +90,19 @@ public struct ApprovalDecisionRequest: Codable, Sendable, Equatable {
     }
 }
 
-public enum TurnMode: String, Codable, Sendable, CaseIterable {
+public enum TurnMode: String, Codable, Hashable, Sendable, CaseIterable {
     case chat
     case code
     case image
 }
 
 /// chat = Mastra assistant engine; code = OpenCode V2 coding engine
-public enum InteractionMode: String, Codable, Sendable, CaseIterable {
+public enum InteractionMode: String, Codable, Hashable, Sendable, CaseIterable {
     case chat
     case code
 }
 
-public enum ClientPlatform: String, Codable, Sendable, CaseIterable {
+public enum ClientPlatform: String, Codable, Hashable, Sendable, CaseIterable {
     case cli
     case web
     case macos
@@ -110,24 +110,24 @@ public enum ClientPlatform: String, Codable, Sendable, CaseIterable {
 }
 
 /// Explicit model routing tier (local MLX or DeepSeek cloud).
-public enum ModelTier: String, Codable, Sendable, CaseIterable {
+public enum ModelTier: String, Codable, Hashable, Sendable, CaseIterable {
     case local
     case cloudFast = "cloud-fast"
 }
 
-public enum MessageRole: String, Codable, Sendable, CaseIterable {
+public enum MessageRole: String, Codable, Hashable, Sendable, CaseIterable {
     case system
     case user
     case assistant
     case tool
 }
 
-public enum EngineKind: String, Codable, Sendable, CaseIterable {
+public enum EngineKind: String, Codable, Hashable, Sendable, CaseIterable {
     case mastra
     case opencode
 }
 
-public struct Session: Codable, Sendable, Equatable, Identifiable {
+public struct Session: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let mode: InteractionMode
     public let title: String
@@ -161,7 +161,7 @@ public struct Session: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct MessageError: Codable, Sendable, Equatable {
+public struct MessageError: Codable, Hashable, Sendable, Equatable {
     public let type: String?
     public let message: String?
 
@@ -175,7 +175,7 @@ public struct MessageError: Codable, Sendable, Equatable {
 }
 
 /// Open object: unknown extra keys are preserved (TS passthrough, Swift ignores extras).
-public struct MessageMetadata: Codable, Sendable, Equatable {
+public struct MessageMetadata: Codable, Hashable, Sendable, Equatable {
     public let modelId: String?
     public let diffs: [CodeDiffPayload]?
     public let parts: [TranscriptPart]?
@@ -200,7 +200,7 @@ public struct MessageMetadata: Codable, Sendable, Equatable {
     }
 }
 
-public struct Message: Codable, Sendable, Equatable, Identifiable {
+public struct Message: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let sessionId: String
     public let role: MessageRole
@@ -231,7 +231,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct PromptContext: Codable, Sendable, Equatable {
+public struct PromptContext: Codable, Hashable, Sendable, Equatable {
     public let activeApp: String?
     public let selectedText: String?
     public let activeFilePath: String?
@@ -250,7 +250,7 @@ public struct PromptContext: Codable, Sendable, Equatable {
     }
 }
 
-public struct ChatAttachment: Codable, Sendable, Equatable {
+public struct ChatAttachment: Codable, Hashable, Sendable, Equatable {
     public let name: String
     public let mime: String
     /// Base64 payload (no data: prefix).
@@ -271,7 +271,7 @@ public struct ChatAttachment: Codable, Sendable, Equatable {
     }
 }
 
-public struct SendMessageRequest: Codable, Sendable, Equatable {
+public struct SendMessageRequest: Codable, Hashable, Sendable, Equatable {
     public let turnMode: TurnMode?
     public let content: String
     public let platform: ClientPlatform
@@ -311,7 +311,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct CreateSessionRequest: Codable, Sendable, Equatable {
+public struct CreateSessionRequest: Codable, Hashable, Sendable, Equatable {
     public let mode: InteractionMode
     public let title: String?
     public let workspacePath: String?
@@ -330,7 +330,7 @@ public struct CreateSessionRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct SwitchModeRequest: Codable, Sendable, Equatable {
+public struct SwitchModeRequest: Codable, Hashable, Sendable, Equatable {
     public let mode: InteractionMode
     public let workspacePath: String?
     public let syncMemory: Bool
@@ -346,7 +346,7 @@ public struct SwitchModeRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct UpdateSessionRequest: Codable, Sendable, Equatable {
+public struct UpdateSessionRequest: Codable, Hashable, Sendable, Equatable {
     public let title: String?
     public let workspacePath: String?
 
@@ -359,7 +359,7 @@ public struct UpdateSessionRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct TruncateSessionRequest: Codable, Sendable, Equatable {
+public struct TruncateSessionRequest: Codable, Hashable, Sendable, Equatable {
     public let deleteCount: Int?
     public let restoreFiles: Bool?
 
@@ -372,7 +372,7 @@ public struct TruncateSessionRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct FormReplyRequest: Codable, Sendable, Equatable {
+public struct FormReplyRequest: Codable, Hashable, Sendable, Equatable {
     public let answer: [String: FormAnswerValue]
 
     public init(
@@ -382,7 +382,7 @@ public struct FormReplyRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct CancelFormRequest: Codable, Sendable, Equatable {
+public struct CancelFormRequest: Codable, Hashable, Sendable, Equatable {
     public let message: String?
 
     public init(
@@ -392,20 +392,20 @@ public struct CancelFormRequest: Codable, Sendable, Equatable {
     }
 }
 
-public enum RagDocType: String, Codable, Sendable, CaseIterable {
+public enum RagDocType: String, Codable, Hashable, Sendable, CaseIterable {
     case markdown
     case text
     case json
     case html
 }
 
-public enum RagQueryMode: String, Codable, Sendable, CaseIterable {
+public enum RagQueryMode: String, Codable, Hashable, Sendable, CaseIterable {
     case hybrid
     case graph
 }
 
 /// LLM-based metadata extraction options passed to @mastra/rag MDocument.chunk({ extract }).
-public struct RagExtractConfig: Codable, Sendable, Equatable {
+public struct RagExtractConfig: Codable, Hashable, Sendable, Equatable {
     public let title: Bool?
     public let summary: Bool?
     public let keywords: Bool?
@@ -434,7 +434,7 @@ public struct RagExtractConfig: Codable, Sendable, Equatable {
 }
 
 /// Relative weights for @mastra/rag rerank() scoring (semantic LLM, vector similarity, original rank position).
-public struct RagRerankWeights: Codable, Sendable, Equatable {
+public struct RagRerankWeights: Codable, Hashable, Sendable, Equatable {
     public let semantic: Double?
     public let vector: Double?
     public let position: Double?
@@ -450,7 +450,7 @@ public struct RagRerankWeights: Codable, Sendable, Equatable {
     }
 }
 
-public struct UpsertWorkingMemoryRequest: Codable, Sendable, Equatable {
+public struct UpsertWorkingMemoryRequest: Codable, Hashable, Sendable, Equatable {
     public let content: String
 
     public init(
@@ -461,7 +461,7 @@ public struct UpsertWorkingMemoryRequest: Codable, Sendable, Equatable {
 }
 
 /// Cross-field rules (path-or-content, overlap < chunkSize) are enforced by the handwritten TS wrapper on top of this generated base.
-public struct RagIngestRequest: Codable, Sendable, Equatable {
+public struct RagIngestRequest: Codable, Hashable, Sendable, Equatable {
     public let path: String?
     public let recursive: Bool?
     /// Cap matches the engine clamp (1..300) in MatrixRagEngine.ingestPath.
@@ -510,7 +510,7 @@ public struct RagIngestRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct RagQueryRequest: Codable, Sendable, Equatable {
+public struct RagQueryRequest: Codable, Hashable, Sendable, Equatable {
     public let query: String
     /// Cap matches the engine clamp (1..30) in searchRagChunks.
 
@@ -552,7 +552,7 @@ public struct RagQueryRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct NetworkRunRequest: Codable, Sendable, Equatable {
+public struct NetworkRunRequest: Codable, Hashable, Sendable, Equatable {
     public let task: String
     public let modelTier: ModelTier?
 
@@ -565,7 +565,7 @@ public struct NetworkRunRequest: Codable, Sendable, Equatable {
     }
 }
 
-public enum EvalMetricName: String, Codable, Sendable, CaseIterable {
+public enum EvalMetricName: String, Codable, Hashable, Sendable, CaseIterable {
     case relevancy
     case faithfulness
     case hallucination
@@ -576,7 +576,7 @@ public enum EvalMetricName: String, Codable, Sendable, CaseIterable {
     case completeness
 }
 
-public struct EvalsRunRequest: Codable, Sendable, Equatable {
+public struct EvalsRunRequest: Codable, Hashable, Sendable, Equatable {
     public let input: String
     public let output: String
     public let context: String?
@@ -604,7 +604,7 @@ public struct EvalsRunRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct EvalDatasetItem: Codable, Sendable, Equatable {
+public struct EvalDatasetItem: Codable, Hashable, Sendable, Equatable {
     public let id: String?
     public let input: String
     public let output: String
@@ -635,7 +635,7 @@ public struct EvalDatasetItem: Codable, Sendable, Equatable {
     }
 }
 
-public struct EvalsBatchRequest: Codable, Sendable, Equatable {
+public struct EvalsBatchRequest: Codable, Hashable, Sendable, Equatable {
     public let datasetName: String?
     public let items: [EvalDatasetItem]
     public let metrics: [EvalMetricName]?
@@ -660,7 +660,7 @@ public struct EvalsBatchRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct MemorySearchContextMessage: Codable, Sendable, Equatable, Identifiable {
+public struct MemorySearchContextMessage: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let role: String
     public let content: String
@@ -679,7 +679,7 @@ public struct MemorySearchContextMessage: Codable, Sendable, Equatable, Identifi
     }
 }
 
-public struct MemorySearchContext: Codable, Sendable, Equatable {
+public struct MemorySearchContext: Codable, Hashable, Sendable, Equatable {
     public let before: [MemorySearchContextMessage]?
     public let after: [MemorySearchContextMessage]?
 
@@ -692,7 +692,7 @@ public struct MemorySearchContext: Codable, Sendable, Equatable {
     }
 }
 
-public struct MemorySearchHit: Codable, Sendable, Equatable, Identifiable {
+public struct MemorySearchHit: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let role: String
     public let content: String
@@ -720,7 +720,7 @@ public struct MemorySearchHit: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct WorkflowSummary: Codable, Sendable, Equatable, Identifiable {
+public struct WorkflowSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
     public let description: String
@@ -745,7 +745,7 @@ public struct WorkflowSummary: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct WorkflowSuspendPayload: Codable, Sendable, Equatable {
+public struct WorkflowSuspendPayload: Codable, Hashable, Sendable, Equatable {
     public let message: String?
     public let suggestedTitle: String?
     public let briefingPreview: String?
@@ -761,7 +761,7 @@ public struct WorkflowSuspendPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct WorkflowRunOutput: Codable, Sendable, Equatable {
+public struct WorkflowRunOutput: Codable, Hashable, Sendable, Equatable {
     public let savedToNotes: Bool?
     public let savedToMemory: Bool?
     public let title: String?
@@ -801,7 +801,7 @@ public struct WorkflowRunOutput: Codable, Sendable, Equatable {
     }
 }
 
-public struct WorkflowStreamEventEnvelope: Codable, Sendable, Equatable {
+public struct WorkflowStreamEventEnvelope: Codable, Hashable, Sendable, Equatable {
     public let runId: String
     public let workflowId: String
     public let type: String
@@ -829,7 +829,7 @@ public struct WorkflowStreamEventEnvelope: Codable, Sendable, Equatable {
     }
 }
 
-public struct WorkflowRunResult: Codable, Sendable, Equatable {
+public struct WorkflowRunResult: Codable, Hashable, Sendable, Equatable {
     public let runId: String
     public let workflowId: String
     public let status: String
@@ -857,7 +857,7 @@ public struct WorkflowRunResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct RagStats: Codable, Sendable, Equatable {
+public struct RagStats: Codable, Hashable, Sendable, Equatable {
     public let documentCount: Int
     public let chunkCount: Int
 
@@ -870,7 +870,7 @@ public struct RagStats: Codable, Sendable, Equatable {
     }
 }
 
-public struct RagDocumentSummary: Codable, Sendable, Equatable, Identifiable {
+public struct RagDocumentSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let source: String
     public let title: String
@@ -904,7 +904,7 @@ public struct RagDocumentSummary: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct RagSearchHit: Codable, Sendable, Equatable {
+public struct RagSearchHit: Codable, Hashable, Sendable, Equatable {
     public let chunkId: String
     public let documentId: String
     public let source: String
@@ -938,13 +938,13 @@ public struct RagSearchHit: Codable, Sendable, Equatable {
     }
 }
 
-public enum RagIngestFileStatus: String, Codable, Sendable, CaseIterable {
+public enum RagIngestFileStatus: String, Codable, Hashable, Sendable, CaseIterable {
     case indexed
     case skipped
     case failed
 }
 
-public struct RagIngestFileEntry: Codable, Sendable, Equatable {
+public struct RagIngestFileEntry: Codable, Hashable, Sendable, Equatable {
     public let source: String
     public let title: String
     public let status: RagIngestFileStatus
@@ -966,7 +966,7 @@ public struct RagIngestFileEntry: Codable, Sendable, Equatable {
     }
 }
 
-public struct RagIngestPathResult: Codable, Sendable, Equatable {
+public struct RagIngestPathResult: Codable, Hashable, Sendable, Equatable {
     public let targetPath: String
     public let indexedCount: Int
     public let skippedCount: Int
@@ -991,7 +991,7 @@ public struct RagIngestPathResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct RagIngestTextResult: Codable, Sendable, Equatable {
+public struct RagIngestTextResult: Codable, Hashable, Sendable, Equatable {
     public let document: RagDocumentSummary
     public let skipped: Bool
     public let chunkCount: Int
@@ -1007,7 +1007,7 @@ public struct RagIngestTextResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct SpecialistAgentInfo: Codable, Sendable, Equatable, Identifiable {
+public struct SpecialistAgentInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
     public let role: String
@@ -1026,7 +1026,7 @@ public struct SpecialistAgentInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct EvalScores: Codable, Sendable, Equatable {
+public struct EvalScores: Codable, Hashable, Sendable, Equatable {
     public let relevancy: Double
     public let completeness: Double
     public let safety: Double
@@ -1063,7 +1063,7 @@ public struct EvalScores: Codable, Sendable, Equatable {
     }
 }
 
-public struct EvalRunRecord: Codable, Sendable, Equatable, Identifiable {
+public struct EvalRunRecord: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let source: String
     public let sessionId: String?
@@ -1094,7 +1094,7 @@ public struct EvalRunRecord: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct EvalAverages: Codable, Sendable, Equatable {
+public struct EvalAverages: Codable, Hashable, Sendable, Equatable {
     public let relevancy: Double
     public let completeness: Double
     public let safety: Double
@@ -1131,7 +1131,7 @@ public struct EvalAverages: Codable, Sendable, Equatable {
     }
 }
 
-public struct EvalSummary: Codable, Sendable, Equatable {
+public struct EvalSummary: Codable, Hashable, Sendable, Equatable {
     public let totalRuns: Int
     public let averages: EvalAverages
     public let recent: [EvalRunRecord]
@@ -1147,7 +1147,7 @@ public struct EvalSummary: Codable, Sendable, Equatable {
     }
 }
 
-public struct EvalMetricInfo: Codable, Sendable, Equatable, Identifiable {
+public struct EvalMetricInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: EvalMetricName
     public let name: String
     public let kind: String
@@ -1169,7 +1169,7 @@ public struct EvalMetricInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct EvalBatchThresholdResult: Codable, Sendable, Equatable {
+public struct EvalBatchThresholdResult: Codable, Hashable, Sendable, Equatable {
     public let metric: String
     public let averageScore: Double
     public let threshold: Double
@@ -1191,7 +1191,7 @@ public struct EvalBatchThresholdResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct EvalBatchItemResult: Codable, Sendable, Equatable {
+public struct EvalBatchItemResult: Codable, Hashable, Sendable, Equatable {
     public let itemId: String
     public let index: Int
     public let status: String
@@ -1213,7 +1213,7 @@ public struct EvalBatchItemResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct EvalBatchResult: Codable, Sendable, Equatable {
+public struct EvalBatchResult: Codable, Hashable, Sendable, Equatable {
     public let runId: String
     public let datasetName: String
     public let totalItems: Int
@@ -1250,7 +1250,7 @@ public struct EvalBatchResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct NetworkInteractionEntry: Codable, Sendable, Equatable {
+public struct NetworkInteractionEntry: Codable, Hashable, Sendable, Equatable {
     public let input: String
     public let output: String
     public let timestamp: String
@@ -1266,7 +1266,7 @@ public struct NetworkInteractionEntry: Codable, Sendable, Equatable {
     }
 }
 
-public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
+public struct AgentNetworkRunResult: Codable, Hashable, Sendable, Equatable {
     public let networkName: String
     public let traceId: String
     public let modelId: String
@@ -1300,7 +1300,7 @@ public struct AgentNetworkRunResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
+public struct TelemetrySpanRecord: Codable, Hashable, Sendable, Equatable {
     public let traceId: String
     public let spanId: String
     public let parentSpanId: String?
@@ -1373,7 +1373,7 @@ public struct TelemetrySpanRecord: Codable, Sendable, Equatable {
     }
 }
 
-public struct TelemetryOperationStats: Codable, Sendable, Equatable {
+public struct TelemetryOperationStats: Codable, Hashable, Sendable, Equatable {
     public let count: Int
     public let avgDurationMs: Int
     public let errorCount: Int
@@ -1389,7 +1389,7 @@ public struct TelemetryOperationStats: Codable, Sendable, Equatable {
     }
 }
 
-public struct TelemetrySummary: Codable, Sendable, Equatable {
+public struct TelemetrySummary: Codable, Hashable, Sendable, Equatable {
     public let serviceName: String
     public let otelEnabled: Bool
     /// Null when OBSERVABILITY_OTLP_ENDPOINT is unset (spans stay local).
@@ -1419,7 +1419,7 @@ public struct TelemetrySummary: Codable, Sendable, Equatable {
     }
 }
 
-public struct VoiceSpeaker: Codable, Sendable, Equatable {
+public struct VoiceSpeaker: Codable, Hashable, Sendable, Equatable {
     public let voiceId: String
     public let name: String?
     public let language: String?
@@ -1438,7 +1438,7 @@ public struct VoiceSpeaker: Codable, Sendable, Equatable {
     }
 }
 
-public struct VoiceProviderInfo: Codable, Sendable, Equatable {
+public struct VoiceProviderInfo: Codable, Hashable, Sendable, Equatable {
     public let enabled: Bool
     public let provider: String
     public let model: String?
@@ -1457,7 +1457,7 @@ public struct VoiceProviderInfo: Codable, Sendable, Equatable {
     }
 }
 
-public struct VoiceRealtimeInfo: Codable, Sendable, Equatable {
+public struct VoiceRealtimeInfo: Codable, Hashable, Sendable, Equatable {
     public let enabled: Bool
     public let mode: String
     public let provider: String
@@ -1479,7 +1479,7 @@ public struct VoiceRealtimeInfo: Codable, Sendable, Equatable {
     }
 }
 
-public struct VoiceStatus: Codable, Sendable, Equatable {
+public struct VoiceStatus: Codable, Hashable, Sendable, Equatable {
     public let stt: VoiceProviderInfo
     public let tts: VoiceProviderInfo
     public let realtime: VoiceRealtimeInfo
@@ -1501,7 +1501,7 @@ public struct VoiceStatus: Codable, Sendable, Equatable {
     }
 }
 
-public struct VoiceTtsRequest: Codable, Sendable, Equatable {
+public struct VoiceTtsRequest: Codable, Hashable, Sendable, Equatable {
     public let text: String
     public let speaker: String?
     public let format: String?
@@ -1520,7 +1520,7 @@ public struct VoiceTtsRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct VoiceSttResult: Codable, Sendable, Equatable {
+public struct VoiceSttResult: Codable, Hashable, Sendable, Equatable {
     public let text: String
     public let language: String?
     public let provider: String
@@ -1542,7 +1542,7 @@ public struct VoiceSttResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct PushDeviceTokenRequest: Codable, Sendable, Equatable {
+public struct PushDeviceTokenRequest: Codable, Hashable, Sendable, Equatable {
     public let platform: ClientPlatform
     /// APNs device token, lowercase hex.
 
@@ -1562,7 +1562,7 @@ public struct PushDeviceTokenRequest: Codable, Sendable, Equatable {
     }
 }
 
-public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
+public struct ActiveStreamToolSnapshot: Codable, Hashable, Sendable, Equatable {
     public let callId: String
     public let engine: EngineKind
     public let toolName: String
@@ -1595,7 +1595,7 @@ public struct ActiveStreamToolSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
+public struct ActiveStreamSnapshot: Codable, Hashable, Sendable, Equatable {
     public let sessionId: String
     public let messageId: String
     public let mode: InteractionMode?
@@ -1639,7 +1639,7 @@ public struct ActiveStreamSnapshot: Codable, Sendable, Equatable {
 }
 
 /// A turn accepted via HTTP 202 but still queued behind the session's active turn. Its user message is not persisted yet, so session snapshots surface these for client-side restore (refresh / SSE reconnect).
-public struct QueuedTurnSnapshot: Codable, Sendable, Equatable {
+public struct QueuedTurnSnapshot: Codable, Hashable, Sendable, Equatable {
     /// Assistant message id reserved for the queued turn.
 
     public let messageId: String
@@ -1660,7 +1660,7 @@ public struct QueuedTurnSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-public struct WorkspaceDirectoryEntry: Codable, Sendable, Equatable {
+public struct WorkspaceDirectoryEntry: Codable, Hashable, Sendable, Equatable {
     public let name: String
     public let path: String
     public let isGitRepo: Bool
@@ -1676,7 +1676,7 @@ public struct WorkspaceDirectoryEntry: Codable, Sendable, Equatable {
     }
 }
 
-public struct WorkspaceListResponse: Codable, Sendable, Equatable {
+public struct WorkspaceListResponse: Codable, Hashable, Sendable, Equatable {
     public let defaultWorkspace: String
     public let currentDir: String
     /// Null when the current directory is an allowed root (no parent inside the allowed roots).
@@ -1697,8 +1697,8 @@ public struct WorkspaceListResponse: Codable, Sendable, Equatable {
     }
 }
 
-public struct OmniHealthStatus: Codable, Sendable, Equatable {
-    public struct ServiceFlag: Codable, Sendable, Equatable {
+public struct OmniHealthStatus: Codable, Hashable, Sendable, Equatable {
+    public struct ServiceFlag: Codable, Hashable, Sendable, Equatable {
         public let ok: Bool
         public let latencyMs: Int?
         public let version: String?
@@ -1726,7 +1726,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.memoryMb = memoryMb
         }
     }
-    public struct MlxFlag: Codable, Sendable, Equatable {
+    public struct MlxFlag: Codable, Hashable, Sendable, Equatable {
         public let ok: Bool
         public let latencyMs: Int?
         public let version: String?
@@ -1754,7 +1754,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.memoryMb = memoryMb
         }
     }
-    public struct CloudFlag: Codable, Sendable, Equatable {
+    public struct CloudFlag: Codable, Hashable, Sendable, Equatable {
         public let configured: Bool
         public let baseUrl: String
         public let model: String
@@ -1772,7 +1772,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.provider = provider
         }
     }
-    public struct ImageGenFlag: Codable, Sendable, Equatable {
+    public struct ImageGenFlag: Codable, Hashable, Sendable, Equatable {
         public let ok: Bool
         public let model: String
         public let baseUrl: String
@@ -1790,7 +1790,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.error = error
         }
     }
-    public struct MlxModel: Codable, Sendable, Equatable, Identifiable {
+    public struct MlxModel: Codable, Hashable, Sendable, Equatable, Identifiable {
         public let id: String
         public let role: String
 
@@ -1802,7 +1802,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.role = role
         }
     }
-    public struct EmbeddingFlag: Codable, Sendable, Equatable {
+    public struct EmbeddingFlag: Codable, Hashable, Sendable, Equatable {
         public let mode: String
         public let provider: String
         public let model: String
@@ -1823,7 +1823,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.endpoint = endpoint
         }
     }
-    public struct MlxQueue: Codable, Sendable, Equatable {
+    public struct MlxQueue: Codable, Hashable, Sendable, Equatable {
         public let running: Bool
         public let activeLabel: String?
         public let pendingCount: Int
@@ -1841,7 +1841,7 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
             self.completedCount = completedCount
         }
     }
-    public struct Services: Codable, Sendable, Equatable {
+    public struct Services: Codable, Hashable, Sendable, Equatable {
         public let postgres: ServiceFlag
         public let mlxLocal: MlxFlag
         public let mlxVlm: ServiceFlag?
@@ -1895,21 +1895,21 @@ public struct OmniHealthStatus: Codable, Sendable, Equatable {
     }
 }
 
-public enum TranscriptPartKind: String, Codable, Sendable, CaseIterable {
+public enum TranscriptPartKind: String, Codable, Hashable, Sendable, CaseIterable {
     case text
     case reasoning
     case tool
 }
 
-public enum ToolPartStatus: String, Codable, Sendable, CaseIterable {
+public enum ToolPartStatus: String, Codable, Hashable, Sendable, CaseIterable {
     case running
     case success
     case error
 }
 
 /// Ordered assistant output part, mirroring OpenCode's SessionMessageAssistant.content[]. Strict discriminated union in TS; tolerant flat struct in Swift (x-swift-flat).
-public struct TranscriptPart: Codable, Sendable, Equatable {
-    public enum Kind: String, Codable, Sendable {
+public struct TranscriptPart: Codable, Hashable, Sendable, Equatable {
+    public enum Kind: String, Codable, Hashable, Sendable {
         case text
         case reasoning
         case tool
@@ -1951,7 +1951,7 @@ public struct TranscriptPart: Codable, Sendable, Equatable {
     }
 }
 
-public struct CodeDiffPayload: Codable, Sendable, Equatable {
+public struct CodeDiffPayload: Codable, Hashable, Sendable, Equatable {
     public let filePath: String
     public let originalContent: String
     public let modifiedContent: String
@@ -1990,7 +1990,7 @@ public struct CodeDiffPayload: Codable, Sendable, Equatable {
 }
 
 /// The TS wrapper clamps null/NaN/negative values to 0; the raw generated schema only validates.
-public struct TokenUsage: Codable, Sendable, Equatable {
+public struct TokenUsage: Codable, Hashable, Sendable, Equatable {
     public let promptTokens: Int?
     public let completionTokens: Int?
 
@@ -2003,7 +2003,7 @@ public struct TokenUsage: Codable, Sendable, Equatable {
     }
 }
 
-public struct FormOption: Codable, Sendable, Equatable {
+public struct FormOption: Codable, Hashable, Sendable, Equatable {
     public let value: String
     public let label: String
     public let description: String?
@@ -2020,7 +2020,7 @@ public struct FormOption: Codable, Sendable, Equatable {
 }
 
 /// Open question-form field; unknown extra keys are preserved (TS passthrough).
-public struct FormField: Codable, Sendable, Equatable {
+public struct FormField: Codable, Hashable, Sendable, Equatable {
     public let key: String
     public let type: String
     public let title: String?
@@ -2070,7 +2070,7 @@ public struct FormField: Codable, Sendable, Equatable {
     }
 }
 
-public struct FormRequest: Codable, Sendable, Equatable, Identifiable {
+public struct FormRequest: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let sessionId: String
     public let title: String
@@ -2089,12 +2089,12 @@ public struct FormRequest: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public enum FormResolutionStatus: String, Codable, Sendable, CaseIterable {
+public enum FormResolutionStatus: String, Codable, Hashable, Sendable, CaseIterable {
     case answered
     case cancelled
 }
 
-public struct SessionUpdatedPayload: Codable, Sendable, Equatable {
+public struct SessionUpdatedPayload: Codable, Hashable, Sendable, Equatable {
     public let session: Session
 
     public init(
@@ -2104,7 +2104,7 @@ public struct SessionUpdatedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct ModeSwitchedPayload: Codable, Sendable, Equatable {
+public struct ModeSwitchedPayload: Codable, Hashable, Sendable, Equatable {
     public let from: InteractionMode
     public let to: InteractionMode
     public let bridgedMemoryCount: Int
@@ -2120,7 +2120,7 @@ public struct ModeSwitchedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct MessageStartedPayload: Codable, Sendable, Equatable {
+public struct MessageStartedPayload: Codable, Hashable, Sendable, Equatable {
     public let messageId: String
     public let mode: InteractionMode?
     public let engine: EngineKind
@@ -2139,7 +2139,7 @@ public struct MessageStartedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct MessageCompletedPayload: Codable, Sendable, Equatable {
+public struct MessageCompletedPayload: Codable, Hashable, Sendable, Equatable {
     public let messageId: String
     public let mode: InteractionMode?
     public let engine: EngineKind
@@ -2186,7 +2186,7 @@ public struct MessageCompletedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct MessagePartPayload: Codable, Sendable, Equatable {
+public struct MessagePartPayload: Codable, Hashable, Sendable, Equatable {
     public let messageId: String
     public let part: TranscriptPart
 
@@ -2199,12 +2199,12 @@ public struct MessagePartPayload: Codable, Sendable, Equatable {
     }
 }
 
-public enum MessagePartDeltaKind: String, Codable, Sendable, CaseIterable {
+public enum MessagePartDeltaKind: String, Codable, Hashable, Sendable, CaseIterable {
     case text
     case reasoning
 }
 
-public struct MessagePartDeltaPayload: Codable, Sendable, Equatable {
+public struct MessagePartDeltaPayload: Codable, Hashable, Sendable, Equatable {
     public let messageId: String
     public let partId: String
     public let kind: MessagePartDeltaKind
@@ -2223,7 +2223,7 @@ public struct MessagePartDeltaPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct FormRequestedPayload: Codable, Sendable, Equatable {
+public struct FormRequestedPayload: Codable, Hashable, Sendable, Equatable {
     public let form: FormRequest
 
     public init(
@@ -2233,7 +2233,7 @@ public struct FormRequestedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct FormResolvedPayload: Codable, Sendable, Equatable {
+public struct FormResolvedPayload: Codable, Hashable, Sendable, Equatable {
     public let formId: String
     public let status: FormResolutionStatus
 
@@ -2246,7 +2246,7 @@ public struct FormResolvedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct ApprovalRequestedPayload: Codable, Sendable, Equatable {
+public struct ApprovalRequestedPayload: Codable, Hashable, Sendable, Equatable {
     public let request: ApprovalRequest
 
     public init(
@@ -2256,7 +2256,7 @@ public struct ApprovalRequestedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct ApprovalResolvedPayload: Codable, Sendable, Equatable {
+public struct ApprovalResolvedPayload: Codable, Hashable, Sendable, Equatable {
     public let request: ApprovalRequest
 
     public init(
@@ -2266,7 +2266,7 @@ public struct ApprovalResolvedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct MemorySyncedPayload: Codable, Sendable, Equatable {
+public struct MemorySyncedPayload: Codable, Hashable, Sendable, Equatable {
     public let fromMode: InteractionMode
     public let toMode: InteractionMode
     public let entriesSynced: Int
@@ -2282,7 +2282,7 @@ public struct MemorySyncedPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct HeartbeatPayload: Codable, Sendable, Equatable {
+public struct HeartbeatPayload: Codable, Hashable, Sendable, Equatable {
     public let activeConnections: Int
     /// Ephemeral ID generated on server boot so clients detect process restarts across reconnects.
 
@@ -2305,7 +2305,7 @@ public struct HeartbeatPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct ErrorPayload: Codable, Sendable, Equatable {
+public struct ErrorPayload: Codable, Hashable, Sendable, Equatable {
     public let code: String
     public let message: String
     public let recoverable: Bool
@@ -2322,7 +2322,7 @@ public struct ErrorPayload: Codable, Sendable, Equatable {
 }
 
 /// A prompt was accepted (HTTP 202) but is queued behind the session's active turn. The user message is persisted only when the queued turn starts executing, so clients must keep their optimistic bubble until turn.started/turn.queue.cleared reconciles it.
-public struct TurnQueuedPayload: Codable, Sendable, Equatable {
+public struct TurnQueuedPayload: Codable, Hashable, Sendable, Equatable {
     /// Assistant message id reserved for the queued turn (from the 202 response).
 
     public let messageId: String
@@ -2348,7 +2348,7 @@ public struct TurnQueuedPayload: Codable, Sendable, Equatable {
 }
 
 /// A queued turn left the queue and started executing; its user message is now persisted.
-public struct TurnStartedPayload: Codable, Sendable, Equatable {
+public struct TurnStartedPayload: Codable, Hashable, Sendable, Equatable {
     /// Assistant message id reserved for the turn that is starting.
 
     public let messageId: String
@@ -2366,7 +2366,7 @@ public struct TurnStartedPayload: Codable, Sendable, Equatable {
 }
 
 /// A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles. When `messageId` is present this was a conditional cancellation of one specific queued turn (which may be in the middle of the queue).
-public struct TurnQueueClearedPayload: Codable, Sendable, Equatable {
+public struct TurnQueueClearedPayload: Codable, Hashable, Sendable, Equatable {
     /// Number of queued turns dropped from the tail of the queue.
 
     public let droppedCount: Int

@@ -1,0 +1,97 @@
+# AUTO-GENERATED FILE — DO NOT EDIT.
+# Source of truth: contracts/schemas/*.json + contracts/codegen/openapi.ts
+# Regenerate with: bun contracts/codegen/generate.ts
+generate:
+  - types
+  - client
+accessModifier: internal
+namingStrategy: idiomatic
+typeOverrides:
+  schemas:
+    ActiveStreamSnapshot: AgentCoreKit.ActiveStreamSnapshot
+    ActiveStreamToolSnapshot: AgentCoreKit.ActiveStreamToolSnapshot
+    AgentNetworkRunResult: AgentCoreKit.AgentNetworkRunResult
+    AnyJSON: AgentCoreKit.JSONValue
+    ApprovalDecision: AgentCoreKit.ApprovalDecision
+    ApprovalDecisionRequest: AgentCoreKit.ApprovalDecisionRequest
+    ApprovalRequest: AgentCoreKit.ApprovalRequest
+    ApprovalRiskLevel: AgentCoreKit.ApprovalRiskLevel
+    ApprovalStatus: AgentCoreKit.ApprovalStatus
+    CancelFormRequest: AgentCoreKit.CancelFormRequest
+    ChatAttachment: AgentCoreKit.ChatAttachment
+    ChatWorkspaceSkillSummary: AgentCoreKit.ChatWorkspaceSkillSummary
+    ClientPlatform: AgentCoreKit.ClientPlatform
+    CodeDiffPayload: AgentCoreKit.CodeDiffPayload
+    CreateSessionRequest: AgentCoreKit.CreateSessionRequest
+    EngineKind: AgentCoreKit.EngineKind
+    EvalAverages: AgentCoreKit.EvalAverages
+    EvalRunRecord: AgentCoreKit.EvalRunRecord
+    EvalScores: AgentCoreKit.EvalScores
+    EvalSummary: AgentCoreKit.EvalSummary
+    FormField: AgentCoreKit.FormField
+    FormOption: AgentCoreKit.FormOption
+    FormReplyRequest: AgentCoreKit.FormReplyRequest
+    FormRequest: AgentCoreKit.FormRequest
+    InteractionMode: AgentCoreKit.InteractionMode
+    LogStreamSummary: AgentCoreKit.LogStreamSummary
+    LogTailResponse: AgentCoreKit.LogTailResponse
+    LogsCatalog: AgentCoreKit.LogsCatalog
+    MCPToolSummary: AgentCoreKit.MCPToolSummary
+    MemorySearchContext: AgentCoreKit.MemorySearchContext
+    MemorySearchContextMessage: AgentCoreKit.MemorySearchContextMessage
+    MemorySearchHit: AgentCoreKit.MemorySearchHit
+    Message: AgentCoreKit.Message
+    MessageError: AgentCoreKit.MessageError
+    MessageMetadata: AgentCoreKit.MessageMetadata
+    MessageRole: AgentCoreKit.MessageRole
+    ModelTier: AgentCoreKit.ModelTier
+    NetworkInteractionEntry: AgentCoreKit.NetworkInteractionEntry
+    NetworkRunRequest: AgentCoreKit.NetworkRunRequest
+    OmniHealthCloudFlag: AgentCoreKit.OmniHealthStatus.CloudFlag
+    OmniHealthEmbeddingFlag: AgentCoreKit.OmniHealthStatus.EmbeddingFlag
+    OmniHealthImageGenFlag: AgentCoreKit.OmniHealthStatus.ImageGenFlag
+    OmniHealthMlxFlag: AgentCoreKit.OmniHealthStatus.MlxFlag
+    OmniHealthMlxModel: AgentCoreKit.OmniHealthStatus.MlxModel
+    OmniHealthMlxQueue: AgentCoreKit.OmniHealthStatus.MlxQueue
+    OmniHealthServiceFlag: AgentCoreKit.OmniHealthStatus.ServiceFlag
+    OmniHealthServices: AgentCoreKit.OmniHealthStatus.Services
+    OmniHealthStatus: AgentCoreKit.OmniHealthStatus
+    OpenCodeCommandInfo: AgentCoreKit.OpenCodeCommandInfo
+    OpenCodeFileReadResult: AgentCoreKit.OpenCodeFileReadResult
+    OpenCodeFsEntry: AgentCoreKit.OpenCodeFsEntry
+    OpenCodeFsWriteResult: AgentCoreKit.OpenCodeFsWriteResult
+    OpenCodeMCPServer: AgentCoreKit.OpenCodeMCPServer
+    OpenCodeReferenceInfo: AgentCoreKit.OpenCodeReferenceInfo
+    OpenCodeReferenceSource: AgentCoreKit.OpenCodeReferenceSource
+    OpenCodeSkillInfo: AgentCoreKit.OpenCodeSkillInfo
+    PromptContext: AgentCoreKit.PromptContext
+    PushDeviceTokenRequest: AgentCoreKit.PushDeviceTokenRequest
+    QueuedTurnSnapshot: AgentCoreKit.QueuedTurnSnapshot
+    RagDocType: AgentCoreKit.RagDocType
+    RagDocumentSummary: AgentCoreKit.RagDocumentSummary
+    RagExtractConfig: AgentCoreKit.RagExtractConfig
+    RagIngestFileEntry: AgentCoreKit.RagIngestFileEntry
+    RagIngestFileStatus: AgentCoreKit.RagIngestFileStatus
+    RagIngestPathResult: AgentCoreKit.RagIngestPathResult
+    RagIngestRequest: AgentCoreKit.RagIngestRequest
+    RagIngestTextResult: AgentCoreKit.RagIngestTextResult
+    RagQueryMode: AgentCoreKit.RagQueryMode
+    RagQueryRequest: AgentCoreKit.RagQueryRequest
+    RagRerankWeights: AgentCoreKit.RagRerankWeights
+    RagSearchHit: AgentCoreKit.RagSearchHit
+    RagStats: AgentCoreKit.RagStats
+    SendMessageRequest: AgentCoreKit.SendMessageRequest
+    Session: AgentCoreKit.Session
+    SessionCommandResponse: AgentCoreKit.SessionCommandResponse
+    SessionSkillResponse: AgentCoreKit.SessionSkillResponse
+    SpecialistAgentInfo: AgentCoreKit.SpecialistAgentInfo
+    TelemetrySpanRecord: AgentCoreKit.TelemetrySpanRecord
+    ToolPartStatus: AgentCoreKit.ToolPartStatus
+    TranscriptPart: AgentCoreKit.TranscriptPart
+    TruncateSessionRequest: AgentCoreKit.TruncateSessionRequest
+    TurnMode: AgentCoreKit.TurnMode
+    UpdateSessionRequest: AgentCoreKit.UpdateSessionRequest
+    WorkflowRunOutput: AgentCoreKit.WorkflowRunOutput
+    WorkflowSuspendPayload: AgentCoreKit.WorkflowSuspendPayload
+    WorkspaceDirectoryEntry: AgentCoreKit.WorkspaceDirectoryEntry
+    WorkspaceListResponse: AgentCoreKit.WorkspaceListResponse

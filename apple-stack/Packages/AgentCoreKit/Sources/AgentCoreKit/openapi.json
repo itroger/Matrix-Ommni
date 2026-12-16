@@ -1,0 +1,4499 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Matrix Agent API",
+    "version": "1.0.0",
+    "description": "Generated from contracts/schemas/*.json + contracts/codegen/openapi.ts for the Swift client."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Matrix agent server"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OmniHealthStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions": {
+      "get": {
+        "operationId": "listSessions",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createSession",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}": {
+      "get": {
+        "operationId": "getSession",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDetailResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateSession",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSessionRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSession",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/messages": {
+      "post": {
+        "operationId": "sendMessage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendMessageResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Client-generated idempotency key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/abort": {
+      "post": {
+        "operationId": "abortSession",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbortRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/truncate": {
+      "post": {
+        "operationId": "truncateSession",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TruncateSessionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/command": {
+      "post": {
+        "operationId": "runSessionCommand",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCommandResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCommandResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionCommandRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/skill": {
+      "post": {
+        "operationId": "activateSessionSkill",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSkillResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSkillResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionSkillRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/forms": {
+      "get": {
+        "operationId": "listForms",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormsResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/forms/{formId}/reply": {
+      "post": {
+        "operationId": "replyForm",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "formId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormReplyRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/sessions/{sessionId}/forms/{formId}/cancel": {
+      "post": {
+        "operationId": "cancelForm",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "formId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelFormRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/workspaces": {
+      "get": {
+        "operationId": "listWorkspaces",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceListResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/approvals/pending": {
+      "get": {
+        "operationId": "listPendingApprovals",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingApprovalsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/approvals/{approvalId}/decision": {
+      "post": {
+        "operationId": "submitApproval",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDecisionResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "approvalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDecisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/mcp/tools": {
+      "get": {
+        "operationId": "listMCPTools",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPToolsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/opencode/mcp": {
+      "get": {
+        "operationId": "listOpenCodeMCP",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenCodeMCPServersResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/capabilities/commands": {
+      "get": {
+        "operationId": "listProjectCommands",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandsResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/capabilities/skills": {
+      "get": {
+        "operationId": "listProjectSkills",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSkillsResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/chat/workspace/skills": {
+      "get": {
+        "operationId": "listChatWorkspaceSkills",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatWorkspaceSkillsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/capabilities/skills/{skillId}/file": {
+      "get": {
+        "operationId": "readProjectSkillFile",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenCodeFileReadResult"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "skillId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/capabilities/references": {
+      "get": {
+        "operationId": "listProjectReferences",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferencesResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/capabilities/fs/find": {
+      "get": {
+        "operationId": "findProjectFiles",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FsEntriesResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/capabilities/fs/list": {
+      "get": {
+        "operationId": "listProjectFiles",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FsEntriesResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/opencode/fs/read": {
+      "get": {
+        "operationId": "readOpenCodeFile",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenCodeFileReadResult"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/opencode/fs/write": {
+      "post": {
+        "operationId": "writeOpenCodeFile",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenCodeFsWriteResult"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenCodeFsWriteRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/push/device-token": {
+      "post": {
+        "operationId": "registerPushTokens",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceTokenRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/memory/threads/{threadId}/working-memory": {
+      "get": {
+        "operationId": "getWorkingMemory",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingMemoryResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resourceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "updateWorkingMemory",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resourceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkingMemoryRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/memory/search": {
+      "get": {
+        "operationId": "searchMemories",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchMemoryResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "searchQuery",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resourceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/workflows": {
+      "get": {
+        "operationId": "listWorkflows",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowCatalog"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/workflows/{id}/create-run": {
+      "post": {
+        "operationId": "createWorkflowRun",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateWorkflowRunResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkflowRunRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/workflows/{id}/start": {
+      "post": {
+        "operationId": "startWorkflow",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "202": {
+            "description": "Accepted"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowStartRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/workflows/{id}/resume": {
+      "post": {
+        "operationId": "resumeWorkflow",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "202": {
+            "description": "Accepted"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowResumeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/workflows/{id}/runs/{runId}": {
+      "get": {
+        "operationId": "getWorkflowRun",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRunResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/rag/documents": {
+      "get": {
+        "operationId": "listRagDocuments",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagDocumentsResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/rag/ingest": {
+      "post": {
+        "operationId": "ingestRag",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagIngestResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RagIngestRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/rag/query": {
+      "post": {
+        "operationId": "queryRag",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagQueryResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RagQueryRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/rag/documents/{id}": {
+      "delete": {
+        "operationId": "deleteRagDocument",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/network/agents": {
+      "get": {
+        "operationId": "listNetworkAgents",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkAgentsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/network/run": {
+      "post": {
+        "operationId": "runNetworkTask",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentNetworkRunResult"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkRunRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/evals": {
+      "get": {
+        "operationId": "getEvalsSummary",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalSummary"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/observability/traces": {
+      "get": {
+        "operationId": "getTelemetryTraces",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityTracesResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "perPage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/mastra/matrix/observability/summary": {
+      "get": {
+        "operationId": "getObservabilitySummary",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilitySummaryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/logs": {
+      "get": {
+        "operationId": "getLogsCatalog",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogsCatalog"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mastra/matrix/logs/tail": {
+      "get": {
+        "operationId": "getLogTail",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogTailResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "stream",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AbortRequest": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string"
+          }
+        }
+      },
+      "ActiveStreamSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "messageId",
+          "engine",
+          "content",
+          "reasoning",
+          "tools",
+          "parts",
+          "diffs",
+          "startedAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/InteractionMode"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineKind"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "reasoning": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActiveStreamToolSnapshot"
+            }
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptPart"
+            }
+          },
+          "diffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeDiffPayload"
+            }
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "ActiveStreamToolSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "callId",
+          "engine",
+          "toolName",
+          "args",
+          "status",
+          "startedAt"
+        ],
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/EngineKind"
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/ToolPartStatus"
+          },
+          "result": {
+            "x-any": true,
+            "description": "Raw tool result payload; omitted until the tool call finishes (or fails before producing output)."
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "completedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentNetworkRunResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "networkName",
+          "traceId",
+          "modelId",
+          "durationMs",
+          "finalAnswer",
+          "delegatedAgents",
+          "interactionHistory",
+          "interactionSummary",
+          "evaluation"
+        ],
+        "properties": {
+          "networkName": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "finalAnswer": {
+            "type": "string"
+          },
+          "delegatedAgents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interactionHistory": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/NetworkInteractionEntry"
+              }
+            }
+          },
+          "interactionSummary": {
+            "type": "string"
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/EvalRunRecord"
+          }
+        }
+      },
+      "AnyJSON": {
+        "description": "Arbitrary JSON value (TS: unknown; Swift: JSONValue).",
+        "x-any": true
+      },
+      "ApprovalDecision": {
+        "type": "string",
+        "enum": [
+          "approve_once",
+          "approve_session",
+          "deny"
+        ]
+      },
+      "ApprovalDecisionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "decision",
+          "platform"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalDecision"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/ClientPlatform"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "ApprovalDecisionResponse": {
+        "type": "object",
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/ApprovalRequest"
+          }
+        },
+        "required": [
+          "approval"
+        ]
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "sessionId",
+          "engine",
+          "toolName",
+          "riskLevel",
+          "summary",
+          "payload",
+          "status",
+          "decidedByPlatform",
+          "reason",
+          "expiresAt",
+          "createdAt",
+          "decidedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "mastra",
+              "opencode"
+            ]
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "riskLevel": {
+            "$ref": "#/components/schemas/ApprovalRiskLevel"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "object"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
+          },
+          "decidedByPlatform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cli",
+              "web",
+              "macos",
+              "ios",
+              null
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ApprovalRiskLevel": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high",
+          "critical"
+        ]
+      },
+      "ApprovalStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "denied",
+          "expired"
+        ]
+      },
+      "CancelFormRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        }
+      },
+      "ChatAttachment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "mime",
+          "data"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "mime": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "data": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Base64 payload (no data: prefix)."
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ChatWorkspaceSkillSummary": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "source"
+        ]
+      },
+      "ChatWorkspaceSkillsResponse": {
+        "type": "object",
+        "properties": {
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatWorkspaceSkillSummary"
+            }
+          }
+        },
+        "required": [
+          "skills"
+        ]
+      },
+      "ClientPlatform": {
+        "type": "string",
+        "enum": [
+          "cli",
+          "web",
+          "macos",
+          "ios"
+        ]
+      },
+      "CodeDiffPayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "filePath",
+          "originalContent",
+          "modifiedContent",
+          "unifiedDiff"
+        ],
+        "properties": {
+          "filePath": {
+            "type": "string"
+          },
+          "originalContent": {
+            "type": "string"
+          },
+          "modifiedContent": {
+            "type": "string"
+          },
+          "unifiedDiff": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "additions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "OpenCode per-file stats, when available."
+          },
+          "deletions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "added",
+              "deleted",
+              "modified"
+            ]
+          },
+          "messageId": {
+            "type": "string",
+            "description": "Assistant message that produced this diff (for precise Web attachment)."
+          }
+        }
+      },
+      "CommandsResponse": {
+        "type": "object",
+        "properties": {
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeCommandInfo"
+            }
+          }
+        },
+        "required": [
+          "commands"
+        ]
+      },
+      "CreateSessionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/InteractionMode",
+            "default": "chat"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "workspacePath": {
+            "type": "string"
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier",
+            "default": "local"
+          }
+        }
+      },
+      "CreateWorkflowRunRequest": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateWorkflowRunResponse": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId"
+        ]
+      },
+      "EngineKind": {
+        "type": "string",
+        "enum": [
+          "mastra",
+          "opencode"
+        ]
+      },
+      "EvalAverages": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "relevancy",
+          "completeness",
+          "safety",
+          "overall"
+        ],
+        "properties": {
+          "relevancy": {
+            "type": "number"
+          },
+          "completeness": {
+            "type": "number"
+          },
+          "safety": {
+            "type": "number"
+          },
+          "faithfulness": {
+            "type": "number"
+          },
+          "hallucination": {
+            "type": "number"
+          },
+          "bias": {
+            "type": "number"
+          },
+          "toxicity": {
+            "type": "number"
+          },
+          "toneConsistency": {
+            "type": "number"
+          },
+          "summarization": {
+            "type": "number"
+          },
+          "overall": {
+            "type": "number"
+          }
+        }
+      },
+      "EvalRunRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "inputPreview",
+          "outputPreview",
+          "scores",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "inputPreview": {
+            "type": "string"
+          },
+          "outputPreview": {
+            "type": "string"
+          },
+          "scores": {
+            "$ref": "#/components/schemas/EvalScores"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "EvalScores": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "relevancy",
+          "completeness",
+          "safety",
+          "overall"
+        ],
+        "properties": {
+          "relevancy": {
+            "type": "number"
+          },
+          "completeness": {
+            "type": "number"
+          },
+          "safety": {
+            "type": "number"
+          },
+          "faithfulness": {
+            "type": "number"
+          },
+          "hallucination": {
+            "type": "number"
+          },
+          "bias": {
+            "type": "number"
+          },
+          "toxicity": {
+            "type": "number"
+          },
+          "toneConsistency": {
+            "type": "number"
+          },
+          "summarization": {
+            "type": "number"
+          },
+          "overall": {
+            "type": "number"
+          }
+        }
+      },
+      "EvalSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "totalRuns",
+          "averages",
+          "recent"
+        ],
+        "properties": {
+          "totalRuns": {
+            "type": "integer"
+          },
+          "averages": {
+            "$ref": "#/components/schemas/EvalAverages"
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalRunRecord"
+            }
+          }
+        }
+      },
+      "FormField": {
+        "type": "object",
+        "description": "Open question-form field; unknown extra keys are preserved (TS passthrough).",
+        "additionalProperties": true,
+        "required": [
+          "key",
+          "type"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "default": {
+            "$ref": "#/components/schemas/AnyJSON",
+            "x-swift-type": "FormAnswerValue?"
+          },
+          "url": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormOption"
+            }
+          }
+        }
+      },
+      "FormOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "FormReplyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "answer"
+        ],
+        "properties": {
+          "answer": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "x-swift-type": "[String: FormAnswerValue]"
+          }
+        }
+      },
+      "FormRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "sessionId",
+          "title",
+          "fields"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            }
+          }
+        }
+      },
+      "FormsResponse": {
+        "type": "object",
+        "properties": {
+          "forms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormRequest"
+            }
+          }
+        },
+        "required": [
+          "forms"
+        ]
+      },
+      "FsEntriesResponse": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeFsEntry"
+            }
+          }
+        },
+        "required": [
+          "entries"
+        ]
+      },
+      "InteractionMode": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "code"
+        ],
+        "description": "chat = Mastra assistant engine; code = OpenCode V2 coding engine"
+      },
+      "LogStreamSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "modifiedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "file",
+          "sizeBytes",
+          "modifiedAt"
+        ]
+      },
+      "LogTailResponse": {
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "lines": {
+            "type": "integer"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stream",
+          "file",
+          "sizeBytes",
+          "truncated",
+          "lines",
+          "content"
+        ]
+      },
+      "LogsCatalog": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "streams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogStreamSummary"
+            }
+          }
+        },
+        "required": [
+          "dir",
+          "streams"
+        ]
+      },
+      "MCPToolSummary": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "riskLevel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "serverId",
+          "description",
+          "riskLevel"
+        ]
+      },
+      "MCPToolsResponse": {
+        "type": "object",
+        "properties": {
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MCPToolSummary"
+            }
+          }
+        },
+        "required": [
+          "tools"
+        ]
+      },
+      "MemorySearchContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemorySearchContextMessage"
+            }
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemorySearchContextMessage"
+            }
+          }
+        }
+      },
+      "MemorySearchContextMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "role",
+          "content",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "MemorySearchHit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "role",
+          "content",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "threadTitle": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/MemorySearchContext"
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "sessionId",
+          "role",
+          "mode",
+          "content",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MessageRole"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/InteractionMode"
+          },
+          "content": {
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/ClientPlatform"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/MessageMetadata",
+            "default": {}
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MessageError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "MessageMetadata": {
+        "type": "object",
+        "description": "Open object: unknown extra keys are preserved (TS passthrough, Swift ignores extras).",
+        "additionalProperties": true,
+        "properties": {
+          "modelId": {
+            "type": "string"
+          },
+          "diffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeDiffPayload"
+            }
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptPart"
+            }
+          },
+          "finish": {
+            "type": "string"
+          },
+          "interrupted": {
+            "type": "boolean"
+          },
+          "error": {
+            "$ref": "#/components/schemas/MessageError"
+          }
+        }
+      },
+      "MessageRole": {
+        "type": "string",
+        "enum": [
+          "system",
+          "user",
+          "assistant",
+          "tool"
+        ]
+      },
+      "ModelTier": {
+        "type": "string",
+        "enum": [
+          "local",
+          "cloud-fast"
+        ],
+        "description": "Explicit model routing tier (local MLX or DeepSeek cloud)."
+      },
+      "NetworkAgentsResponse": {
+        "type": "object",
+        "properties": {
+          "networkName": {
+            "type": "string"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpecialistAgentInfo"
+            }
+          }
+        },
+        "required": [
+          "agents"
+        ]
+      },
+      "NetworkInteractionEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "input",
+          "output",
+          "timestamp"
+        ],
+        "properties": {
+          "input": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string"
+          }
+        }
+      },
+      "NetworkRunRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "x-ts-trim": true
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          }
+        }
+      },
+      "ObservabilitySummaryResponse": {
+        "type": "object",
+        "properties": {
+          "serviceName": {
+            "type": "string"
+          },
+          "otelEnabled": {
+            "type": "boolean"
+          },
+          "otlpEndpoint": {
+            "type": "string"
+          }
+        }
+      },
+      "ObservabilityTracesResponse": {
+        "type": "object",
+        "properties": {
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TelemetrySpanRecord"
+            }
+          }
+        }
+      },
+      "OmniHealthCloudFlag": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "CloudFlag",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "configured",
+          "baseUrl",
+          "model"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        }
+      },
+      "OmniHealthEmbeddingFlag": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "EmbeddingFlag",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "provider",
+          "model",
+          "dimensions",
+          "endpoint"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "neural",
+              "local-fallback"
+            ],
+            "x-swift-type": "String"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "dimensions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "OmniHealthImageGenFlag": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "ImageGenFlag",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "model",
+          "baseUrl"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "OmniHealthMlxFlag": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "MlxFlag",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Model id the mlx_lm.server was booted with (--model), null-safe: omitted when undetectable."
+          },
+          "memoryMb": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Resident memory (RSS) of the mlx_lm.server process in MB."
+          }
+        }
+      },
+      "OmniHealthMlxModel": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "MlxModel",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "primary",
+              "fast"
+            ],
+            "x-swift-type": "String"
+          }
+        }
+      },
+      "OmniHealthMlxQueue": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "MlxQueue",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "running",
+          "activeLabel",
+          "pendingCount",
+          "completedCount"
+        ],
+        "properties": {
+          "running": {
+            "type": "boolean"
+          },
+          "activeLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pendingCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "OmniHealthServiceFlag": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "ServiceFlag",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Currently loaded model id, when the service hosts exactly one (MLX)."
+          },
+          "memoryMb": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Resident memory of the service process in MB, when detectable (MLX)."
+          }
+        }
+      },
+      "OmniHealthServices": {
+        "x-swift-nested-in": "OmniHealthStatus",
+        "x-swift-nested-name": "Services",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "postgres",
+          "mlxLocal",
+          "opencodeV2",
+          "mlxQueue",
+          "sseConnections",
+          "mcpToolsCount"
+        ],
+        "properties": {
+          "postgres": {
+            "$ref": "#/components/schemas/OmniHealthServiceFlag"
+          },
+          "mlxLocal": {
+            "$ref": "#/components/schemas/OmniHealthMlxFlag"
+          },
+          "mlxVlm": {
+            "$ref": "#/components/schemas/OmniHealthServiceFlag"
+          },
+          "opencodeV2": {
+            "$ref": "#/components/schemas/OmniHealthServiceFlag"
+          },
+          "cloud": {
+            "$ref": "#/components/schemas/OmniHealthCloudFlag"
+          },
+          "imageGen": {
+            "$ref": "#/components/schemas/OmniHealthImageGenFlag"
+          },
+          "embedding": {
+            "$ref": "#/components/schemas/OmniHealthEmbeddingFlag"
+          },
+          "mlxModels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OmniHealthMlxModel"
+            }
+          },
+          "mlxQueue": {
+            "$ref": "#/components/schemas/OmniHealthMlxQueue"
+          },
+          "sseConnections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mcpToolsCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "OmniHealthStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "timestamp",
+          "services"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "services": {
+            "$ref": "#/components/schemas/OmniHealthServices"
+          }
+        }
+      },
+      "OpenCodeCommandInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "OpenCodeFileReadResult": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ]
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "content",
+          "encoding",
+          "sizeBytes"
+        ]
+      },
+      "OpenCodeFsEntry": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "file",
+              "directory"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "type"
+        ]
+      },
+      "OpenCodeFsWriteRequest": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "OpenCodeFsWriteResult": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "OpenCodeMCPServer": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ]
+      },
+      "OpenCodeMCPServersResponse": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeMCPServer"
+            }
+          }
+        },
+        "required": [
+          "servers"
+        ]
+      },
+      "OpenCodeReferenceInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/OpenCodeReferenceSource"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "source"
+        ]
+      },
+      "OpenCodeReferenceSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "local"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "path"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "git"
+              },
+              "repository": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "repository"
+            ]
+          }
+        ]
+      },
+      "OpenCodeSkillInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "autoinvoke": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "content"
+        ]
+      },
+      "PendingApprovalsResponse": {
+        "type": "object",
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRequest"
+            }
+          }
+        },
+        "required": [
+          "approvals"
+        ]
+      },
+      "ProjectSkillsResponse": {
+        "type": "object",
+        "properties": {
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeSkillInfo"
+            }
+          }
+        },
+        "required": [
+          "skills"
+        ]
+      },
+      "PromptContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "activeApp": {
+            "type": "string"
+          },
+          "selectedText": {
+            "type": "string"
+          },
+          "activeFilePath": {
+            "type": "string"
+          },
+          "cursorLine": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "PushDeviceTokenRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platform",
+          "deviceToken"
+        ],
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/ClientPlatform"
+          },
+          "deviceToken": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 200,
+            "description": "APNs device token, lowercase hex."
+          },
+          "liveActivityToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 32,
+            "maxLength": 200,
+            "description": "ActivityKit push token for the running Live Activity, lowercase hex. Null clears a previously registered token."
+          }
+        }
+      },
+      "QueuedTurnSnapshot": {
+        "type": "object",
+        "description": "A turn accepted via HTTP 202 but still queued behind the session's active turn. Its user message is not persisted yet, so session snapshots surface these for client-side restore (refresh / SSE reconnect).",
+        "additionalProperties": false,
+        "required": [
+          "messageId",
+          "content",
+          "platform",
+          "enqueuedAt"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "description": "Assistant message id reserved for the queued turn."
+          },
+          "content": {
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/ClientPlatform"
+          },
+          "enqueuedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RagDocType": {
+        "type": "string",
+        "enum": [
+          "markdown",
+          "text",
+          "json",
+          "html"
+        ]
+      },
+      "RagDocumentSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "title",
+          "docType",
+          "contentHash",
+          "chunkCount",
+          "metadata",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "docType": {
+            "type": "string"
+          },
+          "contentHash": {
+            "type": "string"
+          },
+          "chunkCount": {
+            "type": "integer"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "RagDocumentsResponse": {
+        "type": "object",
+        "properties": {
+          "stats": {
+            "$ref": "#/components/schemas/RagStats"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RagDocumentSummary"
+            }
+          }
+        },
+        "required": [
+          "stats",
+          "documents"
+        ]
+      },
+      "RagExtractConfig": {
+        "description": "LLM-based metadata extraction options passed to @mastra/rag MDocument.chunk({ extract }).",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "boolean"
+          },
+          "keywords": {
+            "type": "boolean"
+          },
+          "questions": {
+            "type": "boolean"
+          },
+          "keywordsCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 15
+          },
+          "questionsCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          }
+        }
+      },
+      "RagIngestFileEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RagIngestFileStatus"
+          },
+          "chunkCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "RagIngestFileStatus": {
+        "type": "string",
+        "enum": [
+          "indexed",
+          "skipped",
+          "failed"
+        ]
+      },
+      "RagIngestPathResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "targetPath",
+          "indexedCount",
+          "skippedCount",
+          "failedCount",
+          "totalChunks",
+          "files"
+        ],
+        "properties": {
+          "targetPath": {
+            "type": "string"
+          },
+          "indexedCount": {
+            "type": "integer"
+          },
+          "skippedCount": {
+            "type": "integer"
+          },
+          "failedCount": {
+            "type": "integer"
+          },
+          "totalChunks": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RagIngestFileEntry"
+            }
+          }
+        }
+      },
+      "RagIngestRequest": {
+        "description": "Cross-field rules (path-or-content, overlap < chunkSize) are enforced by the handwritten TS wrapper on top of this generated base.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "x-ts-trim": true
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "maxFiles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300,
+            "description": "Cap matches the engine clamp (1..300) in MatrixRagEngine.ingestPath."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 255,
+            "x-ts-trim": true,
+            "description": "Missing/blank titles fall back to \"Untitled Note\" in the route."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "x-ts-trim": true
+          },
+          "docType": {
+            "$ref": "#/components/schemas/RagDocType"
+          },
+          "chunkSize": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 4000,
+            "description": "Default 700 in the engine; bounded to keep chunk counts sane."
+          },
+          "overlap": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "extract": {
+            "$ref": "#/components/schemas/RagExtractConfig"
+          },
+          "force": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RagIngestResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RagIngestPathResult"
+          },
+          {
+            "$ref": "#/components/schemas/RagIngestTextResult"
+          }
+        ]
+      },
+      "RagIngestTextResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "document",
+          "skipped",
+          "chunkCount"
+        ],
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/RagDocumentSummary"
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "chunkCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "RagQueryMode": {
+        "type": "string",
+        "enum": [
+          "hybrid",
+          "graph"
+        ]
+      },
+      "RagQueryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "x-ts-trim": true
+          },
+          "topK": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Cap matches the engine clamp (1..30) in searchRagChunks."
+          },
+          "minSimilarity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "sourcePrefix": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-ts-trim": true
+          },
+          "mode": {
+            "$ref": "#/components/schemas/RagQueryMode"
+          },
+          "rerank": {
+            "type": "boolean"
+          },
+          "rerankWeights": {
+            "$ref": "#/components/schemas/RagRerankWeights"
+          },
+          "randomWalkSteps": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 500
+          },
+          "restartProb": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 0.99
+          },
+          "graphThreshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          }
+        }
+      },
+      "RagQueryResponse": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RagSearchHit"
+            }
+          }
+        },
+        "required": [
+          "results"
+        ]
+      },
+      "RagRerankWeights": {
+        "description": "Relative weights for @mastra/rag rerank() scoring (semantic LLM, vector similarity, original rank position).",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "semantic": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "vector": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "position": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "RagSearchHit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "chunkId",
+          "documentId",
+          "source",
+          "title",
+          "docType",
+          "chunkIndex",
+          "content",
+          "similarity",
+          "metadata"
+        ],
+        "properties": {
+          "chunkId": {
+            "type": "string"
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "docType": {
+            "type": "string"
+          },
+          "chunkIndex": {
+            "type": "integer"
+          },
+          "content": {
+            "type": "string"
+          },
+          "similarity": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "RagStats": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "documentCount",
+          "chunkCount"
+        ],
+        "properties": {
+          "documentCount": {
+            "type": "integer",
+            "default": 0
+          },
+          "chunkCount": {
+            "type": "integer",
+            "default": 0
+          }
+        }
+      },
+      "ReferencesResponse": {
+        "type": "object",
+        "properties": {
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeReferenceInfo"
+            }
+          }
+        },
+        "required": [
+          "references"
+        ]
+      },
+      "SearchMemoryResponse": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemorySearchHit"
+            }
+          }
+        }
+      },
+      "SendMessageRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "turnMode": {
+            "$ref": "#/components/schemas/TurnMode"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1
+          },
+          "platform": {
+            "$ref": "#/components/schemas/ClientPlatform",
+            "default": "cli"
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          },
+          "localModelId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Explicit MLX model id when `modelTier` is `local` (e.g. the 26B vs E4B)."
+          },
+          "cloudModelId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Explicit cloud model id (DeepSeek catalog) when `modelTier` is `cloud-fast`. Falls back to the configured default when omitted or unknown."
+          },
+          "context": {
+            "$ref": "#/components/schemas/PromptContext"
+          },
+          "attachments": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/ChatAttachment"
+            }
+          },
+          "clientRequestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Optional client-generated idempotency key to prevent duplicate messages on network retry."
+          }
+        }
+      },
+      "SendMessageResponse": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "deduplicated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted",
+          "messageId"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "mode",
+          "title",
+          "modelTier",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/InteractionMode"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workspacePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mastraThreadId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "opencodeSessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SessionCommandRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/ClientPlatform"
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          },
+          "localModelId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "text",
+          "platform"
+        ]
+      },
+      "SessionCommandResponse": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/InteractionMode"
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "messageId",
+          "mode",
+          "command"
+        ]
+      },
+      "SessionDetailResponse": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          },
+          "activeStream": {
+            "$ref": "#/components/schemas/ActiveStreamSnapshot"
+          },
+          "queuedTurns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueuedTurnSnapshot"
+            }
+          }
+        },
+        "required": [
+          "session",
+          "messages"
+        ]
+      },
+      "SessionResponse": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          }
+        },
+        "required": [
+          "session"
+        ]
+      },
+      "SessionSkillRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "resume": {
+            "type": "boolean"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/ClientPlatform"
+          },
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          },
+          "localModelId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "SessionSkillResponse": {
+        "type": "object",
+        "properties": {
+          "activated": {
+            "type": "boolean"
+          },
+          "skillId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "accepted": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "opencodeSessionId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activated",
+          "skillId",
+          "sessionId"
+        ]
+      },
+      "SessionsResponse": {
+        "type": "object",
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            }
+          }
+        },
+        "required": [
+          "sessions"
+        ]
+      },
+      "SpecialistAgentInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "role",
+          "capabilities"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TelemetrySpanRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "traceId",
+          "spanId",
+          "name",
+          "spanType",
+          "status",
+          "startedAt",
+          "endedAt",
+          "durationMs"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "parentSpanId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "spanType": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "endedAt": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "number"
+          },
+          "entityType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entityId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entityName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threadId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputPreview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outputPreview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorPreview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeToFirstTokenMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolPartStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "success",
+          "error"
+        ]
+      },
+      "TranscriptPart": {
+        "description": "Ordered assistant output part, mirroring OpenCode's SessionMessageAssistant.content[]. Strict discriminated union in TS; tolerant flat struct in Swift (x-swift-flat).",
+        "x-swift-flat": true,
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "partId",
+              "text"
+            ],
+            "properties": {
+              "kind": {
+                "const": "text"
+              },
+              "partId": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "partId",
+              "text"
+            ],
+            "properties": {
+              "kind": {
+                "const": "reasoning"
+              },
+              "partId": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "partId",
+              "callId",
+              "toolName",
+              "args",
+              "status",
+              "startedAt"
+            ],
+            "properties": {
+              "kind": {
+                "const": "tool"
+              },
+              "partId": {
+                "type": "string"
+              },
+              "callId": {
+                "type": "string"
+              },
+              "toolName": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "status": {
+                "$ref": "#/components/schemas/ToolPartStatus"
+              },
+              "result": {
+                "$ref": "#/components/schemas/AnyJSON"
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "completedAt": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "TruncateSessionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deleteCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "restoreFiles": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TurnMode": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "code",
+          "image"
+        ]
+      },
+      "UpdateSessionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-ts-trim": true
+          },
+          "workspacePath": {
+            "type": "string",
+            "minLength": 1,
+            "x-ts-trim": true
+          }
+        }
+      },
+      "UpdateWorkingMemoryRequest": {
+        "type": "object",
+        "properties": {
+          "workingMemory": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workingMemory",
+          "resourceId"
+        ]
+      },
+      "WorkflowCatalog": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/WorkflowInfo"
+        }
+      },
+      "WorkflowInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowInputData": {
+        "type": "object",
+        "properties": {
+          "modelTier": {
+            "$ref": "#/components/schemas/ModelTier"
+          },
+          "workspacePath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "modelTier"
+        ]
+      },
+      "WorkflowResumeData": {
+        "type": "object",
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "customTitle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approved"
+        ]
+      },
+      "WorkflowResumeRequest": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string"
+          },
+          "resumeData": {
+            "$ref": "#/components/schemas/WorkflowResumeData"
+          }
+        },
+        "required": [
+          "step",
+          "resumeData"
+        ]
+      },
+      "WorkflowRunOutput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "savedToNotes": {
+            "type": "boolean"
+          },
+          "savedToMemory": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "briefingMarkdown": {
+            "type": "string"
+          },
+          "reportMarkdown": {
+            "type": "string"
+          },
+          "workspacePath": {
+            "type": "string"
+          },
+          "auditMode": {
+            "type": "string"
+          },
+          "iterations": {
+            "type": "integer"
+          },
+          "approved": {
+            "type": "boolean"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "findingsCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "WorkflowRunResponse": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/WorkflowRunOutput"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/WorkflowSuspendPayload"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowStartRequest": {
+        "type": "object",
+        "properties": {
+          "inputData": {
+            "$ref": "#/components/schemas/WorkflowInputData"
+          }
+        },
+        "required": [
+          "inputData"
+        ]
+      },
+      "WorkflowSuspendPayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "suggestedTitle": {
+            "type": "string"
+          },
+          "briefingPreview": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkingMemoryResponse": {
+        "type": "object",
+        "properties": {
+          "workingMemory": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkspaceDirectoryEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path",
+          "isGitRepo"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "isGitRepo": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WorkspaceListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "defaultWorkspace",
+          "currentDir",
+          "parentDir",
+          "entries"
+        ],
+        "properties": {
+          "defaultWorkspace": {
+            "type": "string"
+          },
+          "currentDir": {
+            "type": "string"
+          },
+          "parentDir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when the current directory is an allowed root (no parent inside the allowed roots)."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceDirectoryEntry"
+            }
+          }
+        }
+      }
+    }
+  }
+}

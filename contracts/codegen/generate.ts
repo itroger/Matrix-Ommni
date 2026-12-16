@@ -31,6 +31,7 @@
 
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { buildOpenAPIArtifacts } from "./openapi.ts";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const SCHEMA_DIR = join(ROOT, "contracts", "schemas");
@@ -43,6 +44,24 @@ const SWIFT_OUT = join(
   "Sources",
   "AgentCoreKit",
   "GeneratedContracts.swift",
+);
+const OPENAPI_OUT = join(
+  ROOT,
+  "apple-stack",
+  "Packages",
+  "AgentCoreKit",
+  "Sources",
+  "AgentCoreKit",
+  "openapi.json",
+);
+const OPENAPI_CONFIG_OUT = join(
+  ROOT,
+  "apple-stack",
+  "Packages",
+  "AgentCoreKit",
+  "Sources",
+  "AgentCoreKit",
+  "openapi-generator-config.yaml",
 );
 
 type Def = Record<string, any>;
@@ -415,7 +434,13 @@ function swiftPropsFor(def: Def, fromFile: string): SwiftProp[] {
 function swiftStruct(name: string, def: Def, fromFile: string, nestedBodies: Map<string, string[]>): string {
   const props = swiftPropsFor(def, fromFile);
   const isIdentifiable = props.some((p) => p.name === "id" && p.required);
-  const conformances = ["Codable", "Sendable", "Equatable", ...(isIdentifiable ? ["Identifiable"] : [])];
+  const conformances = [
+    "Codable",
+    "Hashable",
+    "Sendable",
+    "Equatable",
+    ...(isIdentifiable ? ["Identifiable"] : []),
+  ];
 
   const needsCodingKeys = props.some((p) => SWIFT_KEYWORDS.has(p.name));
   const lines: string[] = [];
@@ -456,7 +481,7 @@ function swiftEnum(name: string, def: Def): string {
     const caseName = swiftCaseName(raw);
     return caseName === raw ? `    case ${caseName}` : `    case ${caseName} = ${JSON.stringify(raw)}`;
   });
-  return `${docLines(def.description)}public enum ${name}: String, Codable, Sendable, CaseIterable {\n${cases.join("\n")}\n}`;
+  return `${docLines(def.description)}public enum ${name}: String, Codable, Hashable, Sendable, CaseIterable {\n${cases.join("\n")}\n}`;
 }
 
 /** Merges a const-discriminated oneOf into a single tolerant Swift struct. */
@@ -487,8 +512,8 @@ function swiftFlatStruct(name: string, def: Def, fromFile: string): string {
   });
 
   const lines: string[] = [];
-  lines.push(`${docLines(def.description)}public struct ${name}: Codable, Sendable, Equatable {`);
-  lines.push(`    public enum Kind: String, Codable, Sendable {`);
+  lines.push(`${docLines(def.description)}public struct ${name}: Codable, Hashable, Sendable, Equatable {`);
+  lines.push(`    public enum Kind: String, Codable, Hashable, Sendable {`);
   lines.push(...caseDecl);
   lines.push(`    }`);
   lines.push("");
@@ -643,17 +668,49 @@ ${blocks.join("\n\n")}
 }
 
 // ---------------------------------------------------------------------------
+// OpenAPI document + Swift OpenAPI Generator config
+// ---------------------------------------------------------------------------
+
+function emitOpenAPI(): { documentJSON: string; configYAML: string } {
+  const contractSchemas: Record<string, any> = {};
+  for (const [name, entry] of REGISTRY) {
+    if (entry.def["x-swift-ignore"]) continue;
+    contractSchemas[name] = entry.def;
+  }
+  const { document, swiftTypeOverrides } = buildOpenAPIArtifacts(contractSchemas);
+  const overrides = Object.entries(swiftTypeOverrides)
+    .map(([schema, swiftType]) => `    ${schema}: AgentCoreKit.${swiftType}`)
+    .join("\n");
+  const configYAML = `# AUTO-GENERATED FILE — DO NOT EDIT.
+# Source of truth: contracts/schemas/*.json + contracts/codegen/openapi.ts
+# Regenerate with: bun contracts/codegen/generate.ts
+generate:
+  - types
+  - client
+accessModifier: internal
+namingStrategy: idiomatic
+typeOverrides:
+  schemas:
+${overrides}
+`;
+  return { documentJSON: JSON.stringify(document, null, 2) + "\n", configYAML };
+}
+
+// ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
 const CHECK = process.argv.includes("--check");
 const tsOut = emitTS();
 const swiftOut = emitSwift();
+const openapiOut = emitOpenAPI();
 
 let stale = false;
 for (const [path, content] of [
   [TS_OUT, tsOut],
   [SWIFT_OUT, swiftOut],
+  [OPENAPI_OUT, openapiOut.documentJSON],
+  [OPENAPI_CONFIG_OUT, openapiOut.configYAML],
 ] as const) {
   const unchanged = existsSync(path) && readFileSync(path, "utf8") === content;
   if (CHECK) {
@@ -669,4 +726,4 @@ for (const [path, content] of [
 }
 
 if (CHECK && stale) process.exit(1);
-if (!CHECK) console.log("codegen complete (TS + Swift)");
+if (!CHECK) console.log("codegen complete (TS + Swift + OpenAPI)");

@@ -21,7 +21,7 @@ import Foundation
 // logs endpoints have no contracts/schemas entry, so the Swift layer
 // defines its wire types here as well).
 
-public struct LogStreamSummary: Codable, Sendable, Equatable, Identifiable {
+public struct LogStreamSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let file: String
     public let sizeBytes: Int
@@ -35,7 +35,7 @@ public struct LogStreamSummary: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct LogsCatalog: Codable, Sendable, Equatable {
+public struct LogsCatalog: Codable, Hashable, Sendable, Equatable {
     public let dir: String
     public let streams: [LogStreamSummary]
 
@@ -45,7 +45,7 @@ public struct LogsCatalog: Codable, Sendable, Equatable {
     }
 }
 
-public struct LogTailResponse: Codable, Sendable, Equatable {
+public struct LogTailResponse: Codable, Hashable, Sendable, Equatable {
     public let stream: String
     public let file: String
     public let sizeBytes: Int
@@ -75,7 +75,7 @@ public struct LogTailResponse: Codable, Sendable, Equatable {
 /// Matrix Chat MCP registry tool — mirrors client-sdk `MCPToolSummary`
 /// (`GET /api/mastra/matrix/mcp/tools`). `inputSchema` is present on the wire but not
 /// decoded: neither client renders it in the MCP panel.
-public struct MCPToolSummary: Codable, Sendable, Equatable, Identifiable {
+public struct MCPToolSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let name: String
     public let serverId: String
     public let description: String
@@ -93,7 +93,7 @@ public struct MCPToolSummary: Codable, Sendable, Equatable, Identifiable {
 
 /// OpenCode-native MCP server (Code mode's tool source) — mirrors
 /// client-sdk `OpenCodeMCPServer` (`GET /api/mastra/matrix/opencode/mcp`).
-public struct OpenCodeMCPServer: Codable, Sendable, Equatable, Identifiable {
+public struct OpenCodeMCPServer: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let name: String
     public let title: String?
     public let status: String
@@ -108,7 +108,7 @@ public struct OpenCodeMCPServer: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Matrix project command — mirrors `GET /api/mastra/matrix/capabilities/commands`.
-public struct OpenCodeCommandInfo: Codable, Sendable, Equatable, Identifiable {
+public struct OpenCodeCommandInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let name: String
     public let description: String?
 
@@ -121,7 +121,7 @@ public struct OpenCodeCommandInfo: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Matrix project skill — mirrors `GET /api/mastra/matrix/capabilities/skills`.
-public struct OpenCodeSkillInfo: Codable, Sendable, Equatable, Identifiable {
+public struct OpenCodeSkillInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
     public let description: String?
@@ -147,7 +147,7 @@ public struct OpenCodeSkillInfo: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Chat-mode Mastra Workspace skill — mirrors `GET /api/mastra/matrix/chat/workspace/skills`.
-public struct ChatWorkspaceSkillSummary: Codable, Sendable, Equatable, Identifiable {
+public struct ChatWorkspaceSkillSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
     public var id: String { name }
     public let name: String
     public let description: String
@@ -168,7 +168,7 @@ public struct ChatWorkspaceSkillSummary: Codable, Sendable, Equatable, Identifia
 }
 
 /// Source descriptor for an OpenCode reference.
-public enum OpenCodeReferenceSource: Codable, Sendable, Equatable {
+public enum OpenCodeReferenceSource: Codable, Hashable, Sendable, Equatable {
     case local(path: String)
     case git(repository: String, branch: String?)
 
@@ -211,7 +211,7 @@ public enum OpenCodeReferenceSource: Codable, Sendable, Equatable {
 }
 
 /// Matrix project reference — mirrors `GET /api/mastra/matrix/capabilities/references`.
-public struct OpenCodeReferenceInfo: Codable, Sendable, Equatable, Identifiable {
+public struct OpenCodeReferenceInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let name: String
     public let path: String
     public let description: String?
@@ -236,7 +236,7 @@ public struct OpenCodeReferenceInfo: Codable, Sendable, Equatable, Identifiable 
 }
 
 /// OpenCode workspace filesystem entry — mirrors `fs/find` and `fs/list`.
-public struct OpenCodeFsEntry: Codable, Sendable, Equatable, Identifiable {
+public struct OpenCodeFsEntry: Codable, Hashable, Sendable, Equatable, Identifiable {
     public let path: String
     public let type: String
 
@@ -249,7 +249,7 @@ public struct OpenCodeFsEntry: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// OpenCode file read result — mirrors `fs/read` and `skills/:skillId/file`.
-public struct OpenCodeFileReadResult: Codable, Sendable, Equatable {
+public struct OpenCodeFileReadResult: Codable, Hashable, Sendable, Equatable {
     public let path: String
     public let content: String
     public let encoding: String
@@ -264,7 +264,7 @@ public struct OpenCodeFileReadResult: Codable, Sendable, Equatable {
 }
 
 /// OpenCode file write result — mirrors `POST /api/mastra/matrix/opencode/fs/write`.
-public struct OpenCodeFsWriteResult: Codable, Sendable, Equatable {
+public struct OpenCodeFsWriteResult: Codable, Hashable, Sendable, Equatable {
     public let path: String
 
     public init(path: String) {
@@ -273,7 +273,7 @@ public struct OpenCodeFsWriteResult: Codable, Sendable, Equatable {
 }
 
 /// Response for `POST /api/mastra/matrix/sessions/:id/command`.
-public struct SessionCommandResponse: Codable, Sendable, Equatable {
+public struct SessionCommandResponse: Codable, Hashable, Sendable, Equatable {
     public let accepted: Bool
     public let messageId: String
     public let mode: InteractionMode
@@ -288,7 +288,7 @@ public struct SessionCommandResponse: Codable, Sendable, Equatable {
 }
 
 /// Response for `POST /api/mastra/matrix/sessions/:id/skill`.
-public struct SessionSkillResponse: Codable, Sendable, Equatable {
+public struct SessionSkillResponse: Codable, Hashable, Sendable, Equatable {
     public let activated: Bool
     public let skillId: String
     public let sessionId: String
@@ -398,7 +398,7 @@ public enum ModelDisplayName {
 // MARK: - Tolerant JSON decoding
 
 /// Public JSON tree used by authoritative transcript parts (tool args/results).
-public enum JSONValue: Codable, Sendable, Equatable {
+public enum JSONValue: Codable, Hashable, Sendable, Equatable {
     case string(String)
     case number(Double)
     case bool(Bool)
@@ -460,7 +460,7 @@ public enum JSONValue: Codable, Sendable, Equatable {
 }
 
 /// One answer value for a form reply: string / number / bool / multi-select.
-public enum FormAnswerValue: Codable, Sendable, Equatable {
+public enum FormAnswerValue: Codable, Hashable, Sendable, Equatable {
     case text(String)
     case number(Double)
     case bool(Bool)

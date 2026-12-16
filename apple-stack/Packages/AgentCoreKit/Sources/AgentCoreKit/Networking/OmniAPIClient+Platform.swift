@@ -1,54 +1,48 @@
 import Foundation
 
 extension OmniAPIClient {
+    private func normalizedWorkspace(_ workspacePath: String?) -> String? {
+        guard let workspacePath, !workspacePath.isEmpty else { return nil }
+        return workspacePath
+    }
+
     // MARK: - MCP Catalog (Matrix Chat registry + OpenCode servers)
 
     /// Matrix Chat MCP registry tools (Chat mode's tool source). Mirrors
     /// client-sdk `listMCPTools`.
     public func listMCPTools() async throws -> [MCPToolSummary] {
-        struct Response: Decodable { let tools: [MCPToolSummary] }
-        let response: Response = try await request("api/mastra/matrix/mcp/tools")
-        return response.tools
+        let output = try await call { try await api.listMCPTools(.init()) }
+        return try output.ok.body.json.tools
     }
 
     /// OpenCode-native MCP servers (Code mode's tool source), scoped to the
     /// given workspace when provided. Mirrors client-sdk `listOpenCodeMCP`.
     public func listOpenCodeMCP(workspacePath: String? = nil) async throws -> [OpenCodeMCPServer] {
-        struct Response: Decodable { let servers: [OpenCodeMCPServer] }
-        let queryItems = workspacePath.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "workspace", value: $0)] }
-        let response: Response = try await request(
-            "api/mastra/matrix/opencode/mcp",
-            queryItems: queryItems
-        )
-        return response.servers
+        let output = try await call { try await api.listOpenCodeMCP(
+            .init(query: .init(workspace: normalizedWorkspace(workspacePath)))
+        ) }
+        return try output.ok.body.json.servers
     }
 
     public func listProjectCommands(workspacePath: String? = nil) async throws -> [OpenCodeCommandInfo] {
-        guard let workspacePath, !workspacePath.isEmpty else { return [] }
-        struct Response: Decodable { let commands: [OpenCodeCommandInfo] }
-        let queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
-        let response: Response = try await request(
-            "api/mastra/matrix/capabilities/commands",
-            queryItems: queryItems
-        )
-        return response.commands
+        guard let workspacePath = normalizedWorkspace(workspacePath) else { return [] }
+        let output = try await call { try await api.listProjectCommands(
+            .init(query: .init(workspace: workspacePath))
+        ) }
+        return try output.ok.body.json.commands
     }
 
     public func listProjectSkills(workspacePath: String? = nil) async throws -> [OpenCodeSkillInfo] {
-        guard let workspacePath, !workspacePath.isEmpty else { return [] }
-        struct Response: Decodable { let skills: [OpenCodeSkillInfo] }
-        let queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
-        let response: Response = try await request(
-            "api/mastra/matrix/capabilities/skills",
-            queryItems: queryItems
-        )
-        return response.skills
+        guard let workspacePath = normalizedWorkspace(workspacePath) else { return [] }
+        let output = try await call { try await api.listProjectSkills(
+            .init(query: .init(workspace: workspacePath))
+        ) }
+        return try output.ok.body.json.skills
     }
 
     public func listChatWorkspaceSkills() async throws -> [ChatWorkspaceSkillSummary] {
-        struct Response: Decodable { let skills: [ChatWorkspaceSkillSummary] }
-        let response: Response = try await request("api/mastra/matrix/chat/workspace/skills")
-        return response.skills
+        let output = try await call { try await api.listChatWorkspaceSkills(.init()) }
+        return try output.ok.body.json.skills
     }
 
     public func readProjectSkillFile(
@@ -56,26 +50,24 @@ extension OmniAPIClient {
         path: String,
         workspacePath: String? = nil
     ) async throws -> OpenCodeFileReadResult {
-        var queryItems = [URLQueryItem(name: "path", value: path)]
-        if let workspacePath, !workspacePath.isEmpty {
-            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
-        }
-        let encodedId = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? skillId
-        return try await request(
-            "api/mastra/matrix/capabilities/skills/\(encodedId)/file",
-            queryItems: queryItems
-        )
+        let output = try await call { try await api.readProjectSkillFile(
+            .init(
+                path: .init(skillId: skillId),
+                query: .init(
+                    path: path,
+                    workspace: normalizedWorkspace(workspacePath)
+                )
+            )
+        ) }
+        return try output.ok.body.json
     }
 
     public func listProjectReferences(workspacePath: String? = nil) async throws -> [OpenCodeReferenceInfo] {
-        guard let workspacePath, !workspacePath.isEmpty else { return [] }
-        struct Response: Decodable { let references: [OpenCodeReferenceInfo] }
-        let queryItems = [URLQueryItem(name: "workspace", value: workspacePath)]
-        let response: Response = try await request(
-            "api/mastra/matrix/capabilities/references",
-            queryItems: queryItems
-        )
-        return response.references
+        guard let workspacePath = normalizedWorkspace(workspacePath) else { return [] }
+        let output = try await call { try await api.listProjectReferences(
+            .init(query: .init(workspace: workspacePath))
+        ) }
+        return try output.ok.body.json.references
     }
 
     public func findProjectFiles(
@@ -84,53 +76,52 @@ extension OmniAPIClient {
         limit: Int? = nil,
         workspacePath: String? = nil
     ) async throws -> [OpenCodeFsEntry] {
-        guard let workspacePath, !workspacePath.isEmpty else { return [] }
-        struct Response: Decodable { let entries: [OpenCodeFsEntry] }
-        var queryItems = [URLQueryItem(name: "query", value: query)]
-        if let type, !type.isEmpty {
-            queryItems.append(URLQueryItem(name: "type", value: type))
-        }
-        if let limit {
-            queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
-        }
-        queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
-        let response: Response = try await request(
-            "api/mastra/matrix/capabilities/fs/find",
-            queryItems: queryItems
-        )
-        return response.entries
+        guard let workspacePath = normalizedWorkspace(workspacePath) else { return [] }
+        let normalizedType: String? = {
+            guard let type, !type.isEmpty else { return nil }
+            return type
+        }()
+        let output = try await call { try await api.findProjectFiles(
+            .init(
+                query: .init(
+                    query: query,
+                    _type: normalizedType,
+                    limit: limit,
+                    workspace: workspacePath
+                )
+            )
+        ) }
+        return try output.ok.body.json.entries
     }
 
     public func listProjectFiles(
         path: String? = nil,
         workspacePath: String? = nil
     ) async throws -> [OpenCodeFsEntry] {
-        guard let workspacePath, !workspacePath.isEmpty else { return [] }
-        struct Response: Decodable { let entries: [OpenCodeFsEntry] }
-        var queryItems: [URLQueryItem] = []
-        if let path, !path.isEmpty {
-            queryItems.append(URLQueryItem(name: "path", value: path))
-        }
-        queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
-        let response: Response = try await request(
-            "api/mastra/matrix/capabilities/fs/list",
-            queryItems: queryItems.isEmpty ? nil : queryItems
-        )
-        return response.entries
+        guard let workspacePath = normalizedWorkspace(workspacePath) else { return [] }
+        let normalizedPath: String? = {
+            guard let path, !path.isEmpty else { return nil }
+            return path
+        }()
+        let output = try await call { try await api.listProjectFiles(
+            .init(query: .init(path: normalizedPath, workspace: workspacePath))
+        ) }
+        return try output.ok.body.json.entries
     }
 
     public func readOpenCodeFile(
         path: String,
         workspacePath: String? = nil
     ) async throws -> OpenCodeFileReadResult {
-        var queryItems = [URLQueryItem(name: "path", value: path)]
-        if let workspacePath, !workspacePath.isEmpty {
-            queryItems.append(URLQueryItem(name: "workspace", value: workspacePath))
-        }
-        return try await request(
-            "api/mastra/matrix/opencode/fs/read",
-            queryItems: queryItems
-        )
+        let output = try await call { try await api.readOpenCodeFile(
+            .init(
+                query: .init(
+                    path: path,
+                    workspace: normalizedWorkspace(workspacePath)
+                )
+            )
+        ) }
+        return try output.ok.body.json
     }
 
     public func writeOpenCodeFile(
@@ -139,16 +130,14 @@ extension OmniAPIClient {
         encoding: String = "utf8",
         workspacePath: String? = nil
     ) async throws -> OpenCodeFsWriteResult {
-        struct Payload: Encodable {
-            let workspace: String?
-            let path: String
-            let content: String
-            let encoding: String
-        }
-        return try await request(
-            "api/mastra/matrix/opencode/fs/write",
-            body: Payload(workspace: workspacePath, path: path, content: content, encoding: encoding)
+        let body = Components.Schemas.OpenCodeFsWriteRequest(
+            workspace: normalizedWorkspace(workspacePath),
+            path: path,
+            content: content,
+            encoding: encoding
         )
+        let output = try await call { try await api.writeOpenCodeFile(.init(body: .json(body))) }
+        return try output.ok.body.json
     }
 
     public func runSessionCommand(
@@ -159,24 +148,27 @@ extension OmniAPIClient {
         modelTier: ModelTier? = nil,
         localModelId: String? = nil
     ) async throws -> SessionCommandResponse {
-        struct Payload: Encodable {
-            let name: String
-            let text: String
-            let platform: ClientPlatform
-            let modelTier: ModelTier?
-            let localModelId: String?
-        }
-        let encodedId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        return try await request(
-            "api/mastra/matrix/sessions/\(encodedId)/command",
-            body: Payload(
-                name: name,
-                text: text,
-                platform: platform,
-                modelTier: modelTier,
-                localModelId: localModelId
-            )
+        let body = Components.Schemas.SessionCommandRequest(
+            name: name,
+            text: text,
+            platform: platform,
+            modelTier: modelTier,
+            localModelId: localModelId
         )
+        let output = try await call { try await api.runSessionCommand(
+            .init(
+                path: .init(sessionId: sessionId),
+                body: .json(body)
+            )
+        ) }
+        switch output {
+        case .ok(let response):
+            return try response.body.json
+        case .accepted(let response):
+            return try response.body.json
+        case .undocumented(let statusCode, _):
+            throw OmniAPIError(statusCode: statusCode)
+        }
     }
 
     public func activateSessionSkill(
@@ -187,24 +179,27 @@ extension OmniAPIClient {
         modelTier: ModelTier? = nil,
         localModelId: String? = nil
     ) async throws -> SessionSkillResponse {
-        struct Payload: Encodable {
-            let id: String
-            let resume: Bool
-            let platform: ClientPlatform
-            let modelTier: ModelTier?
-            let localModelId: String?
-        }
-        let encodedId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        return try await request(
-            "api/mastra/matrix/sessions/\(encodedId)/skill",
-            body: Payload(
-                id: id,
-                resume: resume,
-                platform: platform,
-                modelTier: modelTier,
-                localModelId: localModelId
-            )
+        let body = Components.Schemas.SessionSkillRequest(
+            id: id,
+            resume: resume,
+            platform: platform,
+            modelTier: modelTier,
+            localModelId: localModelId
         )
+        let output = try await call { try await api.activateSessionSkill(
+            .init(
+                path: .init(sessionId: sessionId),
+                body: .json(body)
+            )
+        ) }
+        switch output {
+        case .ok(let response):
+            return try response.body.json
+        case .accepted(let response):
+            return try response.body.json
+        case .undocumented(let statusCode, _):
+            throw OmniAPIError(statusCode: statusCode)
+        }
     }
 
     // MARK: - APNs Push Registration
@@ -220,29 +215,21 @@ extension OmniAPIClient {
         liveActivityToken: Data? = nil,
         platform: ClientPlatform = .ios
     ) async throws {
-        struct Payload: Encodable {
-            let platform: ClientPlatform
-            let deviceToken: String
-            let liveActivityToken: String?
-        }
-        try await sendJSON(
-            "api/mastra/matrix/push/device-token",
-            body: Payload(
-                platform: platform,
-                deviceToken: deviceToken.map { String(format: "%02x", $0) }.joined(),
-                liveActivityToken: liveActivityToken.map { $0.map { String(format: "%02x", $0) }.joined() }
-            )
+        let body = PushDeviceTokenRequest(
+            platform: platform,
+            deviceToken: deviceToken.map { String(format: "%02x", $0) }.joined(),
+            liveActivityToken: liveActivityToken.map { $0.map { String(format: "%02x", $0) }.joined() }
         )
+        _ = try await call { try await api.registerPushTokens(.init(body: .json(body))) }
     }
 
     // MARK: - OpenCode Question Forms
 
     public func listForms(sessionId: String) async throws -> [FormRequest] {
-        struct Response: Decodable { let forms: [FormRequest] }
-        let response: Response = try await request(
-            "api/mastra/matrix/sessions/\(sessionId)/forms"
-        )
-        return response.forms
+        let output = try await call { try await api.listForms(
+            .init(path: .init(sessionId: sessionId))
+        ) }
+        return try output.ok.body.json.forms
     }
 
     public func replyForm(
@@ -250,17 +237,21 @@ extension OmniAPIClient {
         formId: String,
         answer: [String: FormAnswerValue]
     ) async throws {
-        struct Payload: Encodable { let answer: [String: FormAnswerValue] }
-        try await sendJSON(
-            "api/mastra/matrix/sessions/\(sessionId)/forms/\(formId)/reply",
-            body: Payload(answer: answer)
-        )
+        let body = FormReplyRequest(answer: answer)
+        _ = try await call { try await api.replyForm(
+            .init(
+                path: .init(sessionId: sessionId, formId: formId),
+                body: .json(body)
+            )
+        ) }
     }
 
     public func cancelForm(sessionId: String, formId: String) async throws {
-        try await sendEmpty(
-            "api/mastra/matrix/sessions/\(sessionId)/forms/\(formId)/cancel"
-        )
+        _ = try await call { try await api.cancelForm(
+            .init(
+                path: .init(sessionId: sessionId, formId: formId),
+                body: .json(CancelFormRequest())
+            )
+        ) }
     }
-
 }

@@ -1,4 +1,5 @@
 import Foundation
+import OpenAPIRuntime
 
 extension OmniAPIClient {
     // MARK: - Mastra Memory (Working Memory + pgvector Semantic Recall)
@@ -8,41 +9,47 @@ extension OmniAPIClient {
     // are fixed by the server's Matrix memory engine.
 
     public func getWorkingMemory() async throws -> String {
-        struct Response: Decodable { let workingMemory: String? }
-        let response: Response = try await request(
-            "api/mastra/memory/threads/\(Self.workingMemoryThreadId)/working-memory",
-            queryItems: [
-                URLQueryItem(name: "agentId", value: Self.matrixAgentId),
-                URLQueryItem(name: "resourceId", value: Self.matrixResourceId),
-            ]
-        )
-        return response.workingMemory ?? ""
+        let output = try await call { try await api.getWorkingMemory(
+            .init(
+                path: .init(threadId: Self.workingMemoryThreadId),
+                query: .init(
+                    agentId: Self.matrixAgentId,
+                    resourceId: Self.matrixResourceId
+                )
+            )
+        ) }
+        return try output.ok.body.json.workingMemory ?? ""
     }
 
     public func updateWorkingMemory(_ content: String) async throws {
-        struct Payload: Encodable { let workingMemory: String; let resourceId: String }
-        try await sendJSON(
-            "api/mastra/memory/threads/\(Self.workingMemoryThreadId)/working-memory",
-            queryItems: [
-                URLQueryItem(name: "agentId", value: Self.matrixAgentId),
-                URLQueryItem(name: "resourceId", value: Self.matrixResourceId),
-            ],
-            body: Payload(workingMemory: content, resourceId: Self.matrixResourceId)
+        let body = Components.Schemas.UpdateWorkingMemoryRequest(
+            workingMemory: content,
+            resourceId: Self.matrixResourceId
         )
+        _ = try await call { try await api.updateWorkingMemory(
+            .init(
+                path: .init(threadId: Self.workingMemoryThreadId),
+                query: .init(
+                    agentId: Self.matrixAgentId,
+                    resourceId: Self.matrixResourceId
+                ),
+                body: .json(body)
+            )
+        ) }
     }
 
     public func searchMemories(query: String, limit: Int = 8) async throws -> [MemorySearchHit] {
-        struct Response: Decodable { let results: [MemorySearchHit]? }
-        let response: Response = try await request(
-            "api/mastra/memory/search",
-            queryItems: [
-                URLQueryItem(name: "agentId", value: Self.matrixAgentId),
-                URLQueryItem(name: "searchQuery", value: query),
-                URLQueryItem(name: "resourceId", value: Self.matrixResourceId),
-                URLQueryItem(name: "limit", value: String(limit)),
-            ]
-        )
-        return response.results ?? []
+        let output = try await call { try await api.searchMemories(
+            .init(
+                query: .init(
+                    agentId: Self.matrixAgentId,
+                    searchQuery: query,
+                    resourceId: Self.matrixResourceId,
+                    limit: limit
+                )
+            )
+        ) }
+        return try output.ok.body.json.results ?? []
     }
 
     // MARK: - Mastra vNext Workflows (with suspend/resume)
@@ -53,8 +60,8 @@ extension OmniAPIClient {
     /// Native `GET /workflows` returns a record keyed by workflow id; map it to
     /// the Matrix `WorkflowSummary` shape.
     public func listWorkflows() async throws -> [WorkflowSummary] {
-        struct Info: Decodable { let name: String?; let description: String? }
-        let record: [String: Info] = try await request("api/mastra/workflows")
+        let output = try await call { try await api.listWorkflows(.init()) }
+        let record = try output.ok.body.json.additionalProperties
         return record.map { id, info in
             WorkflowSummary(
                 id: id,
@@ -70,25 +77,26 @@ extension OmniAPIClient {
         modelTier: ModelTier,
         workspacePath: String? = nil
     ) async throws -> WorkflowRunResult {
-        struct CreateRunResponse: Decodable { let runId: String }
-        struct InputData: Encodable { let modelTier: ModelTier; let workspacePath: String? }
-        struct StartPayload: Encodable { let inputData: InputData }
-
         // 1. Create a run to obtain its id.
-        let createResponse: CreateRunResponse = try await request(
-            "api/mastra/workflows/\(id)/create-run",
-            body: [String: String]()
-        )
-        let runId = createResponse.runId
+        let createOutput = try await call { try await api.createWorkflowRun(
+            .init(
+                path: .init(id: id),
+                body: .json(OpenAPIObjectContainer())
+            )
+        ) }
+        let runId = try createOutput.ok.body.json.runId
 
         // 2. Start the run (native `start` is fire-and-forget).
-        try await sendJSON(
-            "api/mastra/workflows/\(id)/start",
-            queryItems: [URLQueryItem(name: "runId", value: runId)],
-            body: StartPayload(
-                inputData: InputData(modelTier: modelTier, workspacePath: workspacePath)
-            )
+        let startBody = Components.Schemas.WorkflowStartRequest(
+            inputData: .init(modelTier: modelTier, workspacePath: workspacePath)
         )
+        _ = try await call { try await api.startWorkflow(
+            .init(
+                path: .init(id: id),
+                query: .init(runId: runId),
+                body: .json(startBody)
+            )
+        ) }
 
         // 3. Poll until the run reaches a terminal/suspended state.
         return try await pollWorkflowRun(id: id, runId: runId)
@@ -101,22 +109,17 @@ extension OmniAPIClient {
         approved: Bool,
         customTitle: String? = nil
     ) async throws -> WorkflowRunResult {
-        struct ResumeData: Encodable {
-            let approved: Bool
-            let customTitle: String?
-        }
-        struct Payload: Encodable {
-            let step: String
-            let resumeData: ResumeData
-        }
-        try await sendJSON(
-            "api/mastra/workflows/\(id)/resume",
-            queryItems: [URLQueryItem(name: "runId", value: runId)],
-            body: Payload(
-                step: stepId,
-                resumeData: ResumeData(approved: approved, customTitle: customTitle)
-            )
+        let body = Components.Schemas.WorkflowResumeRequest(
+            step: stepId,
+            resumeData: .init(approved: approved, customTitle: customTitle)
         )
+        _ = try await call { try await api.resumeWorkflow(
+            .init(
+                path: .init(id: id),
+                query: .init(runId: runId),
+                body: .json(body)
+            )
+        ) }
         return try await pollWorkflowRun(id: id, runId: runId)
     }
 
@@ -128,18 +131,12 @@ extension OmniAPIClient {
         attempts: Int = 120,
         intervalNanos: UInt64 = 500_000_000
     ) async throws -> WorkflowRunResult {
-        struct NativeRun: Decodable {
-            let runId: String?
-            let status: String?
-            let result: WorkflowRunOutput?
-            let payload: WorkflowSuspendPayload?
-            let error: String?
-        }
-        var last: NativeRun?
+        var last: Components.Schemas.WorkflowRunResponse?
         for attempt in 0..<attempts {
-            let run: NativeRun = try await request(
-                "api/mastra/workflows/\(id)/runs/\(runId)"
-            )
+            let output = try await call { try await api.getWorkflowRun(
+                .init(path: .init(id: id, runId: runId))
+            ) }
+            let run = try output.ok.body.json
             last = run
             let status = run.status ?? ""
             let terminal = ["success", "failed", "canceled", "cancelled",
@@ -171,133 +168,93 @@ extension OmniAPIClient {
     // MARK: - Mastra RAG Knowledge Base
 
     public func listRagDocuments(limit: Int = 100) async throws -> (stats: RagStats, documents: [RagDocumentSummary]) {
-        struct Response: Decodable {
-            let stats: RagStats
-            let documents: [RagDocumentSummary]
-        }
-        let decoded: Response = try await request(
-            "api/mastra/matrix/rag/documents",
-            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
-        )
+        let output = try await call { try await api.listRagDocuments(
+            .init(query: .init(limit: limit))
+        ) }
+        let decoded = try output.ok.body.json
         return (decoded.stats, decoded.documents)
     }
 
     public func ingestRagPath(path: String, recursive: Bool = true, maxFiles: Int = 60) async throws -> RagIngestPathResult {
-        struct Payload: Encodable {
-            let path: String
-            let recursive: Bool
-            let maxFiles: Int
+        let body = RagIngestRequest(path: path, recursive: recursive, maxFiles: maxFiles)
+        let output = try await call { try await api.ingestRag(.init(body: .json(body))) }
+        switch try output.ok.body.json {
+        case .RagIngestPathResult(let result):
+            return result
+        case .RagIngestTextResult:
+            throw URLError(.cannotParseResponse)
         }
-        return try await request(
-            "api/mastra/matrix/rag/ingest",
-            body: Payload(path: path, recursive: recursive, maxFiles: maxFiles)
-        )
     }
 
     public func ingestRagText(title: String, content: String, docType: String = "markdown") async throws -> RagIngestTextResult {
-        struct Payload: Encodable {
-            let title: String
-            let content: String
-            let docType: String
+        guard let parsedDocType = RagDocType(rawValue: docType) else {
+            throw OmniRequestValidationError(
+                field: "docType",
+                reason: "must be one of markdown, text, json, html"
+            )
         }
-        return try await request(
-            "api/mastra/matrix/rag/ingest",
-            body: Payload(title: title, content: content, docType: docType)
+        let body = RagIngestRequest(
+            title: title,
+            content: content,
+            docType: parsedDocType
         )
+        let output = try await call { try await api.ingestRag(.init(body: .json(body))) }
+        switch try output.ok.body.json {
+        case .RagIngestTextResult(let result):
+            return result
+        case .RagIngestPathResult:
+            throw URLError(.cannotParseResponse)
+        }
     }
 
     public func queryRag(query: String, topK: Int = 5) async throws -> [RagSearchHit] {
-        struct Payload: Encodable {
-            let query: String
-            let topK: Int
-        }
-        struct Response: Decodable {
-            let results: [RagSearchHit]
-        }
-        let response: Response = try await request(
-            "api/mastra/matrix/rag/query",
-            body: Payload(query: query, topK: topK)
-        )
-        return response.results
+        let body = RagQueryRequest(query: query, topK: topK)
+        let output = try await call { try await api.queryRag(.init(body: .json(body))) }
+        return try output.ok.body.json.results
     }
 
     public func deleteRagDocument(id: String) async throws {
-        // Document ids may contain `/` or `%` (e.g. path-like ids). Build the
-        // URL through `percentEncodedPath` so the id is encoded exactly once:
-        // `appendingPathComponent` would re-encode `%` (double encoding) and
-        // split `/` into path segments, making the delete 404 every time.
-        guard var components = URLComponents(
-            url: config.baseURL,
-            resolvingAgainstBaseURL: false
-        ) else {
-            throw URLError(.badURL)
-        }
-        let pathAllowedExcludingSlash = CharacterSet.urlPathAllowed.subtracting(
-            CharacterSet(charactersIn: "/")
-        )
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: pathAllowedExcludingSlash) ?? id
-        let basePath = components.percentEncodedPath.hasSuffix("/")
-            ? String(components.percentEncodedPath.dropLast())
-            : components.percentEncodedPath
-        components.percentEncodedPath = "\(basePath)/api/mastra/matrix/rag/documents/\(encoded)"
-        guard let url = components.url else {
-            throw URLError(.badURL)
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "DELETE"
-        applyAuth(&request)
-        let (data, response) = try await session.data(for: request)
-        try validateHTTP(response, data: data)
+        // Generated client path-parameter encoding percent-encodes the id
+        // exactly once, so document ids containing `/` or `%` stay a single
+        // path segment without double encoding.
+        _ = try await call { try await api.deleteRagDocument(.init(path: .init(id: id))) }
     }
 
     // MARK: - Mastra Agent Network, Evals & OTel Telemetry
 
     public func listNetworkAgents() async throws -> [SpecialistAgentInfo] {
-        struct Response: Decodable { let agents: [SpecialistAgentInfo] }
-        let response: Response = try await request("api/mastra/matrix/network/agents")
-        return response.agents
+        let output = try await call { try await api.listNetworkAgents(.init()) }
+        return try output.ok.body.json.agents
     }
 
     public func runNetworkTask(task: String, modelTier: ModelTier) async throws -> AgentNetworkRunResult {
-        struct Payload: Encodable {
-            let task: String
-            let modelTier: ModelTier
-        }
-        return try await request(
-            "api/mastra/matrix/network/run",
-            body: Payload(task: task, modelTier: modelTier)
-        )
+        let body = NetworkRunRequest(task: task, modelTier: modelTier)
+        let output = try await call { try await api.runNetworkTask(.init(body: .json(body))) }
+        return try output.ok.body.json
     }
 
     public func getEvalsSummary(limit: Int = 20) async throws -> EvalSummary {
-        return try await request(
-            "api/mastra/matrix/evals",
-            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
-        )
+        let output = try await call { try await api.getEvalsSummary(
+            .init(query: .init(limit: limit))
+        ) }
+        return try output.ok.body.json
     }
 
     /// Native observability traces (`GET /api/mastra/observability/traces`) plus
     /// the server's real observability configuration. Spans and the summary are
     /// decoded in their native Mastra shapes; nothing is synthesized client-side.
     public func getTelemetryTraces(limit: Int = 30) async throws -> (summary: TelemetrySummary, spans: [TelemetrySpanRecord]) {
-        struct NativeResponse: Decodable { let spans: [TelemetrySpanRecord]? }
-        struct ConfigResponse: Decodable {
-            let serviceName: String?
-            let otelEnabled: Bool?
-            let otlpEndpoint: String?
+        async let tracesOutput = try await call {
+            try await api.getTelemetryTraces(.init(query: .init(perPage: limit)))
+        }
+        async let configOutput = try await call {
+            try await api.getObservabilitySummary(.init())
         }
 
-        async let tracesRequest: NativeResponse = request(
-            "api/mastra/observability/traces",
-            queryItems: [URLQueryItem(name: "perPage", value: String(limit))]
-        )
-        async let configRequest: ConfigResponse = request(
-            "api/mastra/matrix/observability/summary"
-        )
-
-        let response = try await tracesRequest
-        let config = try await configRequest
-        let spans = response.spans ?? []
+        let traces = try await tracesOutput
+        let configOutputValue = try await configOutput
+        let spans = try traces.ok.body.json.spans ?? []
+        let config = try configOutputValue.ok.body.json
         let errorCount = spans.filter { $0.status == "error" }.count
         let avgDurationMs = spans.isEmpty
             ? 0
@@ -333,19 +290,16 @@ extension OmniAPIClient {
     /// Catalog of agent-server log files (manual-start combined log plus the
     /// launchd stdout/stderr pair). Mirrors client-sdk `getLogsCatalog`.
     public func getLogsCatalog() async throws -> LogsCatalog {
-        try await request("api/mastra/matrix/logs")
+        let output = try await call { try await api.getLogsCatalog(.init()) }
+        return try output.ok.body.json
     }
 
     /// Tail of one agent-server log stream. The server caps the window
     /// (at most 5000 lines, at least 50). Mirrors client-sdk `getLogTail`.
     public func getLogTail(stream: String, lines: Int = 500) async throws -> LogTailResponse {
-        return try await request(
-            "api/mastra/matrix/logs/tail",
-            queryItems: [
-                URLQueryItem(name: "stream", value: stream),
-                URLQueryItem(name: "lines", value: String(lines)),
-            ]
-        )
+        let output = try await call { try await api.getLogTail(
+            .init(query: .init(stream: stream, lines: lines))
+        ) }
+        return try output.ok.body.json
     }
-
 }

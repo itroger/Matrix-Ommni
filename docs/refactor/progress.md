@@ -150,6 +150,11 @@ Last updated: 2026-12-16
 - [x] AgentCoreKit 重构
   - **修改文件**: `apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/OmniAPIClient.swift`, `Networking/OmniAPIClient+Platform.swift`, `Networking/OmniAPIClient+Mastra.swift`, `OmniSessionStore.swift`, `Streaming/OmniSessionStore+SSE.swift`
   - **实际改动**: 将 960 行 `OmniAPIClient.swift` 按域拆分出 `Networking/OmniAPIClient+Platform.swift` 与 `OmniAPIClient+Mastra.swift`，将 1,057 行 `OmniSessionStore.swift` 中的 SSE 归约与分片状态机拆至 `Streaming/OmniSessionStore+SSE.swift`，严格保留 Swift 6 Strict Concurrency、`@MainActor` 边界及 100% 公共 API 兼容，未替换 EventSource。
+- [x] Swift OpenAPI Generator 替换手写 REST HTTP 客户端
+  - **修改文件**: `contracts/codegen/openapi.ts`, `contracts/codegen/generate.ts`, `contracts/README.md`, `apple-stack/Packages/AgentCoreKit/Package.swift`, `Sources/AgentCoreKit/OmniAPIClient.swift`, `Networking/OmniAPIClient+Platform.swift`, `Networking/OmniAPIClient+Mastra.swift`, `Networking/OmniHTTPMiddleware.swift`, `Sources/AgentCoreKit/openapi.json`, `Sources/AgentCoreKit/openapi-generator-config.yaml`, `Tests/AgentCoreKitTests/OmniAPIClientOpenAPITests.swift`
+  - **实际改动**: 从 `contracts/schemas/*.json` + 端点表统一生成 OpenAPI 3.1 文档与 generator 配置，构建期由 Swift OpenAPI Generator 生成 `Client`/Operations；`typeOverrides` 复用 `GeneratedContracts.swift`/`Contracts.swift` 中的 Swift DTO（补充 `Hashable` 满足生成器约束）；移除 `send/request/sendJSON/sendEmpty/makeURL/applyAuth/validateHTTP` 手写 HTTP 管线，通过 `OmniHTTPMiddleware` 统一 Bearer 认证与 `OmniAPIError`（状态码 + 响应体摘要）映射，并在 `call` 包装中还原 `ClientError` 下的 `OmniAPIError`/`URLError`/`CancellationError`；SSE 保留现有 `EventSource` 实现。
+  - **验证命令**: `bun contracts/codegen/generate.ts --check`, `swift test --package-path apple-stack/Packages/AgentCoreKit`, `swift build --package-path apple-stack/macOS-App`
+  - **验证结果**: Contracts 漂移检查通过；AgentCoreKit 50/50 测试通过（新增路径 id 单次编码、鉴权头、非 2xx 错误映射、幂等头发送测试）；macOS App 构建通过（顺带修复上一提交遗留的 `LauncherView` / `MainWorkbenchView` 回调参数顺序编译错误）。
 - [x] SwiftUI 重构
   - **实际改动**: 保持 macOS 与 iOS 共享 `AgentCoreKit` 状态机与 WKWebView 增量渲染协议，保留原生系统体验（注：Xcode 完整 `.app` / iOS Simulator 目标构建需在非沙盒宿主机环境验证）。
 - [x] CLI 重构

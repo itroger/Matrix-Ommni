@@ -63,7 +63,7 @@
 │       ├── web/                    # Vite + React 19 + Streamdown + Shiki + Monaco 工作台
 │       └── webview/                # WKWebView 渲染包（Vite + React 纯 SPA，离线打进 .app）
 ├── apple-stack/                    # Swift 6 Apple 原生双端
-│   ├── Packages/AgentCoreKit/      # Swift 6 共享核心库 (SSE 解析、REST API、@Observable 状态机)
+│   ├── Packages/AgentCoreKit/      # Swift 6 共享核心库 (OpenAPI 生成 REST 客户端、SSE 解析、@Observable 状态机)
 │   ├── macOS-App/                  # 主窗口 + NSPanel 悬浮窗 + .app 产物 (dist/Matrix Agent.app)
 │   └── iOS-App/                    # 语音输入、锁屏审批通知、ActivityKit 灵动岛
 └── infra/

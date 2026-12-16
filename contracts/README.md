@@ -5,13 +5,20 @@
 ## 生成流程
 
 ```
-contracts/schemas/*.json          ←—— 唯一真源（JSON Schema draft 2020-12）
+contracts/schemas/*.json              ←—— 唯一真源（JSON Schema draft 2020-12）
+contracts/codegen/openapi.ts          ←—— Matrix REST 端点表（方法 / 路径 / 参数 / 响应）
         │
-contracts/codegen/generate.ts     ←—— bun 运行，零依赖，双输出
+contracts/codegen/generate.ts         ←—— bun 运行，零依赖，统一生成
         ├─→ ts-stack/packages/shared-types/src/generated/contracts.ts   (Zod，保留运行时校验)
-        └─→ apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/GeneratedContracts.swift
-             (Codable & Sendable & Equatable，嵌套类型 / memberwise init 自动生成)
+        ├─→ apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/GeneratedContracts.swift
+        │    (Codable & Hashable & Sendable & Equatable，嵌套类型 / memberwise init 自动生成)
+        ├─→ apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/openapi.json
+        │    (OpenAPI 3.1，供 Swift OpenAPI Generator 构建期生成 REST 客户端)
+        └─→ apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/openapi-generator-config.yaml
+             (typeOverrides：复用 GeneratedContracts/Contracts 中的 Swift 线缆类型，不重复生成 DTO)
 ```
+
+Swift 端 `OmniAPIClient` 已改为调用构建期由 Swift OpenAPI Generator 生成的 `Client`（`openapi.json` + `openapi-generator-config.yaml`）；请求/响应类型通过 `typeOverrides` 直接复用现有 Swift 契约类型，认证与 `OmniAPIError` 映射由 `Networking/OmniHTTPMiddleware.swift` 统一处理。SSE 仍使用 `EventSource`（保持既有重连/重放语义，不通过生成客户端改造）。
 
 ```bash
 # 重新生成两端产物
@@ -21,7 +28,7 @@ bun contracts/codegen/generate.ts
 bun contracts/codegen/generate.ts --check
 ```
 
-**修改线缆类型时只改 schema，然后重新生成。** 不要手改 `generated/contracts.ts` 或 `GeneratedContracts.swift`（文件头有 DO NOT EDIT 标记）。
+**修改线缆类型时只改 schema，然后重新生成。** 不要手改 `generated/contracts.ts`、`GeneratedContracts.swift`、`openapi.json` 或 `openapi-generator-config.yaml`（文件头有 DO NOT EDIT 标记）。新增/调整 REST 端点时更新 `contracts/codegen/openapi.ts` 后重新生成。
 
 ## Schema 清单
 

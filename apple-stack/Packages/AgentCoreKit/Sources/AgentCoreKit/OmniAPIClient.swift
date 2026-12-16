@@ -1,4 +1,6 @@
 import Foundation
+import OpenAPIRuntime
+import OpenAPIURLSession
 
 public struct OmniServerConfiguration: Sendable, Equatable {
     public let baseURL: URL
@@ -68,8 +70,8 @@ public struct OmniAPIError: LocalizedError, Sendable, Equatable {
 public actor OmniAPIClient {
     public nonisolated let config: OmniServerConfiguration
     let session: URLSession
-    let decoder: JSONDecoder
-    let encoder: JSONEncoder
+    /// Generated REST client from `openapi.json` (Swift OpenAPI Generator).
+    nonisolated let api: Client
 
     /// Fixed identifiers used by the server's Matrix memory engine for the
     /// resource-scoped working-memory anchor thread.
@@ -80,26 +82,53 @@ public actor OmniAPIClient {
     public init(config: OmniServerConfiguration, session: URLSession = .shared) {
         self.config = config
         self.session = session
-        self.decoder = JSONDecoder()
-        self.encoder = JSONEncoder()
+        let transport = URLSessionTransport(
+            configuration: .init(
+                session: session,
+                httpBodyProcessingMode: .buffered
+            )
+        )
+        self.api = Client(
+            serverURL: config.baseURL,
+            transport: transport,
+            middlewares: [OmniHTTPMiddleware(authToken: config.authToken)]
+        )
     }
 
     public nonisolated func sseStream() -> OmniSSEStream {
         OmniSSEStream(config: config, session: session)
     }
 
+    /// Executes a generated OpenAPI operation and restores Matrix's public
+    /// error surface (`OmniAPIError` / `URLError` / `CancellationError`)
+    /// instead of leaking OpenAPIRuntime's `ClientError` wrapper.
+    nonisolated func call<T: Sendable>(
+        _ operation: @Sendable () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await operation()
+        } catch let error as ClientError {
+            throw Self.normalizedError(error)
+        }
+    }
+
+    private nonisolated static func normalizedError(_ error: ClientError) -> Error {
+        if let apiError = error.underlyingError as? OmniAPIError { return apiError }
+        if let urlError = error.underlyingError as? URLError { return urlError }
+        if error.underlyingError is CancellationError { return CancellationError() }
+        return error
+    }
+
     public func getHealth() async throws -> OmniHealthStatus {
-        try await request("health")
+        let output = try await call { try await api.getHealth(.init()) }
+        return try output.ok.body.json
     }
 
     public func listSessions(mode: InteractionMode? = nil) async throws -> [Session] {
-        struct Response: Decodable { let sessions: [Session] }
-        let queryItems = mode.map { [URLQueryItem(name: "mode", value: $0.rawValue)] }
-        let response: Response = try await request(
-            "api/mastra/matrix/sessions",
-            queryItems: queryItems
-        )
-        return response.sessions
+        let output = try await call { try await api.listSessions(
+            .init(query: .init(mode: mode?.rawValue))
+        ) }
+        return try output.ok.body.json.sessions
     }
 
     public func getSession(
@@ -110,13 +139,10 @@ public actor OmniAPIClient {
         activeStream: ActiveStreamSnapshot?,
         queuedTurns: [QueuedTurnSnapshot]?
     ) {
-        struct Response: Decodable {
-            let session: Session
-            let messages: [Message]
-            let activeStream: ActiveStreamSnapshot?
-            let queuedTurns: [QueuedTurnSnapshot]?
-        }
-        let decoded: Response = try await request("api/mastra/matrix/sessions/\(sessionId)")
+        let output = try await call { try await api.getSession(
+            .init(path: .init(sessionId: sessionId))
+        ) }
+        let decoded = try output.ok.body.json
         return (decoded.session, decoded.messages, decoded.activeStream, decoded.queuedTurns)
     }
 
@@ -126,50 +152,38 @@ public actor OmniAPIClient {
         workspacePath: String? = nil,
         modelTier: ModelTier = .local
     ) async throws -> Session {
-        struct Payload: Encodable {
-            let mode: InteractionMode
-            let title: String?
-            let workspacePath: String?
-            let modelTier: ModelTier
-        }
-        struct Response: Decodable { let session: Session }
-
-        let response: Response = try await request(
-            "api/mastra/matrix/sessions",
-            body: Payload(mode: mode, title: title, workspacePath: workspacePath, modelTier: modelTier)
+        let body = CreateSessionRequest(
+            mode: mode,
+            title: title,
+            workspacePath: workspacePath,
+            modelTier: modelTier
         )
-        return response.session
+        let output = try await call { try await api.createSession(.init(body: .json(body))) }
+        return try output.created.body.json.session
     }
 
     public func renameSession(sessionId: String, title: String) async throws -> Session {
-        struct Payload: Encodable { let title: String }
-        struct Response: Decodable { let session: Session }
-
-        let response: Response = try await request(
-            "api/mastra/matrix/sessions/\(sessionId)",
-            method: "PATCH",
-            body: Payload(title: title)
-        )
-        return response.session
+        let output = try await call { try await api.updateSession(
+            .init(
+                path: .init(sessionId: sessionId),
+                body: .json(UpdateSessionRequest(title: title))
+            )
+        ) }
+        return try output.ok.body.json.session
     }
 
     public func updateSessionWorkspace(sessionId: String, workspacePath: String) async throws -> Session {
-        struct Payload: Encodable { let workspacePath: String }
-        struct Response: Decodable { let session: Session }
-
-        let response: Response = try await request(
-            "api/mastra/matrix/sessions/\(sessionId)",
-            method: "PATCH",
-            body: Payload(workspacePath: workspacePath)
-        )
-        return response.session
+        let output = try await call { try await api.updateSession(
+            .init(
+                path: .init(sessionId: sessionId),
+                body: .json(UpdateSessionRequest(workspacePath: workspacePath))
+            )
+        ) }
+        return try output.ok.body.json.session
     }
 
     public func deleteSession(sessionId: String) async throws {
-        _ = try await send(
-            path: "api/mastra/matrix/sessions/\(sessionId)",
-            method: "DELETE"
-        )
+        _ = try await call { try await api.deleteSession(.init(path: .init(sessionId: sessionId))) }
     }
 
     public struct SendMessageResult: Sendable, Equatable {
@@ -220,24 +234,8 @@ public actor OmniAPIClient {
         attachments: [ChatAttachment]? = nil,
         clientRequestId: String? = nil
     ) async throws -> SendMessageResult {
-        struct Payload: Encodable {
-            let turnMode: TurnMode
-            let content: String
-            let platform: ClientPlatform
-            let modelTier: ModelTier?
-            let localModelId: String?
-            let cloudModelId: String?
-            let context: PromptContext?
-            let attachments: [ChatAttachment]?
-            let clientRequestId: String
-        }
-        struct Response: Decodable {
-            let accepted: Bool
-            let messageId: String
-            let deduplicated: Bool?
-        }
         let requestId = clientRequestId ?? UUID().uuidString
-        let payload = Payload(
+        let payload = SendMessageRequest(
             turnMode: turnMode,
             content: content,
             platform: platform,
@@ -256,11 +254,22 @@ public actor OmniAPIClient {
         var attempt = 0
         while true {
             do {
-                let response: Response = try await request(
-                    "api/mastra/matrix/sessions/\(sessionId)/messages",
-                    body: payload,
-                    headers: ["Idempotency-Key": requestId]
-                )
+                let output = try await call { try await api.sendMessage(
+                    .init(
+                        path: .init(sessionId: sessionId),
+                        headers: .init(idempotencyKey: requestId),
+                        body: .json(payload)
+                    )
+                ) }
+                let response: Components.Schemas.SendMessageResponse
+                switch output {
+                case .ok(let result):
+                    response = try result.body.json
+                case .accepted(let result):
+                    response = try result.body.json
+                case .undocumented(let statusCode, _):
+                    throw OmniAPIError(statusCode: statusCode)
+                }
                 return SendMessageResult(
                     messageId: response.messageId,
                     deduplicated: response.deduplicated ?? false
@@ -289,7 +298,6 @@ public actor OmniAPIClient {
     }
 
     public func abortSession(sessionId: String, messageId: String? = nil) async throws {
-        struct Payload: Encodable { let messageId: String }
         if let messageId {
             // A caller that supplied a target must supply a valid one; blank
             // targets must not fall through to an unconditional session stop.
@@ -300,32 +308,40 @@ public actor OmniAPIClient {
                     reason: "must be a non-empty string"
                 )
             }
-            try await sendJSON(
-                "api/mastra/matrix/sessions/\(sessionId)/abort",
-                body: Payload(messageId: trimmed)
-            )
+            _ = try await call { try await api.abortSession(
+                .init(
+                    path: .init(sessionId: sessionId),
+                    body: .json(.init(messageId: trimmed))
+                )
+            ) }
         } else {
-            try await sendEmpty("api/mastra/matrix/sessions/\(sessionId)/abort")
+            _ = try await call { try await api.abortSession(
+                .init(
+                    path: .init(sessionId: sessionId),
+                    body: .json(.init(messageId: nil))
+                )
+            ) }
         }
     }
 
     public func truncateSession(sessionId: String, deleteCount: Int) async throws {
-        struct Payload: Encodable { let deleteCount: Int }
-        try await sendJSON(
-            "api/mastra/matrix/sessions/\(sessionId)/truncate",
-            body: Payload(deleteCount: deleteCount)
-        )
+        _ = try await call { try await api.truncateSession(
+            .init(
+                path: .init(sessionId: sessionId),
+                body: .json(TruncateSessionRequest(deleteCount: deleteCount))
+            )
+        ) }
     }
 
     public func listWorkspaces(dir: String? = nil) async throws -> WorkspaceListResponse {
-        let queryItems = dir.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "dir", value: $0)] }
-        return try await request("api/mastra/matrix/workspaces", queryItems: queryItems)
+        let query = dir.flatMap { $0.isEmpty ? nil : $0 }
+        let output = try await call { try await api.listWorkspaces(.init(query: .init(dir: query))) }
+        return try output.ok.body.json
     }
 
     public func listPendingApprovals() async throws -> [ApprovalRequest] {
-        struct Response: Decodable { let approvals: [ApprovalRequest] }
-        let response: Response = try await request("api/mastra/matrix/approvals/pending")
-        return response.approvals
+        let output = try await call { try await api.listPendingApprovals(.init()) }
+        return try output.ok.body.json.approvals
     }
 
     public func submitApproval(
@@ -334,135 +350,17 @@ public actor OmniAPIClient {
         platform: ClientPlatform,
         reason: String? = nil
     ) async throws -> ApprovalRequest {
-        struct Payload: Encodable {
-            let decision: ApprovalDecision
-            let platform: ClientPlatform
-            let reason: String?
-        }
-        struct Response: Decodable { let approval: ApprovalRequest }
-
-        let response: Response = try await request(
-            "api/mastra/matrix/approvals/\(approvalId)/decision",
-            body: Payload(decision: decision, platform: platform, reason: reason)
+        let body = ApprovalDecisionRequest(
+            decision: decision,
+            platform: platform,
+            reason: reason
         )
-        return response.approval
-    }
-
-
-    // MARK: - Generic request plumbing
-
-    /// Builds, authorizes, sends and validates an HTTP request, returning the
-    /// raw response body. Every endpoint method funnels through this helper so
-    /// URL construction, bearer auth and error mapping cannot drift.
-    func send(
-        path: String,
-        method: String = "GET",
-        queryItems: [URLQueryItem]? = nil,
-        body: Data? = nil,
-        headers: [String: String] = [:]
-    ) async throws -> Data {
-        let url = try makeURL(path: path, queryItems: queryItems)
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
-        }
-        for (name, value) in headers {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        applyAuth(&request)
-        let (data, response) = try await session.data(for: request)
-        try validateHTTP(response, data: data)
-        return data
-    }
-
-    func request<T: Decodable>(
-        _ path: String,
-        method: String = "GET",
-        queryItems: [URLQueryItem]? = nil
-    ) async throws -> T {
-        let data = try await send(path: path, method: method, queryItems: queryItems)
-        return try decoder.decode(T.self, from: data)
-    }
-
-    func request<T: Decodable, Body: Encodable>(
-        _ path: String,
-        method: String = "POST",
-        queryItems: [URLQueryItem]? = nil,
-        body: Body,
-        headers: [String: String] = [:]
-    ) async throws -> T {
-        let data = try await send(
-            path: path,
-            method: method,
-            queryItems: queryItems,
-            body: try encoder.encode(body),
-            headers: headers
-        )
-        return try decoder.decode(T.self, from: data)
-    }
-
-    func sendJSON<Body: Encodable>(
-        _ path: String,
-        method: String = "POST",
-        queryItems: [URLQueryItem]? = nil,
-        body: Body
-    ) async throws {
-        _ = try await send(
-            path: path,
-            method: method,
-            queryItems: queryItems,
-            body: try encoder.encode(body)
-        )
-    }
-
-    func sendEmpty(
-        _ path: String,
-        method: String = "POST",
-        queryItems: [URLQueryItem]? = nil
-    ) async throws {
-        _ = try await send(
-            path: path,
-            method: method,
-            queryItems: queryItems,
-            body: Data("{}".utf8)
-        )
-    }
-
-    func makeURL(path: String, queryItems: [URLQueryItem]? = nil) throws -> URL {
-        let base = config.baseURL.appendingPathComponent(path)
-        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-            throw URLError(.badURL)
-        }
-        if let queryItems, !queryItems.isEmpty {
-            components.queryItems = queryItems
-        }
-        guard let url = components.url else {
-            throw URLError(.badURL)
-        }
-        return url
-    }
-
-    func applyAuth(_ request: inout URLRequest) {
-        if let token = config.authToken, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-    }
-
-    /// Throws `OmniAPIError` carrying the status code and (when available) the
-    /// response body snippet for non-2xx responses, so callers can show the
-    /// server's own error details instead of a generic connection error.
-    func validateHTTP(_ response: URLResponse, data: Data? = nil) throws {
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            var body: String?
-            if let data, !data.isEmpty, let text = String(data: data, encoding: .utf8) {
-                body = String(text.prefix(512))
-            }
-            throw OmniAPIError(statusCode: http.statusCode, body: body)
-        }
+        let output = try await call { try await api.submitApproval(
+            .init(
+                path: .init(approvalId: approvalId),
+                body: .json(body)
+            )
+        ) }
+        return try output.ok.body.json.approval
     }
 }
