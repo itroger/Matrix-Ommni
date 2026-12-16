@@ -847,11 +847,19 @@ export class SessionTurnQueue {
       let cancelError: unknown;
       try {
         if (turn.prepared) {
-          await Promise.allSettled([turn.prepared.catch(() => {})]);
+          await this.withStopTimeout(
+            Promise.allSettled([turn.prepared.catch(() => {})]),
+            this.abortGraceMs,
+            `Stop timed out waiting for persistence of turn ${messageId}`,
+          );
         }
         if (turn.cancelError) throw turn.cancelError;
         const ids = turn.persistedMessageId ? [turn.persistedMessageId] : [];
-        await this.cancelPersistedTurns(sessionId, ids);
+        await this.withStopTimeout(
+          this.cancelPersistedTurns(sessionId, ids),
+          this.abortGraceMs,
+          `Stop timed out cancelling queued turn ${messageId}`,
+        );
       } catch (err) {
         cancelError = err;
       } finally {
@@ -880,9 +888,18 @@ export class SessionTurnQueue {
       this.recordPreStartTimeout(active, settled);
       // A first message can be active while its durable insert is still in
       // flight. Wait for that preparation so a persistence cancellation
-      // failure is surfaced to the stop instead of silently succeeding.
+      // failure is surfaced to the stop instead of silently succeeding, but
+      // never wait forever on a blocked database write.
       if (active.turn.prepared) {
-        await active.turn.prepared.catch(() => {});
+        try {
+          await this.withStopTimeout(
+            active.turn.prepared.catch(() => {}),
+            this.abortGraceMs,
+            `Stop timed out waiting for persistence of turn ${active.messageId}`,
+          );
+        } catch (err) {
+          if (!active.turn.executionStarted) active.turn.cancelError ??= err;
+        }
       }
       if (this.active.get(sessionId)?.abortController === active.abortController) {
         this.active.delete(sessionId);
@@ -890,7 +907,7 @@ export class SessionTurnQueue {
       activeError = active.turn.cancelError ?? active.turn.finalStateError;
     } finally {
       try {
-        await this.deps.onSessionIdle(sessionId);
+        await this.runSessionIdleWithTimeout(sessionId);
       } finally {
         this.stopping.delete(sessionId);
         this.startNext(sessionId);
@@ -927,8 +944,15 @@ export class SessionTurnQueue {
       const value = await fn(aborted);
       // If startup recovery was still running, wait until it observes this stop
       // and durably cancels any pending queued rows for the session before we
-      // report the stop as complete.
-      if (recoveryAtStop) await recoveryAtStop.catch(() => {});
+      // report the stop as complete. A blocked recovery DB write must not hold
+      // the stop lock forever.
+      if (recoveryAtStop) {
+        await this.withStopTimeout(
+          recoveryAtStop.catch(() => {}),
+          this.abortGraceMs,
+          `Stop timed out waiting for crash recovery of session ${sessionId}`,
+        );
+      }
       const recoveryCancelled = this.recoveryStoppedSessions.get(sessionId) ?? 0;
       this.recoveryStoppedSessions.delete(sessionId);
       const recoveryError = this.recoveryStopErrors.get(sessionId);
@@ -938,9 +962,9 @@ export class SessionTurnQueue {
     } finally {
       // `fn` may need the live snapshot (e.g. to persist partial output), so
       // only release it after maintenance has finished. Always unblock the
-      // session even if the idle hook fails.
+      // session even if the idle hook fails or its database write hangs.
       try {
-        await this.deps.onSessionIdle(sessionId);
+        await this.runSessionIdleWithTimeout(sessionId);
       } finally {
         this.stopping.delete(sessionId);
       }
@@ -996,6 +1020,38 @@ export class SessionTurnQueue {
       if (state === "cancelled") turn.finalStateError = err;
       await this.reportTurnError(turn.sessionId, err);
     }
+  }
+
+  /**
+   * Bounds a stop-path await (database write, persistence preparation, idle
+   * cleanup) so a permanently blocked database call cannot keep the session
+   * in `stopping` forever. The timed-out promise may still settle later; race
+   * attaches rejection handlers so it never becomes unhandled.
+   */
+  private async withStopTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    message: string,
+  ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  private async runSessionIdleWithTimeout(sessionId: string): Promise<void> {
+    await this.withStopTimeout(
+      Promise.resolve().then(() => this.deps.onSessionIdle(sessionId)),
+      this.abortGraceMs,
+      `Stop timed out during session idle cleanup for ${sessionId}`,
+    );
   }
 
   /**
@@ -1058,13 +1114,37 @@ export class SessionTurnQueue {
         .map((turn) => turn.prepared)
         .filter((prepared): prepared is Promise<PreparedTurn> => Boolean(prepared));
       cleanupPromise = (async () => {
+        let prepareError: unknown;
+        let cancelCallError: unknown;
         try {
           // Wait for in-flight inserts to settle, then cancel every row they
           // may have persisted, so a restart cannot resurrect stopped prompts.
-          await Promise.allSettled(preparingTurns.map((prepared) => prepared.catch(() => {})));
+          // Both awaits are bounded: a permanently blocked database write must
+          // reject the stop instead of keeping the session in `stopping`.
+          if (preparingTurns.length > 0) {
+            try {
+              await this.withStopTimeout(
+                Promise.allSettled(preparingTurns.map((prepared) => prepared.catch(() => {}))),
+                this.abortGraceMs,
+                "Stop timed out waiting for queued turn persistence",
+              );
+            } catch (err) {
+              prepareError = err;
+            }
+          }
+          try {
+            await this.withStopTimeout(
+              this.cancelPersistedTurns(sessionId, persistedIds),
+              this.abortGraceMs,
+              "Stop timed out cancelling queued turns",
+            );
+          } catch (err) {
+            cancelCallError = err;
+          }
           const asyncCancelError = dropped.find((turn) => turn.cancelError)?.cancelError;
+          if (prepareError) throw prepareError;
           if (asyncCancelError) throw asyncCancelError;
-          await this.cancelPersistedTurns(sessionId, persistedIds);
+          if (cancelCallError) throw cancelCallError;
         } catch (err) {
           cancelError = err;
         } finally {
@@ -1091,12 +1171,29 @@ export class SessionTurnQueue {
     const activeSettled = this.waitForActiveSettlement(active);
     // The first prompt is active immediately while its durable insert is still
     // in flight. Wait for preparation so cancellation failures propagate to the
-    // stop request instead of being lost in the fire-and-forget enqueue path.
+    // stop request instead of being lost in the fire-and-forget enqueue path,
+    // but bound the wait so a blocked database insert cannot hang the stop.
     const activePrepared = active.turn.prepared
-      ? active.turn.prepared.catch(() => {})
-      : Promise.resolve();
-    const [settled] = await Promise.all([activeSettled, activePrepared, cleanupPromise]);
+      ? this.withStopTimeout(
+          active.turn.prepared.catch(() => {}),
+          this.abortGraceMs,
+          `Stop timed out waiting for persistence of turn ${active.messageId}`,
+        ).then(
+          () => true,
+          () => false,
+        )
+      : Promise.resolve(true);
+    const [settled, preparedSettled] = await Promise.all([
+      activeSettled,
+      activePrepared,
+      cleanupPromise,
+    ]);
     this.recordPreStartTimeout(active, settled);
+    if (!preparedSettled && !active.turn.executionStarted) {
+      active.turn.cancelError ??= new Error(
+        `Stop timed out before turn ${active.messageId} started`,
+      );
+    }
 
     if (this.active.get(sessionId)?.abortController === active.abortController) {
       this.active.delete(sessionId);

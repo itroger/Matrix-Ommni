@@ -1155,4 +1155,107 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     const activeMsg = h.dbMessages.find((m) => m.content === "active");
     expect(activeMsg?.metadata?.turnState).toBe("cancelled");
   });
+
+  test("stop times out instead of hanging when active persistence never settles", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const neverPersist = deferred<{ id: string }>();
+    const queue = new SessionTurnQueue(
+      {
+        ...baseDeps,
+        persistQueuedMessage: () => neverPersist.promise,
+      },
+      { abortGraceMs: 30, stopSettlePollMs: 5 },
+    );
+    const s1 = h.sessions.get("sess-1")!;
+    const pending = queue.enqueueDurable(s1, { content: "blocked", platform: "web" }, "t-a");
+    await tick();
+
+    await expect(queue.abort("sess-1")).rejects.toThrow(
+      "Stop timed out before turn t-a started",
+    );
+    expect(queue.isStopping("sess-1")).toBe(false);
+    // Keep the original enqueue request from surfacing as an unhandled rejection.
+    void pending.catch(() => {});
+  });
+
+  test("stop times out instead of hanging when queued persistence never settles", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const persistGate = deferred<void>();
+    const queue = new SessionTurnQueue(
+      {
+        ...baseDeps,
+        persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+          if (input.content === "blocked") await persistGate.promise;
+          return baseDeps.persistQueuedMessage!(
+            session,
+            input,
+            turnId,
+            clientRequestId,
+            options,
+          );
+        },
+      },
+      { abortGraceMs: 30, stopSettlePollMs: 5 },
+    );
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+    const pending = queue.enqueueDurable(
+      s1,
+      { content: "blocked", platform: "web" },
+      "t-b",
+    );
+    await tick();
+
+    await expect(queue.abort("sess-1")).rejects.toThrow(
+      "Stop timed out waiting for queued turn persistence",
+    );
+    expect(queue.isStopping("sess-1")).toBe(false);
+    void pending.catch(() => {});
+  });
+
+  test("stop times out instead of hanging when queued cancellation DB write never settles", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const neverDrop = deferred<void>();
+    const queue = new SessionTurnQueue(
+      {
+        ...baseDeps,
+        dropQueuedMessages: () => neverDrop.promise,
+      },
+      { abortGraceMs: 30, stopSettlePollMs: 5 },
+    );
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+    await queue.enqueueDurable(s1, { content: "queued", platform: "web" }, "t-b");
+
+    await expect(queue.abort("sess-1")).rejects.toThrow(
+      "Stop timed out cancelling queued turns",
+    );
+    expect(queue.isStopping("sess-1")).toBe(false);
+  });
+
+  test("stop times out instead of hanging when session idle DB cleanup never settles", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const neverIdle = deferred<void>();
+    const queue = new SessionTurnQueue(
+      {
+        ...baseDeps,
+        onSessionIdle: () => neverIdle.promise,
+      },
+      { abortGraceMs: 30, stopSettlePollMs: 5 },
+    );
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+
+    await expect(queue.abort("sess-1")).rejects.toThrow(
+      "Stop timed out during session idle cleanup",
+    );
+    expect(queue.isStopping("sess-1")).toBe(false);
+  });
 });
