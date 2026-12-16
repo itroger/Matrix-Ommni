@@ -69,15 +69,37 @@ Last updated: 2026-12-16
 
 ## Phase 2 - Mastra 原生化
 
-- [ ] 原生能力对照表
-- [ ] Engine 审查
-- [ ] Workflow 重构
-- [ ] Evals 重构
-- [ ] Memory 整理
-- [ ] Vector 兼容检查
-- [ ] API 收敛
-- [ ] Client SDK 重构
-- [ ] OpenCode 集成收敛
+- [x] 原生能力对照表
+  - **修改文件**: `docs/refactor/02-mastra-capability-matrix.md`
+  - **实际改动**: 逐一核对本地锁定的 `@mastra/*` 安装版本（`@mastra/core@1.89.0`, `@mastra/memory@1.43.0`, `@mastra/pg@1.40.0`, `@mastra/hono@1.7.31`, `@mastra/evals@1.10.13`, `@mastra/rag@2.8.3`, `@mastra/mcp@2.13.0`, `@mastra/client-js@1.65.0`），输出 13 个核心模块的能力对照表、替换策略、自定义保留原因与 HTTP API 收敛核查。
+- [x] Engine 审查
+  - **修改文件**: `ts-stack/packages/agent-server/src/guardrails/mastra-guardrails.ts`, `src/memory/mastra-memory.ts`, `src/evals/mastra-evals.ts`
+  - **实际改动**: 清理 `checkText` / `summarizeThread` / `evaluateTurn` 中的冗余闭包包装，确认所有保留的自定义适配层均具备明确 Matrix 业务价值（MLX 调度、安全边界、macOS 能力、多端协议）并符合 `AGENTS.md` 规则 15。
+- [x] Workflow 重构
+  - **修改文件**: `ts-stack/packages/agent-server/src/workflows/shared.ts`, `context-collector.ts`, `memory-archive.ts`, `daily-briefing.ts`, `workspace-audit.ts`, `iterative-research.ts`, `mastra-workflows.ts`
+  - **实际改动**: 将 1,178 行 `mastra-workflows.ts` 拆分为 5 个独立业务/子工作流模块及共享 helper，统一复用 Mastra `createWorkflow`/`createStep` 与原生持久化并保持全部 Workflow ID 与公共导出兼容。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/mastra-workflows.test.ts`
+  - **验证结果**: 7 pass / 0 fail。
+- [x] Evals 重构
+  - **修改文件**: `ts-stack/packages/agent-server/src/evals/scorers.ts`, `ts-stack/packages/agent-server/src/evals/mastra-evals.ts`
+  - **实际改动**: 将 1,492 行 `mastra-evals.ts` 按评估类型拆分出独立的 `scorers.ts`（预置 Code/LLM Scorers、自定义 `createScorer()` 与指标目录），保留 `MatrixEvalsEngine` 的云端优先/本地 MLX 低优先级 Judge 路由与 Mastra `scores` 持久化。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/mastra-evals.test.ts packages/agent-server/tests/mastra-guardrails-scorers-vnext.test.ts`
+  - **验证结果**: 15 pass / 0 fail。
+- [x] Memory 整理 & Vector 兼容检查
+  - **修改文件**: `ts-stack/packages/agent-server/src/memory/mastra-memory.ts`, `tests/mastra-memory.test.ts`
+  - **实际改动**: 源码核实 `@mastra/pg@1.40.0`、`@mastra/core@1.89.0` 与 `@mastra/memory@1.43.0`：确认 `Memory` 自动建索引未传 `vectorType`（需保留 10 行 `MatrixPgVector` 以支持 2304 维 `halfvec`），且 `TokenLimiterProcessor.countPromptMessageTokens()` 尚未支持 V3 `execution-denied` 与旧 MCP 未封装输出（需保留并导出 `MatrixTokenLimiter`）；补充 2 项完整回归测试覆盖 V2/V3、`execution-denied`、旧 MCP、截断及 `halfvec`。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/mastra-memory.test.ts`
+  - **验证结果**: 12 pass / 0 fail。
+- [x] API 收敛
+  - **实际改动**: 全量核查 51 条自定义路由，确认 Agents、Workflows、Memory、Voice STT/TTS、Scores、Datasets、Schedules、Observability 均已收敛至 `@mastra/hono` `MastraServer` 原生端点（`/api/mastra/*`），`/api/mastra/matrix/*` 仅保留 Matrix 业务与本机设备端点。
+- [x] Client SDK 重构
+  - **修改文件**: `ts-stack/packages/client-sdk/src/http.ts`, `mastra-client.ts`, `assets.ts`, `approvals.ts`, `sessions.ts`, `workspace.ts`, `rag.ts`, `voice.ts`, `streaming.ts`, `client.ts`, `index.ts`
+  - **实际改动**: 将 1,120 行单文件 `client-sdk/src/index.ts` 按业务域拆分为 10 个模块，引入统一 `MatrixClientError` 与全方法 `AbortSignal` 支持，继续通过 `@mastra/client-js` 处理原生 Mastra 能力，保持 100% 公共导出兼容。
+  - **验证命令**: `cd ts-stack/packages/client-sdk && bun run typecheck && bun test tests`
+  - **验证结果**: 16 pass / 0 fail，类型检查零错误。
+- [x] OpenCode 集成收敛
+  - **实际改动**: 核查 `opencode-engine.ts`、`delegate-opencode-tool.ts`、`opencode-routes.ts` 与 `coding-tools.ts`，确认普通 Chat/Code 统一走 Mastra 主循环（无第二套主 Agent Loop）、简单文件操作已复用 Mastra Tools、重度编程任务通过受审批/写锁保护的 Mastra Tools 委派。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/opencode-*.test.ts` + 全量 TS typecheck (`8/8` 包通过)、`contracts:check`、全量单元测试（`agent-server` 290 pass / 9 skip，其余包全绿；仅 3 个沙盒 `realpath '/private'` EPERM 已知限制）与 `web`/`webview` 生产构建。
 
 ## Phase 3 - 推理与数据库
 

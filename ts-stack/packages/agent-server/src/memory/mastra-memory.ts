@@ -66,7 +66,20 @@ function countablePromptPart<Part extends PromptPart>(part: Part): Part | ToolRe
   };
 }
 
-class MatrixTokenLimiter extends TokenLimiterProcessor {
+/**
+ * Compatibility subclass of `@mastra/core/processors` `TokenLimiterProcessor`.
+ *
+ * Verified against `@mastra/core@1.89.0`:
+ * - `TokenLimiterProcessor.countPromptMessageTokens()` handles `text`,
+ *   `error-text`, `json`, and `error-json` `tool-result` outputs, then falls
+ *   through to `for (const entry of part.output.value)` assuming a `content`
+ *   array. When V3 `{ type: "execution-denied", reason? }` (no `.value` array)
+ *   or legacy unwrapped MCP tool results arrive in prompt history, the native
+ *   processor throws `TypeError: part.output.value is not iterable`.
+ * - Re-audit on Mastra upgrade (AGENTS.md Rule 16); delete once native
+ *   `TokenLimiterProcessor` handles `execution-denied` and legacy results.
+ */
+export class MatrixTokenLimiter extends TokenLimiterProcessor {
   override async processLLMRequest(args: ProcessLLMRequestArgs) {
     const originals = new Map<PromptMessage, PromptMessage>();
     function mapParts(message: PromptMessage, transform: typeof countablePromptPart): PromptMessage {
@@ -247,11 +260,19 @@ export function createMatrixMastraStorage(
 }
 
 /**
- * `PgVector` subclass that automatically selects `halfvec` when `dimension > 2000`.
+ * Minimal `PgVector` subclass that automatically selects `halfvec` when
+ * `dimension > 2000`.
  *
- * PostgreSQL's pgvector extension caps HNSW/IVFFlat indexes on full-precision
- * `vector` columns at 2,000 dimensions, whereas `halfvec` supports up to 4,000
- * dimensions (needed for local EmbeddingGemma-2's 2,304-dim embeddings).
+ * Verified against `@mastra/pg@1.40.0`, `@mastra/core@1.89.0`, and
+ * `@mastra/memory@1.43.0`:
+ * - While `PgVector.createIndex()` natively accepts `vectorType: "halfvec"`,
+ *   its default is `"vector"` and `@mastra/core` / `@mastra/memory` internal
+ *   semantic-recall and observation index creation calls `vector.createIndex()`
+ *   without passing `vectorType`.
+ * - PostgreSQL pgvector caps HNSW/IVFFlat indexes on `vector` columns at 2,000
+ *   dimensions, whereas `halfvec` supports up to 4,000 dimensions (required for
+ *   local EmbeddingGemma-2's 2,304-dim embeddings).
+ * - Re-audit on Mastra upgrade (AGENTS.md Rule 16).
  */
 export class MatrixPgVector extends PgVector {
   override async createIndex(params: Parameters<PgVector["createIndex"]>[0]): Promise<void> {
@@ -780,19 +801,16 @@ export class MatrixMemoryEngine {
       throw new Error("No language model available to summarize thread");
     }
 
-    const run = async () =>
-      this.memory.summarizeThread({
-        threadId,
-        resourceId: this.resourceId,
-        model,
-        instructions:
-          options?.instructions ??
-          "Produce a concise, structured summary of this conversation covering key topics, decisions, user preferences, and open action items.",
-        ...(options?.lastMessages !== undefined ? { lastMessages: options.lastMessages } : {}),
-        ...(options?.maxInputTokens !== undefined ? { maxInputTokens: options.maxInputTokens } : {}),
-      });
-
-    return run();
+    return this.memory.summarizeThread({
+      threadId,
+      resourceId: this.resourceId,
+      model,
+      instructions:
+        options?.instructions ??
+        "Produce a concise, structured summary of this conversation covering key topics, decisions, user preferences, and open action items.",
+      ...(options?.lastMessages !== undefined ? { lastMessages: options.lastMessages } : {}),
+      ...(options?.maxInputTokens !== undefined ? { maxInputTokens: options.maxInputTokens } : {}),
+    });
   }
 
   /** Waits for any background `@mastra/memory` work (e.g. vector cleanup) to settle. */

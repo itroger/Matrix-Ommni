@@ -22,6 +22,7 @@ import {
   MATRIX_WORKING_MEMORY_TEMPLATE,
   MatrixMemoryEngine,
   MatrixPgVector,
+  MatrixTokenLimiter,
   createMastraEmbeddingModel,
 } from "../src/memory/mastra-memory.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
@@ -568,5 +569,89 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
 
     // Keep unused engine variable referenced cleanly
     expect(engine.getStatus().engine).toBe("@mastra/memory");
+  });
+
+  test("MatrixPgVector honors explicit vectorType while defaulting >2000 dims to halfvec", async () => {
+    const captured: Array<{ indexName: string; dimension: number; vectorType?: string }> = [];
+    const originalCreateIndex = PgVector.prototype.createIndex;
+    PgVector.prototype.createIndex = async function (params: any) {
+      captured.push(params);
+    };
+    try {
+      const vec = new MatrixPgVector({
+        id: "test-pg-vec-explicit",
+        connectionString: "postgresql://localhost:5432/matrix_test",
+      });
+      await vec.createIndex({ indexName: "idx_explicit_halfvec", dimension: 1536, vectorType: "halfvec" });
+      await vec.createIndex({ indexName: "idx_auto_halfvec", dimension: 2304 });
+      await vec.disconnect().catch(() => {});
+    } finally {
+      PgVector.prototype.createIndex = originalCreateIndex;
+    }
+
+    expect(captured[0]?.vectorType).toBe("halfvec");
+    expect(captured[1]?.vectorType).toBe("halfvec");
+  });
+
+  test("MatrixTokenLimiter handles V2/V3 tool-results, execution-denied, legacy MCP outputs, and contiguous truncation", async () => {
+    const limiter = new MatrixTokenLimiter({ limit: 400, trimMode: "contiguous" });
+
+    // 1. V3 execution-denied + V2 text/json + legacy unwrapped MCP tool result
+    const deniedOutput = { type: "execution-denied", reason: "User rejected shell command" };
+    const prompt: any[] = [
+      { role: "system", content: "You are Matrix." },
+      {
+        role: "user",
+        content: [{ type: "text", text: "Run a check and read legacy history." }],
+      },
+      {
+        role: "assistant",
+        content: [
+          { type: "tool-call", toolCallId: "tc-legacy", toolName: "apple_notes_list", input: {} },
+          { type: "tool-call", toolCallId: "tc-v2", toolName: "git_status", input: {} },
+          { type: "tool-call", toolCallId: "tc-denied", toolName: "shell_exec", input: { cmd: "rm -rf /tmp/x" } },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          // Legacy unwrapped MCP output (raw object without { type, value } envelope)
+          { type: "tool-result", toolCallId: "tc-legacy", toolName: "apple_notes_list", output: { notes: ["A", "B"] } },
+          // Standard V2 json output
+          { type: "tool-result", toolCallId: "tc-v2", toolName: "git_status", output: { type: "json", value: { clean: true } } },
+          // V3 execution-denied output (would throw in native @mastra/core@1.89.0 TokenLimiterProcessor)
+          { type: "tool-result", toolCallId: "tc-denied", toolName: "shell_exec", output: deniedOutput },
+        ],
+      },
+      {
+        role: "user",
+        content: [{ type: "text", text: "Thanks!" }],
+      },
+    ];
+
+    const res = await limiter.processLLMRequest({ prompt } as any);
+    expect(res?.prompt).toBeDefined();
+    const toolMsg = res!.prompt.find((m: any) => m.role === "tool") as any;
+    expect(toolMsg).toBeDefined();
+    // Legacy unwrapped output normalized to { type: "json", value }
+    expect(toolMsg.content[0].output).toEqual({ type: "json", value: { notes: ["A", "B"] } });
+    // Standard V2 output untouched
+    expect(toolMsg.content[1].output).toEqual({ type: "json", value: { clean: true } });
+    // V3 execution-denied restored to original shape (not replaced with error-text)
+    expect(toolMsg.content[2].output).toEqual(deniedOutput);
+
+    // 2. Contiguous truncation drops oldest turns while keeping recent turns within budget
+    const tightLimiter = new MatrixTokenLimiter({ limit: 90, trimMode: "contiguous" });
+    const longPrompt: any[] = [
+      { role: "system", content: "Sys." },
+      { role: "user", content: [{ type: "text", text: "Old message ".repeat(80) }] },
+      { role: "assistant", content: [{ type: "text", text: "Old reply ".repeat(80) }] },
+      { role: "user", content: [{ type: "text", text: "Latest short question" }] },
+    ];
+    const trimmed = await tightLimiter.processLLMRequest({ prompt: longPrompt } as any);
+    expect(trimmed?.prompt).toBeDefined();
+    expect(trimmed!.prompt.length).toBeLessThan(longPrompt.length);
+    const lastMsg = trimmed!.prompt[trimmed!.prompt.length - 1] as any;
+    expect(lastMsg.content[0].text).toBe("Latest short question");
   });
 });

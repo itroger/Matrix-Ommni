@@ -532,113 +532,109 @@ export class MatrixGuardrailsEngine {
    * without invoking an LLM chat turn.
    */
   async checkText(params: GuardrailCheckParams): Promise<GuardrailCheckResult> {
-    const runCheck = async (): Promise<GuardrailCheckResult> => {
-      const startedAt = Date.now();
-      const buildOptions: GuardrailBuildOptions = {
-        disableLLM: !params.includeLLM,
-        ...(params.presets ? { presets: params.presets } : {}),
-        ...(params.strategy && params.phase === "input"
-          ? { inputRegexStrategy: params.strategy }
-          : {}),
-        ...(params.strategy && params.phase === "output"
-          ? { outputRegexStrategy: params.strategy }
-          : {}),
-      };
-
-      const processors =
-        params.phase === "input"
-          ? this.buildInputProcessors(buildOptions)
-          : this.buildOutputProcessors(buildOptions);
-
-      const messageList = new MessageList();
-      const role = params.phase === "input" ? "user" : "assistant";
-      messageList.add(
-        {
-          id: `guardrail-check-${crypto.randomUUID()}`,
-          role,
-          createdAt: new Date(),
-          content: {
-            format: 2,
-            parts: [{ type: "text", text: params.text }],
-          },
-        } as MastraDBMessage,
-        params.phase === "input" ? "input" : "response",
-      );
-
-      const processorsRun = processors.map((p) => (p as Processor).id ?? "unknown-processor");
-      const runner = new ProcessorRunner({
-        inputProcessors: params.phase === "input" ? (processors as InputProcessorOrWorkflow[]) : [],
-        outputProcessors:
-          params.phase === "output" ? (processors as OutputProcessorOrWorkflow[]) : [],
-        logger: new ConsoleLogger({ name: "matrix-guardrails-dryrun", level: "error" }),
-        agentName: "matrix-guardrails-dryrun",
-      });
-
-      let resultMessageList: MessageList;
-      try {
-        resultMessageList =
-          params.phase === "input"
-            ? await runner.runInputProcessors(messageList)
-            : await runner.runOutputProcessors(messageList);
-      } catch (err) {
-        if (err instanceof TripWire) {
-          const trippedProcessorId = err.processorId ?? processorsRun[0] ?? "guardrails";
-          const retry = err.options?.retry;
-          const metadata = err.options?.metadata;
-          const tripwire: GuardrailTripwireInfo = {
-            reason: err.message,
-            processorId: trippedProcessorId,
-            ...(retry !== undefined ? { retry } : {}),
-            ...(metadata !== undefined ? { metadata } : {}),
-          };
-          this.recordEvent({
-            phase: params.phase,
-            kind: "tripwire",
-            processorId: trippedProcessorId,
-            sessionId: params.sessionId,
-            reason: err.message,
-            retry,
-            metadata,
-          });
-          return {
-            phase: params.phase,
-            allowed: false,
-            originalText: params.text,
-            transformedText: extractMessageText(messageList.get.all.db()[0]),
-            modified: true,
-            tripwire,
-            processorsRun,
-            durationMs: Date.now() - startedAt,
-          };
-        }
-        throw err;
-      }
-
-      const currentMessages = resultMessageList.get.all.db();
-      const transformedText = extractMessageText(currentMessages[0]);
-      const modified = transformedText !== params.text;
-
-      if (modified) {
-        this.recordEvent({
-          phase: params.phase,
-          kind: "redaction",
-          processorId: processorsRun[processorsRun.length - 1] ?? "guardrails",
-          sessionId: params.sessionId,
-          reason: `Content transformed during ${params.phase} guardrail check`,
-        });
-      }
-
-      return {
-        phase: params.phase,
-        allowed: true,
-        originalText: params.text,
-        transformedText,
-        modified,
-        processorsRun,
-        durationMs: Date.now() - startedAt,
-      };
+    const startedAt = Date.now();
+    const buildOptions: GuardrailBuildOptions = {
+      disableLLM: !params.includeLLM,
+      ...(params.presets ? { presets: params.presets } : {}),
+      ...(params.strategy && params.phase === "input"
+        ? { inputRegexStrategy: params.strategy }
+        : {}),
+      ...(params.strategy && params.phase === "output"
+        ? { outputRegexStrategy: params.strategy }
+        : {}),
     };
 
-    return runCheck();
+    const processors =
+      params.phase === "input"
+        ? this.buildInputProcessors(buildOptions)
+        : this.buildOutputProcessors(buildOptions);
+
+    const messageList = new MessageList();
+    const role = params.phase === "input" ? "user" : "assistant";
+    messageList.add(
+      {
+        id: `guardrail-check-${crypto.randomUUID()}`,
+        role,
+        createdAt: new Date(),
+        content: {
+          format: 2,
+          parts: [{ type: "text", text: params.text }],
+        },
+      } as MastraDBMessage,
+      params.phase === "input" ? "input" : "response",
+    );
+
+    const processorsRun = processors.map((p) => (p as Processor).id ?? "unknown-processor");
+    const runner = new ProcessorRunner({
+      inputProcessors: params.phase === "input" ? (processors as InputProcessorOrWorkflow[]) : [],
+      outputProcessors:
+        params.phase === "output" ? (processors as OutputProcessorOrWorkflow[]) : [],
+      logger: new ConsoleLogger({ name: "matrix-guardrails-dryrun", level: "error" }),
+      agentName: "matrix-guardrails-dryrun",
+    });
+
+    let resultMessageList: MessageList;
+    try {
+      resultMessageList =
+        params.phase === "input"
+          ? await runner.runInputProcessors(messageList)
+          : await runner.runOutputProcessors(messageList);
+    } catch (err) {
+      if (err instanceof TripWire) {
+        const trippedProcessorId = err.processorId ?? processorsRun[0] ?? "guardrails";
+        const retry = err.options?.retry;
+        const metadata = err.options?.metadata;
+        const tripwire: GuardrailTripwireInfo = {
+          reason: err.message,
+          processorId: trippedProcessorId,
+          ...(retry !== undefined ? { retry } : {}),
+          ...(metadata !== undefined ? { metadata } : {}),
+        };
+        this.recordEvent({
+          phase: params.phase,
+          kind: "tripwire",
+          processorId: trippedProcessorId,
+          sessionId: params.sessionId,
+          reason: err.message,
+          retry,
+          metadata,
+        });
+        return {
+          phase: params.phase,
+          allowed: false,
+          originalText: params.text,
+          transformedText: extractMessageText(messageList.get.all.db()[0]),
+          modified: true,
+          tripwire,
+          processorsRun,
+          durationMs: Date.now() - startedAt,
+        };
+      }
+      throw err;
+    }
+
+    const currentMessages = resultMessageList.get.all.db();
+    const transformedText = extractMessageText(currentMessages[0]);
+    const modified = transformedText !== params.text;
+
+    if (modified) {
+      this.recordEvent({
+        phase: params.phase,
+        kind: "redaction",
+        processorId: processorsRun[processorsRun.length - 1] ?? "guardrails",
+        sessionId: params.sessionId,
+        reason: `Content transformed during ${params.phase} guardrail check`,
+      });
+    }
+
+    return {
+      phase: params.phase,
+      allowed: true,
+      originalText: params.text,
+      transformedText,
+      modified,
+      processorsRun,
+      durationMs: Date.now() - startedAt,
+    };
   }
 }
