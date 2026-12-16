@@ -189,9 +189,6 @@ function createHarness(options?: {
   const app = new Hono();
   registerMastraRoutes(app, "/api/mastra/matrix", {
     store: store as any,
-    memoryEngine: memoryEngine as any,
-    guardrailsEngine,
-    workflowEngine: {} as any,
     ragEngine: {} as any,
     networkEngine: {} as any,
     evalsEngine,
@@ -361,8 +358,8 @@ describe("Mastra Guardrails (@mastra/core/processors Input & Output Processors)"
     expect(guardrailsEngine.getStatus().stats.tripwires).toBeGreaterThanOrEqual(1);
   });
 
-  test("REST routes expose GET /api/mastra/matrix/guardrails/status and POST /api/mastra/matrix/guardrails/check", async () => {
-    const { app } = createHarness({
+  test("MatrixGuardrailsEngine reports active processors and redacts PII via checkText", async () => {
+    const { guardrailsEngine } = createHarness({
       env: {
         GUARDRAILS_ENABLED: "true",
         GUARDRAILS_INPUT_REGEX_STRATEGY: "redact",
@@ -370,28 +367,20 @@ describe("Mastra Guardrails (@mastra/core/processors Input & Output Processors)"
       },
     });
 
-    const statusRes = await app.request("/api/mastra/matrix/guardrails/status");
-    expect(statusRes.status).toBe(200);
-    const statusBody = (await statusRes.json()) as any;
+    const statusBody = guardrailsEngine.getStatus();
     expect(statusBody.enabled).toBe(true);
-    expect(statusBody.activeInputProcessors.some((p: any) => p.id === "unicode-normalizer")).toBe(
+    expect(statusBody.activeInputProcessors.some((p) => p.id === "unicode-normalizer")).toBe(
       true,
     );
-    expect(statusBody.activeInputProcessors.some((p: any) => p.id === "regex-filter")).toBe(true);
-    expect(statusBody.activeOutputProcessors.some((p: any) => p.id === "regex-filter")).toBe(true);
+    expect(statusBody.activeInputProcessors.some((p) => p.id === "regex-filter")).toBe(true);
+    expect(statusBody.activeOutputProcessors.some((p) => p.id === "regex-filter")).toBe(true);
 
-    const checkRes = await app.request("/api/mastra/matrix/guardrails/check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        phase: "input",
-        text: "Contact bob@example.com for details",
-        presets: ["pii"],
-        strategy: "redact",
-      }),
+    const checkBody = await guardrailsEngine.checkText({
+      phase: "input",
+      text: "Contact bob@example.com for details",
+      presets: ["pii"],
+      strategy: "redact",
     });
-    expect(checkRes.status).toBe(200);
-    const checkBody = (await checkRes.json()) as any;
     expect(checkBody.allowed).toBe(true);
     expect(checkBody.modified).toBe(true);
     expect(checkBody.transformedText).not.toContain("bob@example.com");
@@ -458,30 +447,18 @@ describe("Mastra New Scorers (@mastra/core/evals & @mastra/evals)", () => {
     expect(ratioSampling.responseConciseness?.sampling).toEqual({ type: "ratio", rate: 0.25 });
   });
 
-  test("REST route POST /api/mastra/matrix/scorers/:id/run executes a manual scorer run", async () => {
-    const { app } = createHarness();
+  test("evalsEngine.runScorerById executes registered scorers and rejects unknown scorer IDs", async () => {
+    const { evalsEngine } = createHarness();
 
-    // Scorer listing (GET /api/v1/scorers) is covered natively by @mastra/hono
-    // at /api/mastra/scores/scorers; the Matrix listing route was deleted.
-
-    const runRes = await app.request("/api/mastra/matrix/scorers/codeBlockValidity/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        input: "Return a JSON object",
-        output: '```json\n{"status":"ok"}\n```',
-      }),
+    const runBody = await evalsEngine.runScorerById("codeBlockValidity", {
+      input: "Return a JSON object",
+      output: '```json\n{"status":"ok"}\n```',
     });
-    expect(runRes.status).toBe(200);
-    const runBody = (await runRes.json()) as any;
     expect(runBody.scorerId).toBe("matrix-code-block-validity");
     expect(runBody.score).toBe(1);
 
-    const notFoundRes = await app.request("/api/mastra/matrix/scorers/does-not-exist/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: "hi", output: "hello" }),
-    });
-    expect(notFoundRes.status).toBe(404);
+    await expect(
+      evalsEngine.runScorerById("does-not-exist", { input: "hi", output: "hello" }),
+    ).rejects.toThrow("not found");
   });
 });

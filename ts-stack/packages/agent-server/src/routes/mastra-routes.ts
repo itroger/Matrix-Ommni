@@ -1,44 +1,19 @@
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { z } from "zod";
 import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import {
-  EvalsBatchRequestSchema,
-  EvalsRunRequestSchema,
   NetworkRunRequestSchema,
   RagIngestRequestSchema,
   RagQueryRequestSchema,
 } from "@matrix-agent/shared-types";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
-import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
-import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 
-const GuardrailCheckRequestSchema = z.object({
-  phase: z.enum(["input", "output"]).default("input"),
-  text: z.string().min(1).max(100_000),
-  presets: z.array(z.enum(["pii", "secrets", "urls"])).optional(),
-  strategy: z.enum(["off", "warn", "redact", "block"]).optional(),
-  includeLLM: z.boolean().optional(),
-  sessionId: z.string().trim().min(1).optional(),
-});
-
-const RunScorerRequestSchema = z.object({
-  input: z.string().min(1).max(100_000),
-  output: z.string().min(1).max(100_000),
-  groundTruth: z.string().max(100_000).optional(),
-  context: z.union([z.string(), z.array(z.string())]).optional(),
-  sourceText: z.string().max(100_000).optional(),
-  referenceTone: z.string().max(500).optional(),
-});
-
 export interface MastraRoutesDeps {
   store: MatrixPostgresStore;
   config?: Pick<CoreConfig, "OBSERVABILITY_ENABLED" | "OBSERVABILITY_OTLP_ENDPOINT" | "OBSERVABILITY_SERVICE_NAME">;
-  memoryEngine?: MatrixMemoryEngine;
-  guardrailsEngine?: MatrixGuardrailsEngine;
   ragEngine: MatrixRagEngine;
   networkEngine: MatrixAgentNetworkEngine;
   evalsEngine: MatrixEvalsEngine;
@@ -49,24 +24,15 @@ export interface MastraRoutesDeps {
  * Registers Matrix-specific REST routes under the `@mastra/hono` API prefix
  * (default `/api/mastra/matrix/*`).
  *
- * Capabilities that overlap the native `@mastra/hono` `MastraServer` surface
- * (agents generate/stream/vnext/network, memory status/working-memory/search/threads,
- * workflow listing/runs/start/stream/resume/watch/cancel, voice speakers/stt/tts,
- * scorer listing) are served natively at `{MASTRA_API_PREFIX}/agents|memory|workflows|scores`
- * and are intentionally NOT re-registered here. What remains are the Matrix-only
- * semantics:
- * - Cached VNext stream replay (`{basePath}/agent/streams/*`)
- * - Thread summarization (`{basePath}/memory/threads/:id/summarize`)
- * - RAG Knowledge Base (`{basePath}/rag/*`)
+ * Capabilities covered by the native `@mastra/hono` `MastraServer` surface
+ * (agents, memory, workflows, scores, datasets, schedules, voice speakers/stt/tts,
+ * logs, observability traces) are served natively at `{MASTRA_API_PREFIX}/*`.
+ * Only Matrix-specific business endpoints consumed by clients remain here:
+ * - Observability config summary (`{basePath}/observability/summary`)
+ * - Local RAG Knowledge Base (`{basePath}/rag/*`)
  * - Agent Network Matrix orchestration (`{basePath}/network/agents|run|stream`)
- * - Evals pipeline (`{basePath}/evals/*`)
+ * - Evals summary (`{basePath}/evals`)
  * - Voice engine status (`{basePath}/voice/status`)
- * - Guardrails (`{basePath}/guardrails/*`)
- * - Manual scorer runs (`{basePath}/scorers/:id/run`)
- *
- * Traces, logs, scores, and flush are served natively by the mounted
- * `@mastra/hono` `MastraServer` adapter (`{MASTRA_API_PREFIX}/observability/*`)
- * backed by the Mastra v1 native `Observability` subsystem.
  */
 export function registerMastraRoutes(
   app: Hono,
@@ -74,8 +40,6 @@ export function registerMastraRoutes(
   deps: MastraRoutesDeps,
 ): void {
   const {
-    memoryEngine,
-    guardrailsEngine,
     ragEngine,
     networkEngine,
     evalsEngine,
@@ -89,42 +53,6 @@ export function registerMastraRoutes(
       otelEnabled: config?.OBSERVABILITY_ENABLED ?? false,
       otlpEndpoint: config?.OBSERVABILITY_OTLP_ENDPOINT ?? null,
     });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra Memory (@mastra/memory — thread summarization)
-  //
-  // Memory status, Working Memory reads/writes, semantic recall, thread listing,
-  // and thread deletion are served natively at `{MASTRA_API_PREFIX}/memory/*`.
-  // ---------------------------------------------------------------------------
-  app.post(`${basePath}/memory/threads/:id/summarize`, async (c) => {
-    if (!memoryEngine) {
-      return c.json({ error: "@mastra/memory engine is not configured" }, 503);
-    }
-    const threadId = c.req.param("id");
-    const body = (await c.req.json().catch(() => ({}))) as {
-      modelTier?: "local" | "cloud-fast";
-      instructions?: string;
-      lastMessages?: number;
-    };
-    try {
-      const result = await memoryEngine.summarizeThread(threadId, {
-        modelTier: body.modelTier,
-        instructions: body.instructions,
-        lastMessages: body.lastMessages,
-      });
-      return c.json({
-        threadId,
-        summary: result.summary,
-        extracted: result.extracted,
-        usage: result.usage,
-      });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Failed to summarize thread" },
-        500,
-      );
-    }
   });
 
   // ---------------------------------------------------------------------------
@@ -213,40 +141,6 @@ export function registerMastraRoutes(
         count: results.length,
         results,
       });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
-  });
-
-  app.get(`${basePath}/rag/graph`, (c) => {
-    return c.json(ragEngine.getGraphStats());
-  });
-
-  app.post(`${basePath}/rag/graph/rebuild`, async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      threshold?: number;
-      maxNodes?: number;
-      sourcePrefix?: string;
-    };
-    const threshold =
-      typeof body.threshold === "number" && body.threshold >= 0 && body.threshold <= 1
-        ? body.threshold
-        : undefined;
-    const maxNodes =
-      typeof body.maxNodes === "number" && Number.isInteger(body.maxNodes) && body.maxNodes >= 1
-        ? Math.min(body.maxNodes, 5000)
-        : undefined;
-    const sourcePrefix =
-      typeof body.sourcePrefix === "string" && body.sourcePrefix.trim()
-        ? body.sourcePrefix.trim()
-        : undefined;
-
-    try {
-      const stats = await ragEngine.buildGraph({ threshold, maxNodes, sourcePrefix });
-      return c.json(stats);
     } catch (err) {
       return c.json(
         { error: err instanceof Error ? err.message : String(err) },
@@ -368,59 +262,12 @@ export function registerMastraRoutes(
   // the raw Mastra `supervisor.network()` routing loop.
 
   // ---------------------------------------------------------------------------
-  // Mastra Evals (@mastra/evals LLM-Judge Metrics & Batch Dataset Pipeline)
+  // Mastra Evals (@mastra/evals summary)
   // ---------------------------------------------------------------------------
   app.get(`${basePath}/evals`, async (c) => {
     const limitParam = Number(c.req.query("limit") ?? "30");
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 100) : 30;
     return c.json(await evalsEngine.getSummary(limit));
-  });
-
-  app.get(`${basePath}/evals/metrics`, (c) => {
-    return c.json({ metrics: evalsEngine.listMetrics() });
-  });
-
-  app.post(`${basePath}/evals/run`, async (c) => {
-    const parsed = EvalsRunRequestSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
-    }
-
-    const record = await evalsEngine.evaluateTurn({
-      source: "manual",
-      input: parsed.data.input,
-      output: parsed.data.output,
-      context: parsed.data.context,
-      sourceText: parsed.data.sourceText,
-      referenceTone: parsed.data.referenceTone,
-      modelId: parsed.data.modelId,
-      metrics: parsed.data.metrics,
-    });
-    return c.json({ evaluation: record });
-  });
-
-  app.post(`${basePath}/evals/batch`, async (c) => {
-    const parsed = EvalsBatchRequestSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid batch eval request", details: parsed.error.flatten() }, 400);
-    }
-
-    try {
-      const result = await evalsEngine.evaluateDataset({
-        datasetName: parsed.data.datasetName,
-        items: parsed.data.items,
-        metrics: parsed.data.metrics,
-        concurrency: parsed.data.concurrency,
-        thresholds: parsed.data.thresholds,
-        persist: parsed.data.persist,
-      });
-      return c.json(result);
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
   });
 
   // ---------------------------------------------------------------------------
@@ -436,57 +283,4 @@ export function registerMastraRoutes(
       return c.json(await voiceEngine.getStatus());
     });
   }
-
-  // ---------------------------------------------------------------------------
-  // Mastra Guardrails (@mastra/core/processors Input & Output Processors)
-  // ---------------------------------------------------------------------------
-  if (guardrailsEngine) {
-    app.get(`${basePath}/guardrails/status`, (c) => {
-      return c.json(guardrailsEngine.getStatus());
-    });
-
-    app.post(`${basePath}/guardrails/check`, async (c) => {
-      const parsed = GuardrailCheckRequestSchema.safeParse(
-        await c.req.json().catch(() => ({})),
-      );
-      if (!parsed.success) {
-        return c.json({ error: "Invalid guardrail check request", details: parsed.error.flatten() }, 400);
-      }
-      try {
-        const result = await guardrailsEngine.checkText(parsed.data);
-        return c.json(result);
-      } catch (err) {
-        return c.json(
-          { error: err instanceof Error ? err.message : String(err) },
-          500,
-        );
-      }
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // New Mastra Scorers (`Mastra.addScorer`, `createScorer()`, prebuilt scorers)
-  //
-  // Scorer listing is served natively at `{MASTRA_API_PREFIX}/scores/scorers`.
-  // ---------------------------------------------------------------------------
-  app.post(`${basePath}/scorers/:id/run`, async (c) => {
-    const scorerId = c.req.param("id");
-    const parsed = RunScorerRequestSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid scorer request", details: parsed.error.flatten() }, 400);
-    }
-
-    try {
-      const result = await evalsEngine.runScorerById(scorerId, parsed.data);
-      return c.json(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const status = message.includes("not found")
-        ? 404
-        : message.includes("requires an LLM judge")
-          ? 503
-          : 500;
-      return c.json({ error: message }, status);
-    }
-  });
 }

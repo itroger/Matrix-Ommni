@@ -8,10 +8,12 @@ import {
   type CoreConfig,
 } from "@matrix-agent/core-infra";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 
 export interface WorkspaceRoutesDeps {
   config: CoreConfig;
   mcpHub: MatrixMCPHub;
+  chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
 }
 
 /**
@@ -22,7 +24,7 @@ export interface WorkspaceRoutesDeps {
  * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`).
  */
 export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: WorkspaceRoutesDeps): void {
-  const { config, mcpHub } = deps;
+  const { config, mcpHub, chatWorkspaceEngine } = deps;
 
   // The browser may only traverse $HOME by default. Deployments that keep
   // projects elsewhere can add roots through OMNI_WORKSPACE_ROOTS.
@@ -157,4 +159,11 @@ export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: Works
   app.get(`${basePath}/mcp/servers`, (c) => {
     return c.json({ servers: mcpHub.listServers() });
   });
+
+  if (chatWorkspaceEngine) {
+    app.get(`${basePath}/chat/workspace/skills`, async (c) => {
+      const skills = await chatWorkspaceEngine.listSkills();
+      return c.json({ mode: "chat-only", skills });
+    });
+  }
 }

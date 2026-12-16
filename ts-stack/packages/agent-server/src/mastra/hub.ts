@@ -23,7 +23,6 @@ import {
   createMatrixSchedulesConfig,
   type ScheduleLifecycleRecord,
 } from "../schedules/mastra-schedules.ts";
-import { createMatrixAISdkApiRoutes } from "../streaming/mastra-ai-sdk.ts";
 import { createMastraDeployer } from "./deployer.ts";
 
 export interface UnifiedMastraDeps {
@@ -45,14 +44,13 @@ export interface UnifiedMastraDeps {
 /**
  * Creates the single unified `Mastra` runtime shared across:
  * - `MastraChatEngine` (`matrixChat` agent)
- * - `MatrixWorkflowEngine` & `MatrixEventedWorkflowsEngine` (vNext + evented workflows)
+ * - `MatrixWorkflowEngine` (Mastra vNext workflows registered via `mastra.addWorkflow`)
  * - `MatrixAgentNetworkEngine` (`researchAgent`, `workspaceAgent`, `writerAgent`, `networkSupervisor`)
  * - `MatrixMCPHub` (`mcpServers`)
  * - Mastra native `Observability` (`@mastra/observability` tracing + `scoreTraces`)
  * - `MatrixMastraAuthProvider` (`@mastra/core/auth` -> `server.auth`)
  * - `MatrixMastraLoggerBundle` (`@mastra/core/logger` -> `logger`, `loggerOptions`)
- * - `MatrixDatasetsEngine` (`mastra.datasets`), `MatrixSchedulesEngine` (`mastra.schedules`),
- *   `MatrixBackgroundTasksEngine` (`backgroundTasks`), `MatrixChannelsEngine` (`channels`)
+ * - Native `mastra.datasets`, `mastra.schedules`, `mastra.backgroundTaskManager`
  * - `@mastra/hono` (`MastraServer`) + Mastra Studio / Playground
  * - Optional `@mastra/deployer-*` (`VercelDeployer` / `CloudflareDeployer` / `NetlifyDeployer`)
  */
@@ -88,7 +86,6 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
       host: deps.config.OMNI_HOST,
       port: deps.config.OMNI_PORT,
       apiPrefix: deps.config.MASTRA_API_PREFIX,
-      apiRoutes: createMatrixAISdkApiRoutes(),
       ...(authProvider.isEnabled() ? { auth: authProvider } : {}),
     },
   });

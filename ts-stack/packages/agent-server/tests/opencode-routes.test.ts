@@ -5,12 +5,11 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session, SessionCommandRequest, SessionSkillRequest } from "@matrix-agent/shared-types";
-import { OmniClient } from "../../client-sdk/src/index.ts";
 import type { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
 import { SessionTurnQueue } from "../src/turns/turn-queue.ts";
 
-describe("OpenCode HTTP routes & client-sdk integration", () => {
+describe("OpenCode HTTP routes", () => {
   let rootDir: string;
   let workspaceDir: string;
   let outsideDir: string;
@@ -150,14 +149,15 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     const app = new Hono();
     registerOpenCodeRoutes(app, "/api/mastra/matrix", { config, store, opencodeEngine, turns });
 
-    const client = new OmniClient({
-      baseUrl: "http://127.0.0.1:3000",
-      fetch: (input, init) => app.request(input instanceof Request ? input : String(input), init),
-    });
+    const requestJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
+      const res = await app.request(`/api/mastra/matrix/${path}`, init);
+      expect(res.ok).toBe(true);
+      return (await res.json()) as T;
+    };
 
     return {
       app,
-      client,
+      requestJson,
       appendedMessages,
       commandCalls,
       skillActivateCalls,
@@ -176,45 +176,59 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     expect(appendedMessages).toHaveLength(0);
   });
 
-  test("lists commands, skills, skill files, references, and fs via OmniClient", async () => {
-    const { client } = buildTestApp();
+  test("lists commands, skills, skill files, references, and fs via OpenCode routes", async () => {
+    const { requestJson } = buildTestApp();
+    const ws = encodeURIComponent(workspaceDir);
 
-    const commands = await client.listOpenCodeCommands(workspaceDir);
+    const { commands } = await requestJson<{ commands: Array<{ name: string; description: string }> }>(
+      `opencode/commands?workspace=${ws}`,
+    );
     expect(commands).toEqual([{ name: "review", description: "Code review" }]);
 
-    const skills = await client.listOpenCodeSkills(workspaceDir);
+    const { skills } = await requestJson<{ skills: Array<{ id: string }> }>(
+      `opencode/skills?workspace=${ws}`,
+    );
     expect(skills).toHaveLength(1);
     expect(skills[0]!.id).toBe("skill-1");
 
-    const skillFile = await client.readOpenCodeSkillFile("skill-1", "notes.md", workspaceDir);
+    const skillFile = await requestJson<{ content: string }>(
+      `opencode/skills/skill-1/file?path=notes.md&workspace=${ws}`,
+    );
     expect(skillFile.content).toBe("content of skill-1:notes.md");
 
-    const refs = await client.listOpenCodeReferences(workspaceDir);
-    expect(refs).toHaveLength(1);
-    expect(refs[0]!.name).toBe("spec");
+    const { references } = await requestJson<{ references: Array<{ name: string }> }>(
+      `opencode/references?workspace=${ws}`,
+    );
+    expect(references).toHaveLength(1);
+    expect(references[0]!.name).toBe("spec");
 
-    const found = await client.findOpenCodeFiles({
-      query: "index",
-      type: "file",
-      limit: 10,
-      workspacePath: workspaceDir,
-    });
+    const { entries: found } = await requestJson<{ entries: Array<{ path: string; type: string }> }>(
+      `opencode/fs/find?query=index&type=file&limit=10&workspace=${ws}`,
+    );
     expect(found).toEqual([{ path: "index.ts", type: "file" }]);
 
-    const listed = await client.listOpenCodeFiles({ path: ".", workspacePath: workspaceDir });
+    const { entries: listed } = await requestJson<{ entries: Array<{ path: string; type: string }> }>(
+      `opencode/fs/list?path=.&workspace=${ws}`,
+    );
     expect(listed).toEqual([
       { path: "README.md", type: "file" },
       { path: "src", type: "directory" },
     ]);
 
-    const read = await client.readOpenCodeFile("README.md", workspaceDir);
+    const read = await requestJson<{ content: string }>(
+      `opencode/fs/read?path=README.md&workspace=${ws}`,
+    );
     expect(read.content).toBe("# Repo\n");
 
-    const written = await client.writeOpenCodeFile({
-      workspace: workspaceDir,
-      path: "notes.txt",
-      content: "hello",
-      encoding: "utf8",
+    const written = await requestJson<{ path: string }>("opencode/fs/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        workspace: workspaceDir,
+        path: "notes.txt",
+        content: "hello",
+        encoding: "utf8",
+      }),
     });
     expect(written.path).toBe(join(workspaceDir, "notes.txt"));
   });
@@ -262,7 +276,7 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
   });
 
   test("dispatches session.command and session.skill (immediate & resume) on Code sessions", async () => {
-    const { app, client, appendedMessages, commandCalls, skillActivateCalls, skillResumeCalls } =
+    const { app, requestJson, appendedMessages, commandCalls, skillActivateCalls, skillResumeCalls } =
       buildTestApp();
 
     expect(
@@ -296,11 +310,18 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     ).toBe(404);
 
     // session.command strips leading slash and runs via turn queue
-    const cmdRes = await client.runSessionCommand("code-sess", {
-      name: "/review",
-      text: "src/app.ts",
-      platform: "web",
-    });
+    const cmdRes = await requestJson<{ accepted: boolean; mode: string; command: string; messageId: string }>(
+      "sessions/code-sess/command",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "/review",
+          text: "src/app.ts",
+          platform: "web",
+        }),
+      },
+    );
     expect(cmdRes.accepted).toBe(true);
     expect(cmdRes.mode).toBe("code");
     expect(cmdRes.command).toBe("review");
@@ -315,9 +336,13 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     expect(appendedMessages[0]!.content).toBe("/review src/app.ts");
 
     // session.skill with resume: false activates immediately
-    const skillRes = await client.activateSessionSkill("code-sess", {
-      id: "skill-1",
-      resume: false,
+    const skillRes = await requestJson<Record<string, unknown>>("sessions/code-sess/skill", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "skill-1",
+        resume: false,
+      }),
     });
     expect(skillRes).toEqual({
       activated: true,
@@ -328,11 +353,18 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
     expect(skillActivateCalls).toHaveLength(1);
 
     // session.skill with resume: true enqueues a resumed turn
-    const resumeRes = await client.activateSessionSkill("code-sess", {
-      id: "skill-1",
-      resume: true,
-      platform: "web",
-    });
+    const resumeRes = await requestJson<{ activated: boolean; accepted: boolean; messageId: string }>(
+      "sessions/code-sess/skill",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "skill-1",
+          resume: true,
+          platform: "web",
+        }),
+      },
+    );
     expect(resumeRes.activated).toBe(true);
     expect(resumeRes.accepted).toBe(true);
     expect(resumeRes.messageId).toBeTruthy();
@@ -344,25 +376,35 @@ describe("OpenCode HTTP routes & client-sdk integration", () => {
   });
 
   test("OPENCODE_DELEGATION=off does not disable explicit native OpenCode routes", async () => {
-    const { client, commandCalls, skillActivateCalls } = buildTestApp({
+    const { requestJson, commandCalls, skillActivateCalls } = buildTestApp({
       OPENCODE_DELEGATION: "off",
     });
 
-    const commands = await client.listOpenCodeCommands(workspaceDir);
+    const { commands } = await requestJson<{ commands: Array<{ name: string; description: string }> }>(
+      `opencode/commands?workspace=${encodeURIComponent(workspaceDir)}`,
+    );
     expect(commands).toEqual([{ name: "review", description: "Code review" }]);
 
-    const cmdRes = await client.runSessionCommand("code-sess", {
-      name: "/review",
-      text: "src/app.ts",
-      platform: "web",
+    const cmdRes = await requestJson<{ accepted: boolean }>("sessions/code-sess/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "/review",
+        text: "src/app.ts",
+        platform: "web",
+      }),
     });
     expect(cmdRes.accepted).toBe(true);
     await Bun.sleep(20);
     expect(commandCalls).toHaveLength(1);
 
-    const skillRes = await client.activateSessionSkill("code-sess", {
-      id: "skill-1",
-      resume: false,
+    const skillRes = await requestJson<{ activated: boolean }>("sessions/code-sess/skill", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "skill-1",
+        resume: false,
+      }),
     });
     expect(skillRes.activated).toBe(true);
     expect(skillActivateCalls).toHaveLength(1);

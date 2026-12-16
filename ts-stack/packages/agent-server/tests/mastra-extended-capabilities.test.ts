@@ -3,7 +3,6 @@ import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import { createScorer } from "@mastra/core/evals";
 import { InMemoryStore } from "@mastra/core/storage";
-import { Hono } from "hono";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { MatrixMastraAuthProvider } from "../src/auth/mastra-auth.ts";
 import {
@@ -18,7 +17,6 @@ import {
   createOmStreamTransform,
   MatrixOmEventTracker,
 } from "../src/memory/mastra-om-events.ts";
-import { registerMastraExtendedRoutes } from "../src/routes/mastra-extended-routes.ts";
 import { createMatrixSchedulesConfig } from "../src/schedules/mastra-schedules.ts";
 
 /**
@@ -106,14 +104,7 @@ function createTestHarness() {
 
   const registeredBgTools = registerMatrixBackgroundExecutors(mastra);
 
-  const app = new Hono();
-  registerMastraExtendedRoutes(app, "/api/mastra/matrix", {
-    authProvider,
-    loggerBundle,
-  });
-
   return {
-    app,
     config,
     mastra,
     registeredBgTools,
@@ -344,27 +335,16 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
 
 describe("Mastra Auth & Logger (@mastra/core/auth, @mastra/core/logger)", () => {
   test("verifies bearer tokens via MatrixMastraAuthProvider and queries ring-buffer logs", async () => {
-    const { app, loggerBundle } = createTestHarness();
+    const { authProvider, loggerBundle } = createTestHarness();
 
-    const okAuth = await app.request("/api/mastra/matrix/mastra/auth/verify", {
-      method: "POST",
-      headers: { Authorization: "Bearer test-secret-token-1234" },
-    });
-    expect(okAuth.status).toBe(200);
-    const okJson = (await okAuth.json()) as {
-      authenticated: boolean;
-      authorized: boolean;
-      resourceId: string;
-    };
-    expect(okJson.authenticated).toBe(true);
-    expect(okJson.authorized).toBe(true);
-    expect(okJson.resourceId).toBe("operator-test");
+    const dummyReq = new Request("http://127.0.0.1/api/mastra/agents");
+    const okUser = await authProvider.authenticateToken("Bearer test-secret-token-1234", dummyReq);
+    expect(okUser).not.toBeNull();
+    expect(authProvider.authorizeUser(okUser!, dummyReq)).toBe(true);
+    expect(authProvider.mapUserToResourceId(okUser!)).toBe("operator-test");
 
-    const badAuth = await app.request("/api/mastra/matrix/mastra/auth/verify", {
-      method: "POST",
-      headers: { Authorization: "Bearer wrong-token" },
-    });
-    expect(badAuth.status).toBe(401);
+    const badUser = await authProvider.authenticateToken("Bearer wrong-token", dummyReq);
+    expect(badUser).toBeNull();
 
     // Emit structured log entries and query via REST
     loggerBundle.logger.info("Matrix logger integration test", { runId: "run-log-42" });

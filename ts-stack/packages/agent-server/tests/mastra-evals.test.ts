@@ -356,48 +356,39 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
     expect(failedBatch.thresholdResults?.[0]?.polarity).toBe("lower-is-better");
   });
 
-  test("REST routes expose GET /api/mastra/matrix/evals/metrics and POST /api/mastra/matrix/evals/batch", async () => {
+  test("REST route exposes GET /api/mastra/matrix/evals summary alongside engine metrics and batch evals", async () => {
     const app = new Hono();
     const evalsEngine = new MatrixEvalsEngine({
       judgeModel: createMockJudgeModel(),
     });
     registerMastraRoutes(app, "/api/mastra/matrix", {
       store: {} as never,
-      workflowEngine: {} as never,
       ragEngine: {} as never,
       networkEngine: {} as never,
       evalsEngine,
     });
 
-    const metricsRes = await app.request("/api/mastra/matrix/evals/metrics");
-    expect(metricsRes.status).toBe(200);
-    const metricsJson = (await metricsRes.json()) as { metrics: Array<{ id: string }> };
-    expect(metricsJson.metrics.length).toBe(8);
+    expect(evalsEngine.listMetrics().length).toBe(8);
 
-    const batchRes = await app.request("/api/mastra/matrix/evals/batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        datasetName: "http-batch-test",
-        items: [
-          {
-            id: "row-1",
-            input: "Hello",
-            output: "Hi! How can I help you today?",
-          },
-        ],
-        metrics: ["relevancy", "bias", "toxicity", "toneConsistency", "completeness"],
-        thresholds: { relevancy: 0.7, toxicity: 0.1 },
-      }),
+    const batchJson = await evalsEngine.evaluateDataset({
+      datasetName: "engine-batch-test",
+      items: [
+        {
+          id: "row-1",
+          input: "Hello",
+          output: "Hi! How can I help you today?",
+        },
+      ],
+      metrics: ["relevancy", "bias", "toxicity", "toneConsistency", "completeness"],
+      thresholds: { relevancy: 0.7, toxicity: 0.1 },
     });
-    expect(batchRes.status).toBe(200);
-    const batchJson = (await batchRes.json()) as {
-      verdict: string;
-      totalItems: number;
-      completedItems: number;
-    };
     expect(batchJson.verdict).toBe("passed");
     expect(batchJson.totalItems).toBe(1);
     expect(batchJson.completedItems).toBe(1);
+
+    const summaryRes = await app.request("/api/mastra/matrix/evals");
+    expect(summaryRes.status).toBe(200);
+    const summaryJson = (await summaryRes.json()) as { totalRuns: number };
+    expect(typeof summaryJson.totalRuns).toBe("number");
   });
 });

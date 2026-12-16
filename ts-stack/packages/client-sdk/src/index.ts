@@ -2,16 +2,9 @@ import {
   type ActiveStreamSnapshot,
   type AgentNetworkRunResult,
   type AgentNetworkStreamEvent,
-  type AgentNetworkStreamEventType,
   type ApprovalDecisionRequest,
   type ApprovalRequest,
   type CreateSessionRequest,
-  type EngineKind,
-  type EvalBatchResult,
-  type EvalMetricInfo,
-  type EvalRunRecord,
-  type EvalsBatchRequest,
-  type EvalsRunRequest,
   type EvalSummary,
   type FormRequest,
   type MemorySearchHit,
@@ -20,18 +13,10 @@ import {
   type OmniHealthStatus,
   type OmniSSEEvent,
   OmniSSEEventSchema,
-  type OpenCodeAgentMention,
   type OpenCodeCommandInfo,
-  type OpenCodeFileReadResult,
-  type OpenCodeFileReference,
   type OpenCodeFsEntry,
-  type OpenCodeFsWriteRequest,
-  type OpenCodeFsWriteResult,
-  type OpenCodeMentionRange,
   type OpenCodeReferenceInfo,
-  type OpenCodeReferenceSource,
   type OpenCodeSkillInfo,
-  type OpenCodeSkillMention,
   type QueuedTurnSnapshot,
   type RagDocumentSummary,
   type RagIngestPathResult,
@@ -40,19 +25,12 @@ import {
   type RagStats,
   type SendMessageRequest,
   type Session,
-  type SessionCommandRequest,
-  type SessionCommandResponse,
-  type SessionSkillRequest,
-  type SessionSkillResponse,
   type SpecialistAgentInfo,
-  type SwitchModeRequest,
-  type VoiceSpeaker,
   type VoiceStatus,
-  type VoiceSttResult,
   type VoiceTtsRequest,
-  type WorkflowSummary,
   type WorkflowRunResult,
   type WorkflowStreamEventEnvelope,
+  type WorkflowSummary,
   type WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
 
@@ -87,19 +65,6 @@ export type ConnectionState = "idle" | "connecting" | "connected" | "reconnectin
 
 /** Canonical health payload generated from `contracts/schemas/server.schema.json`. */
 export type { OmniHealthStatus };
-
-export interface ModelsCatalog {
-  mode: "chat" | "code";
-  models: Array<{
-    tier: "local" | "cloud-fast";
-    provider: string;
-    source: string;
-    modelId: string;
-    configured: boolean;
-    role?: "primary" | "fast";
-    default?: boolean;
-  }>;
-}
 
 export interface MCPToolSummary {
   name: string;
@@ -234,19 +199,6 @@ export class OmniClient {
     return (await res.json()) as OmniHealthStatus;
   }
 
-  /**
-   * Selectable models for a mode: local MLX entries plus the configured
-   * default cloud model. Cloud turns always run the provider default
-   * (DeepSeek `DEEPSEEK_MODEL`).
-   */
-  async getModels(mode: "chat" | "code"): Promise<ModelsCatalog> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/models?mode=${mode}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`getModels failed: ${res.status}`);
-    return (await res.json()) as ModelsCatalog;
-  }
-
   async listMCPTools(): Promise<MCPToolSummary[]> {
     const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/mcp/tools`, {
       headers: this.headers(),
@@ -290,10 +242,6 @@ export class OmniClient {
     return (await this.capability<{ references: OpenCodeReferenceInfo[] }>("references", workspace)).references;
   }
 
-  async readProjectSkillFile(id: string, path: string, workspace: string) {
-    return this.capability<OpenCodeFileReadResult>(`skills/${encodeURIComponent(id)}/file`, workspace, new URLSearchParams({ path }));
-  }
-
   async findProjectFiles(options: { workspacePath?: string; query: string; limit?: number }) {
     if (!options.workspacePath) return [];
     const params = new URLSearchParams({ query: options.query });
@@ -306,26 +254,6 @@ export class OmniClient {
     return (await this.capability<{ entries: OpenCodeFsEntry[] }>("fs/list", options.workspacePath)).entries;
   }
 
-  async listOpenCodeCommands(workspacePath?: string): Promise<OpenCodeCommandInfo[]> {
-    const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/commands${query}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`listOpenCodeCommands failed: ${res.status}`);
-    const data = (await res.json()) as { commands: OpenCodeCommandInfo[] };
-    return data.commands;
-  }
-
-  async listOpenCodeSkills(workspacePath?: string): Promise<OpenCodeSkillInfo[]> {
-    const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/skills${query}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`listOpenCodeSkills failed: ${res.status}`);
-    const data = (await res.json()) as { skills: OpenCodeSkillInfo[] };
-    return data.skills;
-  }
-
   async listChatWorkspaceSkills(): Promise<ChatWorkspaceSkillSummary[]> {
     const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/chat/workspace/skills`, {
       headers: this.headers(),
@@ -333,117 +261,6 @@ export class OmniClient {
     if (!res.ok) throw new Error(`listChatWorkspaceSkills failed: ${res.status}`);
     const data = (await res.json()) as { skills: ChatWorkspaceSkillSummary[] };
     return data.skills ?? [];
-  }
-
-  async readOpenCodeSkillFile(
-    skillId: string,
-    path: string,
-    workspacePath?: string,
-  ): Promise<OpenCodeFileReadResult> {
-    const params = new URLSearchParams({ path });
-    if (workspacePath) params.set("workspace", workspacePath);
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${MATRIX_API}/opencode/skills/${encodeURIComponent(skillId)}/file?${params.toString()}`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) throw new Error(`readOpenCodeSkillFile failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as OpenCodeFileReadResult;
-  }
-
-  async listOpenCodeReferences(workspacePath?: string): Promise<OpenCodeReferenceInfo[]> {
-    const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/references${query}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`listOpenCodeReferences failed: ${res.status}`);
-    const data = (await res.json()) as { references: OpenCodeReferenceInfo[] };
-    return data.references;
-  }
-
-  async findOpenCodeFiles(options: {
-    query: string;
-    type?: "file" | "directory";
-    limit?: number;
-    workspacePath?: string;
-  }): Promise<OpenCodeFsEntry[]> {
-    const params = new URLSearchParams({ query: options.query });
-    if (options.type) params.set("type", options.type);
-    if (options.limit !== undefined) params.set("limit", String(options.limit));
-    if (options.workspacePath) params.set("workspace", options.workspacePath);
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/find?${params.toString()}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`findOpenCodeFiles failed: ${res.status} ${await res.text()}`);
-    const data = (await res.json()) as { entries: OpenCodeFsEntry[] };
-    return data.entries;
-  }
-
-  async listOpenCodeFiles(options?: {
-    path?: string;
-    workspacePath?: string;
-  }): Promise<OpenCodeFsEntry[]> {
-    const params = new URLSearchParams();
-    if (options?.path) params.set("path", options.path);
-    if (options?.workspacePath) params.set("workspace", options.workspacePath);
-    const qs = params.toString();
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/list${qs ? `?${qs}` : ""}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`listOpenCodeFiles failed: ${res.status} ${await res.text()}`);
-    const data = (await res.json()) as { entries: OpenCodeFsEntry[] };
-    return data.entries;
-  }
-
-  async readOpenCodeFile(path: string, workspacePath?: string): Promise<OpenCodeFileReadResult> {
-    const params = new URLSearchParams({ path });
-    if (workspacePath) params.set("workspace", workspacePath);
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/read?${params.toString()}`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`readOpenCodeFile failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as OpenCodeFileReadResult;
-  }
-
-  async writeOpenCodeFile(input: OpenCodeFsWriteRequest): Promise<OpenCodeFsWriteResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/opencode/fs/write`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) throw new Error(`writeOpenCodeFile failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as OpenCodeFsWriteResult;
-  }
-
-  async runSessionCommand(
-    sessionId: string,
-    input: Partial<Omit<SessionCommandRequest, "name">> & { name: string },
-  ): Promise<SessionCommandResponse> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/command`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify(input),
-      },
-    );
-    if (!res.ok) throw new Error(`runSessionCommand failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as SessionCommandResponse;
-  }
-
-  async activateSessionSkill(
-    sessionId: string,
-    input: Partial<Omit<SessionSkillRequest, "id">> & { id: string },
-  ): Promise<SessionSkillResponse> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/skill`,
-      {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify(input),
-      },
-    );
-    if (!res.ok) throw new Error(`activateSessionSkill failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as SessionSkillResponse;
   }
 
   async listForms(sessionId: string): Promise<FormRequest[]> {
@@ -585,20 +402,6 @@ export class OmniClient {
     );
     if (!res.ok) throw new Error(`deleteSession failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as { deleted: boolean; sessionId: string };
-  }
-
-  async switchMode(sessionId: string, input: SwitchModeRequest): Promise<Session> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/mode`,
-      {
-        method: "PATCH",
-        headers: this.headers(),
-        body: JSON.stringify(input),
-      },
-    );
-    if (!res.ok) throw new Error(`switchMode failed: ${res.status} ${await res.text()}`);
-    const data = (await res.json()) as { session: Session };
-    return data.session;
   }
 
   async sendMessage(sessionId: string, input: SendMessageRequest): Promise<{ accepted: boolean; messageId: string }> {
@@ -815,7 +618,7 @@ export class OmniClient {
   private async executeWorkflowStream(
     workflowId: string,
     opts: {
-      mode: "start" | "resume" | "observe";
+      mode: "start" | "resume";
       runId: string;
       input?: Record<string, unknown>;
       stepId?: string;
@@ -830,34 +633,16 @@ export class OmniClient {
     const stream =
       opts.mode === "start"
         ? await run.stream({ inputData: opts.input ?? {}, closeOnSuspend: false })
-        : opts.mode === "resume"
-          ? await run.resumeStream({
-              step: opts.stepId,
-              resumeData: opts.resumeData ?? {},
-            })
-          : await run.observe();
+        : await run.resumeStream({
+            step: opts.stepId,
+            resumeData: opts.resumeData ?? {},
+          });
     await this.consumeWorkflowChunks(
       stream as ReadableStream<{ type: string; payload?: unknown; runId?: string }>,
       workflowId,
       opts.onEvent,
     );
     return this.getWorkflowRun(workflowId, opts.runId);
-  }
-
-  async runWorkflow(workflowId: string, input: Record<string, unknown> = {}): Promise<WorkflowRunResult> {
-    const runId = await this.createWorkflowRun(workflowId);
-    return this.executeWorkflowStream(workflowId, { mode: "start", runId, input });
-  }
-
-  async resumeWorkflow(
-    workflowId: string,
-    runId: string,
-    stepId: string,
-    resumeData: Record<string, unknown>,
-  ): Promise<WorkflowRunResult> {
-    const run = await this.getMastraClient().getWorkflow(workflowId).createRun({ runId });
-    await run.resume({ step: stepId, resumeData });
-    return this.getWorkflowRun(workflowId, runId);
   }
 
   async streamWorkflow(
@@ -889,20 +674,6 @@ export class OmniClient {
       runId,
       stepId,
       resumeData,
-      onEvent,
-      signal,
-    });
-  }
-
-  async watchWorkflowRun(
-    workflowId: string,
-    runId: string,
-    onEvent: (event: WorkflowStreamEventEnvelope) => void,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    await this.executeWorkflowStream(workflowId, {
-      mode: "observe",
-      runId,
       onEvent,
       signal,
     });
@@ -1003,56 +774,6 @@ export class OmniClient {
     };
   }
 
-  async getRagGraphStats(): Promise<{
-    nodeCount: number;
-    edgeCount: number;
-    dimension: number;
-    threshold: number;
-    dirty: boolean;
-    builtAt: string | null;
-  }> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/graph`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`getRagGraphStats failed: ${res.status}`);
-    return (await res.json()) as {
-      nodeCount: number;
-      edgeCount: number;
-      dimension: number;
-      threshold: number;
-      dirty: boolean;
-      builtAt: string | null;
-    };
-  }
-
-  async rebuildRagGraph(options?: {
-    threshold?: number;
-    maxNodes?: number;
-    sourcePrefix?: string;
-  }): Promise<{
-    nodeCount: number;
-    edgeCount: number;
-    dimension: number;
-    threshold: number;
-    dirty: boolean;
-    builtAt: string | null;
-  }> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/graph/rebuild`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(options ?? {}),
-    });
-    if (!res.ok) throw new Error(`rebuildRagGraph failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as {
-      nodeCount: number;
-      edgeCount: number;
-      dimension: number;
-      threshold: number;
-      dirty: boolean;
-      builtAt: string | null;
-    };
-  }
-
   async deleteRagDocument(id: string): Promise<{ deleted: boolean; id: string }> {
     const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/rag/documents/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -1072,16 +793,6 @@ export class OmniClient {
     });
     if (!res.ok) throw new Error(`listNetworkAgents failed: ${res.status}`);
     return (await res.json()) as { networkName: string; agents: SpecialistAgentInfo[] };
-  }
-
-  async runNetworkTask(input: { task: string; modelTier?: string }): Promise<AgentNetworkRunResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/network/run`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) throw new Error(`runNetworkTask failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as AgentNetworkRunResult;
   }
 
   async streamNetworkTask(
@@ -1139,34 +850,6 @@ export class OmniClient {
     return (await res.json()) as EvalSummary;
   }
 
-  async listEvalMetrics(): Promise<{ metrics: EvalMetricInfo[] }> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/evals/metrics`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`listEvalMetrics failed: ${res.status}`);
-    return (await res.json()) as { metrics: EvalMetricInfo[] };
-  }
-
-  async runEval(input: EvalsRunRequest): Promise<{ evaluation: EvalRunRecord }> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/evals/run`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) throw new Error(`runEval failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as { evaluation: EvalRunRecord };
-  }
-
-  async runEvalBatch(input: EvalsBatchRequest): Promise<EvalBatchResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/evals/batch`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) throw new Error(`runEvalBatch failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as EvalBatchResult;
-  }
-
   /**
    * Catalog of agent-server log files (manual-start combined log plus the
    * launchd stdout/stderr pair) under ~/Library/Logs/matrix-agent.
@@ -1197,19 +880,11 @@ export class OmniClient {
   // ---------------------------------------------------------------------------
 
   async getVoiceStatus(): Promise<VoiceStatus> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/mastra/matrix/voice/status`, {
+    const res = await this.fetchImpl(`${this.baseUrl}${MATRIX_API}/voice/status`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(`getVoiceStatus failed: ${res.status}`);
     return (await res.json()) as VoiceStatus;
-  }
-
-  /**
-   * Native Mastra voice route (`GET /api/mastra/agents/:agentId/voice/speakers`)
-   * returns the provider's speaker array as-is.
-   */
-  async getVoiceSpeakers(): Promise<VoiceSpeaker[]> {
-    return this.getMastraClient().getAgent(MATRIX_AGENT_ID).voice.getSpeakers();
   }
 
   /**

@@ -48,7 +48,6 @@ import { createMatrixObservability } from "./observability/mastra-observability.
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import { registerMastraRoutes } from "./routes/mastra-routes.ts";
-import { registerMastraExtendedRoutes } from "./routes/mastra-extended-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics-routes.ts";
 import { registerOpenCodeRoutes } from "./routes/opencode-routes.ts";
@@ -435,20 +434,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   registerMastraRoutes(app, matrixApiBase, {
     store,
     config,
-    memoryEngine,
-    guardrailsEngine,
     ragEngine,
     networkEngine,
     evalsEngine,
     voiceEngine,
   });
-  registerMastraExtendedRoutes(app, matrixApiBase, {
-    memoryEngine,
-    authProvider,
-    loggerBundle,
-    chatWorkspaceEngine,
-  });
-  registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub });
+  registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub, chatWorkspaceEngine });
   registerCoreRoutes(app, matrixApiBase, {
     config,
     embedder,

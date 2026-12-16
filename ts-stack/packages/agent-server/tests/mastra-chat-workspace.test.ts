@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { registerMastraExtendedRoutes } from "../src/routes/mastra-extended-routes.ts";
+import { loadCoreConfig } from "@matrix-agent/core-infra";
+import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
 import {
   createSkill,
   MatrixChatWorkspaceEngine,
@@ -82,35 +83,25 @@ describe("Chat-mode Mastra Workspace / Sandbox / Skills (@mastra/core/workspace 
     ).toThrow("outside allowed OMNI_WORKSPACE_ROOTS");
   });
 
-  test("exposes Chat-only workspace status, skills, and init routes", async () => {
+  test("exposes Chat-only workspace skills route and lifecycle status", async () => {
     const engine = new MatrixChatWorkspaceEngine({
       basePath: tempRoot,
       allowedRoots: [tempRoot],
       enableSandbox: true,
     });
     const app = new Hono();
-    registerMastraExtendedRoutes(app, "/api/mastra/matrix", {
+    registerWorkspaceRoutes(app, "/api/mastra/matrix", {
+      config: loadCoreConfig({ OMNI_WORKSPACE_ROOTS: tempRoot }),
+      mcpHub: { listTools: () => [], listServers: () => [] } as never,
       chatWorkspaceEngine: engine,
     });
 
     try {
-      const initRes = await app.request("/api/mastra/matrix/chat/workspace/init", {
-        method: "POST",
-      });
-      expect(initRes.status).toBe(200);
-      const initBody = (await initRes.json()) as {
-        ok: boolean;
-        status: { mode: string; status: string };
-      };
-      expect(initBody.ok).toBe(true);
-      expect(initBody.status.mode).toBe("chat-only");
-      expect(initBody.status.status).toBe("ready");
-
-      const statusRes = await app.request("/api/mastra/matrix/chat/workspace/status");
-      expect(statusRes.status).toBe(200);
-      const statusBody = (await statusRes.json()) as { mode: string; hasSandbox: boolean };
-      expect(statusBody.mode).toBe("chat-only");
-      expect(statusBody.hasSandbox).toBe(true);
+      await engine.ensureInitialized();
+      const status = engine.getStatus();
+      expect(status.mode).toBe("chat-only");
+      expect(status.status).toBe("ready");
+      expect(status.hasSandbox).toBe(true);
 
       const skillsRes = await app.request("/api/mastra/matrix/chat/workspace/skills");
       expect(skillsRes.status).toBe(200);

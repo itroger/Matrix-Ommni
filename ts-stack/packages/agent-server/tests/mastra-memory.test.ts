@@ -533,10 +533,10 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(res.embeddings[0]?.length).toBe(2304);
   });
 
-  test("REST routes expose /api/mastra/matrix/memory/threads/:id/summarize (status served natively by @mastra/hono)", async () => {
+  test("summarizes threads and exposes engine status (memory HTTP routes served natively by @mastra/hono)", async () => {
     const { engine } = createTestEngine();
     const { model } = createMockLanguageModel(
-      () => "<observations>\n- Summarized thread via REST.\n</observations>",
+      () => "<observations>\n- Summarized thread via engine.\n</observations>",
     );
     const engineWithRouter = new MatrixMemoryEngine({
       config: loadCoreConfig({
@@ -552,40 +552,19 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       } as any,
     });
 
-    const app = new Hono();
-    registerMastraRoutes(app, "/api/mastra/matrix", {
-      store: {} as MatrixPostgresStore,
-      memoryEngine: engineWithRouter,
-      workflowEngine: {} as any,
-      ragEngine: {} as any,
-      networkEngine: {} as any,
-      evalsEngine: {} as any,
-    });
-
-    // Engine status (HTTP /memory/status is served natively by @mastra/hono)
     const statusJson = engineWithRouter.getStatus();
     expect(statusJson.engine).toBe("@mastra/memory");
     expect(statusJson.workingMemory.enabled).toBe(true);
     expect(statusJson.processors.toolCallFilter.preserveModelOutput).toBe(true);
 
-    // (Working-memory PUT/GET, semantic search, thread listing, and thread
-    // deletion are covered natively by @mastra/hono at /api/mastra/memory/*;
-    // the Matrix routes were deleted.)
-
-    // Seed a thread with stored history, then summarize it via REST
+    // Seed a thread with stored history, then summarize it
     await engineWithRouter.saveContextNote({
       sessionId: "rest-thread-1",
       content: "Alice prefers Bun and TypeScript for backend services.",
     });
 
-    const sumRes = await app.request("/api/mastra/matrix/memory/threads/rest-thread-1/summarize", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    expect(sumRes.status).toBe(200);
-    const sumJson = (await sumRes.json()) as any;
-    expect(sumJson.summary).toContain("Summarized thread via REST");
+    const summary = await engineWithRouter.summarizeThread("rest-thread-1", {});
+    expect(summary.summary).toContain("Summarized thread via engine");
 
     // Keep unused engine variable referenced cleanly
     expect(engine.getStatus().engine).toBe("@mastra/memory");

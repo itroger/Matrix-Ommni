@@ -474,22 +474,13 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       content: "graph-peer related content",
     });
 
-    // Rebuild graph via REST
-    const rebuildRes = await app.request("/api/mastra/matrix/rag/graph/rebuild", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ threshold: 0.5 }),
-    });
-    expect(rebuildRes.status).toBe(200);
-    const rebuildJson = (await rebuildRes.json()) as { nodeCount: number; edgeCount: number; dirty: boolean };
+    // Rebuild graph and inspect stats via engine
+    const rebuildJson = await ragEngine.buildGraph({ threshold: 0.5 });
     expect(rebuildJson.nodeCount).toBe(2);
     expect(rebuildJson.edgeCount).toBe(1);
     expect(rebuildJson.dirty).toBe(false);
 
-    // Inspect graph stats via REST
-    const graphStatsRes = await app.request("/api/mastra/matrix/rag/graph");
-    expect(graphStatsRes.status).toBe(200);
-    const graphStatsJson = (await graphStatsRes.json()) as { nodeCount: number };
+    const graphStatsJson = ragEngine.getGraphStats();
     expect(graphStatsJson.nodeCount).toBe(2);
 
     // Query with mode=graph and rerank=true
