@@ -234,13 +234,13 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 ## 校验与构建
 
 ```bash
-# 全仓 TypeScript 类型检查
+# 全仓 TypeScript 类型检查（Turborepo 并行 + 本地缓存）
 cd ts-stack && bun run typecheck
 
-# 全仓测试（所有 TS 工作区）
+# 全仓测试（Turborepo 并行 + 本地缓存）
 cd ts-stack && bun run test
 
-# 全仓构建（CLI + Web + WebView）
+# 全仓构建（CLI + Web + WebView，Turborepo 本地缓存）
 cd ts-stack && bun run build
 
 # Swift 单元测试（AgentCoreKit）

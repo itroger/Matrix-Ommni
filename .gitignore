@@ -3,10 +3,11 @@ node_modules/
 .pnp
 .pnp.js
 
-# Bun / Next.js / TypeScript build outputs
+# Bun / Vite / Turborepo / TypeScript build outputs
 dist/
 build/
 .next/
+.turbo/
 out/
 *.tsbuildinfo
 

@@ -1,6 +1,7 @@
 {
   "name": "matrix-agent-ts-stack",
   "private": true,
+  "packageManager": "bun@1.4.5",
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -15,14 +16,14 @@
     "mastra:build": "bun run --filter @matrix-agent/agent-server mastra:build",
     "dev:cli": "bun run --cwd apps/cli dev",
     "start:cli": "bun run --cwd apps/cli start",
-    "build:cli": "bun run --cwd apps/cli build",
+    "build:cli": "turbo run build --filter=@matrix-agent/cli",
     "dev:web": "bun run --cwd apps/web dev",
-    "build:web": "bun run --cwd apps/web build",
+    "build:web": "turbo run build --filter=@matrix-agent/web",
     "dev:webview": "bun run --cwd apps/webview dev",
-    "build:webview": "bun run --cwd apps/webview build",
-    "build": "bun run --filter '*' build",
-    "test": "bun run --filter '*' test",
-    "typecheck": "bun run --filter '*' typecheck",
+    "build:webview": "turbo run build --filter=@matrix-agent/webview",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
     "test:swift": "swift test --package-path ../apple-stack/Packages/AgentCoreKit",
     "contracts:generate": "cd .. && bun contracts/codegen/generate.ts",
     "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check"
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
+    "turbo": "^2.11.15",
     "typescript": "^5.8.0"
   },
   "trustedDependencies": [
