@@ -2,7 +2,7 @@
  * App.tsx — WKWebView render bundle root.
  *
  * Renders the bridge store's ChatMessage list with the SAME shared
- * components the Next.js Web workbench uses (@matrix-agent/markdown-renderer),
+ * components the Vite + React Web workbench uses (@matrix-agent/markdown-renderer),
  * so typography and interaction stay identical across hosts. The scrolling
  * element lives in main.tsx (SmartScroller binds to it before React mounts).
  */

@@ -14,6 +14,7 @@ import {
   type OmniSSEEvent,
   OmniSSEEventSchema,
   type OpenCodeCommandInfo,
+  type OpenCodeFileReadResult,
   type OpenCodeFsEntry,
   type OpenCodeReferenceInfo,
   type OpenCodeSkillInfo,
@@ -240,6 +241,14 @@ export class OmniClient {
   async listProjectReferences(workspace?: string) {
     if (!workspace) return [];
     return (await this.capability<{ references: OpenCodeReferenceInfo[] }>("references", workspace)).references;
+  }
+
+  async readProjectSkillFile(id: string, path: string, workspace: string) {
+    return this.capability<OpenCodeFileReadResult>(
+      `skills/${encodeURIComponent(id)}/file`,
+      workspace,
+      new URLSearchParams({ path }),
+    );
   }
 
   async findProjectFiles(options: { workspacePath?: string; query: string; limit?: number }) {

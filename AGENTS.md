@@ -31,7 +31,11 @@ Matrix-AI is a local-first AI Agent application built on Mastra.
 12. 本地 MLX、OpenCode、Apple 系统能力通过
     Mastra 提供的扩展机制接入。
 
-13. 测试替身应放在测试目录。
+13. 测试替身应放在测试目录，禁止在生产 `src/` 中保留内存向量库、Mock 模型等测试替身。
 
-14. Mastra 升级后重新检查自定义兼容逻辑，
+14. 数据所有权必须明确：Matrix 业务表（`sessions`、`messages`、`approval_requests`、`rag_documents`、`push_devices`）由 Matrix `core-infra` 管理；Agent Memory、Workflows、Scores、Datasets、Schedules、Observability 状态统一由 Mastra `@mastra/pg` 管理。
+
+15. 新增自定义实现或适配层时，必须在代码注释或设计说明中明确写明 Mastra 原生能力无法满足的具体原因。
+
+16. Mastra 升级后重新检查自定义兼容逻辑（如 `MatrixPgVector`、`MatrixTokenLimiter`），
     对已被原生能力覆盖的实现进行清理。

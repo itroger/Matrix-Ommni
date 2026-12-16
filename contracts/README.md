@@ -30,6 +30,7 @@ bun contracts/codegen/generate.ts --check
 - `schemas/sse-events.schema.json`：全局 SSE 事件总线统一信封、15 种事件载荷（`TranscriptPart`、`CodeDiffPayload`、`FormRequest`、`TokenUsage` 等）与 `OmniSSEEvent` 判别联合
 - `schemas/mastra.schema.json`：Mastra 原生能力路由（memory / workflows / RAG / agent network / evals / telemetry）的请求体与响应体
 - `schemas/server.schema.json`：agent-server 状态类 REST 响应（`WorkspaceListResponse`、`OmniHealthStatus`、`ActiveStreamSnapshot`）
+- `schemas/push.schema.json`：iOS APNs 设备令牌与 Live Activity 推送注册契约（`PushDeviceTokenRequest`、`PushDeviceTokenResponse`）
 
 ## 支持的 JSON Schema 子集与自定义关键字
 

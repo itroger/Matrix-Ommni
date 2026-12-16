@@ -9,7 +9,7 @@
 - **本地 + 云端混合推理路由**
   - **本地推理（MLX）**：Apple Silicon + `mlx-lm`（`mlx_lm.server` `:8080`），配置 `mlx-community/gemma-4-12B-it-8bit`（主模型）、`mlx-community/gemma-4-26b-a4b-it-4bit` 与 `mlx-community/gemma-4-e4b-it-OptiQ-4bit`（轻量快速模型），所有已配置模型都会出现在模型选择器中；选择不同模型时按需重启 `mlx_lm.server` 加载对应权重（约 10–30s），内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。
   - **本地嵌入（mlx-embeddings）**：`infra/mlx-embeddings/server.py` 在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/embeddinggemma-2-8bit`（原生 2304 维，与 pgvector `vector(2304)` 一致）；模型不可用时自动回落本地哈希。
-  - **本地文生图 / 图片编辑（mlx-imagegen）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 mflux 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
+  - **本地文生图 / 图片编辑（mlx-imagegen）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 `mlx-vlm` Flux3 Pipeline 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/mastra/matrix/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
   - **统一对话**：同一会话可交替聊天、编程和生成图片。Web、macOS、iOS 在输入框的「+」中选择编程并绑定项目目录。CLI 可使用 `/chat`、`/code`、`@chat`、`@code` 指定本轮，或 `@opencode` 请求委派。API 使用 `turnMode`，缺省为聊天。
@@ -26,7 +26,7 @@
     - **vNext Workflows（`suspend/resume`）**：基于 `createWorkflow` / `createStep` 实现 `daily-briefing`（并行采集日历/Notes/记忆/Git → 生成晨报 → 挂起等待人工确认写入 Apple Notes）与 `workspace-audit`（项目架构与健康度巡检）。
     - **本地知识库 RAG（`@mastra/rag`）**：使用 `MDocument` 切片 + SHA-256 增量去重 + `pgvector` 混合语义/关键词检索，支持单文件、目录递归与纯文本入库。
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
-    - **Evals & OpenTelemetry 观测**：基于 `@mastra/core/eval` `Metric` 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/core/telemetry` 采集全链路 Span（支持可选 OTLP 导出）。
+    - **Evals & Observability 观测**：基于 `@mastra/evals` 预置与自定义 Scorers 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/observability`（配合 `@mastra/otel-exporter`）采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
   - **Code 模式**：Mastra AgentController 维护会话与模式，`createCodingAgent` 提供默认编程 Agent，沿用 Matrix 的 Agent.stream、记忆、审批和 SSE。原生工作区提供文件读取、目录浏览；`project_edit` 新建文件或精确替换唯一匹配文本；`project_test` 运行构建、测试和诊断命令。无需启动 OpenCode。
   - **OpenCode 委派能力**：经审批的高级任务通过现有 OpenCode SDK 新建临时会话，传递任务文本或命令、技能参数、工作区及模型选择，不自动附加对话历史或附件。完成或取消后尝试删除远端会话。旧命令和技能接口仍使用原生会话。
@@ -152,7 +152,7 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 - `MATRIX_MACOS_REBUILD=1 ./infra/scripts/start-all.sh`：强制重新构建 macOS App。
 - 自定义端口：`WEB_PORT=3005 ./infra/scripts/start-all.sh`（需同步把该来源加入 `OMNI_ALLOWED_ORIGINS`）。
 - 停止后台服务（含 Web 端与 macOS App）：`./infra/scripts/stop-all.sh`。
-- 单独重启本地图像生成服务（mflux / FLUX 3 Image Klein + PUP 提示词扩写，:8082）：`./infra/scripts/restart-imagegen.sh`（依赖 `pip3 install -r infra/mlx-imagegen/requirements.txt`，未装 mflux 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby；未装 mlx-vlm 时提示词扩写不可用、生成走原始提示词）。
+- 单独重启本地图像生成服务（`mlx-vlm` Flux3 Pipeline / FLUX 3 Image Klein + PUP 提示词扩写，:8082）：`./infra/scripts/restart-imagegen.sh`（依赖 `pip3 install -r infra/mlx-imagegen/requirements.txt`，未装 `mlx-vlm` 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby）。
 
 #### 分端启动与常用命令
 ```bash
@@ -207,14 +207,14 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 | 模块 | 接口 | 说明 |
 | :--- | :--- | :--- |
 | **Agents** | `POST /api/mastra/agents/matrixChat/generate` · `POST .../stream` | 原生 Mastra agent 生成与非流式/SSE 流式回答 |
-| **Memory** | `/api/mastra/memory/*`（原生） · `GET /api/mastra/matrix/memory/status` · `POST /api/mastra/matrix/memory/threads/:id/summarize` | Working Memory 用户画像、`pgvector` 长期记忆检索与线程摘要 |
+| **Memory** | `/api/mastra/memory/*`（原生） | Working Memory 用户画像、`pgvector` 长期记忆检索与线程管理 |
 | **Workflows** | `GET /api/mastra/workflows` · `POST /api/mastra/workflows/*` | 运行工作流并恢复 `suspend()` 人工审批节点 |
-| **RAG** | `GET /api/mastra/matrix/rag/documents` · `POST /api/mastra/matrix/rag/ingest` · `POST /api/mastra/matrix/rag/query` · `DELETE .../rag/documents/:id` | `@mastra/rag` 文档切片入库与混合语义检索 |
+| **RAG** | `GET /api/mastra/matrix/rag/documents` · `POST /api/mastra/matrix/rag/ingest` · `POST /api/mastra/matrix/rag/query` · `DELETE .../rag/documents/:id` · `POST .../rag/reindex` | `@mastra/rag` 文档切片入库、混合语义检索与索引重建 |
 | **Network** | `GET /api/mastra/matrix/network/agents` · `POST /api/mastra/matrix/network/run` · `POST /api/mastra/matrix/network/stream` | 专家列表与多智能体协同任务执行（非流式 & SSE 流式推送） |
-| **Evals / Guardrails** | `GET /api/mastra/matrix/evals` · `POST /api/mastra/matrix/evals/run` · `GET /api/mastra/scores/scorers` | Mastra Evals 质量评分与原生 scorers 能力 |
-| **Observability** | `GET /api/mastra/observability/traces` · `GET /api/mastra/logs` | 原生 Observability 链路追踪（`@mastra/observability`，Studio 可视化，可选 OTLP 导出）与日志查询 |
+| **Evals / Scorers** | `GET /api/mastra/matrix/evals` · `GET /api/mastra/scores/scorers` | Mastra Evals 质量汇总与原生 scorers 能力 |
+| **Observability** | `GET /api/mastra/observability/traces` · `GET /api/mastra/matrix/observability/summary` · `GET /api/mastra/logs` | 原生 Observability 链路追踪（`@mastra/observability`，Studio 可视化，可选 OTLP 导出）与日志查询 |
 | **Sessions / Approvals / Events** | `POST /api/mastra/matrix/sessions/:id/messages` · `POST .../abort` · `GET /api/mastra/matrix/events`（SSE） | 会话、审批门控与全局 SSE 事件总线 |
-| **A2A** | `GET /api/mastra/.well-known/:agentId/agent-card.json` · `/api/mastra/a2a/:agentId` · `/api/mastra/matrix/a2a/peers` | Agent-to-Agent 协议端点与 Matrix A2A hub |
+| **A2A** | `GET /api/mastra/.well-known/:agentId/agent-card.json` · `/api/mastra/a2a/:agentId` | 原生 Agent-to-Agent 协议端点 |
 | **Studio / Hono** | `GET /api/mastra/openapi.json` · `bun run studio`（`:4111`） | `@mastra/hono` 适配器（受同一 Host / Origin / Bearer 鉴权保护），Mastra Studio 调试台由官方 CLI 独立启动并连接 |
 | **Deployers** | `MASTRA_DEPLOYER=none\|vercel\|cloudflare\|netlify` · `bun run mastra:build` | 通过 `src/mastra/index.ts` 与 `@mastra/deployer-vercel` / `-cloudflare` / `-netlify` 打包部署（默认自建 Bun + Hono） |
 
