@@ -151,6 +151,32 @@ describe("SessionTurnQueue", () => {
     expect(queue.hasPendingTurns("sess-1")).toBe(false);
   });
 
+  test("invalid conditional abort target never degrades to stopping the whole session", async () => {
+    const { queue, events, gates } = setup();
+    queue.enqueue("sess-1", request("a"), "m-a");
+    queue.enqueue("sess-1", request("b"), "m-b");
+    await tick();
+
+    const invalidTargets: unknown[] = ["", "   ", "\n\t", { messageId: "" }, { messageId: "  " }, { messageId: 123 }];
+    for (const target of invalidTargets) {
+      await expect(
+        queue.abort("sess-1", target as string | { messageId?: string }),
+      ).rejects.toThrow("messageId");
+    }
+    // Neither the active turn nor the queued follow-up was stopped.
+    expect(events).not.toContain("idle:sess-1");
+    expect(events).not.toContain("start:b");
+    expect(queue.hasPendingTurns("sess-1")).toBe(true);
+
+    await expect(queue.abort("sess-1", { messageId: " m-b " })).resolves.toBe(true);
+    expect(events).not.toContain("idle:sess-1");
+
+    await expect(queue.abort("sess-1")).resolves.toBe(true);
+    expect(events).toContain("idle:sess-1");
+    expect(events).not.toContain("start:b");
+    expect(queue.hasPendingTurns("sess-1")).toBe(false);
+  });
+
   test("rejects new messages while stopping and never starts an orphan turn", async () => {
     const { queue, events, gates } = setup({ slowTurns: new Set(["slow"]) });
     queue.enqueue("sess-1", request("slow"), "m-slow");

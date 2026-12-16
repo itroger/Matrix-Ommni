@@ -806,10 +806,20 @@ export class SessionTurnQueue {
 
   /** Stops the active turn (if any) and drops all queued follow-ups. */
   async abort(sessionId: string, target?: string | AbortOptions): Promise<boolean> {
-    const messageId =
-      typeof target === "string" ? target.trim() : target?.messageId?.trim();
-    if (messageId) {
-      return this.cancelTurn(sessionId, messageId);
+    // Validate strict-messageId targets before touching the queue. An empty,
+    // whitespace-only, or non-string target is invalid and must reject instead
+    // of degrading to an unconditional stop of the whole session.
+    const rawMessageId =
+      typeof target === "string"
+        ? target
+        : target && typeof target === "object" && "messageId" in target
+          ? (target as { messageId?: unknown }).messageId
+          : undefined;
+    if (rawMessageId !== undefined) {
+      if (typeof rawMessageId !== "string" || rawMessageId.trim().length === 0) {
+        throw new Error("abort messageId must be a non-empty string");
+      }
+      return this.cancelTurn(sessionId, rawMessageId.trim());
     }
     const { aborted } = await this.runExclusive(sessionId, async () => undefined);
     return aborted;

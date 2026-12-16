@@ -532,7 +532,12 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
       // Strictly validate the optional conditional-cancel target. A malformed
       // body or an empty/invalid `messageId` must never silently downgrade to
       // an unconditional abort that could cancel a newer active turn.
-      const rawBody = await c.req.text().catch(() => "");
+      let rawBody: string;
+      try {
+        rawBody = await c.req.text();
+      } catch {
+        return c.json({ error: "Failed to read abort request body" }, 400);
+      }
       let parsedBody: unknown;
       if (rawBody.trim().length > 0) {
         try {

@@ -29,6 +29,22 @@ public struct OmniServerConfiguration: Sendable, Equatable {
     }
 }
 
+/// Thrown before issuing a request when a client-side argument is invalid,
+/// so malformed conditional targets can never be sent as unconditional calls.
+public struct OmniRequestValidationError: LocalizedError, Sendable, Equatable {
+    public let field: String
+    public let reason: String
+
+    public init(field: String, reason: String) {
+        self.field = field
+        self.reason = reason
+    }
+
+    public var errorDescription: String? {
+        "\(field): \(reason)"
+    }
+}
+
 /// Carries the HTTP status code and a snippet of the server's error body so
 /// callers can surface actionable diagnostics (and distinguish 401 from other
 /// failures) instead of a generic "bad server response".
@@ -230,11 +246,20 @@ public actor OmniAPIClient {
     }
 
     public func abortSession(sessionId: String, messageId: String? = nil) async throws {
-        struct Payload: Encodable { let messageId: String? }
-        if let messageId, !messageId.isEmpty {
+        struct Payload: Encodable { let messageId: String }
+        if let messageId {
+            // A caller that supplied a target must supply a valid one; blank
+            // targets must not fall through to an unconditional session stop.
+            let trimmed = messageId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw OmniRequestValidationError(
+                    field: "messageId",
+                    reason: "must be a non-empty string"
+                )
+            }
             try await sendJSON(
                 "api/mastra/matrix/sessions/\(sessionId)/abort",
-                body: Payload(messageId: messageId)
+                body: Payload(messageId: trimmed)
             )
         } else {
             try await sendEmpty("api/mastra/matrix/sessions/\(sessionId)/abort")

@@ -129,14 +129,24 @@ export async function abortSession(
   signal?: AbortSignal,
   options?: { messageId?: string },
 ): Promise<{ aborted: boolean }> {
-  const messageId = options?.messageId?.trim();
+  // A specified conditional-cancel target must be a non-empty string. Never
+  // drop an invalid/blank target and fall through to an unconditional abort,
+  // which would stop whatever turn (possibly a newer one) is active.
+  const rawMessageId = options?.messageId;
+  let messageId: string | undefined;
+  if (rawMessageId !== undefined) {
+    if (typeof rawMessageId !== "string" || rawMessageId.trim().length === 0) {
+      throw new Error("abortSession messageId must be a non-empty string");
+    }
+    messageId = rawMessageId.trim();
+  }
   return requestJson(
     ctx,
     "abortSession",
     `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/abort`,
     {
       method: "POST",
-      ...(messageId ? { body: { messageId } } : {}),
+      ...(messageId !== undefined ? { body: { messageId } } : {}),
       signal,
     },
   );
