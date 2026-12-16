@@ -1,14 +1,11 @@
-import type {
-  MCPToolSummary,
-  OmniClient,
-  OpenCodeMCPServer,
-  TranscriptEntry,
-} from "@matrix-agent/client-sdk";
+import type { MCPToolSummary, OmniClient, TranscriptEntry } from "@matrix-agent/client-sdk";
 import { toolsFromParts } from "@matrix-agent/client-sdk";
 import { RefreshIcon, TerminalIcon } from "@matrix-agent/markdown-renderer";
 import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { cn } from "../../../lib/cn.ts";
+import { queryKeys } from "../../../queries/keys.ts";
 import { useOmniWorkbenchStore } from "../../../state/omni-workbench-store.ts";
 import { Badge } from "../../ui/badge.tsx";
 import { Button } from "../../ui/button.tsx";
@@ -30,7 +27,12 @@ export function McpPanel({
   workspacePath: string;
   health: OmniHealthStatus | null;
 }) {
-  const [servers, setServers] = useState<OpenCodeMCPServer[] | null>(null);
+  const serversQuery = useQuery({
+    queryKey: queryKeys.openCodeMcp(client.baseUrl, workspacePath),
+    queryFn: () => client.listOpenCodeMCP(workspacePath || undefined),
+    retry: false,
+  });
+  const servers = serversQuery.isPending ? null : (serversQuery.data ?? []);
 
   // Tool-call usage for the active transcript. Subscribe to a compact string
   // key of tool names/statuses so per-token text/reasoning SSE deltas never
@@ -49,19 +51,7 @@ export function McpPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [toolUsageKey],
   );
-
-  const loadServers = useCallback(async () => {
-    setServers(null);
-    try {
-      setServers(await client.listOpenCodeMCP(workspacePath || undefined));
-    } catch {
-      setServers([]);
-    }
-  }, [client, workspacePath]);
-
-  useEffect(() => {
-    void loadServers();
-  }, [loadServers]);
+  void mode;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3.5">
@@ -73,10 +63,7 @@ export function McpPanel({
           <p className="mt-0.5 text-[11px] text-ink-dim">工具网关与配套服务健康状态</p>
         </div>
         <div className="flex flex-col gap-2">
-          <StatusRow
-            title="MCP 工具总数"
-            value={String(health?.services.mcpToolsCount ?? 0)}
-          />
+          <StatusRow title="MCP 工具总数" value={String(health?.services.mcpToolsCount ?? 0)} />
           {health?.services.imageGen && (
             <StatusRow
               title="图像生成"
@@ -88,7 +75,10 @@ export function McpPanel({
           {health?.services.opencodeV2 && (
             <StatusRow
               title="OpenCode V2"
-              value={health.services.opencodeV2.version ?? (health.services.opencodeV2.ok ? "online" : "offline")}
+              value={
+                health.services.opencodeV2.version ??
+                (health.services.opencodeV2.ok ? "online" : "offline")
+              }
               ok={health.services.opencodeV2.ok}
               error={health.services.opencodeV2.error}
             />
@@ -103,9 +93,7 @@ export function McpPanel({
             <h3 className="text-xs font-semibold text-ink">
               Matrix Chat MCP 工具（{mcpTools.length}）
             </h3>
-            <p className="mt-0.5 text-[11px] text-ink-dim">
-              聊天模式加载的 MCP 工具注册表
-            </p>
+            <p className="mt-0.5 text-[11px] text-ink-dim">聊天模式加载的 MCP 工具注册表</p>
           </div>
           <Badge variant="chat">Mastra 主控</Badge>
         </div>
@@ -118,10 +106,7 @@ export function McpPanel({
         ) : (
           <div className="flex flex-col gap-2">
             {mcpTools.map((tool) => (
-              <div
-                key={tool.name}
-                className="rounded-lg border border-border bg-canvas/60 p-2.5"
-              >
+              <div key={tool.name} className="rounded-lg border border-border bg-canvas/60 p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate font-mono text-xs font-semibold text-ink">
                     {tool.name}
@@ -138,9 +123,7 @@ export function McpPanel({
                     {tool.riskLevel}
                   </Badge>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-ink-dim">
-                  {tool.description}
-                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-dim">{tool.description}</p>
               </div>
             ))}
           </div>
@@ -161,7 +144,7 @@ export function McpPanel({
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => void loadServers()}
+              onClick={() => void serversQuery.refetch()}
               title="重新加载"
             >
               <RefreshIcon className="h-3.5 w-3.5" />
@@ -181,10 +164,7 @@ export function McpPanel({
         ) : (
           <div className="flex flex-col gap-2">
             {servers.map((server) => (
-              <div
-                key={server.name}
-                className="rounded-lg border border-border bg-canvas/60 p-2.5"
-              >
+              <div key={server.name} className="rounded-lg border border-border bg-canvas/60 p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate font-mono text-xs font-semibold text-ink">
                     {server.title || server.name}
@@ -250,8 +230,12 @@ function aggregateToolUsage(transcript: TranscriptEntry[]): ToolUsageSummary[] {
   const map = new Map<string, ToolUsageSummary>();
   for (const entry of transcript) {
     for (const tool of toolsFromParts(entry.parts)) {
-      const summary =
-        map.get(tool.toolName) ?? { name: tool.toolName, running: 0, success: 0, failed: 0 };
+      const summary = map.get(tool.toolName) ?? {
+        name: tool.toolName,
+        running: 0,
+        success: 0,
+        failed: 0,
+      };
       if (tool.status === "running") summary.running += 1;
       else if (tool.status === "success") summary.success += 1;
       else summary.failed += 1;

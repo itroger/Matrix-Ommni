@@ -1,11 +1,9 @@
 import type { OmniClient } from "@matrix-agent/client-sdk";
-import { RefreshIcon } from "@matrix-agent/markdown-renderer";
-import type {
-  AgentNetworkRunResult,
-  AgentNetworkStreamEvent,
-  SpecialistAgentInfo,
-} from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { AgentNetworkRunResult, AgentNetworkStreamEvent } from "@matrix-agent/shared-types";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { errorMessage } from "../../../lib/query-client.ts";
+import { queryKeys } from "../../../queries/keys.ts";
 import { Badge } from "../../ui/badge.tsx";
 import { Button } from "../../ui/button.tsx";
 
@@ -13,17 +11,8 @@ import { Button } from "../../ui/button.tsx";
 // 4. Agent Network Panel (Mastra Multi-Agent Collaboration)
 // =============================================================================
 
-export function NetworkPanel({
-  client,
-  modelTier,
-}: {
-  client: OmniClient;
-  modelTier: string;
-}) {
-  const [agents, setAgents] = useState<SpecialistAgentInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelTier: string }) {
   const [task, setTask] = useState("");
-  const [running, setRunning] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [liveDelegations, setLiveDelegations] = useState<
     Array<{
@@ -35,110 +24,110 @@ export function NetworkPanel({
   >([]);
   const [result, setResult] = useState<AgentNetworkRunResult | null>(null);
   const [showTrace, setShowTrace] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const loadAgents = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await client.listNetworkAgents();
-      setAgents(data.agents);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载专家 Agent 列表失败");
-    } finally {
-      setLoading(false);
-    }
-  }, [client]);
+  const agentsQuery = useQuery({
+    queryKey: queryKeys.networkAgents(client.baseUrl),
+    queryFn: () => client.listNetworkAgents(),
+  });
+  const agents = agentsQuery.data?.agents ?? [];
+  const loading = agentsQuery.isPending;
+
+  const runMutation = useMutation({
+    mutationFn: async (trimmedTask: string) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      try {
+        const res = await client.streamNetworkTask(
+          { task: trimmedTask, modelTier },
+          (event: AgentNetworkStreamEvent) => {
+            if (event.type === "text-delta" && event.delta) {
+              setStreamingText((prev) => prev + event.delta);
+            } else if (event.type === "agent-delegation-start" && event.agent) {
+              const id = event.toolCallId ?? `${event.agent}-${event.timestamp}`;
+              setLiveDelegations((prev) => [
+                ...prev,
+                {
+                  id,
+                  agent: event.agent!,
+                  status: "running",
+                  preview: "",
+                },
+              ]);
+            } else if (event.type === "agent-delegation-delta" && event.delta) {
+              setLiveDelegations((prev) =>
+                prev.map((item) =>
+                  (event.toolCallId && item.id === event.toolCallId) ||
+                  (!event.toolCallId && item.agent === event.agent && item.status === "running")
+                    ? { ...item, preview: item.preview + event.delta }
+                    : item,
+                ),
+              );
+            } else if (event.type === "agent-delegation-finish" && event.agent) {
+              setLiveDelegations((prev) =>
+                prev.map((item) =>
+                  (event.toolCallId && item.id === event.toolCallId) ||
+                  (!event.toolCallId && item.agent === event.agent && item.status === "running")
+                    ? {
+                        ...item,
+                        status: "done",
+                        preview: event.output ?? item.preview,
+                      }
+                    : item,
+                ),
+              );
+            } else if (event.type === "network-result" && event.result) {
+              setResult(event.result);
+            }
+          },
+          controller.signal,
+        );
+        return res;
+      } catch (err) {
+        if (controller.signal.aborted) return null;
+        throw err;
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
+      }
+    },
+    onMutate: () => {
+      setResult(null);
+      setStreamingText("");
+      setLiveDelegations([]);
+    },
+    onSuccess: (res) => {
+      if (res) setResult(res);
+    },
+  });
 
   useEffect(() => {
-    void loadAgents();
     return () => {
       abortRef.current?.abort();
     };
-  }, [loadAgents]);
+  }, []);
+
+  const running = runMutation.isPending;
+  const error = agentsQuery.error ?? runMutation.error;
 
   const handleStop = () => {
     abortRef.current?.abort();
     abortRef.current = null;
   };
 
-  const handleRun = async () => {
+  const handleRun = () => {
     const trimmed = task.trim();
     if (!trimmed) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setRunning(true);
-    setError(null);
-    setResult(null);
-    setStreamingText("");
-    setLiveDelegations([]);
-
-    try {
-      const res = await client.streamNetworkTask(
-        { task: trimmed, modelTier },
-        (event: AgentNetworkStreamEvent) => {
-          if (event.type === "text-delta" && event.delta) {
-            setStreamingText((prev) => prev + event.delta);
-          } else if (event.type === "agent-delegation-start" && event.agent) {
-            const id = event.toolCallId ?? `${event.agent}-${event.timestamp}`;
-            setLiveDelegations((prev) => [
-              ...prev,
-              {
-                id,
-                agent: event.agent!,
-                status: "running",
-                preview: "",
-              },
-            ]);
-          } else if (event.type === "agent-delegation-delta" && event.delta) {
-            setLiveDelegations((prev) =>
-              prev.map((item) =>
-                (event.toolCallId && item.id === event.toolCallId) ||
-                (!event.toolCallId && item.agent === event.agent && item.status === "running")
-                  ? { ...item, preview: item.preview + event.delta }
-                  : item,
-              ),
-            );
-          } else if (event.type === "agent-delegation-finish" && event.agent) {
-            setLiveDelegations((prev) =>
-              prev.map((item) =>
-                (event.toolCallId && item.id === event.toolCallId) ||
-                (!event.toolCallId && item.agent === event.agent && item.status === "running")
-                  ? {
-                      ...item,
-                      status: "done",
-                      preview: event.output ?? item.preview,
-                    }
-                  : item,
-              ),
-            );
-          } else if (event.type === "network-result" && event.result) {
-            setResult(event.result);
-          }
-        },
-        controller.signal,
-      );
-      setResult(res);
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : "多智能体协作执行失败");
-      }
-    } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-      }
-      setRunning(false);
-    }
+    runMutation.mutate(trimmed);
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
       {error && (
         <div className="rounded-lg border border-crimson/30 bg-crimson/10 px-3 py-2 text-xs text-crimson">
-          {error}
+          {errorMessage(error, "多智能体协作操作失败")}
         </div>
       )}
 
@@ -159,17 +148,12 @@ export function NetworkPanel({
         ) : (
           <div className="space-y-1.5">
             {agents.map((ag) => (
-              <div
-                key={ag.id}
-                className="rounded-lg border border-border bg-canvas/70 px-2.5 py-2"
-              >
+              <div key={ag.id} className="rounded-lg border border-border bg-canvas/70 px-2.5 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs font-medium text-ink">{ag.name}</span>
                   <span className="text-[11px] text-ink-dim">{ag.role}</span>
                 </div>
-                <p className="mt-1 text-[11px] text-ink-muted">
-                  {ag.capabilities.join(" · ")}
-                </p>
+                <p className="mt-1 text-[11px] text-ink-muted">{ag.capabilities.join(" · ")}</p>
               </div>
             ))}
           </div>
@@ -200,7 +184,7 @@ export function NetworkPanel({
               variant="primary"
               size="sm"
               disabled={running || !task.trim()}
-              onClick={() => void handleRun()}
+              onClick={handleRun}
             >
               {running ? "流式协作中..." : "启动协作"}
             </Button>

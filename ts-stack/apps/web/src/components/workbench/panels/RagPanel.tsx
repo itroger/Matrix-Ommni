@@ -1,11 +1,9 @@
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
-import type {
-  RagDocumentSummary,
-  RagSearchHit,
-  RagStats,
-} from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { errorMessage } from "../../../lib/query-client.ts";
+import { queryKeys } from "../../../queries/keys.ts";
 import { FolderIcon, SearchIcon, TrashIcon } from "../../icons.tsx";
 import { Badge } from "../../ui/badge.tsx";
 import { Button } from "../../ui/button.tsx";
@@ -21,84 +19,59 @@ export function RagPanel({
   client: OmniClient;
   onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
 }) {
-  const [stats, setStats] = useState<RagStats>({ documentCount: 0, chunkCount: 0 });
-  const [documents, setDocuments] = useState<RagDocumentSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-
+  const baseUrl = client.baseUrl;
+  const queryClient = useQueryClient();
   const [pathInput, setPathInput] = useState("");
-  const [ingesting, setIngesting] = useState(false);
   const [ingestBanner, setIngestBanner] = useState<string | null>(null);
-
   const [showTextForm, setShowTextForm] = useState(false);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
-
   const [searchQuery, setSearchQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<RagSearchHit[]>([]);
-  const [searchedOnce, setSearchedOnce] = useState(false);
 
-  const [error, setError] = useState<string | null>(null);
+  const documentsQuery = useQuery({
+    queryKey: queryKeys.ragDocuments(baseUrl),
+    queryFn: () => client.listRagDocuments(100),
+  });
+  const stats = documentsQuery.data?.stats ?? { documentCount: 0, chunkCount: 0 };
+  const documents = documentsQuery.data?.documents ?? [];
+  const loading = documentsQuery.isPending;
 
-  const loadDocuments = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await client.listRagDocuments(100);
-      setStats(data.stats);
-      setDocuments(data.documents);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载知识库失败");
-    } finally {
-      setLoading(false);
-    }
-  }, [client]);
+  const invalidateDocuments = () =>
+    queryClient.invalidateQueries({ queryKey: queryKeys.ragDocuments(baseUrl) });
 
-  useEffect(() => {
-    void loadDocuments();
-  }, [loadDocuments]);
-
-  const handlePickAndSet = async () => {
-    try {
-      const res = await onPickFolder();
+  const pickFolderMutation = useMutation({
+    mutationFn: () => onPickFolder(),
+    onSuccess: (res) => {
       if (!res.cancelled && res.path) {
         setPathInput(res.path);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "打开文件夹选择器失败");
-    }
-  };
+    },
+  });
 
-  const handleIngestPath = async () => {
-    const trimmed = pathInput.trim();
-    if (!trimmed) return;
-    setIngesting(true);
-    setIngestBanner(null);
-    setError(null);
-    try {
-      const res = await client.ingestRagPath({ path: trimmed, recursive: true, maxFiles: 60 });
+  const ingestPathMutation = useMutation({
+    mutationFn: (path: string) => client.ingestRagPath({ path, recursive: true, maxFiles: 60 }),
+    onMutate: () => {
+      setIngestBanner(null);
+    },
+    onSuccess: (res) => {
       setIngestBanner(
         `入库完成：新增/更新 ${res.indexedCount} 篇，跳过 ${res.skippedCount} 篇，共 ${res.totalChunks} 个切片`,
       );
-      await loadDocuments();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "导入路径失败");
-    } finally {
-      setIngesting(false);
-    }
-  };
+      return invalidateDocuments();
+    },
+  });
 
-  const handleIngestText = async () => {
-    if (!noteContent.trim()) return;
-    setIngesting(true);
-    setIngestBanner(null);
-    setError(null);
-    try {
-      const res = await client.ingestRagText({
-        title: noteTitle.trim() || "快速笔记",
-        content: noteContent,
+  const ingestTextMutation = useMutation({
+    mutationFn: (input: { title: string; content: string }) =>
+      client.ingestRagText({
+        title: input.title || "快速笔记",
+        content: input.content,
         docType: "markdown",
-      });
+      }),
+    onMutate: () => {
+      setIngestBanner(null);
+    },
+    onSuccess: (res) => {
       setIngestBanner(
         res.skipped
           ? `内容未变化，已跳过（${res.chunkCount} 切片）`
@@ -107,45 +80,61 @@ export function RagPanel({
       setNoteTitle("");
       setNoteContent("");
       setShowTextForm(false);
-      await loadDocuments();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "文本入库失败");
-    } finally {
-      setIngesting(false);
-    }
+      return invalidateDocuments();
+    },
+  });
+
+  const searchMutation = useMutation({
+    mutationFn: (query: string) => client.queryRag({ query, topK: 5 }),
+  });
+  const searchResults = searchMutation.data?.results ?? [];
+  const searching = searchMutation.isPending;
+  const searchedOnce = searchMutation.isSuccess;
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => client.deleteRagDocument(id),
+    onSuccess: () => invalidateDocuments(),
+  });
+
+  const ingesting = ingestPathMutation.isPending || ingestTextMutation.isPending;
+  const error =
+    documentsQuery.error ??
+    pickFolderMutation.error ??
+    ingestPathMutation.error ??
+    ingestTextMutation.error ??
+    searchMutation.error ??
+    deleteMutation.error;
+
+  const handlePickAndSet = () => {
+    pickFolderMutation.mutate();
   };
 
-  const handleQuery = async () => {
+  const handleIngestPath = () => {
+    const trimmed = pathInput.trim();
+    if (!trimmed) return;
+    ingestPathMutation.mutate(trimmed);
+  };
+
+  const handleIngestText = () => {
+    if (!noteContent.trim()) return;
+    ingestTextMutation.mutate({ title: noteTitle.trim(), content: noteContent });
+  };
+
+  const handleQuery = () => {
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
-    setSearching(true);
-    setError(null);
-    try {
-      const res = await client.queryRag({ query: trimmed, topK: 5 });
-      setSearchResults(res.results);
-      setSearchedOnce(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "知识库检索失败");
-    } finally {
-      setSearching(false);
-    }
+    searchMutation.mutate(trimmed);
   };
 
-  const handleDelete = async (id: string) => {
-    setError(null);
-    try {
-      await client.deleteRagDocument(id);
-      await loadDocuments();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "删除文档失败");
-    }
+  const handleDelete = (id: string) => {
+    deleteMutation.mutate(id);
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
       {error && (
         <div className="rounded-lg border border-crimson/30 bg-crimson/10 px-3 py-2 text-xs text-crimson">
-          {error}
+          {errorMessage(error, "操作失败")}
         </div>
       )}
 
@@ -159,17 +148,13 @@ export function RagPanel({
             </p>
           </div>
           <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowTextForm((v) => !v)}
-            >
+            <Button variant="ghost" size="sm" onClick={() => setShowTextForm((v) => !v)}>
               {showTextForm ? "收起文本" : "+ 录入文本"}
             </Button>
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => void loadDocuments()}
+              onClick={() => void documentsQuery.refetch()}
               title="刷新文档列表"
             >
               <RefreshIcon className="h-3.5 w-3.5" />
@@ -183,7 +168,7 @@ export function RagPanel({
             value={pathInput}
             onChange={(e) => setPathInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void handleIngestPath();
+              if (e.key === "Enter") handleIngestPath();
             }}
             placeholder="输入本地文件或目录绝对路径..."
             className="min-w-0 flex-1 rounded-lg border border-border bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink outline-none focus:border-amber/60"
@@ -191,7 +176,7 @@ export function RagPanel({
           <Button
             variant="outline"
             size="icon"
-            onClick={() => void handlePickAndSet()}
+            onClick={handlePickAndSet}
             title="在 Finder 中选择文件夹"
           >
             <FolderIcon className="h-3.5 w-3.5" />
@@ -200,7 +185,7 @@ export function RagPanel({
             variant="primary"
             size="sm"
             disabled={ingesting || !pathInput.trim()}
-            onClick={() => void handleIngestPath()}
+            onClick={handleIngestPath}
           >
             {ingesting ? "索引中..." : "入库"}
           </Button>
@@ -227,7 +212,7 @@ export function RagPanel({
                 variant="primary"
                 size="sm"
                 disabled={ingesting || !noteContent.trim()}
-                onClick={() => void handleIngestText()}
+                onClick={handleIngestText}
               >
                 {ingesting ? "入库中..." : "切分并入库"}
               </Button>
@@ -253,7 +238,7 @@ export function RagPanel({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void handleQuery();
+                if (e.key === "Enter") handleQuery();
               }}
               placeholder="检索知识库文档片段..."
               className="w-full rounded-lg border border-border bg-canvas py-1.5 pl-8 pr-2.5 text-xs text-ink outline-none focus:border-amber/60"
@@ -263,7 +248,7 @@ export function RagPanel({
             variant="outline"
             size="sm"
             disabled={searching || !searchQuery.trim()}
-            onClick={() => void handleQuery()}
+            onClick={handleQuery}
           >
             {searching ? "检索中" : "检索"}
           </Button>
@@ -296,9 +281,7 @@ export function RagPanel({
 
       {/* Indexed Documents */}
       <section className="rounded-xl border border-border bg-surface p-3">
-        <h3 className="mb-2 text-xs font-semibold text-ink">
-          已索引文档 ({documents.length})
-        </h3>
+        <h3 className="mb-2 text-xs font-semibold text-ink">已索引文档 ({documents.length})</h3>
         {loading ? (
           <div className="py-4 text-center font-mono text-xs text-ink-dim">加载中...</div>
         ) : documents.length === 0 ? (
@@ -322,7 +305,7 @@ export function RagPanel({
                 <Button
                   variant="ghost"
                   size="icon"
-                  onClick={() => void handleDelete(doc.id)}
+                  onClick={() => handleDelete(doc.id)}
                   title="从知识库移除"
                 >
                   <TrashIcon className="h-3.5 w-3.5 text-ink-dim hover:text-crimson" />

@@ -1,22 +1,11 @@
-import {
-  dedupeDiffs,
-  type ChatWorkspaceSkillSummary,
-  type ConnectionState,
-  type MCPToolSummary,
-  type TranscriptEntry,
-} from "@matrix-agent/client-sdk";
+import { type ConnectionState, dedupeDiffs, type TranscriptEntry } from "@matrix-agent/client-sdk";
 import type {
-  ApprovalRequest,
   CodeDiffPayload,
   FormRequest,
   InteractionMode,
-  TurnMode,
   ModelTier,
-  OmniHealthStatus,
-  OpenCodeCommandInfo,
-  OpenCodeReferenceInfo,
-  OpenCodeSkillInfo,
   Session,
+  TurnMode,
 } from "@matrix-agent/shared-types";
 import { create } from "zustand";
 
@@ -84,7 +73,6 @@ export const omniStreamControl = {
 };
 
 export interface OmniWorkbenchState {
-  sessions: Session[];
   activeSession: Session | null;
   mode: InteractionMode;
   turnMode: TurnMode;
@@ -95,24 +83,14 @@ export interface OmniWorkbenchState {
   transcript: TranscriptEntry[];
   sessionDiffs: CodeDiffPayload[];
   selectedDiffPath: string | null;
-  pendingApprovals: ApprovalRequest[];
   pendingForms: FormRequest[];
   isRunning: boolean;
   /** Turns accepted (202) but still queued behind the active turn. */
   pendingTurns: number;
   liveTps: number;
   connectionState: ConnectionState;
-  health: OmniHealthStatus | null;
-  mcpTools: MCPToolSummary[];
-  projectCommands: OpenCodeCommandInfo[];
-  projectSkills: OpenCodeSkillInfo[];
-  projectReferences: OpenCodeReferenceInfo[];
-  chatSkills: ChatWorkspaceSkillSummary[];
   toast: OmniToast | null;
 
-  setSessions: (sessions: Session[]) => void;
-  upsertSession: (session: Session) => void;
-  removeSession: (sessionId: string) => void;
   setActiveSession: (session: Session | null) => void;
   setMode: (mode: InteractionMode) => void;
   setWorkspacePath: (path: string) => void;
@@ -124,20 +102,12 @@ export interface OmniWorkbenchState {
   setSessionDiffs: (diffs: CodeDiffPayload[]) => void;
   prependSessionDiff: (diff: CodeDiffPayload) => void;
   setSelectedDiffPath: (path: string | null) => void;
-  setPendingApprovals: (approvals: ApprovalRequest[]) => void;
-  removePendingApproval: (approvalId: string) => void;
   setPendingForms: (forms: FormRequest[]) => void;
   removePendingForm: (formId: string) => void;
   setIsRunning: (running: boolean) => void;
   setPendingTurns: (count: number) => void;
   setLiveTps: (tps: number) => void;
   setConnectionState: (state: ConnectionState) => void;
-  setHealth: (health: OmniHealthStatus | null) => void;
-  setMcpTools: (tools: MCPToolSummary[]) => void;
-  setProjectCommands: (commands: OpenCodeCommandInfo[]) => void;
-  setProjectSkills: (skills: OpenCodeSkillInfo[]) => void;
-  setProjectReferences: (references: OpenCodeReferenceInfo[]) => void;
-  setChatSkills: (skills: ChatWorkspaceSkillSummary[]) => void;
   notify: (text: string, tone?: OmniToastTone) => void;
   setToast: (toast: OmniToast | null) => void;
   /** Clears the conversation view (new session / mode switch / deleted session). */
@@ -147,7 +117,6 @@ export interface OmniWorkbenchState {
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
-  sessions: [],
   activeSession: null,
   mode: "chat",
   turnMode: "chat",
@@ -158,29 +127,13 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   transcript: [],
   sessionDiffs: [],
   selectedDiffPath: null,
-  pendingApprovals: [],
   pendingForms: [],
   isRunning: false,
   pendingTurns: 0,
   liveTps: 0,
   connectionState: "connecting",
-  health: null,
-  mcpTools: [],
-  projectCommands: [],
-  projectSkills: [],
-  projectReferences: [],
-  chatSkills: [],
   toast: null,
 
-  setSessions: (sessions) => set({ sessions }),
-  upsertSession: (session) =>
-    set((s) => ({
-      sessions: s.sessions.some((item) => item.id === session.id)
-        ? s.sessions.map((item) => (item.id === session.id ? session : item))
-        : [session, ...s.sessions],
-    })),
-  removeSession: (sessionId) =>
-    set((s) => ({ sessions: s.sessions.filter((item) => item.id !== sessionId) })),
   // pendingForms belong to the active session only. Clear them whenever the
   // active session identity changes (switch, new session, delete → null) so a
   // background session's question never leaks into the newly opened one.
@@ -207,9 +160,6 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   prependSessionDiff: (diff) =>
     set((s) => ({ sessionDiffs: dedupeDiffs([diff, ...s.sessionDiffs]) })),
   setSelectedDiffPath: (selectedDiffPath) => set({ selectedDiffPath }),
-  setPendingApprovals: (pendingApprovals) => set({ pendingApprovals }),
-  removePendingApproval: (approvalId) =>
-    set((s) => ({ pendingApprovals: s.pendingApprovals.filter((a) => a.id !== approvalId) })),
   setPendingForms: (pendingForms) => set({ pendingForms }),
   removePendingForm: (formId) =>
     set((s) => ({ pendingForms: s.pendingForms.filter((form) => form.id !== formId) })),
@@ -217,12 +167,6 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   setPendingTurns: (pendingTurns) => set({ pendingTurns }),
   setLiveTps: (liveTps) => set({ liveTps }),
   setConnectionState: (connectionState) => set({ connectionState }),
-  setHealth: (health) => set({ health }),
-  setMcpTools: (mcpTools) => set({ mcpTools }),
-  setProjectCommands: (projectCommands) => set({ projectCommands }),
-  setProjectSkills: (projectSkills) => set({ projectSkills }),
-  setProjectReferences: (projectReferences) => set({ projectReferences }),
-  setChatSkills: (chatSkills) => set({ chatSkills }),
   notify: (text, tone = "info") => {
     if (toastTimer) clearTimeout(toastTimer);
     set({ toast: { text, tone } });

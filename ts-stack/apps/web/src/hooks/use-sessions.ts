@@ -6,8 +6,12 @@ import {
   queuedTurnsToTranscriptEntries,
 } from "@matrix-agent/client-sdk";
 import type { Session } from "@matrix-agent/shared-types";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { readSessionIdFromUrl, writeSessionUrl } from "../lib/session-url.ts";
+import { removeCachedSession, upsertCachedSession } from "../queries/cache.ts";
+import { queryKeys } from "../queries/keys.ts";
+import { useSessionsQuery } from "../queries/workbench-queries.ts";
 import { omniStreamControl, useOmniWorkbenchStore } from "../state/omni-workbench-store.ts";
 
 function resetActiveSession() {
@@ -21,7 +25,10 @@ function resetActiveSession() {
 }
 
 export function useSessions(client: OmniClient, authSettled: boolean) {
-  const sessions = useOmniWorkbenchStore((s) => s.sessions);
+  const queryClient = useQueryClient();
+  const baseUrl = client.baseUrl;
+  const sessionsQuery = useSessionsQuery(client, authSettled);
+  const sessions = sessionsQuery.data ?? [];
   const activeSession = useOmniWorkbenchStore((s) => s.activeSession);
   const notify = useOmniWorkbenchStore((s) => s.notify);
 
@@ -29,30 +36,35 @@ export function useSessions(client: OmniClient, authSettled: boolean) {
     async (sessionId: string, navigation?: "push" | "replace") => {
       const seq = ++omniStreamControl.selectSeq;
       try {
-        const { session, messages, activeStream, queuedTurns } = await client.getSession(sessionId);
+        const [{ session, messages, activeStream, queuedTurns }, forms] = await Promise.all([
+          queryClient.fetchQuery({
+            queryKey: queryKeys.session(baseUrl, sessionId),
+            queryFn: () => client.getSession(sessionId),
+            staleTime: 0,
+          }),
+          queryClient
+            .fetchQuery({
+              queryKey: queryKeys.forms(baseUrl, sessionId),
+              queryFn: () => client.listForms(sessionId),
+              staleTime: 0,
+            })
+            .catch(() => []),
+        ]);
         if (seq !== omniStreamControl.selectSeq) return;
 
         const store = useOmniWorkbenchStore.getState();
         omniStreamControl.snapshotCutoff.clear();
         store.setTurnMode("chat");
         store.setActiveSession(session);
+        upsertCachedSession(queryClient, baseUrl, session);
+        store.setPendingForms(forms);
         store.setMode(session.mode);
         store.setModelTierForMode(session.mode, session.modelTier);
         if (navigation) writeSessionUrl(session.id, navigation === "replace");
         store.setWorkspacePath(session.workspacePath ?? "");
-        void client
-          .listForms(session.id)
-          .then((forms) => {
-            if (seq === omniStreamControl.selectSeq) {
-              useOmniWorkbenchStore.getState().setPendingForms(forms);
-            }
-          })
-          .catch(() => {});
 
         const mapped = mapPersistedMessages(messages);
-        const persistedDiffs = dedupeDiffs(
-          [...mapped].reverse().flatMap((entry) => entry.diffs),
-        );
+        const persistedDiffs = dedupeDiffs([...mapped].reverse().flatMap((entry) => entry.diffs));
         const activeDiffs = activeStream?.diffs ?? [];
         const availableDiffs = dedupeDiffs([...activeDiffs, ...persistedDiffs]);
 
@@ -90,7 +102,7 @@ export function useSessions(client: OmniClient, authSettled: boolean) {
         notify(err instanceof Error ? err.message : "Failed to load session", "error");
       }
     },
-    [client, notify],
+    [baseUrl, client, notify, queryClient],
   );
 
   useEffect(() => {
@@ -123,41 +135,58 @@ export function useSessions(client: OmniClient, authSettled: boolean) {
     writeSessionUrl(null);
   }, []);
 
+  const renameMutation = useMutation({
+    mutationFn: ({ sessionId, title }: { sessionId: string; title: string }) =>
+      client.renameSession(sessionId, title),
+    onSuccess: (updated) => {
+      upsertCachedSession(queryClient, baseUrl, updated);
+      const store = useOmniWorkbenchStore.getState();
+      if (store.activeSession?.id === updated.id) store.setActiveSession(updated);
+      notify("已重命名对话", "success");
+    },
+    onError: (err) => {
+      notify(err instanceof Error ? err.message : "重命名失败", "error");
+    },
+  });
+
   const renameSession = useCallback(
     async (sessionId: string, rawTitle: string) => {
       const title = rawTitle.trim();
       if (!title) return;
       try {
-        const updated = await client.renameSession(sessionId, title);
-        const store = useOmniWorkbenchStore.getState();
-        store.setSessions(
-          store.sessions.map((s: Session) => (s.id === updated.id ? updated : s)),
-        );
-        if (store.activeSession?.id === updated.id) store.setActiveSession(updated);
-        notify("已重命名对话", "success");
-      } catch (err) {
-        notify(err instanceof Error ? err.message : "重命名失败", "error");
+        await renameMutation.mutateAsync({ sessionId, title });
+      } catch {
+        // onError already surfaced a toast.
       }
     },
-    [client, notify],
+    [renameMutation],
   );
+
+  const deleteMutation = useMutation({
+    mutationFn: (sessionId: string) => client.deleteSession(sessionId),
+    onSuccess: (_data, sessionId) => {
+      removeCachedSession(queryClient, baseUrl, sessionId);
+      const store = useOmniWorkbenchStore.getState();
+      if (store.activeSession?.id === sessionId || readSessionIdFromUrl() === sessionId) {
+        resetActiveSession();
+        writeSessionUrl(null, true);
+      }
+      notify("已删除对话记录", "info");
+    },
+    onError: (err) => {
+      notify(err instanceof Error ? err.message : "删除失败", "error");
+    },
+  });
 
   const deleteSession = useCallback(
     async (sessionId: string) => {
       try {
-        await client.deleteSession(sessionId);
-        const store = useOmniWorkbenchStore.getState();
-        store.removeSession(sessionId);
-        if (store.activeSession?.id === sessionId || readSessionIdFromUrl() === sessionId) {
-          resetActiveSession();
-          writeSessionUrl(null, true);
-        }
-        notify("已删除对话记录", "info");
-      } catch (err) {
-        notify(err instanceof Error ? err.message : "删除失败", "error");
+        await deleteMutation.mutateAsync(sessionId);
+      } catch {
+        // onError already surfaced a toast.
       }
     },
-    [client, notify],
+    [deleteMutation],
   );
 
   return {

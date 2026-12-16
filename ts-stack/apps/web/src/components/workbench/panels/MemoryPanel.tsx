@@ -1,7 +1,9 @@
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
-import type { MemorySearchHit } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { errorMessage } from "../../../lib/query-client.ts";
+import { queryKeys } from "../../../queries/keys.ts";
 import { SearchIcon } from "../../icons.tsx";
 import { Badge } from "../../ui/badge.tsx";
 import { Button } from "../../ui/button.tsx";
@@ -11,16 +13,11 @@ import { Button } from "../../ui/button.tsx";
 // =============================================================================
 
 export function MemoryPanel({ client }: { client: OmniClient }) {
+  const baseUrl = client.baseUrl;
+  const queryClient = useQueryClient();
   const [workingMemory, setWorkingMemory] = useState("");
-  const [loadingProfile, setLoadingProfile] = useState(true);
-  const [savingProfile, setSavingProfile] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
-
   const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [hits, setHits] = useState<MemorySearchHit[]>([]);
-  const [searchedOnce, setSearchedOnce] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const saveMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -29,63 +26,54 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
     };
   }, []);
 
-  const loadWorkingMemory = useCallback(async () => {
-    setLoadingProfile(true);
-    setError(null);
-    try {
-      const content = await client.getWorkingMemory();
-      setWorkingMemory(content);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载 Working Memory 失败");
-    } finally {
-      setLoadingProfile(false);
-    }
-  }, [client]);
+  const workingMemoryQuery = useQuery({
+    queryKey: queryKeys.workingMemory(baseUrl),
+    queryFn: () => client.getWorkingMemory(),
+  });
 
   useEffect(() => {
-    void loadWorkingMemory();
-  }, [loadWorkingMemory]);
+    if (workingMemoryQuery.data !== undefined) {
+      setWorkingMemory(workingMemoryQuery.data);
+    }
+  }, [workingMemoryQuery.data]);
 
-  const handleSave = async () => {
-    setSavingProfile(true);
-    setSaveMessage(null);
-    setError(null);
-    try {
-      await client.updateWorkingMemory(workingMemory);
+  const saveMutation = useMutation({
+    mutationFn: (content: string) => client.updateWorkingMemory(content),
+    onSuccess: () => {
       setSaveMessage("已同步至 PostgreSQL");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workingMemory(baseUrl) });
       if (saveMessageTimerRef.current) clearTimeout(saveMessageTimerRef.current);
       saveMessageTimerRef.current = setTimeout(() => {
         saveMessageTimerRef.current = null;
         setSaveMessage(null);
       }, 2500);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败");
-    } finally {
-      setSavingProfile(false);
-    }
+    },
+  });
+
+  const searchMutation = useMutation({
+    mutationFn: (trimmed: string) => client.searchMemories(trimmed, 8),
+  });
+
+  const error = workingMemoryQuery.error ?? saveMutation.error ?? searchMutation.error;
+  const hits = searchMutation.data ?? [];
+  const searching = searchMutation.isPending;
+  const searchedOnce = searchMutation.isSuccess;
+
+  const handleSave = () => {
+    saveMutation.mutate(workingMemory);
   };
 
-  const handleSearch = async () => {
+  const handleSearch = () => {
     const trimmed = query.trim();
     if (!trimmed) return;
-    setSearching(true);
-    setError(null);
-    try {
-      const results = await client.searchMemories(trimmed, 8);
-      setHits(results);
-      setSearchedOnce(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "语义检索失败");
-    } finally {
-      setSearching(false);
-    }
+    searchMutation.mutate(trimmed);
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3.5">
       {error && (
         <div className="rounded-lg border border-crimson/30 bg-crimson/10 px-3 py-2 text-xs text-crimson">
-          {error}
+          {errorMessage(error, "操作失败")}
         </div>
       )}
 
@@ -99,13 +87,11 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            {saveMessage && (
-              <span className="font-mono text-[10px] text-sage">{saveMessage}</span>
-            )}
+            {saveMessage && <span className="font-mono text-[10px] text-sage">{saveMessage}</span>}
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => void loadWorkingMemory()}
+              onClick={() => void workingMemoryQuery.refetch()}
               title="重新加载"
             >
               <RefreshIcon className="h-3.5 w-3.5" />
@@ -113,10 +99,10 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
             <Button
               variant="primary"
               size="sm"
-              disabled={savingProfile || loadingProfile}
-              onClick={() => void handleSave()}
+              disabled={saveMutation.isPending || workingMemoryQuery.isPending}
+              onClick={handleSave}
             >
-              {savingProfile ? "保存中..." : "保存"}
+              {saveMutation.isPending ? "保存中..." : "保存"}
             </Button>
           </div>
         </div>
@@ -124,7 +110,7 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
         <textarea
           value={workingMemory}
           onChange={(e) => setWorkingMemory(e.target.value)}
-          disabled={loadingProfile}
+          disabled={workingMemoryQuery.isPending}
           rows={7}
           placeholder="例如：&#10;- 姓名：Roger&#10;- 技术栈：Swift 6, TypeScript, Next.js&#10;- 偏好：回答简洁、直接给出可运行代码"
           className="w-full resize-y rounded-lg border border-border bg-canvas px-2.5 py-2 font-mono text-xs leading-relaxed text-ink outline-none focus:border-amber/60"
@@ -134,9 +120,7 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
       {/* pgvector Semantic Recall Search */}
       <section className="rounded-xl border border-border bg-surface p-3">
         <h3 className="text-xs font-semibold text-ink">pgvector 长期记忆语义检索</h3>
-        <p className="mt-0.5 text-[11px] text-ink-dim">
-          2304 维余弦相似度跨会话召回历史事实与决策
-        </p>
+        <p className="mt-0.5 text-[11px] text-ink-dim">2304 维余弦相似度跨会话召回历史事实与决策</p>
 
         <div className="mt-2.5 flex items-center gap-1.5">
           <div className="relative flex-1">
@@ -146,7 +130,7 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void handleSearch();
+                if (e.key === "Enter") handleSearch();
               }}
               placeholder="输入关键词或自然语言查询..."
               className="w-full rounded-lg border border-border bg-canvas py-1.5 pl-8 pr-2.5 text-xs text-ink outline-none focus:border-amber/60"
@@ -156,7 +140,7 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
             variant="outline"
             size="sm"
             disabled={searching || !query.trim()}
-            onClick={() => void handleSearch()}
+            onClick={handleSearch}
           >
             {searching ? "检索中" : "检索"}
           </Button>
@@ -164,10 +148,7 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
 
         <div className="mt-3 space-y-2">
           {hits.map((hit) => (
-            <div
-              key={hit.id}
-              className="rounded-lg border border-border bg-canvas/70 px-2.5 py-2"
-            >
+            <div key={hit.id} className="rounded-lg border border-border bg-canvas/70 px-2.5 py-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Badge variant="muted">{hit.role}</Badge>
@@ -184,9 +165,7 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
             </div>
           ))}
           {searchedOnce && hits.length === 0 && !searching && (
-            <div className="py-4 text-center text-xs text-ink-dim">
-              未匹配到相关长期记忆
-            </div>
+            <div className="py-4 text-center text-xs text-ink-dim">未匹配到相关长期记忆</div>
           )}
         </div>
       </section>

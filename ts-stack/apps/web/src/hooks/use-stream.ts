@@ -8,17 +8,22 @@ import {
   reduceOmniEvent,
 } from "@matrix-agent/client-sdk";
 import type {
+  ApprovalRequest,
   ChatAttachment,
   OmniSSEEvent,
   PromptContext,
+  Session,
 } from "@matrix-agent/shared-types";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { writeSessionUrl } from "../lib/session-url.ts";
+import { setCachedForms, upsertCachedSession } from "../queries/cache.ts";
+import { queryKeys } from "../queries/keys.ts";
 import {
-  omniStreamControl,
-  useOmniWorkbenchStore,
   type InFlightSend,
   type OmniWorkbenchState,
+  omniStreamControl,
+  useOmniWorkbenchStore,
 } from "../state/omni-workbench-store.ts";
 
 /**
@@ -51,12 +56,15 @@ function withTimeout<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      onTimeout?.();
-      reject(new Error(message));
-    }, Math.max(0, timeoutMs));
+    const timer = setTimeout(
+      () => {
+        if (settled) return;
+        settled = true;
+        onTimeout?.();
+        reject(new Error(message));
+      },
+      Math.max(0, timeoutMs),
+    );
     promise.then(
       (value) => {
         if (settled) return;
@@ -78,16 +86,20 @@ function failedSendMessageKey(sessionId: string, messageId: string): string {
   return `${sessionId}\u0000${messageId}`;
 }
 
-function streamStateFromStore(store: OmniWorkbenchState): OmniStreamState {
+function streamStateFromStore(
+  store: OmniWorkbenchState,
+  sessions: Session[],
+  pendingApprovals: ApprovalRequest[],
+): OmniStreamState {
   return {
     transcript: store.transcript,
     sessionDiffs: store.sessionDiffs,
-    pendingApprovals: store.pendingApprovals,
+    pendingApprovals,
     pendingForms: store.pendingForms,
     isRunning: store.isRunning,
     pendingTurns: store.pendingTurns,
     liveTps: store.liveTps,
-    sessions: store.sessions,
+    sessions,
     activeSession: store.activeSession,
     mode: store.mode,
   };
@@ -99,42 +111,63 @@ export function useStream(
     selectSession: (sessionId: string) => Promise<void>;
   },
 ) {
+  const queryClient = useQueryClient();
+  const baseUrl = client.baseUrl;
   // `liveTps` is deliberately NOT subscribed here: it mutates on every SSE
   // token delta, and this hook runs at the Workbench root. The Composer reads
   // it through a tiny store-subscribed leaf component instead.
   const isRunning = useOmniWorkbenchStore((s) => s.isRunning);
   const connectionState = useOmniWorkbenchStore((s) => s.connectionState);
 
-  const applyOmniEvent = useCallback((event: OmniSSEEvent) => {
-    const store = useOmniWorkbenchStore.getState();
-    const result = reduceOmniEvent(streamStateFromStore(store), event, {
-      currentSessionId: store.activeSession?.id ?? null,
-      mode: store.mode,
-      metrics: omniStreamControl.metrics,
-      snapshotCutoff: omniStreamControl.snapshotCutoff,
-    });
-    const patch: Partial<OmniWorkbenchState> = result.state;
-    if (event.type === "code.diff") {
-      patch.selectedDiffPath = event.payload.filePath;
-    }
-    useOmniWorkbenchStore.setState(patch);
-    for (const effect of result.effects) {
-      switch (effect.kind) {
-        case "approval-requested":
-          store.notify(`Approval required: ${effect.toolName}`, "warn");
-          break;
-        case "form-requested":
-          store.notify(`OpenCode question: ${effect.title}`, "warn");
-          break;
-        case "stream-error":
-          store.notify(effect.message, "error");
-          break;
-        case "mode-switched":
-          // The system transcript entry above is the Web's only signal.
-          break;
+  const applyOmniEvent = useCallback(
+    (event: OmniSSEEvent) => {
+      const store = useOmniWorkbenchStore.getState();
+      const sessions = queryClient.getQueryData<Session[]>(queryKeys.sessions(baseUrl)) ?? [];
+      const pendingApprovals =
+        queryClient.getQueryData<ApprovalRequest[]>(queryKeys.approvals(baseUrl)) ?? [];
+      const result = reduceOmniEvent(
+        streamStateFromStore(store, sessions, pendingApprovals),
+        event,
+        {
+          currentSessionId: store.activeSession?.id ?? null,
+          mode: store.mode,
+          metrics: omniStreamControl.metrics,
+          snapshotCutoff: omniStreamControl.snapshotCutoff,
+        },
+      );
+      const { sessions: nextSessions, pendingApprovals: nextApprovals, ...rest } = result.state;
+      if (nextSessions !== undefined) {
+        queryClient.setQueryData(queryKeys.sessions(baseUrl), nextSessions);
       }
-    }
-  }, []);
+      if (nextApprovals !== undefined) {
+        queryClient.setQueryData(queryKeys.approvals(baseUrl), nextApprovals);
+      }
+      const patch: Partial<OmniWorkbenchState> = rest;
+      if (event.type === "code.diff") {
+        patch.selectedDiffPath = event.payload.filePath;
+      }
+      if (Object.keys(patch).length > 0) {
+        useOmniWorkbenchStore.setState(patch);
+      }
+      for (const effect of result.effects) {
+        switch (effect.kind) {
+          case "approval-requested":
+            store.notify(`Approval required: ${effect.toolName}`, "warn");
+            break;
+          case "form-requested":
+            store.notify(`OpenCode question: ${effect.title}`, "warn");
+            break;
+          case "stream-error":
+            store.notify(effect.message, "error");
+            break;
+          case "mode-switched":
+            // The system transcript entry above is the Web's only signal.
+            break;
+        }
+      }
+    },
+    [baseUrl, queryClient],
+  );
 
   const handleSSEEvent = useCallback(
     (event: OmniSSEEvent) => {
@@ -156,31 +189,13 @@ export function useStream(
   );
 
   const refreshTelemetry = useCallback(async () => {
-    const store = useOmniWorkbenchStore.getState();
-    const workspace = store.workspacePath || undefined;
-    const [health, tools, approvals, list, commands, skills, references, chatSkills] =
-      await Promise.all([
-        client.getHealth().catch(() => null),
-        client.listMCPTools().catch(() => []),
-        client.listPendingApprovals().catch(() => []),
-        client.listSessions().catch(() => null),
-        client.listProjectCommands(workspace).catch(() => []),
-        client.listProjectSkills(workspace).catch(() => []),
-        client.listProjectReferences(workspace).catch(() => []),
-        client.listChatWorkspaceSkills().catch(() => []),
-      ]);
-    const latest = useOmniWorkbenchStore.getState();
-    if (health) latest.setHealth(health);
-    if (latest.workspacePath === store.workspacePath) {
-      latest.setMcpTools(tools);
-      latest.setProjectCommands(commands);
-      latest.setProjectSkills(skills);
-      latest.setProjectReferences(references);
-      latest.setChatSkills(chatSkills);
-    }
-    latest.setPendingApprovals(approvals);
-    if (list) latest.setSessions(list);
-  }, [client]);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.health(baseUrl) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.approvals(baseUrl) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.sessions(baseUrl) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.telemetry(baseUrl) }),
+    ]);
+  }, [baseUrl, queryClient]);
 
   const sendMessage = useCallback(
     async (
@@ -194,9 +209,7 @@ export function useStream(
     ) => {
       const presetSnapshot = options?.failedRequest;
       const content = (presetSnapshot?.content ?? rawText).trim();
-      const outgoingAttachments = presetSnapshot
-        ? presetSnapshot.attachments
-        : attachments;
+      const outgoingAttachments = presetSnapshot ? presetSnapshot.attachments : attachments;
       if (!content && !outgoingAttachments?.length) return;
       const originalMessageId = options?.originalMessageId?.trim();
       const localUserId = originalMessageId || `user-${crypto.randomUUID()}`;
@@ -271,7 +284,10 @@ export function useStream(
           const selectSeq = omniStreamControl.selectSeq;
           current = await client.createSession({
             mode: snapshot.mode,
-            title: (snapshot.content || snapshot.attachments?.[0]?.name || "Attachment").slice(0, 56),
+            title: (snapshot.content || snapshot.attachments?.[0]?.name || "Attachment").slice(
+              0,
+              56,
+            ),
             workspacePath:
               snapshot.turnMode === "code" ? store.workspacePath || undefined : undefined,
             modelTier: snapshot.modelTier ?? store.modelTierByMode[requestedMode],
@@ -281,7 +297,7 @@ export function useStream(
           // not select the new session or send the message.
           if (tracker.superseded) return;
           const after = useOmniWorkbenchStore.getState();
-          after.upsertSession(created);
+          upsertCachedSession(queryClient, baseUrl, created);
           // If the user switched to another session while createSession was in
           // flight, do not clobber the newly selected session.
           if (selectSeq !== omniStreamControl.selectSeq || after.activeSession !== null) {
@@ -345,9 +361,7 @@ export function useStream(
             ...(snapshot.localModelId ? { localModelId: snapshot.localModelId } : {}),
             ...(snapshot.cloudModelId ? { cloudModelId: snapshot.cloudModelId } : {}),
             ...(snapshot.context ? { context: snapshot.context } : {}),
-            ...(snapshot.attachments?.length
-              ? { attachments: snapshot.attachments }
-              : {}),
+            ...(snapshot.attachments?.length ? { attachments: snapshot.attachments } : {}),
           },
           sendController.signal,
         );
@@ -402,8 +416,7 @@ export function useStream(
         // retries failed). The key is bound to the original message id so a
         // different logical request with identical content never reuses it.
         if (!tracker.superseded && targetSessionId) {
-          const key =
-            failedSendKey ?? failedSendMessageKey(targetSessionId, localUserId);
+          const key = failedSendKey ?? failedSendMessageKey(targetSessionId, localUserId);
           if (omniStreamControl.failedSendClientRequestIds.size >= 50) {
             const oldest = omniStreamControl.failedSendClientRequestIds.keys().next().value;
             if (oldest !== undefined) {
@@ -424,10 +437,10 @@ export function useStream(
           // Keep the failed user bubble together with the complete request
           // snapshot so an explicit retry replays the same attachment,
           // context, model and mode payload with the original clientRequestId.
-          const failureMessage =
-            err instanceof Error ? err.message : "Failed to send message";
+          const failureMessage = err instanceof Error ? err.message : "Failed to send message";
           const fallbackSnapshot: FailedRequestSnapshot =
-            requestSnapshot ?? (() => {
+            requestSnapshot ??
+            (() => {
               const fallbackMode = store.activeSession?.mode ?? store.mode;
               const fallbackTier = store.modelTierByMode[fallbackMode];
               const fallbackLocalId =
@@ -497,7 +510,7 @@ export function useStream(
         resolveDone();
       }
     },
-    [client, deps.selectSession],
+    [baseUrl, client, deps.selectSession, queryClient],
   );
 
   const abortGeneration = useCallback(async () => {
@@ -534,14 +547,14 @@ export function useStream(
       store.transcript
         .filter((entry) => !(entry.role === "user" && entry.pending))
         .map((m) => {
-        if (!m.streaming) return m;
-        return {
-          ...m,
-          streaming: false,
-          completedAtMs,
-          parts: finalizeRunningParts(m.parts, "用户已中断，未收到工具结果", completedAtMs),
-        };
-      }),
+          if (!m.streaming) return m;
+          return {
+            ...m,
+            streaming: false,
+            completedAtMs,
+            parts: finalizeRunningParts(m.parts, "用户已中断，未收到工具结果", completedAtMs),
+          };
+        }),
     );
 
     const cleanupDeadline = Date.now() + STOP_CLEANUP_TIMEOUT_MS;
@@ -579,9 +592,7 @@ export function useStream(
     const notifyAbortErrors = (errors: unknown[], label: string) => {
       const first = errors[0];
       const message = first instanceof Error ? first.message : String(first ?? "");
-      useOmniWorkbenchStore
-        .getState()
-        .notify(message ? `${label}: ${message}` : label, "error");
+      useOmniWorkbenchStore.getState().notify(message ? `${label}: ${message}` : label, "error");
     };
     // Send the stop request right away instead of waiting for in-flight send
     // POSTs, which may be slow or stalled.
@@ -600,11 +611,7 @@ export function useStream(
         if (previousAbort) {
           if (cleanupDeadline - Date.now() > 0) {
             try {
-              await withTimeout(
-                previousAbort,
-                cleanupDeadline - Date.now(),
-                "之前的停止清理超时",
-              );
+              await withTimeout(previousAbort, cleanupDeadline - Date.now(), "之前的停止清理超时");
             } catch {
               previousTimedOut = true;
             }
@@ -666,9 +673,7 @@ export function useStream(
         }
         if (lateErrors.length > 0) notifyAbortErrors(lateErrors, "停止清理失败");
         if (cleanupTimedOut) {
-          useOmniWorkbenchStore
-            .getState()
-            .notify("停止清理超时，稍后可能需要再次停止", "warn");
+          useOmniWorkbenchStore.getState().notify("停止清理超时，稍后可能需要再次停止", "warn");
         }
         if (initialErrors.length > 0) notifyAbortErrors(initialErrors, "停止请求失败");
       } catch (err) {
@@ -723,7 +728,9 @@ export function useStream(
         latest.notify("已撤回对话，提示词已回填至输入框", "info");
         return target.content;
       } catch (err) {
-        useOmniWorkbenchStore.getState().notify(err instanceof Error ? err.message : "撤回失败", "error");
+        useOmniWorkbenchStore
+          .getState()
+          .notify(err instanceof Error ? err.message : "撤回失败", "error");
         return null;
       }
     },
@@ -777,7 +784,9 @@ export function useStream(
         // id so a request that already reached the server is deduplicated.
         await sendMessage(userPrompt, userAttachments, { originalMessageId: userId });
       } catch (err) {
-        useOmniWorkbenchStore.getState().notify(err instanceof Error ? err.message : "重做失败", "error");
+        useOmniWorkbenchStore
+          .getState()
+          .notify(err instanceof Error ? err.message : "重做失败", "error");
       }
     },
     [client, sendMessage],
@@ -788,19 +797,17 @@ export function useStream(
       const store = useOmniWorkbenchStore.getState();
       const target = store.transcript[entryIndex];
       if (!target || target.role !== "user" || !target.failed) return;
-      const snapshot: FailedRequestSnapshot =
-        target.failedRequest ?? {
-          mode: target.mode,
-          turnMode: store.turnMode,
-          content: target.content,
-          platform: "web",
-          modelTier: store.modelTierByMode[store.mode],
-          ...(store.modelTierByMode[store.mode] === "local" &&
-          store.localModelByMode[store.mode]
-            ? { localModelId: store.localModelByMode[store.mode] }
-            : {}),
-          ...(target.attachments?.length ? { attachments: target.attachments } : {}),
-        };
+      const snapshot: FailedRequestSnapshot = target.failedRequest ?? {
+        mode: target.mode,
+        turnMode: store.turnMode,
+        content: target.content,
+        platform: "web",
+        modelTier: store.modelTierByMode[store.mode],
+        ...(store.modelTierByMode[store.mode] === "local" && store.localModelByMode[store.mode]
+          ? { localModelId: store.localModelByMode[store.mode] }
+          : {}),
+        ...(target.attachments?.length ? { attachments: target.attachments } : {}),
+      };
       await sendMessage(snapshot.content, snapshot.attachments, {
         originalMessageId: target.id,
         failedRequest: snapshot,
@@ -840,7 +847,9 @@ export function useStream(
         latest.setTranscript(latest.transcript.slice(0, latestCutIndex));
         await sendMessage(nextContent);
       } catch (err) {
-        useOmniWorkbenchStore.getState().notify(err instanceof Error ? err.message : "修改重做失败", "error");
+        useOmniWorkbenchStore
+          .getState()
+          .notify(err instanceof Error ? err.message : "修改重做失败", "error");
       }
     },
     [client, sendMessage],
@@ -857,17 +866,22 @@ export function useStream(
     const store = useOmniWorkbenchStore.getState();
     const sessionId = store.activeSession?.id ?? null;
     if (sessionId) void deps.selectSession(sessionId);
-    void client
-      .listPendingApprovals()
-      .then((approvals) => useOmniWorkbenchStore.getState().setPendingApprovals(approvals))
-      .catch(() => {});
+    void queryClient.invalidateQueries({ queryKey: queryKeys.approvals(baseUrl) });
     if (sessionId) {
-      void client
-        .listForms(sessionId)
-        .then((forms) => useOmniWorkbenchStore.getState().setPendingForms(forms))
+      void queryClient
+        .fetchQuery({
+          queryKey: queryKeys.forms(baseUrl, sessionId),
+          queryFn: () => client.listForms(sessionId),
+          staleTime: 0,
+        })
+        .then((forms) => {
+          setCachedForms(queryClient, baseUrl, sessionId, forms);
+          const latest = useOmniWorkbenchStore.getState();
+          if (latest.activeSession?.id === sessionId) latest.setPendingForms(forms);
+        })
         .catch(() => {});
     }
-  }, [client, connectionState, deps.selectSession]);
+  }, [baseUrl, client, connectionState, deps.selectSession, queryClient]);
 
   const findProjectFiles = useCallback(
     async (query: string) => {

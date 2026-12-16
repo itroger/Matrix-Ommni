@@ -1,7 +1,7 @@
 import type { ApprovalDecision, CodeDiffPayload } from "@matrix-agent/shared-types";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
+import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
 import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
@@ -115,6 +115,7 @@ export function Workbench() {
   // only change on real user-level events, never per streamed token.
   const composerProps = useMemo(
     () => ({
+      client: wb.client,
       modelTier: wb.modelTier,
       localModels: wb.localModels,
       localModelId: wb.localModelId,
@@ -123,6 +124,7 @@ export function Workbench() {
       projectSkills: wb.projectSkills,
       projectReferences: wb.projectReferences,
       chatSkills: wb.chatSkills,
+      pendingApprovals: wb.pendingApprovals,
       cloudConfigured,
       cloudModel,
       mlxReady,
@@ -136,6 +138,7 @@ export function Workbench() {
       onPickWorkspace: wb.pickWorkspaceFolder,
     }),
     [
+      wb.client,
       wb.modelTier,
       wb.localModels,
       wb.localModelId,
@@ -144,6 +147,7 @@ export function Workbench() {
       wb.projectSkills,
       wb.projectReferences,
       wb.chatSkills,
+      wb.pendingApprovals,
       cloudConfigured,
       cloudModel,
       mlxReady,
@@ -314,9 +318,7 @@ export function Workbench() {
               >
                 <PanelRightIcon className="h-4 w-4" />
                 {wb.sessionDiffs.length > 0 && (
-                  <span className="font-mono text-[11px] text-amber">
-                    {wb.sessionDiffs.length}
-                  </span>
+                  <span className="font-mono text-[11px] text-amber">{wb.sessionDiffs.length}</span>
                 )}
               </Button>
             )}
@@ -337,16 +339,14 @@ export function Workbench() {
           onRetryFailedMessage={handleRetryFailedMessage}
           onEditAndResend={handleEditAndResend}
           onApprovalDecision={handleApprovalDecision}
+          pendingApprovals={wb.pendingApprovals}
           speakingMessageId={tts.speakingId}
           loadingTtsMessageId={tts.loadingId}
           onSpeakMessage={(id, text) => void tts.speak(id, text)}
         />
 
         {/* Fixed status bar: local MLX online state + resident memory. */}
-        <StatusBar
-          health={wb.health}
-          onRefresh={() => void wb.refreshTelemetry()}
-        />
+        <StatusBar health={wb.health} onRefresh={() => void wb.refreshTelemetry()} />
       </main>
 
       {/* Right Monaco DiffEditor Inspector (Code Mode, lazy-loaded on demand) */}

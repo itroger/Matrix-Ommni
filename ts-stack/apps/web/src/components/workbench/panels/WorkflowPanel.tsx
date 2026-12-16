@@ -5,8 +5,11 @@ import type {
   WorkflowStreamEventEnvelope,
   WorkflowSummary,
 } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { cn } from "../../../lib/cn.ts";
+import { errorMessage } from "../../../lib/query-client.ts";
+import { queryKeys } from "../../../queries/keys.ts";
 import { Badge } from "../../ui/badge.tsx";
 import { Button } from "../../ui/button.tsx";
 
@@ -23,64 +26,45 @@ export function WorkflowsPanel({
   workspacePath: string;
   modelTier: string;
 }) {
-  const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [runningId, setRunningId] = useState<string | null>(null);
-  const [resuming, setResuming] = useState(false);
   const [lastRun, setLastRun] = useState<WorkflowRunResult | null>(null);
   const [streamEvents, setStreamEvents] = useState<WorkflowStreamEventEnvelope[]>([]);
   const [customTitle, setCustomTitle] = useState("");
-  const [error, setError] = useState<string | null>(null);
 
-  const loadWorkflows = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await client.listWorkflows();
-      setWorkflows(list);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载工作流失败");
-    } finally {
-      setLoading(false);
-    }
-  }, [client]);
+  const workflowsQuery = useQuery({
+    queryKey: queryKeys.workflows(client.baseUrl),
+    queryFn: () => client.listWorkflows(),
+  });
+  const workflows = workflowsQuery.data ?? [];
+  const loading = workflowsQuery.isPending;
 
-  useEffect(() => {
-    void loadWorkflows();
-  }, [loadWorkflows]);
+  const appendEvent = (evt: WorkflowStreamEventEnvelope) => {
+    setStreamEvents((prev) => [...prev.slice(-49), evt]);
+  };
 
-  const handleRun = async (wf: WorkflowSummary) => {
-    setRunningId(wf.id);
-    setError(null);
-    setStreamEvents([]);
-    try {
-      const input: Record<string, unknown> = {
-        modelTier,
-      };
+  const runMutation = useMutation({
+    mutationFn: async (wf: WorkflowSummary) => {
+      const input: Record<string, unknown> = { modelTier };
       if ((wf.id === "workspace-audit" || wf.id === "daily-briefing") && workspacePath) {
         input.workspacePath = workspacePath;
       }
-      const res = await client.streamWorkflow(wf.id, input, (evt) => {
-        setStreamEvents((prev) => [...prev.slice(-49), evt]);
-      });
+      return client.streamWorkflow(wf.id, input, appendEvent);
+    },
+    onMutate: () => {
+      setStreamEvents([]);
+    },
+    onSuccess: (res) => {
       setLastRun(res);
       if (res.suspendPayload?.suggestedTitle) {
         setCustomTitle(String(res.suspendPayload.suggestedTitle));
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "执行工作流失败");
-    } finally {
-      setRunningId(null);
-    }
-  };
+    },
+  });
 
-  const handleResume = async (approved: boolean) => {
-    if (!lastRun) return;
-    setResuming(true);
-    setError(null);
-    try {
+  const resumeMutation = useMutation({
+    mutationFn: async ({ approved }: { approved: boolean }) => {
+      if (!lastRun) throw new Error("没有可恢复的工作流运行");
       const stepId = lastRun.suspendedSteps?.[0]?.[0] ?? "approval-gate";
-      const res = await client.resumeWorkflowStream(
+      return client.resumeWorkflowStream(
         lastRun.workflowId,
         lastRun.runId,
         stepId,
@@ -88,16 +72,24 @@ export function WorkflowsPanel({
           approved,
           customTitle: customTitle.trim() || undefined,
         },
-        (evt) => {
-          setStreamEvents((prev) => [...prev.slice(-49), evt]);
-        },
+        appendEvent,
       );
+    },
+    onSuccess: (res) => {
       setLastRun(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "恢复工作流失败");
-    } finally {
-      setResuming(false);
-    }
+    },
+  });
+
+  const runningId = runMutation.isPending ? (runMutation.variables?.id ?? null) : null;
+  const resuming = resumeMutation.isPending;
+  const error = workflowsQuery.error ?? runMutation.error ?? resumeMutation.error;
+
+  const handleRun = (wf: WorkflowSummary) => {
+    runMutation.mutate(wf);
+  };
+
+  const handleResume = (approved: boolean) => {
+    resumeMutation.mutate({ approved });
   };
 
   const stepStatusList = useMemo(() => {
@@ -120,19 +112,27 @@ export function WorkflowsPanel({
     (typeof lastRun?.result?.briefingMarkdown === "string"
       ? lastRun.result.briefingMarkdown
       : null) ??
-    (typeof lastRun?.result?.reportMarkdown === "string"
-      ? lastRun.result.reportMarkdown
-      : null);
+    (typeof lastRun?.result?.reportMarkdown === "string" ? lastRun.result.reportMarkdown : null);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
       {error && (
         <div className="rounded-lg border border-crimson/30 bg-crimson/10 px-3 py-2 text-xs text-crimson">
-          {error}
+          {errorMessage(error, "操作失败")}
         </div>
       )}
 
       <div className="space-y-2.5">
+        <div className="flex justify-end">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => void workflowsQuery.refetch()}
+            title="刷新工作流列表"
+          >
+            <RefreshIcon className="h-3.5 w-3.5" />
+          </Button>
+        </div>
         {loading ? (
           <div className="py-6 text-center font-mono text-xs text-ink-dim">
             加载 Mastra 工作流...
@@ -141,17 +141,12 @@ export function WorkflowsPanel({
           workflows.map((wf) => {
             const isRunning = runningId === wf.id;
             return (
-              <div
-                key={wf.id}
-                className="rounded-xl border border-border bg-surface p-3"
-              >
+              <div key={wf.id} className="rounded-xl border border-border bg-surface p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-semibold text-ink">{wf.name}</span>
-                      {wf.supportsSuspendResume && (
-                        <Badge variant="warning">审批挂起</Badge>
-                      )}
+                      {wf.supportsSuspendResume && <Badge variant="warning">审批挂起</Badge>}
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-ink-dim">
                       {wf.description}
@@ -170,8 +165,8 @@ export function WorkflowsPanel({
                     variant="primary"
                     size="sm"
                     className="shrink-0 whitespace-nowrap"
-                    disabled={runningId !== null || resuming}
-                    onClick={() => void handleRun(wf)}
+                    disabled={runMutation.isPending || resuming}
+                    onClick={() => handleRun(wf)}
                   >
                     {isRunning ? "运行中..." : "运行"}
                   </Button>
@@ -187,9 +182,7 @@ export function WorkflowsPanel({
         <section className="rounded-xl border border-border bg-surface p-3">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-ink">实时步骤状态流</span>
-            <span className="font-mono text-[10px] text-ink-dim">
-              {streamEvents.length} events
-            </span>
+            <span className="font-mono text-[10px] text-ink-dim">{streamEvents.length} events</span>
           </div>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {stepStatusList.map(([stepId, status]) => (
@@ -226,9 +219,7 @@ export function WorkflowsPanel({
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-semibold text-ink">
-                {lastRun.workflowId}
-              </span>
+              <span className="font-mono text-xs font-semibold text-ink">{lastRun.workflowId}</span>
               <Badge
                 variant={
                   lastRun.status === "suspended"
@@ -245,9 +236,7 @@ export function WorkflowsPanel({
                     : "已完成"}
               </Badge>
             </div>
-            <span className="font-mono text-[10px] text-ink-dim">
-              {lastRun.runId.slice(0, 8)}
-            </span>
+            <span className="font-mono text-[10px] text-ink-dim">{lastRun.runId.slice(0, 8)}</span>
           </div>
 
           {lastRun.status === "suspended" && (
@@ -267,7 +256,7 @@ export function WorkflowsPanel({
                   variant="primary"
                   size="sm"
                   disabled={resuming}
-                  onClick={() => void handleResume(true)}
+                  onClick={() => handleResume(true)}
                 >
                   {resuming ? "恢复中..." : "确认写入 Apple Notes"}
                 </Button>
@@ -275,7 +264,7 @@ export function WorkflowsPanel({
                   variant="outline"
                   size="sm"
                   disabled={resuming}
-                  onClick={() => void handleResume(false)}
+                  onClick={() => handleResume(false)}
                 >
                   仅保留预览
                 </Button>
@@ -298,9 +287,7 @@ export function WorkflowsPanel({
             </div>
           )}
 
-          {lastRun.error && (
-            <p className="mt-2 text-xs text-crimson">{lastRun.error}</p>
-          )}
+          {lastRun.error && <p className="mt-2 text-xs text-crimson">{lastRun.error}</p>}
 
           {previewMarkdown && (
             <pre className="mt-2.5 max-h-[340px] overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-canvas p-2.5 font-sans text-xs leading-relaxed text-ink">

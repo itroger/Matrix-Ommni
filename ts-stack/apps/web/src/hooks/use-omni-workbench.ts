@@ -1,31 +1,36 @@
-import type { OmniHealthStatus } from "@matrix-agent/shared-types";
 import { OmniClient } from "@matrix-agent/client-sdk";
-import type { ModelTier } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ModelTier, OmniHealthStatus } from "@matrix-agent/shared-types";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo } from "react";
+import { queryKeys } from "../queries/keys.ts";
+import {
+  useHealthQuery,
+  useLocalTokenQuery,
+  useTelemetryQueries,
+} from "../queries/workbench-queries.ts";
+import { clearToastTimer, useOmniWorkbenchStore } from "../state/omni-workbench-store.ts";
 import { useApprovals } from "./use-approvals.ts";
 import { useSessions } from "./use-sessions.ts";
 import { useStream } from "./use-stream.ts";
 import { useWorkspace } from "./use-workspace.ts";
-import {
-  clearToastTimer,
-  useOmniWorkbenchStore,
-} from "../state/omni-workbench-store.ts";
 
-const DEFAULT_SERVER_URL =
-  import.meta.env.VITE_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
+const DEFAULT_SERVER_URL = import.meta.env.VITE_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
 
 /**
  * Thin facade composing the focused workbench hooks (sessions, stream,
- * approvals, workspace) on top of the shared zustand store. The returned
- * object shape is the public contract consumed by Workbench.tsx.
+ * approvals, workspace) on top of the shared zustand UI store and TanStack
+ * Query server cache. The returned object shape is the public contract
+ * consumed by Workbench.tsx.
  */
 export function useOmniWorkbench() {
-  const [authToken, setAuthToken] = useState<string | undefined>(undefined);
+  const queryClient = useQueryClient();
+  const localTokenQuery = useLocalTokenQuery();
   // False until the /api/local-token probe has settled (token, no token, or
   // failure). All network initialization is gated on this flag so the app
   // never fires requests (and triggers a wall of 401 toasts) before the
   // per-machine token is available.
-  const [authSettled, setAuthSettled] = useState(false);
+  const authSettled = !localTokenQuery.isPending;
+  const authToken = localTokenQuery.data?.token ?? undefined;
   const client = useMemo(
     () =>
       new OmniClient({
@@ -34,119 +39,83 @@ export function useOmniWorkbench() {
       }),
     [authToken],
   );
+  const baseUrl = client.baseUrl;
 
   const sessionsApi = useSessions(client, authSettled);
   const streamApi = useStream(client, { selectSession: sessionsApi.selectSession });
-  const approvalsApi = useApprovals(client);
+  const approvalsApi = useApprovals(client, authSettled);
   const workspaceApi = useWorkspace(client);
 
   const mode = useOmniWorkbenchStore((s) => s.mode);
+  const workspacePath = useOmniWorkbenchStore((s) => s.workspacePath);
   // NOTE: `transcript` / `liveTps` / `isRunning` are intentionally NOT
   // subscribed here. This hook is consumed at the Workbench root; subscribing
   // to per-token stream state here would re-render the entire workbench
   // (sidebar, header, diff inspector, every message row) on every SSE delta.
   // High-frequency stream state is subscribed inside ConversationStage /
   // TranscriptView instead.
-  const health = useOmniWorkbenchStore((s) => s.health);
-  const mcpTools = useOmniWorkbenchStore((s) => s.mcpTools);
-  const projectCommands = useOmniWorkbenchStore((s) => s.projectCommands);
-  const projectSkills = useOmniWorkbenchStore((s) => s.projectSkills);
-  const projectReferences = useOmniWorkbenchStore((s) => s.projectReferences);
-  const chatSkills = useOmniWorkbenchStore((s) => s.chatSkills);
+  const healthQuery = useHealthQuery(client, authSettled);
+  const health: OmniHealthStatus | null = healthQuery.data ?? null;
+  const telemetry = useTelemetryQueries(client, authSettled, mode, workspacePath);
+  const mcpTools = telemetry.mcpTools.data ?? [];
+  const projectCommands = telemetry.projectCommands.data ?? [];
+  const projectSkills = telemetry.projectSkills.data ?? [];
+  const projectReferences = telemetry.projectReferences.data ?? [];
+  const chatSkills = telemetry.chatSkills.data ?? [];
   const toast = useOmniWorkbenchStore((s) => s.toast);
   const modelTierByMode = useOmniWorkbenchStore((s) => s.modelTierByMode);
   const localModelByMode = useOmniWorkbenchStore((s) => s.localModelByMode);
   const setSelectedDiffPath = useOmniWorkbenchStore((s) => s.setSelectedDiffPath);
 
-  // The agent server generates a per-machine token on first start and stores
-  // it in the macOS Keychain. The browser bundle must never inline it
-  // (VITE_* would expose it to the LAN), so fetch it from the
-  // same-origin web route, which is restricted to loopback hosts.
-  useEffect(() => {
-    let cancelled = false;
-    void fetch("/api/local-token")
-      .then((res) => (res.ok ? (res.json() as Promise<{ token?: string | null }>) : null))
-      .then((data) => {
-        if (cancelled) return;
-        if (data?.token) setAuthToken(data.token);
-        // Settle even without a token so the app still connects (the agent
-        // server may run auth-less); what matters is that we no longer race.
-        setAuthSettled(true);
-      })
-      .catch(() => {
-        if (!cancelled) setAuthSettled(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Default workspace is server state; only apply it when the user has no
+  // locally remembered project directory yet.
+  const defaultWorkspaceQuery = useQuery({
+    queryKey: queryKeys.workspaceList(baseUrl),
+    queryFn: () => client.listWorkspaces(),
+    enabled: authSettled,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
 
-  // All network initialization (SSE, health/approval polling, session
-  // restore) runs only after the token probe has settled.
   useEffect(() => {
     if (!authSettled) return;
+    const store = useOmniWorkbenchStore.getState();
     const savedWs =
       typeof window !== "undefined" ? window.localStorage.getItem("matrix-code-workspace") : null;
     if (savedWs) {
-      useOmniWorkbenchStore.getState().setWorkspacePath(savedWs);
-    } else {
-      void client
-        .listWorkspaces()
-        .then((res) => {
-          if (res.defaultWorkspace) {
-            useOmniWorkbenchStore.getState().setWorkspacePath(res.defaultWorkspace);
-          }
-        })
-        .catch(() => {});
+      store.setWorkspacePath(savedWs);
+      return;
     }
+    const defaultWorkspace = defaultWorkspaceQuery.data?.defaultWorkspace;
+    if (defaultWorkspace && !store.workspacePath) {
+      store.setWorkspacePath(defaultWorkspace);
+    }
+  }, [authSettled, defaultWorkspaceQuery.data]);
+
+  // All network initialization (SSE subscription, session restore) runs only
+  // after the token probe has settled. Health, approvals, sessions, and
+  // telemetry are owned by TanStack Query.
+  useEffect(() => {
+    if (!authSettled) return;
     const unsub = client.subscribeEvents(null, {
       onEvent: streamApi.handleSSEEvent,
       onStateChange: (state) => useOmniWorkbenchStore.getState().setConnectionState(state),
     });
-    const healthInterval = setInterval(() => {
-      void client
-        .getHealth()
-        .then((h: OmniHealthStatus) => useOmniWorkbenchStore.getState().setHealth(h))
-        .catch(() => {});
-    }, 15_000);
-    // Approval requests can be missed during a long stream or disconnect; they
-    // are the one event where missing it blocks the agent for minutes.
-    const approvalsInterval = setInterval(() => {
-      void client
-        .listPendingApprovals()
-        .then((approvals) => useOmniWorkbenchStore.getState().setPendingApprovals(approvals))
-        .catch(() => {});
-    }, 10_000);
     return () => {
       unsub();
-      clearInterval(healthInterval);
-      clearInterval(approvalsInterval);
       clearToastTimer();
     };
   }, [authSettled, client, streamApi.handleSSEEvent]);
 
-  // The MCP list must follow the active engine: Code mode reads OpenCode's
-  // mcp.list (scoped to the selected workspace), Chat mode reads the Matrix
-  // Chat registry. Re-fetch whenever the mode or workspace changes so the
-  // Inspector tab badge and Sidebar count never go stale after a switch.
-  const workspacePath = useOmniWorkbenchStore((s) => s.workspacePath);
-  useEffect(() => {
-    if (!authSettled) return;
-    void streamApi.refreshTelemetry();
-  }, [authSettled, client, mode, workspacePath, streamApi.refreshTelemetry]);
-
   const modelTier: ModelTier = modelTierByMode[mode];
 
-  const localModels = useMemo(
-    () => health?.services.mlxModels ?? [],
-    [health?.services.mlxModels],
-  );
+  const localModels = useMemo(() => health?.services.mlxModels ?? [], [health?.services.mlxModels]);
   const defaultLocalModelId = useMemo(() => {
     // Both chat and code boot with the default (first "primary") model;
     // "fast" is only a lighter-weight picker option.
     const primary = localModels.find((m) => m.role === "primary")?.id;
     const fast = localModels.find((m) => m.role === "fast")?.id;
-    return (primary ?? fast) ?? localModels[0]?.id;
+    return primary ?? fast ?? localModels[0]?.id;
   }, [localModels]);
   const localModelId = localModelByMode[mode] ?? defaultLocalModelId;
 
@@ -162,6 +131,14 @@ export function useOmniWorkbench() {
     const store = useOmniWorkbenchStore.getState();
     store.setModelTierForMode(store.mode, nextTier);
   }, []);
+
+  const refreshStreamTelemetry = streamApi.refreshTelemetry;
+  const refreshTelemetry = useCallback(async () => {
+    await Promise.all([
+      refreshStreamTelemetry(),
+      queryClient.invalidateQueries({ queryKey: queryKeys.workspaceList(baseUrl) }),
+    ]);
+  }, [baseUrl, queryClient, refreshStreamTelemetry]);
 
   return {
     client,
@@ -192,7 +169,7 @@ export function useOmniWorkbench() {
     projectReferences,
     chatSkills,
     toast,
-    refreshTelemetry: streamApi.refreshTelemetry,
+    refreshTelemetry,
     startNewSession: sessionsApi.startNewSession,
     renameSession: sessionsApi.renameSession,
     deleteSession: sessionsApi.deleteSession,

@@ -1,12 +1,10 @@
-import type {
-  LogStreamSummary,
-  LogsCatalog,
-  LogTailResponse,
-  OmniClient,
-} from "@matrix-agent/client-sdk";
-import { RefreshIcon, TerminalIcon } from "@matrix-agent/markdown-renderer";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { LogStreamSummary, OmniClient } from "@matrix-agent/client-sdk";
+import { RefreshIcon } from "@matrix-agent/markdown-renderer";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "../../../lib/cn.ts";
+import { errorMessage } from "../../../lib/query-client.ts";
+import { queryKeys } from "../../../queries/keys.ts";
 import { Button } from "../../ui/button.tsx";
 
 // =============================================================================
@@ -23,87 +21,32 @@ const LOG_LINE_OPTIONS = [200, 500, 1000, 2000] as const;
 const LOG_AUTO_REFRESH_MS = 3000;
 
 export function LogsPanel({ client }: { client: OmniClient }) {
-  const [catalog, setCatalog] = useState<LogsCatalog | null>(null);
+  const baseUrl = client.baseUrl;
   const [activeStream, setActiveStream] = useState<LogStreamSummary["id"] | null>(null);
   const [lineCount, setLineCount] = useState<number>(500);
-  const [tail, setTail] = useState<LogTailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const preRef = useRef<HTMLPreElement | null>(null);
-  const tailSeqRef = useRef(0);
-  const activeStreamRef = useRef<LogStreamSummary["id"] | null>(null);
-  activeStreamRef.current = activeStream;
-  const lineCountRef = useRef<number>(lineCount);
-  lineCountRef.current = lineCount;
 
-  const loadTail = useCallback(
-    async (stream: LogStreamSummary["id"], lines: number) => {
-      const seq = ++tailSeqRef.current;
-      const nextTail = await client.getLogTail(stream, lines);
-      if (seq === tailSeqRef.current) {
-        setTail(nextTail);
-      }
-    },
-    [client],
-  );
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const nextCatalog = await client.getLogsCatalog();
-      setCatalog(nextCatalog);
-      const currentStream = activeStreamRef.current;
-      const nextStream =
-        currentStream && nextCatalog.streams.some((s) => s.id === currentStream)
-          ? currentStream
-          : (nextCatalog.streams[0]?.id ?? null);
-      if (nextStream !== currentStream) {
-        setActiveStream(nextStream);
-      }
-      if (nextStream) {
-        await loadTail(nextStream, lineCountRef.current);
-      } else {
-        setTail(null);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载 agent-server 日志失败");
-    } finally {
-      setLoading(false);
-    }
-  }, [client, loadTail]);
-
-  // Initial catalog + tail load on mount (never re-runs when activeStream updates).
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  // Refetch tail when the user switches streams or changes lineCount.
-  const prevStreamLineRef = useRef<{ stream: LogStreamSummary["id"] | null; lines: number }>({
-    stream: null,
-    lines: lineCount,
+  const catalogQuery = useQuery({
+    queryKey: queryKeys.logsCatalog(baseUrl),
+    queryFn: () => client.getLogsCatalog(),
   });
-  useEffect(() => {
-    const prev = prevStreamLineRef.current;
-    prevStreamLineRef.current = { stream: activeStream, lines: lineCount };
-    // Skip the initial null -> firstStream transition handled by refresh().
-    if (!activeStream || prev.stream === null) return;
-    if (prev.stream === activeStream && prev.lines === lineCount) return;
-    void loadTail(activeStream, lineCount).catch((err) => {
-      setError(err instanceof Error ? err.message : "加载 agent-server 日志失败");
-    });
-  }, [activeStream, lineCount, loadTail]);
+  const catalog = catalogQuery.data ?? null;
+  const selectedStream =
+    activeStream && catalog?.streams.some((stream) => stream.id === activeStream)
+      ? activeStream
+      : (catalog?.streams[0]?.id ?? null);
 
-  // Background tail polling (keeps the console live without refetching the
-  // catalog every tick).
-  useEffect(() => {
-    if (!autoRefresh || !activeStream) return;
-    const timer = setInterval(() => {
-      void loadTail(activeStream, lineCount).catch(() => {});
-    }, LOG_AUTO_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [autoRefresh, activeStream, lineCount, loadTail]);
+  const tailQuery = useQuery({
+    queryKey: queryKeys.logsTail(baseUrl, selectedStream ?? "", lineCount),
+    queryFn: () => client.getLogTail(selectedStream!, lineCount),
+    enabled: selectedStream !== null,
+    refetchInterval: autoRefresh && selectedStream ? LOG_AUTO_REFRESH_MS : false,
+  });
+  const tail = tailQuery.data ?? null;
+  const loading =
+    catalogQuery.isPending || (selectedStream !== null && tailQuery.isPending && !tail);
+  const error = catalogQuery.error ?? tailQuery.error;
 
   // Follow mode: keep the viewport pinned to the newest lines.
   useEffect(() => {
@@ -111,11 +54,16 @@ export function LogsPanel({ client }: { client: OmniClient }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [tail?.content]);
 
+  const refresh = () => {
+    void catalogQuery.refetch();
+    if (selectedStream) void tailQuery.refetch();
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 p-3.5">
       {error && (
         <div className="rounded-lg border border-crimson/30 bg-crimson/10 px-3 py-2 text-xs text-crimson">
-          {error}
+          {errorMessage(error, "加载 agent-server 日志失败")}
         </div>
       )}
 
@@ -148,12 +96,7 @@ export function LogsPanel({ client }: { client: OmniClient }) {
                 </option>
               ))}
             </select>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => void refresh()}
-              title="重新加载日志"
-            >
+            <Button variant="ghost" size="icon" onClick={refresh} title="重新加载日志">
               <RefreshIcon className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -168,7 +111,7 @@ export function LogsPanel({ client }: { client: OmniClient }) {
               onClick={() => setActiveStream(stream.id)}
               className={cn(
                 "rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer",
-                activeStream === stream.id
+                selectedStream === stream.id
                   ? "border-amber/40 bg-canvas text-ink"
                   : "border-transparent text-ink-dim hover:bg-surface-hover hover:text-ink-muted",
               )}
@@ -190,8 +133,8 @@ export function LogsPanel({ client }: { client: OmniClient }) {
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
             <p className="text-xs font-medium text-ink-muted">未发现日志文件</p>
             <p className="max-w-xs text-xs text-ink-dim">
-              通过 infra/scripts/start-all.sh 启动时日志写入
-              agent-server.log；launchd 常驻模式则拆分为 stdout / stderr 两个文件。
+              通过 infra/scripts/start-all.sh 启动时日志写入 agent-server.log；launchd
+              常驻模式则拆分为 stdout / stderr 两个文件。
             </p>
           </div>
         ) : (
@@ -199,9 +142,7 @@ export function LogsPanel({ client }: { client: OmniClient }) {
             ref={preRef}
             className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-canvas px-2.5 py-2 font-mono text-[11px] leading-[1.55] whitespace-pre-wrap break-all text-ink-muted"
           >
-            {tail?.content?.trim()
-              ? tail.content
-              : "（当前窗口内暂无日志输出）"}
+            {tail?.content?.trim() ? tail.content : "（当前窗口内暂无日志输出）"}
           </pre>
         )}
       </section>

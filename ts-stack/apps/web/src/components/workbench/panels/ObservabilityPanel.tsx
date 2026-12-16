@@ -1,8 +1,8 @@
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
-import type { EvalSummary } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useState } from "react";
-import { cn } from "../../../lib/cn.ts";
+import { useQuery } from "@tanstack/react-query";
+import { errorMessage } from "../../../lib/query-client.ts";
+import { queryKeys } from "../../../queries/keys.ts";
 import { Badge } from "../../ui/badge.tsx";
 import { Button } from "../../ui/button.tsx";
 
@@ -11,26 +11,13 @@ import { Button } from "../../ui/button.tsx";
 // =============================================================================
 
 export function ObservabilityPanel({ client }: { client: OmniClient }) {
-  const [evals, setEvals] = useState<EvalSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const evalData = await client.getEvalsSummary(20);
-      setEvals(evalData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载观测数据失败");
-    } finally {
-      setLoading(false);
-    }
-  }, [client]);
-
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+  const evalsQuery = useQuery({
+    queryKey: queryKeys.evaluations(client.baseUrl),
+    queryFn: () => client.getEvalsSummary(20),
+  });
+  const evals = evalsQuery.data ?? null;
+  const loading = evalsQuery.isPending;
+  const error = evalsQuery.error;
 
   const fmtPct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -38,7 +25,7 @@ export function ObservabilityPanel({ client }: { client: OmniClient }) {
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
       {error && (
         <div className="rounded-lg border border-crimson/30 bg-crimson/10 px-3 py-2 text-xs text-crimson">
-          {error}
+          {errorMessage(error, "加载观测数据失败")}
         </div>
       )}
 
@@ -54,7 +41,7 @@ export function ObservabilityPanel({ client }: { client: OmniClient }) {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => void loadAll()}
+            onClick={() => void evalsQuery.refetch()}
             title="刷新观测指标"
           >
             <RefreshIcon className="h-3.5 w-3.5" />
@@ -117,7 +104,8 @@ export function ObservabilityPanel({ client }: { client: OmniClient }) {
                         </span>
                       </div>
                       <span className="font-mono text-[10px] text-ink-dim">
-                        相关 {fmtPct(item.scores.relevancy)} · 完整 {fmtPct(item.scores.completeness)}
+                        相关 {fmtPct(item.scores.relevancy)} · 完整{" "}
+                        {fmtPct(item.scores.completeness)}
                       </span>
                     </div>
                     <p className="mt-1 truncate text-xs text-ink-muted">{item.inputPreview}</p>

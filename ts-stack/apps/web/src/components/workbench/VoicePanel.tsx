@@ -1,9 +1,11 @@
 import type { OmniClient } from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
-import type { VoiceStatus } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { useMastraRealtimeVoice, useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { cn } from "../../lib/cn.ts";
+import { errorMessage } from "../../lib/query-client.ts";
+import { queryKeys } from "../../queries/keys.ts";
 import { MicIcon, StopIcon, VolumeIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
@@ -21,21 +23,14 @@ export interface VoicePanelProps {
  * - Realtime Voice Stream (`WS /api/mastra/matrix/voice/realtime`) with streaming audio playback & barge-in
  */
 export function VoicePanel({ client, modelTier }: VoicePanelProps) {
-  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null);
-  const [loadingStatus, setLoadingStatus] = useState(true);
-  const [statusError, setStatusError] = useState<string | null>(null);
-
-  // TTS state
+  const baseUrl = client.baseUrl;
   const [selectedSpeaker, setSelectedSpeaker] = useState<string>("");
   const [ttsText, setTtsText] = useState("你好，我是 Matrix Agent，已接入 Mastra Voice 语音引擎。");
   const tts = useMastraTts(client);
 
   // STT state
   const [sttRecording, setSttRecording] = useState(false);
-  const [sttBusy, setSttBusy] = useState(false);
-  // Native Mastra listen route returns only {text}
-  const [sttResult, setSttResult] = useState<{ text: string } | null>(null);
-  const [sttError, setSttError] = useState<string | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
 
@@ -47,23 +42,39 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
     modelTier: modelTier === "cloud-fast" ? modelTier : "local",
   });
 
-  const loadStatus = useCallback(async () => {
-    setLoadingStatus(true);
-    setStatusError(null);
-    try {
-      const status = await client.getVoiceStatus();
-      setVoiceStatus(status);
-      setSelectedSpeaker((prev) => prev || status.defaultSpeaker);
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "加载语音引擎状态失败");
-    } finally {
-      setLoadingStatus(false);
-    }
-  }, [client]);
+  const statusQuery = useQuery({
+    queryKey: queryKeys.voiceStatus(baseUrl),
+    queryFn: () => client.getVoiceStatus(),
+  });
+  const voiceStatus = statusQuery.data ?? null;
+  const loadingStatus = statusQuery.isFetching;
+  const statusError = statusQuery.error;
 
   useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
+    if (voiceStatus?.defaultSpeaker) {
+      setSelectedSpeaker((prev) => prev || voiceStatus.defaultSpeaker);
+    }
+  }, [voiceStatus?.defaultSpeaker]);
+
+  const transcribeMutation = useMutation({
+    mutationFn: ({
+      audio,
+      filename,
+      mimeType,
+    }: {
+      audio: Blob;
+      filename: string;
+      mimeType: string;
+    }) =>
+      client.transcribeAudio(audio, {
+        filename,
+        mimeType,
+        language: "zh",
+      }),
+  });
+  const sttBusy = transcribeMutation.isPending;
+  const sttResult = transcribeMutation.data ?? null;
+  const sttError = micError ?? transcribeMutation.error;
 
   const handleToggleSttRecord = async () => {
     if (sttRecording) {
@@ -72,8 +83,8 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
       return;
     }
 
-    setSttError(null);
-    setSttResult(null);
+    setMicError(null);
+    transcribeMutation.reset();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -83,53 +94,36 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
         if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
       };
 
-      recorder.onstop = async () => {
+      recorder.onstop = () => {
         for (const t of stream.getTracks()) t.stop();
         const blob = new Blob(recordedChunksRef.current, {
           type: recorder.mimeType || "audio/webm",
         });
         if (blob.size === 0) return;
-
-        setSttBusy(true);
-        try {
-          const res = await client.transcribeAudio(blob, {
-            filename: "mic-recording.webm",
-            mimeType: blob.type || "audio/webm",
-            language: "zh",
-          });
-          setSttResult(res);
-        } catch (err) {
-          setSttError(err instanceof Error ? err.message : "语音识别失败");
-        } finally {
-          setSttBusy(false);
-        }
+        transcribeMutation.mutate({
+          audio: blob,
+          filename: "mic-recording.webm",
+          mimeType: blob.type || "audio/webm",
+        });
       };
 
       mediaRecorderRef.current = recorder;
       recorder.start();
       setSttRecording(true);
     } catch (err) {
-      setSttError(err instanceof Error ? err.message : "无法打开麦克风");
+      setMicError(err instanceof Error ? err.message : "无法打开麦克风");
     }
   };
 
-  const handleUploadAudio = async (file: File | null) => {
+  const handleUploadAudio = (file: File | null) => {
     if (!file) return;
-    setSttError(null);
-    setSttResult(null);
-    setSttBusy(true);
-    try {
-      const res = await client.transcribeAudio(file, {
-        filename: file.name,
-        mimeType: file.type || "audio/webm",
-        language: "zh",
-      });
-      setSttResult(res);
-    } catch (err) {
-      setSttError(err instanceof Error ? err.message : "音频文件识别失败");
-    } finally {
-      setSttBusy(false);
-    }
+    setMicError(null);
+    transcribeMutation.reset();
+    transcribeMutation.mutate({
+      audio: file,
+      filename: file.name,
+      mimeType: file.type || "audio/webm",
+    });
   };
 
   const speakers = voiceStatus?.speakers ?? [];
@@ -138,7 +132,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3.5">
       {statusError && (
         <div className="rounded-lg border border-crimson/30 bg-crimson/10 px-3 py-2 text-xs text-crimson">
-          {statusError}
+          {errorMessage(statusError, "加载语音引擎状态失败")}
         </div>
       )}
 
@@ -148,10 +142,16 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
           <div>
             <h3 className="text-xs font-semibold text-ink">Mastra Voice 引擎状态</h3>
             <p className="mt-0.5 text-[11px] text-ink-dim">
-              基于 <span className="font-mono">@mastra/core/voice</span> CompositeVoice 统一编排 STT / TTS / 实时语音流
+              基于 <span className="font-mono">@mastra/core/voice</span> CompositeVoice 统一编排 STT
+              / TTS / 实时语音流
             </p>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => void loadStatus()} disabled={loadingStatus}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void statusQuery.refetch()}
+            disabled={loadingStatus}
+          >
             <RefreshIcon className={cn("h-3.5 w-3.5", loadingStatus && "animate-spin")} />
           </Button>
         </div>
@@ -205,7 +205,8 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
           <div>
             <h3 className="text-xs font-semibold text-ink">语音合成（TTS）</h3>
             <p className="mt-0.5 text-[11px] text-ink-dim">
-              调用 <span className="font-mono">POST /api/mastra/agents/matrixChat/voice/speak</span>，助手回复也支持一键朗读
+              调用 <span className="font-mono">POST /api/mastra/agents/matrixChat/voice/speak</span>
+              ，助手回复也支持一键朗读
             </p>
           </div>
           {speakers.length > 0 && (
@@ -237,8 +238,12 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
           <Button
             size="sm"
             variant={tts.speakingId === "playground" ? "danger" : "primary"}
-            disabled={!voiceStatus?.tts.enabled || !ttsText.trim() || tts.loadingId === "playground"}
-            onClick={() => void tts.speak("playground", ttsText, { speaker: selectedSpeaker || undefined })}
+            disabled={
+              !voiceStatus?.tts.enabled || !ttsText.trim() || tts.loadingId === "playground"
+            }
+            onClick={() =>
+              void tts.speak("playground", ttsText, { speaker: selectedSpeaker || undefined })
+            }
           >
             {tts.speakingId === "playground" ? (
               <>
@@ -261,8 +266,10 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
           <div>
             <h3 className="text-xs font-semibold text-ink">服务端语音识别（STT）</h3>
             <p className="mt-0.5 text-[11px] text-ink-dim">
-              调用 <span className="font-mono">POST /api/mastra/agents/matrixChat/voice/listen</span>（需配置{" "}
-              <span className="font-mono">VOICE_STT_BASE_URL</span> 或 <span className="font-mono">OPENAI_API_KEY</span>）
+              调用{" "}
+              <span className="font-mono">POST /api/mastra/agents/matrixChat/voice/listen</span>
+              （需配置 <span className="font-mono">VOICE_STT_BASE_URL</span> 或{" "}
+              <span className="font-mono">OPENAI_API_KEY</span>）
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -301,7 +308,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null;
                   e.target.value = "";
-                  void handleUploadAudio(file);
+                  handleUploadAudio(file);
                 }}
               />
             </label>
@@ -309,7 +316,9 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
         </div>
 
         {sttBusy && <p className="text-[11px] text-ink-dim">正在识别音频…</p>}
-        {sttError && <p className="text-[11px] text-crimson">{sttError}</p>}
+        {sttError && (
+          <p className="text-[11px] text-crimson">{errorMessage(sttError, "语音识别失败")}</p>
+        )}
         {sttResult && (
           <div className="mt-1.5 rounded-lg border border-border bg-canvas/60 p-2.5 text-xs text-ink">
             <p className="whitespace-pre-wrap leading-relaxed">{sttResult.text || "（空结果）"}</p>
@@ -365,9 +374,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
             variant={realtime.recording ? "danger" : "secondary"}
             disabled={realtime.status !== "connected" || !realtime.sttEnabled}
             onClick={() =>
-              realtime.recording
-                ? realtime.stopTalkingAndCommit()
-                : void realtime.startTalking()
+              realtime.recording ? realtime.stopTalkingAndCommit() : void realtime.startTalking()
             }
             title={
               realtime.sttEnabled

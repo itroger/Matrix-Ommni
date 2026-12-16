@@ -1,8 +1,11 @@
-import { CodeXml, Image as ImageIcon, Paperclip } from "lucide-react";
-import { taskStatus, type ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
+import {
+  type ChatWorkspaceSkillSummary,
+  type OmniClient,
+  taskStatus,
+} from "@matrix-agent/client-sdk";
 import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/markdown-renderer";
-import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type {
+  ApprovalRequest,
   ChatAttachment,
   ModelTier,
   OpenCodeCommandInfo,
@@ -11,6 +14,9 @@ import type {
   OpenCodeSkillInfo,
   WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
+import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
+import { useQuery } from "@tanstack/react-query";
+import { CodeXml, Image as ImageIcon, Paperclip } from "lucide-react";
 import {
   type ClipboardEvent,
   type CSSProperties,
@@ -24,10 +30,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
 import { useVoiceInput } from "../../hooks/use-voice-input.ts";
 import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
+import { queryKeys } from "../../queries/keys.ts";
+import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
 import {
   ArrowUpIcon,
   FolderIcon,
@@ -40,6 +47,7 @@ import { ModelSelector } from "./composer/ModelSelector.tsx";
 
 export interface ComposerProps {
   variant?: "hero" | "docked";
+  client?: OmniClient;
   modelTier: ModelTier;
   localModels: Array<{ id: string; role: "primary" | "fast" }>;
   localModelId?: string;
@@ -48,6 +56,7 @@ export interface ComposerProps {
   projectSkills?: OpenCodeSkillInfo[];
   projectReferences?: OpenCodeReferenceInfo[];
   chatSkills?: ChatWorkspaceSkillSummary[];
+  pendingApprovals?: ApprovalRequest[];
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   cloudModel?: string;
@@ -71,6 +80,7 @@ export interface ComposerProps {
  */
 export const Composer = memo(function Composer({
   variant = "docked",
+  client,
   modelTier,
   localModels,
   localModelId,
@@ -79,6 +89,7 @@ export const Composer = memo(function Composer({
   projectSkills = [],
   projectReferences = [],
   chatSkills = [],
+  pendingApprovals = [],
   modelLocked = false,
   cloudConfigured = false,
   cloudModel,
@@ -99,18 +110,24 @@ export const Composer = memo(function Composer({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const turnMode = useOmniWorkbenchStore((s) => s.turnMode);
-  const phase = useOmniWorkbenchStore(taskStatus);
+  const phase = useOmniWorkbenchStore((s) =>
+    taskStatus({
+      transcript: s.transcript,
+      activeSession: s.activeSession,
+      pendingApprovals,
+      pendingForms: s.pendingForms,
+      pendingTurns: s.pendingTurns,
+    }),
+  );
   const [wsOpen, setWsOpen] = useState(false);
+  const [wsDir, setWsDir] = useState<string | undefined>(undefined);
   useEffect(() => {
     if (turnMode !== "code") setWsOpen(false);
   }, [turnMode]);
-  const [wsData, setWsData] = useState<WorkspaceListResponse | null>(null);
-  const [wsLoading, setWsLoading] = useState(false);
   const [wsManualInput, setWsManualInput] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const [acIndex, setAcIndex] = useState(0);
   const [acDismissedFor, setAcDismissedFor] = useState<string | null>(null);
-  const [atFiles, setAtFiles] = useState<OpenCodeFsEntry[]>([]);
   const [selectedChatSkill, setSelectedChatSkill] = useState<ChatWorkspaceSkillSummary | null>(null);
   const [selectedCodeTags, setSelectedCodeTags] = useState<
     Array<{
@@ -242,18 +259,26 @@ export const Composer = memo(function Composer({
     };
   }, [wsOpen]);
 
-  const loadWorkspaceDir = async (dir?: string) => {
-    if (!onListWorkspaces) return;
-    setWsLoading(true);
-    try {
-      const res = await onListWorkspaces(dir);
-      setWsData(res);
-      setWsManualInput(workspacePath || res.defaultWorkspace || res.currentDir);
-    } catch {
-      // Ignore transient errors
-    } finally {
-      setWsLoading(false);
-    }
+  const wsQuery = useQuery({
+    queryKey: queryKeys.workspaceList(client?.baseUrl ?? "", wsDir),
+    queryFn: () => {
+      if (!onListWorkspaces) throw new Error("workspace listing unavailable");
+      return onListWorkspaces(wsDir);
+    },
+    enabled: wsOpen && Boolean(onListWorkspaces),
+    retry: false,
+    staleTime: 10_000,
+  });
+  const wsData = wsQuery.data ?? null;
+  const wsLoading = wsQuery.isFetching;
+
+  useEffect(() => {
+    if (!wsOpen || !wsQuery.data) return;
+    setWsManualInput(workspacePath || wsQuery.data.defaultWorkspace || wsQuery.data.currentDir);
+  }, [wsOpen, wsQuery.data, workspacePath]);
+
+  const loadWorkspaceDir = (dir?: string) => {
+    setWsDir(dir);
   };
 
   const toggleWorkspacePicker = () => {
@@ -264,7 +289,7 @@ export const Composer = memo(function Composer({
       const parentOfSelected = workspacePath
         ? workspacePath.split("/").slice(0, -1).join("/") || "/"
         : undefined;
-      void loadWorkspaceDir(parentOfSelected);
+      loadWorkspaceDir(parentOfSelected);
     }
   };
 
@@ -631,22 +656,28 @@ export const Composer = memo(function Composer({
     return m ? m[1]! : null;
   }, [draft, acDismissedFor]);
 
+  const [debouncedAtQuery, setDebouncedAtQuery] = useState<string | null>(null);
   useEffect(() => {
-    if (turnMode !== "code" || atQuery === null || !onFindFiles) {
-      setAtFiles([]);
+    if (turnMode !== "code" || atQuery === null) {
+      setDebouncedAtQuery(null);
       return;
     }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      void onFindFiles(atQuery).then((entries) => {
-        if (!cancelled) setAtFiles(entries.slice(0, 8));
-      });
-    }, 100);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [turnMode, atQuery, onFindFiles]);
+    const timer = setTimeout(() => setDebouncedAtQuery(atQuery), 100);
+    return () => clearTimeout(timer);
+  }, [turnMode, atQuery]);
+
+  const atFilesQuery = useQuery({
+    queryKey: queryKeys.projectFiles(
+      client?.baseUrl ?? "",
+      workspacePath,
+      debouncedAtQuery ?? "",
+    ),
+    queryFn: () => onFindFiles!(debouncedAtQuery ?? ""),
+    enabled: turnMode === "code" && debouncedAtQuery !== null && Boolean(onFindFiles),
+    staleTime: 10_000,
+    retry: false,
+  });
+  const atFiles: OpenCodeFsEntry[] = atFilesQuery.data?.slice(0, 8) ?? [];
 
   type AutocompleteItem =
     | { kind: "command"; key: string; label: string; badge: string; description?: string; name: string }
@@ -1192,7 +1223,7 @@ export const Composer = memo(function Composer({
                         {wsData.parentDir && (
                           <button
                             type="button"
-                            onClick={() => void loadWorkspaceDir(wsData.parentDir!)}
+                            onClick={() => loadWorkspaceDir(wsData.parentDir!)}
                             className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink cursor-pointer"
                             title="返回上级目录"
                           >

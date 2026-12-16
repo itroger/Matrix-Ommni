@@ -1,5 +1,6 @@
 import type {
   ApprovalDecision,
+  ApprovalRequest,
   CodeDiffPayload,
   FormRequest,
   InteractionMode,
@@ -35,6 +36,7 @@ export interface ConversationStageProps {
   onRetryFailedMessage: (index: number) => void;
   onEditAndResend: (index: number, content: string) => void;
   onApprovalDecision: (approvalId: string, decision: ApprovalDecision) => void;
+  pendingApprovals: ApprovalRequest[];
   speakingMessageId?: string | null;
   loadingTtsMessageId?: string | null;
   onSpeakMessage?: (id: string, text: string) => void;
@@ -52,13 +54,13 @@ export function ConversationStage({
   onRetryFailedMessage,
   onEditAndResend,
   onApprovalDecision,
+  pendingApprovals,
   speakingMessageId,
   loadingTtsMessageId,
   onSpeakMessage,
 }: ConversationStageProps) {
   const transcript = useOmniWorkbenchStore((s) => s.transcript);
   const isRunning = useOmniWorkbenchStore((s) => s.isRunning);
-  const pendingApprovals = useOmniWorkbenchStore((s) => s.pendingApprovals);
   const pendingForms = useOmniWorkbenchStore((s) => s.pendingForms);
 
   const isEmpty = transcript.length === 0;
