@@ -13,23 +13,19 @@ let package = Package(
         .package(path: "../Packages/AgentCoreKit")
     ],
     targets: [
-        .plugin(
-            name: "WebViewBundlePlugin",
-            capability: .buildTool()
-        ),
         .executableTarget(
             name: "MatrixAgentMac",
             dependencies: [
                 .product(name: "AgentCoreKit", package: "AgentCoreKit")
             ],
             resources: [
-                // WKWebView render bundle (built by
-                // infra/scripts/build-webview-bundle.sh from
+                // WKWebView render bundle (built directly with Vite and
+                // packaged by infra/scripts/build-webview-bundle.sh from
                 // ts-stack/apps/webview). Served offline by
                 // LocalAssetSchemeHandler under the app://local scheme.
                 // NOTE: Resources/WebAssets is a pure build artifact
-                // (git-ignored) — WebViewBundlePlugin regenerates it as a
-                // prebuild command so it can never silently go stale.
+                // (git-ignored) — run build-webview-bundle.sh (or
+                // package-macos-app.sh) before `swift build` / `swift run`.
                 .copy("Resources/WebAssets"),
                 // Brand logos (Gemma / DeepSeek / FLUX) as native vector
                 // assets, so SwiftUI no longer parses SVG path data at runtime.
@@ -37,9 +33,6 @@ let package = Package(
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
-            ],
-            plugins: [
-                .plugin(name: "WebViewBundlePlugin")
             ]
         )
     ]

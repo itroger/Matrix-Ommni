@@ -42,7 +42,7 @@
 - **WKWebView 渲染包与共享渲染内核（`ts-stack/apps/webview` + `ts-stack/packages/markdown-renderer`）**
   - Apple 端内嵌 WKWebView 使用**纯 React SPA**（Vite + React + TypeScript）渲染会话流：Swift `MarkdownWebBridge` 通过 `window.NativeBridge.dispatch` 推送 `setMessages / upsertMessage / setTheme` 命令，JS 侧回发 `ready / copyCode / openLink / fileAction / contentHeightChanged / scrollBottomChanged / error` 事件，协议版本化（`v: 1`）双侧同步演进。
   - **`packages/markdown-renderer` 是 Web 工作台与渲染包共用的渲染内核**：Streamdown 排版（Shiki 亮/暗双主题）、折叠式思考 / Antigravity 风格执行折叠 / 工具调用行、Claude 暖色双主题 token 与 `claude-streamdown` 排版样式全部只维护一份，四端观感一致。
-  - `infra/scripts/build-webview-bundle.sh` 构建 SPA 并同步到 `macOS-App/Sources/MatrixAgentMac/Resources/WebAssets`（**纯构建产物，已 git-ignore，不入库**）；`swift build`/`swift run` 会经由 SPM `WebViewBundlePlugin` prebuild 插件自动增量重建并同步，改了 `markdown-renderer`/webview 源码后无需手动跑脚本；`package-macos-app.sh` 自动调用并拷贝到 `.app/Contents/Resources/WebAssets`，由 `LocalAssetSchemeHandler` 以 `app://local` 自定义 scheme 离线伺服（开发态 `swift run` 从 SPM resource bundle 回退加载）。
+  - `infra/scripts/build-webview-bundle.sh` 直接调用独立 Vite 构建（不经过 Turborepo / SwiftPM 插件）并将产物打包同步到 `macOS-App/Sources/MatrixAgentMac/Resources/WebAssets`（**纯构建产物，已 git-ignore，不入库**）；该脚本按输入文件时间戳增量跳过，改了 `markdown-renderer`/webview 源码后需先运行它再执行 `swift build`/`swift run`；`package-macos-app.sh` 与 `start-all.sh` 会自动调用并拷贝到 `.app/Contents/Resources/WebAssets`，由 `LocalAssetSchemeHandler` 以 `app://local` 自定义 scheme 离线伺服（开发态 `swift run` 从 SPM resource bundle 回退加载）。
 
 ---
 
@@ -255,5 +255,7 @@ cd ts-stack && bun run build:web
 cd ts-stack && bun run build:webview
 
 # Swift 6 严格并发构建（AgentCoreKit + macOS App）
+# 先独立构建并打包 WebView 资源（SPM 不再内嵌构建插件）
+./infra/scripts/build-webview-bundle.sh
 swift build --package-path apple-stack/macOS-App
 ```

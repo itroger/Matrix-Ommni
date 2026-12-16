@@ -174,5 +174,5 @@ flowchart TD
    - 真实 `mlx_lm.server`（`:8080`）、`mlx-embeddings`（`:8081`）、`mlx-imagegen`（`:8082`）与 OpenCode 2.x 联调测试（`MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1`），以及上述 3 个在宿主机非沙箱下运行的 `@mastra/core/workspace` `realpath` 用例。
 3. **后续可继续原生化的方向**：
    - 当 Swift `AgentCoreKit` 完成剩余旧 OpenCode 文件/命令接口（`opencode/fs/{read,write}`、`sessions/:id/{command,skill}`）的统一迁移后，可进一步评估收敛 `opencode-routes.ts`。
-   - `MatrixAgentNetworkEngine` 目前保留了自定义 SSE 协议（`POST /network/stream`）以适配 Web 面板的事件展示；待 Web 面板改为直接消费 `@mastra/client-js` 原生 `agent.network()` 流后，可继续精简自定义网络路由。
+   - `MatrixAgentNetworkEngine` 自定义 SSE 协议（`POST /network/stream`）与 `AgentNetworkStreamEvent` 契约已移除；Web 面板与 `client-sdk` 现直接消费 `@mastra/client-js` 原生 `agent.network()` 流（原生路由 `POST /api/mastra/agents/networkSupervisor/network`），仅保留专家列表与 `/network/run` 两个 Matrix 业务路由。
    - `@mastra/deployer-{cloudflare,netlify,vercel}` 目前作为可选部署器依赖保留在 `agent-server/package.json` 中；若未来确认纯本地部署，可将其改为按需动态加载或移出默认依赖。

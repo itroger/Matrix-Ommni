@@ -20,7 +20,7 @@
     "dev:web": "bun run --cwd apps/web dev",
     "build:web": "turbo run build --filter=@matrix-agent/web",
     "dev:webview": "bun run --cwd apps/webview dev",
-    "build:webview": "turbo run build --filter=@matrix-agent/webview",
+    "build:webview": "bun run --cwd apps/webview build",
     "build": "turbo run build",
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",

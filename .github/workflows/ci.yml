@@ -41,7 +41,7 @@ jobs:
 
       - name: Shell syntax check (per-file)
         run: |
-          for script in infra/scripts/*.sh apple-stack/macOS-App/Plugins/build-webview-bundle.sh; do
+          for script in infra/scripts/*.sh; do
             bash -n "$script" || exit 1
           done
 
@@ -208,17 +208,10 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
 
-      - name: Cache Turborepo local cache
-        uses: actions/cache@v4
-        with:
-          path: ts-stack/.turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ runner.os }}-
-
-      # Rebuild the WKWebView render bundle from source so the packaged app
-      # is always verified against current webview code (also validates
-      # infra/scripts/build-webview-bundle.sh end to end).
+      # Rebuild the WKWebView render bundle directly with Vite and package it
+      # into the SwiftPM resource directory so the packaged app is always
+      # verified against current webview code (also validates
+      # infra/scripts/build-webview-bundle.sh end to end, without Turbo).
       - name: Build WebView render bundle
         run: ./infra/scripts/build-webview-bundle.sh
 

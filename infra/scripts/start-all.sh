@@ -338,6 +338,9 @@ else
     "$ROOT_DIR/ts-stack/apps/webview/package.json" \
     "$ROOT_DIR/ts-stack/packages/markdown-renderer/src" \
     "$ROOT_DIR/ts-stack/packages/markdown-renderer/package.json" \
+    "$ROOT_DIR/ts-stack/packages/shared-types/src" \
+    "$ROOT_DIR/ts-stack/packages/shared-types/package.json" \
+    "$ROOT_DIR/ts-stack/tsconfig.base.json" \
     "$SCRIPT_DIR/package-macos-app.sh" \
     "$SCRIPT_DIR/build-webview-bundle.sh" \
     -type f -newer "$MAC_APP_BUNDLE" -print -quit 2>/dev/null | grep -q .; then
