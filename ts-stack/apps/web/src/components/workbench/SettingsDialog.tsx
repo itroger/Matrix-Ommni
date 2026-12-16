@@ -1,11 +1,18 @@
 import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
 import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { XIcon } from "@matrix-agent/markdown-renderer";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, WaveformIcon } from "../icons.tsx";
-import { MemoryPanel, McpPanel, NetworkPanel, ObservabilityPanel, LogsPanel, RagPanel, WorkflowsPanel } from "./MastraPanels.tsx";
-import { VoicePanel } from "./VoicePanel.tsx";
+
+const MemoryPanel = lazy(() => import("./panels/MemoryPanel.tsx").then((m) => ({ default: m.MemoryPanel })));
+const WorkflowsPanel = lazy(() => import("./panels/WorkflowPanel.tsx").then((m) => ({ default: m.WorkflowsPanel })));
+const RagPanel = lazy(() => import("./panels/RagPanel.tsx").then((m) => ({ default: m.RagPanel })));
+const NetworkPanel = lazy(() => import("./panels/NetworkPanel.tsx").then((m) => ({ default: m.NetworkPanel })));
+const VoicePanel = lazy(() => import("./VoicePanel.tsx").then((m) => ({ default: m.VoicePanel })));
+const McpPanel = lazy(() => import("./panels/McpPanel.tsx").then((m) => ({ default: m.McpPanel })));
+const ObservabilityPanel = lazy(() => import("./panels/ObservabilityPanel.tsx").then((m) => ({ default: m.ObservabilityPanel })));
+const LogsPanel = lazy(() => import("./panels/LogsPanel.tsx").then((m) => ({ default: m.LogsPanel })));
 
 export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "voice" | "mcp" | "observability" | "logs";
 
@@ -34,11 +41,19 @@ export interface SettingsDialogProps {
   onClose: () => void;
 }
 
+function PanelLoadingFallback() {
+  return (
+    <div className="flex flex-1 items-center justify-center p-6 text-xs text-ink-dim">
+      加载面板中…
+    </div>
+  );
+}
+
 /**
  * Claude-Style centered settings dialog. Hosts all capability panels
  * (Memory / Workflows / Knowledge Base / Agent Network / MCP /
- * Observability / Logs) so the right inspector drawer stays focused on
- * the active conversation diff.
+ * Observability / Logs) lazily on demand so the right inspector drawer stays
+ * focused on the active conversation diff.
  */
 export function SettingsDialog({
   client,
@@ -106,25 +121,27 @@ export function SettingsDialog({
             })}
           </nav>
 
-          {/* Panel Content */}
+          {/* Panel Content (lazy-loaded per section) */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {section === "memory" ? (
-              <MemoryPanel client={client} />
-            ) : section === "workflows" ? (
-              <WorkflowsPanel client={client} workspacePath={workspacePath} modelTier={modelTier} />
-            ) : section === "rag" ? (
-              <RagPanel client={client} onPickFolder={onPickFolder} />
-            ) : section === "network" ? (
-              <NetworkPanel client={client} modelTier={modelTier} />
-            ) : section === "voice" ? (
-              <VoicePanel client={client} modelTier={modelTier} />
-            ) : section === "mcp" ? (
-              <McpPanel client={client} mode={mode} mcpTools={mcpTools} workspacePath={workspacePath} health={health} />
-            ) : section === "observability" ? (
-              <ObservabilityPanel client={client} />
-            ) : (
-              <LogsPanel client={client} />
-            )}
+            <Suspense fallback={<PanelLoadingFallback />}>
+              {section === "memory" ? (
+                <MemoryPanel client={client} />
+              ) : section === "workflows" ? (
+                <WorkflowsPanel client={client} workspacePath={workspacePath} modelTier={modelTier} />
+              ) : section === "rag" ? (
+                <RagPanel client={client} onPickFolder={onPickFolder} />
+              ) : section === "network" ? (
+                <NetworkPanel client={client} modelTier={modelTier} />
+              ) : section === "voice" ? (
+                <VoicePanel client={client} modelTier={modelTier} />
+              ) : section === "mcp" ? (
+                <McpPanel client={client} mode={mode} mcpTools={mcpTools} workspacePath={workspacePath} health={health} />
+              ) : section === "observability" ? (
+                <ObservabilityPanel client={client} />
+              ) : (
+                <LogsPanel client={client} />
+              )}
+            </Suspense>
           </div>
         </div>
       </div>

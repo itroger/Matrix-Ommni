@@ -25,25 +25,18 @@ import {
   useState,
 } from "react";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
-import { cleanMandarinText } from "../../hooks/use-speech-recognition.ts";
 import { useVoiceInput } from "../../hooks/use-voice-input.ts";
 import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import {
   ArrowUpIcon,
   FolderIcon,
-  GlmIcon,
-  GrokIcon,
-  KimiIcon,
-  LockIcon,
   MicIcon,
-  MiniMaxIcon,
-  modelBrandIcon,
-  OpenAIIcon,
-  OpenCodeIcon,
   PlusIcon,
   StopIcon,
 } from "../icons.tsx";
+import { joinVoiceText, LiveTpsText } from "./composer/composer-utils.tsx";
+import { ModelSelector } from "./composer/ModelSelector.tsx";
 
 export interface ComposerProps {
   variant?: "hero" | "docked";
@@ -70,30 +63,6 @@ export interface ComposerProps {
   onListWorkspaces?: (dir?: string) => Promise<WorkspaceListResponse>;
   onPickWorkspace?: () => Promise<{ path: string | null; cancelled: boolean }>;
 }
-
-/**
- * Live tok/s readout. Subscribes the store directly so per-token `liveTps`
- * updates re-render only this tiny leaf, never the Composer itself.
- */
-const LiveTpsText = memo(function LiveTpsText() {
-  const liveTps = useOmniWorkbenchStore((s) => s.liveTps);
-  if (liveTps <= 0) return null;
-  return <>{` · ${liveTps.toFixed(1)} tok/s`}</>;
-});
-
-/** Merge recognized speech into the existing draft without double spacing. */
-const CJK_BOUNDARY = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
-const joinVoiceText = (base: string, spoken: string) => {
-  const trimmed = cleanMandarinText(spoken.trim());
-  if (!trimmed) return base;
-  if (!base) return trimmed;
-  // No filler space when either side of the junction is CJK (zh has no
-  // inter-word spacing); keep one space between Latin/digit runs.
-  const noSpace =
-    CJK_BOUNDARY.test(base[base.length - 1] ?? "") ||
-    CJK_BOUNDARY.test(trimmed[0] ?? "");
-  return noSpace ? base + trimmed : /\s$/.test(base) ? base + trimmed : `${base} ${trimmed}`;
-};
 
 /**
  * Memoized so the per-token re-renders of ConversationStage (driven by the
@@ -967,146 +936,22 @@ export const Composer = memo(function Composer({
   const rightControls = (
     <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
       {/* Right-Aligned Bespoke Model Selector Popover */}
-      <div ref={pickerRef} hidden={turnMode === "image"} className="relative">
-        <button
-          ref={pickerAnchorRef}
-          type="button"
-          disabled={modelLocked}
-          onClick={() => {
-            if (!modelLocked) setPickerOpen((v) => !v);
-          }}
-          className={cn(
-            "inline-flex h-8 min-w-0 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors sm:gap-1.5 sm:px-2.5",
-            modelLocked
-              ? "cursor-not-allowed text-ink-muted opacity-85"
-              : "cursor-pointer text-ink-muted hover:bg-surface-hover hover:text-ink",
-            pickerOpen && !modelLocked && "bg-surface-hover text-ink",
-          )}
-          title={
-            modelLocked
-              ? `当前对话已锁定模型（${modelDisplay.fullModel}），新建对话可切换`
-              : `${modelDisplay.fullModel} (${modelDisplay.source})`
-          }
-        >
-          {(() => {
-            const BrandIcon = modelBrandIcon(modelDisplay.source, modelDisplay.fullModel);
-            return (
-              <BrandIcon
-                className={cn(
-                  "h-3.5 w-3.5 shrink-0",
-                  (BrandIcon === OpenCodeIcon ||
-                    BrandIcon === OpenAIIcon ||
-                    BrandIcon === GrokIcon ||
-                    BrandIcon === KimiIcon ||
-                    BrandIcon === MiniMaxIcon ||
-                    BrandIcon === GlmIcon) &&
-                    "text-ink",
-                )}
-              />
-            );
-          })()}
-          <span className="max-w-14 truncate font-medium text-ink min-[380px]:max-w-28 sm:max-w-none">
-            {modelDisplay.shortName}
-          </span>
-          <span className="hidden rounded-md border border-border bg-sidebar/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-dim sm:inline">
-            {modelDisplay.source}
-          </span>
-          {modelLocked ? (
-            <LockIcon className="h-3 w-3 text-ink-dim" />
-          ) : (
-            <ChevronDownIcon
-              className={cn(
-                "h-3.5 w-3.5 text-ink-dim transition-transform",
-                pickerOpen && "rotate-180",
-              )}
-            />
-          )}
-        </button>
-
-        {/* Claude-Style Floating Model Popover (fixed + viewport-clamped) */}
-        {pickerOpen && !modelLocked && pickerPos && (
-          <div
-            style={pickerPos}
-            className={cn(
-              "fixed z-50 w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
-            )}
-          >
-            <div className="px-2.5 py-1.5 text-[11px] font-medium text-ink-dim">
-              选择模型与推理源
-            </div>
-            <div className="flex flex-col gap-0.5">
-              {modelOptions.map((opt) => {
-                const selected =
-                  opt.tier === "local"
-                    ? modelTier === "local" && opt.modelId === effectiveLocalModelId
-                    : modelTier === "cloud-fast" &&
-                      opt.modelId === defaultCloudModelId;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => {
-                      onSelectModel(opt.tier, opt.modelId);
-                      setPickerOpen(false);
-                    }}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
-                      selected ? "bg-surface-hover" : "hover:bg-surface-active/70",
-                    )}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        {(() => {
-                          const BrandIcon = modelBrandIcon(opt.source, opt.modelId);
-                          return (
-                            <BrandIcon
-                              className={cn(
-                                "h-3.5 w-3.5 shrink-0",
-                                (BrandIcon === OpenCodeIcon ||
-                                  BrandIcon === OpenAIIcon ||
-                                  BrandIcon === GrokIcon ||
-                                  BrandIcon === KimiIcon ||
-                                  BrandIcon === MiniMaxIcon ||
-                                  BrandIcon === GlmIcon) &&
-                                  "text-ink",
-                              )}
-                            />
-                          );
-                        })()}
-                        <span className="truncate text-xs font-semibold text-ink">
-                          {opt.title}
-                        </span>
-                        <span
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded px-1.5 py-0.2 font-mono text-[10px]",
-                            opt.source === "MLX"
-                              ? "bg-sage/12 text-sage"
-                              : "bg-amber/12 text-amber",
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "h-1.5 w-1.5 rounded-full",
-                              opt.ready ? "bg-current" : "bg-ink-dim",
-                            )}
-                          />
-                          {opt.source}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div>
-                      {selected && (
-                        <CheckIcon className="h-4 w-4 shrink-0 text-terracotta" />
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
+      <ModelSelector
+        hidden={turnMode === "image"}
+        pickerRef={pickerRef}
+        pickerAnchorRef={pickerAnchorRef}
+        pickerOpen={pickerOpen}
+        pickerPos={pickerPos}
+        modelLocked={modelLocked}
+        modelTier={modelTier}
+        effectiveLocalModelId={effectiveLocalModelId}
+        defaultCloudModelId={defaultCloudModelId}
+        modelDisplay={modelDisplay}
+        modelOptions={modelOptions}
+        onToggleOpen={() => setPickerOpen((v) => !v)}
+        onSelectModel={onSelectModel}
+        onClose={() => setPickerOpen(false)}
+      />
 
       {isRunning ? (
         <button

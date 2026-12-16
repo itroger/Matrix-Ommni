@@ -1,5 +1,4 @@
-import os from "node:os";
-import type { KeyBinding, TextareaRenderable } from "@opentui/core";
+import type { TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { taskStatus, type ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
 import { formatModelDisplayName } from "@matrix-agent/shared-types";
@@ -10,22 +9,7 @@ import { useApp } from "../state/app-context.tsx";
 import { isEscapeKey } from "../ui/keys.ts";
 import { KnightRiderSpinner } from "./Spinner.tsx";
 import { Tone } from "./Tone.tsx";
-
-const PROMPT_KEY_BINDINGS: KeyBinding[] = [
-  { name: "return", action: "submit" },
-  { name: "kpenter", action: "submit" },
-  { name: "return", shift: true, action: "newline" },
-  { name: "return", meta: true, action: "newline" },
-  { name: "j", ctrl: true, action: "newline" },
-];
-
-function shortenHomePath(fullPath: string): string {
-  const home = os.homedir();
-  if (home && fullPath.startsWith(home)) {
-    return `~${fullPath.slice(home.length) || "/"}`;
-  }
-  return fullPath;
-}
+import { PROMPT_KEY_BINDINGS, shortenHomePath } from "./composer-helpers.ts";
 
 export interface PromptComposerProps {
   variant?: "home" | "session";

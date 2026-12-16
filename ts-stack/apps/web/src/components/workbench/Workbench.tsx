@@ -1,5 +1,5 @@
 import type { ApprovalDecision, CodeDiffPayload } from "@matrix-agent/shared-types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { cn } from "../../lib/cn.ts";
@@ -7,10 +7,15 @@ import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
-import { DiffInspector } from "./DiffInspector.tsx";
-import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { StatusBar } from "./StatusBar.tsx";
+
+const DiffInspector = lazy(() =>
+  import("./DiffInspector.tsx").then((m) => ({ default: m.DiffInspector })),
+);
+const SettingsDialog = lazy(() =>
+  import("./SettingsDialog.tsx").then((m) => ({ default: m.SettingsDialog })),
+);
 
 export function Workbench() {
   const wb = useOmniWorkbench();
@@ -336,29 +341,33 @@ export function Workbench() {
         />
       </main>
 
-      {/* Right Monaco DiffEditor Inspector (Code Mode) */}
+      {/* Right Monaco DiffEditor Inspector (Code Mode, lazy-loaded on demand) */}
       {inspectorOpen && (
-        <DiffInspector
-          diffs={wb.sessionDiffs}
-          selectedPath={wb.selectedDiffPath}
-          themeMode={themeMode}
-          onSelectPath={wb.setSelectedDiffPath}
-          onClose={() => setInspectorOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <DiffInspector
+            diffs={wb.sessionDiffs}
+            selectedPath={wb.selectedDiffPath}
+            themeMode={themeMode}
+            onSelectPath={wb.setSelectedDiffPath}
+            onClose={() => setInspectorOpen(false)}
+          />
+        </Suspense>
       )}
 
-      {/* Settings Dialog: Memory / Workflows / Knowledge Base / Agent Network / MCP */}
+      {/* Settings Dialog: lazy-loaded on demand so admin panels stay out of first paint */}
       {settingsOpen && (
-        <SettingsDialog
-          client={wb.client}
-          mode={wb.mode}
-          mcpTools={wb.mcpTools}
-          workspacePath={wb.workspacePath}
-          modelTier={wb.modelTier}
-          health={wb.health}
-          onPickFolder={wb.pickWorkspaceFolder}
-          onClose={() => setSettingsOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SettingsDialog
+            client={wb.client}
+            mode={wb.mode}
+            mcpTools={wb.mcpTools}
+            workspacePath={wb.workspacePath}
+            modelTier={wb.modelTier}
+            health={wb.health}
+            onPickFolder={wb.pickWorkspaceFolder}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Subtle Floating Toast */}

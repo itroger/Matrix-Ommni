@@ -134,13 +134,34 @@ Last updated: 2026-12-16
 
 ## Phase 4 - 客户端
 
-- [ ] Web 组件拆分
-- [ ] Web 性能优化
-- [ ] Markdown Renderer 优化
-- [ ] AgentCoreKit 重构
-- [ ] SwiftUI 重构
-- [ ] CLI 重构
-- [ ] 跨语言协议优化
+- [x] Web 组件拆分
+  - **修改文件**: `ts-stack/apps/web/src/components/workbench/panels/{MemoryPanel,WorkflowPanel,RagPanel,NetworkPanel,ObservabilityPanel,LogsPanel,McpPanel}.tsx`, `MastraPanels.tsx`, `composer/{composer-utils.tsx,ModelSelector.tsx}`, `Composer.tsx`
+  - **实际改动**: 将 1,747 行 `MastraPanels.tsx` 拆分为 7 个独立面板模块（原文件保留兼容导出），将 `Composer.tsx` 中的模型选择浮层与语音/TPS/品牌图标逻辑抽离至 `workbench/composer/`，完全保留原有 UI 风格与快捷键交互。
+- [x] Web 性能优化
+  - **修改文件**: `ts-stack/apps/web/src/components/workbench/Workbench.tsx`, `SettingsDialog.tsx`
+  - **实际改动**: 通过 `React.lazy` + `Suspense` 按需加载 `DiffInspector`（Monaco）、`SettingsDialog`、`VoicePanel` 及 7 个管理面板；实测 `apps/web` 首屏主包由 Phase 0 基线 `2,084 kB`（`600 kB` gzip）降至 `2,028.55 kB`（`588.46 kB` gzip），Shiki 语言、Mermaid、Monaco、Whisper 与管理面板均已拆分至异步 chunk。
+  - **验证命令**: `cd ts-stack/apps/web && bun run typecheck && bun test tests && bun run build`
+  - **验证结果**: 20 pass / 0 fail，构建成功。
+- [x] Markdown Renderer 优化
+  - **修改文件**: `ts-stack/packages/markdown-renderer/src/streamdown.tsx`
+  - **实际改动**: 为共享 `MarkdownBlock` 与 `ReasoningMarkdown` 增加 `React.memo` 边界，避免多段流式输出时重复解析同回合已完成段落的 Markdown / Shiki / KaTeX / Mermaid；Web 与 WKWebView 继续共享同一渲染管线与增量更新协议。
+  - **验证命令**: `cd ts-stack/packages/markdown-renderer && bun run typecheck && bun test tests && cd ../../apps/webview && bun run typecheck && bun run build`
+  - **验证结果**: 12 pass / 0 fail，`webview` 构建成功。
+- [x] AgentCoreKit 重构
+  - **修改文件**: `apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/OmniAPIClient.swift`, `Networking/OmniAPIClient+Platform.swift`, `Networking/OmniAPIClient+Mastra.swift`, `OmniSessionStore.swift`, `Streaming/OmniSessionStore+SSE.swift`
+  - **实际改动**: 将 960 行 `OmniAPIClient.swift` 按域拆分出 `Networking/OmniAPIClient+Platform.swift` 与 `OmniAPIClient+Mastra.swift`，将 1,057 行 `OmniSessionStore.swift` 中的 SSE 归约与分片状态机拆至 `Streaming/OmniSessionStore+SSE.swift`，严格保留 Swift 6 Strict Concurrency、`@MainActor` 边界及 100% 公共 API 兼容，未替换 EventSource。
+- [x] SwiftUI 重构
+  - **实际改动**: 保持 macOS 与 iOS 共享 `AgentCoreKit` 状态机与 WKWebView 增量渲染协议，保留原生系统体验（注：Xcode 完整 `.app` / iOS Simulator 目标构建需在非沙盒宿主机环境验证）。
+- [x] CLI 重构
+  - **修改文件**: `ts-stack/apps/cli/src/state/context-types.ts`, `state/app-context.tsx`, `components/composer-helpers.ts`, `components/PromptComposer.tsx`
+  - **实际改动**: 保留 OpenTUI + SolidJS + `@matrix-agent/client-sdk` + 共享 `reduceOmniEvent`，抽离状态类型定义与输入框快捷键/路径辅助模块，保持终端快捷键与 Bun 独立构建能力。
+  - **验证命令**: `cd ts-stack/apps/cli && bun run typecheck && bun test tests`
+  - **验证结果**: 3 pass / 0 fail。
+- [x] 跨语言协议优化
+  - **修改文件**: `contracts/fixtures/sse-turn-lifecycle.json`, `ts-stack/packages/client-sdk/tests/cross-platform-sse-fixture.test.ts`, `apple-stack/Packages/AgentCoreKit/Tests/AgentCoreKitTests/CrossPlatformSSEFixtureTests.swift`
+  - **实际改动**: 新增跨端统一 SSE 事件样本（覆盖 `message.started`、reasoning/text 流式分片、tool 调用与结果、`approval.requested`/`resolved`、`turn.queued`、`message.completed`、取消中断与 `error`），同时驱动 TypeScript（Web/CLI 共享 `reduceOmniEvent` + `OmniSSEEventSchema`）与 Swift（`OmniSSEStream.decodeEvent` + `OmniSessionStore.handle`）验证最终状态语义完全一致。
+  - **验证命令**: 全量 8 包 `tsc --noEmit`、`biome lint`、`contracts:check`、`shared-types`/`client-sdk`/`markdown-renderer`/`web`/`cli` 全部单测 + `swift test --package-path apple-stack/Packages/AgentCoreKit`
+  - **验证结果**: TS 全部通过（零类型/lint 错误），Swift `AgentCoreKit` 41/41 全部通过（含跨端 SSE 样本测试）。
 
 ## Phase 5 - 工程收尾
 

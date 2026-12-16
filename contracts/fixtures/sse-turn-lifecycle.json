@@ -1,0 +1,343 @@
+{
+  "schemaVersion": 1,
+  "sessionId": "11111111-1111-4111-8111-111111111111",
+  "scenarios": [
+    {
+      "name": "full_turn_with_reasoning_tool_approval_and_queue",
+      "events": [
+        {
+          "eventId": "evt-01",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.100Z",
+          "type": "message.started",
+          "payload": {
+            "messageId": "asst-1",
+            "engine": "mastra",
+            "mode": "code",
+            "modelId": "mlx-community/gemma-4-12b-it-4bit"
+          }
+        },
+        {
+          "eventId": "evt-02",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.200Z",
+          "type": "message.part.started",
+          "payload": {
+            "messageId": "asst-1",
+            "part": {
+              "kind": "reasoning",
+              "partId": "r-1",
+              "text": "",
+              "startedAt": "2026-12-16T00:00:00.200Z"
+            }
+          }
+        },
+        {
+          "eventId": "evt-03",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.300Z",
+          "type": "message.part.delta",
+          "payload": {
+            "messageId": "asst-1",
+            "partId": "r-1",
+            "kind": "reasoning",
+            "delta": "Checking repository documentation."
+          }
+        },
+        {
+          "eventId": "evt-04",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.400Z",
+          "type": "message.part.updated",
+          "payload": {
+            "messageId": "asst-1",
+            "part": {
+              "kind": "reasoning",
+              "partId": "r-1",
+              "text": "Checking repository documentation.",
+              "startedAt": "2026-12-16T00:00:00.200Z",
+              "completedAt": "2026-12-16T00:00:00.400Z"
+            }
+          }
+        },
+        {
+          "eventId": "evt-05",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.500Z",
+          "type": "message.part.started",
+          "payload": {
+            "messageId": "asst-1",
+            "part": {
+              "kind": "tool",
+              "partId": "call-1",
+              "callId": "call-1",
+              "toolName": "read_file",
+              "args": { "path": "README.md" },
+              "status": "running",
+              "startedAt": "2026-12-16T00:00:00.500Z"
+            }
+          }
+        },
+        {
+          "eventId": "evt-06",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.600Z",
+          "type": "approval.requested",
+          "payload": {
+            "request": {
+              "id": "22222222-2222-4222-8222-222222222222",
+              "sessionId": "11111111-1111-4111-8111-111111111111",
+              "engine": "mastra",
+              "toolName": "read_file",
+              "riskLevel": "medium",
+              "summary": "Read README.md",
+              "payload": { "path": "README.md" },
+              "status": "pending",
+              "decidedByPlatform": null,
+              "reason": null,
+              "expiresAt": null,
+              "createdAt": "2026-12-16T00:00:00.600Z",
+              "decidedAt": null
+            }
+          }
+        },
+        {
+          "eventId": "evt-07",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.700Z",
+          "type": "approval.resolved",
+          "payload": {
+            "request": {
+              "id": "22222222-2222-4222-8222-222222222222",
+              "sessionId": "11111111-1111-4111-8111-111111111111",
+              "engine": "mastra",
+              "toolName": "read_file",
+              "riskLevel": "medium",
+              "summary": "Read README.md",
+              "payload": { "path": "README.md" },
+              "status": "approved",
+              "decidedByPlatform": "macos",
+              "reason": null,
+              "expiresAt": null,
+              "createdAt": "2026-12-16T00:00:00.600Z",
+              "decidedAt": "2026-12-16T00:00:00.700Z"
+            }
+          }
+        },
+        {
+          "eventId": "evt-08",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.800Z",
+          "type": "message.part.updated",
+          "payload": {
+            "messageId": "asst-1",
+            "part": {
+              "kind": "tool",
+              "partId": "call-1",
+              "callId": "call-1",
+              "toolName": "read_file",
+              "args": { "path": "README.md" },
+              "result": { "ok": true, "lines": 42 },
+              "status": "success",
+              "startedAt": "2026-12-16T00:00:00.500Z",
+              "completedAt": "2026-12-16T00:00:00.800Z"
+            }
+          }
+        },
+        {
+          "eventId": "evt-09",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:00.900Z",
+          "type": "message.part.started",
+          "payload": {
+            "messageId": "asst-1",
+            "part": {
+              "kind": "text",
+              "partId": "t-1",
+              "text": ""
+            }
+          }
+        },
+        {
+          "eventId": "evt-10",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:01.000Z",
+          "type": "message.part.delta",
+          "payload": {
+            "messageId": "asst-1",
+            "partId": "t-1",
+            "kind": "text",
+            "delta": "README.md has "
+          }
+        },
+        {
+          "eventId": "evt-11",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:01.100Z",
+          "type": "message.part.delta",
+          "payload": {
+            "messageId": "asst-1",
+            "partId": "t-1",
+            "kind": "text",
+            "delta": "42 lines."
+          }
+        },
+        {
+          "eventId": "evt-12",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:01.200Z",
+          "type": "turn.queued",
+          "payload": {
+            "messageId": "asst-2",
+            "content": "Follow-up question",
+            "platform": "web",
+            "position": 1
+          }
+        },
+        {
+          "eventId": "evt-13",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:00:01.300Z",
+          "type": "message.completed",
+          "payload": {
+            "messageId": "asst-1",
+            "content": "README.md has 42 lines.",
+            "reasoning": "Checking repository documentation.",
+            "engine": "mastra",
+            "modelId": "mlx-community/gemma-4-12b-it-4bit",
+            "finish": "stop",
+            "interrupted": false,
+            "parts": [
+              {
+                "kind": "reasoning",
+                "partId": "r-1",
+                "text": "Checking repository documentation.",
+                "startedAt": "2026-12-16T00:00:00.200Z",
+                "completedAt": "2026-12-16T00:00:00.400Z"
+              },
+              {
+                "kind": "tool",
+                "partId": "call-1",
+                "callId": "call-1",
+                "toolName": "read_file",
+                "args": { "path": "README.md" },
+                "result": { "ok": true, "lines": 42 },
+                "status": "success",
+                "startedAt": "2026-12-16T00:00:00.500Z",
+                "completedAt": "2026-12-16T00:00:00.800Z"
+              },
+              {
+                "kind": "text",
+                "partId": "t-1",
+                "text": "README.md has 42 lines."
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "assistantId": "asst-1",
+        "assistantContent": "README.md has 42 lines.",
+        "assistantReasoning": "Checking repository documentation.",
+        "toolName": "read_file",
+        "toolStatus": "success",
+        "pendingApprovalsCount": 0,
+        "pendingTurns": 1,
+        "isRunning": true,
+        "assistantStreaming": false,
+        "assistantInterrupted": false
+      }
+    },
+    {
+      "name": "cancelled_turn",
+      "events": [
+        {
+          "eventId": "evt-c1",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:01:00.000Z",
+          "type": "message.started",
+          "payload": {
+            "messageId": "asst-cancel",
+            "engine": "mastra",
+            "mode": "chat",
+            "modelId": "deepseek-flash"
+          }
+        },
+        {
+          "eventId": "evt-c2",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:01:00.100Z",
+          "type": "message.part.delta",
+          "payload": {
+            "messageId": "asst-cancel",
+            "partId": "t-cancel",
+            "kind": "text",
+            "delta": "Partial output"
+          }
+        },
+        {
+          "eventId": "evt-c3",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:01:00.200Z",
+          "type": "message.completed",
+          "payload": {
+            "messageId": "asst-cancel",
+            "engine": "mastra",
+            "modelId": "deepseek-flash",
+            "content": "Partial output",
+            "finish": "cancelled",
+            "interrupted": true,
+            "parts": [
+              {
+                "kind": "text",
+                "partId": "t-cancel",
+                "text": "Partial output"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "assistantId": "asst-cancel",
+        "assistantContent": "Partial output",
+        "isRunning": false,
+        "assistantStreaming": false,
+        "assistantInterrupted": true
+      }
+    },
+    {
+      "name": "errored_turn",
+      "events": [
+        {
+          "eventId": "evt-e1",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:02:00.000Z",
+          "type": "message.started",
+          "payload": {
+            "messageId": "asst-err",
+            "engine": "mastra",
+            "mode": "chat",
+            "modelId": "deepseek-flash"
+          }
+        },
+        {
+          "eventId": "evt-e2",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-16T00:02:00.100Z",
+          "type": "error",
+          "payload": {
+            "code": "UPSTREAM_TIMEOUT",
+            "message": "Upstream timeout",
+            "recoverable": true
+          }
+        }
+      ],
+      "expected": {
+        "assistantId": "asst-err",
+        "errorMessage": "Upstream timeout",
+        "isRunning": false,
+        "assistantStreaming": false
+      }
+    }
+  ]
+}

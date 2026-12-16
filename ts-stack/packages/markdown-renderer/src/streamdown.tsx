@@ -1,7 +1,7 @@
 import { createCodePlugin } from "@streamdown/code";
 import { createMathPlugin } from "@streamdown/math";
 import type { MermaidConfig, MermaidInstance } from "@streamdown/mermaid";
-import { Component, type ComponentProps, type ReactNode } from "react";
+import { Component, type ComponentProps, memo, type ReactNode } from "react";
 import { Streamdown } from "streamdown";
 
 // ---------------------------------------------------------------------------
@@ -224,8 +224,8 @@ export function reasoningTail(text: string): string {
   return (lines[lines.length - 1] ?? "").replace(/^[#>*\-\s]+/, "").slice(0, 160);
 }
 
-/** Compact, non-animated markdown renderer for reasoning text. */
-export function ReasoningMarkdown({ text }: { text: string }) {
+/** Compact, non-animated markdown renderer for reasoning text (memoized to skip re-parse on sibling deltas). */
+export const ReasoningMarkdown = memo(function ReasoningMarkdown({ text }: { text: string }) {
   return (
     <div className="claude-streamdown reasoning-md">
       <StreamdownErrorBoundary content={text}>
@@ -242,14 +242,16 @@ export function ReasoningMarkdown({ text }: { text: string }) {
       </StreamdownErrorBoundary>
     </div>
   );
-}
+});
 
 /**
  * Full-fidelity assistant markdown block with streaming caret. This is the
  * canonical answer renderer: Web's TranscriptView and the WKWebView render
  * bundle both consume it, so typography stays identical across surfaces.
+ * Memoized so completed parts inside an actively streaming multi-part turn
+ * never re-parse Markdown / Shiki / KaTeX / Mermaid on subsequent deltas.
  */
-export function MarkdownBlock({
+export const MarkdownBlock = memo(function MarkdownBlock({
   text,
   streaming = false,
   className,
@@ -276,4 +278,4 @@ export function MarkdownBlock({
       </StreamdownErrorBoundary>
     </div>
   );
-}
+});
