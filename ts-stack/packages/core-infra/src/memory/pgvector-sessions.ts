@@ -1,4 +1,3 @@
-import type { Pool } from "pg";
 import type {
   ClientPlatform,
   InteractionMode,
@@ -7,38 +6,40 @@ import type {
   ModelTier,
   Session,
 } from "@matrix-agent/shared-types";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import type { MatrixDb } from "../db/client.ts";
+import { type MessageRow, messages, type SessionRow, sessions } from "../db/schema.ts";
 
-/** Maps a `sessions` row onto the public `Session` shape. */
-export function mapSessionRow(row: Record<string, unknown>): Session {
-  const mode = row.mode as InteractionMode;
-  const modelTier = row.model_tier as ModelTier;
+function toIsoString(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+/** Maps a `sessions` Drizzle row onto the public `Session` shape. */
+export function mapSessionRow(row: SessionRow): Session {
   return {
-    id: String(row.id),
-    mode,
-    title: String(row.title),
-    workspacePath: row.workspace_path ? String(row.workspace_path) : null,
-    mastraThreadId: row.mastra_thread_id ? String(row.mastra_thread_id) : null,
-    opencodeSessionId: row.opencode_session_id ? String(row.opencode_session_id) : null,
-    modelTier,
-    createdAt: new Date(String(row.created_at)).toISOString(),
-    updatedAt: new Date(String(row.updated_at)).toISOString(),
+    id: row.id,
+    mode: row.mode,
+    title: row.title,
+    workspacePath: row.workspacePath ?? null,
+    mastraThreadId: row.mastraThreadId ?? null,
+    opencodeSessionId: row.opencodeSessionId ?? null,
+    modelTier: row.modelTier,
+    createdAt: toIsoString(row.createdAt),
+    updatedAt: toIsoString(row.updatedAt),
   };
 }
 
-/** Maps a `messages` row onto the public `Message` shape. */
-export function mapMessageRow(row: Record<string, unknown>): Message {
-  const role = row.role as MessageRole;
-  const content = String(row.content);
-  const metadata = { ...((row.metadata as Record<string, unknown>) ?? {}) };
+/** Maps a `messages` Drizzle row onto the public `Message` shape. */
+export function mapMessageRow(row: MessageRow): Message {
   return {
-    id: String(row.id),
-    sessionId: String(row.session_id),
-    role,
-    mode: row.mode as InteractionMode,
-    platform: row.platform ? (row.platform as ClientPlatform) : undefined,
-    content,
-    metadata,
-    createdAt: new Date(String(row.created_at)).toISOString(),
+    id: row.id,
+    sessionId: row.sessionId,
+    role: row.role,
+    mode: row.mode,
+    platform: row.platform ?? undefined,
+    content: row.content,
+    metadata: { ...(row.metadata ?? {}) },
+    createdAt: toIsoString(row.createdAt),
   };
 }
 
@@ -47,7 +48,7 @@ export function mapMessageRow(row: Record<string, unknown>): Message {
 // ---------------------------------------------------------------------------
 
 export async function createSession(
-  pool: Pool,
+  db: MatrixDb,
   input: {
     mode: InteractionMode;
     title: string;
@@ -59,47 +60,53 @@ export async function createSession(
   // maps 1-to-1 to `@mastra/memory`'s `mastra_threads.id`.
   const sessionId = crypto.randomUUID();
 
-  const { rows } = await pool.query(
-    `INSERT INTO sessions (id, mode, title, workspace_path, mastra_thread_id, opencode_session_id, model_tier)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
-     RETURNING *`,
-    [sessionId, input.mode, input.title, input.workspacePath ?? null, sessionId, null, input.modelTier],
-  );
-  return mapSessionRow(rows[0]);
+  const [row] = await db
+    .insert(sessions)
+    .values({
+      id: sessionId,
+      mode: input.mode,
+      title: input.title,
+      workspacePath: input.workspacePath ?? null,
+      mastraThreadId: sessionId,
+      opencodeSessionId: null,
+      modelTier: input.modelTier,
+    })
+    .returning();
+  return mapSessionRow(row!);
 }
 
 export async function updateOpenCodeSessionId(
-  pool: Pool,
+  db: MatrixDb,
   sessionId: string,
   opencodeSessionId: string,
 ): Promise<void> {
-  await pool.query(
-    `UPDATE sessions SET opencode_session_id = $2, updated_at = NOW() WHERE id = $1`,
-    [sessionId, opencodeSessionId],
-  );
+  await db
+    .update(sessions)
+    .set({
+      opencodeSessionId,
+      updatedAt: sql`NOW()`,
+    })
+    .where(eq(sessions.id, sessionId));
 }
 
-export async function getSession(pool: Pool, sessionId: string): Promise<Session | null> {
-  const { rows } = await pool.query(`SELECT * FROM sessions WHERE id = $1`, [sessionId]);
-  return rows[0] ? mapSessionRow(rows[0]) : null;
+export async function getSession(db: MatrixDb, sessionId: string): Promise<Session | null> {
+  const [row] = await db.select().from(sessions).where(eq(sessions.id, sessionId));
+  return row ? mapSessionRow(row) : null;
 }
 
 export async function listSessions(
-  pool: Pool,
+  db: MatrixDb,
   limit = 50,
   mode?: InteractionMode,
 ): Promise<Session[]> {
-  if (mode) {
-    const { rows } = await pool.query(
-      `SELECT * FROM sessions WHERE mode = $1 ORDER BY updated_at DESC LIMIT $2`,
-      [mode, limit],
-    );
-    return rows.map((row) => mapSessionRow(row));
-  }
-  const { rows } = await pool.query(
-    `SELECT * FROM sessions ORDER BY updated_at DESC LIMIT $1`,
-    [limit],
-  );
+  const rows = mode
+    ? await db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.mode, mode))
+        .orderBy(desc(sessions.updatedAt))
+        .limit(limit)
+    : await db.select().from(sessions).orderBy(desc(sessions.updatedAt)).limit(limit);
   return rows.map((row) => mapSessionRow(row));
 }
 
@@ -109,72 +116,73 @@ export async function listSessions(
  * absolute cut without trusting the client's (possibly windowed) view.
  */
 export async function countMessages(
-  pool: Pool,
+  db: MatrixDb,
   sessionId: string,
   role?: MessageRole,
 ): Promise<number> {
-  const { rows } = await pool.query<{ count: string }>(
-    role
-      ? `SELECT COUNT(*)::text AS count FROM messages WHERE session_id = $1 AND role = $2`
-      : `SELECT COUNT(*)::text AS count FROM messages WHERE session_id = $1`,
-    role ? [sessionId, role] : [sessionId],
-  );
-  return Number(rows[0]?.count ?? 0);
+  const condition = role
+    ? and(eq(messages.sessionId, sessionId), eq(messages.role, role))
+    : eq(messages.sessionId, sessionId);
+  const [row] = await db.select({ count: count() }).from(messages).where(condition);
+  return Number(row?.count ?? 0);
 }
 
 export async function updateSessionMode(
-  pool: Pool,
+  db: MatrixDb,
   sessionId: string,
   mode: InteractionMode,
   workspacePath?: string,
 ): Promise<Session | null> {
-  const { rows } = await pool.query(
-    `UPDATE sessions
-     SET mode = $2,
-         workspace_path = COALESCE($3, workspace_path),
-         updated_at = NOW()
-     WHERE id = $1
-     RETURNING *`,
-    [sessionId, mode, workspacePath ?? null],
-  );
-  return rows[0] ? mapSessionRow(rows[0]) : null;
+  const [row] = await db
+    .update(sessions)
+    .set({
+      mode,
+      ...(workspacePath !== undefined ? { workspacePath } : {}),
+      updatedAt: sql`NOW()`,
+    })
+    .where(eq(sessions.id, sessionId))
+    .returning();
+  return row ? mapSessionRow(row) : null;
 }
 
 export async function renameSession(
-  pool: Pool,
+  db: MatrixDb,
   sessionId: string,
   title: string,
 ): Promise<Session | null> {
-  const { rows } = await pool.query(
-    `UPDATE sessions
-     SET title = $2,
-         updated_at = NOW()
-     WHERE id = $1
-     RETURNING *`,
-    [sessionId, title],
-  );
-  return rows[0] ? mapSessionRow(rows[0]) : null;
+  const [row] = await db
+    .update(sessions)
+    .set({
+      title,
+      updatedAt: sql`NOW()`,
+    })
+    .where(eq(sessions.id, sessionId))
+    .returning();
+  return row ? mapSessionRow(row) : null;
 }
 
 export async function updateSessionWorkspace(
-  pool: Pool,
+  db: MatrixDb,
   sessionId: string,
   workspacePath: string,
 ): Promise<Session | null> {
-  const { rows } = await pool.query(
-    `UPDATE sessions
-     SET workspace_path = $2,
-         updated_at = NOW()
-     WHERE id = $1
-     RETURNING *`,
-    [sessionId, workspacePath],
-  );
-  return rows[0] ? mapSessionRow(rows[0]) : null;
+  const [row] = await db
+    .update(sessions)
+    .set({
+      workspacePath,
+      updatedAt: sql`NOW()`,
+    })
+    .where(eq(sessions.id, sessionId))
+    .returning();
+  return row ? mapSessionRow(row) : null;
 }
 
-export async function deleteSession(pool: Pool, sessionId: string): Promise<boolean> {
-  const { rowCount } = await pool.query(`DELETE FROM sessions WHERE id = $1`, [sessionId]);
-  return (rowCount ?? 0) > 0;
+export async function deleteSession(db: MatrixDb, sessionId: string): Promise<boolean> {
+  const deleted = await db
+    .delete(sessions)
+    .where(eq(sessions.id, sessionId))
+    .returning({ id: sessions.id });
+  return deleted.length > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +190,7 @@ export async function deleteSession(pool: Pool, sessionId: string): Promise<bool
 // ---------------------------------------------------------------------------
 
 export async function appendMessage(
-  pool: Pool,
+  db: MatrixDb,
   input: {
     sessionId: string;
     role: MessageRole;
@@ -192,57 +200,53 @@ export async function appendMessage(
     metadata?: Record<string, unknown>;
   },
 ): Promise<Message> {
-  const { rows } = await pool.query(
-    `INSERT INTO messages (session_id, role, mode, platform, content, metadata)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-     RETURNING *`,
-    [
-      input.sessionId,
-      input.role,
-      input.mode,
-      input.platform ?? null,
-      input.content,
-      JSON.stringify(input.metadata ?? {}),
-    ],
-  );
-  await pool.query(`UPDATE sessions SET updated_at = NOW() WHERE id = $1`, [input.sessionId]);
-  return mapMessageRow(rows[0]);
+  const [row] = await db
+    .insert(messages)
+    .values({
+      sessionId: input.sessionId,
+      role: input.role,
+      mode: input.mode,
+      platform: input.platform ?? null,
+      content: input.content,
+      metadata: input.metadata ?? {},
+    })
+    .returning();
+  await db.update(sessions).set({ updatedAt: sql`NOW()` }).where(eq(sessions.id, input.sessionId));
+  return mapMessageRow(row!);
 }
 
 export async function listMessages(
-  pool: Pool,
+  db: MatrixDb,
   sessionId: string,
   limit = 100,
 ): Promise<Message[]> {
-  const { rows } = await pool.query(
-    `SELECT * FROM (
-       SELECT * FROM messages
-       WHERE session_id = $1
-       ORDER BY created_at DESC
-       LIMIT $2
-     ) recent
-     ORDER BY created_at ASC`,
-    [sessionId, limit],
-  );
+  const recent = db
+    .select()
+    .from(messages)
+    .where(eq(messages.sessionId, sessionId))
+    .orderBy(desc(messages.createdAt))
+    .limit(limit)
+    .as("recent");
+  const rows = await db.select().from(recent).orderBy(asc(recent.createdAt));
   return rows.map((row) => mapMessageRow(row));
 }
 
 export async function truncateMessages(
-  pool: Pool,
+  db: MatrixDb,
   sessionId: string,
   keepCount: number,
 ): Promise<number> {
   const safeKeep = Math.max(0, Math.floor(keepCount));
-  const { rowCount } = await pool.query(
-    `DELETE FROM messages
-     WHERE id IN (
-       SELECT id FROM messages
-       WHERE session_id = $1
-       ORDER BY created_at ASC, id ASC
-       OFFSET $2
-     )`,
-    [sessionId, safeKeep],
-  );
-  await pool.query(`UPDATE sessions SET updated_at = NOW() WHERE id = $1`, [sessionId]);
-  return rowCount ?? 0;
+  const toDelete = db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(eq(messages.sessionId, sessionId))
+    .orderBy(asc(messages.createdAt), asc(messages.id))
+    .offset(safeKeep);
+  const deleted = await db
+    .delete(messages)
+    .where(inArray(messages.id, toDelete))
+    .returning({ id: messages.id });
+  await db.update(sessions).set({ updatedAt: sql`NOW()` }).where(eq(sessions.id, sessionId));
+  return deleted.length;
 }

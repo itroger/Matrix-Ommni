@@ -55,7 +55,7 @@
 │   ├── packages/
 │   │   ├── shared-types/           # 四端共享类型与 Zod Schema
 │   │   ├── client-sdk/             # HTTP/SSE 客户端与断线重连状态机
-│   │   ├── core-infra/             # ModelRouter、MLXSerialQueue、pgvector 记忆/RAG 存储、MCP 注册中心
+│   │   ├── core-infra/             # ModelRouter、MLXSerialQueue、Drizzle ORM 业务持久层、pgvector 嵌入/RAG 目录
 │   │   ├── markdown-renderer/      # 共享聊天渲染内核（Streamdown 排版 + WKWebView 桥接协议），Web 与 WebView 复用
 │   │   └── agent-server/           # Hono 网关 + Mastra (Memory/Workflows/RAG/Network/Evals/OTel) + OpenCode 2.x 可选执行器
 │   └── apps/

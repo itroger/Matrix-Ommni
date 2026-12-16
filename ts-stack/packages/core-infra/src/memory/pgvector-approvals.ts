@@ -1,4 +1,3 @@
-import type { Pool } from "pg";
 import type {
   ApprovalRequest,
   ApprovalRiskLevel,
@@ -6,23 +5,30 @@ import type {
   ClientPlatform,
   EngineKind,
 } from "@matrix-agent/shared-types";
+import { and, asc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import type { MatrixDb } from "../db/client.ts";
+import { type ApprovalRequestRow, approvalRequests } from "../db/schema.ts";
 
-/** Maps an `approval_requests` row onto the public `ApprovalRequest` shape. */
-export function mapApprovalRow(row: Record<string, unknown>): ApprovalRequest {
+function toIsoString(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+/** Maps an `approval_requests` Drizzle row onto the public `ApprovalRequest` shape. */
+export function mapApprovalRow(row: ApprovalRequestRow): ApprovalRequest {
   return {
-    id: String(row.id),
-    sessionId: String(row.session_id),
-    engine: row.engine as EngineKind,
-    toolName: String(row.tool_name),
-    riskLevel: row.risk_level as ApprovalRiskLevel,
-    summary: String(row.summary),
-    payload: (row.payload as Record<string, unknown>) ?? {},
-    status: row.status as ApprovalStatus,
-    decidedByPlatform: row.decided_by_platform ? (row.decided_by_platform as ClientPlatform) : null,
-    reason: row.reason ? String(row.reason) : null,
-    expiresAt: row.expires_at ? new Date(String(row.expires_at)).toISOString() : null,
-    createdAt: new Date(String(row.created_at)).toISOString(),
-    decidedAt: row.decided_at ? new Date(String(row.decided_at)).toISOString() : null,
+    id: row.id,
+    sessionId: row.sessionId,
+    engine: row.engine,
+    toolName: row.toolName,
+    riskLevel: row.riskLevel,
+    summary: row.summary,
+    payload: row.payload ?? {},
+    status: row.status,
+    decidedByPlatform: row.decidedByPlatform ?? null,
+    reason: row.reason ?? null,
+    expiresAt: row.expiresAt ? toIsoString(row.expiresAt) : null,
+    createdAt: toIsoString(row.createdAt),
+    decidedAt: row.decidedAt ? toIsoString(row.decidedAt) : null,
   };
 }
 
@@ -31,7 +37,7 @@ export function mapApprovalRow(row: Record<string, unknown>): ApprovalRequest {
 // ---------------------------------------------------------------------------
 
 export async function createApprovalRequest(
-  pool: Pool,
+  db: MatrixDb,
   input: {
     sessionId: string;
     engine: EngineKind;
@@ -42,25 +48,23 @@ export async function createApprovalRequest(
     expiresAt?: Date | null;
   },
 ): Promise<ApprovalRequest> {
-  const { rows } = await pool.query(
-    `INSERT INTO approval_requests (session_id, engine, tool_name, risk_level, summary, payload, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
-     RETURNING *`,
-    [
-      input.sessionId,
-      input.engine,
-      input.toolName,
-      input.riskLevel,
-      input.summary,
-      JSON.stringify(input.payload),
-      input.expiresAt ? input.expiresAt.toISOString() : null,
-    ],
-  );
-  return mapApprovalRow(rows[0]);
+  const [row] = await db
+    .insert(approvalRequests)
+    .values({
+      sessionId: input.sessionId,
+      engine: input.engine,
+      toolName: input.toolName,
+      riskLevel: input.riskLevel,
+      summary: input.summary,
+      payload: input.payload,
+      expiresAt: input.expiresAt ?? null,
+    })
+    .returning();
+  return mapApprovalRow(row!);
 }
 
 export async function resolveApprovalRequest(
-  pool: Pool,
+  db: MatrixDb,
   input: {
     id: string;
     status: Exclude<ApprovalStatus, "pending">;
@@ -68,42 +72,52 @@ export async function resolveApprovalRequest(
     reason?: string | null;
   },
 ): Promise<ApprovalRequest | null> {
-  const { rows } = await pool.query(
-    `UPDATE approval_requests
-     SET status = $2,
-         decided_by_platform = $3,
-         reason = $4,
-         decided_at = NOW()
-     WHERE id = $1 AND status = 'pending'
-     RETURNING *`,
-    [input.id, input.status, input.decidedByPlatform ?? null, input.reason ?? null],
-  );
-  return rows[0] ? mapApprovalRow(rows[0]) : null;
+  const [row] = await db
+    .update(approvalRequests)
+    .set({
+      status: input.status,
+      decidedByPlatform: input.decidedByPlatform ?? null,
+      reason: input.reason ?? null,
+      decidedAt: sql`NOW()`,
+    })
+    .where(and(eq(approvalRequests.id, input.id), eq(approvalRequests.status, "pending")))
+    .returning();
+  return row ? mapApprovalRow(row) : null;
 }
 
 /**
  * Marks requests that expired while the server was offline as expired, so a
  * restart cannot resurrect stale approval cards on every connected client.
  */
-export async function expireStaleApprovals(pool: Pool): Promise<number> {
-  const { rowCount } = await pool.query(
-    `UPDATE approval_requests
-     SET status = 'expired',
-         reason = COALESCE(reason, 'Expired before the server restarted'),
-         decided_at = NOW()
-     WHERE status = 'pending'
-       AND expires_at IS NOT NULL
-       AND expires_at < NOW()`,
-  );
-  return rowCount ?? 0;
+export async function expireStaleApprovals(db: MatrixDb): Promise<number> {
+  const expired = await db
+    .update(approvalRequests)
+    .set({
+      status: "expired",
+      reason: sql`COALESCE(${approvalRequests.reason}, 'Expired before the server restarted')`,
+      decidedAt: sql`NOW()`,
+    })
+    .where(
+      and(
+        eq(approvalRequests.status, "pending"),
+        isNotNull(approvalRequests.expiresAt),
+        lt(approvalRequests.expiresAt, sql`NOW()`),
+      ),
+    )
+    .returning({ id: approvalRequests.id });
+  return expired.length;
 }
 
-export async function listPendingApprovals(pool: Pool): Promise<ApprovalRequest[]> {
-  const { rows } = await pool.query(
-    `SELECT * FROM approval_requests
-     WHERE status = 'pending'
-       AND (expires_at IS NULL OR expires_at > NOW())
-     ORDER BY created_at ASC`,
-  );
+export async function listPendingApprovals(db: MatrixDb): Promise<ApprovalRequest[]> {
+  const rows = await db
+    .select()
+    .from(approvalRequests)
+    .where(
+      and(
+        eq(approvalRequests.status, "pending"),
+        or(isNull(approvalRequests.expiresAt), gt(approvalRequests.expiresAt, sql`NOW()`)),
+      ),
+    )
+    .orderBy(asc(approvalRequests.createdAt));
   return rows.map((row) => mapApprovalRow(row));
 }

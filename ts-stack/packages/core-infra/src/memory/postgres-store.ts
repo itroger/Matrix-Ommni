@@ -1,4 +1,3 @@
-import { Pool } from "pg";
 import type {
   ApprovalRequest,
   ApprovalRiskLevel,
@@ -11,8 +10,31 @@ import type {
   ModelTier,
   Session,
 } from "@matrix-agent/shared-types";
+import { sql } from "drizzle-orm";
+import { Pool } from "pg";
+import { createDb, type MatrixDb } from "../db/client.ts";
 import { EmbeddingProvider } from "./embedding-provider.ts";
-import type { RagDocument, RagStats } from "./pgvector-types.ts";
+import {
+  createApprovalRequest as createApprovalRequestRow,
+  expireStaleApprovals as expireStaleApprovalRows,
+  listPendingApprovals as listPendingApprovalRows,
+  resolveApprovalRequest as resolveApprovalRequestRow,
+} from "./pgvector-approvals.ts";
+import {
+  ensurePushSchema as ensurePushSchemaRows,
+  listPushDevices as listPushDeviceRows,
+  type PushDevice,
+  type UpsertPushDeviceInput,
+  upsertPushDevice as upsertPushDeviceRow,
+} from "./pgvector-push.ts";
+import {
+  deleteRagDocument as deleteRagDocumentRow,
+  ensureRagSchema as ensureRagSchemaRows,
+  getRagDocumentBySource as getRagDocumentBySourceRow,
+  getRagStats as getRagStatsRows,
+  listRagDocuments as listRagDocumentRows,
+  upsertRagDocument as upsertRagDocumentRow,
+} from "./pgvector-rag.ts";
 import {
   appendMessage as appendMessageRow,
   countMessages as countMessageRows,
@@ -27,35 +49,15 @@ import {
   updateSessionMode as updateSessionModeRow,
   updateSessionWorkspace as updateSessionWorkspaceRow,
 } from "./pgvector-sessions.ts";
-import {
-  createApprovalRequest as createApprovalRequestRow,
-  expireStaleApprovals as expireStaleApprovalRows,
-  listPendingApprovals as listPendingApprovalRows,
-  resolveApprovalRequest as resolveApprovalRequestRow,
-} from "./pgvector-approvals.ts";
-import {
-  deleteRagDocument as deleteRagDocumentRow,
-  ensureRagSchema as ensureRagSchemaRows,
-  getRagDocumentBySource as getRagDocumentBySourceRow,
-  getRagStats as getRagStatsRows,
-  listRagDocuments as listRagDocumentRows,
-  upsertRagDocument as upsertRagDocumentRow,
-} from "./pgvector-rag.ts";
-import {
-  ensurePushSchema as ensurePushSchemaRows,
-  listPushDevices as listPushDeviceRows,
-  upsertPushDevice as upsertPushDeviceRow,
-  type PushDevice,
-  type UpsertPushDeviceInput,
-} from "./pgvector-push.ts";
+import type { RagDocument, RagStats } from "./pgvector-types.ts";
 
+export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
 // Public types stay importable from this module (and from the package root).
 export * from "./pgvector-types.ts";
-export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
 
 /**
- * PostgreSQL-backed persistence for Matrix sessions, messages, approval
- * requests, RAG documents, and APNs push devices.
+ * PostgreSQL + Drizzle ORM persistence for Matrix business tables: sessions,
+ * messages, approval requests, RAG documents, and APNs push devices.
  *
  * Transcript ownership is explicit: `sessions` + `messages` in this class are
  * the SINGLE primary transcript store (ordered parts, attachments, platform,
@@ -68,13 +70,13 @@ export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
  * `@mastra/pg` `PostgresStore` via `MatrixMemoryEngine` — they intentionally
  * have no mirror in this class.
  *
- * This class is the stable public facade; the SQL-heavy implementation lives
- * in sibling modules (`pgvector-sessions.ts`, `pgvector-approvals.ts`,
- * `pgvector-rag.ts`) and every method here is a thin delegating wrapper
- * around them.
+ * This class is the stable public facade; Drizzle queries live in sibling
+ * modules (`pgvector-sessions.ts`, `pgvector-approvals.ts`, `pgvector-rag.ts`,
+ * `pgvector-push.ts`) backed by `src/db/schema.ts`.
  */
 export class MatrixPostgresStore {
   private readonly pool: Pool;
+  private readonly db: MatrixDb;
   public readonly embedder: EmbeddingProvider;
   private ragSchemaReady = false;
   private pushSchemaReady = false;
@@ -93,18 +95,27 @@ export class MatrixPostgresStore {
         console.error("[pgvector] idle pool client error:", err);
       });
     }
+    this.db = createDb(this.pool);
   }
 
   getPool(): Pool {
     return this.pool;
   }
 
+  getDb(): MatrixDb {
+    return this.db;
+  }
+
   async healthCheck(): Promise<{ ok: boolean; error?: string }> {
     try {
-      await this.pool.query("SELECT 1");
+      await this.db.execute(sql`SELECT 1`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      const rootCause = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+      return {
+        ok: false,
+        error: rootCause instanceof Error ? rootCause.message : String(rootCause),
+      };
     }
   }
 
@@ -122,23 +133,23 @@ export class MatrixPostgresStore {
     workspacePath?: string | null;
     modelTier: ModelTier;
   }): Promise<Session> {
-    return createSessionRow(this.pool, input);
+    return createSessionRow(this.db, input);
   }
 
   async updateOpenCodeSessionId(sessionId: string, opencodeSessionId: string): Promise<void> {
-    await updateOpenCodeSessionIdRow(this.pool, sessionId, opencodeSessionId);
+    await updateOpenCodeSessionIdRow(this.db, sessionId, opencodeSessionId);
   }
 
   async getSession(sessionId: string): Promise<Session | null> {
-    return getSessionRow(this.pool, sessionId);
+    return getSessionRow(this.db, sessionId);
   }
 
   async listSessions(limit = 50, mode?: InteractionMode): Promise<Session[]> {
-    return listSessionRows(this.pool, limit, mode);
+    return listSessionRows(this.db, limit, mode);
   }
 
   async countMessages(sessionId: string, role?: MessageRole): Promise<number> {
-    return countMessageRows(this.pool, sessionId, role);
+    return countMessageRows(this.db, sessionId, role);
   }
 
   async updateSessionMode(
@@ -146,19 +157,19 @@ export class MatrixPostgresStore {
     mode: InteractionMode,
     workspacePath?: string,
   ): Promise<Session | null> {
-    return updateSessionModeRow(this.pool, sessionId, mode, workspacePath);
+    return updateSessionModeRow(this.db, sessionId, mode, workspacePath);
   }
 
   async renameSession(sessionId: string, title: string): Promise<Session | null> {
-    return renameSessionRow(this.pool, sessionId, title);
+    return renameSessionRow(this.db, sessionId, title);
   }
 
   async updateSessionWorkspace(sessionId: string, workspacePath: string): Promise<Session | null> {
-    return updateSessionWorkspaceRow(this.pool, sessionId, workspacePath);
+    return updateSessionWorkspaceRow(this.db, sessionId, workspacePath);
   }
 
   async deleteSession(sessionId: string): Promise<boolean> {
-    return deleteSessionRow(this.pool, sessionId);
+    return deleteSessionRow(this.db, sessionId);
   }
 
   // ---------------------------------------------------------------------------
@@ -173,15 +184,15 @@ export class MatrixPostgresStore {
     content: string;
     metadata?: Record<string, unknown>;
   }): Promise<Message> {
-    return appendMessageRow(this.pool, input);
+    return appendMessageRow(this.db, input);
   }
 
   async listMessages(sessionId: string, limit = 100): Promise<Message[]> {
-    return listMessageRows(this.pool, sessionId, limit);
+    return listMessageRows(this.db, sessionId, limit);
   }
 
   async truncateMessages(sessionId: string, keepCount: number): Promise<number> {
-    return truncateMessageRows(this.pool, sessionId, keepCount);
+    return truncateMessageRows(this.db, sessionId, keepCount);
   }
 
   // ---------------------------------------------------------------------------
@@ -197,7 +208,7 @@ export class MatrixPostgresStore {
     payload: Record<string, unknown>;
     expiresAt?: Date | null;
   }): Promise<ApprovalRequest> {
-    return createApprovalRequestRow(this.pool, input);
+    return createApprovalRequestRow(this.db, input);
   }
 
   async resolveApprovalRequest(input: {
@@ -206,7 +217,7 @@ export class MatrixPostgresStore {
     decidedByPlatform?: ClientPlatform | null;
     reason?: string | null;
   }): Promise<ApprovalRequest | null> {
-    return resolveApprovalRequestRow(this.pool, input);
+    return resolveApprovalRequestRow(this.db, input);
   }
 
   /**
@@ -214,11 +225,11 @@ export class MatrixPostgresStore {
    * restart cannot resurrect stale approval cards on every connected client.
    */
   async expireStaleApprovals(): Promise<number> {
-    return expireStaleApprovalRows(this.pool);
+    return expireStaleApprovalRows(this.db);
   }
 
   async listPendingApprovals(): Promise<ApprovalRequest[]> {
-    return listPendingApprovalRows(this.pool);
+    return listPendingApprovalRows(this.db);
   }
 
   // ---------------------------------------------------------------------------
@@ -227,18 +238,18 @@ export class MatrixPostgresStore {
 
   async ensurePushSchema(): Promise<void> {
     if (this.pushSchemaReady) return;
-    await ensurePushSchemaRows(this.pool);
+    await ensurePushSchemaRows(this.db);
     this.pushSchemaReady = true;
   }
 
   async upsertPushDevice(input: UpsertPushDeviceInput): Promise<PushDevice> {
     await this.ensurePushSchema();
-    return upsertPushDeviceRow(this.pool, input);
+    return upsertPushDeviceRow(this.db, input);
   }
 
   async listPushDevices(): Promise<PushDevice[]> {
     await this.ensurePushSchema();
-    return listPushDeviceRows(this.pool);
+    return listPushDeviceRows(this.db);
   }
 
   // ---------------------------------------------------------------------------
@@ -247,13 +258,13 @@ export class MatrixPostgresStore {
 
   async ensureRagSchema(): Promise<void> {
     if (this.ragSchemaReady) return;
-    await ensureRagSchemaRows(this.pool);
+    await ensureRagSchemaRows(this.db);
     this.ragSchemaReady = true;
   }
 
   async getRagDocumentBySource(source: string): Promise<RagDocument | null> {
     await this.ensureRagSchema();
-    return getRagDocumentBySourceRow(this.pool, source);
+    return getRagDocumentBySourceRow(this.db, source);
   }
 
   async upsertRagDocument(input: {
@@ -265,21 +276,21 @@ export class MatrixPostgresStore {
     metadata?: Record<string, unknown>;
   }): Promise<RagDocument> {
     await this.ensureRagSchema();
-    return upsertRagDocumentRow(this.pool, input);
+    return upsertRagDocumentRow(this.db, input);
   }
 
   async listRagDocuments(limit = 100): Promise<RagDocument[]> {
     await this.ensureRagSchema();
-    return listRagDocumentRows(this.pool, limit);
+    return listRagDocumentRows(this.db, limit);
   }
 
   async deleteRagDocument(idOrSource: string): Promise<boolean> {
     await this.ensureRagSchema();
-    return deleteRagDocumentRow(this.pool, idOrSource);
+    return deleteRagDocumentRow(this.db, idOrSource);
   }
 
   async getRagStats(): Promise<RagStats> {
     await this.ensureRagSchema();
-    return getRagStatsRows(this.pool);
+    return getRagStatsRows(this.db);
   }
 }

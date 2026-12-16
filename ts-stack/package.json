@@ -31,7 +31,11 @@
     "check:fix": "biome check --write .",
     "test:swift": "swift test --package-path ../apple-stack/Packages/AgentCoreKit",
     "contracts:generate": "cd .. && bun contracts/codegen/generate.ts",
-    "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check"
+    "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check",
+    "db:generate": "bun run --cwd packages/core-infra db:generate",
+    "db:push": "bun run --cwd packages/core-infra db:push",
+    "db:migrate": "bun run --cwd packages/core-infra db:migrate",
+    "db:studio": "bun run --cwd packages/core-infra db:studio"
   },
   "overrides": {
     "@mastra/core": "1.89.0",

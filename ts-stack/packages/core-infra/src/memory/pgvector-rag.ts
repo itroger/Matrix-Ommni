@@ -1,18 +1,24 @@
-import type { Pool } from "pg";
+import { count, desc, eq, sql } from "drizzle-orm";
+import type { MatrixDb } from "../db/client.ts";
+import { type RagDocumentRow, ragDocuments } from "../db/schema.ts";
 import type { RagDocument, RagStats } from "./pgvector-types.ts";
 
-/** Maps a `rag_documents` row onto the public `RagDocument` shape. */
-export function mapRagDocumentRow(row: Record<string, unknown>): RagDocument {
+function toIsoString(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+/** Maps a `rag_documents` Drizzle row onto the public `RagDocument` shape. */
+export function mapRagDocumentRow(row: RagDocumentRow): RagDocument {
   return {
-    id: String(row.id),
-    source: String(row.source),
-    title: String(row.title),
-    docType: String(row.doc_type),
-    contentHash: String(row.content_hash),
-    chunkCount: Number(row.chunk_count ?? 0),
-    metadata: (row.metadata as Record<string, unknown>) ?? {},
-    createdAt: new Date(String(row.created_at)).toISOString(),
-    updatedAt: new Date(String(row.updated_at)).toISOString(),
+    id: row.id,
+    source: row.source,
+    title: row.title,
+    docType: row.docType,
+    contentHash: row.contentHash,
+    chunkCount: Number(row.chunkCount ?? 0),
+    metadata: row.metadata ?? {},
+    createdAt: toIsoString(row.createdAt),
+    updatedAt: toIsoString(row.updatedAt),
   };
 }
 
@@ -20,8 +26,8 @@ export function mapRagDocumentRow(row: Record<string, unknown>): RagDocument {
  * Creates the `rag_documents` catalog table if missing. Chunk vectors live in
  * `@mastra/pg` `PgVector` (`MatrixPgVector`), not in a custom `rag_chunks` table.
  */
-export async function ensureRagSchema(pool: Pool): Promise<void> {
-  await pool.query(`
+export async function ensureRagSchema(db: MatrixDb): Promise<void> {
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS rag_documents (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       source TEXT NOT NULL UNIQUE,
@@ -37,18 +43,19 @@ export async function ensureRagSchema(pool: Pool): Promise<void> {
 }
 
 export async function getRagDocumentBySource(
-  pool: Pool,
+  db: MatrixDb,
   source: string,
 ): Promise<RagDocument | null> {
-  const { rows } = await pool.query(
-    `SELECT * FROM rag_documents WHERE source = $1 LIMIT 1`,
-    [source],
-  );
-  return rows[0] ? mapRagDocumentRow(rows[0]) : null;
+  const [row] = await db
+    .select()
+    .from(ragDocuments)
+    .where(eq(ragDocuments.source, source))
+    .limit(1);
+  return row ? mapRagDocumentRow(row) : null;
 }
 
 export async function upsertRagDocument(
-  pool: Pool,
+  db: MatrixDb,
   input: {
     source: string;
     title: string;
@@ -58,54 +65,58 @@ export async function upsertRagDocument(
     metadata?: Record<string, unknown>;
   },
 ): Promise<RagDocument> {
-  const { rows } = await pool.query(
-    `INSERT INTO rag_documents (source, title, doc_type, content_hash, chunk_count, metadata)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-     ON CONFLICT (source) DO UPDATE
-       SET title = EXCLUDED.title,
-           doc_type = EXCLUDED.doc_type,
-           content_hash = EXCLUDED.content_hash,
-           chunk_count = EXCLUDED.chunk_count,
-           metadata = EXCLUDED.metadata,
-           updated_at = NOW()
-     RETURNING *`,
-    [
-      input.source,
-      input.title,
-      input.docType,
-      input.contentHash,
-      input.chunkCount,
-      JSON.stringify(input.metadata ?? {}),
-    ],
-  );
-  return mapRagDocumentRow(rows[0]);
+  const [row] = await db
+    .insert(ragDocuments)
+    .values({
+      source: input.source,
+      title: input.title,
+      docType: input.docType,
+      contentHash: input.contentHash,
+      chunkCount: input.chunkCount,
+      metadata: input.metadata ?? {},
+    })
+    .onConflictDoUpdate({
+      target: ragDocuments.source,
+      set: {
+        title: sql`excluded.title`,
+        docType: sql`excluded.doc_type`,
+        contentHash: sql`excluded.content_hash`,
+        chunkCount: sql`excluded.chunk_count`,
+        metadata: sql`excluded.metadata`,
+        updatedAt: sql`NOW()`,
+      },
+    })
+    .returning();
+  return mapRagDocumentRow(row!);
 }
 
-export async function listRagDocuments(pool: Pool, limit = 100): Promise<RagDocument[]> {
-  const { rows } = await pool.query(
-    `SELECT * FROM rag_documents ORDER BY updated_at DESC LIMIT $1`,
-    [limit],
-  );
+export async function listRagDocuments(db: MatrixDb, limit = 100): Promise<RagDocument[]> {
+  const rows = await db
+    .select()
+    .from(ragDocuments)
+    .orderBy(desc(ragDocuments.updatedAt))
+    .limit(limit);
   return rows.map((row) => mapRagDocumentRow(row));
 }
 
-export async function deleteRagDocument(pool: Pool, idOrSource: string): Promise<boolean> {
+export async function deleteRagDocument(db: MatrixDb, idOrSource: string): Promise<boolean> {
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSource);
-  const { rowCount } = isUuid
-    ? await pool.query(`DELETE FROM rag_documents WHERE id = $1`, [idOrSource])
-    : await pool.query(`DELETE FROM rag_documents WHERE source = $1`, [idOrSource]);
-  return (rowCount ?? 0) > 0;
+  const deleted = await db
+    .delete(ragDocuments)
+    .where(isUuid ? eq(ragDocuments.id, idOrSource) : eq(ragDocuments.source, idOrSource))
+    .returning({ id: ragDocuments.id });
+  return deleted.length > 0;
 }
 
-export async function getRagStats(pool: Pool): Promise<RagStats> {
-  const { rows } = await pool.query<{ doc_count: string; chunk_count: string }>(`
-    SELECT
-      COUNT(*)::text AS doc_count,
-      COALESCE(SUM(chunk_count), 0)::text AS chunk_count
-    FROM rag_documents
-  `);
+export async function getRagStats(db: MatrixDb): Promise<RagStats> {
+  const [row] = await db
+    .select({
+      docCount: count(),
+      chunkCount: sql<number>`COALESCE(SUM(${ragDocuments.chunkCount}), 0)::int`,
+    })
+    .from(ragDocuments);
   return {
-    documentCount: Number(rows[0]?.doc_count ?? 0),
-    chunkCount: Number(rows[0]?.chunk_count ?? 0),
+    documentCount: Number(row?.docCount ?? 0),
+    chunkCount: Number(row?.chunkCount ?? 0),
   };
 }

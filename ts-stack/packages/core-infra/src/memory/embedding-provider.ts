@@ -151,10 +151,7 @@ export class EmbeddingProvider {
     };
   }
 
-  async embedBatch(
-    texts: string[],
-    options?: EmbeddingOptions,
-  ): Promise<BatchEmbeddingResult> {
+  async embedBatch(texts: string[], options?: EmbeddingOptions): Promise<BatchEmbeddingResult> {
     const kind: EmbeddingInputKind = options?.input ?? "passage";
     if (texts.length === 0) {
       const info = this.getInfo();

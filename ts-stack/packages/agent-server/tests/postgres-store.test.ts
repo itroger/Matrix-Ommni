@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import type { Pool } from "pg";
 import { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import type { Pool } from "pg";
 
 interface QueryCall {
   text: string;
-  params?: unknown[];
+  values?: unknown[];
+  rowMode?: string;
 }
+
+type QueryInput = string | { text: string; values?: unknown[]; rowMode?: string };
 
 class FakePool {
   readonly calls: QueryCall[] = [];
@@ -13,14 +16,21 @@ class FakePool {
 
   constructor(
     private readonly responder: (
-      text: string,
-      params?: unknown[],
+      call: QueryCall,
     ) => { rows?: unknown[]; rowCount?: number } | Promise<{ rows?: unknown[]; rowCount?: number }>,
   ) {}
 
-  async query(text: string, params?: unknown[]) {
-    this.calls.push({ text, params });
-    return this.responder(text, params);
+  async query(queryOrConfig: QueryInput, values?: unknown[]) {
+    const call: QueryCall =
+      typeof queryOrConfig === "string"
+        ? { text: queryOrConfig, values }
+        : {
+            text: queryOrConfig.text,
+            values: queryOrConfig.values ?? values,
+            rowMode: queryOrConfig.rowMode,
+          };
+    this.calls.push(call);
+    return this.responder(call);
   }
 
   async end() {
@@ -34,19 +44,20 @@ function storeWith(pool: FakePool): MatrixPostgresStore {
 
 const NOW = "2026-01-02T03:04:05.000Z";
 
-describe("MatrixPostgresStore row mapping and SQL contract", () => {
+describe("MatrixPostgresStore (Drizzle ORM) row mapping and SQL contract", () => {
   test("createSession maps the stored model tier without normalization", async () => {
-    const sessionRow = {
-      id: "session-1",
-      mode: "code",
-      title: "Fix tests",
-      workspace_path: "/tmp/ws",
-      mastra_thread_id: "mastra-1",
-      opencode_session_id: "ses_1",
-      model_tier: "cloud-fast",
-      created_at: NOW,
-      updated_at: NOW,
-    };
+    // Column order matches `sessions` schema definition in core-infra/src/db/schema.ts.
+    const sessionRow = [
+      "session-1",
+      "code",
+      "Fix tests",
+      "/tmp/ws",
+      "mastra-1",
+      "ses_1",
+      "cloud-fast",
+      NOW,
+      NOW,
+    ];
     const pool = new FakePool(() => ({ rows: [sessionRow] }));
     const store = storeWith(pool);
 
@@ -70,8 +81,10 @@ describe("MatrixPostgresStore row mapping and SQL contract", () => {
     });
 
     expect(pool.calls).toHaveLength(1);
+    const call = pool.calls[0]!;
+    expect(call.text).toContain('insert into "sessions"');
     const [sessionId, mode, title, workspacePath, threadId, opencodeId, modelTier] =
-      pool.calls[0]!.params as unknown[];
+      call.values as unknown[];
     expect(typeof sessionId).toBe("string");
     expect(mode).toBe("code");
     expect(title).toBe("Fix tests");
@@ -82,16 +95,17 @@ describe("MatrixPostgresStore row mapping and SQL contract", () => {
   });
 
   test("appendMessage serializes metadata and returns the mapped message", async () => {
-    const messageRow = {
-      id: "message-1",
-      session_id: "session-1",
-      role: "assistant",
-      mode: "chat",
-      platform: "web",
-      content: "hello",
-      metadata: { engine: "mastra" },
-      created_at: NOW,
-    };
+    // Column order matches `messages` schema definition in core-infra/src/db/schema.ts.
+    const messageRow = [
+      "message-1",
+      "session-1",
+      "assistant",
+      "chat",
+      "web",
+      "hello",
+      { engine: "mastra" },
+      NOW,
+    ];
     const pool = new FakePool(() => ({ rows: [messageRow] }));
     const store = storeWith(pool);
 
@@ -116,8 +130,8 @@ describe("MatrixPostgresStore row mapping and SQL contract", () => {
     });
 
     const insert = pool.calls[0]!;
-    expect(insert.text).toContain("INSERT INTO messages");
-    expect(insert.params).toEqual([
+    expect(insert.text).toContain('insert into "messages"');
+    expect(insert.values).toEqual([
       "session-1",
       "assistant",
       "chat",
@@ -125,25 +139,25 @@ describe("MatrixPostgresStore row mapping and SQL contract", () => {
       "hello",
       JSON.stringify({ engine: "mastra" }),
     ]);
-    expect(pool.calls[1]!.text).toContain("UPDATE sessions");
+    expect(pool.calls[1]!.text).toContain('update "sessions"');
   });
 
   test("listMessages returns stored parts without legacy projection", async () => {
-    const row = {
-      id: "legacy-1",
-      session_id: "session-1",
-      role: "assistant",
-      mode: "code",
-      platform: "cli",
-      content: "final answer",
-      metadata: {
+    const row = [
+      "legacy-1",
+      "session-1",
+      "assistant",
+      "code",
+      "cli",
+      "final answer",
+      {
         engine: "opencode",
         reasoning: "thinking",
         tools: [{ callId: "call-1" }],
         parts: [{ kind: "text", partId: "legacy-1:content", text: "final answer" }],
       },
-      created_at: NOW,
-    };
+      NOW,
+    ];
     const pool = new FakePool(() => ({ rows: [row] }));
     const store = storeWith(pool);
 
@@ -151,6 +165,98 @@ describe("MatrixPostgresStore row mapping and SQL contract", () => {
     expect(message?.metadata.parts).toEqual([
       { kind: "text", partId: "legacy-1:content", text: "final answer" },
     ]);
+    expect(pool.calls[0]!.text).toContain('from "messages"');
+  });
+
+  test("approvalRequests create and resolve use Drizzle query builder", async () => {
+    const approvalRow = [
+      "approval-1",
+      "session-1",
+      "mastra",
+      "shell",
+      "high",
+      "rm -rf /tmp/scratch",
+      { command: "rm -rf /tmp/scratch" },
+      "pending",
+      null,
+      null,
+      null,
+      NOW,
+      null,
+    ];
+    const resolvedRow = [
+      "approval-1",
+      "session-1",
+      "mastra",
+      "shell",
+      "high",
+      "rm -rf /tmp/scratch",
+      { command: "rm -rf /tmp/scratch" },
+      "approved",
+      "web",
+      "looks safe",
+      null,
+      NOW,
+      NOW,
+    ];
+    let idx = 0;
+    const pool = new FakePool(() => ({ rows: [idx++ === 0 ? approvalRow : resolvedRow] }));
+    const store = storeWith(pool);
+
+    const created = await store.createApprovalRequest({
+      sessionId: "session-1",
+      engine: "mastra",
+      toolName: "shell",
+      riskLevel: "high",
+      summary: "rm -rf /tmp/scratch",
+      payload: { command: "rm -rf /tmp/scratch" },
+    });
+    expect(created.status).toBe("pending");
+    expect(pool.calls[0]!.text).toContain('insert into "approval_requests"');
+
+    const resolved = await store.resolveApprovalRequest({
+      id: "approval-1",
+      status: "approved",
+      decidedByPlatform: "web",
+      reason: "looks safe",
+    });
+    expect(resolved?.status).toBe("approved");
+    expect(resolved?.decidedByPlatform).toBe("web");
+    expect(pool.calls[1]!.text).toContain('update "approval_requests"');
+  });
+
+  test("upsertPushDevice preserves liveActivityToken when omitted and updates when provided", async () => {
+    const deviceRow = ["ios", "deadbeef", "live-1", NOW];
+    const pool = new FakePool((call) => {
+      if (call.text.includes("CREATE TABLE IF NOT EXISTS push_devices")) {
+        return { rows: [] };
+      }
+      return { rows: [deviceRow] };
+    });
+    const store = storeWith(pool);
+
+    const device = await store.upsertPushDevice({
+      platform: "ios",
+      deviceToken: "deadbeef",
+    });
+    expect(device).toEqual({
+      platform: "ios",
+      deviceToken: "deadbeef",
+      liveActivityToken: "live-1",
+      updatedAt: NOW,
+    });
+    const upsertWithoutLive = pool.calls[1]!;
+    expect(upsertWithoutLive.text).toContain('insert into "push_devices"');
+    expect(upsertWithoutLive.text).toContain("on conflict");
+    expect(upsertWithoutLive.text).not.toContain('"live_activity_token" =');
+
+    await store.upsertPushDevice({
+      platform: "ios",
+      deviceToken: "deadbeef",
+      liveActivityToken: null,
+    });
+    const upsertWithNullLive = pool.calls[2]!;
+    expect(upsertWithNullLive.text).toContain('"live_activity_token" =');
   });
 
   test("healthCheck reports failures without throwing and close ends the pool", async () => {
@@ -166,7 +272,11 @@ describe("MatrixPostgresStore row mapping and SQL contract", () => {
     await expect(storeWith(healthy).healthCheck()).resolves.toEqual({ ok: true });
 
     const pool = new FakePool(() => ({ rows: [] }));
-    const closeStore = new MatrixPostgresStore("postgres://unused", undefined, pool as unknown as Pool);
+    const closeStore = new MatrixPostgresStore(
+      "postgres://unused",
+      undefined,
+      pool as unknown as Pool,
+    );
     await closeStore.close();
     expect(pool.ended).toBe(true);
   });
