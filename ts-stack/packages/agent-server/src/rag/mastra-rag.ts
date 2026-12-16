@@ -4,33 +4,31 @@ import { basename, extname, join, resolve } from "node:path";
 import type { MastraLanguageModel } from "@mastra/core/agent";
 import { resolveModelConfig } from "@mastra/core/llm";
 import type { RelevanceScoreProvider } from "@mastra/core/relevance";
-import {
+import type {
+  MastraEmbeddingModel,
   MastraVector,
-  type MastraEmbeddingModel,
-  type QueryResult,
-  type VectorFilter,
+  QueryResult,
+  VectorFilter,
 } from "@mastra/core/vector";
 import {
   createGraphRAGTool,
   createVectorQueryTool,
-  GraphRAG,
-  MDocument,
-  rerank,
-  rerankWithScorer,
   type ExtractParams,
+  GraphRAG,
   type GraphRAGSnapshot,
+  MDocument,
   type RerankConfig,
   type RerankResult,
+  rerank,
+  rerankWithScorer,
 } from "@mastra/rag";
-import { createMastraEmbeddingModel } from "../memory/mastra-memory.ts";
-import { fuseVectorAndLexicalRRF } from "./hybrid-retrieval.ts";
 import {
   assertPathInsideRoots,
   EMBEDDING_DIM,
-  isSensitiveFilePath,
   type EmbeddingProvider,
-  type ModelRouter,
+  isSensitiveFilePath,
   type MatrixPostgresStore,
+  type ModelRouter,
   type RagDocument,
   type RagSearchResult,
   type RagStats,
@@ -41,6 +39,8 @@ import type {
   RagQueryMode,
   RagRerankWeights,
 } from "@matrix-agent/shared-types";
+import { createMastraEmbeddingModel } from "../memory/mastra-memory.ts";
+import { fuseVectorAndLexicalRRF } from "./hybrid-retrieval.ts";
 
 export const MATRIX_RAG_INDEX_NAME = "matrix_rag_chunks";
 export const MATRIX_RAG_LOCAL_HASH_INDEX_NAME = "matrix_rag_chunks_local_hash";
@@ -317,9 +317,8 @@ export class MatrixRagEngine {
 
   constructor(store: MatrixPostgresStore, options?: MatrixRagEngineOptions) {
     this.store = store;
-    this.allowedRoots = (options?.allowedRoots?.length
-      ? options.allowedRoots
-      : [process.cwd()]
+    this.allowedRoots = (
+      options?.allowedRoots?.length ? options.allowedRoots : [process.cwd()]
     ).map((root) => resolve(root));
     this.embedder = options?.embedder;
     this.modelRouter = options?.modelRouter;
@@ -469,7 +468,9 @@ export class MatrixRagEngine {
     const candidates: ModelTier[] = tier === "local" ? ["local"] : [tier, "local"];
     for (const candidate of candidates) {
       try {
-        const model = this.modelRouter.resolve(candidate, "chat").model;
+        const model = this.modelRouter.resolve(candidate, "chat", undefined, {
+          priority: "background-memory",
+        }).model;
         const resolved = await resolveModelConfig(model);
         if (resolved.specificationVersion !== "v1") return resolved;
       } catch {
@@ -525,7 +526,10 @@ export class MatrixRagEngine {
     let extractedFields: string[] = [];
 
     if (extractConfig) {
-      const llm = await this.resolveLanguageModel(this.extractModelOverride, extractConfig.modelTier);
+      const llm = await this.resolveLanguageModel(
+        this.extractModelOverride,
+        extractConfig.modelTier,
+      );
       if (llm) {
         const built = this.buildExtractParams(extractConfig, llm);
         if (built.fields.length > 0) {
@@ -631,8 +635,7 @@ export class MatrixRagEngine {
         ? (existing.metadata.embedding as Record<string, unknown>)
         : undefined;
     const sameVectorSpace =
-      !existingEmbeddingMeta?.vectorSpace ||
-      existingEmbeddingMeta.vectorSpace === activeSpace.key;
+      !existingEmbeddingMeta?.vectorSpace || existingEmbeddingMeta.vectorSpace === activeSpace.key;
     const alreadyExtracted = Boolean(
       existing?.metadata &&
         typeof existing.metadata.extractedMetadata === "object" &&
@@ -767,13 +770,15 @@ export class MatrixRagEngine {
         });
       } catch (err) {
         if (stagedIds.length > 0) {
-          await this.vectorStore.deleteVectors({ indexName, ids: stagedIds }).catch((cleanupErr) => {
-            console.warn(
-              `[Matrix RAG] Failed to roll back staged vectors after catalog error: ${
-                cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
-              }`,
-            );
-          });
+          await this.vectorStore
+            .deleteVectors({ indexName, ids: stagedIds })
+            .catch((cleanupErr) => {
+              console.warn(
+                `[Matrix RAG] Failed to roll back staged vectors after catalog error: ${
+                  cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
+                }`,
+              );
+            });
         }
         throw err;
       }
@@ -1415,7 +1420,9 @@ export class MatrixRagEngine {
   }
 
   async deleteDocument(idOrSource: string): Promise<boolean> {
-    const existingBySource = await this.store.getRagDocumentBySource?.(idOrSource).catch(() => null);
+    const existingBySource = await this.store
+      .getRagDocumentBySource?.(idOrSource)
+      .catch(() => null);
     const targetDocId = existingBySource?.id ?? idOrSource;
     const docMeta =
       existingBySource?.metadata &&
@@ -1474,9 +1481,7 @@ export class MatrixRagEngine {
     try {
       probe = await this.embedder.embed("probe", { input: "passage", allowFallback });
     } catch (err) {
-      throw new Error(
-        `Refusing to reindex: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      throw new Error(`Refusing to reindex: ${err instanceof Error ? err.message : String(err)}`);
     }
     if ((info.endpoint || info.mode === "neural") && probe.provider === "local-fallback") {
       throw new Error(

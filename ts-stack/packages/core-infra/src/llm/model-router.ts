@@ -7,7 +7,8 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV2 } from "@ai-sdk/provider";
 import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
-import { MLXSerialQueue, type MLXEnqueueOptions, type QueuePriority } from "./mlx-queue.ts";
+import { createMlxGuardedLanguageModel } from "./mlx-guarded-model.ts";
+import { type MLXEnqueueOptions, MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -32,11 +33,9 @@ async function readMlxLmProcessInfo(): Promise<{
   }
   try {
     // `rss=` is reported in KB on macOS. Combined output keeps it to one probe.
-    const { stdout } = await execFileAsync(
-      "ps",
-      ["-o", "rss=", "-o", "command=", "-p", pid],
-      { timeout: 5_000 },
-    );
+    const { stdout } = await execFileAsync("ps", ["-o", "rss=", "-o", "command=", "-p", pid], {
+      timeout: 5_000,
+    });
     // Output is a single line: "<rss_kb> <full command>". `rss` is in KB on macOS.
     const rssMatch = stdout.match(/^\s*(\d+)\b/);
     const commandMatch = stdout.match(/--model\s+(\S+)/);
@@ -86,7 +85,19 @@ export interface ResolvedModel {
   modelId: string;
   isLocal: boolean;
   model: LanguageModelV2;
+  /** Hardware scheduling tier applied when this model runs on local MLX. */
+  priority?: QueuePriority;
 }
+
+export interface ResolveModelOptions {
+  /** Explicit six-tier MLX priority override (e.g. background evals/memory). */
+  priority?: QueuePriority;
+}
+
+export type LocalModelLoader = (
+  model: Pick<ResolvedModel, "provider" | "modelId">,
+  signal?: AbortSignal,
+) => Promise<void>;
 
 /**
  * `fetch` wrapper for the MLX Swift text server (:8080): injects
@@ -100,12 +111,7 @@ export function injectMlxSampling(config: CoreConfig): typeof fetch {
   const baseFetch: typeof fetch = fetch;
   const wrapped = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const url =
-        typeof input === "string"
-          ? input
-          : input instanceof URL
-            ? input.href
-            : input.url;
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (
         init?.method !== "POST" ||
         !url.includes("/chat/completions") ||
@@ -149,6 +155,7 @@ export class ModelRouter {
   private readonly cloudModelId: string;
   private readonly cloudBaseUrl: string;
   private readonly cloudApiKey: string;
+  private localModelLoader?: LocalModelLoader;
 
   constructor(config: CoreConfig, mlxQueue = new MLXSerialQueue()) {
     this.config = config;
@@ -158,9 +165,7 @@ export class ModelRouter {
       name: "mlx-lm",
       baseURL: config.MLX_BASE_URL,
       apiKey: "mlx-local",
-      ...(config.MLX_REPETITION_PENALTY > 0
-        ? { fetch: injectMlxSampling(config) }
-        : {}),
+      ...(config.MLX_REPETITION_PENALTY > 0 ? { fetch: injectMlxSampling(config) } : {}),
     });
 
     // Vision channel: the text server is text-only, so local image inputs go
@@ -190,6 +195,19 @@ export class ModelRouter {
       this.cloudApiKey = "";
       this.cloudProvider = null;
     }
+  }
+
+  /**
+   * Registers the process manager that ensures the requested single-model MLX
+   * server is resident. Invoked inside the hardware queue right before each
+   * actual local inference call, so weight swaps are serialized with inference.
+   */
+  setLocalModelLoader(loader: LocalModelLoader): void {
+    this.localModelLoader = loader;
+  }
+
+  private priorityForMode(mode: InteractionMode): QueuePriority {
+    return mode === "code" ? "interactive-code" : "interactive-chat";
   }
 
   getCloudStatus(): {
@@ -276,13 +294,15 @@ export class ModelRouter {
    */
   resolve(
     tier: ModelTier,
-    _mode: InteractionMode,
+    mode: InteractionMode,
     overrideModelId?: string,
+    options?: ResolveModelOptions,
   ): ResolvedModel {
+    const priority = options?.priority ?? this.priorityForMode(mode);
     if (overrideModelId && this.config.MLX_MODELS.includes(overrideModelId)) {
       return overrideModelId === this.config.MLX_VLM_MODEL
-        ? this.vlmModel(overrideModelId)
-        : this.localModel(overrideModelId);
+        ? this.vlmModel(overrideModelId, priority)
+        : this.localModel(overrideModelId, priority);
     }
 
     const effectiveTier = this.normalizeTier(tier);
@@ -297,15 +317,28 @@ export class ModelRouter {
 
     // Both chat and code default to MLX_DEFAULT_MODEL; MLX_FAST_MODEL is only
     // a lighter-weight option in the picker.
-    return this.localModel(this.config.MLX_DEFAULT_MODEL);
+    return this.localModel(this.config.MLX_DEFAULT_MODEL, priority);
   }
 
-  private localModel(modelId = this.config.MLX_DEFAULT_MODEL): ResolvedModel {
+  private localModel(
+    modelId = this.config.MLX_DEFAULT_MODEL,
+    priority: QueuePriority = "interactive-chat",
+  ): ResolvedModel {
     return {
       provider: "mlx",
       modelId,
       isLocal: true,
-      model: this.mlxProvider(modelId),
+      priority,
+      model: createMlxGuardedLanguageModel({
+        queue: this.mlxQueue,
+        model: this.mlxProvider(modelId),
+        label: `mlx:${modelId}`,
+        priority,
+        workload: "llm",
+        prepare: async (signal) => {
+          await this.localModelLoader?.({ provider: "mlx", modelId }, signal);
+        },
+      }),
     };
   }
 
@@ -317,12 +350,22 @@ export class ModelRouter {
    * - local text-model turns that carry image/audio attachments: pure-text
    *   turns stay on the text server, multimodal turns are rerouted here.
    */
-  private vlmModel(modelId: string): ResolvedModel {
+  private vlmModel(modelId: string, priority: QueuePriority = "interactive-chat"): ResolvedModel {
     return {
       provider: "mlx-vlm",
       modelId,
       isLocal: true,
-      model: this.mlxVlmProvider(modelId),
+      priority,
+      model: createMlxGuardedLanguageModel({
+        queue: this.mlxQueue,
+        model: this.mlxVlmProvider(modelId),
+        label: `mlx-vlm:${modelId}`,
+        priority,
+        workload: "vlm",
+        prepare: async (signal) => {
+          await this.localModelLoader?.({ provider: "mlx-vlm", modelId }, signal);
+        },
+      }),
     };
   }
 
@@ -333,8 +376,8 @@ export class ModelRouter {
    * local turns are routed to the VLM channel instead of degrading to text
    * placeholders. Falls back to the text model when VLM is unavailable.
    */
-  resolveVision(): ResolvedModel {
-    return this.vlmModel(this.config.MLX_VLM_MODEL);
+  resolveVision(priority: QueuePriority = "interactive-chat"): ResolvedModel {
+    return this.vlmModel(this.config.MLX_VLM_MODEL, priority);
   }
 
   /**
@@ -356,7 +399,7 @@ export class ModelRouter {
       return fn();
     }
     const enqueueOpts: MLXEnqueueOptions = {
-      priority: options?.priority,
+      priority: options?.priority ?? resolved.priority ?? "interactive-chat",
       workload: resolved.provider === "mlx-vlm" ? "vlm" : "llm",
       queueTimeoutMs: options?.queueTimeoutMs,
       signal: options?.signal,
@@ -386,8 +429,8 @@ export class ModelRouter {
       ...(processInfo && processInfo.model
         ? { model: processInfo.model, memoryMb: processInfo.memoryMb }
         : processInfo
-        ? { memoryMb: processInfo.memoryMb }
-        : {}),
+          ? { memoryMb: processInfo.memoryMb }
+          : {}),
     };
   }
 
@@ -398,7 +441,9 @@ export class ModelRouter {
     return this.probeHealth(`${this.config.MLX_VLM_BASE_URL.replace(/\/+$/, "")}/models`);
   }
 
-  private async probeHealth(url: string): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  private async probeHealth(
+    url: string,
+  ): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
     const start = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);

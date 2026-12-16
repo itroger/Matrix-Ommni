@@ -23,6 +23,7 @@ class StubMlxModelManager extends MlxServerModelManager {
   restartCalls: string[] = [];
   readyResult = true;
   restartGate: ReturnType<typeof deferred> | null = null;
+  failModels = new Set<string>();
 
   constructor(verifiedTtlMs = 15_000) {
     super({
@@ -41,6 +42,9 @@ class StubMlxModelManager extends MlxServerModelManager {
     this.restartCalls.push(modelId);
     if (this.restartGate) {
       await this.restartGate.promise;
+    }
+    if (this.failModels.has(modelId)) {
+      throw new Error(`simulated load failure for ${modelId}`);
     }
     this.loadedModel = modelId;
   }
@@ -65,12 +69,48 @@ describe("MLXSerialQueue unified resource management", () => {
       { priority: "interactive-chat", workload: "llm" },
     );
 
-    const p6 = queue.enqueue("bg-evals", async () => { order.push("bg-evals"); }, { priority: "background-evals" });
-    const p5 = queue.enqueue("bg-mem", async () => { order.push("bg-mem"); }, { priority: "background-memory" });
-    const p4 = queue.enqueue("embed", async () => { order.push("embed"); }, { priority: "interactive-embed", workload: "embedding" });
-    const p3 = queue.enqueue("image", async () => { order.push("image"); }, { priority: "interactive-image", workload: "imagegen" });
-    const p2 = queue.enqueue("code", async () => { order.push("code"); }, { priority: "interactive-code" });
-    const p1 = queue.enqueue("chat", async () => { order.push("chat"); }, { priority: "interactive-chat" });
+    const p6 = queue.enqueue(
+      "bg-evals",
+      async () => {
+        order.push("bg-evals");
+      },
+      { priority: "background-evals" },
+    );
+    const p5 = queue.enqueue(
+      "bg-mem",
+      async () => {
+        order.push("bg-mem");
+      },
+      { priority: "background-memory" },
+    );
+    const p4 = queue.enqueue(
+      "embed",
+      async () => {
+        order.push("embed");
+      },
+      { priority: "interactive-embed", workload: "embedding" },
+    );
+    const p3 = queue.enqueue(
+      "image",
+      async () => {
+        order.push("image");
+      },
+      { priority: "interactive-image", workload: "imagegen" },
+    );
+    const p2 = queue.enqueue(
+      "code",
+      async () => {
+        order.push("code");
+      },
+      { priority: "interactive-code" },
+    );
+    const p1 = queue.enqueue(
+      "chat",
+      async () => {
+        order.push("chat");
+      },
+      { priority: "interactive-chat" },
+    );
 
     const snap = queue.snapshot();
     expect(snap.running).toBe(true);
@@ -82,15 +122,7 @@ describe("MLXSerialQueue unified resource management", () => {
     blocker.resolve();
     await Promise.all([first, p1, p2, p3, p4, p5, p6]);
 
-    expect(order).toEqual([
-      "holder",
-      "chat",
-      "code",
-      "image",
-      "embed",
-      "bg-mem",
-      "bg-evals",
-    ]);
+    expect(order).toEqual(["holder", "chat", "code", "image", "embed", "bg-mem", "bg-evals"]);
     expect(queue.snapshot().completedCount).toBe(7);
   });
 
@@ -99,11 +131,10 @@ describe("MLXSerialQueue unified resource management", () => {
     const result = await queue.enqueue(
       "outer-chat",
       async () => {
-        const inner = await queue.enqueue(
-          "inner-imagegen",
-          async () => "nested-ok",
-          { priority: "interactive-image", workload: "imagegen" },
-        );
+        const inner = await queue.enqueue("inner-imagegen", async () => "nested-ok", {
+          priority: "interactive-image",
+          workload: "imagegen",
+        });
         return `outer:${inner}`;
       },
       { priority: "interactive-chat", workload: "llm" },
@@ -153,6 +184,71 @@ describe("MLXSerialQueue unified resource management", () => {
 
     expect(ran).toBe(false);
     expect(queue.snapshot().abortedCount).toBe(1);
+  });
+
+  test("releases active slot only after an aborted running task settles", async () => {
+    const queue = new MLXSerialQueue();
+    const ac = new AbortController();
+    const gate = deferred<void>();
+    const order: string[] = [];
+
+    const first = queue.enqueue(
+      "active-task",
+      async () => {
+        await gate.promise;
+        order.push("active-settled");
+      },
+      { signal: ac.signal, priority: "interactive-chat" },
+    );
+    const firstOutcome = first.then(
+      () => null,
+      (err: unknown) => err,
+    );
+    const second = queue.enqueue(
+      "next-task",
+      async () => {
+        order.push("next");
+      },
+      { priority: "interactive-chat" },
+    );
+
+    ac.abort();
+    const firstError = await firstOutcome;
+    expect(firstError).toBeInstanceOf(Error);
+    expect((firstError as Error).message).toContain("aborted while running");
+    // The hardware slot must not overlap while the aborted fn is still winding down.
+    await Bun.sleep(5);
+    expect(order).toEqual([]);
+    expect(queue.snapshot().running).toBe(true);
+    expect(queue.snapshot().pendingCount).toBe(1);
+
+    gate.resolve();
+    await second;
+    expect(order).toEqual(["active-settled", "next"]);
+    expect(queue.snapshot().abortedCount).toBe(1);
+    expect(queue.snapshot().completedCount).toBe(1);
+  });
+
+  test("timeout frees the queue and allows subsequent tasks to run", async () => {
+    const queue = new MLXSerialQueue({ defaultQueueTimeoutMs: 5_000 });
+    const gate = deferred<void>();
+
+    const holder = queue.enqueue("holder", async () => {
+      await gate.promise;
+    });
+    await expect(
+      queue.enqueue("times-out", async () => "never", {
+        queueTimeoutMs: 15,
+        priority: "background-evals",
+      }),
+    ).rejects.toBeInstanceOf(MLXQueueTimeoutError);
+
+    const after = queue.enqueue("after-timeout", async () => "ok");
+    gate.resolve();
+    await holder;
+    expect(await after).toBe("ok");
+    expect(queue.snapshot().timedOutCount).toBe(1);
+    expect(queue.snapshot().completedCount).toBe(2);
   });
 
   test("prevents background starvation via priority aging", async () => {
@@ -248,6 +344,53 @@ describe("MlxServerModelManager lifecycle & deduplication", () => {
     ac.abort();
     await expect(manager.ensureLoaded("model-b", { signal: ac.signal })).rejects.toThrow("aborted");
   });
+
+  test("serializes concurrent switches to different models in order", async () => {
+    const manager = new StubMlxModelManager(0);
+    manager.restartGate = deferred<void>();
+
+    const first = manager.ensureLoaded("model-a");
+    const second = manager.ensureLoaded("model-b");
+    await Bun.sleep(0);
+    expect(manager.restartCalls).toEqual(["model-a"]);
+
+    manager.restartGate.resolve();
+    await Promise.all([first, second]);
+
+    expect(manager.restartCalls).toEqual(["model-a", "model-b"]);
+    expect(manager.getStatus().activeModelId).toBe("model-b");
+    expect(manager.getStatus().switchCount).toBe(2);
+  });
+
+  test("aborting a waiter does not cancel an in-flight switch for other callers", async () => {
+    const manager = new StubMlxModelManager(0);
+    manager.restartGate = deferred<void>();
+
+    const p1 = manager.ensureLoaded("model-a");
+    const ac = new AbortController();
+    const p2 = manager.ensureLoaded("model-a", { signal: ac.signal });
+    ac.abort();
+    await expect(p2).rejects.toThrow("aborted");
+
+    manager.restartGate.resolve();
+    await p1;
+    expect(manager.getStatus().activeModelId).toBe("model-a");
+    expect(manager.restartCalls).toEqual(["model-a"]);
+  });
+
+  test("a failed model switch is reported and does not poison later switches", async () => {
+    const manager = new StubMlxModelManager(0);
+    manager.failModels.add("model-bad");
+
+    await expect(manager.ensureLoaded("model-bad")).rejects.toThrow(
+      'Failed to load local MLX model "model-bad"',
+    );
+    expect(manager.getStatus().activeModelId).toBeNull();
+
+    await manager.ensureLoaded("model-good");
+    expect(manager.getStatus().activeModelId).toBe("model-good");
+    expect(manager.getStatus().switchCount).toBe(1);
+  });
 });
 
 describe("EmbeddingProvider strict vector-space protection", () => {
@@ -272,9 +415,9 @@ describe("EmbeddingProvider strict vector-space protection", () => {
         EMBEDDING_DIMENSIONS: 2304,
       });
 
-      await expect(
-        provider.embed("hello", { allowFallback: false }),
-      ).rejects.toThrow("Embedding dimension mismatch");
+      await expect(provider.embed("hello", { allowFallback: false })).rejects.toThrow(
+        "Embedding dimension mismatch",
+      );
     } finally {
       globalThis.fetch = originalFetch;
     }

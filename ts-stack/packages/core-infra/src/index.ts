@@ -1,6 +1,7 @@
 export * from "./config.ts";
 export * from "./db/index.ts";
 export * from "./imagegen/imagegen-provider.ts";
+export * from "./llm/mlx-guarded-model.ts";
 export * from "./llm/mlx-queue.ts";
 export * from "./llm/model-router.ts";
 export * from "./memory/embedding-provider.ts";

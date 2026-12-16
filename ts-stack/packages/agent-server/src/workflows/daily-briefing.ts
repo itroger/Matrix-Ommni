@@ -1,12 +1,12 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
-import { z } from "zod";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import { z } from "zod";
 import type { ContextCollectorSubWorkflow } from "./context-collector.ts";
 import type { MemoryArchiveSubWorkflow } from "./memory-archive.ts";
 import {
+  type ArchiveInput,
   ArchiveInputSchema,
   ArchiveOutputSchema,
-  type ArchiveInput,
   type WorkflowRuntimeHelpers,
 } from "./shared.ts";
 
@@ -42,6 +42,8 @@ export function createDailyBriefingWorkflow(
       const resolved = runtime.deps.modelRouter.resolve(
         inputData.modelTier as ModelTier,
         "chat",
+        undefined,
+        { priority: "background-memory" },
       );
       const today = new Date().toISOString().slice(0, 10);
       const suggestedTitle = inputData.suggestedTitle || `Matrix 每日晨报 (${today})`;
@@ -62,11 +64,7 @@ export function createDailyBriefingWorkflow(
         .filter(Boolean)
         .join("\n\n");
 
-      const text = await runtime.deps.modelRouter.executeWithGuard(
-        resolved,
-        "mastra:workflow:daily-briefing",
-        async () => runtime.generateText(resolved, prompt, 2048),
-      );
+      const text = await runtime.generateText(resolved, prompt, 2048);
 
       const briefingMarkdown = text || `# ${suggestedTitle}\n\n暂无待办事项。`;
       const hasSections = briefingMarkdown.includes("#") || briefingMarkdown.includes("-");
@@ -194,17 +192,22 @@ export function createDailyBriefingWorkflow(
         inputData.passedQuality || inputData.iteration >= inputData.maxIterations,
     )
     .then(approvalGateStep)
-    .map(async ({ inputData }): Promise<ArchiveInput> => ({
-      title: inputData.title,
-      markdown: inputData.markdown,
-      saveToNotes: inputData.saveToNotes,
-      saveToMemory: inputData.saveToMemory,
-      sourceMode: inputData.sourceMode,
-      kind: inputData.kind,
-      workflowTag: inputData.workflowTag,
-    }))
+    .map(
+      async ({ inputData }): Promise<ArchiveInput> => ({
+        title: inputData.title,
+        markdown: inputData.markdown,
+        saveToNotes: inputData.saveToNotes,
+        saveToMemory: inputData.saveToMemory,
+        sourceMode: inputData.sourceMode,
+        kind: inputData.kind,
+        workflowTag: inputData.workflowTag,
+      }),
+    )
     .branch([
-      [async ({ inputData }) => inputData.saveToNotes || inputData.saveToMemory, memoryArchiveSubWorkflow],
+      [
+        async ({ inputData }) => inputData.saveToNotes || inputData.saveToMemory,
+        memoryArchiveSubWorkflow,
+      ],
       [async ({ inputData }) => !inputData.saveToNotes && !inputData.saveToMemory, previewOnlyStep],
     ])
     .map(async ({ inputData, getStepResult }) => {

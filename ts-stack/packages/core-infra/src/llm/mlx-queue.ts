@@ -87,6 +87,7 @@ interface QueuedTask<T> {
   signal?: AbortSignal;
   detachAbort?: () => void;
   timeoutTimer?: ReturnType<typeof setTimeout>;
+  settled: boolean;
   fn: () => Promise<T>;
   resolve: (value: T | PromiseLike<T>) => void;
   reject: (reason?: unknown) => void;
@@ -144,21 +145,20 @@ export class MLXSerialQueue {
     this.agingStepMs = Math.max(1, options?.agingStepMs ?? 15_000);
   }
 
-  enqueue<T>(
-    label: string,
-    fn: () => Promise<T>,
-    options?: MLXEnqueueOptions,
-  ): Promise<T> {
-    const priority: QueuePriority = options?.priority ?? "normal";
+  enqueue<T>(label: string, fn: () => Promise<T>, options?: MLXEnqueueOptions): Promise<T> {
+    const priority: QueuePriority = options?.priority ?? "interactive-chat";
     const workload: MlxWorkloadKind = options?.workload ?? "llm";
-    const estimatedMemoryMb =
-      options?.estimatedMemoryMb ?? DEFAULT_WORKLOAD_MEMORY_MB[workload];
+    const estimatedMemoryMb = options?.estimatedMemoryMb ?? DEFAULT_WORKLOAD_MEMORY_MB[workload];
     const queueTimeoutMs = options?.queueTimeoutMs ?? this.defaultQueueTimeoutMs;
     const signal = options?.signal;
 
     if (signal?.aborted) {
       this.abortedCount += 1;
-      return Promise.reject(new Error(`MLX task "${label}" aborted before enqueue`));
+      return Promise.reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error(`MLX task "${label}" aborted before enqueue`),
+      );
     }
 
     // Re-entrant check: allow nested local MLX calls (e.g. Chat -> image.generate
@@ -177,6 +177,7 @@ export class MLXSerialQueue {
         estimatedMemoryMb,
         enqueuedAt: Date.now(),
         signal,
+        settled: false,
         fn,
         resolve,
         reject,
@@ -193,12 +194,23 @@ export class MLXSerialQueue {
 
       if (signal) {
         const onAbort = () => {
+          if (task.settled) return;
           const idx = this.queue.findIndex((item) => item.id === task.id);
           if (idx !== -1) {
             this.queue.splice(idx, 1);
             cleanupTaskHandles();
+            task.settled = true;
             this.abortedCount += 1;
             reject(new Error(`MLX task "${label}" aborted while queued`));
+            return;
+          }
+          if (this.activeTask?.id === task.id) {
+            // Reject the caller promptly while keeping the hardware slot held
+            // until the running task actually settles (no GPU overlap).
+            cleanupTaskHandles();
+            task.settled = true;
+            this.abortedCount += 1;
+            reject(new Error(`MLX task "${label}" aborted while running`));
           }
         };
         signal.addEventListener("abort", onAbort, { once: true });
@@ -211,6 +223,7 @@ export class MLXSerialQueue {
           if (idx !== -1) {
             this.queue.splice(idx, 1);
             cleanupTaskHandles();
+            task.settled = true;
             this.timedOutCount += 1;
             const waitedMs = Date.now() - task.enqueuedAt;
             reject(new MLXQueueTimeoutError(label, waitedMs));
@@ -245,8 +258,7 @@ export class MLXSerialQueue {
       completedCount: this.completedCount,
       timedOutCount: this.timedOutCount,
       abortedCount: this.abortedCount,
-      averageWaitMs:
-        this.startedCount > 0 ? Math.round(this.totalWaitMs / this.startedCount) : 0,
+      averageWaitMs: this.startedCount > 0 ? Math.round(this.totalWaitMs / this.startedCount) : 0,
       maxWaitMs: this.maxWaitMs,
       memoryBudgetMb: this.memoryBudgetMb,
       estimatedActiveMemoryMb: this.activeTask?.estimatedMemoryMb ?? 0,
@@ -289,15 +301,16 @@ export class MLXSerialQueue {
     const next = this.popNextTask();
     if (!next) return;
 
-    next.detachAbort?.();
-    next.detachAbort = undefined;
     if (next.timeoutTimer !== undefined) {
       clearTimeout(next.timeoutTimer);
       next.timeoutTimer = undefined;
     }
 
     if (next.signal?.aborted) {
+      next.detachAbort?.();
+      next.detachAbort = undefined;
       this.abortedCount += 1;
+      next.settled = true;
       next.reject(new Error(`MLX task "${next.label}" aborted before start`));
       void this.drain();
       return;
@@ -311,16 +324,29 @@ export class MLXSerialQueue {
 
     this.activeTask = next;
     this.activeStartedAt = now;
+    let result: unknown;
+    let failure: unknown;
+    let succeeded = false;
     try {
-      const result = await this.activeContext.run(next.id, () => next.fn());
-      this.completedCount += 1;
-      next.resolve(result);
+      result = await this.activeContext.run(next.id, () => next.fn());
+      succeeded = true;
     } catch (err) {
-      next.reject(err);
+      failure = err;
     } finally {
+      next.detachAbort?.();
+      next.detachAbort = undefined;
       this.activeTask = null;
       this.activeStartedAt = null;
-      void this.drain();
     }
+    if (!next.settled) {
+      next.settled = true;
+      if (succeeded) {
+        this.completedCount += 1;
+        next.resolve(result);
+      } else {
+        next.reject(failure);
+      }
+    }
+    void this.drain();
   }
 }

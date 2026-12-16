@@ -1,33 +1,18 @@
-import { expandCapabilities } from "../workspace/capabilities.ts";
 import type { Mastra } from "@mastra/core";
 import type { Agent, ToolsetsInput } from "@mastra/core/agent";
-import { smoothStream, type ChunkType } from "@mastra/core/stream";
-import type { UserContent } from "ai";
-import type {
-  SendMessageRequest,
-  Session,
-} from "@matrix-agent/shared-types";
+import { type ChunkType, smoothStream } from "@mastra/core/stream";
 import type {
   CoreConfig,
   MatrixPostgresStore,
   ModelRouter,
   ResolvedModel,
 } from "@matrix-agent/core-infra";
+import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type { UserContent } from "ai";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
-import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
-import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
-import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
-import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
-import { resolveTurnModel } from "../turns/gateway.ts";
-import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
-import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
-import { projectRoot } from "../workspace/coding-policy.ts";
-import { codingTools } from "../workspace/coding-tools.ts";
-import { createCodeWorkspace, type MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import {
   buildApprovalScope,
   buildUserContentWithAttachments,
@@ -41,9 +26,9 @@ import { createMatrixChatAgent, type MatrixChatAgent } from "../mastra/agents/ch
 import { createMatrixCodingAgent } from "../mastra/agents/code-agent.ts";
 import {
   buildTurnInstructions,
+  type ChatRequestContextValues,
   createTurnRequestContext,
   normalizeUsage,
-  type ChatRequestContextValues,
   type StructuredOutputUsage,
 } from "../mastra/context/turn-context.ts";
 import {
@@ -51,7 +36,22 @@ import {
   condenseToolResultForModel,
   getMCPCoreTools,
 } from "../mastra/tools/chat-tools.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
+import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
+import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
+import { resolveTurnModel } from "../turns/gateway.ts";
 import { TurnNotDispatchedError } from "../turns/intent.ts";
+import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
+import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
+import { expandCapabilities } from "../workspace/capabilities.ts";
+import { projectRoot } from "../workspace/coding-policy.ts";
+import { codingTools } from "../workspace/coding-tools.ts";
+import {
+  createCodeWorkspace,
+  type MatrixChatWorkspaceEngine,
+} from "../workspace/mastra-workspace.ts";
 import type { CodingExecutor } from "./coding-executor.ts";
 import {
   canDelegateToOpenCode,
@@ -60,11 +60,7 @@ import {
 } from "./delegate-opencode-tool.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 
-export {
-  condenseToolResultForModel,
-  type ChatRequestContextValues,
-  type StructuredOutputUsage,
-};
+export { type ChatRequestContextValues, condenseToolResultForModel, type StructuredOutputUsage };
 
 export interface MastraEngineDeps {
   config: CoreConfig;
@@ -156,49 +152,6 @@ export class MastraChatEngine {
       : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
   }
 
-  /**
-   * Runs `fn` under the MLX serial-model guard, loading/swapping local weights
-   * first. The idle deadline is suspended while waiting in the queue and while
-   * loading, then resumed once generation starts.
-   */
-  private async runWithModelGuard<T>(
-    resolved: ResolvedModel,
-    label: string,
-    deadline: TurnDeadline,
-    signal: AbortSignal | undefined,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    deadline.suspend();
-    let deadlineResumed = false;
-    const resumeDeadlineOnce = () => {
-      if (!deadlineResumed) {
-        deadlineResumed = true;
-        deadline.resume();
-      }
-    };
-
-    try {
-      return await this.deps.modelRouter.executeWithGuard(
-        resolved,
-        label,
-        async () => {
-          if (resolved.isLocal) {
-            if (resolved.provider === "mlx-vlm") {
-              await this.deps.vlmModels.ensureLoaded(resolved.modelId);
-            } else {
-              await this.deps.localModels.ensureLoaded(resolved.modelId);
-            }
-          }
-          resumeDeadlineOnce();
-          return fn();
-        },
-        { priority: "normal", signal },
-      );
-    } finally {
-      resumeDeadlineOnce();
-    }
-  }
-
   async handleMessage(
     session: Session,
     input: SendMessageRequest,
@@ -238,7 +191,7 @@ export class MastraChatEngine {
       explicitTask: task,
     });
     signal?.throwIfAborted();
-    const canDelegate = eligible && !!executor && await executor.available().catch(() => false);
+    const canDelegate = eligible && !!executor && (await executor.available().catch(() => false));
     signal?.throwIfAborted();
     const { tier, resolved, pupAutoImage } = await resolveTurnModel(
       this.deps.modelRouter,
@@ -253,9 +206,11 @@ export class MastraChatEngine {
     });
 
     if (task && !canDelegate) {
-      throw new TurnNotDispatchedError(eligible
-        ? "OpenCode 服务不可用，未执行委派。请启动服务或移除 @opencode 后重试。"
-        : "OpenCode 委派未启用，未执行任务。请检查 OPENCODE_ENABLED 和 OPENCODE_DELEGATION。");
+      throw new TurnNotDispatchedError(
+        eligible
+          ? "OpenCode 服务不可用，未执行委派。请启动服务或移除 @opencode 后重试。"
+          : "OpenCode 委派未启用，未执行任务。请检查 OPENCODE_ENABLED 和 OPENCODE_DELEGATION。",
+      );
     }
     const explicitSkillPrompt =
       !pupAutoImage && workspace
@@ -300,220 +255,210 @@ export class MastraChatEngine {
     let delegatedTo: string | undefined;
 
     try {
-      await this.runWithModelGuard(
-        resolved,
-        `mastra:${session.mode}:${session.id}`,
+      // MLX scheduling is applied per model inference call by the guarded
+      // language model, so approvals and tool execution do not hold the lock.
+      const combinedSignal = deadline.signal;
+      const content =
+        codeWorkspace && !task
+          ? await expandCapabilities(codeWorkspace.getBasePath(), input.content)
+          : input.content;
+      const attachmentContent = buildUserContentWithAttachments(
+        { ...input, content },
+        resolved.provider,
+      );
+      const currentTurnInput: string | Array<{ role: "user"; content: UserContent }> =
+        attachmentContent ? [{ role: "user", content: attachmentContent }] : content;
+
+      const toolsets: ToolsetsInput = Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
+
+      if (codeWorkspace && !(task && canDelegate)) {
+        toolsets.project = codingTools(
+          codeWorkspace.getWorkspace(),
+          codeWorkspace.getBasePath(),
+          session.id,
+          this.deps.approvalGate,
+          combinedSignal,
+          (diff) =>
+            this.deps.bus.emit(session.id, "code.diff", {
+              ...diff,
+              messageId: assistantMessageId,
+            }),
+        );
+      }
+      if (canDelegate && executor && codeWorkspace) {
+        toolsets.delegation = createOpenCodeTools({
+          executor,
+          approvalGate: this.deps.approvalGate,
+          deadline,
+          signal: combinedSignal,
+          session,
+          workspaceRoot: codeWorkspace.getBasePath(),
+          platform: input.platform,
+          modelTier: tier,
+          localModelId: input.localModelId,
+          resolvedModel: resolved,
+          assistantMessageId,
+          explicitTask: task,
+          onDelegated: (executorId) => {
+            delegatedTo = executorId;
+          },
+        });
+      }
+      if (!pupAutoImage && !codeWorkspace && this.deps.chatWorkspaceEngine) {
+        await this.deps.chatWorkspaceEngine.ensureInitialized().catch(() => {});
+      }
+
+      const streamAdapter = new MastraTurnStreamAdapter({
+        sessionId: session.id,
+        assistantMessageId,
+        pupAutoImage,
+        bus: this.deps.bus,
+        toolEmitter: this.toolEmitter,
+        mcpHub: this.deps.mcpHub,
+        memoryEngine: this.deps.memoryEngine,
+        guardrailsEngine: this.deps.guardrailsEngine,
         deadline,
         signal,
-        async () => {
-          const combinedSignal = deadline.signal;
-          const content = codeWorkspace && !task
-            ? await expandCapabilities(codeWorkspace.getBasePath(), input.content)
-            : input.content;
-          const attachmentContent = buildUserContentWithAttachments({ ...input, content }, resolved.provider);
-          const currentTurnInput:
-            | string
-            | Array<{ role: "user"; content: UserContent }> = attachmentContent
-            ? [{ role: "user", content: attachmentContent }]
-            : content;
+      });
 
-          const toolsets: ToolsetsInput =
-            Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
-
-          if (codeWorkspace && !(task && canDelegate)) {
-            toolsets.project = codingTools(
-              codeWorkspace.getWorkspace(),
-              codeWorkspace.getBasePath(),
-              session.id,
-              this.deps.approvalGate,
-              combinedSignal,
-              (diff) =>
-                this.deps.bus.emit(session.id, "code.diff", {
-                  ...diff,
-                  messageId: assistantMessageId,
-                }),
-            );
+      const baseStreamOptions = {
+        requestContext,
+        toolsets,
+        maxSteps: codeWorkspace ? 24 : 6,
+        ...(!pupAutoImage ? { memory: this.deps.memoryEngine.getMemoryCallOptions(session) } : {}),
+        modelSettings: {
+          maxOutputTokens: this.maxOutputTokensFor(resolved),
+          maxRetries: resolved.isLocal ? 0 : 2,
+        },
+        abortSignal: combinedSignal,
+        onError({ error }: { error: unknown }) {
+          if (!signal?.aborted) {
+            streamAdapter.streamError = error;
           }
-          if (canDelegate && executor && codeWorkspace) {
-            toolsets.delegation = createOpenCodeTools({
-              executor,
-              approvalGate: this.deps.approvalGate,
-              deadline,
-              signal: combinedSignal,
-              session,
-              workspaceRoot: codeWorkspace.getBasePath(),
-              platform: input.platform,
-              modelTier: tier,
-              localModelId: input.localModelId,
-              resolvedModel: resolved,
-              assistantMessageId,
-              explicitTask: task,
-              onDelegated: (executorId) => {
-                delegatedTo = executorId;
-              },
-            });
-          }
-          if (!pupAutoImage && !codeWorkspace && this.deps.chatWorkspaceEngine) {
-            await this.deps.chatWorkspaceEngine.ensureInitialized().catch(() => {});
-          }
+        },
+      };
 
-          const streamAdapter = new MastraTurnStreamAdapter({
-            sessionId: session.id,
-            assistantMessageId,
-            pupAutoImage,
-            bus: this.deps.bus,
-            toolEmitter: this.toolEmitter,
-            mcpHub: this.deps.mcpHub,
-            memoryEngine: this.deps.memoryEngine,
-            guardrailsEngine: this.deps.guardrailsEngine,
-            deadline,
-            signal,
-          });
+      let result = await managedAgent.stream(currentTurnInput, baseStreamOptions);
 
-          const baseStreamOptions = {
-            requestContext,
-            toolsets,
-            maxSteps: codeWorkspace ? 24 : 6,
-            ...(!pupAutoImage
-              ? { memory: this.deps.memoryEngine.getMemoryCallOptions(session) }
-              : {}),
-            modelSettings: {
-              maxOutputTokens: this.maxOutputTokensFor(resolved),
-              maxRetries: resolved.isLocal ? 0 : 2,
-            },
-            abortSignal: combinedSignal,
-            onError({ error }: { error: unknown }) {
-              if (!signal?.aborted) {
-                streamAdapter.streamError = error;
+      const MAX_APPROVAL_RESUMES = 10;
+      for (let approvalPass = 0; approvalPass <= MAX_APPROVAL_RESUMES; approvalPass++) {
+        let turnStream: AsyncIterable<unknown> = result.fullStream;
+        if (this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage) {
+          const smoothed = (
+            result.fullStream as unknown as ReadableStream<ChunkType<any>>
+          ).pipeThrough(
+            smoothStream({
+              delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
+              chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
+            }) as unknown as TransformStream<ChunkType<any>, ChunkType<any>>,
+          );
+          turnStream = {
+            async *[Symbol.asyncIterator]() {
+              const reader = smoothed.getReader();
+              try {
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  yield value;
+                }
+              } finally {
+                reader.releaseLock();
               }
             },
           };
+        }
 
-          let result = await managedAgent.stream(currentTurnInput, baseStreamOptions);
+        const pendingApprovals = await streamAdapter.consumePass(turnStream);
+        if (pendingApprovals.length === 0 || signal?.aborted) {
+          break;
+        }
 
-          const MAX_APPROVAL_RESUMES = 10;
-          for (let approvalPass = 0; approvalPass <= MAX_APPROVAL_RESUMES; approvalPass++) {
-            let turnStream: AsyncIterable<unknown> = result.fullStream;
-            if (this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage) {
-              const smoothed = (
-                result.fullStream as unknown as ReadableStream<ChunkType<any>>
-              ).pipeThrough(
-                smoothStream({
-                  delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
-                  chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
-                }) as unknown as TransformStream<ChunkType<any>, ChunkType<any>>,
-              );
-              turnStream = {
-                async *[Symbol.asyncIterator]() {
-                  const reader = smoothed.getReader();
-                  try {
-                    while (true) {
-                      const { done, value } = await reader.read();
-                      if (done) break;
-                      yield value;
-                    }
-                  } finally {
-                    reader.releaseLock();
-                  }
-                },
-              };
-            }
-
-            const pendingApprovals = await streamAdapter.consumePass(turnStream);
-            if (pendingApprovals.length === 0 || signal?.aborted) {
-              break;
-            }
-
-            for (const pendingApproval of pendingApprovals) {
-              if (signal?.aborted) break;
-              const toolDef = this.deps.mcpHub.getTool(pendingApproval.toolName);
-              const { approved } = await this.deps.approvalGate.requireApproval({
-                sessionId: session.id,
-                engine: "mastra",
-                toolName: pendingApproval.toolName,
-                riskLevel: toolDef?.riskLevel ?? "high",
-                summary: `Execute tool "${pendingApproval.toolName}" with args: ${JSON.stringify(pendingApproval.args).slice(0, 180)}`,
-                payload: {
-                  args: pendingApproval.args,
-                  runId: pendingApproval.runId,
-                  toolCallId: pendingApproval.toolCallId,
-                },
-                scope: buildApprovalScope(pendingApproval.args),
-                signal,
-              });
-
-              if (signal?.aborted) break;
-
-              if (approved) {
-                result = await managedAgent.approveToolCall({
-                  ...baseStreamOptions,
-                  runId: pendingApproval.runId,
-                  toolCallId: pendingApproval.toolCallId,
-                });
-              } else {
-                const reason = "Rejected by user approval gate";
-                streamAdapter.recordApprovalDenied(pendingApproval, reason);
-                result = await managedAgent.declineToolCall({
-                  ...baseStreamOptions,
-                  runId: pendingApproval.runId,
-                  toolCallId: pendingApproval.toolCallId,
-                  reason,
-                });
-              }
-            }
-            if (signal?.aborted) break;
-          }
-
-          streamAdapter.finalizeParts();
-
-          if (streamAdapter.streamError && !signal?.aborted) {
-            throw streamAdapter.streamError instanceof Error
-              ? streamAdapter.streamError
-              : new Error(String(streamAdapter.streamError));
-          }
-
-          if (!signal?.aborted && pupAutoImage && streamAdapter.fullText.trim().length > 0) {
-            await this.generatePupAutoImage(session.id, streamAdapter.fullText.trim(), deadline);
-          }
-
-          const rawUsage = signal?.aborted
-            ? undefined
-            : await (result.totalUsage ?? result.usage).catch(() => undefined);
-          const validUsage = normalizeUsage(rawUsage);
-
-          let tripwireInfo = streamAdapter.tripwireInfo;
-          if (!tripwireInfo && result.tripwire) {
-            tripwireInfo = {
-              reason: result.tripwire.reason,
-              processorId: result.tripwire.processorId ?? "guardrail-processor",
-              ...(result.tripwire.retry !== undefined ? { retry: result.tripwire.retry } : {}),
-              ...(result.tripwire.metadata !== undefined
-                ? { metadata: result.tripwire.metadata }
-                : {}),
-            };
-          }
-
-          await persistAndCompleteAssistantMessage({
-            store: this.deps.store,
-            bus: this.deps.bus,
-            session,
-            input,
-            assistantMessageId,
-            resolved,
-            pupAutoImage,
-            fullText: streamAdapter.fullText,
-            fullReasoning: streamAdapter.fullReasoning,
-            delegatedTo,
-            usage: validUsage,
-            stepCount: streamAdapter.stepCount,
-            finishReason: streamAdapter.finishReason,
-            tripwireInfo,
-            collectedSources: streamAdapter.collectedSources,
-            collectedFiles: streamAdapter.collectedFiles,
+        for (const pendingApproval of pendingApprovals) {
+          if (signal?.aborted) break;
+          const toolDef = this.deps.mcpHub.getTool(pendingApproval.toolName);
+          const { approved } = await this.deps.approvalGate.requireApproval({
+            sessionId: session.id,
+            engine: "mastra",
+            toolName: pendingApproval.toolName,
+            riskLevel: toolDef?.riskLevel ?? "high",
+            summary: `Execute tool "${pendingApproval.toolName}" with args: ${JSON.stringify(pendingApproval.args).slice(0, 180)}`,
+            payload: {
+              args: pendingApproval.args,
+              runId: pendingApproval.runId,
+              toolCallId: pendingApproval.toolCallId,
+            },
+            scope: buildApprovalScope(pendingApproval.args),
             signal,
           });
-        },
-      );
+
+          if (signal?.aborted) break;
+
+          if (approved) {
+            result = await managedAgent.approveToolCall({
+              ...baseStreamOptions,
+              runId: pendingApproval.runId,
+              toolCallId: pendingApproval.toolCallId,
+            });
+          } else {
+            const reason = "Rejected by user approval gate";
+            streamAdapter.recordApprovalDenied(pendingApproval, reason);
+            result = await managedAgent.declineToolCall({
+              ...baseStreamOptions,
+              runId: pendingApproval.runId,
+              toolCallId: pendingApproval.toolCallId,
+              reason,
+            });
+          }
+        }
+        if (signal?.aborted) break;
+      }
+
+      streamAdapter.finalizeParts();
+
+      if (streamAdapter.streamError && !signal?.aborted) {
+        throw streamAdapter.streamError instanceof Error
+          ? streamAdapter.streamError
+          : new Error(String(streamAdapter.streamError));
+      }
+
+      if (!signal?.aborted && pupAutoImage && streamAdapter.fullText.trim().length > 0) {
+        await this.generatePupAutoImage(session.id, streamAdapter.fullText.trim(), deadline);
+      }
+
+      const rawUsage = signal?.aborted
+        ? undefined
+        : await (result.totalUsage ?? result.usage).catch(() => undefined);
+      const validUsage = normalizeUsage(rawUsage);
+
+      let tripwireInfo = streamAdapter.tripwireInfo;
+      if (!tripwireInfo && result.tripwire) {
+        tripwireInfo = {
+          reason: result.tripwire.reason,
+          processorId: result.tripwire.processorId ?? "guardrail-processor",
+          ...(result.tripwire.retry !== undefined ? { retry: result.tripwire.retry } : {}),
+          ...(result.tripwire.metadata !== undefined ? { metadata: result.tripwire.metadata } : {}),
+        };
+      }
+
+      await persistAndCompleteAssistantMessage({
+        store: this.deps.store,
+        bus: this.deps.bus,
+        session,
+        input,
+        assistantMessageId,
+        resolved,
+        pupAutoImage,
+        fullText: streamAdapter.fullText,
+        fullReasoning: streamAdapter.fullReasoning,
+        delegatedTo,
+        usage: validUsage,
+        stepCount: streamAdapter.stepCount,
+        finishReason: streamAdapter.finishReason,
+        tripwireInfo,
+        collectedSources: streamAdapter.collectedSources,
+        collectedFiles: streamAdapter.collectedFiles,
+        signal,
+      });
     } finally {
       this.toolEmitter.clearSession(session.id);
       deadline.dispose();

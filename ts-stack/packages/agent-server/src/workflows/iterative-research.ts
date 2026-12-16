@@ -1,11 +1,11 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
-import { z } from "zod";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import { z } from "zod";
 import type { MemoryArchiveSubWorkflow } from "./memory-archive.ts";
 import {
+  type ArchiveInput,
   ArchiveInputSchema,
   ArchiveOutputSchema,
-  type ArchiveInput,
   type WorkflowRuntimeHelpers,
 } from "./shared.ts";
 
@@ -46,11 +46,7 @@ export function createIterativeResearchWorkflow(
           .filter((q) => q.query.length > 0);
       }
       const topic = inputData.topic.trim();
-      return [
-        { query: topic },
-        { query: `${topic} 架构 设计` },
-        { query: `${topic} 风险 待办` },
-      ];
+      return [{ query: topic }, { query: `${topic} 架构 设计` }, { query: `${topic} 风险 待办` }];
     },
   });
 
@@ -100,6 +96,8 @@ export function createIterativeResearchWorkflow(
       const resolved = runtime.deps.modelRouter.resolve(
         inputData.modelTier as ModelTier,
         "chat",
+        undefined,
+        { priority: "background-memory" },
       );
 
       const prompt = [
@@ -114,11 +112,7 @@ export function createIterativeResearchWorkflow(
         .filter(Boolean)
         .join("\n\n");
 
-      const text = await runtime.deps.modelRouter.executeWithGuard(
-        resolved,
-        "mastra:workflow:iterative-research",
-        async () => runtime.generateText(resolved, prompt, 2048),
-      );
+      const text = await runtime.generateText(resolved, prompt, 2048);
 
       const reportMarkdown = text || `# ${inputData.topic}\n\n暂无研究结论。`;
       const needsRefinement = reportMarkdown.length < 80 || !reportMarkdown.includes("#");
@@ -189,15 +183,17 @@ export function createIterativeResearchWorkflow(
       async ({ inputData }) =>
         inputData.needsRefinement && inputData.iteration < inputData.maxIterations,
     )
-    .map(async ({ inputData }): Promise<ArchiveInput> => ({
-      title: `Iterative Research: ${inputData.topic}`,
-      markdown: inputData.reportMarkdown,
-      saveToNotes: false,
-      saveToMemory: inputData.saveToMemory,
-      sourceMode: "chat",
-      kind: "summary",
-      workflowTag: "iterative-research",
-    }))
+    .map(
+      async ({ inputData }): Promise<ArchiveInput> => ({
+        title: `Iterative Research: ${inputData.topic}`,
+        markdown: inputData.reportMarkdown,
+        saveToNotes: false,
+        saveToMemory: inputData.saveToMemory,
+        sourceMode: "chat",
+        kind: "summary",
+        workflowTag: "iterative-research",
+      }),
+    )
     .branch([
       [async ({ inputData }) => inputData.saveToMemory, memoryArchiveSubWorkflow],
       [async ({ inputData }) => !inputData.saveToMemory, skipResearchArchiveStep],

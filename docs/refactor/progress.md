@@ -1,6 +1,6 @@
 # Matrix-AI Refactoring Progress
 
-Last updated: 2026-12-16
+Last updated: 2026-12-17
 
 ## Phase 0 - 架构与测试基线
 
@@ -196,3 +196,25 @@ Last updated: 2026-12-16
   - **修改文件**: `apple-stack/MLXSwiftServer/**`, `infra/scripts/build-mlx-swift.sh`, `restart-mlx.sh`, `restart-vlm.sh`, `restart-embeddings.sh`, `start-all.sh`, `bootstrap-macos.sh`, `install-launchd.sh`, `stop-all.sh`, `infra/launchd/com.matrix-agent.mlx-lm.plist`, `infra/pyproject.toml`, `infra/tests/test_infra_python.py`, `.env.example`, `README.md`, `docs/refactor/08-mlx-swift-native.md`, `.github/workflows/ci.yml`
   - **实际改动**: 使用 `mlx-swift-lm` 在 `apple-stack/MLXSwiftServer` 实现原生 OpenAI 兼容服务（文本 `:8080`、VLM `:8083`、嵌入 `:8081`），支持 SSE 流式、工具调用、reasoning_content、图片/音频 data URL、嵌入维度截断与 `/unload`；复用已有 Hugging Face 快照不重复下载；删除 Python `mlx-embeddings` 服务并更新脚本、launchd、uv extra、CI 与文档。FLUX 3 图像生成因 MLX Swift 尚无原生扩散管线而保留 Python `infra/mlx-imagegen/server.py`。
   - **验证命令**: `cd apple-stack/MLXSwiftServer && swift test && swift build -c release`；`python3 -m py_compile infra/common/security.py infra/mlx-imagegen/server.py && python3 -m unittest discover -s infra/tests -v`；`bash -n infra/scripts/*.sh`；真实模型验证 embeddinggemma-2-8bit / gemma-4-e4b-it-OptiQ-4bit / flux-3-image-klein-pup-4bit。
+
+## 第二阶段 - 本地模型执行优化
+
+- [x] 将 MLX 调度收敛到实际推理阶段
+  - **修改文件**: `ts-stack/packages/core-infra/src/llm/mlx-guarded-model.ts`, `src/llm/model-router.ts`, `src/index.ts`, `ts-stack/packages/agent-server/src/runtime.ts`, `src/engines/mastra-engine.ts`, `src/engines/opencode-engine.ts`, `src/network/mastra-network.ts`, `src/workflows/*.ts`, `src/evals/mastra-evals.ts`, `src/memory/mastra-memory.ts`, `src/rag/mastra-rag.ts`, `docs/refactor/09-local-model-execution.md`
+  - **实际改动**: 新增基于 AI SDK `wrapLanguageModel` 的本地 MLX 模型中间件，仅在 `doGenerate`/`doStream` 真实推理期间持有 `MLXSerialQueue`；模型权重加载/切换注册为队列内推理前钩子；移除 Mastra 对话、Agent Network、工作流、评估器的整轮粗粒度 `executeWithGuard` 包装。
+- [x] 用户审批期间释放推理资源
+  - **实际改动**: 审批等待发生在两次模型推理之间，不再占用硬件锁；`ApprovalGate` 等待期间其他本地推理请求可直接进入队列。
+- [x] 工具执行期间允许其他推理请求进入
+  - **实际改动**: 多步 Agent 循环每次模型 step 独立获取/释放锁，工具执行阶段不阻塞其他本地推理；OpenCode 外部轮次保留粗粒度锁并映射正确优先级与取消信号。
+- [x] 正确使用六级模型优先级
+  - **实际改动**: `ModelRouter.resolve(..., { priority })` 按 chat/code 模式默认分配 `interactive-chat`/`interactive-code`，并显式覆盖 `interactive-image`/`interactive-embed`/`background-memory`/`background-evals`；移除 `normal`/`low` 旧优先级调用，队列默认优先级改为 `interactive-chat`。
+- [x] 完善取消、超时、模型切换测试
+  - **修改文件**: `ts-stack/packages/agent-server/tests/mlx-model-scheduling.test.ts`, `tests/mlx-resource-queue.test.ts`
+  - **实际改动**: 覆盖推理级锁持有/释放、审批与工具阶段让出锁、运行中取消、队列超时、并发切模串行、等待取消不影响在途切模、切模失败恢复与优先级映射。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/mlx-resource-queue.test.ts packages/agent-server/tests/mlx-model-scheduling.test.ts packages/agent-server/tests/model-router.test.ts && bun test packages/agent-server/tests`
+  - **验证结果**: MLX/模型相关 33 pass；`agent-server` 全量 352 pass / 11 skip / 0 fail；`core-infra` 与 `agent-server` typecheck 通过。
+- [x] 建立推理性能基准
+  - **修改文件**: `ts-stack/scripts/benchmark-mlx.ts`, `docs/refactor/09-local-model-execution.md`
+  - **实际改动**: 增加 `turnPhaseScheduling` 场景，模拟推理→审批→工具→推理，验证审批与工具期间第二请求可进入；保留队列调度开销、六级顺序、实时 TTFT/tok-s、嵌入吞吐基准。
+  - **验证命令**: `cd ts-stack && bun run scripts/benchmark-mlx.ts --json`
+  - **验证结果**: 通过；Apple M4 Pro 24GB 上 1,000 任务队列开销约 `1.05ms`，审批/工具期间第二推理请求延迟约 `5.7ms`；本地文本/嵌入服务未启动时实时指标如实标注 `unmeasured`。

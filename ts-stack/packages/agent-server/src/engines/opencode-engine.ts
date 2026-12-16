@@ -1,7 +1,12 @@
 import { resolve } from "node:path";
-import { fileSuggestions } from "../workspace/file-suggestions.ts";
-import { OpenCode, type OpenCodeClient } from "@opencode/client";
-import { Service } from "@opencode/client/service";
+import {
+  BoundedMap,
+  type CoreConfig,
+  expandUserPath,
+  type MatrixPostgresStore,
+  type ModelRouter,
+  type ResolvedModel,
+} from "@matrix-agent/core-infra";
 import type {
   ClientPlatform,
   FormRequest,
@@ -17,19 +22,14 @@ import type {
   SessionCommandRequest,
   SessionSkillRequest,
 } from "@matrix-agent/shared-types";
-import {
-  BoundedMap,
-  expandUserPath,
-  type CoreConfig,
-  type ModelRouter,
-  type ResolvedModel,
-  type MatrixPostgresStore,
-} from "@matrix-agent/core-infra";
+import { OpenCode, type OpenCodeClient } from "@opencode/client";
+import { Service } from "@opencode/client/service";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
-import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import { persistAndCompleteOpenCodeMessage } from "../mastra/adapters/message-adapter.ts";
+import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
+import { fileSuggestions } from "../workspace/file-suggestions.ts";
 import type {
   CodingCommandTask,
   CodingExecutionContext,
@@ -38,25 +38,6 @@ import type {
   CodingSkillTask,
   CodingTask,
 } from "./coding-executor.ts";
-import {
-  ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
-  ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
-  ensureLocalVlmProviderConfig as ensureLocalVlmProvider,
-} from "./opencode-provider-config.ts";
-import {
-  cancelOpencodeForm,
-  listOpencodeForms,
-  replyOpencodeForm,
-} from "./opencode-forms.ts";
-import {
-  removeRemoteSession as removeOpencodeRemoteSession,
-  revertRemoteToUserTurnCount as revertOpencodeRemoteSession,
-  syncSessionTitle as syncOpencodeSessionTitle,
-} from "./opencode-session-sync.ts";
-import {
-  cleanupEphemeralTaskSession,
-  ensurePersistentRemoteSession,
-} from "./opencode-session-lifecycle.ts";
 import {
   findOpencodeFiles,
   listOpencodeCommands,
@@ -67,13 +48,28 @@ import {
   readOpencodeSkillFile,
   writeOpencodeFile,
 } from "./opencode-capabilities.ts";
+import { cancelOpencodeForm, listOpencodeForms, replyOpencodeForm } from "./opencode-forms.ts";
 import {
-  runEphemeralOpenCodeDispatch,
-  runPersistentOpenCodeTurn,
+  ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
+  ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
+  ensureLocalVlmProviderConfig as ensureLocalVlmProvider,
+} from "./opencode-provider-config.ts";
+import {
+  cleanupEphemeralTaskSession,
+  ensurePersistentRemoteSession,
+} from "./opencode-session-lifecycle.ts";
+import {
+  removeRemoteSession as removeOpencodeRemoteSession,
+  revertRemoteToUserTurnCount as revertOpencodeRemoteSession,
+  syncSessionTitle as syncOpencodeSessionTitle,
+} from "./opencode-session-sync.ts";
+import {
   type OpenCodeBaseTurnContext,
   type OpenCodePersistentTurnContext,
   type OpenCodePromptFile,
   type OpenCodeTurnDispatch,
+  runEphemeralOpenCodeDispatch,
+  runPersistentOpenCodeTurn,
 } from "./opencode-turn-runner.ts";
 
 export interface OpenCodeEngineDeps {
@@ -130,7 +126,10 @@ export class OpenCodeV2Engine implements CodingExecutor {
    * back, and the oldest entry is evicted at the cap so a long-running server
    * cannot accumulate one entry per remote session ever created.
    */
-  private touchEnsuredSession(remoteId: string, state: { workspacePath: string; modelKey?: string }): void {
+  private touchEnsuredSession(
+    remoteId: string,
+    state: { workspacePath: string; modelKey?: string },
+  ): void {
     this.ensuredSessions.set(remoteId, state);
   }
 
@@ -250,7 +249,10 @@ export class OpenCodeV2Engine implements CodingExecutor {
     if (!this.availability || now >= this.availability.until) {
       this.availability = {
         until: now + 5000,
-        probe: this.checkHealth().then(({ ok }) => ok, () => false),
+        probe: this.checkHealth().then(
+          ({ ok }) => ok,
+          () => false,
+        ),
       };
     }
     return this.availability.probe;
@@ -287,7 +289,8 @@ export class OpenCodeV2Engine implements CodingExecutor {
     const workspacePath =
       session.workspacePath ?? resolve(expandUserPath(this.deps.config.OPENCODE_DEFAULT_WORKSPACE));
     const tier = options.modelTier ?? session.modelTier;
-    const resolved = parentModel ?? this.deps.modelRouter.resolve(tier, "code", options.localModelId);
+    const resolved =
+      parentModel ?? this.deps.modelRouter.resolve(tier, "code", options.localModelId);
 
     const opencodeHealth = await this.checkHealth();
     if (!opencodeHealth.ok) {
@@ -362,11 +365,13 @@ export class OpenCodeV2Engine implements CodingExecutor {
       extraMetadata?: Record<string, unknown>;
     },
   ): Promise<void> {
-    const { workspacePath, resolved, opencodeHealth, openCodeModel } =
-      await this.prepareExecution(session, {
+    const { workspacePath, resolved, opencodeHealth, openCodeModel } = await this.prepareExecution(
+      session,
+      {
         modelTier: options.modelTier,
         localModelId: options.localModelId,
-      });
+      },
+    );
 
     this.deps.bus.emit(session.id, "message.started", {
       messageId: options.assistantMessageId,
@@ -377,9 +382,13 @@ export class OpenCodeV2Engine implements CodingExecutor {
     const runOpenCode = async () => {
       if (resolved.isLocal) {
         if (resolved.provider === "mlx-vlm") {
-          await this.deps.vlmModels.ensureLoaded(resolved.modelId);
+          await this.deps.vlmModels.ensureLoaded(resolved.modelId, {
+            signal: options.signal,
+          });
         } else {
-          await this.deps.localModels.ensureLoaded(resolved.modelId);
+          await this.deps.localModels.ensureLoaded(resolved.modelId, {
+            signal: options.signal,
+          });
         }
       }
       return runPersistentOpenCodeTurn(
@@ -398,7 +407,10 @@ export class OpenCodeV2Engine implements CodingExecutor {
           resolved,
           `opencode:mlx:${session.id}`,
           runOpenCode,
-          { priority: "normal", signal: options.signal },
+          {
+            priority: session.mode === "code" ? "interactive-code" : "interactive-chat",
+            signal: options.signal,
+          },
         )
       : await runOpenCode();
 
@@ -421,11 +433,14 @@ export class OpenCodeV2Engine implements CodingExecutor {
   // CodingExecutor (ephemeral delegated task execution)
   // ---------------------------------------------------------------------------
 
-  private readonly activeTasks = new Map<string, {
-    sessionId: string;
-    controller: AbortController;
-    remote?: { client: OpenCodeClient; remoteId: string };
-  }>();
+  private readonly activeTasks = new Map<
+    string,
+    {
+      sessionId: string;
+      controller: AbortController;
+      remote?: { client: OpenCodeClient; remoteId: string };
+    }
+  >();
 
   private async runEphemeralDispatch(
     task: {
@@ -450,8 +465,13 @@ export class OpenCodeV2Engine implements CodingExecutor {
       );
       signal.throwIfAborted();
       const result = await runEphemeralOpenCodeDispatch(
-        this.ephemeralTurnContext(), context.session, workspacePath, dispatch,
-        context.assistantMessageId, openCodeModel, signal,
+        this.ephemeralTurnContext(),
+        context.session,
+        workspacePath,
+        dispatch,
+        context.assistantMessageId,
+        openCodeModel,
+        signal,
         (remoteId, client) => {
           // Discovery may change while a task runs. Forms and cleanup must
           // use the same server that created this isolated session.
@@ -474,11 +494,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
   }
 
   async execute(task: CodingTask, context: CodingExecutionContext): Promise<CodingResult> {
-    return this.runEphemeralDispatch(
-      task,
-      { kind: "prompt", text: task.prompt },
-      context,
-    );
+    return this.runEphemeralDispatch(task, { kind: "prompt", text: task.prompt }, context);
   }
 
   async executeCommand(
@@ -636,7 +652,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
       const remote = await this.formSession(session);
       if (!remote) return [];
       const forms = await listOpencodeForms(remote.client, remote.remoteId);
-      return forms.map(form => ({ ...form, sessionId: session.id }));
+      return forms.map((form) => ({ ...form, sessionId: session.id }));
     } catch {
       return [];
     }
@@ -739,10 +755,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
   }
 
   /** Lists entries in a workspace directory via OpenCode's `fs.list` API. */
-  async listFiles(options?: {
-    path?: string;
-    workspacePath?: string;
-  }): Promise<OpenCodeFsEntry[]> {
+  async listFiles(options?: { path?: string; workspacePath?: string }): Promise<OpenCodeFsEntry[]> {
     if (options?.workspacePath && !(await this.checkHealth()).ok) {
       return fileSuggestions(options.workspacePath, options);
     }

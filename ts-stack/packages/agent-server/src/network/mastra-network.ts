@@ -1,16 +1,12 @@
 import { Agent } from "@mastra/core/agent";
 import type { RequestContext } from "@mastra/core/request-context";
-import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
 import { createTool } from "@mastra/core/tools";
+import type { MatrixPostgresStore, ModelRouter, ResolvedModel } from "@matrix-agent/core-infra";
+import type { ModelTier } from "@matrix-agent/shared-types";
 import { trace } from "@opentelemetry/api";
 import { z } from "zod";
-import type {
-  ModelRouter,
-  MatrixPostgresStore,
-  ResolvedModel,
-} from "@matrix-agent/core-infra";
-import type { ModelTier } from "@matrix-agent/shared-types";
 import type { EvalRunRecord, MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
@@ -38,10 +34,7 @@ export interface AgentNetworkRunResult {
   durationMs: number;
   finalAnswer: string;
   delegatedAgents: string[];
-  interactionHistory: Record<
-    string,
-    Array<{ input: string; output: string; timestamp: string }>
-  >;
+  interactionHistory: Record<string, Array<{ input: string; output: string; timestamp: string }>>;
   interactionSummary: string;
   evaluation: EvalRunRecord;
 }
@@ -121,19 +114,13 @@ export class MatrixAgentNetworkEngine {
         id: "research-agent",
         name: "Research Agent",
         role: "知识库与长期记忆检索专家",
-        capabilities: [
-          "检索 @mastra/rag 本地文档知识库",
-          "检索 pgvector 跨会话长期记忆与用户画像",
-        ],
+        capabilities: ["检索 @mastra/rag 本地文档知识库", "检索 pgvector 跨会话长期记忆与用户画像"],
       },
       {
         id: "workspace-agent",
         name: "Workspace Agent",
         role: "本机工作区与日程采集专家",
-        capabilities: [
-          "读取工作区 Git 状态",
-          "查询今日 Apple Calendar 日程与最近 Apple Notes",
-        ],
+        capabilities: ["读取工作区 Git 状态", "查询今日 Apple Calendar 日程与最近 Apple Notes"],
       },
       {
         id: "writer-agent",
@@ -197,7 +184,8 @@ export class MatrixAgentNetworkEngine {
         ...ragTools,
         memory_recall: createTool({
           id: "memory_recall",
-          description: "Recall relevant user profile (Working Memory) and pgvector long-term memories.",
+          description:
+            "Recall relevant user profile (Working Memory) and pgvector long-term memories.",
           inputSchema: z.object({
             query: z.string().min(1),
             limit: z.number().int().min(1).max(10).default(5),
@@ -282,9 +270,7 @@ export class MatrixAgentNetworkEngine {
         "After gathering the necessary specialist outputs, provide a clear, concise final answer in Chinese.",
       ].join("\n"),
       model: resolveModelFromContext,
-      ...(this.deps.memoryEngine?.memory
-        ? { memory: this.deps.memoryEngine.memory }
-        : {}),
+      ...(this.deps.memoryEngine?.memory ? { memory: this.deps.memoryEngine.memory } : {}),
       ...(supervisorScorers ? { scorers: supervisorScorers } : {}),
       agents: { researchAgent, workspaceAgent, writerAgent },
     });
@@ -304,8 +290,7 @@ export class MatrixAgentNetworkEngine {
    * exact same agent instances.
    */
   getStudioAgents(_tier: ModelTier = "local"): Record<string, Agent> {
-    const { researchAgent, workspaceAgent, writerAgent, supervisor } =
-      this.getOrCreateAgentSuite();
+    const { researchAgent, workspaceAgent, writerAgent, supervisor } = this.getOrCreateAgentSuite();
     return {
       researchAgent: researchAgent as unknown as Agent,
       workspaceAgent: workspaceAgent as unknown as Agent,
@@ -329,32 +314,24 @@ export class MatrixAgentNetworkEngine {
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
     const requestContext = this.createNetworkRequestContext(resolved, tier);
     const { supervisor } = this.getOrCreateAgentSuite();
-    const traceId = resolveNetworkTraceId();
 
-    return this.deps.modelRouter.executeWithGuard(
-      resolved,
-      `mastra:network:native:${traceId.slice(0, 8)}`,
-      async () =>
-        supervisor.network(params.task, {
-          maxSteps: params.maxSteps ?? 12,
-          requestContext,
-          ...(params.threadId
-            ? {
-                memory: {
-                  thread: params.threadId,
-                  resource: params.resourceId ?? "matrix-user",
-                },
-              }
-            : {}),
-        }),
-      { priority: "normal" },
-    );
+    // The resolved model is guarded per inference call, so network tool calls
+    // do not keep the local MLX lock held.
+    return supervisor.network(params.task, {
+      maxSteps: params.maxSteps ?? 12,
+      requestContext,
+      ...(params.threadId
+        ? {
+            memory: {
+              thread: params.threadId,
+              resource: params.resourceId ?? "matrix-user",
+            },
+          }
+        : {}),
+    });
   }
 
-  async runTask(params: {
-    task: string;
-    modelTier?: ModelTier;
-  }): Promise<AgentNetworkRunResult> {
+  async runTask(params: { task: string; modelTier?: ModelTier }): Promise<AgentNetworkRunResult> {
     const tier: ModelTier = params.modelTier ?? "cloud-fast";
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
     const requestContext = this.createNetworkRequestContext(resolved, tier);
@@ -366,63 +343,51 @@ export class MatrixAgentNetworkEngine {
     const interactionHistory: AgentNetworkRunResult["interactionHistory"] = {};
     let fullText = "";
 
-    await this.deps.modelRouter.executeWithGuard(
-      resolved,
-      `mastra:network:run:${traceId.slice(0, 8)}`,
-      async () => {
-        const streamResult = await supervisor.stream(params.task, {
-          maxSteps: 12,
-          requestContext,
-        });
+    const streamResult = await supervisor.stream(params.task, {
+      maxSteps: 12,
+      requestContext,
+    });
 
-        let streamError: unknown = null;
-        for await (const part of streamResult.fullStream) {
-          if (part.type === "tool-call") {
-            const { toolName, toolCallId, args } = part.payload;
-            if (toolName?.startsWith("agent-")) {
-              callArgs.set(toolCallId, args);
-              callAgents.set(toolCallId, toolName.slice("agent-".length));
-            }
-          } else if (part.type === "tool-result") {
-            const { toolName, toolCallId, result } = part.payload;
-            if (toolName?.startsWith("agent-")) {
-              const agentKey =
-                callAgents.get(toolCallId) ?? toolName.slice("agent-".length);
-              const entries = interactionHistory[agentKey] ?? [];
-              entries.push({
-                input: serializePayload(callArgs.get(toolCallId)),
-                output: serializePayload(result),
-                timestamp: new Date().toISOString(),
-              });
-              interactionHistory[agentKey] = entries;
-            }
-          } else if (part.type === "text-delta") {
-            const delta = part.payload.text;
-            if (delta) fullText += delta;
-          } else if (part.type === "error") {
-            streamError = part.payload.error;
-            break;
-          }
+    let streamError: unknown = null;
+    for await (const part of streamResult.fullStream) {
+      if (part.type === "tool-call") {
+        const { toolName, toolCallId, args } = part.payload;
+        if (toolName?.startsWith("agent-")) {
+          callArgs.set(toolCallId, args);
+          callAgents.set(toolCallId, toolName.slice("agent-".length));
         }
+      } else if (part.type === "tool-result") {
+        const { toolName, toolCallId, result } = part.payload;
+        if (toolName?.startsWith("agent-")) {
+          const agentKey = callAgents.get(toolCallId) ?? toolName.slice("agent-".length);
+          const entries = interactionHistory[agentKey] ?? [];
+          entries.push({
+            input: serializePayload(callArgs.get(toolCallId)),
+            output: serializePayload(result),
+            timestamp: new Date().toISOString(),
+          });
+          interactionHistory[agentKey] = entries;
+        }
+      } else if (part.type === "text-delta") {
+        const delta = part.payload.text;
+        if (delta) fullText += delta;
+      } else if (part.type === "error") {
+        streamError = part.payload.error;
+        break;
+      }
+    }
 
-        if (streamError) {
-          throw streamError instanceof Error
-            ? streamError
-            : new Error(String(streamError));
-        }
+    if (streamError) {
+      throw streamError instanceof Error ? streamError : new Error(String(streamError));
+    }
 
-        if (!fullText.trim()) {
-          const resolvedText = await streamResult.text.catch(() => "");
-          if (resolvedText?.trim()) fullText = resolvedText;
-        }
-      },
-      { priority: "normal" },
-    );
+    if (!fullText.trim()) {
+      const resolvedText = await streamResult.text.catch(() => "");
+      if (resolvedText?.trim()) fullText = resolvedText;
+    }
 
     const finalAnswer = fullText.trim() || "(Agent Network returned empty output)";
-    const { delegatedAgents, interactionSummary } = summarizeInteractionHistory(
-      interactionHistory,
-    );
+    const { delegatedAgents, interactionSummary } = summarizeInteractionHistory(interactionHistory);
     const evaluation = await this.deps.evalsEngine.evaluateTurn({
       source: "network",
       input: params.task,

@@ -2,16 +2,14 @@ import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
 import {
   createScorer,
-  runEvals,
   type MastraScorer,
   type MastraScorers,
   type RunEvalsResult,
+  runEvals,
   type ScoringSamplingConfig,
 } from "@mastra/core/evals";
 import type { MastraModelConfig } from "@mastra/core/llm";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
-import { unshiftBounded, type ModelRouter, type ResolvedModel } from "@matrix-agent/core-infra";
-import { z } from "zod";
 import {
   createAnswerRelevancyScorer,
   createBiasScorer,
@@ -22,10 +20,8 @@ import {
   createToneScorer,
   createToxicityScorer,
 } from "@mastra/evals/scorers/prebuilt";
-import {
-  createAgentTestRun,
-  createTestMessage,
-} from "@mastra/evals/scorers/utils";
+import { createAgentTestRun, createTestMessage } from "@mastra/evals/scorers/utils";
+import { type ModelRouter, type ResolvedModel, unshiftBounded } from "@matrix-agent/core-infra";
 import type {
   EvalAverages,
   EvalBatchItemResult,
@@ -35,35 +31,36 @@ import type {
   EvalMetricInfo,
   EvalMetricName,
 } from "@matrix-agent/shared-types";
+import { z } from "zod";
 import {
-  MATRIX_EVAL_METRICS,
   buildMatrixScorerRegistry,
   clamp01,
   createCodeBlockValidityScorer,
   createMatrixScorerSet,
   createResponseConcisenessScorer,
+  type DirectScorerRunResult,
   executePrebuiltScorer,
   getMetricPolarity,
-  parseEvalDatasetJsonl,
-  splitContextSnippets,
-  type DirectScorerRunResult,
+  MATRIX_EVAL_METRICS,
   type MatrixScorerSetOptions,
   type MetricPolarity,
   type MetricResult,
+  parseEvalDatasetJsonl,
   type RegisteredScorerInfo,
+  splitContextSnippets,
 } from "./scorers.ts";
 
 export {
-  MATRIX_EVAL_METRICS,
   createCodeBlockValidityScorer,
   createMatrixScorerSet,
   createResponseConcisenessScorer,
-  getMetricPolarity,
-  parseEvalDatasetJsonl,
   type DirectScorerRunResult,
+  getMetricPolarity,
+  MATRIX_EVAL_METRICS,
   type MatrixScorerSetOptions,
   type MetricPolarity,
   type MetricResult,
+  parseEvalDatasetJsonl,
   type RegisteredScorerInfo,
 };
 
@@ -185,8 +182,9 @@ const MATRIX_TURN_EVAL_SCORER_ID = "matrix-eval-turn";
  * manual eval requests, and batch evaluation datasets.
  *
  * Retained over direct `@mastra/evals` calls for Matrix-specific judge routing
- * (cloud-first; local MLX queued with `priority: "low"` so background evals
- * never stall interactive chat), composite safety/overall aggregation, and
+ * (cloud-first; local MLX queued with `priority: "background-evals"` so
+ * background evals never stall interactive chat), composite safety/overall
+ * aggregation, and
  * Mastra `scores` storage persistence.
  */
 export class MatrixEvalsEngine {
@@ -225,7 +223,10 @@ export class MatrixEvalsEngine {
         output: record.outputPreview,
         score: record.scores.overall,
         reason: Object.entries(record.details ?? {})
-          .map(([metric, d]) => `${metric}:${typeof d?.score === "number" ? d.score.toFixed(2) : "n/a"}`)
+          .map(
+            ([metric, d]) =>
+              `${metric}:${typeof d?.score === "number" ? d.score.toFixed(2) : "n/a"}`,
+          )
           .join(", "),
         source: "LIVE",
         entity: { id: record.sessionId ?? "matrix-chat", name: record.source },
@@ -271,7 +272,7 @@ export class MatrixEvalsEngine {
    * Resolves the LLM judge model:
    * 1. Explicit `judgeModel` (e.g. injected model or test mock)
    * 2. Cloud DeepSeek when configured (does not contend with local MLX GPU)
-   * 3. Local MLX fast/default model (executed under `MLXSerialQueue` with `priority: "low"`)
+   * 3. Local MLX fast/default model (guarded per inference call with `priority: "background-evals"`)
    */
   private resolveJudge(): {
     model: MastraModelConfig;
@@ -295,18 +296,18 @@ export class MatrixEvalsEngine {
     }
 
     const fastLocal = this.modelRouter.listLocalModels().find((m) => m.role === "fast");
-    const resolved = this.modelRouter.resolve("local", "chat", fastLocal?.id);
+    const resolved = this.modelRouter.resolve("local", "chat", fastLocal?.id, {
+      priority: "background-evals",
+    });
     return { model: resolved.model, resolved, modelId: resolved.modelId };
   }
 
   private async runWithJudgeGuard<T>(
-    resolved: ResolvedModel | undefined,
-    label: string,
+    _resolved: ResolvedModel | undefined,
+    _label: string,
     fn: () => Promise<T>,
   ): Promise<T> {
-    if (resolved && this.modelRouter) {
-      return this.modelRouter.executeWithGuard(resolved, label, fn, { priority: "low" });
-    }
+    // Scheduling happens inside the guarded language model at each inference.
     return fn();
   }
 
@@ -423,14 +424,16 @@ export class MatrixEvalsEngine {
       llmMetricsToRun.push({
         id: "faithfulness",
         fallback: 0,
-        build: (model) => createFaithfulnessScorer({ model, options: { context: contextSnippets } }),
+        build: (model) =>
+          createFaithfulnessScorer({ model, options: { context: contextSnippets } }),
       });
     }
     if (requestedMetrics.has("hallucination") && hasContext) {
       llmMetricsToRun.push({
         id: "hallucination",
         fallback: 0,
-        build: (model) => createHallucinationScorer({ model, options: { context: contextSnippets } }),
+        build: (model) =>
+          createHallucinationScorer({ model, options: { context: contextSnippets } }),
       });
     }
     if (requestedMetrics.has("summarization")) {
@@ -438,7 +441,8 @@ export class MatrixEvalsEngine {
       llmMetricsToRun.push({
         id: "summarization",
         fallback: 0,
-        build: (model) => createSummarizationScorer({ model, options: source ? { source } : undefined }),
+        build: (model) =>
+          createSummarizationScorer({ model, options: source ? { source } : undefined }),
       });
     }
 
@@ -666,8 +670,9 @@ export class MatrixEvalsEngine {
     }
 
     const completedRecords = results
-      .filter((r): r is EvalBatchItemResult & { evaluation: EvalRunRecord } =>
-        r.status === "completed" && Boolean(r.evaluation),
+      .filter(
+        (r): r is EvalBatchItemResult & { evaluation: EvalRunRecord } =>
+          r.status === "completed" && Boolean(r.evaluation),
       )
       .map((r) => r.evaluation);
     const failedItems = results.filter((r) => r.status === "failed").length;
@@ -681,9 +686,7 @@ export class MatrixEvalsEngine {
         const averageScore = typeof avgValue === "number" ? avgValue : 0;
         const passed =
           avgValue !== undefined &&
-          (polarity === "higher-is-better"
-            ? averageScore >= threshold
-            : averageScore <= threshold);
+          (polarity === "higher-is-better" ? averageScore >= threshold : averageScore <= threshold);
         return {
           metric,
           averageScore,
@@ -793,9 +796,7 @@ export class MatrixEvalsEngine {
    * live agent execution so local MLX turns are never stalled by background judge calls.
    */
   buildAgentScorers(samplingRate = 0): MastraScorers {
-    const clampedRate = Number.isFinite(samplingRate)
-      ? Math.max(0, Math.min(1, samplingRate))
-      : 0;
+    const clampedRate = Number.isFinite(samplingRate) ? Math.max(0, Math.min(1, samplingRate)) : 0;
     const sampling: ScoringSamplingConfig =
       clampedRate > 0 ? { type: "ratio", rate: clampedRate } : { type: "none" };
 
@@ -933,18 +934,14 @@ export class MatrixEvalsEngine {
       ...(raw?.preprocessStepResult !== undefined
         ? { preprocessStepResult: raw.preprocessStepResult }
         : {}),
-      ...(raw?.analyzeStepResult !== undefined
-        ? { analyzeStepResult: raw.analyzeStepResult }
-        : {}),
+      ...(raw?.analyzeStepResult !== undefined ? { analyzeStepResult: raw.analyzeStepResult } : {}),
       durationMs: Date.now() - startedAt,
     };
   }
 
   async getSummary(limit = 30): Promise<EvalSummary> {
     const clampedLimit = Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS);
-    const combined = this.mastra
-      ? await this.loadPersistedRecords(MAX_EVAL_RECORDS)
-      : this.records;
+    const combined = this.mastra ? await this.loadPersistedRecords(MAX_EVAL_RECORDS) : this.records;
 
     const total = combined.length;
     if (total === 0) {

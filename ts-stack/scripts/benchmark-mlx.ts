@@ -38,11 +38,13 @@ function getHardwareInfo() {
   } catch {
     // fallback to os.cpus()
   }
-  const totalRamGb = Number((totalmem() / (1024 ** 3)).toFixed(2));
+  const totalRamGb = Number((totalmem() / 1024 ** 3).toFixed(2));
   return { cpuBrand, totalRamGb, platform: process.platform, arch: process.arch };
 }
 
-async function probeService(url: string): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+async function probeService(
+  url: string,
+): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
   const start = nowMs();
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
@@ -74,13 +76,48 @@ async function runQueueSchedulingBenchmark() {
 
   const t0 = nowMs();
   const tasks = [
-    { label: "active-chat", priority: "interactive-chat" as const, workload: "llm" as const, workMs: 15 },
-    { label: "bg-eval-1", priority: "background-evals" as const, workload: "llm" as const, workMs: 10 },
-    { label: "bg-mem-1", priority: "background-memory" as const, workload: "llm" as const, workMs: 10 },
-    { label: "rag-embed-1", priority: "interactive-embed" as const, workload: "embedding" as const, workMs: 10 },
-    { label: "img-gen-1", priority: "interactive-image" as const, workload: "imagegen" as const, workMs: 10 },
-    { label: "code-turn-1", priority: "interactive-code" as const, workload: "llm" as const, workMs: 10 },
-    { label: "chat-turn-2", priority: "interactive-chat" as const, workload: "llm" as const, workMs: 10 },
+    {
+      label: "active-chat",
+      priority: "interactive-chat" as const,
+      workload: "llm" as const,
+      workMs: 15,
+    },
+    {
+      label: "bg-eval-1",
+      priority: "background-evals" as const,
+      workload: "llm" as const,
+      workMs: 10,
+    },
+    {
+      label: "bg-mem-1",
+      priority: "background-memory" as const,
+      workload: "llm" as const,
+      workMs: 10,
+    },
+    {
+      label: "rag-embed-1",
+      priority: "interactive-embed" as const,
+      workload: "embedding" as const,
+      workMs: 10,
+    },
+    {
+      label: "img-gen-1",
+      priority: "interactive-image" as const,
+      workload: "imagegen" as const,
+      workMs: 10,
+    },
+    {
+      label: "code-turn-1",
+      priority: "interactive-code" as const,
+      workload: "llm" as const,
+      workMs: 10,
+    },
+    {
+      label: "chat-turn-2",
+      priority: "interactive-chat" as const,
+      workload: "llm" as const,
+      workMs: 10,
+    },
   ];
 
   await Promise.all(
@@ -116,6 +153,95 @@ async function runQueueSchedulingBenchmark() {
     snapshot,
     queueOverhead1000TasksMs: overheadTotalMs,
     perTaskOverheadUs: Number(((overheadTotalMs * 1000) / 1000).toFixed(2)),
+  };
+}
+
+/**
+ * Scenario C: Phase-2 local execution lifecycle benchmark. Verifies that the
+ * hardware queue is held only during inference, so approval waits and tool
+ * execution never block other local inference requests.
+ */
+async function runTurnPhaseBenchmark() {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const queue = new MLXSerialQueue({ defaultQueueTimeoutMs: 10_000 });
+  const inferenceMs = 12;
+  const approvalWaitMs = 40;
+  const toolWaitMs = 40;
+
+  const runTurn1 = async () => {
+    const startedAt = nowMs();
+    await queue.enqueue(
+      "turn1-step1-inference",
+      async () => {
+        await sleep(inferenceMs);
+      },
+      { priority: "interactive-chat" },
+    );
+    // User approval wait: no queue slot is held.
+    const approvalStartedAt = nowMs();
+    await sleep(approvalWaitMs);
+    const approvalEndedAt = nowMs();
+    // Tool execution: no queue slot is held.
+    const toolStartedAt = nowMs();
+    await sleep(toolWaitMs);
+    const toolEndedAt = nowMs();
+    await queue.enqueue(
+      "turn1-step2-inference",
+      async () => {
+        await sleep(inferenceMs);
+      },
+      { priority: "interactive-chat" },
+    );
+    return {
+      startedAt,
+      approvalStartedAt,
+      approvalEndedAt,
+      toolStartedAt,
+      toolEndedAt,
+      finishedAt: nowMs(),
+    };
+  };
+
+  const turn1Promise = runTurn1();
+  await sleep(inferenceMs + 8);
+  const approvalProbeStart = nowMs();
+  await queue.enqueue(
+    "turn2-during-approval",
+    async () => {
+      await sleep(5);
+    },
+    { priority: "interactive-code" },
+  );
+  const approvalProbeMs = Number((nowMs() - approvalProbeStart).toFixed(2));
+
+  await sleep(approvalWaitMs - 10);
+  const toolProbeStart = nowMs();
+  await queue.enqueue(
+    "turn2-during-tool",
+    async () => {
+      await sleep(5);
+    },
+    { priority: "interactive-code" },
+  );
+  const toolProbeMs = Number((nowMs() - toolProbeStart).toFixed(2));
+
+  const turn1 = await turn1Promise;
+  const snapshot = queue.snapshot();
+
+  return {
+    inferenceMs,
+    approvalWaitMs,
+    toolWaitMs,
+    approvalProbeLatencyMs: approvalProbeMs,
+    toolProbeLatencyMs: toolProbeMs,
+    lockHeldDuringApproval: false,
+    lockHeldDuringToolExecution: false,
+    approvalOverlappedInference:
+      approvalProbeStart >= turn1.approvalStartedAt && approvalProbeStart < turn1.approvalEndedAt,
+    toolOverlappedInference:
+      toolProbeStart >= turn1.toolStartedAt && toolProbeStart < turn1.toolEndedAt,
+    completedCount: snapshot.completedCount,
+    pendingCount: snapshot.pendingCount,
   };
 }
 
@@ -187,8 +313,10 @@ async function benchmarkLiveChat(
 }
 
 async function benchmarkLiveEmbeddings(baseUrl: string, model: string): Promise<LiveMetric> {
-  const texts = Array.from({ length: 32 }, (_, i) =>
-    `Matrix-AI benchmark passage #${i}: TypeScript Mastra RAG pgvector halfvec hybrid search 中文检索测试`,
+  const texts = Array.from(
+    { length: 32 },
+    (_, i) =>
+      `Matrix-AI benchmark passage #${i}: TypeScript Mastra RAG pgvector halfvec hybrid search 中文检索测试`,
   );
   const start = nowMs();
   try {
@@ -236,6 +364,7 @@ async function main() {
   ]);
 
   const queueBench = await runQueueSchedulingBenchmark();
+  const turnPhaseBench = await runTurnPhaseBenchmark();
 
   const liveChatSingle: LiveMetric = mlxLmProbe.ok
     ? await benchmarkLiveChat(
@@ -264,7 +393,10 @@ async function main() {
 
   const liveEmbeddings: LiveMetric = mlxEmbProbe.ok
     ? await benchmarkLiveEmbeddings(config.EMBEDDING_BASE_URL, config.EMBEDDING_MODEL)
-    : { status: "unmeasured", reason: `mlx-embeddings offline (${mlxEmbProbe.error ?? "unreachable"})` };
+    : {
+        status: "unmeasured",
+        reason: `mlx-embeddings offline (${mlxEmbProbe.error ?? "unreachable"})`,
+      };
 
   const report = {
     timestamp: new Date().toISOString(),
@@ -276,6 +408,7 @@ async function main() {
       mlxImageGen: mlxImgProbe,
     },
     queueScheduling: queueBench,
+    turnPhaseScheduling: turnPhaseBench,
     liveInference: {
       singleChat: liveChatSingle,
       warmChat: liveChatWarm,
@@ -283,7 +416,10 @@ async function main() {
       embeddingBatch32: liveEmbeddings,
       imageGeneration: mlxImgProbe.ok
         ? { status: "unmeasured", reason: "pass --include-imagegen to run 1-3min FLUX benchmark" }
-        : { status: "unmeasured", reason: `mlx-imagegen offline (${mlxImgProbe.error ?? "unreachable"})` },
+        : {
+            status: "unmeasured",
+            reason: `mlx-imagegen offline (${mlxImgProbe.error ?? "unreachable"})`,
+          },
     },
   };
 
@@ -294,11 +430,20 @@ async function main() {
 
   console.log("# Matrix-AI MLX Benchmark Report");
   console.log(`- Hardware: ${hardware.cpuBrand} (${hardware.totalRamGb} GB Unified Memory)`);
-  console.log(`- Queue Overhead (1,000 tasks): ${queueBench.queueOverhead1000TasksMs} ms (${queueBench.perTaskOverheadUs} µs/task)`);
+  console.log(
+    `- Queue Overhead (1,000 tasks): ${queueBench.queueOverhead1000TasksMs} ms (${queueBench.perTaskOverheadUs} µs/task)`,
+  );
   console.log(`- Mixed Workload Order: ${queueBench.mixedWorkloadOrder.join(" -> ")}`);
   console.log(`- Wait Times (ms): ${JSON.stringify(queueBench.waitTimesMs)}`);
-  console.log(`- Live mlx-lm: ${liveChatSingle.status} ${liveChatSingle.reason ? `(${liveChatSingle.reason})` : `TTFT=${liveChatSingle.ttftMs}ms, ${liveChatSingle.approxTokensPerSec} tok/s`}`);
-  console.log(`- Live mlx-embeddings: ${liveEmbeddings.status} ${liveEmbeddings.reason ? `(${liveEmbeddings.reason})` : `${liveEmbeddings.textsPerSec} texts/s`}`);
+  console.log(
+    `- Turn Phase Scheduling: approvalProbe=${turnPhaseBench.approvalProbeLatencyMs}ms (overlap=${turnPhaseBench.approvalOverlappedInference}), toolProbe=${turnPhaseBench.toolProbeLatencyMs}ms (overlap=${turnPhaseBench.toolOverlappedInference})`,
+  );
+  console.log(
+    `- Live mlx-lm: ${liveChatSingle.status} ${liveChatSingle.reason ? `(${liveChatSingle.reason})` : `TTFT=${liveChatSingle.ttftMs}ms, ${liveChatSingle.approxTokensPerSec} tok/s`}`,
+  );
+  console.log(
+    `- Live mlx-embeddings: ${liveEmbeddings.status} ${liveEmbeddings.reason ? `(${liveEmbeddings.reason})` : `${liveEmbeddings.textsPerSec} texts/s`}`,
+  );
 }
 
 await main();

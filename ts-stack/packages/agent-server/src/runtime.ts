@@ -2,13 +2,13 @@ import type { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
 import type { Observability } from "@mastra/observability";
 import {
+  type CoreConfig,
   EmbeddingProvider,
   getAllowedWorkspaceRoots,
   ImageGenProvider,
   loadCoreConfig,
-  ModelRouter,
   MatrixPostgresStore,
-  type CoreConfig,
+  ModelRouter,
 } from "@matrix-agent/core-infra";
 import { ApprovalGate } from "./approval/gate.ts";
 import { createMatrixMastraAuth, type MatrixMastraAuthProvider } from "./auth/mastra-auth.ts";
@@ -19,10 +19,7 @@ import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
 import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
-import {
-  createMatrixMastraLogger,
-  type MatrixMastraLoggerBundle,
-} from "./logger/mastra-logger.ts";
+import { createMatrixMastraLogger, type MatrixMastraLoggerBundle } from "./logger/mastra-logger.ts";
 import { createMastraDeployer } from "./mastra/deployer.ts";
 import {
   createUnifiedMastra,
@@ -40,7 +37,7 @@ import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { createMatrixObservability } from "./observability/mastra-observability.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import type { ScheduleLifecycleRecord } from "./schedules/mastra-schedules.ts";
-import { resolveLocalAuthToken, type LocalAuthResolution } from "./security/local-access.ts";
+import { type LocalAuthResolution, resolveLocalAuthToken } from "./security/local-access.ts";
 import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
 import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
 import { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
@@ -96,6 +93,15 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
   const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
   const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);
+  // Weight swaps happen inside the hardware queue, immediately before each
+  // real local inference call (never while waiting for approval or tools).
+  modelRouter.setLocalModelLoader(async (resolved, signal) => {
+    if (resolved.provider === "mlx-vlm") {
+      await vlmModels.ensureLoaded(resolved.modelId, { signal });
+    } else {
+      await localModels.ensureLoaded(resolved.modelId, { signal });
+    }
+  });
   const imageGen = new ImageGenProvider(config, modelRouter.mlxQueue);
   const externalServers = parseExternalMCPServersEnv(config.MCP_SERVERS_JSON);
   const mcpHub = new MatrixMCPHub({

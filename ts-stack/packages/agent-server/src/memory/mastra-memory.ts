@@ -1,34 +1,23 @@
 import type { MastraDBMessage } from "@mastra/core/agent";
-import type {
-  StorageThreadType,
-  WorkingMemoryTemplate,
-} from "@mastra/core/memory";
+import type { StorageThreadType, WorkingMemoryTemplate } from "@mastra/core/memory";
 import {
-  TokenLimiterProcessor,
-  ToolCallFilter,
   type InputProcessorOrWorkflow,
   type ProcessLLMRequestArgs,
+  TokenLimiterProcessor,
+  ToolCallFilter,
 } from "@mastra/core/processors";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import type { MastraEmbeddingModel, MastraVector } from "@mastra/core/vector";
-import {
-  Memory,
-  type SummarizeConversationResult,
-  type SummarizeModel,
-} from "@mastra/memory";
+import { Memory, type SummarizeConversationResult, type SummarizeModel } from "@mastra/memory";
 import { PgVector, PostgresStore } from "@mastra/pg";
-import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type {
   CoreConfig,
   EmbeddingProvider,
+  MatrixPostgresStore,
   ModelRouter,
 } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
-import {
-  MatrixOmEventTracker,
-  type OmEvent,
-  type OmTrackerSnapshot,
-} from "./mastra-om-events.ts";
+import { MatrixOmEventTracker, type OmEvent, type OmTrackerSnapshot } from "./mastra-om-events.ts";
 
 type PromptMessage = ProcessLLMRequestArgs["prompt"][number];
 type PromptPart = Extract<PromptMessage, { role: "assistant" | "tool" }>["content"][number];
@@ -46,7 +35,11 @@ function normalizeLegacyToolResult<Part extends PromptPart>(part: Part): Part | 
     if (output.type === "execution-denied") return part;
     if ("value" in output) {
       if (output.type === "json" || output.type === "error-json") return part;
-      if ((output.type === "text" || output.type === "error-text") && typeof output.value === "string") return part;
+      if (
+        (output.type === "text" || output.type === "error-text") &&
+        typeof output.value === "string"
+      )
+        return part;
       if (output.type === "content" && Array.isArray(output.value)) return part;
     }
   }
@@ -57,7 +50,9 @@ function normalizeLegacyToolResult<Part extends PromptPart>(part: Part): Part | 
 function countablePromptPart<Part extends PromptPart>(part: Part): Part | ToolResult {
   if (part.type !== "tool-result") return part;
   // Mastra 1.89 types this hook as V2, but it also receives V3 denial outputs.
-  const output = part.output as ToolResult["output"] | { type: "execution-denied"; reason?: string };
+  const output = part.output as
+    | ToolResult["output"]
+    | { type: "execution-denied"; reason?: string };
   if (output.type !== "execution-denied") return part;
   return {
     ...part,
@@ -81,16 +76,24 @@ function countablePromptPart<Part extends PromptPart>(part: Part): Part | ToolRe
 export class MatrixTokenLimiter extends TokenLimiterProcessor {
   override async processLLMRequest(args: ProcessLLMRequestArgs) {
     const originals = new Map<PromptMessage, PromptMessage>();
-    function mapParts(message: PromptMessage, transform: typeof countablePromptPart): PromptMessage {
+    function mapParts(
+      message: PromptMessage,
+      transform: typeof countablePromptPart,
+    ): PromptMessage {
       if (message.role !== "tool" && message.role !== "assistant") return message;
       // Keep role and content correlated for the provider prompt types.
-      const updated: PromptMessage = message.role === "tool"
-        ? { ...message, content: message.content.map(transform) }
-        : { ...message, content: message.content.map(transform) };
-      return updated.content.every((part, index) => part === message.content[index]) ? message : updated;
+      const updated: PromptMessage =
+        message.role === "tool"
+          ? { ...message, content: message.content.map(transform) }
+          : { ...message, content: message.content.map(transform) };
+      return updated.content.every((part, index) => part === message.content[index])
+        ? message
+        : updated;
     }
 
-    const normalizedPrompt = args.prompt.map((message) => mapParts(message, normalizeLegacyToolResult));
+    const normalizedPrompt = args.prompt.map((message) =>
+      mapParts(message, normalizeLegacyToolResult),
+    );
     const prompt = normalizedPrompt.map((message) => {
       const countableMessage = mapParts(message, countablePromptPart);
       if (countableMessage === message) return message;
@@ -275,8 +278,7 @@ export function createMatrixMastraStorage(
  */
 export class MatrixPgVector extends PgVector {
   override async createIndex(params: Parameters<PgVector["createIndex"]>[0]): Promise<void> {
-    const vectorType =
-      params.vectorType ?? (params.dimension > 2000 ? "halfvec" : "vector");
+    const vectorType = params.vectorType ?? (params.dimension > 2000 ? "halfvec" : "vector");
     return super.createIndex({
       ...params,
       vectorType,
@@ -285,9 +287,7 @@ export class MatrixPgVector extends PgVector {
 }
 
 /** Creates the shared `@mastra/pg` vector adapter owned by a Matrix runtime. */
-export function createMatrixPgVector(
-  config: Pick<CoreConfig, "DATABASE_URL">,
-): MatrixPgVector {
+export function createMatrixPgVector(config: Pick<CoreConfig, "DATABASE_URL">): MatrixPgVector {
   return new MatrixPgVector({
     id: "matrix-mastra-vector",
     connectionString: config.DATABASE_URL,
@@ -391,15 +391,15 @@ export class MatrixMemoryEngine {
     let observationalMemoryOption: Record<string, unknown> | undefined;
     if (deps.config.MEMORY_OBSERVATIONAL_ENABLED && deps.modelRouter) {
       try {
-        const omModel = deps.modelRouter.resolve("local", "chat").model;
+        const omModel = deps.modelRouter.resolve("local", "chat", undefined, {
+          priority: "background-memory",
+        }).model;
         observationalMemoryOption = {
           model: omModel,
           scope: deps.config.MEMORY_OBSERVATIONAL_SCOPE,
           observation: {
             messageTokens: deps.config.MEMORY_OBSERVATIONAL_MESSAGE_TOKENS,
-            ...(deps.config.MEMORY_OBSERVATIONAL_ASYNC_BUFFERING
-              ? {}
-              : { bufferTokens: false }),
+            ...(deps.config.MEMORY_OBSERVATIONAL_ASYNC_BUFFERING ? {} : { bufferTokens: false }),
           },
           reflection: {
             observationTokens: deps.config.MEMORY_OBSERVATIONAL_OBSERVATION_TOKENS,
@@ -681,11 +681,7 @@ export class MatrixMemoryEngine {
   }
 
   /** Lists threads managed by `@mastra/memory`. */
-  async listThreads(options?: {
-    resourceId?: string;
-    page?: number;
-    perPage?: number;
-  }): Promise<{
+  async listThreads(options?: { resourceId?: string; page?: number; perPage?: number }): Promise<{
     threads: MemoryThreadSummary[];
     total: number;
     page: number;
@@ -784,8 +780,7 @@ export class MatrixMemoryEngine {
   ): Promise<SummarizeConversationResult> {
     let model: SummarizeModel | undefined = options?.model;
     if (!model && this.modelRouter) {
-      model = this.modelRouter.resolve(options?.modelTier ?? "local", "chat")
-        .model;
+      model = this.modelRouter.resolve(options?.modelTier ?? "local", "chat").model;
     }
     if (!model) {
       throw new Error("No language model available to summarize thread");
@@ -888,7 +883,10 @@ export class MatrixMemoryEngine {
 
   private mapMastraMessageToRecallHit(msg: MastraDBMessage): MemoryRecallHit {
     const meta =
-      msg.content && typeof msg.content === "object" && "metadata" in msg.content && msg.content.metadata
+      msg.content &&
+      typeof msg.content === "object" &&
+      "metadata" in msg.content &&
+      msg.content.metadata
         ? (msg.content.metadata as Record<string, unknown>)
         : {};
     const kind =

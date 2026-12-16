@@ -1,13 +1,13 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
-import { z } from "zod";
 import {
   assertPathInsideRoots,
   getAllowedWorkspaceRoots,
   isSensitiveFilePath,
 } from "@matrix-agent/core-infra";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import { z } from "zod";
 import type { MemoryArchiveSubWorkflow } from "./memory-archive.ts";
 import type { WorkflowRuntimeHelpers } from "./shared.ts";
 
@@ -175,6 +175,8 @@ export function createWorkspaceAuditWorkflow(
       const resolved = runtime.deps.modelRouter.resolve(
         inputData.modelTier as ModelTier,
         "code",
+        undefined,
+        { priority: "background-memory" },
       );
       const moduleLines = inputData.moduleSummaries
         .map(
@@ -183,23 +185,18 @@ export function createWorkspaceAuditWorkflow(
         )
         .join("\n");
 
-      const reportMarkdown = await runtime.deps.modelRouter.executeWithGuard(
+      const reportMarkdown = await runtime.generateText(
         resolved,
-        "mastra:workflow:workspace-audit:deep",
-        async () =>
-          runtime.generateText(
-            resolved,
-            [
-              `请针对项目目录 ${inputData.workspacePath} 输出一份深度架构与健康度巡检报告（中文 Markdown，包含：模块结构评价、子模块清单分析、当前 Git 变更状态、潜在风险与优先级建议）。`,
-              `顶层目录：${inputData.topLevelEntries.join(", ")}`,
-              moduleLines ? `子模块扫描结果：\n${moduleLines}` : "",
-              `Git 状态：${inputData.gitStatus}`,
-              inputData.readmeExcerpt ? `README 摘录：\n${inputData.readmeExcerpt}` : "",
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-            2048,
-          ),
+        [
+          `请针对项目目录 ${inputData.workspacePath} 输出一份深度架构与健康度巡检报告（中文 Markdown，包含：模块结构评价、子模块清单分析、当前 Git 变更状态、潜在风险与优先级建议）。`,
+          `顶层目录：${inputData.topLevelEntries.join(", ")}`,
+          moduleLines ? `子模块扫描结果：\n${moduleLines}` : "",
+          `Git 状态：${inputData.gitStatus}`,
+          inputData.readmeExcerpt ? `README 摘录：\n${inputData.readmeExcerpt}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        2048,
       );
 
       return {
@@ -219,20 +216,17 @@ export function createWorkspaceAuditWorkflow(
       const resolved = runtime.deps.modelRouter.resolve(
         inputData.modelTier as ModelTier,
         "code",
+        undefined,
+        { priority: "background-memory" },
       );
-      const reportMarkdown = await runtime.deps.modelRouter.executeWithGuard(
+      const reportMarkdown = await runtime.generateText(
         resolved,
-        "mastra:workflow:workspace-audit:quick",
-        async () =>
-          runtime.generateText(
-            resolved,
-            [
-              `请针对项目目录 ${inputData.workspacePath} 输出一份精炼的快速健康度摘要（中文 Markdown，包含：结构概览、Git 状态与下一步建议）。`,
-              `顶层目录：${inputData.topLevelEntries.join(", ")}`,
-              `Git 状态：${inputData.gitStatus}`,
-            ].join("\n\n"),
-            1024,
-          ),
+        [
+          `请针对项目目录 ${inputData.workspacePath} 输出一份精炼的快速健康度摘要（中文 Markdown，包含：结构概览、Git 状态与下一步建议）。`,
+          `顶层目录：${inputData.topLevelEntries.join(", ")}`,
+          `Git 状态：${inputData.gitStatus}`,
+        ].join("\n\n"),
+        1024,
       );
 
       return {
