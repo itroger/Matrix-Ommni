@@ -1081,6 +1081,62 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await tick();
   });
 
+  test("session query failure between persistence and running propagates to stop instead of reporting success", async () => {
+    for (const conditional of [false, true]) {
+      const h = createDurableHarness();
+      const baseDeps = h.makeDeps();
+      const queryGate = deferred<Session | null>();
+      const queue = new SessionTurnQueue({
+        ...baseDeps,
+        getSession: () => queryGate.promise,
+      });
+      const s1 = h.sessions.get("sess-1")!;
+      await expect(
+        queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a"),
+      ).resolves.toEqual({ accepted: true, messageId: "t-a" });
+      await tick();
+
+      const abortOutcome = (
+        conditional
+          ? queue.abort("sess-1", { messageId: "t-a" })
+          : queue.abort("sess-1")
+      ).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+      await tick();
+      queryGate.reject(new Error("session query failed"));
+
+      const aborted = await abortOutcome;
+      expect(aborted.ok).toBe(false);
+      if (!aborted.ok) expect(String(aborted.error)).toContain("session query failed");
+      expect(h.dbMessages[0]!.metadata?.turnState).toBe("cancelled");
+      expect(h.executed).toEqual([]);
+    }
+  });
+
+  test("stop timing out while the pre-running session query is pending fails instead of reporting success", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const neverQuery = deferred<Session | null>();
+    const queue = new SessionTurnQueue(
+      {
+        ...baseDeps,
+        getSession: () => neverQuery.promise,
+      },
+      { abortGraceMs: 30, stopSettlePollMs: 5 },
+    );
+    const s1 = h.sessions.get("sess-1")!;
+    await expect(
+      queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a"),
+    ).resolves.toEqual({ accepted: true, messageId: "t-a" });
+    await tick();
+
+    await expect(queue.abort("sess-1")).rejects.toThrow("Stop timed out before turn t-a started");
+    expect(h.executed).toEqual([]);
+    expect(queue.isStopping("sess-1")).toBe(false);
+  });
+
   test("abort deletes persisted unstarted queued messages so they do not resurrect on restart", async () => {
     const h = createDurableHarness();
     const queue = new SessionTurnQueue(h.makeDeps());

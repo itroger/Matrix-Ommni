@@ -156,6 +156,13 @@ interface QueuedTurn {
   cancelError?: unknown;
   /** Failure to durably mark this turn `cancelled` when its stop settled. */
   finalStateError?: unknown;
+  /**
+   * True once persistence/session lookup/running-state transition have all
+   * completed and the engine turn is about to start. A stop that times out
+   * before this point must fail instead of reporting success: the persisted
+   * row may still be `queued` or mid-transition and could resurrect on restart.
+   */
+  executionStarted: boolean;
   abortController: AbortController;
   /** Epoch ms when the HTTP layer accepted the turn. */
   enqueuedAtMs: number;
@@ -710,6 +717,7 @@ export class SessionTurnQueue {
       assistantMessageId,
       persistedMessageId: options?.persistedMessageId,
       prepared: options?.prepared,
+      executionStarted: false,
       abortController: new AbortController(),
       enqueuedAtMs: options?.enqueuedAtMs ?? this.nextEnqueuedAtMs(),
       wasQueued,
@@ -858,15 +866,8 @@ export class SessionTurnQueue {
     let activeError: unknown;
     try {
       active.abortController.abort();
-      let graceTimer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        active.completion.catch(() => {}),
-        new Promise<void>((resolve) => {
-          graceTimer = setTimeout(resolve, this.abortGraceMs);
-        }),
-      ]).finally(() => {
-        if (graceTimer !== undefined) clearTimeout(graceTimer);
-      });
+      const settled = await this.waitForActiveSettlement(active);
+      this.recordPreStartTimeout(active, settled);
       // A first message can be active while its durable insert is still in
       // flight. Wait for that preparation so a persistence cancellation
       // failure is surfaced to the stop instead of silently succeeding.
@@ -987,6 +988,42 @@ export class SessionTurnQueue {
     }
   }
 
+  /**
+   * Waits for the active turn completion up to the abort grace budget.
+   * Returns true when the completion settled in time, false when the budget
+   * expired (e.g. a stuck engine), so callers can distinguish a genuine
+   * engine timeout from a stuck pre-start persistence/query transition.
+   */
+  private async waitForActiveSettlement(active: ActiveTurn): Promise<boolean> {
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        active.completion.then(
+          () => true,
+          () => true,
+        ),
+        new Promise<boolean>((resolve) => {
+          graceTimer = setTimeout(() => resolve(false), this.abortGraceMs);
+        }),
+      ]);
+    } finally {
+      if (graceTimer !== undefined) clearTimeout(graceTimer);
+    }
+  }
+
+  /**
+   * A stop that timed out while the active turn was still between durable
+   * persistence and engine start must not report success: the row may still be
+   * `queued`/mid-transition and could be resurrected on restart. Surface the
+   * timeout to the stop caller instead of silently succeeding.
+   */
+  private recordPreStartTimeout(active: ActiveTurn, settled: boolean): void {
+    if (settled || active.turn.executionStarted) return;
+    active.turn.cancelError ??= new Error(
+      `Stop timed out before turn ${active.messageId} started`,
+    );
+  }
+
   private async stopActive(sessionId: string): Promise<boolean> {
     // Drop pending follow-ups first so the active turn's completion handler
     // cannot immediately start another turn while we are stopping.
@@ -1041,22 +1078,15 @@ export class SessionTurnQueue {
     // forever. The engine already received the abort signal, so abandoning the
     // wait is safe: its completion handler skips persistence for aborted turns
     // and the identity guard below keeps it from touching a newer turn.
-    let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    const activeSettled = Promise.race([
-      active.completion.catch(() => {}),
-      new Promise<void>((resolve) => {
-        graceTimer = setTimeout(resolve, this.abortGraceMs);
-      }),
-    ]).finally(() => {
-      if (graceTimer !== undefined) clearTimeout(graceTimer);
-    });
+    const activeSettled = this.waitForActiveSettlement(active);
     // The first prompt is active immediately while its durable insert is still
     // in flight. Wait for preparation so cancellation failures propagate to the
     // stop request instead of being lost in the fire-and-forget enqueue path.
     const activePrepared = active.turn.prepared
       ? active.turn.prepared.catch(() => {})
       : Promise.resolve();
-    await Promise.all([activeSettled, activePrepared, cleanupPromise]);
+    const [settled] = await Promise.all([activeSettled, activePrepared, cleanupPromise]);
+    this.recordPreStartTimeout(active, settled);
 
     if (this.active.get(sessionId)?.abortController === active.abortController) {
       this.active.delete(sessionId);
@@ -1110,66 +1140,84 @@ export class SessionTurnQueue {
   }
 
   private async runTurn(turn: QueuedTurn): Promise<void> {
-    if (turn.prepared) {
-      let prepared: PreparedTurn;
-      try {
-        prepared = await turn.prepared;
-      } catch {
-        // The enqueue caller received the persistence error; never run a turn
-        // whose durable acceptance failed.
+    let session: Session | null;
+    try {
+      if (turn.prepared) {
+        let prepared: PreparedTurn;
+        try {
+          prepared = await turn.prepared;
+        } catch {
+          // The enqueue caller received the persistence error; never run a turn
+          // whose durable acceptance failed.
+          return;
+        }
+        if (!prepared.run || turn.dropped) return;
+        if (prepared.persistedMessageId) {
+          turn.persistedMessageId = prepared.persistedMessageId;
+        }
+      }
+
+      // A turn that waited in the queue is now executing: its user message is
+      // persisted (or about to be marked running) by this point, so clients can
+      // stop treating its bubble as optimistic-only. `remaining` is the
+      // authoritative queue depth behind it.
+      if (turn.wasQueued) {
+        this.deps.onTurnStarted?.(turn.sessionId, {
+          messageId: turn.assistantMessageId,
+          remaining: this.effectiveQueuedTurns(turn.sessionId).length,
+        });
+      }
+
+      session = await this.deps.getSession(turn.sessionId);
+      if (!session) {
+        if (turn.persistedMessageId) {
+          try {
+            await this.cancelPersistedTurns(turn.sessionId, [turn.persistedMessageId]);
+          } catch (err) {
+            if (turn.abortController.signal.aborted) turn.cancelError ??= err;
+            throw err;
+          }
+        }
         return;
       }
-      if (!prepared.run || turn.dropped) return;
-      if (prepared.persistedMessageId) {
-        turn.persistedMessageId = prepared.persistedMessageId;
+      if (turn.abortController.signal.aborted) {
+        await this.markPersistedTurnFinalState(turn, "cancelled");
+        return;
       }
-    }
 
-    // A turn that waited in the queue is now executing: its user message is
-    // persisted (or about to be marked running) by this point, so clients can
-    // stop treating its bubble as optimistic-only. `remaining` is the
-    // authoritative queue depth behind it.
-    if (turn.wasQueued) {
-      this.deps.onTurnStarted?.(turn.sessionId, {
-        messageId: turn.assistantMessageId,
-        remaining: this.effectiveQueuedTurns(turn.sessionId).length,
-      });
-    }
-
-    const session = await this.deps.getSession(turn.sessionId);
-    if (!session) {
       if (turn.persistedMessageId) {
-        await this.cancelPersistedTurns(turn.sessionId, [turn.persistedMessageId]).catch((err) =>
-          this.reportTurnError(turn.sessionId, err),
-        );
+        await this.deps.markTurnState?.(turn.persistedMessageId, "running", {
+          startedAt: new Date().toISOString(),
+        });
+      } else if (turn.appendUserMessageOverride) {
+        await turn.appendUserMessageOverride(session);
+      } else {
+        await this.deps.appendUserMessage(session, turn.input, turn.assistantMessageId);
       }
-      return;
-    }
-    if (turn.abortController.signal.aborted) {
-      await this.markPersistedTurnFinalState(turn, "cancelled");
-      return;
-    }
-
-    if (turn.persistedMessageId) {
-      await this.deps.markTurnState?.(turn.persistedMessageId, "running", {
-        startedAt: new Date().toISOString(),
-      });
-    } else if (turn.appendUserMessageOverride) {
-      await turn.appendUserMessageOverride(session);
-    } else {
-      await this.deps.appendUserMessage(session, turn.input, turn.assistantMessageId);
-    }
-    if (turn.abortController.signal.aborted) {
-      await this.markPersistedTurnFinalState(turn, "cancelled");
-      return;
+      if (turn.abortController.signal.aborted) {
+        await this.markPersistedTurnFinalState(turn, "cancelled");
+        return;
+      }
+    } catch (err) {
+      // A stop raced a pre-start step (session query, running transition). The
+      // engine never ran, so the persisted row must be finalized as cancelled
+      // and the failure surfaced to the stop instead of reporting success.
+      if (turn.abortController.signal.aborted) {
+        turn.cancelError ??= err;
+        await this.markPersistedTurnFinalState(turn, "cancelled", {
+          cancelledAt: new Date().toISOString(),
+        });
+      }
+      throw err;
     }
 
+    turn.executionStarted = true;
     try {
       if (turn.runTurnOverride) {
-        await turn.runTurnOverride(session, turn.assistantMessageId, turn.abortController.signal);
+        await turn.runTurnOverride(session!, turn.assistantMessageId, turn.abortController.signal);
       } else {
         await this.deps.runTurn(
-          session,
+          session!,
           turn.input,
           turn.assistantMessageId,
           turn.abortController.signal,
