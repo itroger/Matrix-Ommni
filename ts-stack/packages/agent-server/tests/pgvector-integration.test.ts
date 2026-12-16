@@ -74,6 +74,79 @@ describe.skipIf(!enabled)("MatrixPostgresStore against a live PostgreSQL + pgvec
     expect(await store.getSession(session.id)).toBeNull();
   });
 
+  test("queued user message is ordered after the previous assistant reply once it starts", async () => {
+    const session = await store.createSession({
+      mode: "chat",
+      title: "CI queued ordering session",
+      modelTier: "local",
+    });
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    try {
+      const firstUser = await store.appendMessage({
+        sessionId: session.id,
+        role: "user",
+        mode: "chat",
+        platform: "web",
+        content: "first prompt",
+        metadata: { turnId: "turn-1", turnState: "running" },
+      });
+      await wait();
+
+      // A follow-up prompt is persisted immediately at enqueue time, while the
+      // active turn's assistant reply has not been written yet.
+      const queuedUser = await store.appendMessage({
+        sessionId: session.id,
+        role: "user",
+        mode: "chat",
+        platform: "web",
+        content: "queued prompt",
+        metadata: { turnId: "turn-2", turnState: "queued" },
+      });
+      await wait();
+
+      // Queued rows are hidden from transcript snapshots until they start.
+      const beforeStart = await store.listMessages(session.id, 10);
+      expect(beforeStart.map((m) => m.content)).toEqual(["first prompt"]);
+
+      await store.appendMessage({
+        sessionId: session.id,
+        role: "assistant",
+        mode: "chat",
+        platform: "web",
+        content: "first answer",
+        metadata: { engine: "mastra", turnId: "turn-1" },
+      });
+      await wait();
+
+      // Transitioning the queued turn to running refreshes its createdAt.
+      await store.updateMessageMetadata(
+        queuedUser.id,
+        { turnState: "running" },
+        { touchCreatedAt: true },
+      );
+      await wait();
+      await store.appendMessage({
+        sessionId: session.id,
+        role: "assistant",
+        mode: "chat",
+        platform: "web",
+        content: "queued answer",
+        metadata: { engine: "mastra", turnId: "turn-2" },
+      });
+
+      const history = await store.listMessages(session.id, 10);
+      expect(history.map((m) => m.content)).toEqual([
+        firstUser.content,
+        "first answer",
+        queuedUser.content,
+        "queued answer",
+      ]);
+    } finally {
+      await store.deleteSession(session.id);
+    }
+  });
+
   test("approval request lifecycle: pending → approved, expired sweep", async () => {
     const session = await store.createSession({
       mode: "code",
