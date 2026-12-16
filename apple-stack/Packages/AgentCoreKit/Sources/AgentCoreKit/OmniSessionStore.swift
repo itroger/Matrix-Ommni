@@ -503,6 +503,7 @@ public final class OmniSessionStore {
         }
         lastError = nil
         let optimisticId = "user-\(UUID().uuidString)"
+        let clientRequestId = UUID().uuidString
 
         do {
             let session: Session
@@ -544,7 +545,8 @@ public final class OmniSessionStore {
                 modelTier: currentModelTier,
                 localModelId: currentModelTier == .local ? currentLocalModelId : nil,
                 context: context,
-                attachments: outgoingAttachments
+                attachments: outgoingAttachments,
+                clientRequestId: clientRequestId
             )
             // Tag the optimistic bubble with the turn's reserved id so SSE
             // turn.queued/turn.started/turn.queue.cleared events can reconcile

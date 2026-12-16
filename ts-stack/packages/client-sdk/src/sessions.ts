@@ -127,12 +127,18 @@ export async function abortSession(
   ctx: OmniHttpContext,
   sessionId: string,
   signal?: AbortSignal,
+  options?: { messageId?: string },
 ): Promise<{ aborted: boolean }> {
+  const messageId = options?.messageId?.trim();
   return requestJson(
     ctx,
     "abortSession",
     `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/abort`,
-    { method: "POST", signal },
+    {
+      method: "POST",
+      ...(messageId ? { body: { messageId } } : {}),
+      signal,
+    },
   );
 }
 

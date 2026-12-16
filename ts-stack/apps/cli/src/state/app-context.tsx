@@ -619,6 +619,7 @@ export function AppProvider(props: {
 
       setRoute("session");
 
+      const clientRequestId = crypto.randomUUID();
       localUserId = `user-${crypto.randomUUID()}`;
       setTranscript((prev) => [
         ...prev,
@@ -649,6 +650,7 @@ export function AppProvider(props: {
         content: prefix?.[2] || text || "请查看附件。",
         platform: "cli",
         modelTier: modelTier(),
+        clientRequestId,
         ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
         ...(attachments?.length ? { attachments } : {}),
       });

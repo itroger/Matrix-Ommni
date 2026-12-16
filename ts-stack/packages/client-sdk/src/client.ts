@@ -284,11 +284,21 @@ export class OmniClient {
     input: SendMessageRequest,
     signal?: AbortSignal,
   ): Promise<{ accepted: boolean; messageId: string; deduplicated?: boolean }> {
-    return sessionsApi.sendMessage(this.http, sessionId, input, signal);
+    const clientRequestId = input.clientRequestId?.trim() || crypto.randomUUID();
+    return sessionsApi.sendMessage(
+      this.http,
+      sessionId,
+      { ...input, clientRequestId },
+      signal,
+    );
   }
 
-  abortSession(sessionId: string, signal?: AbortSignal): Promise<{ aborted: boolean }> {
-    return sessionsApi.abortSession(this.http, sessionId, signal);
+  abortSession(
+    sessionId: string,
+    signal?: AbortSignal,
+    options?: { messageId?: string },
+  ): Promise<{ aborted: boolean }> {
+    return sessionsApi.abortSession(this.http, sessionId, signal, options);
   }
 
   truncateSession(

@@ -55,6 +55,14 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "[3/4] Applying 001_init.sql..."
 psql -d omni_agent -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/../postgres/001_init.sql"
+echo "[3/4] Applying incremental migrations..."
+for migration in \
+  "$SCRIPT_DIR/../postgres/002_phase3_perf_indexes.sql" \
+  "$SCRIPT_DIR/../postgres/003_message_client_request_id_unique.sql"; do
+  if [ -f "$migration" ]; then
+    psql -d omni_agent -v ON_ERROR_STOP=1 -f "$migration"
+  fi
+done
 
 # 4. Python / uv environment for local MLX services (preserves existing HF cache)
 INFRA_DIR="$SCRIPT_DIR/.."

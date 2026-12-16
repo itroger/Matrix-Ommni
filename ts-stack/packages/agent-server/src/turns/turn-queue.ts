@@ -146,6 +146,8 @@ interface QueuedTurn {
   prepared?: Promise<PreparedTurn>;
   /** Set when a stop drops this turn before it executes. */
   dropped?: boolean;
+  /** Async persistence cancellation error captured while preparing this turn. */
+  cancelError?: unknown;
   abortController: AbortController;
   /** Epoch ms when the HTTP layer accepted the turn. */
   enqueuedAtMs: number;
@@ -170,8 +172,14 @@ interface QueuedTurn {
 }
 
 interface ActiveTurn {
+  messageId: string;
   abortController: AbortController;
   completion: Promise<void>;
+}
+
+export interface AbortOptions {
+  /** When set, only cancel this specific turn (conditional/late stop safety). */
+  messageId?: string;
 }
 
 export interface SessionTurnQueueOptions {
@@ -246,6 +254,8 @@ export class SessionTurnQueue {
   private readonly queuedEventChains = new Map<string, Promise<void>>();
   /** Tracks crash-recovery rows cancelled by a concurrent stop, per session. */
   private readonly recoveryStoppedSessions = new Map<string, number>();
+  /** Persistence cancellation failures encountered during recovery, per session. */
+  private readonly recoveryStopErrors = new Map<string, unknown>();
 
   constructor(
     private readonly deps: TurnQueueDeps,
@@ -453,7 +463,12 @@ export class SessionTurnQueue {
           turn.dropped = true;
           this.removeQueuedTurn(session.id, turn);
           if (persistedMessageId) {
-            await this.cancelPersistedTurns(session.id, [persistedMessageId]);
+            try {
+              await this.cancelPersistedTurns(session.id, [persistedMessageId]);
+            } catch (cancelError) {
+              turn.cancelError = cancelError;
+              throw cancelError;
+            }
           }
           settlePrepared({ run: false });
           return { accepted: false, messageId: assistantMessageId };
@@ -554,11 +569,15 @@ export class SessionTurnQueue {
         // queued rows not yet restored. Cancel them durably instead of
         // re-enqueueing them after the stop finishes.
         if ((this.lastSessionStopSeq.get(msg.sessionId) ?? 0) > recoveryStartStopSeq) {
-          await this.cancelPersistedTurns(msg.sessionId, [msg.id]);
-          this.recoveryStoppedSessions.set(
-            msg.sessionId,
-            (this.recoveryStoppedSessions.get(msg.sessionId) ?? 0) + 1,
-          );
+          try {
+            await this.cancelPersistedTurns(msg.sessionId, [msg.id]);
+            this.recoveryStoppedSessions.set(
+              msg.sessionId,
+              (this.recoveryStoppedSessions.get(msg.sessionId) ?? 0) + 1,
+            );
+          } catch (cancelError) {
+            this.recoveryStopErrors.set(msg.sessionId, cancelError);
+          }
           continue;
         }
 
@@ -620,6 +639,17 @@ export class SessionTurnQueue {
     if (queue.length === 0) this.queued.delete(sessionId);
   }
 
+  private announceQueuedTurn(sessionId: string, turn: QueuedTurn): void {
+    const effective = this.effectiveQueuedTurns(sessionId);
+    const index = effective.indexOf(turn);
+    this.deps.onTurnQueued?.(sessionId, {
+      messageId: turn.assistantMessageId,
+      content: turn.input.content,
+      platform: turn.input.platform,
+      position: index >= 0 ? index + 1 : (turn.queuedPosition ?? 1),
+    });
+  }
+
   private pushToQueue(
     sessionId: string,
     input: SendMessageRequest,
@@ -630,6 +660,12 @@ export class SessionTurnQueue {
       prepared?: Promise<PreparedTurn>;
       ready?: boolean;
       deferQueuedEvent?: boolean;
+      appendUserMessageOverride?: (session: Session) => Promise<void>;
+      runTurnOverride?: (
+        session: Session,
+        assistantMessageId: string,
+        signal: AbortSignal,
+      ) => Promise<void>;
     },
   ): QueuedTurn {
     const queue = this.queued.get(sessionId) ?? [];
@@ -644,12 +680,17 @@ export class SessionTurnQueue {
       enqueuedAtMs: options?.enqueuedAtMs ?? this.nextEnqueuedAtMs(),
       wasQueued,
       ready: options?.ready ?? true,
+      ...(options?.appendUserMessageOverride
+        ? { appendUserMessageOverride: options.appendUserMessageOverride }
+        : {}),
+      ...(options?.runTurnOverride ? { runTurnOverride: options.runTurnOverride } : {}),
     };
     queue.push(turn);
     this.queued.set(sessionId, queue);
     if (wasQueued) {
       turn.queuedPosition = queue.length;
-      if (options?.deferQueuedEvent) {
+      const shouldChain = Boolean(options?.deferQueuedEvent) || this.queuedEventChains.has(sessionId);
+      if (shouldChain) {
         let resolveEvent!: (emit: boolean) => void;
         const eventReady = new Promise<boolean>((resolve) => {
           resolveEvent = resolve;
@@ -661,14 +702,7 @@ export class SessionTurnQueue {
           .then(async () => {
             const emit = await eventReady;
             if (!emit || turn.dropped) return;
-            const effective = this.effectiveQueuedTurns(sessionId);
-            const index = effective.indexOf(turn);
-            this.deps.onTurnQueued?.(sessionId, {
-              messageId: assistantMessageId,
-              content: input.content,
-              platform: input.platform,
-              position: index >= 0 ? index + 1 : (turn.queuedPosition ?? 1),
-            });
+            this.announceQueuedTurn(sessionId, turn);
           })
           .catch(() => {})
           .finally(() => {
@@ -677,13 +711,9 @@ export class SessionTurnQueue {
             }
           });
         this.queuedEventChains.set(sessionId, chain);
+        if (!options?.deferQueuedEvent) resolveEvent(true);
       } else {
-        this.deps.onTurnQueued?.(sessionId, {
-          messageId: assistantMessageId,
-          content: input.content,
-          platform: input.platform,
-          position: turn.queuedPosition,
-        });
+        this.announceQueuedTurn(sessionId, turn);
       }
     }
     this.startNext(sessionId);
@@ -704,33 +734,16 @@ export class SessionTurnQueue {
     },
   ): boolean {
     if (this.stopping.has(sessionId)) return false;
-
-    const queue = this.queued.get(sessionId) ?? [];
-    const wasQueued = this.active.has(sessionId) || queue.length > 0;
-    queue.push({
+    this.pushToQueue(
       sessionId,
-      input: {
-        content: displayInput.content,
-        platform: displayInput.platform,
-      },
+      { content: displayInput.content, platform: displayInput.platform },
       assistantMessageId,
-      abortController: new AbortController(),
-      enqueuedAtMs: this.nextEnqueuedAtMs(),
-      wasQueued,
-      ready: true,
-      appendUserMessageOverride: handlers.appendUserMessage,
-      runTurnOverride: handlers.runTurn,
-    });
-    this.queued.set(sessionId, queue);
-    if (wasQueued) {
-      this.deps.onTurnQueued?.(sessionId, {
-        messageId: assistantMessageId,
-        content: displayInput.content,
-        platform: displayInput.platform,
-        position: queue.length,
-      });
-    }
-    this.startNext(sessionId);
+      {
+        ready: true,
+        appendUserMessageOverride: handlers.appendUserMessage,
+        runTurnOverride: handlers.runTurn,
+      },
+    );
     return true;
   }
 
@@ -750,9 +763,76 @@ export class SessionTurnQueue {
   }
 
   /** Stops the active turn (if any) and drops all queued follow-ups. */
-  async abort(sessionId: string): Promise<boolean> {
+  async abort(sessionId: string, target?: string | AbortOptions): Promise<boolean> {
+    const messageId =
+      typeof target === "string" ? target.trim() : target?.messageId?.trim();
+    if (messageId) {
+      return this.cancelTurn(sessionId, messageId);
+    }
     const { aborted } = await this.runExclusive(sessionId, async () => undefined);
     return aborted;
+  }
+
+  /**
+   * Conditional cancellation of one specific turn. It only affects the turn
+   * matching `messageId`, so a stale/late stop request can never cancel a newer
+   * active or queued task.
+   */
+  async cancelTurn(sessionId: string, messageId: string): Promise<boolean> {
+    await this.waitForStopToSettle(sessionId);
+
+    const queue = this.queued.get(sessionId);
+    const queuedIndex = queue?.findIndex((turn) => turn.assistantMessageId === messageId) ?? -1;
+    if (queue && queuedIndex >= 0) {
+      const turn = queue[queuedIndex]!;
+      const effectiveDropped =
+        turn.ready && !turn.dropped && !turn.abortController.signal.aborted ? 1 : 0;
+      turn.dropped = true;
+      turn.abortController.abort();
+      turn.resolveQueuedEvent?.(false);
+      queue.splice(queuedIndex, 1);
+      if (queue.length === 0) this.queued.delete(sessionId);
+      let cancelError: unknown;
+      try {
+        if (turn.prepared) {
+          await Promise.allSettled([turn.prepared.catch(() => {})]);
+        }
+        if (turn.cancelError) throw turn.cancelError;
+        const ids = turn.persistedMessageId ? [turn.persistedMessageId] : [];
+        await this.cancelPersistedTurns(sessionId, ids);
+      } catch (err) {
+        cancelError = err;
+      } finally {
+        this.deps.onQueueCleared?.(sessionId, effectiveDropped);
+      }
+      if (cancelError) throw cancelError;
+      return true;
+    }
+
+    const active = this.active.get(sessionId);
+    if (!active || active.messageId !== messageId) return false;
+    if (this.stopping.has(sessionId)) throw new SessionBusyError(sessionId);
+    this.stopping.add(sessionId);
+    try {
+      active.abortController.abort();
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        active.completion.catch(() => {}),
+        new Promise<void>((resolve) => {
+          graceTimer = setTimeout(resolve, this.abortGraceMs);
+        }),
+      ]).finally(() => {
+        if (graceTimer !== undefined) clearTimeout(graceTimer);
+      });
+      if (this.active.get(sessionId)?.abortController === active.abortController) {
+        this.active.delete(sessionId);
+      }
+      await this.deps.onSessionIdle(sessionId);
+    } finally {
+      this.stopping.delete(sessionId);
+      this.startNext(sessionId);
+    }
+    return true;
   }
 
   /**
@@ -786,6 +866,9 @@ export class SessionTurnQueue {
       if (recoveryAtStop) await recoveryAtStop.catch(() => {});
       const recoveryCancelled = this.recoveryStoppedSessions.get(sessionId) ?? 0;
       this.recoveryStoppedSessions.delete(sessionId);
+      const recoveryError = this.recoveryStopErrors.get(sessionId);
+      this.recoveryStopErrors.delete(sessionId);
+      if (recoveryError) throw recoveryError;
       return { aborted: aborted || recoveryCancelled > 0, value };
     } finally {
       // `fn` may need the live snapshot (e.g. to persist partial output), so
@@ -877,6 +960,8 @@ export class SessionTurnQueue {
           // Wait for in-flight inserts to settle, then cancel every row they
           // may have persisted, so a restart cannot resurrect stopped prompts.
           await Promise.allSettled(preparingTurns.map((prepared) => prepared.catch(() => {})));
+          const asyncCancelError = dropped.find((turn) => turn.cancelError)?.cancelError;
+          if (asyncCancelError) throw asyncCancelError;
           await this.cancelPersistedTurns(sessionId, persistedIds);
         } catch (err) {
           cancelError = err;
@@ -954,6 +1039,7 @@ export class SessionTurnQueue {
     })();
 
     this.active.set(sessionId, {
+      messageId: next.assistantMessageId,
       abortController: next.abortController,
       completion,
     });

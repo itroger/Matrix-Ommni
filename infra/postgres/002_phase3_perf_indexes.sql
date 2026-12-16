@@ -16,11 +16,9 @@ CREATE INDEX IF NOT EXISTS idx_sessions_mode_updated
 CREATE INDEX IF NOT EXISTS idx_messages_session_created_id
     ON messages (session_id, created_at DESC, id DESC);
 
--- 3. Unique partial expression index enforcing database-level request
---    idempotency (`findMessageByClientRequestId` + concurrent insert safety):
+-- 3. Partial expression index for idempotency lookup (`findMessageByClientRequestId`):
 --    `WHERE session_id = $1 AND role = 'user' AND metadata->>'clientRequestId' = $2`
-DROP INDEX IF EXISTS idx_messages_session_client_request;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_session_client_request
+CREATE INDEX IF NOT EXISTS idx_messages_session_client_request
     ON messages (session_id, (metadata->>'clientRequestId'))
     WHERE role = 'user' AND metadata ? 'clientRequestId';
 

@@ -41,6 +41,10 @@ export interface InFlightSend {
   superseded: boolean;
   /** True once the server accepted this send (HTTP 202). */
   accepted: boolean;
+  /** Idempotency key generated once for this logical send. */
+  clientRequestId: string;
+  /** Assistant/turn message id returned once the server accepted this send. */
+  acceptedMessageId: string | null;
   /** Per-session send sequence once the target session is known. */
   taskSeq: number;
   /** Aborts the underlying send POST when stop cleanup times out. */

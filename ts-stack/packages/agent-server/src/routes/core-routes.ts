@@ -529,7 +529,17 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
   app.post(`${basePath}/sessions/:id/abort`, async (c) => {
     try {
-      const aborted = await turns.abort(c.req.param("id"));
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const rawTarget =
+        body?.messageId ?? body?.expectedMessageId ?? body?.turnId ?? c.req.query("messageId");
+      if (rawTarget !== undefined && typeof rawTarget !== "string") {
+        return c.json({ error: "Invalid messageId" }, 400);
+      }
+      const targetMessageId =
+        typeof rawTarget === "string" ? rawTarget.trim() || undefined : undefined;
+      const aborted = targetMessageId
+        ? await turns.abort(c.req.param("id"), { messageId: targetMessageId })
+        : await turns.abort(c.req.param("id"));
       return c.json({ aborted });
     } catch (err) {
       if (err instanceof SessionBusyError) {

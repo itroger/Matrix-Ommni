@@ -39,11 +39,6 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages (session_id, created_at ASC);
 
--- Database-level idempotency: one accepted user message per client request id.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_session_client_request
-    ON messages (session_id, (metadata->>'clientRequestId'))
-    WHERE role = 'user' AND metadata ? 'clientRequestId';
-
 -- 3. High-risk tool approval suspension & audit log
 CREATE TABLE IF NOT EXISTS approval_requests (
     id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

@@ -164,7 +164,8 @@ public actor OmniAPIClient {
         modelTier: ModelTier? = nil,
         localModelId: String? = nil,
         context: PromptContext? = nil,
-        attachments: [ChatAttachment]? = nil
+        attachments: [ChatAttachment]? = nil,
+        clientRequestId: String? = nil
     ) async throws -> String {
         struct Payload: Encodable {
             let turnMode: TurnMode
@@ -174,11 +175,13 @@ public actor OmniAPIClient {
             let localModelId: String?
             let context: PromptContext?
             let attachments: [ChatAttachment]?
+            let clientRequestId: String
         }
         struct Response: Decodable {
             let accepted: Bool
             let messageId: String
         }
+        let requestId = clientRequestId ?? UUID().uuidString
 
         let response: Response = try await request(
             "api/mastra/matrix/sessions/\(sessionId)/messages",
@@ -189,14 +192,24 @@ public actor OmniAPIClient {
                 modelTier: modelTier,
                 localModelId: localModelId,
                 context: context,
-                attachments: attachments
-            )
+                attachments: attachments,
+                clientRequestId: requestId
+            ),
+            headers: ["Idempotency-Key": requestId]
         )
         return response.messageId
     }
 
-    public func abortSession(sessionId: String) async throws {
-        try await sendEmpty("api/mastra/matrix/sessions/\(sessionId)/abort")
+    public func abortSession(sessionId: String, messageId: String? = nil) async throws {
+        struct Payload: Encodable { let messageId: String? }
+        if let messageId, !messageId.isEmpty {
+            try await sendJSON(
+                "api/mastra/matrix/sessions/\(sessionId)/abort",
+                body: Payload(messageId: messageId)
+            )
+        } else {
+            try await sendEmpty("api/mastra/matrix/sessions/\(sessionId)/abort")
+        }
     }
 
     public func truncateSession(sessionId: String, deleteCount: Int) async throws {
@@ -248,7 +261,8 @@ public actor OmniAPIClient {
         path: String,
         method: String = "GET",
         queryItems: [URLQueryItem]? = nil,
-        body: Data? = nil
+        body: Data? = nil,
+        headers: [String: String] = [:]
     ) async throws -> Data {
         let url = try makeURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url)
@@ -256,6 +270,9 @@ public actor OmniAPIClient {
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
+        }
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
         }
         applyAuth(&request)
         let (data, response) = try await session.data(for: request)
@@ -276,13 +293,15 @@ public actor OmniAPIClient {
         _ path: String,
         method: String = "POST",
         queryItems: [URLQueryItem]? = nil,
-        body: Body
+        body: Body,
+        headers: [String: String] = [:]
     ) async throws -> T {
         let data = try await send(
             path: path,
             method: method,
             queryItems: queryItems,
-            body: try encoder.encode(body)
+            body: try encoder.encode(body),
+            headers: headers
         )
         return try decoder.decode(T.self, from: data)
     }

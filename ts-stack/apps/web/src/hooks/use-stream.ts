@@ -189,11 +189,14 @@ export function useStream(
         resolveDone = resolve;
       });
       const sendController = new AbortController();
+      const clientRequestId = crypto.randomUUID();
       const tracker: InFlightSend = {
         sessionId: useOmniWorkbenchStore.getState().activeSession?.id ?? null,
         stopSeq: startStopSeq,
         superseded: false,
         accepted: false,
+        clientRequestId,
+        acceptedMessageId: null,
         taskSeq: 0,
         controller: sendController,
         settled: false,
@@ -268,12 +271,14 @@ export function useStream(
             content,
             platform: "web",
             modelTier,
+            clientRequestId,
             ...(localModelId ? { localModelId } : {}),
             ...(attachments?.length ? { attachments } : {}),
           },
           sendController.signal,
         );
         tracker.accepted = true;
+        tracker.acceptedMessageId = messageId;
         // A stop that raced this POST already cleared the optimistic bubble;
         // its cleanup pass aborts this accepted turn once the request settles.
         // Do not resurrect the bubble or running state here.
@@ -384,17 +389,19 @@ export function useStream(
     for (const send of supersededSends) {
       if (send.sessionId) initialTargets.add(send.sessionId);
     }
-    const abortTargets = async (
-      targets: Set<string>,
+    const abortRequests = async (
+      requests: Array<{ sessionId: string; messageId?: string }>,
       deadline: number,
     ): Promise<unknown[]> => {
       const results = await Promise.all(
-        [...targets].map(async (target) => {
+        requests.map(async ({ sessionId, messageId }) => {
           if (deadline - Date.now() <= 0) return new Error("停止请求超时");
           const controller = new AbortController();
           try {
             await withTimeout(
-              client.abortSession(target, controller.signal),
+              client.abortSession(sessionId, controller.signal, {
+                ...(messageId ? { messageId } : {}),
+              }),
               deadline - Date.now(),
               "停止请求超时",
               () => controller.abort(),
@@ -417,7 +424,10 @@ export function useStream(
     };
     // Send the stop request right away instead of waiting for in-flight send
     // POSTs, which may be slow or stalled.
-    const initialAbort = abortTargets(initialTargets, cleanupDeadline);
+    const initialAbort = abortRequests(
+      [...initialTargets].map((sessionId) => ({ sessionId })),
+      cleanupDeadline,
+    );
 
     let request: Promise<void> | null = null;
     request = (async (): Promise<void> => {
@@ -466,7 +476,8 @@ export function useStream(
             if (!send.settled) send.controller.abort();
           }
         }
-        const lateTargets = new Set<string>();
+        const lateTargetKeys = new Set<string>();
+        const lateTargets: Array<{ sessionId: string; messageId?: string }> = [];
         for (const send of supersededSends) {
           if (!send.accepted || !send.sessionId) continue;
           const latestTaskSeq = omniStreamControl.latestSendSeqBySession.get(send.sessionId);
@@ -474,13 +485,20 @@ export function useStream(
           if (send.taskSeq > 0 && latestTaskSeq !== undefined && latestTaskSeq > send.taskSeq) {
             continue;
           }
-          lateTargets.add(send.sessionId);
+          const messageId = send.acceptedMessageId ?? undefined;
+          const key = `${send.sessionId}:${messageId ?? ""}`;
+          if (lateTargetKeys.has(key)) continue;
+          lateTargetKeys.add(key);
+          lateTargets.push({
+            sessionId: send.sessionId,
+            ...(messageId ? { messageId } : {}),
+          });
         }
         let cleanupTimedOut = !sendsSettled || previousTimedOut;
         let lateErrors: unknown[] = [];
-        if (lateTargets.size > 0) {
+        if (lateTargets.length > 0) {
           if (cleanupDeadline - Date.now() > 0) {
-            lateErrors = await abortTargets(lateTargets, cleanupDeadline);
+            lateErrors = await abortRequests(lateTargets, cleanupDeadline);
           } else {
             cleanupTimedOut = true;
           }
