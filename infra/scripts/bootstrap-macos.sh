@@ -56,17 +56,33 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "[3/4] Applying 001_init.sql..."
 psql -d omni_agent -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/../postgres/001_init.sql"
 
-# 4. mlx-lm / mlx-embeddings check
-if ! python3 -c "import mlx_lm" >/dev/null 2>&1; then
-  echo "[4/4] mlx-lm not detected in default python3. Install via: pip3 install mlx-lm"
-else
-  echo "[4/4] mlx-lm is installed."
+# 4. Python / uv environment for local MLX services (preserves existing HF cache)
+INFRA_DIR="$SCRIPT_DIR/.."
+if command -v uv >/dev/null 2>&1; then
+  echo "[4/4] uv detected: $(uv --version)"
+  if [ "${MATRIX_BOOTSTRAP_UV_SYNC:-0}" = "1" ]; then
+    echo "      Syncing isolated MLX virtualenv at $INFRA_DIR/.venv..."
+    uv sync --project "$INFRA_DIR" --extra all
+  else
+    echo "      Run 'uv sync --project infra --extra all' to provision the isolated MLX virtualenv."
+  fi
 fi
 
-if ! python3 -c "import mlx_embeddings" >/dev/null 2>&1; then
-  echo "[4/4] mlx-embeddings not detected. Install via: pip3 install mlx-embeddings"
+PYTHON_BIN="$INFRA_DIR/.venv/bin/python"
+if [ ! -x "$PYTHON_BIN" ]; then
+  PYTHON_BIN="$(command -v python3)"
+fi
+
+if ! "$PYTHON_BIN" -c "import mlx_lm" >/dev/null 2>&1; then
+  echo "[4/4] mlx-lm not detected in $PYTHON_BIN. Install via: uv sync --project infra --extra all (or pip3 install mlx-lm)"
 else
-  echo "[4/4] mlx-embeddings is installed."
+  echo "[4/4] mlx-lm is installed ($PYTHON_BIN)."
+fi
+
+if ! "$PYTHON_BIN" -c "import mlx_embeddings" >/dev/null 2>&1; then
+  echo "[4/4] mlx-embeddings not detected in $PYTHON_BIN. Install via: uv sync --project infra --extra all (or pip3 install mlx-embeddings)"
+else
+  echo "[4/4] mlx-embeddings is installed ($PYTHON_BIN)."
 fi
 
 echo "=== Bootstrap complete ==="

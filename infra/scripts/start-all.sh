@@ -80,13 +80,15 @@ else
   "$SCRIPT_DIR/restart-mlx.sh" "${MLX_BOOT_MODEL}"
 fi
 
+MATRIX_PYTHON_BIN="$(resolve_matrix_python)"
+
 # 2.5 Local MLX Embeddings Server (:8081, mlx-embeddings)
 if curl -sf "http://127.0.0.1:${MLX_EMBEDDING_PORT}/health" >/dev/null 2>&1; then
   echo "        ✓ mlx-embeddings already running on :${MLX_EMBEDDING_PORT}"
-elif python3 -c "import mlx_embeddings" >/dev/null 2>&1; then
+elif "$MATRIX_PYTHON_BIN" -c "import mlx_embeddings" >/dev/null 2>&1; then
   echo "        Starting mlx-embeddings on :${MLX_EMBEDDING_PORT} (model: ${MLX_EMBEDDING_MODEL})..."
   MLX_EMBEDDING_MODEL="$MLX_EMBEDDING_MODEL" MLX_EMBEDDING_PORT="$MLX_EMBEDDING_PORT" \
-    nohup python3 "$ROOT_DIR/infra/mlx-embeddings/server.py" \
+    nohup "$MATRIX_PYTHON_BIN" "$ROOT_DIR/infra/mlx-embeddings/server.py" \
     >"$LOG_DIR/mlx-embeddings.log" 2>&1 &
   echo $! >"$LOG_DIR/mlx-embeddings.pid"
 
@@ -113,7 +115,7 @@ fi
 # then report the service as unreachable instead of silently hanging.
 if curl -sf "http://127.0.0.1:${MLX_IMAGE_PORT:-8082}/health" >/dev/null 2>&1; then
   echo "        ✓ mlx-imagegen already running on :${MLX_IMAGE_PORT:-8082}"
-elif python3 -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
+elif "$MATRIX_PYTHON_BIN" -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
   echo "        Starting mlx-imagegen on :${MLX_IMAGE_PORT:-8082} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16})..."
   if bash "$SCRIPT_DIR/restart-imagegen.sh" >/dev/null 2>&1; then
     echo "        ✓ mlx-imagegen ready (model loads lazily on first request)"
@@ -133,7 +135,7 @@ MLX_VLM_PORT="${MLX_VLM_PORT:-8083}"
 MLX_VLM_MODEL="${MLX_VLM_MODEL:-mlx-community/flux-3-image-klein-pup-4bit}"
 if curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/v1/models" >/dev/null 2>&1; then
   echo "        ✓ mlx_vlm.server already running on :${MLX_VLM_PORT}"
-elif python3 -c "import mlx_vlm" >/dev/null 2>&1; then
+elif "$MATRIX_PYTHON_BIN" -c "import mlx_vlm" >/dev/null 2>&1; then
   echo "        Starting mlx_vlm.server on :${MLX_VLM_PORT} (model: ${MLX_VLM_MODEL})..."
   if bash "$SCRIPT_DIR/restart-vlm.sh" "$MLX_VLM_MODEL" >/dev/null 2>&1; then
     echo "        ✓ mlx-vlm ready (local image input enabled)"

@@ -413,17 +413,24 @@ export class OmniClient {
     return (await res.json()) as { deleted: boolean; sessionId: string };
   }
 
-  async sendMessage(sessionId: string, input: SendMessageRequest): Promise<{ accepted: boolean; messageId: string }> {
+  async sendMessage(
+    sessionId: string,
+    input: SendMessageRequest,
+  ): Promise<{ accepted: boolean; messageId: string; deduplicated?: boolean }> {
+    const headers = this.headers();
+    if (input.clientRequestId) {
+      headers["Idempotency-Key"] = input.clientRequestId;
+    }
     const res = await this.fetchImpl(
       `${this.baseUrl}${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/messages`,
       {
         method: "POST",
-        headers: this.headers(),
+        headers,
         body: JSON.stringify(input),
       },
     );
     if (!res.ok) throw new Error(`sendMessage failed: ${res.status} ${await res.text()}`);
-    return (await res.json()) as { accepted: boolean; messageId: string };
+    return (await res.json()) as { accepted: boolean; messageId: string; deduplicated?: boolean };
   }
 
   async abortSession(sessionId: string): Promise<{ aborted: boolean }> {
@@ -984,13 +991,34 @@ export class OmniClient {
       onEvent: (event: OmniSSEEvent) => void;
       onStateChange?: (state: ConnectionState) => void;
       onError?: (error: Error) => void;
+      /**
+       * Fired when the server signals that the replay window expired or the
+       * server process restarted, so the caller should re-fetch session state
+       * from `GET /sessions/:id`.
+       */
+      onResyncRequired?: (reason: "server_restarted" | "replay_window_expired") => void;
     },
   ): () => void {
     let closed = false;
     let attempt = 0;
     let lastEventId: string | null = null;
+    let lastServerInstanceId: string | null = null;
+    const seenEventIds: string[] = [];
+    const seenEventIdSet = new Set<string>();
+    const MAX_SEEN_EVENT_IDS = 512;
     let controller: AbortController | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const recordSeenEventId = (id: string): boolean => {
+      if (seenEventIdSet.has(id)) return false;
+      seenEventIdSet.add(id);
+      seenEventIds.push(id);
+      if (seenEventIds.length > MAX_SEEN_EVENT_IDS) {
+        const evicted = seenEventIds.shift();
+        if (evicted) seenEventIdSet.delete(evicted);
+      }
+      return true;
+    };
 
     const setState = (state: ConnectionState) => handlers.onStateChange?.(state);
 
@@ -1007,13 +1035,24 @@ export class OmniClient {
       const headers: Record<string, string> = {
         Accept: "text/event-stream",
       };
-      if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
+      if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
       if (lastEventId) headers["Last-Event-ID"] = lastEventId;
 
       try {
         const res = await this.fetchImpl(endpoint, { headers, signal: controller.signal });
         if (!res.ok || !res.body) {
           throw new Error(`SSE stream failed with HTTP ${res.status}`);
+        }
+
+        const headerInstanceId = res.headers.get("X-Matrix-Server-Instance");
+        if (headerInstanceId && lastServerInstanceId && headerInstanceId !== lastServerInstanceId) {
+          lastEventId = null;
+          seenEventIds.length = 0;
+          seenEventIdSet.clear();
+          handlers.onResyncRequired?.("server_restarted");
+        }
+        if (headerInstanceId) {
+          lastServerInstanceId = headerInstanceId;
         }
 
         attempt = 0;
@@ -1026,6 +1065,26 @@ export class OmniClient {
           onEvent: (frame) => {
             try {
               const parsed = OmniSSEEventSchema.parse(JSON.parse(frame.data));
+              if (parsed.type === "heartbeat") {
+                const payload = parsed.payload;
+                if (payload.serverInstanceId) {
+                  if (lastServerInstanceId && payload.serverInstanceId !== lastServerInstanceId) {
+                    lastEventId = null;
+                    seenEventIds.length = 0;
+                    seenEventIdSet.clear();
+                    handlers.onResyncRequired?.("server_restarted");
+                  }
+                  lastServerInstanceId = payload.serverInstanceId;
+                }
+                if (payload.resyncRequired) {
+                  handlers.onResyncRequired?.(payload.resyncReason ?? "replay_window_expired");
+                }
+                handlers.onEvent(parsed);
+                return;
+              }
+              if (!recordSeenEventId(parsed.eventId)) {
+                return;
+              }
               handlers.onEvent(parsed);
             } catch (err) {
               handlers.onError?.(err instanceof Error ? err : new Error(String(err)));

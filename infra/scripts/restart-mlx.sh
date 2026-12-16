@@ -34,9 +34,26 @@ force_stop_port "$PORT" 15 || {
   exit 1
 }
 
+MATRIX_PYTHON_BIN="$(resolve_matrix_python)"
 echo "Starting mlx_lm.server on :${PORT} (model: ${MODEL})..."
 echo "  prompt-cache-size=${PROMPT_CACHE_SIZE} prompt-concurrency=${PROMPT_CONCURRENCY}"
-if command -v mlx_lm.server >/dev/null 2>&1; then
+if [ -x "$ROOT_DIR/infra/.venv/bin/mlx_lm.server" ]; then
+  nohup "$ROOT_DIR/infra/.venv/bin/mlx_lm.server" \
+    --model "$MODEL" \
+    --host 127.0.0.1 \
+    --port "$PORT" \
+    --prompt-cache-size "$PROMPT_CACHE_SIZE" \
+    --prompt-concurrency "$PROMPT_CONCURRENCY" \
+    >>"$LOG_FILE" 2>&1 &
+elif "$MATRIX_PYTHON_BIN" -c "import mlx_lm" >/dev/null 2>&1; then
+  nohup "$MATRIX_PYTHON_BIN" -m mlx_lm.server \
+    --model "$MODEL" \
+    --host 127.0.0.1 \
+    --port "$PORT" \
+    --prompt-cache-size "$PROMPT_CACHE_SIZE" \
+    --prompt-concurrency "$PROMPT_CONCURRENCY" \
+    >>"$LOG_FILE" 2>&1 &
+elif command -v mlx_lm.server >/dev/null 2>&1; then
   nohup mlx_lm.server \
     --model "$MODEL" \
     --host 127.0.0.1 \

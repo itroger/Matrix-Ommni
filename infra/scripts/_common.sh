@@ -23,6 +23,22 @@ fi
 # Keep in sync with shared-types `DEFAULT_MLX_MODEL` / CoreConfig.
 MATRIX_DEFAULT_MLX_MODEL="mlx-community/gemma-4-12B-it-8bit"
 
+# Resolve the Python interpreter for local MLX services:
+# 1. Explicit MATRIX_PYTHON override
+# 2. Dedicated uv-managed virtualenv under infra/.venv
+# 3. Fallback to system/Homebrew python3 (preserves existing environments)
+resolve_matrix_python() {
+  if [ -n "${MATRIX_PYTHON:-}" ] && [ -x "${MATRIX_PYTHON}" ]; then
+    echo "$MATRIX_PYTHON"
+    return 0
+  fi
+  if [ -x "$ROOT_DIR/infra/.venv/bin/python" ]; then
+    echo "$ROOT_DIR/infra/.venv/bin/python"
+    return 0
+  fi
+  command -v python3
+}
+
 # Only LISTENers, never clients holding established SSE/HTTP connections.
 listeners_on_port() {
   local port="$1"

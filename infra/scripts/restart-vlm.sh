@@ -24,8 +24,21 @@ force_stop_port "$PORT" 15 || {
   exit 1
 }
 
+MATRIX_PYTHON_BIN="$(resolve_matrix_python)"
 echo "Starting mlx_vlm.server on :${PORT} (model: ${MODEL})..."
-if command -v mlx_vlm.server >/dev/null 2>&1; then
+if [ -x "$ROOT_DIR/infra/.venv/bin/mlx_vlm.server" ]; then
+  nohup "$ROOT_DIR/infra/.venv/bin/mlx_vlm.server" \
+    --model "$MODEL" \
+    --host 127.0.0.1 \
+    --port "$PORT" \
+    >>"$LOG_FILE" 2>&1 &
+elif "$MATRIX_PYTHON_BIN" -c "import mlx_vlm" >/dev/null 2>&1; then
+  nohup "$MATRIX_PYTHON_BIN" -m mlx_vlm.server \
+    --model "$MODEL" \
+    --host 127.0.0.1 \
+    --port "$PORT" \
+    >>"$LOG_FILE" 2>&1 &
+elif command -v mlx_vlm.server >/dev/null 2>&1; then
   nohup mlx_vlm.server \
     --model "$MODEL" \
     --host 127.0.0.1 \

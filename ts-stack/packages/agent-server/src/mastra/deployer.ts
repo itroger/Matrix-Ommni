@@ -1,7 +1,4 @@
 import type { IDeployer } from "@mastra/core/deployer";
-import { CloudflareDeployer } from "@mastra/deployer-cloudflare";
-import { NetlifyDeployer } from "@mastra/deployer-netlify";
-import { VercelDeployer } from "@mastra/deployer-vercel";
 import type { CoreConfig } from "@matrix-agent/core-infra";
 
 export type MastraDeployerKind = CoreConfig["MASTRA_DEPLOYER"];
@@ -15,16 +12,18 @@ export interface MastraDeployerInfo {
 }
 
 /**
- * Resolves the configured `@mastra/deployer-*` instance from `CoreConfig`.
+ * Lazily resolves the configured `@mastra/deployer-*` instance from `CoreConfig`
+ * via dynamic ESM `import()`.
  *
  * Matrix Agent runs a self-built Bun + Hono server by default (`MASTRA_DEPLOYER=none`),
- * where Mastra routes are mounted via `@mastra/hono` (`MastraServer`). When packaging
- * the Mastra runtime for external serverless/edge platforms via `mastra build`, set
- * `MASTRA_DEPLOYER=vercel|cloudflare|netlify` to attach the corresponding official deployer.
+ * where Mastra routes are mounted via `@mastra/hono` (`MastraServer`). Cloud
+ * deployers are NEVER imported during default local startup; they are loaded on
+ * demand only when `MASTRA_DEPLOYER=vercel|cloudflare|netlify`.
  */
-export function createMastraDeployer(config: CoreConfig): IDeployer | undefined {
+export async function createMastraDeployer(config: CoreConfig): Promise<IDeployer | undefined> {
   switch (config.MASTRA_DEPLOYER) {
-    case "vercel":
+    case "vercel": {
+      const { VercelDeployer } = await import("@mastra/deployer-vercel");
       return new VercelDeployer({
         ...(config.MASTRA_DEPLOYER_VERCEL_MAX_DURATION !== undefined
           ? { maxDuration: config.MASTRA_DEPLOYER_VERCEL_MAX_DURATION }
@@ -37,17 +36,22 @@ export function createMastraDeployer(config: CoreConfig): IDeployer | undefined 
           : {}),
         studio: config.MASTRA_DEPLOYER_VERCEL_STUDIO,
       });
+    }
 
-    case "cloudflare":
+    case "cloudflare": {
+      const { CloudflareDeployer } = await import("@mastra/deployer-cloudflare");
       return new CloudflareDeployer({
         name: config.MASTRA_DEPLOYER_CLOUDFLARE_NAME,
         compatibility_date: config.MASTRA_DEPLOYER_CLOUDFLARE_COMPATIBILITY_DATE,
       });
+    }
 
-    case "netlify":
+    case "netlify": {
+      const { NetlifyDeployer } = await import("@mastra/deployer-netlify");
       return new NetlifyDeployer({
         target: config.MASTRA_DEPLOYER_NETLIFY_TARGET,
       });
+    }
 
     case "none":
     default:

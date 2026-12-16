@@ -7,6 +7,20 @@ import {
 
 const runtime = createAgentServer();
 await runtime.ready;
+void runtime.turns
+  .recoverPendingTurns()
+  .then(({ recoveredQueued, markedInterrupted }) => {
+    if (recoveredQueued > 0 || markedInterrupted > 0) {
+      console.info(
+        `[Matrix Agent] Recovered pending turns on boot: ${recoveredQueued} queued re-enqueued, ${markedInterrupted} running marked interrupted.`,
+      );
+    }
+  })
+  .catch((err) => {
+    console.warn(
+      `[Matrix Agent] Deferred pending-turn recovery failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
 if (runtime.config.MASTRA_SCHEDULER_ENABLED) {
   await runtime.mastra.startWorkers().catch((err) => {
     console.warn(

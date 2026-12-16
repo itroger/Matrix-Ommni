@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { extractImageResult } from "../src/components.tsx";
 import { isHttpUrl, isSafeImageSrc } from "../src/streamdown.tsx";
 
 describe("markdown image policy (isSafeImageSrc)", () => {
@@ -44,5 +45,60 @@ describe("markdown image policy (isSafeImageSrc)", () => {
     expect(isHttpUrl("javascript:alert(1)")).toBe(false);
     expect(isHttpUrl("data:image/svg+xml,<svg/>")).toBe(false);
     expect(isHttpUrl("file:///etc/passwd")).toBe(false);
+  });
+});
+
+describe("extractImageResult (asset references & legacy base64)", () => {
+  test("prefers asset thumbnailUrl for inline display and url for full resolution", () => {
+    const res = extractImageResult({
+      kind: "image",
+      assetId: "20261216_abcd_img.png",
+      mimeType: "image/png",
+      width: 1024,
+      height: 1024,
+      thumbnailUrl: "/api/mastra/matrix/assets/20261216_abcd_img.png/thumb",
+      url: "/api/mastra/matrix/assets/20261216_abcd_img.png",
+    });
+    expect(res).toEqual({
+      dataUrl: "/api/mastra/matrix/assets/20261216_abcd_img.png/thumb",
+      fullUrl: "/api/mastra/matrix/assets/20261216_abcd_img.png",
+      thumbnailUrl: "/api/mastra/matrix/assets/20261216_abcd_img.png/thumb",
+      assetId: "20261216_abcd_img.png",
+      width: 1024,
+      height: 1024,
+      summary: "已生成图片 1024×1024",
+    });
+  });
+
+  test("preserves backward compatibility with legacy inline base64 payloads", () => {
+    const res = extractImageResult({
+      kind: "image",
+      mimeType: "image/png",
+      data: "iVBORw0KGgo=",
+      width: 512,
+      height: 512,
+    });
+    expect(res?.dataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(res?.fullUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+  });
+
+  test("rejects SVG mime types and external/traversal asset URLs", () => {
+    expect(
+      extractImageResult({ kind: "image", mimeType: "image/svg+xml", data: "PHN2Zz4=" }),
+    ).toBeNull();
+    expect(
+      extractImageResult({
+        kind: "image",
+        mimeType: "image/png",
+        url: "https://evil.example/a.png",
+      }),
+    ).toBeNull();
+    expect(
+      extractImageResult({
+        kind: "image",
+        mimeType: "image/png",
+        url: "/api/mastra/matrix/assets/../secret.png",
+      }),
+    ).toBeNull();
   });
 });

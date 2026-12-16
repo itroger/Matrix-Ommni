@@ -1,4 +1,18 @@
-import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type { Message, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+
+export type DurableTurnState =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export interface EnqueueDurableResult {
+  accepted: boolean;
+  deduplicated?: boolean;
+  messageId: string;
+}
 
 export type TurnRunner = (
   session: Session,
@@ -46,16 +60,66 @@ export interface TurnQueueDeps {
   ) => void;
   /**
    * Fired when a stop (abort/truncate/delete) drops queued turns. Those user
-   * messages were never persisted, so clients must drop the matching
-   * optimistic bubbles instead of leaving stale entries behind.
+   * messages were never persisted (or their queued rows were deleted), so
+   * clients must drop the matching optimistic bubbles instead of leaving stale
+   * entries behind.
    */
   onQueueCleared?: (sessionId: string, droppedCount: number) => void;
+  /**
+   * Durable queue persistence: inserts the user message into PostgreSQL with
+   * `metadata.turnState = "queued"` BEFORE the HTTP layer returns 202.
+   */
+  persistQueuedMessage?: (
+    session: Session,
+    input: SendMessageRequest,
+    turnId: string,
+    clientRequestId?: string,
+  ) => Promise<{ id: string }>;
+  /**
+   * Transitions a durably persisted user message's `metadata.turnState`
+   * (`queued` -> `running` -> `completed` | `failed` | `cancelled` | `interrupted`).
+   */
+  markTurnState?: (
+    messageId: string,
+    state: DurableTurnState,
+    extraMetadata?: Record<string, unknown>,
+  ) => Promise<void>;
+  /**
+   * Deletes unstarted durably-queued user message rows when a stop/truncate
+   * clears the queue.
+   */
+  dropQueuedMessages?: (sessionId: string, messageIds: string[]) => Promise<void>;
+  /**
+   * Looks up a previously accepted request by `(sessionId, clientRequestId)`
+   * for request idempotency across retries and server restarts.
+   */
+  findByClientRequestId?: (
+    sessionId: string,
+    clientRequestId: string,
+  ) => Promise<{ turnId: string; messageId: string } | null>;
+  /**
+   * Loads all user messages still in `queued` or `running` state at startup
+   * for crash recovery.
+   */
+  listPendingTurnMessages?: () => Promise<Message[]>;
+  /**
+   * Records an explicit interrupted assistant marker for a turn that was
+   * `running` when the server crashed, so the user sees why it stopped and can
+   * regenerate without blindly re-executing side-effectful tools.
+   */
+  recordInterruptedTurn?: (
+    sessionId: string,
+    userMessage: Message,
+    turnId: string,
+  ) => Promise<void>;
 }
 
 interface QueuedTurn {
   sessionId: string;
   input: SendMessageRequest;
   assistantMessageId: string;
+  /** Persisted DB row ID when created via `enqueueDurable` or recovered. */
+  persistedMessageId?: string;
   abortController: AbortController;
   /** Epoch ms when the HTTP layer accepted the turn. */
   enqueuedAtMs: number;
@@ -113,6 +177,8 @@ export class SessionTurnQueue {
   private readonly active = new Map<string, ActiveTurn>();
   private readonly queued = new Map<string, QueuedTurn[]>();
   private readonly stopping = new Set<string>();
+  /** In-flight idempotency promises keyed by `${sessionId}:${clientRequestId}`. */
+  private readonly inflightRequests = new Map<string, Promise<EnqueueDurableResult>>();
   private readonly stopSettleTimeoutMs: number;
   private readonly stopSettlePollMs: number;
   private readonly abortGraceMs: number;
@@ -153,6 +219,159 @@ export class SessionTurnQueue {
   }
 
   /**
+   * Durably accepts a message:
+   * 1. Deduplicates retries via `clientRequestId` (in-flight + PostgreSQL).
+   * 2. Persists the user message with `turnState = "queued"` BEFORE returning
+   *    `accepted: true`, so accepted turns survive server crashes/restarts.
+   * 3. Rolls back the persisted queued row if a concurrent stop raced in.
+   */
+  async enqueueDurable(
+    session: Session,
+    input: SendMessageRequest,
+    assistantMessageId: string,
+    options?: { clientRequestId?: string },
+  ): Promise<EnqueueDurableResult> {
+    const clientRequestId = options?.clientRequestId?.trim() || input.clientRequestId?.trim();
+    const dedupKey = clientRequestId ? `${session.id}:${clientRequestId}` : null;
+
+    if (dedupKey) {
+      const inflight = this.inflightRequests.get(dedupKey);
+      if (inflight) {
+        const res = await inflight;
+        return { ...res, deduplicated: true };
+      }
+    }
+
+    const work = (async (): Promise<EnqueueDurableResult> => {
+      if (this.stopping.has(session.id)) {
+        return { accepted: false, messageId: assistantMessageId };
+      }
+
+      if (clientRequestId && this.deps.findByClientRequestId) {
+        const existing = await this.deps.findByClientRequestId(session.id, clientRequestId);
+        if (existing) {
+          return {
+            accepted: true,
+            deduplicated: true,
+            messageId: existing.turnId,
+          };
+        }
+      }
+
+      let persistedMessageId: string | undefined;
+      if (this.deps.persistQueuedMessage) {
+        const persisted = await this.deps.persistQueuedMessage(
+          session,
+          input,
+          assistantMessageId,
+          clientRequestId,
+        );
+        persistedMessageId = persisted.id;
+      }
+
+      // Re-check after awaiting DB persistence: if a stop/delete raced in,
+      // remove the unstarted queued row and reject cleanly.
+      if (this.stopping.has(session.id)) {
+        if (persistedMessageId && this.deps.dropQueuedMessages) {
+          await this.deps.dropQueuedMessages(session.id, [persistedMessageId]).catch(() => {});
+        }
+        return { accepted: false, messageId: assistantMessageId };
+      }
+
+      this.pushToQueue(session.id, input, assistantMessageId, {
+        persistedMessageId,
+      });
+      return { accepted: true, messageId: assistantMessageId };
+    })();
+
+    if (dedupKey) {
+      this.inflightRequests.set(dedupKey, work);
+      try {
+        return await work;
+      } finally {
+        if (this.inflightRequests.get(dedupKey) === work) {
+          this.inflightRequests.delete(dedupKey);
+        }
+      }
+    }
+
+    return work;
+  }
+
+  /**
+   * Startup crash recovery for durable turns:
+   * - Turns that were `running` when the server exited are marked `interrupted`
+   *   and given an explicit recoverable assistant marker. They are NEVER
+   *   blindly re-executed because they may have already performed tool calls
+   *   with external side effects.
+   * - Turns that were `queued` (accepted & persisted, never started) are
+   *   re-enqueued in original FIFO order so no accepted prompt is lost.
+   */
+  async recoverPendingTurns(): Promise<{
+    recoveredQueued: number;
+    markedInterrupted: number;
+  }> {
+    if (!this.deps.listPendingTurnMessages) {
+      return { recoveredQueued: 0, markedInterrupted: 0 };
+    }
+
+    const pending = await this.deps.listPendingTurnMessages();
+    let recoveredQueued = 0;
+    let markedInterrupted = 0;
+
+    for (const msg of pending) {
+      const meta = (msg.metadata ?? {}) as Record<string, unknown>;
+      const turnState = meta.turnState;
+      const turnId =
+        typeof meta.turnId === "string" && meta.turnId.length > 0
+          ? meta.turnId
+          : crypto.randomUUID();
+
+      if (turnState === "running") {
+        await this.deps.markTurnState?.(msg.id, "interrupted", {
+          interruptedReason: "server_restart",
+          interruptedAt: new Date().toISOString(),
+        });
+        await this.deps.recordInterruptedTurn?.(msg.sessionId, msg, turnId);
+        markedInterrupted += 1;
+        continue;
+      }
+
+      if (turnState === "queued") {
+        const recoveredInput: SendMessageRequest = {
+          content: msg.content,
+          platform: msg.platform ?? "web",
+          ...(meta.turnMode === "chat" || meta.turnMode === "code" || meta.turnMode === "image"
+            ? { turnMode: meta.turnMode }
+            : {}),
+          ...(meta.modelTier === "local" || meta.modelTier === "cloud-fast"
+            ? { modelTier: meta.modelTier }
+            : {}),
+          ...(typeof meta.localModelId === "string" ? { localModelId: meta.localModelId } : {}),
+          ...(typeof meta.cloudModelId === "string" ? { cloudModelId: meta.cloudModelId } : {}),
+          ...(meta.context && typeof meta.context === "object"
+            ? { context: meta.context as SendMessageRequest["context"] }
+            : {}),
+          ...(Array.isArray(meta.attachments)
+            ? { attachments: meta.attachments as SendMessageRequest["attachments"] }
+            : {}),
+          ...(typeof meta.clientRequestId === "string"
+            ? { clientRequestId: meta.clientRequestId }
+            : {}),
+        };
+
+        this.pushToQueue(msg.sessionId, recoveredInput, turnId, {
+          persistedMessageId: msg.id,
+          enqueuedAtMs: Date.parse(msg.createdAt) || Date.now(),
+        });
+        recoveredQueued += 1;
+      }
+    }
+
+    return { recoveredQueued, markedInterrupted };
+  }
+
+  /**
    * Accepts a message for execution. Returns `false` when the session is being
    * stopped/truncated/deleted, in which case the caller should reject the request.
    */
@@ -161,17 +380,28 @@ export class SessionTurnQueue {
     // a DB read between their first busy check and this call.
     if (this.stopping.has(sessionId)) return false;
 
+    this.pushToQueue(sessionId, input, assistantMessageId);
+    return true;
+  }
+
+  private pushToQueue(
+    sessionId: string,
+    input: SendMessageRequest,
+    assistantMessageId: string,
+    options?: {
+      persistedMessageId?: string;
+      enqueuedAtMs?: number;
+    },
+  ): void {
     const queue = this.queued.get(sessionId) ?? [];
-    // Queued behind an active turn (or an earlier queued one): the user message
-    // is persisted only when this turn starts, so tell clients to keep their
-    // optimistic bubble and stay in the "running" state.
     const wasQueued = this.active.has(sessionId) || queue.length > 0;
     queue.push({
       sessionId,
       input,
       assistantMessageId,
+      persistedMessageId: options?.persistedMessageId,
       abortController: new AbortController(),
-      enqueuedAtMs: Date.now(),
+      enqueuedAtMs: options?.enqueuedAtMs ?? Date.now(),
       wasQueued,
     });
     this.queued.set(sessionId, queue);
@@ -184,7 +414,6 @@ export class SessionTurnQueue {
       });
     }
     this.startNext(sessionId);
-    return true;
   }
 
   /**
@@ -290,8 +519,13 @@ export class SessionTurnQueue {
     const droppedQueuedTurns = dropped.length > 0;
     if (droppedQueuedTurns) {
       this.queued.delete(sessionId);
-      // Their user messages were never persisted; clients must remove the
-      // matching optimistic bubbles.
+      const persistedIds = dropped
+        .map((turn) => turn.persistedMessageId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0);
+      if (persistedIds.length > 0 && this.deps.dropQueuedMessages) {
+        await this.deps.dropQueuedMessages(sessionId, persistedIds).catch(() => {});
+      }
+      // Drop matching optimistic bubbles on connected clients.
       this.deps.onQueueCleared?.(sessionId, dropped.length);
     }
 
@@ -372,25 +606,68 @@ export class SessionTurnQueue {
 
   private async runTurn(turn: QueuedTurn): Promise<void> {
     const session = await this.deps.getSession(turn.sessionId);
-    if (!session) return;
-    if (turn.abortController.signal.aborted) return;
+    if (!session) {
+      if (turn.persistedMessageId && this.deps.dropQueuedMessages) {
+        await this.deps.dropQueuedMessages(turn.sessionId, [turn.persistedMessageId]).catch(() => {});
+      }
+      return;
+    }
+    if (turn.abortController.signal.aborted) {
+      if (turn.persistedMessageId && this.deps.markTurnState) {
+        await this.deps.markTurnState(turn.persistedMessageId, "cancelled").catch(() => {});
+      }
+      return;
+    }
 
-    if (turn.appendUserMessageOverride) {
+    if (turn.persistedMessageId) {
+      await this.deps.markTurnState?.(turn.persistedMessageId, "running", {
+        startedAt: new Date().toISOString(),
+      });
+    } else if (turn.appendUserMessageOverride) {
       await turn.appendUserMessageOverride(session);
     } else {
       await this.deps.appendUserMessage(session, turn.input, turn.assistantMessageId);
     }
-    if (turn.abortController.signal.aborted) return;
+    if (turn.abortController.signal.aborted) {
+      if (turn.persistedMessageId && this.deps.markTurnState) {
+        await this.deps.markTurnState(turn.persistedMessageId, "cancelled").catch(() => {});
+      }
+      return;
+    }
 
-    if (turn.runTurnOverride) {
-      await turn.runTurnOverride(session, turn.assistantMessageId, turn.abortController.signal);
-    } else {
-      await this.deps.runTurn(
-        session,
-        turn.input,
-        turn.assistantMessageId,
-        turn.abortController.signal,
-      );
+    try {
+      if (turn.runTurnOverride) {
+        await turn.runTurnOverride(session, turn.assistantMessageId, turn.abortController.signal);
+      } else {
+        await this.deps.runTurn(
+          session,
+          turn.input,
+          turn.assistantMessageId,
+          turn.abortController.signal,
+        );
+      }
+      if (turn.persistedMessageId && this.deps.markTurnState) {
+        const finalState: DurableTurnState = turn.abortController.signal.aborted
+          ? "cancelled"
+          : "completed";
+        await this.deps
+          .markTurnState(turn.persistedMessageId, finalState, {
+            completedAt: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
+    } catch (err) {
+      if (turn.persistedMessageId && this.deps.markTurnState) {
+        const finalState: DurableTurnState = turn.abortController.signal.aborted
+          ? "cancelled"
+          : "failed";
+        await this.deps
+          .markTurnState(turn.persistedMessageId, finalState, {
+            completedAt: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
+      throw err;
     }
   }
 }

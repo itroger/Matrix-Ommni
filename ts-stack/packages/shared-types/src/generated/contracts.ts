@@ -169,7 +169,8 @@ export const SendMessageRequestSchema = z.object({
   "localModelId": z.string().min(1).optional(),
   "cloudModelId": z.string().min(1).optional(),
   "context": PromptContextSchema.optional(),
-  "attachments": z.array(ChatAttachmentSchema).max(10).optional()
+  "attachments": z.array(ChatAttachmentSchema).max(10).optional(),
+  "clientRequestId": z.string().min(1).max(128).optional()
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 
@@ -955,7 +956,10 @@ export const MemorySyncedPayloadSchema = z.object({
 export type MemorySyncedPayload = z.infer<typeof MemorySyncedPayloadSchema>;
 
 export const HeartbeatPayloadSchema = z.object({
-  "activeConnections": z.number().int().min(0)
+  "activeConnections": z.number().int().min(0),
+  "serverInstanceId": z.string().optional(),
+  "resyncRequired": z.boolean().optional(),
+  "resyncReason": z.enum(["server_restarted", "replay_window_expired"]).optional()
 });
 export type HeartbeatPayload = z.infer<typeof HeartbeatPayloadSchema>;
 

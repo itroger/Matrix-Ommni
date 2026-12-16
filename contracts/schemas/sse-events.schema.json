@@ -251,7 +251,19 @@
       "additionalProperties": false,
       "required": ["activeConnections"],
       "properties": {
-        "activeConnections": { "type": "integer", "minimum": 0 }
+        "activeConnections": { "type": "integer", "minimum": 0 },
+        "serverInstanceId": {
+          "type": "string",
+          "description": "Ephemeral ID generated on server boot so clients detect process restarts across reconnects."
+        },
+        "resyncRequired": {
+          "type": "boolean",
+          "description": "True when Last-Event-ID could not be replayed cleanly (restart or evicted replay window) and the client should reload session state."
+        },
+        "resyncReason": {
+          "type": "string",
+          "enum": ["server_restarted", "replay_window_expired"]
+        }
       }
     },
     "ErrorPayload": {

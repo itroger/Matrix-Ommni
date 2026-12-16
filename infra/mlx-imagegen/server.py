@@ -87,6 +87,9 @@ OUTPUT_DIR = Path(
     )
 ).expanduser()
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+THUMBS_DIR = OUTPUT_DIR / "thumbs"
+THUMBS_DIR.mkdir(parents=True, exist_ok=True)
+THUMB_MAX_EDGE = int(os.environ.get("MLX_IMAGE_THUMB_MAX_EDGE", "384"))
 
 # This server binds to loopback by default and has no auth; DNS rebinding or a
 # misconfigured proxy could otherwise route external traffic to it. Only
@@ -378,8 +381,31 @@ def _validate_reference_paths(image_paths: List[str]) -> List[Path]:
     return resolved
 
 
-def _save_result(image, prompt: str, generation_time: Optional[float] = None) -> dict:
-    """Persists a generated PIL image and builds the API response."""
+def _ensure_thumbnail(src_path: Path, filename: str) -> Optional[Path]:
+    """Creates a bounded-size thumbnail under THUMBS_DIR for fast inline preview."""
+    thumb_path = THUMBS_DIR / filename
+    if thumb_path.is_file():
+        return thumb_path
+    try:
+        from PIL import Image
+
+        Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+        with Image.open(str(src_path)) as img:
+            copy = img.copy()
+            copy.thumbnail((THUMB_MAX_EDGE, THUMB_MAX_EDGE))
+            copy.save(str(thumb_path), format="PNG", optimize=True)
+        return thumb_path
+    except Exception:
+        return None
+
+
+def _save_result(
+    image,
+    prompt: str,
+    generation_time: Optional[float] = None,
+    return_base64: Optional[bool] = None,
+) -> dict:
+    """Persists a generated PIL image (plus thumbnail) and builds the API response."""
     filename = "{}_{}_{}.png".format(
         datetime.now().strftime("%Y%m%d_%H%M%S"),
         uuid.uuid4().hex[:8],
@@ -387,22 +413,26 @@ def _save_result(image, prompt: str, generation_time: Optional[float] = None) ->
     )
     out_path = OUTPUT_DIR / filename
     image.save(str(out_path))
+    _ensure_thumbnail(out_path, filename)
     width, height = image.size
     rounded_time = round(generation_time, 3) if generation_time is not None else None
     payload = {
         "kind": "image",
+        "assetId": filename,
         "mimeType": "image/png",
         "filename": filename,
         "path": str(out_path),
         "url": f"/images/{filename}",
+        "thumbnailUrl": f"/images/{filename}/thumb",
         "width": width,
         "height": height,
         "prompt": prompt,
         "generation_time": rounded_time,
     }
-    if RETURN_BASE64:
-        # Inline base64 lets the agent tool result render without a second
-        # authenticated fetch; the file on disk remains the durable copy.
+    include_base64 = RETURN_BASE64 if return_base64 is None else return_base64
+    if include_base64:
+        # Inline base64 compatibility path; callers migrating to asset
+        # references can pass return_base64=false or set MLX_IMAGE_RETURN_BASE64=0.
         payload["data"] = base64.b64encode(out_path.read_bytes()).decode("ascii")
     return payload
 
@@ -431,6 +461,7 @@ class GenerationRequest(BaseModel):
     # with the PUP model before it reaches FLUX 3 Image Klein. True forces
     # upsampling (failures return 503), false sends the prompt as typed.
     upsample: Optional[bool] = None
+    return_base64: Optional[bool] = None
 
     @field_validator("prompt")
     @classmethod
@@ -477,6 +508,17 @@ def get_image(filename: str):
     if not path.is_file():
         raise HTTPException(status_code=404, detail="image not found")
     return FileResponse(path, media_type="image/png")
+
+
+@app.get("/images/{filename}/thumb")
+def get_image_thumb(filename: str):
+    if not _SAFE_FILENAME.match(filename) or not filename.endswith(".png"):
+        raise HTTPException(status_code=400, detail="invalid filename")
+    src_path = OUTPUT_DIR / filename
+    if not src_path.is_file():
+        raise HTTPException(status_code=404, detail="image not found")
+    thumb_path = _ensure_thumbnail(src_path, filename) or src_path
+    return FileResponse(thumb_path, media_type="image/png")
 
 
 class UpsampleRequest(BaseModel):
@@ -549,7 +591,12 @@ def create_image(req: GenerationRequest):
             height=height,
         )
         elapsed = time.perf_counter() - started
-        payload = _save_result(image, prompt, generation_time=elapsed)
+        payload = _save_result(
+            image,
+            prompt,
+            generation_time=elapsed,
+            return_base64=req.return_base64,
+        )
         payload["final_prompt"] = final_prompt
         payload["upsampled"] = upsample_enabled
         return payload
@@ -605,7 +652,12 @@ def edit_image(req: EditRequest):
             **kwargs,
         )
         elapsed = time.perf_counter() - started
-        payload = _save_result(image, prompt, generation_time=elapsed)
+        payload = _save_result(
+            image,
+            prompt,
+            generation_time=elapsed,
+            return_base64=req.return_base64,
+        )
         payload["final_prompt"] = final_prompt
         payload["upsampled"] = upsample_enabled
         return payload

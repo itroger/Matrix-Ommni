@@ -1,0 +1,303 @@
+import { describe, expect, test } from "bun:test";
+import type { Message, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import {
+  type DurableTurnState,
+  SessionTurnQueue,
+  type TurnQueueDeps,
+} from "../src/turns/turn-queue.ts";
+
+interface Deferred<T = void> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function deferred<T = void>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeSession(id: string): Session {
+  const now = new Date().toISOString();
+  return {
+    id,
+    mode: "chat",
+    title: `Session ${id}`,
+    workspacePath: null,
+    mastraThreadId: id,
+    opencodeSessionId: null,
+    modelTier: "local",
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+function createDurableHarness() {
+  const sessions = new Map<string, Session>([
+    ["sess-1", makeSession("sess-1")],
+    ["sess-2", makeSession("sess-2")],
+  ]);
+  const dbMessages: Message[] = [];
+  const executed: string[] = [];
+  const gates = new Map<string, Deferred<void>>();
+  let idSeq = 0;
+
+  const makeDeps = (): TurnQueueDeps => ({
+    getSession: async (sessionId) => sessions.get(sessionId) ?? null,
+    appendUserMessage: async () => {
+      throw new Error("appendUserMessage should not be called for durably persisted turns");
+    },
+    persistQueuedMessage: async (session, input, turnId, clientRequestId) => {
+      idSeq += 1;
+      const msg: Message = {
+        id: `msg-${idSeq}`,
+        sessionId: session.id,
+        role: "user",
+        mode: "chat",
+        platform: input.platform ?? "web",
+        content: input.content,
+        metadata: {
+          engine: "mastra",
+          turnId,
+          turnState: "queued" as DurableTurnState,
+          ...(clientRequestId ? { clientRequestId } : {}),
+          ...(input.modelTier ? { modelTier: input.modelTier } : {}),
+        },
+        createdAt: new Date(Date.now() + idSeq).toISOString(),
+      };
+      dbMessages.push(msg);
+      return { id: msg.id };
+    },
+    markTurnState: async (messageId, state, extra) => {
+      const msg = dbMessages.find((m) => m.id === messageId);
+      if (msg) {
+        msg.metadata = { ...(msg.metadata ?? {}), turnState: state, ...(extra ?? {}) };
+      }
+    },
+    dropQueuedMessages: async (sessionId, ids) => {
+      const idSet = new Set(ids);
+      for (let i = dbMessages.length - 1; i >= 0; i -= 1) {
+        const m = dbMessages[i]!;
+        if (m.sessionId === sessionId && idSet.has(m.id)) {
+          dbMessages.splice(i, 1);
+        }
+      }
+    },
+    findByClientRequestId: async (sessionId, clientRequestId) => {
+      const found = dbMessages.find(
+        (m) =>
+          m.sessionId === sessionId &&
+          m.role === "user" &&
+          m.metadata?.clientRequestId === clientRequestId,
+      );
+      if (!found) return null;
+      return {
+        turnId: String(found.metadata?.turnId ?? found.id),
+        messageId: found.id,
+      };
+    },
+    listPendingTurnMessages: async () =>
+      dbMessages.filter(
+        (m) =>
+          m.role === "user" &&
+          (m.metadata?.turnState === "queued" || m.metadata?.turnState === "running"),
+      ),
+    recordInterruptedTurn: async (sessionId, userMessage, turnId) => {
+      const exists = dbMessages.some(
+        (m) =>
+          m.sessionId === sessionId &&
+          m.role === "assistant" &&
+          m.metadata?.turnId === turnId,
+      );
+      if (exists) return;
+      idSeq += 1;
+      dbMessages.push({
+        id: `msg-${idSeq}`,
+        sessionId,
+        role: "assistant",
+        mode: userMessage.mode,
+        content: "",
+        metadata: {
+          engine: "mastra",
+          turnId,
+          interrupted: true,
+          recoverable: true,
+          error: { type: "server_restart", message: "Interrupted by server restart" },
+        },
+        createdAt: new Date().toISOString(),
+      });
+    },
+    runTurn: async (session, input, _assistantMessageId, signal) => {
+      executed.push(`${session.id}:${input.content}`);
+      const gate = deferred();
+      gates.set(`${session.id}:${input.content}`, gate);
+      await new Promise<void>((resolve) => {
+        const onAbort = () => resolve();
+        signal.addEventListener("abort", onAbort, { once: true });
+        void gate.promise.then(() => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        });
+      });
+      if (signal.aborted) throw new Error("aborted");
+    },
+    onTurnError: () => {},
+    onSessionIdle: () => {},
+  });
+
+  return { sessions, dbMessages, executed, gates, makeDeps };
+}
+
+describe("SessionTurnQueue durable persistence, idempotency, and crash recovery", () => {
+  test("persists queued messages before enqueueDurable resolves and transitions states", async () => {
+    const h = createDurableHarness();
+    const queue = new SessionTurnQueue(h.makeDeps());
+    const s1 = h.sessions.get("sess-1")!;
+
+    const r1 = await queue.enqueueDurable(s1, { content: "first", platform: "web" }, "turn-1");
+    expect(r1).toEqual({ accepted: true, messageId: "turn-1" });
+    // Second prompt queues behind active turn and MUST already be persisted in DB
+    const r2 = await queue.enqueueDurable(s1, { content: "second", platform: "web" }, "turn-2");
+    expect(r2).toEqual({ accepted: true, messageId: "turn-2" });
+
+    expect(h.dbMessages.length).toBe(2);
+    expect(h.dbMessages[1]!.metadata?.turnState).toBe("queued");
+
+    await tick();
+    expect(h.dbMessages[0]!.metadata?.turnState).toBe("running");
+    expect(h.dbMessages[1]!.metadata?.turnState).toBe("queued");
+
+    h.gates.get("sess-1:first")?.resolve();
+    await tick();
+    expect(h.dbMessages[0]!.metadata?.turnState).toBe("completed");
+    expect(h.dbMessages[1]!.metadata?.turnState).toBe("running");
+
+    h.gates.get("sess-1:second")?.resolve();
+    await tick();
+    expect(h.dbMessages[1]!.metadata?.turnState).toBe("completed");
+  });
+
+  test("deduplicates sequential and concurrent retries with the same clientRequestId", async () => {
+    const h = createDurableHarness();
+    const queue = new SessionTurnQueue(h.makeDeps());
+    const s1 = h.sessions.get("sess-1")!;
+
+    const req: SendMessageRequest = {
+      content: "idempotent hello",
+      platform: "ios",
+      clientRequestId: "req-abc-123",
+    };
+
+    // Fire two concurrent identical requests
+    const [a, b] = await Promise.all([
+      queue.enqueueDurable(s1, req, "turn-a"),
+      queue.enqueueDurable(s1, req, "turn-b"),
+    ]);
+
+    expect(a.accepted).toBe(true);
+    expect(b.accepted).toBe(true);
+    expect(b.deduplicated).toBe(true);
+    expect(b.messageId).toBe(a.messageId);
+    expect(h.dbMessages.length).toBe(1);
+
+    // Sequential retry after DB write completes
+    const c = await queue.enqueueDurable(s1, req, "turn-c");
+    expect(c).toEqual({
+      accepted: true,
+      deduplicated: true,
+      messageId: a.messageId,
+    });
+    expect(h.dbMessages.length).toBe(1);
+
+    await tick();
+    expect(h.executed).toEqual(["sess-1:idempotent hello"]);
+    h.gates.get("sess-1:idempotent hello")?.resolve();
+  });
+
+  test("recovers queued turns in FIFO order after server restart and marks running turns interrupted without re-running them", async () => {
+    const h = createDurableHarness();
+    const queueBeforeCrash = new SessionTurnQueue(h.makeDeps());
+    const s1 = h.sessions.get("sess-1")!;
+    const s2 = h.sessions.get("sess-2")!;
+
+    // Turn 1 starts running on sess-1; Turn 2 & Turn 3 stay queued behind it.
+    // Turn 4 is queued on sess-2 (simulated crash before it started).
+    await queueBeforeCrash.enqueueDurable(s1, { content: "side-effect-turn", platform: "web" }, "t-1");
+    await tick();
+    await queueBeforeCrash.enqueueDurable(s1, { content: "queued-1", platform: "web" }, "t-2");
+    await queueBeforeCrash.enqueueDurable(s1, { content: "queued-2", platform: "web" }, "t-3");
+
+    // Directly insert a queued message for sess-2 to simulate another session's queued turn
+    h.dbMessages.push({
+      id: "msg-s2-q1",
+      sessionId: s2.id,
+      role: "user",
+      mode: "chat",
+      platform: "cli",
+      content: "other-session-queued",
+      metadata: { engine: "mastra", turnId: "t-s2-1", turnState: "queued" },
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+    });
+
+    // Simulate server restart: brand new SessionTurnQueue instance, empty in-memory state
+    h.executed.length = 0;
+    const queueAfterRestart = new SessionTurnQueue(h.makeDeps());
+    const summary = await queueAfterRestart.recoverPendingTurns();
+
+    expect(summary).toEqual({ recoveredQueued: 3, markedInterrupted: 1 });
+
+    // Running turn MUST be marked interrupted with an assistant recovery record, NEVER re-run
+    const t1User = h.dbMessages.find((m) => m.metadata?.turnId === "t-1" && m.role === "user");
+    const t1Assistant = h.dbMessages.find(
+      (m) => m.metadata?.turnId === "t-1" && m.role === "assistant",
+    );
+    expect(t1User?.metadata?.turnState).toBe("interrupted");
+    expect(t1Assistant?.metadata?.interrupted).toBe(true);
+    expect(t1Assistant?.metadata?.recoverable).toBe(true);
+
+    await tick();
+    // Side-effectful running turn was NOT re-executed; queued-1 on sess-1 and
+    // other-session-queued on sess-2 both start concurrently!
+    expect(h.executed).not.toContain("sess-1:side-effect-turn");
+    expect(h.executed).toContain("sess-1:queued-1");
+    expect(h.executed).toContain("sess-2:other-session-queued");
+    expect(h.executed).not.toContain("sess-1:queued-2");
+
+    // Completing queued-1 starts queued-2 in FIFO order
+    h.gates.get("sess-1:queued-1")?.resolve();
+    await tick();
+    expect(h.executed).toContain("sess-1:queued-2");
+
+    h.gates.get("sess-1:queued-2")?.resolve();
+    h.gates.get("sess-2:other-session-queued")?.resolve();
+    await tick();
+  });
+
+  test("abort deletes persisted unstarted queued messages so they do not resurrect on restart", async () => {
+    const h = createDurableHarness();
+    const queue = new SessionTurnQueue(h.makeDeps());
+    const s1 = h.sessions.get("sess-1")!;
+
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+    await queue.enqueueDurable(s1, { content: "drop-me", platform: "web" }, "t-b");
+    expect(h.dbMessages.length).toBe(2);
+
+    await queue.abort("sess-1");
+    await tick();
+
+    // Queued message was removed from DB; active message was marked cancelled
+    expect(h.dbMessages.some((m) => m.content === "drop-me")).toBe(false);
+    const activeMsg = h.dbMessages.find((m) => m.content === "active");
+    expect(activeMsg?.metadata?.turnState).toBe("cancelled");
+  });
+});

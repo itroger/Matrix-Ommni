@@ -19,6 +19,8 @@ export interface ImageGenRequest {
    * before it reaches the image model. Undefined = server default (on).
    */
   upsample?: boolean;
+  /** Override whether mlx-imagegen embeds inline base64 PNG bytes. */
+  returnBase64?: boolean;
 }
 
 export interface ImageGenEditRequest extends ImageGenRequest {
@@ -28,12 +30,17 @@ export interface ImageGenEditRequest extends ImageGenRequest {
 
 export interface ImageGenResult {
   kind: "image";
+  /** Managed asset identifier (safe filename in local image store). */
+  assetId?: string;
   mimeType: string;
-  /** Base64 PNG bytes; lets tool results render inline without a second fetch. */
+  /** Legacy inline base64 PNG bytes; omitted when asset-reference mode is active. */
   data?: string;
   filename: string;
   path: string;
+  /** On-demand full image URL (Matrix asset endpoint). */
   url: string;
+  /** Fast inline preview thumbnail URL (Matrix asset endpoint). */
+  thumbnailUrl?: string;
   width: number;
   height: number;
   /** The prompt as the caller wrote it. */
@@ -68,12 +75,15 @@ export class ImageGenProvider {
   private readonly baseUrl: string;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly assetBasePath: string;
   private lastHealthError: string | undefined;
 
   constructor(config?: Partial<CoreConfig>) {
     this.baseUrl = (config?.IMAGEGEN_BASE_URL ?? "http://127.0.0.1:8082").replace(/\/+$/, "");
     this.model = config?.IMAGEGEN_MODEL ?? "mlx-community/flux-3-image-klein-bf16";
     this.timeoutMs = config?.IMAGEGEN_TIMEOUT_MS ?? 600_000;
+    const prefix = (config?.MASTRA_API_PREFIX ?? "/api/mastra").replace(/\/+$/, "");
+    this.assetBasePath = `${prefix}/matrix/assets`;
   }
 
   getInfo(): ImageGenInfo {
@@ -110,6 +120,7 @@ export class ImageGenProvider {
       ...(request.steps !== undefined ? { steps: request.steps } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
       ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
+      ...(request.returnBase64 !== undefined ? { return_base64: request.returnBase64 } : {}),
     });
   }
 
@@ -122,6 +133,7 @@ export class ImageGenProvider {
       ...(request.steps !== undefined ? { steps: request.steps } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
       ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
+      ...(request.returnBase64 !== undefined ? { return_base64: request.returnBase64 } : {}),
     });
   }
 
@@ -190,6 +202,16 @@ export class ImageGenProvider {
     const result = payload.data?.[0];
     if (!result) {
       throw new Error("Image generation returned no image payload");
+    }
+    const assetId = result.assetId || result.filename;
+    if (assetId) {
+      const encoded = encodeURIComponent(assetId);
+      return {
+        ...result,
+        assetId,
+        url: `${this.assetBasePath}/${encoded}`,
+        thumbnailUrl: `${this.assetBasePath}/${encoded}/thumb`,
+      };
     }
     return result;
   }

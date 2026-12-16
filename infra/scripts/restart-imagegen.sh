@@ -16,9 +16,11 @@ PORT="${MLX_IMAGE_PORT:-8082}"
 PID_FILE="$LOG_DIR/mlx-imagegen.pid"
 LOG_FILE="$LOG_DIR/mlx-imagegen.log"
 
-if ! python3 -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
-  echo "✗ mlx-vlm (with FLUX 3 pipeline) is not installed in the current python3."
-  echo "  Install with: pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt"
+MATRIX_PYTHON_BIN="$(resolve_matrix_python)"
+if ! "$MATRIX_PYTHON_BIN" -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2>&1; then
+  echo "✗ mlx-vlm (with FLUX 3 pipeline) is not installed in $MATRIX_PYTHON_BIN."
+  echo "  Install with: uv sync --project $ROOT_DIR/infra --extra imagegen"
+  echo "  (Legacy fallback: pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt)"
   exit 1
 fi
 
@@ -30,7 +32,7 @@ force_stop_port "$PORT" 15 || {
 }
 
 echo "Starting mlx-imagegen on :${PORT} (model: ${MLX_IMAGE_MODEL:-mlx-community/flux-3-image-klein-bf16}, pup: ${MLX_IMAGE_PUP_MODEL:-mlx-community/flux-3-image-klein-pup-4bit})..."
-nohup python3 "$ROOT_DIR/infra/mlx-imagegen/server.py" >>"$LOG_FILE" 2>&1 &
+nohup "$MATRIX_PYTHON_BIN" "$ROOT_DIR/infra/mlx-imagegen/server.py" >>"$LOG_FILE" 2>&1 &
 echo $! >"$PID_FILE"
 
 # The model loads lazily, so /health answers within seconds even though the

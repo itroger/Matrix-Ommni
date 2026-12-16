@@ -11,16 +11,44 @@ export type { ActiveStreamSnapshot, ActiveStreamToolSnapshot };
 export type SSEListener = (event: OmniSSEEvent) => void;
 
 /**
- * Event ids are `${Date.now()}-${sequence}`. Heartbeats consume sequence
- * numbers without being stored in the replay history, so resuming from a
- * heartbeat id (or any evicted id) must fall back to "every buffered event
- * newer than that sequence" instead of giving up on replay.
+ * Event ids are `${instanceId}-${Date.now()}-${sequence}` (legacy format:
+ * `${Date.now()}-${sequence}`). Heartbeats consume sequence numbers without
+ * being stored in the replay history, so resuming from a heartbeat id must
+ * fall back to sequence comparison when the instance matches.
  */
-function eventSequence(eventId: string): number | null {
-  const separator = eventId.lastIndexOf("-");
-  if (separator === -1) return null;
-  const sequence = Number(eventId.slice(separator + 1));
-  return Number.isSafeInteger(sequence) ? sequence : null;
+function parseEventId(eventId: string): { instanceId: string | null; sequence: number } | null {
+  const lastDash = eventId.lastIndexOf("-");
+  if (lastDash === -1) return null;
+  const sequence = Number(eventId.slice(lastDash + 1));
+  if (!Number.isSafeInteger(sequence) || sequence < 0) return null;
+
+  const prefix = eventId.slice(0, lastDash);
+  const firstDash = prefix.indexOf("-");
+  if (firstDash === -1) {
+    // Legacy format: `${timestamp}-${sequence}`
+    return { instanceId: null, sequence };
+  }
+  const instanceId = prefix.slice(0, firstDash);
+  return { instanceId: instanceId || null, sequence };
+}
+
+export type SSEResyncReason = "server_restarted" | "replay_window_expired";
+
+export interface SSESubscribeResult {
+  unsubscribe: () => void;
+  replayedCount: number;
+  resyncRequired: boolean;
+  resyncReason?: SSEResyncReason;
+}
+
+export interface SSEEventBusOptions {
+  maxHistory?: number;
+  maxActiveStreams?: number;
+  activeStreamTtlMs?: number;
+  maxSubscribers?: number;
+  maxPartsPerStream?: number;
+  maxDiffsPerStream?: number;
+  instanceId?: string;
 }
 
 // ActiveStreamToolSnapshot / ActiveStreamSnapshot come from the generated
@@ -45,10 +73,49 @@ export class SSEEventBus {
   private readonly history: OmniSSEEvent[] = [];
   private readonly activeStreams = new Map<string, ActiveStreamSnapshot>();
   private readonly maxHistory: number;
+  private readonly maxActiveStreams: number;
+  private readonly activeStreamTtlMs: number;
+  private readonly maxSubscribers: number;
+  private readonly maxPartsPerStream: number;
+  private readonly maxDiffsPerStream: number;
+  private readonly instanceId: string;
   private sequence = 0;
 
-  constructor(maxHistory = 500) {
-    this.maxHistory = maxHistory;
+  constructor(maxHistoryOrOptions: number | SSEEventBusOptions = 500) {
+    const opts: SSEEventBusOptions =
+      typeof maxHistoryOrOptions === "number"
+        ? { maxHistory: maxHistoryOrOptions }
+        : maxHistoryOrOptions;
+    this.maxHistory = Math.max(1, opts.maxHistory ?? 500);
+    this.maxActiveStreams = Math.max(1, opts.maxActiveStreams ?? 100);
+    this.activeStreamTtlMs = Math.max(1_000, opts.activeStreamTtlMs ?? 30 * 60 * 1_000);
+    this.maxSubscribers = Math.max(1, opts.maxSubscribers ?? 500);
+    this.maxPartsPerStream = Math.max(10, opts.maxPartsPerStream ?? 500);
+    this.maxDiffsPerStream = Math.max(10, opts.maxDiffsPerStream ?? 200);
+    this.instanceId = opts.instanceId ?? crypto.randomUUID().slice(0, 8);
+  }
+
+  getInstanceId(): string {
+    return this.instanceId;
+  }
+
+  /** Removes stale active stream snapshots that exceeded TTL or capacity. */
+  pruneStaleStreams(nowMs = Date.now()): number {
+    let removed = 0;
+    for (const [sid, snap] of this.activeStreams) {
+      const updatedMs = Date.parse(snap.updatedAt);
+      if (Number.isFinite(updatedMs) && nowMs - updatedMs > this.activeStreamTtlMs) {
+        this.activeStreams.delete(sid);
+        removed += 1;
+      }
+    }
+    while (this.activeStreams.size > this.maxActiveStreams) {
+      const oldestKey = this.activeStreams.keys().next().value;
+      if (!oldestKey) break;
+      this.activeStreams.delete(oldestKey);
+      removed += 1;
+    }
+    return removed;
   }
 
   getActiveStream(sessionId: string): ActiveStreamSnapshot | null {
@@ -96,6 +163,7 @@ export class SSEEventBus {
     const { sessionId } = event;
     switch (event.type) {
       case "message.started": {
+        this.pruneStaleStreams();
         this.activeStreams.set(sessionId, {
           sessionId,
           messageId: event.payload.messageId,
@@ -122,7 +190,7 @@ export class SSEEventBus {
         const incoming = event.payload.part;
         const index = snap.parts.findIndex((part) => part.partId === incoming.partId);
         if (index === -1) {
-          snap.parts.push(incoming);
+          pushBounded(snap.parts, incoming, this.maxPartsPerStream);
         } else {
           snap.parts[index] = incoming;
         }
@@ -136,11 +204,15 @@ export class SSEEventBus {
         if (part && (part.kind === "text" || part.kind === "reasoning")) {
           part.text += event.payload.delta;
         } else if (!part) {
-          snap.parts.push({
-            kind: event.payload.kind,
-            partId: event.payload.partId,
-            text: event.payload.delta,
-          });
+          pushBounded(
+            snap.parts,
+            {
+              kind: event.payload.kind,
+              partId: event.payload.partId,
+              text: event.payload.delta,
+            },
+            this.maxPartsPerStream,
+          );
         }
         snap.updatedAt = event.timestamp;
         break;
@@ -151,7 +223,7 @@ export class SSEEventBus {
         snap.diffs = [
           event.payload,
           ...snap.diffs.filter((d) => d.filePath !== event.payload.filePath),
-        ];
+        ].slice(0, this.maxDiffsPerStream);
         snap.updatedAt = event.timestamp;
         break;
       }
@@ -175,7 +247,7 @@ export class SSEEventBus {
 
   nextEventId(): string {
     this.sequence += 1;
-    return `${Date.now()}-${this.sequence}`;
+    return `${this.instanceId}-${Date.now()}-${this.sequence}`;
   }
 
   emit<T extends OmniSSEEvent["type"]>(
@@ -195,17 +267,104 @@ export class SSEEventBus {
 
     pushBounded(this.history, event, this.maxHistory);
 
+    const deadSubscribers: string[] = [];
     for (const sub of this.subscribers.values()) {
       if (sub.sessionId === null || sub.sessionId === sessionId) {
         try {
           sub.listener(event);
         } catch {
-          // Subscriber stream closed; cleanup happens on abort
+          // Listener failed synchronously; evict dead subscriber immediately.
+          deadSubscribers.push(sub.id);
+        }
+      }
+    }
+    for (const deadId of deadSubscribers) {
+      this.subscribers.delete(deadId);
+    }
+
+    return event;
+  }
+
+  subscribeWithReplay(
+    sessionId: string | null,
+    listener: SSEListener,
+    lastEventId?: string | null,
+  ): SSESubscribeResult {
+    // Evict oldest subscriber if we exceed the safety cap so leaked sockets
+    // cannot grow memory without bound.
+    while (this.subscribers.size >= this.maxSubscribers) {
+      const oldestId = this.subscribers.keys().next().value;
+      if (!oldestId) break;
+      this.subscribers.delete(oldestId);
+    }
+
+    const id = crypto.randomUUID();
+    this.subscribers.set(id, { id, sessionId, listener });
+
+    let replayedCount = 0;
+    let resyncRequired = false;
+    let resyncReason: SSEResyncReason | undefined;
+
+    if (lastEventId) {
+      const parsedLast = parseEventId(lastEventId);
+      if (parsedLast?.instanceId && parsedLast.instanceId !== this.instanceId) {
+        // Server restarted with a new instanceId: replay buffer belongs to a
+        // fresh process, so instruct the client to reload persisted state.
+        resyncRequired = true;
+        resyncReason = "server_restarted";
+      } else {
+        const idx = this.history.findIndex((evt) => evt.eventId === lastEventId);
+        let missed: OmniSSEEvent[] = [];
+
+        if (idx !== -1) {
+          missed = this.history.slice(idx + 1);
+        } else if (parsedLast !== null) {
+          const oldestBuffered = this.history[0];
+          const oldestSeq = oldestBuffered ? parseEventId(oldestBuffered.eventId)?.sequence : null;
+          // If the client's sequence is strictly older than the oldest event in
+          // the ring buffer (more than 1 behind), at least one event was evicted.
+          if (
+            oldestSeq !== null &&
+            oldestSeq !== undefined &&
+            parsedLast.sequence < oldestSeq - 1 &&
+            this.history.length >= this.maxHistory
+          ) {
+            resyncRequired = true;
+            resyncReason = "replay_window_expired";
+          } else if (parsedLast.sequence > this.sequence) {
+            // Sequence from a previous process with legacy id format
+            resyncRequired = true;
+            resyncReason = "server_restarted";
+          } else {
+            missed = this.history.filter((evt) => {
+              const parsedEvt = parseEventId(evt.eventId);
+              return parsedEvt !== null && parsedEvt.sequence > parsedLast.sequence;
+            });
+          }
+        }
+
+        for (const evt of missed) {
+          if (sessionId === null || evt.sessionId === sessionId) {
+            try {
+              listener(evt);
+              replayedCount += 1;
+            } catch {
+              this.subscribers.delete(id);
+              break;
+            }
+          }
         }
       }
     }
 
-    return event;
+    return {
+      unsubscribe: () => {
+        this.subscribers.delete(id);
+      },
+      replayedCount,
+      resyncRequired,
+      ...(resyncReason ? { resyncReason } : {}),
+    };
   }
 
   subscribe(
@@ -213,37 +372,7 @@ export class SSEEventBus {
     listener: SSEListener,
     lastEventId?: string | null,
   ): () => void {
-    const id = crypto.randomUUID();
-    this.subscribers.set(id, { id, sessionId, listener });
-
-    if (lastEventId) {
-      const idx = this.history.findIndex((evt) => evt.eventId === lastEventId);
-      const lastSequence = idx === -1 ? eventSequence(lastEventId) : null;
-
-      const missed =
-        idx !== -1
-          ? this.history.slice(idx + 1)
-          : lastSequence === null
-            ? []
-            : this.history.filter((evt) => {
-                const sequence = eventSequence(evt.eventId);
-                return sequence !== null && sequence > lastSequence;
-              });
-
-      for (const evt of missed) {
-        if (sessionId === null || evt.sessionId === sessionId) {
-          try {
-            listener(evt);
-          } catch {
-            // Subscriber stream closed during replay; cleanup happens on abort
-          }
-        }
-      }
-    }
-
-    return () => {
-      this.subscribers.delete(id);
-    };
+    return this.subscribeWithReplay(sessionId, listener, lastEventId).unsubscribe;
   }
 
   activeConnectionCount(): number {

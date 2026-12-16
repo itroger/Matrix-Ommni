@@ -24,9 +24,9 @@ function buildTestConfig(overrides: Record<string, string | undefined> = {}) {
 }
 
 describe("@mastra/deployer-* pluggable factory", () => {
-  test("returns undefined and self-hosted-hono metadata when MASTRA_DEPLOYER=none", () => {
+  test("returns undefined and self-hosted-hono metadata when MASTRA_DEPLOYER=none", async () => {
     const config = buildTestConfig({ MASTRA_DEPLOYER: "none" });
-    expect(createMastraDeployer(config)).toBeUndefined();
+    expect(await createMastraDeployer(config)).toBeUndefined();
     const info = describeMastraDeployer(config);
     expect(info.kind).toBe("none");
     expect(info.configured).toBe(false);
@@ -34,7 +34,7 @@ describe("@mastra/deployer-* pluggable factory", () => {
     expect(info.runtime).toBe("self-hosted-hono");
   });
 
-  test("creates VercelDeployer with configured options", () => {
+  test("creates VercelDeployer with configured options", async () => {
     const config = buildTestConfig({
       MASTRA_DEPLOYER: "vercel",
       MASTRA_DEPLOYER_VERCEL_MAX_DURATION: "120",
@@ -42,7 +42,7 @@ describe("@mastra/deployer-* pluggable factory", () => {
       MASTRA_DEPLOYER_VERCEL_REGIONS: "iad1, sfo1",
       MASTRA_DEPLOYER_VERCEL_STUDIO: "true",
     });
-    const deployer = createMastraDeployer(config);
+    const deployer = await createMastraDeployer(config);
     expect(deployer).toBeInstanceOf(VercelDeployer);
 
     const info = describeMastraDeployer(config);
@@ -57,13 +57,13 @@ describe("@mastra/deployer-* pluggable factory", () => {
     });
   });
 
-  test("creates CloudflareDeployer with configured name & compatibility_date", () => {
+  test("creates CloudflareDeployer with configured name & compatibility_date", async () => {
     const config = buildTestConfig({
       MASTRA_DEPLOYER: "cloudflare",
       MASTRA_DEPLOYER_CLOUDFLARE_NAME: "matrix-edge-worker",
       MASTRA_DEPLOYER_CLOUDFLARE_COMPATIBILITY_DATE: "2026-01-15",
     });
-    const deployer = createMastraDeployer(config);
+    const deployer = await createMastraDeployer(config);
     expect(deployer).toBeInstanceOf(CloudflareDeployer);
 
     const info = describeMastraDeployer(config);
@@ -76,12 +76,12 @@ describe("@mastra/deployer-* pluggable factory", () => {
     });
   });
 
-  test("creates NetlifyDeployer with serverless or edge target", () => {
+  test("creates NetlifyDeployer with serverless or edge target", async () => {
     const config = buildTestConfig({
       MASTRA_DEPLOYER: "netlify",
       MASTRA_DEPLOYER_NETLIFY_TARGET: "edge",
     });
-    const deployer = createMastraDeployer(config);
+    const deployer = await createMastraDeployer(config);
     expect(deployer).toBeInstanceOf(NetlifyDeployer);
 
     const info = describeMastraDeployer(config);

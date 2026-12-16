@@ -12,18 +12,31 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BUN_VERSION: "1.4.5"
+
 jobs:
   infra-lint:
-    name: Python & Shell syntax checks
+    name: Python, uv config & Shell checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Python syntax check
-        run: python3 -m py_compile infra/mlx-embeddings/server.py infra/mlx-imagegen/server.py
+        run: |
+          python3 -m py_compile \
+            infra/common/security.py \
+            infra/mlx-embeddings/server.py \
+            infra/mlx-imagegen/server.py
 
-      - name: Shell syntax check
-        run: bash -n infra/scripts/*.sh
+      - name: Python infra unit tests
+        run: python3 -m unittest discover -s infra/tests -v
+
+      - name: Shell syntax check (per-file)
+        run: |
+          for script in infra/scripts/*.sh apple-stack/macOS-App/Plugins/build-webview-bundle.sh; do
+            bash -n "$script" || exit 1
+          done
 
       - name: ShellCheck
         run: |
@@ -39,7 +52,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Regenerate TS & Swift from contracts/schemas and compare
         run: bun contracts/codegen/generate.ts --check
@@ -55,7 +68,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4
@@ -102,7 +115,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install PostgreSQL 16 + pgvector
         run: brew install postgresql@16 pgvector
@@ -171,7 +184,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4
@@ -198,3 +211,20 @@ jobs:
       - name: Build macOS App (SwiftPM)
         working-directory: apple-stack/macOS-App
         run: swift build
+
+  ios-simulator:
+    name: iOS Simulator build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build MatrixAgentIOS for iOS Simulator
+        working-directory: apple-stack/iOS-App
+        run: |
+          xcodebuild \
+            -project MatrixAgentIOS.xcodeproj \
+            -scheme MatrixAgentIOS \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build

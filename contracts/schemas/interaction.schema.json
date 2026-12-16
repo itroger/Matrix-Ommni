@@ -124,7 +124,13 @@
           "description": "Explicit cloud model id (DeepSeek catalog) when `modelTier` is `cloud-fast`. Falls back to the configured default when omitted or unknown."
         },
         "context": { "$ref": "#/$defs/PromptContext" },
-        "attachments": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/ChatAttachment" } }
+        "attachments": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/ChatAttachment" } },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Optional client-generated idempotency key to prevent duplicate messages on network retry."
+        }
       }
     },
     "CreateSessionRequest": {

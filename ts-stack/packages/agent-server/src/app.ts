@@ -1,3 +1,4 @@
+import { registerAssetRoutes } from "./routes/asset-routes.ts";
 import { registerCapabilityRoutes } from "./routes/capability-routes.ts";
 import type { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
@@ -86,6 +87,7 @@ export interface AgentServerRuntime {
   loggerBundle: MatrixMastraLoggerBundle;
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
+  turns: SessionTurnQueue;
   voiceEngine: MatrixVoiceEngine;
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine: MatrixChatWorkspaceEngine;
@@ -151,7 +153,15 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   const authResolution = resolveLocalAuthToken(configuredToken);
   const tokenPersisted = authResolution.persisted && authResolution.token.length > 0;
 
-  const deployer = createMastraDeployer(config);
+  // Cloud deployers are loaded lazily only when MASTRA_DEPLOYER !== "none" so
+  // default local Bun + Hono startup never imports cloud bundler packages.
+  let resolvedDeployer: IDeployer | undefined;
+  const deployerReady =
+    config.MASTRA_DEPLOYER !== "none"
+      ? createMastraDeployer(config).then((d) => {
+          resolvedDeployer = d;
+        })
+      : Promise.resolve();
   const observability = createMatrixObservability(config);
   const loggerBundle = createMatrixMastraLogger(config);
   const authProvider = createMatrixMastraAuth({
@@ -170,7 +180,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     storage: memoryEngine.getStorage(),
     mcpHub,
-    deployer,
     observability,
     authProvider,
     loggerBundle,
@@ -256,9 +265,10 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     discardPartialOnStop,
   });
 
-  // One engine turn per session at a time. Follow-up prompts are queued instead
-  // of racing the previous turn on the same session (which would interleave
-  // streams or race Mastra memory updates).
+  // One engine turn per session at a time. Follow-up prompts are durably
+  // persisted to `messages` with `metadata.turnState = "queued"` BEFORE HTTP
+  // 202 is returned, so accepted prompts survive server restarts without
+  // racing the active turn or Mastra memory updates.
   const turns = new SessionTurnQueue({
     getSession: (sessionId) => store.getSession(sessionId),
     appendUserMessage: async (session, input, turnId) => {
@@ -273,9 +283,76 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         metadata: {
           engine: "mastra",
           turnId,
+          turnState: "running",
           turnMode: input.turnMode ?? "chat",
+          ...(input.modelTier ? { modelTier: input.modelTier } : {}),
+          ...(input.localModelId ? { localModelId: input.localModelId } : {}),
+          ...(input.cloudModelId ? { cloudModelId: input.cloudModelId } : {}),
           ...(input.context ? { context: input.context } : {}),
           ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+          ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
+        },
+      });
+    },
+    persistQueuedMessage: async (session, input, turnId, clientRequestId) => {
+      const persisted = await store.appendMessage({
+        sessionId: session.id,
+        role: "user",
+        mode: routeTurn(input).mode,
+        platform: input.platform,
+        content: input.content,
+        metadata: {
+          engine: "mastra",
+          turnId,
+          turnState: "queued",
+          enqueuedAt: new Date().toISOString(),
+          turnMode: input.turnMode ?? "chat",
+          ...(input.modelTier ? { modelTier: input.modelTier } : {}),
+          ...(input.localModelId ? { localModelId: input.localModelId } : {}),
+          ...(input.cloudModelId ? { cloudModelId: input.cloudModelId } : {}),
+          ...(input.context ? { context: input.context } : {}),
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+          ...(clientRequestId ? { clientRequestId } : {}),
+        },
+      });
+      return { id: persisted.id };
+    },
+    markTurnState: async (messageId, state, extraMetadata) => {
+      await store.updateMessageMetadata(messageId, {
+        turnState: state,
+        ...(extraMetadata ?? {}),
+      });
+    },
+    dropQueuedMessages: async (sessionId, messageIds) => {
+      await store.deleteMessagesByIds(sessionId, messageIds);
+    },
+    findByClientRequestId: async (sessionId, clientRequestId) => {
+      const found = await store.findMessageByClientRequestId(sessionId, clientRequestId);
+      if (!found) return null;
+      const turnId =
+        typeof found.metadata?.turnId === "string" && found.metadata.turnId.length > 0
+          ? found.metadata.turnId
+          : found.id;
+      return { turnId, messageId: found.id };
+    },
+    listPendingTurnMessages: () => store.listPendingTurnMessages(),
+    recordInterruptedTurn: async (sessionId, userMessage, turnId) => {
+      const alreadyHasAssistant = await store.hasAssistantMessageForTurn(sessionId, turnId);
+      if (alreadyHasAssistant) return;
+      await store.appendMessage({
+        sessionId,
+        role: "assistant",
+        mode: userMessage.mode,
+        content: "",
+        metadata: {
+          engine: "mastra",
+          turnId,
+          interrupted: true,
+          recoverable: true,
+          error: {
+            type: "server_restart",
+            message: "服务重启导致该轮对话中断，可点击重新生成以继续。",
+          },
         },
       });
     },
@@ -378,7 +455,13 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     cors({
       origin: (origin) => (allowedOrigins.has(origin) ? origin : undefined),
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "Last-Event-ID", "x-mastra-client-type"],
+      allowHeaders: [
+        "Content-Type",
+        "Authorization",
+        "Last-Event-ID",
+        "Idempotency-Key",
+        "x-mastra-client-type",
+      ],
       maxAge: 86_400,
     }),
   );
@@ -406,8 +489,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return next();
     }
     const authHeader = c.req.header("Authorization") ?? "";
+    const isAssetGet =
+      c.req.method === "GET" && reqPath.startsWith(`${matrixRoutePrefix}/assets/`);
+    const queryToken = isAssetGet ? (c.req.query("token") ?? "") : "";
+    const tokenInput = authHeader || (queryToken ? `Bearer ${queryToken}` : "");
     const user = await authProvider.authenticateToken(
-      authHeader,
+      tokenInput,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       c.req.raw as any,
     );
@@ -463,6 +550,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     turns,
   });
   registerPushRoutes(app, matrixApiBase, { store });
+  registerAssetRoutes(app, matrixApiBase);
   registerDiagnosticsRoutes(app, matrixApiBase);
 
   // Mount @mastra/hono MastraServer (Studio UI runs standalone via `mastra studio` CLI)
@@ -523,9 +611,11 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     config,
     store,
     mastra,
-    deployer,
+    get deployer() {
+      return resolvedDeployer;
+    },
     mastraStudio,
-    ready: mastraStudio.ready,
+    ready: Promise.all([mastraStudio.ready, deployerReady]).then(() => undefined),
     memoryEngine,
     mastraEngine,
     guardrailsEngine,
@@ -534,6 +624,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     loggerBundle,
     mcpHub,
     bus,
+    turns,
     voiceEngine,
     chatWorkspaceEngine,
     authorizeWebSocketRequest,

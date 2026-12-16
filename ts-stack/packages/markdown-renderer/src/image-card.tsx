@@ -126,8 +126,8 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
               查看
             </button>
             <a
-              href={image.dataUrl}
-              download={imageFileName(tool, image.dataUrl)}
+              href={image.fullUrl}
+              download={imageFileName(tool, image.fullUrl)}
               className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/45 px-3 text-xs text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/65"
               aria-label="下载图片"
             >
@@ -144,6 +144,7 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
             <img
               src={image.dataUrl}
               alt={prompt || title}
+              loading="lazy"
               width={width || undefined}
               height={height || undefined}
               onLoad={() => setLoaded(true)}
@@ -180,14 +181,14 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
             <XIcon className="h-5 w-5" />
           </button>
           <img
-            src={image.dataUrl}
+            src={image.fullUrl}
             alt={prompt || title}
             onClick={(event) => event.stopPropagation()}
             className="max-h-full max-w-full cursor-default object-contain shadow-2xl"
           />
           <a
-            href={image.dataUrl}
-            download={imageFileName(tool, image.dataUrl)}
+            href={image.fullUrl}
+            download={imageFileName(tool, image.fullUrl)}
             onClick={(event) => event.stopPropagation()}
             className="absolute right-4 bottom-4 inline-flex h-10 items-center gap-2 rounded-full bg-white/10 px-4 text-sm text-white transition-colors hover:bg-white/20"
           >

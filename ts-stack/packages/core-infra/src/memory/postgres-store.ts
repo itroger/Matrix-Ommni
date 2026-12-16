@@ -39,12 +39,17 @@ import {
   appendMessage as appendMessageRow,
   countMessages as countMessageRows,
   createSession as createSessionRow,
+  deleteMessagesByIds as deleteMessagesByIdsRows,
   deleteSession as deleteSessionRow,
+  findMessageByClientRequestId as findMessageByClientRequestIdRow,
   getSession as getSessionRow,
+  hasAssistantMessageForTurn as hasAssistantMessageForTurnRow,
   listMessages as listMessageRows,
+  listPendingTurnMessages as listPendingTurnMessageRows,
   listSessions as listSessionRows,
   renameSession as renameSessionRow,
   truncateMessages as truncateMessageRows,
+  updateMessageMetadata as updateMessageMetadataRow,
   updateOpenCodeSessionId as updateOpenCodeSessionIdRow,
   updateSessionMode as updateSessionModeRow,
   updateSessionWorkspace as updateSessionWorkspaceRow,
@@ -193,6 +198,32 @@ export class MatrixPostgresStore {
 
   async truncateMessages(sessionId: string, keepCount: number): Promise<number> {
     return truncateMessageRows(this.db, sessionId, keepCount);
+  }
+
+  async findMessageByClientRequestId(
+    sessionId: string,
+    clientRequestId: string,
+  ): Promise<Message | null> {
+    return findMessageByClientRequestIdRow(this.db, sessionId, clientRequestId);
+  }
+
+  async updateMessageMetadata(
+    messageId: string,
+    patch: Record<string, unknown>,
+  ): Promise<Message | null> {
+    return updateMessageMetadataRow(this.db, messageId, patch);
+  }
+
+  async deleteMessagesByIds(sessionId: string, ids: string[]): Promise<number> {
+    return deleteMessagesByIdsRows(this.db, sessionId, ids);
+  }
+
+  async listPendingTurnMessages(): Promise<Message[]> {
+    return listPendingTurnMessageRows(this.db);
+  }
+
+  async hasAssistantMessageForTurn(sessionId: string, turnId: string): Promise<boolean> {
+    return hasAssistantMessageForTurnRow(this.db, sessionId, turnId);
   }
 
   // ---------------------------------------------------------------------------

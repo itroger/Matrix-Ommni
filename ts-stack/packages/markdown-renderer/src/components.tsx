@@ -79,30 +79,65 @@ export function formatToolResult(result: unknown): string {
 // ---------------------------------------------------------------------------
 
 export interface ImageToolResult {
+  /** Primary display URL (thumbnailUrl when present, else full url or data: URI). */
   dataUrl: string;
+  /** Full-resolution URL (asset url or data: URI) for fullscreen & download. */
+  fullUrl: string;
+  /** Optional thumbnail URL for fast inline preview. */
+  thumbnailUrl?: string;
+  /** Managed asset identifier when served via Matrix asset endpoints. */
+  assetId?: string;
   width: number;
   height: number;
   path?: string;
   summary: string;
 }
 
+function isSafeRelativeAssetUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !trimmed.includes("..") &&
+    !/[\r\n]/.test(trimmed)
+  );
+}
+
 /**
- * Recognizes an inline image payload produced by the builtin image tools:
- * `{ kind: "image", mimeType, data (base64), width, height, path }`.
- * Returns null for anything else (including image results without data).
+ * Recognizes an image payload produced by the builtin image tools:
+ * - Asset-reference format: `{ kind: "image", assetId, mimeType, url, thumbnailUrl?, width, height }`
+ * - Legacy inline Base64 format: `{ kind: "image", mimeType, data (base64), width, height, path }`
+ * Prefers lightweight asset references when available and falls back to inline
+ * Base64 for historical messages.
  */
 export function extractImageResult(result: unknown): ImageToolResult | null {
   if (!result || typeof result !== "object" || Array.isArray(result)) return null;
   const rec = result as Record<string, unknown>;
   const mime = typeof rec.mimeType === "string" ? rec.mimeType : "";
-  const data = typeof rec.data === "string" ? rec.data : "";
-  if (!mime.startsWith("image/") || !data) return null;
+  if (!mime.startsWith("image/") || mime.toLowerCase() === "image/svg+xml") return null;
+
+  const rawData = typeof rec.data === "string" ? rec.data : "";
+  const rawUrl = typeof rec.url === "string" ? rec.url.trim() : "";
+  const rawThumb = typeof rec.thumbnailUrl === "string" ? rec.thumbnailUrl.trim() : "";
+  const assetId = typeof rec.assetId === "string" && rec.assetId.trim() ? rec.assetId.trim() : undefined;
+
+  const safeUrl = rawUrl && isSafeRelativeAssetUrl(rawUrl) ? rawUrl : "";
+  const safeThumb = rawThumb && isSafeRelativeAssetUrl(rawThumb) ? rawThumb : "";
+  const inlineDataUrl = rawData ? `data:${mime};base64,${rawData}` : "";
+
+  const fullUrl = safeUrl || inlineDataUrl;
+  const displayUrl = safeThumb || fullUrl;
+  if (!displayUrl || !fullUrl) return null;
+
   const width = Number(rec.width) || 0;
   const height = Number(rec.height) || 0;
   const path = typeof rec.path === "string" ? rec.path : undefined;
   const dims = width && height ? `${width}×${height}` : "";
   return {
-    dataUrl: `data:${mime};base64,${data}`,
+    dataUrl: displayUrl,
+    fullUrl,
+    ...(safeThumb ? { thumbnailUrl: safeThumb } : {}),
+    ...(assetId ? { assetId } : {}),
     width,
     height,
     ...(path ? { path } : {}),

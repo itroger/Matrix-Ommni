@@ -120,9 +120,12 @@ export async function countMessages(
   sessionId: string,
   role?: MessageRole,
 ): Promise<number> {
+  // Exclude unstarted durably-queued turns (`turnState = 'queued'`) from
+  // executed transcript counts so truncate math stays aligned with `listMessages`.
+  const notQueued = sql`COALESCE(${messages.metadata}->>'turnState', '') <> 'queued'`;
   const condition = role
-    ? and(eq(messages.sessionId, sessionId), eq(messages.role, role))
-    : eq(messages.sessionId, sessionId);
+    ? and(eq(messages.sessionId, sessionId), eq(messages.role, role), notQueued)
+    : and(eq(messages.sessionId, sessionId), notQueued);
   const [row] = await db.select({ count: count() }).from(messages).where(condition);
   return Number(row?.count ?? 0);
 }
@@ -220,15 +223,117 @@ export async function listMessages(
   sessionId: string,
   limit = 100,
 ): Promise<Message[]> {
+  const notQueued = sql`COALESCE(${messages.metadata}->>'turnState', '') <> 'queued'`;
   const recent = db
     .select()
     .from(messages)
-    .where(eq(messages.sessionId, sessionId))
-    .orderBy(desc(messages.createdAt))
+    .where(and(eq(messages.sessionId, sessionId), notQueued))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(limit)
     .as("recent");
-  const rows = await db.select().from(recent).orderBy(asc(recent.createdAt));
+  const rows = await db.select().from(recent).orderBy(asc(recent.createdAt), asc(recent.id));
   return rows.map((row) => mapMessageRow(row));
+}
+
+/**
+ * Looks up a user message by its client-supplied idempotency key within a
+ * session so network retries do not create duplicate turns.
+ */
+export async function findMessageByClientRequestId(
+  db: MatrixDb,
+  sessionId: string,
+  clientRequestId: string,
+): Promise<Message | null> {
+  const [row] = await db
+    .select()
+    .from(messages)
+    .where(
+      and(
+        eq(messages.sessionId, sessionId),
+        eq(messages.role, "user"),
+        sql`${messages.metadata}->>'clientRequestId' = ${clientRequestId}`,
+      ),
+    )
+    .limit(1);
+  return row ? mapMessageRow(row) : null;
+}
+
+/**
+ * Shallow-merges `patch` into a message row's JSONB metadata column.
+ * Used to transition durable turn states (`queued` -> `running` -> `completed` /
+ * `failed` / `cancelled` / `interrupted`) without creating duplicate rows.
+ */
+export async function updateMessageMetadata(
+  db: MatrixDb,
+  messageId: string,
+  patch: Record<string, unknown>,
+): Promise<Message | null> {
+  const [row] = await db
+    .update(messages)
+    .set({
+      metadata: sql`${messages.metadata} || ${JSON.stringify(patch)}::jsonb`,
+    })
+    .where(eq(messages.id, messageId))
+    .returning();
+  return row ? mapMessageRow(row) : null;
+}
+
+/**
+ * Deletes specific message rows by ID within a session (e.g. dropping
+ * unstarted durable queued turns when the user aborts a session).
+ */
+export async function deleteMessagesByIds(
+  db: MatrixDb,
+  sessionId: string,
+  ids: string[],
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  const deleted = await db
+    .delete(messages)
+    .where(and(eq(messages.sessionId, sessionId), inArray(messages.id, ids)))
+    .returning({ id: messages.id });
+  return deleted.length;
+}
+
+/**
+ * Lists all user messages whose durable turn state is still `queued` or
+ * `running`, ordered FIFO by creation time, for startup crash recovery.
+ */
+export async function listPendingTurnMessages(db: MatrixDb): Promise<Message[]> {
+  const rows = await db
+    .select()
+    .from(messages)
+    .where(
+      and(
+        eq(messages.role, "user"),
+        sql`${messages.metadata}->>'turnState' IN ('queued', 'running')`,
+      ),
+    )
+    .orderBy(asc(messages.createdAt), asc(messages.id));
+  return rows.map((row) => mapMessageRow(row));
+}
+
+/**
+ * Returns whether an assistant message row already exists for `turnId` in a
+ * session, preventing duplicate interrupted-turn markers during recovery.
+ */
+export async function hasAssistantMessageForTurn(
+  db: MatrixDb,
+  sessionId: string,
+  turnId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.sessionId, sessionId),
+        eq(messages.role, "assistant"),
+        sql`${messages.metadata}->>'turnId' = ${turnId}`,
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
 }
 
 export async function truncateMessages(

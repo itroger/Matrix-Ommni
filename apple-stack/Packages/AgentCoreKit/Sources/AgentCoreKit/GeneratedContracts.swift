@@ -284,6 +284,9 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     public let cloudModelId: String?
     public let context: PromptContext?
     public let attachments: [ChatAttachment]?
+    /// Optional client-generated idempotency key to prevent duplicate messages on network retry.
+
+    public let clientRequestId: String?
 
     public init(
         turnMode: TurnMode? = nil,
@@ -293,7 +296,8 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         localModelId: String? = nil,
         cloudModelId: String? = nil,
         context: PromptContext? = nil,
-        attachments: [ChatAttachment]? = nil
+        attachments: [ChatAttachment]? = nil,
+        clientRequestId: String? = nil
     ) {
         self.turnMode = turnMode
         self.content = content
@@ -303,6 +307,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         self.cloudModelId = cloudModelId
         self.context = context
         self.attachments = attachments
+        self.clientRequestId = clientRequestId
     }
 }
 
@@ -2341,11 +2346,24 @@ public struct MemorySyncedPayload: Codable, Sendable, Equatable {
 
 public struct HeartbeatPayload: Codable, Sendable, Equatable {
     public let activeConnections: Int
+    /// Ephemeral ID generated on server boot so clients detect process restarts across reconnects.
+
+    public let serverInstanceId: String?
+    /// True when Last-Event-ID could not be replayed cleanly (restart or evicted replay window) and the client should reload session state.
+
+    public let resyncRequired: Bool?
+    public let resyncReason: String?
 
     public init(
-        activeConnections: Int
+        activeConnections: Int,
+        serverInstanceId: String? = nil,
+        resyncRequired: Bool? = nil,
+        resyncReason: String? = nil
     ) {
         self.activeConnections = activeConnections
+        self.serverInstanceId = serverInstanceId
+        self.resyncRequired = resyncRequired
+        self.resyncReason = resyncReason
     }
 }
 

@@ -468,21 +468,34 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     }
 
     const assistantMessageId = crypto.randomUUID();
+    const idempotencyKey =
+      c.req.header("Idempotency-Key")?.trim() || parsed.data.clientRequestId?.trim() || undefined;
     // "Stop then immediately regenerate" should not surface SESSION_BUSY: give
     // an in-flight stop a moment to finish before rejecting the message.
     try {
       await turns.waitForStopToSettle(session.id);
     } catch {
-      // Stop never settled; fall through so enqueue's own check rejects it.
+      // Stop never settled; fall through so enqueueDurable's own check rejects it.
     }
-    if (!turns.enqueue(session.id, parsed.data, assistantMessageId)) {
+    const enqueued = await turns.enqueueDurable(session, parsed.data, assistantMessageId, {
+      clientRequestId: idempotencyKey,
+    });
+    if (!enqueued.accepted) {
       return c.json(
         { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
         409,
       );
     }
 
-    return c.json({ accepted: true, messageId: assistantMessageId, mode }, 202);
+    return c.json(
+      {
+        accepted: true,
+        messageId: enqueued.messageId,
+        mode,
+        ...(enqueued.deduplicated ? { deduplicated: true } : {}),
+      },
+      202,
+    );
   });
 
   app.post(`${basePath}/sessions/:id/abort`, async (c) => {
@@ -629,6 +642,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
   // ---------------------------------------------------------------------------
   const handleSSE = (c: Context, sessionId: string | null) => {
     const lastEventId = c.req.header("Last-Event-ID") ?? null;
+    c.header("X-Matrix-Server-Instance", bus.getInstanceId());
 
     return streamSSE(c, async (stream) => {
       let cleanedUp = false;
@@ -653,7 +667,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
       stream.onAbort(cleanup);
 
-      unsubscribe = bus.subscribe(
+      const subscription = bus.subscribeWithReplay(
         sessionId,
         (event) => {
           if (cleanedUp) return;
@@ -667,9 +681,25 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
         },
         lastEventId,
       );
+      unsubscribe = subscription.unsubscribe;
 
-      const sendHeartbeat = () => {
+      const sendHeartbeat = (initial = false) => {
         const eventId = bus.nextEventId();
+        const payload: {
+          activeConnections: number;
+          serverInstanceId: string;
+          resyncRequired?: boolean;
+          resyncReason?: "server_restarted" | "replay_window_expired";
+        } = {
+          activeConnections: bus.activeConnectionCount(),
+          serverInstanceId: bus.getInstanceId(),
+        };
+        if (initial && subscription.resyncRequired) {
+          payload.resyncRequired = true;
+          if (subscription.resyncReason) {
+            payload.resyncReason = subscription.resyncReason;
+          }
+        }
         return stream.writeSSE({
           // Never advertise a heartbeat as the SSE `id`. Heartbeats are not
           // stored in the replay ring buffer, so a client resuming with that
@@ -680,7 +710,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
             sessionId: sessionId ?? "global",
             timestamp: new Date().toISOString(),
             type: "heartbeat",
-            payload: { activeConnections: bus.activeConnectionCount() },
+            payload,
           }),
         });
       };
@@ -688,7 +718,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
       // Flush the initial SSE frame immediately so HTTP clients resolve headers
       // without waiting for the first heartbeat interval.
       try {
-        await sendHeartbeat();
+        await sendHeartbeat(true);
       } catch {
         cleanup();
         return;
@@ -698,7 +728,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
       heartbeatTimer = setInterval(() => {
         if (cleanedUp) return;
-        void sendHeartbeat().catch(cleanup);
+        void sendHeartbeat(false).catch(cleanup);
       }, 20_000);
 
       // Keep the stream open until the client disconnects.

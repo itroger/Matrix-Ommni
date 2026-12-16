@@ -23,7 +23,6 @@ import {
   createMatrixSchedulesConfig,
   type ScheduleLifecycleRecord,
 } from "../schedules/mastra-schedules.ts";
-import { createMastraDeployer } from "./deployer.ts";
 
 export interface UnifiedMastraDeps {
   config: CoreConfig;
@@ -56,7 +55,7 @@ export interface UnifiedMastraDeps {
  */
 export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
   const storage = deps.storage ?? createMatrixMastraStorage(deps.config);
-  const deployer = deps.deployer ?? createMastraDeployer(deps.config);
+  const deployer = deps.deployer;
   const observability = deps.observability ?? createMatrixObservability(deps.config);
   const loggerBundle = deps.loggerBundle ?? createMatrixMastraLogger(deps.config);
   const authProvider =
