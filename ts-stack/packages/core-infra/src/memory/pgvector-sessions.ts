@@ -222,14 +222,29 @@ export async function listMessages(
   db: MatrixDb,
   sessionId: string,
   limit = 100,
+  cursor?: { beforeCreatedAt?: string; beforeId?: string },
 ): Promise<Message[]> {
+  const safeLimit = Math.min(Math.max(Math.floor(limit) || 100, 1), 500);
   const notQueued = sql`COALESCE(${messages.metadata}->>'turnState', '') <> 'queued'`;
+  const conditions = [eq(messages.sessionId, sessionId), notQueued];
+  if (cursor?.beforeCreatedAt) {
+    const beforeDate = new Date(cursor.beforeCreatedAt);
+    if (!Number.isNaN(beforeDate.getTime())) {
+      if (cursor.beforeId) {
+        conditions.push(
+          sql`(${messages.createdAt}, ${messages.id}) < (${beforeDate}, ${cursor.beforeId}::uuid)`,
+        );
+      } else {
+        conditions.push(sql`${messages.createdAt} < ${beforeDate}`);
+      }
+    }
+  }
   const recent = db
     .select()
     .from(messages)
-    .where(and(eq(messages.sessionId, sessionId), notQueued))
+    .where(and(...conditions))
     .orderBy(desc(messages.createdAt), desc(messages.id))
-    .limit(limit)
+    .limit(safeLimit)
     .as("recent");
   const rows = await db.select().from(recent).orderBy(asc(recent.createdAt), asc(recent.id));
   return rows.map((row) => mapMessageRow(row));

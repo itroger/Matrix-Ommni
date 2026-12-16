@@ -1,4 +1,5 @@
 import type { CoreConfig } from "../config.ts";
+import type { MLXSerialQueue } from "../llm/mlx-queue.ts";
 
 export interface ImageGenInfo {
   ok: boolean;
@@ -21,6 +22,8 @@ export interface ImageGenRequest {
   upsample?: boolean;
   /** Override whether mlx-imagegen embeds inline base64 PNG bytes. */
   returnBase64?: boolean;
+  /** Optional cancellation signal for queue wait and HTTP request. */
+  signal?: AbortSignal;
 }
 
 export interface ImageGenEditRequest extends ImageGenRequest {
@@ -60,30 +63,44 @@ export interface ImageGenUpsampleResult {
 }
 
 const HEALTH_TIMEOUT_MS = 2_500;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function isLoopbackUrl(urlStr: string): boolean {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(urlStr).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Client for the local image-generation service (`infra/mlx-imagegen/server.py`
- * on :8082, backed by mflux / FLUX 3 Image Klein). Follows the EmbeddingProvider
- * pattern: a small loopback HTTP client with its own config namespace, entirely
- * separate from the chat ModelRouter.
+ * on :8082, backed by mlx-vlm / FLUX 3 Image Klein).
  *
- * The service serializes generations internally (single-flight lock), so
- * concurrent calls simply queue; the generous IMAGEGEN_TIMEOUT_MS budget covers
- * both the model load (~20 GB of weights) and the 16-step sampling.
+ * When a shared `MLXSerialQueue` is supplied and the service is loopback-local,
+ * generation / edit / upsample calls coordinate through the unified Apple
+ * Silicon memory queue (`workload: "imagegen"`, `priority: "interactive-image"`)
+ * so FLUX 3 Klein (~16-20 GB) never contends concurrently with `mlx-lm` or
+ * background evals. Re-entrant calls from inside an active Chat turn proceed
+ * without deadlocking thanks to `MLXSerialQueue`'s AsyncLocalStorage guard.
  */
 export class ImageGenProvider {
   private readonly baseUrl: string;
+  private readonly isLocalEndpoint: boolean;
   private readonly model: string;
   private readonly timeoutMs: number;
   private readonly assetBasePath: string;
+  private readonly mlxQueue?: MLXSerialQueue;
   private lastHealthError: string | undefined;
 
-  constructor(config?: Partial<CoreConfig>) {
+  constructor(config?: Partial<CoreConfig>, mlxQueue?: MLXSerialQueue) {
     this.baseUrl = (config?.IMAGEGEN_BASE_URL ?? "http://127.0.0.1:8082").replace(/\/+$/, "");
+    this.isLocalEndpoint = isLoopbackUrl(this.baseUrl);
     this.model = config?.IMAGEGEN_MODEL ?? "mlx-community/flux-3-image-klein-bf16";
     this.timeoutMs = config?.IMAGEGEN_TIMEOUT_MS ?? 600_000;
     const prefix = (config?.MASTRA_API_PREFIX ?? "/api/mastra").replace(/\/+$/, "");
     this.assetBasePath = `${prefix}/matrix/assets`;
+    this.mlxQueue = mlxQueue;
   }
 
   getInfo(): ImageGenInfo {
@@ -112,73 +129,140 @@ export class ImageGenProvider {
     return this.getInfo();
   }
 
+  /** Requests the local imagegen service to evict resident weights to free unified memory. */
+  async unload(): Promise<{ unloaded: boolean }> {
+    try {
+      const response = await fetch(`${this.baseUrl}/unload`, {
+        method: "POST",
+        signal: AbortSignal.timeout(10_000),
+      });
+      return { unloaded: response.ok };
+    } catch {
+      return { unloaded: false };
+    }
+  }
+
   async generate(request: ImageGenRequest): Promise<ImageGenResult> {
-    return this.post("/v1/images/generations", {
-      prompt: request.prompt,
-      ...(request.width !== undefined ? { width: request.width } : {}),
-      ...(request.height !== undefined ? { height: request.height } : {}),
-      ...(request.steps !== undefined ? { steps: request.steps } : {}),
-      ...(request.seed !== undefined ? { seed: request.seed } : {}),
-      ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
-      ...(request.returnBase64 !== undefined ? { return_base64: request.returnBase64 } : {}),
-    });
+    return this.runGuarded(
+      "imagegen:generate",
+      () =>
+        this.post(
+          "/v1/images/generations",
+          {
+            prompt: request.prompt,
+            ...(request.width !== undefined ? { width: request.width } : {}),
+            ...(request.height !== undefined ? { height: request.height } : {}),
+            ...(request.steps !== undefined ? { steps: request.steps } : {}),
+            ...(request.seed !== undefined ? { seed: request.seed } : {}),
+            ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
+            ...(request.returnBase64 !== undefined ? { return_base64: request.returnBase64 } : {}),
+          },
+          request.signal,
+        ),
+      request.signal,
+    );
   }
 
   async edit(request: ImageGenEditRequest): Promise<ImageGenResult> {
-    return this.post("/v1/images/edits", {
-      prompt: request.prompt,
-      image_paths: request.imagePaths,
-      ...(request.width !== undefined ? { width: request.width } : {}),
-      ...(request.height !== undefined ? { height: request.height } : {}),
-      ...(request.steps !== undefined ? { steps: request.steps } : {}),
-      ...(request.seed !== undefined ? { seed: request.seed } : {}),
-      ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
-      ...(request.returnBase64 !== undefined ? { return_base64: request.returnBase64 } : {}),
-    });
+    return this.runGuarded(
+      "imagegen:edit",
+      () =>
+        this.post(
+          "/v1/images/edits",
+          {
+            prompt: request.prompt,
+            image_paths: request.imagePaths,
+            ...(request.width !== undefined ? { width: request.width } : {}),
+            ...(request.height !== undefined ? { height: request.height } : {}),
+            ...(request.steps !== undefined ? { steps: request.steps } : {}),
+            ...(request.seed !== undefined ? { seed: request.seed } : {}),
+            ...(request.upsample !== undefined ? { upsample: request.upsample } : {}),
+            ...(request.returnBase64 !== undefined ? { return_base64: request.returnBase64 } : {}),
+          },
+          request.signal,
+        ),
+      request.signal,
+    );
   }
 
   /**
    * Expands a short request into the full FLUX 3 Klein caption without
    * generating an image (`/v1/images/upsample` on the local service).
    */
-  async upsample(prompt: string, imagePaths: string[] = []): Promise<ImageGenUpsampleResult> {
-    let response: Response;
-    try {
-      response = await fetch(`${this.baseUrl}/v1/images/upsample`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, image_paths: imagePaths }),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `Local image generation service unreachable (${this.baseUrl}): ${reason}. ` +
-          "Start it with infra/scripts/start-all.sh or set IMAGEGEN_BASE_URL.",
-      );
-    }
-    if (!response.ok) {
-      let detail = "";
-      try {
-        detail = await response.text();
-      } catch {
-        // keep empty
-      }
-      throw new Error(
-        `Prompt upsampling failed (HTTP ${response.status})${detail ? `: ${detail.slice(0, 500)}` : ""}`,
-      );
-    }
-    return (await response.json()) as ImageGenUpsampleResult;
+  async upsample(
+    prompt: string,
+    imagePaths: string[] = [],
+    signal?: AbortSignal,
+  ): Promise<ImageGenUpsampleResult> {
+    return this.runGuarded(
+      "imagegen:upsample",
+      async () => {
+        const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+        const combinedSignal = signal
+          ? AbortSignal.any([signal, timeoutSignal])
+          : timeoutSignal;
+        let response: Response;
+        try {
+          response = await fetch(`${this.baseUrl}/v1/images/upsample`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ prompt, image_paths: imagePaths }),
+            signal: combinedSignal,
+          });
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `Local image generation service unreachable (${this.baseUrl}): ${reason}. ` +
+              "Start it with infra/scripts/start-all.sh or set IMAGEGEN_BASE_URL.",
+          );
+        }
+        if (!response.ok) {
+          let detail = "";
+          try {
+            detail = await response.text();
+          } catch {
+            // keep empty
+          }
+          throw new Error(
+            `Prompt upsampling failed (HTTP ${response.status})${detail ? `: ${detail.slice(0, 500)}` : ""}`,
+          );
+        }
+        return (await response.json()) as ImageGenUpsampleResult;
+      },
+      signal,
+    );
   }
 
-  private async post(path: string, body: Record<string, unknown>): Promise<ImageGenResult> {
+  private runGuarded<T>(
+    label: string,
+    fn: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (!this.isLocalEndpoint || !this.mlxQueue) {
+      return fn();
+    }
+    return this.mlxQueue.enqueue(label, fn, {
+      priority: "interactive-image",
+      workload: "imagegen",
+      queueTimeoutMs: this.timeoutMs,
+      signal,
+    });
+  }
+
+  private async post(
+    path: string,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<ImageGenResult> {
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: combinedSignal,
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

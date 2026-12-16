@@ -367,6 +367,11 @@ export class MatrixMemoryEngine {
       new MatrixPgVector({
         id: "matrix-mastra-vector",
         connectionString: deps.config.DATABASE_URL,
+        pgPoolOptions: {
+          max: 5,
+          idleTimeoutMillis: 30_000,
+          connectionTimeoutMillis: 10_000,
+        },
       });
     this.vectorLabel = deps.vector ? "custom-vector" : "@mastra/pg:MatrixPgVector(halfvec)";
 
@@ -455,8 +460,11 @@ export class MatrixMemoryEngine {
     return this.vector;
   }
 
-  /** Closes the underlying storage pool if owned by a `PostgresStore`. */
+  /** Closes the underlying storage and vector pools when owned by `@mastra/pg`. */
   async close(): Promise<void> {
+    if (this.vector instanceof PgVector) {
+      await this.vector.disconnect();
+    }
     if (this.storage instanceof PostgresStore) {
       await this.storage.close();
     }

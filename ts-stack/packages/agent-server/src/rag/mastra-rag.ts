@@ -23,6 +23,7 @@ import {
   type RerankResult,
 } from "@mastra/rag";
 import { createMastraEmbeddingModel } from "../memory/mastra-memory.ts";
+import { fuseVectorAndLexicalRRF } from "./hybrid-retrieval.ts";
 import {
   assertPathInsideRoots,
   EMBEDDING_DIM,
@@ -110,8 +111,14 @@ export interface RagQueryOptions {
   topK?: number;
   minSimilarity?: number;
   sourcePrefix?: string;
-  /** Retrieval mode: `"hybrid"` (`@mastra/rag` `MastraVector` semantic retrieval) or `"graph"` (`@mastra/rag` GraphRAG random walk). */
+  /** Retrieval mode: `"hybrid"` (dense vector + lexical/code/path RRF fusion) or `"graph"` (`@mastra/rag` GraphRAG random walk). */
   mode?: RagQueryMode;
+  /**
+   * Enable bilingual lexical + code-symbol + file-path RRF fusion on top of
+   * `@mastra/rag` dense vector candidates (default: `true` in `"hybrid"` mode).
+   * Set `false` to fall back to pure dense vector ranking.
+   */
+  hybridFusion?: boolean;
   /** Enable `@mastra/rag` `rerank()` semantic + vector + position reranking. */
   rerank?: boolean;
   rerankWeights?: RagRerankWeights;
@@ -368,7 +375,10 @@ export class MatrixRagEngine {
           indexName: this.getIndexName(),
           dimension,
           metric: "cosine",
-        })
+          // Native `@mastra/pg` PgVector btree metadata indexes for fast
+          // documentId / source / ingestVersion filtering on updates & deletes.
+          metadataIndexes: ["documentId", "source", "ingestVersion"],
+        } as Parameters<MastraVector<VectorFilter>["createIndex"]>[0])
         .catch((err) => {
           this.vectorIndexReady = null;
           throw err;
@@ -1272,7 +1282,13 @@ export class MatrixRagEngine {
       }
 
       const topK = Math.min(Math.max(options.topK ?? 6, 1), 30);
+      const useHybridFusion = options.hybridFusion !== false;
       const fetchTopK = options.rerank ? Math.min(Math.max(topK * 3, 12), 30) : topK;
+      const vectorCandidateTopK = useHybridFusion
+        ? Math.min(Math.max(fetchTopK * 3, 24), 60)
+        : options.sourcePrefix
+          ? Math.min(fetchTopK * 3, 60)
+          : fetchTopK;
       const minSimilarity = options.minSimilarity ?? 0;
 
       const queryVector = await this.embedQueryText(options.query);
@@ -1281,13 +1297,13 @@ export class MatrixRagEngine {
       const vectorHits = await this.vectorStore.query({
         indexName: this.getIndexName(),
         queryVector,
-        topK: options.sourcePrefix ? Math.min(fetchTopK * 3, 60) : fetchTopK,
+        topK: vectorCandidateTopK,
         ...(options.filter && Object.keys(options.filter).length > 0
           ? { filter: options.filter as VectorFilter }
           : {}),
       });
 
-      const baseResults: RagSearchResult[] = vectorHits
+      const mappedHits: RagSearchResult[] = vectorHits
         .map((hit) => {
           const meta = (hit.metadata ?? {}) as Record<string, unknown>;
           return {
@@ -1306,9 +1322,12 @@ export class MatrixRagEngine {
           if (options.sourcePrefix && !item.source.startsWith(options.sourcePrefix)) {
             return false;
           }
-          return item.similarity >= minSimilarity;
-        })
-        .slice(0, fetchTopK);
+          return true;
+        });
+
+      const baseResults: RagSearchResult[] = useHybridFusion
+        ? fuseVectorAndLexicalRRF(mappedHits, options.query, { minSimilarity }).slice(0, fetchTopK)
+        : mappedHits.filter((item) => item.similarity >= minSimilarity).slice(0, fetchTopK);
 
       if (options.rerank && baseResults.length > 1) {
         return this.rerankResults(baseResults, options.query, {

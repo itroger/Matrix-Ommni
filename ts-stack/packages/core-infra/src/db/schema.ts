@@ -43,6 +43,7 @@ export const sessions = pgTable(
   },
   (table) => [
     index("idx_sessions_updated_at").on(table.updatedAt.desc()),
+    index("idx_sessions_mode_updated").on(table.mode, table.updatedAt.desc()),
     check("sessions_mode_check", sql`${table.mode} IN ('chat', 'code')`),
     check("sessions_model_tier_check", sql`${table.modelTier} IN ('local', 'cloud-fast')`),
   ],
@@ -111,17 +112,21 @@ export const approvalRequests = pgTable(
   ],
 );
 
-export const ragDocuments = pgTable("rag_documents", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  source: text("source").notNull().unique(),
-  title: text("title").notNull(),
-  docType: text("doc_type").notNull().default("text"),
-  contentHash: text("content_hash").notNull(),
-  chunkCount: integer("chunk_count").notNull().default(0),
-  metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const ragDocuments = pgTable(
+  "rag_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    source: text("source").notNull().unique(),
+    title: text("title").notNull(),
+    docType: text("doc_type").notNull().default("text"),
+    contentHash: text("content_hash").notNull(),
+    chunkCount: integer("chunk_count").notNull().default(0),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_rag_documents_updated_at").on(table.updatedAt.desc())],
+);
 
 export const pushDevices = pgTable(
   "push_devices",

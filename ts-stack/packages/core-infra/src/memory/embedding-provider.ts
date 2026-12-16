@@ -2,6 +2,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { EmbeddingModelV2 } from "@ai-sdk/provider";
 import { embedMany } from "ai";
 import type { CoreConfig } from "../config.ts";
+import type { MLXSerialQueue, QueuePriority } from "../llm/mlx-queue.ts";
 import { computeLocalEmbedding, EMBEDDING_DIM } from "./local-embedder.ts";
 
 export interface EmbeddingInfo {
@@ -35,6 +36,10 @@ export interface EmbeddingOptions {
    * `allowFallback: false` to prevent cross-space vector pollution.
    */
   allowFallback?: boolean;
+  /** Optional priority when serialized through the shared local MLX queue. */
+  priority?: QueuePriority;
+  /** Optional cancellation signal propagated to queue wait and HTTP request. */
+  signal?: AbortSignal;
 }
 
 export interface EmbeddingResult {
@@ -50,6 +55,16 @@ export interface BatchEmbeddingResult {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function isLoopbackUrl(urlStr: string): boolean {
+  try {
+    const parsed = new URL(urlStr);
+    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function normalizeL2(vec: number[]): number[] {
   let normSq = 0;
@@ -62,10 +77,21 @@ function normalizeL2(vec: number[]): number[] {
   return vec.map((v) => Number((v * inv).toFixed(6)));
 }
 
-function fitDimensions(vec: number[], targetDim = EMBEDDING_DIM): number[] {
-  if (vec.length === targetDim) return normalizeL2(vec);
-  if (vec.length > targetDim) return normalizeL2(vec.slice(0, targetDim));
-  const padded = new Array<number>(targetDim).fill(0);
+function validateAndNormalizeVector(
+  vec: number[],
+  expectedDim: number,
+  strictDimensions: boolean,
+): number[] {
+  if (vec.length === expectedDim) return normalizeL2(vec);
+  if (strictDimensions) {
+    throw new Error(
+      `Embedding dimension mismatch: expected ${expectedDim}, got ${vec.length}. ` +
+        "Refusing to truncate or zero-pad incompatible vector spaces.",
+    );
+  }
+  // Legacy non-strict fallback path for non-index callers only.
+  if (vec.length > expectedDim) return normalizeL2(vec.slice(0, expectedDim));
+  const padded = new Array<number>(expectedDim).fill(0);
   for (let i = 0; i < vec.length; i++) {
     padded[i] = vec[i] ?? 0;
   }
@@ -78,25 +104,28 @@ function fitDimensions(vec: number[], targetDim = EMBEDDING_DIM): number[] {
  *    `createOpenAICompatible(...).textEmbeddingModel()` + AI SDK `embedMany`
  *    (which owns batching and request serialization).
  * 2. Falls back to the zero-dependency 2304-dim `computeLocalEmbedding` hash
- *    embedder when no endpoint is configured or a request fails.
+ *    embedder when no endpoint is configured or a request fails (only when
+ *    `allowFallback !== false`).
  *
- * The default endpoint is the bundled `infra/mlx-embeddings/server.py` on
- * `:8081`, serving `mlx-community/embeddinggemma-2-8bit` (native 2304 dims).
- * mlx-embeddings applies EmbeddingGemma's task prompts server-side; DeepSeek
- * itself has no embeddings API, so none of the chat traffic is reused for
- * embeddings.
+ * When targeting a local loopback endpoint (`infra/mlx-embeddings/server.py`
+ * on `:8081`) and a shared `MLXSerialQueue` is supplied, local embedding calls
+ * coordinate through the unified Apple Silicon memory queue so they never
+ * contend with heavy LLM/FLUX workloads.
  */
 export class EmbeddingProvider {
   private readonly endpoint: string | null;
+  private readonly isLocalEndpoint: boolean;
   private readonly model: string;
   private readonly providerName: string;
   private readonly dimensions: number;
   private readonly timeoutMs: number;
   private readonly remoteModel: EmbeddingModelV2<string> | null;
+  private readonly mlxQueue?: MLXSerialQueue;
 
-  constructor(config?: Partial<CoreConfig>) {
+  constructor(config?: Partial<CoreConfig>, mlxQueue?: MLXSerialQueue) {
     this.dimensions = config?.EMBEDDING_DIMENSIONS ?? EMBEDDING_DIM;
     this.timeoutMs = config?.EMBEDDING_TIMEOUT_MS ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.mlxQueue = mlxQueue;
 
     const customBase = config?.EMBEDDING_BASE_URL?.trim();
     const customKey = config?.EMBEDDING_API_KEY?.trim();
@@ -106,6 +135,7 @@ export class EmbeddingProvider {
       const baseURL = customBase.replace(/\/+$/, "");
       const modelId = config?.EMBEDDING_MODEL?.trim() || "text-embedding-3-small";
       this.endpoint = `${baseURL}/embeddings`;
+      this.isLocalEndpoint = isLoopbackUrl(baseURL);
       this.model = modelId;
       this.providerName = "custom-embeddings";
       this.remoteModel = createOpenAICompatible({
@@ -115,6 +145,7 @@ export class EmbeddingProvider {
       }).textEmbeddingModel(modelId);
     } else {
       this.endpoint = null;
+      this.isLocalEndpoint = false;
       this.model = "local-feature-hash-2304";
       this.providerName = "local-fallback";
       this.remoteModel = null;
@@ -161,11 +192,13 @@ export class EmbeddingProvider {
       provider: info.provider,
       modelId: info.model,
       maxEmbeddingsPerCall: 32,
-      supportsParallelCalls: true,
-      doEmbed: async ({ values }: { values: string[] }) => {
+      supportsParallelCalls: !this.isLocalEndpoint,
+      doEmbed: async ({ values, abortSignal }: { values: string[]; abortSignal?: AbortSignal }) => {
         const batch = await this.embedBatch(values, {
           input,
           allowFallback: info.mode === "local-fallback",
+          priority: input === "query" ? "interactive-embed" : "background-memory",
+          signal: abortSignal,
         });
         const tokens = values.reduce(
           (sum, value) => sum + Math.max(1, Math.ceil(value.length / 4)),
@@ -201,16 +234,32 @@ export class EmbeddingProvider {
     if (!this.remoteModel) return localFallback();
 
     const values = texts.map((text) => (text ?? "").slice(0, 8000) || " ");
-
     const allowFallback = options?.allowFallback ?? true;
 
-    try {
-      const { embeddings } = await embedMany({
-        model: this.remoteModel,
+    const executeRemote = async () => {
+      const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+      const abortSignal = options?.signal
+        ? AbortSignal.any([options.signal, timeoutSignal])
+        : timeoutSignal;
+      return embedMany({
+        model: this.remoteModel!,
         values,
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(this.timeoutMs),
+        abortSignal,
       });
+    };
+
+    try {
+      const { embeddings } =
+        this.isLocalEndpoint && this.mlxQueue
+          ? await this.mlxQueue.enqueue(`embedding:${kind}(${values.length})`, executeRemote, {
+              priority: options?.priority ?? "interactive-embed",
+              workload: "embedding",
+              queueTimeoutMs: this.timeoutMs,
+              signal: options?.signal,
+            })
+          : await executeRemote();
+
       if (embeddings.length !== texts.length) {
         if (!allowFallback) {
           throw new Error(
@@ -220,7 +269,9 @@ export class EmbeddingProvider {
         return localFallback();
       }
       return {
-        vectors: embeddings.map((vector) => fitDimensions(vector, this.dimensions)),
+        vectors: embeddings.map((vector) =>
+          validateAndNormalizeVector(vector, this.dimensions, !allowFallback),
+        ),
         provider: this.providerName,
         model: this.model,
       };

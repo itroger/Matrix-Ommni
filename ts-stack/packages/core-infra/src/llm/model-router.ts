@@ -7,7 +7,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV2 } from "@ai-sdk/provider";
 import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
-import { MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
+import { MLXSerialQueue, type MLXEnqueueOptions, type QueuePriority } from "./mlx-queue.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -338,19 +338,30 @@ export class ModelRouter {
   }
 
   /**
-   * Wraps execution through `MLXSerialQueue` when targeting local `mlx_lm.server`,
-   * while allowing cloud API calls to run concurrently without blocking local GPU memory.
+   * Wraps execution through `MLXSerialQueue` when targeting local `mlx_lm.server`
+   * or `mlx_vlm.server`, while allowing cloud API calls to run concurrently
+   * without blocking local Apple Silicon unified memory.
    */
   async executeWithGuard<T>(
     resolved: ResolvedModel,
     label: string,
     fn: () => Promise<T>,
-    options?: { priority?: QueuePriority; signal?: AbortSignal },
+    options?: {
+      priority?: QueuePriority;
+      queueTimeoutMs?: number;
+      signal?: AbortSignal;
+    },
   ): Promise<T> {
     if (!resolved.isLocal) {
       return fn();
     }
-    return this.mlxQueue.enqueue(label, fn, options);
+    const enqueueOpts: MLXEnqueueOptions = {
+      priority: options?.priority,
+      workload: resolved.provider === "mlx-vlm" ? "vlm" : "llm",
+      queueTimeoutMs: options?.queueTimeoutMs,
+      signal: options?.signal,
+    };
+    return this.mlxQueue.enqueue(label, fn, enqueueOpts);
   }
 
   /**

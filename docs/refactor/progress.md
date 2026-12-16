@@ -103,12 +103,34 @@ Last updated: 2026-12-16
 
 ## Phase 3 - 推理与数据库
 
-- [ ] MLX 资源调度
-- [ ] 模型生命周期
-- [ ] 推理 Benchmark
-- [ ] Embedding 评测
-- [ ] RAG 混合检索评测
-- [ ] PostgreSQL 优化
+- [x] MLX 资源调度
+  - **修改文件**: `ts-stack/packages/core-infra/src/llm/mlx-queue.ts`, `model-router.ts`, `embedding-provider.ts`, `imagegen-provider.ts`, `ts-stack/packages/agent-server/src/app.ts`, `src/mastra/index.ts`, `tests/mlx-resource-queue.test.ts`
+  - **实际改动**: 升级 `MLXSerialQueue` 为 Apple Silicon 统一内存资源控制器（6 级硬件优先级、防饥饿老化、队列超时 `MLXQueueTimeoutError`、请求取消、重入防死锁、云端不阻塞、统一内存预算与完整观测指标），并将本地 `mlx-lm`/`mlx-vlm`/`mlx-embeddings`/`mlx-imagegen` 接入共享队列互斥调度。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/mlx-resource-queue.test.ts packages/agent-server/tests/embedding-provider.test.ts`
+  - **验证结果**: 18 pass / 0 fail。
+- [x] 模型生命周期
+  - **修改文件**: `ts-stack/packages/agent-server/src/mlx/model-manager.ts`, `infra/mlx-embeddings/server.py`, `infra/mlx-imagegen/server.py`
+  - **实际改动**: 为 `MlxServerModelManager` 增加并发切模去重（`inFlightSwitch` 合并）、就绪状态短 TTL 快速路径、`AbortSignal` 取消、驻留状态统计与空闲释放 `releaseIfIdle()`；为 `mlx-embeddings` 与 `mlx-imagegen` 增加 `POST /unload` 主动释放权重与 MLX 缓存接口。
+  - **验证命令**: `python3 -m py_compile infra/mlx-embeddings/server.py infra/mlx-imagegen/server.py && python3 -m unittest discover -s infra/tests -v`
+  - **验证结果**: 通过（2 pass / 0 fail）。
+- [x] 推理 Benchmark
+  - **修改文件**: `ts-stack/scripts/benchmark-mlx.ts`, `docs/refactor/03-mlx-rag-postgres-report.md`
+  - **实际改动**: 建立可重复执行的 MLX 调度与实时推理 Benchmark（Apple M4 Pro 24GB 实测队列调度开销 `1.23ms / 1000 tasks`、`1.23µs/task`，6 级混合任务顺序准确；离线实时服务指标如实标注未测量）。
+  - **验证命令**: `cd ts-stack && bun run scripts/benchmark-mlx.ts --json`
+  - **验证结果**: 通过。
+- [x] Embedding 评测
+  - **修改文件**: `ts-stack/packages/core-infra/src/memory/embedding-provider.ts`, `ts-stack/scripts/benchmark-rag.ts`
+  - **实际改动**: 禁止在严格模式（`allowFallback: false`）下静默截断不匹配维度向量，保持 Hash 与神经网络向量空间严格隔离；构建覆盖 9 类场景（中/英/混合/TS/Swift/API/路径/函数名/错误码）的可重复评测脚本，支持 `--live` 对比本地已部署模型且不擅自下载大模型权重。
+- [x] RAG 混合检索评测
+  - **修改文件**: `ts-stack/packages/agent-server/src/rag/hybrid-retrieval.ts`, `src/rag/mastra-rag.ts`, `tests/hybrid-retrieval.test.ts`
+  - **实际改动**: 在 `@mastra/rag` 向量检索之上新增最小化中英文 + 代码符号 + 文件路径 + 错误码 RRF 混合融合与重复分块去重（保留 `hybridFusion: false` 纯向量回退路径），并在 `ensureVectorIndex` 启用 `@mastra/pg` 原生 `metadataIndexes`。
+  - **验证命令**: `cd ts-stack && bun run scripts/benchmark-rag.ts --json && bun test packages/agent-server/tests/hybrid-retrieval.test.ts packages/agent-server/tests/mastra-rag.test.ts`
+  - **验证结果**: 全部通过（混合检索平均附加延迟 `+0.10ms`，困难干扰项精确路径/符号/错误码测试 4 pass / 0 fail）。
+- [x] PostgreSQL 优化
+  - **修改文件**: `ts-stack/packages/core-infra/src/memory/postgres-store.ts`, `pgvector-sessions.ts`, `db/schema.ts`, `ts-stack/packages/agent-server/src/memory/mastra-memory.ts`, `src/routes/core-routes.ts`, `infra/postgres/002_phase3_perf_indexes.sql`, `infra/postgres/002_phase3_perf_indexes.down.sql`
+  - **实际改动**: 限制 `MatrixPgVector` 独立连接池上限并在 `MatrixMemoryEngine.close()` 正确释放连接；为长会话 `listMessages` 与 `GET /sessions/:id` 增加游标分页；确认 SSE 不占用数据库连接；新增 5 个业务表精准索引（含幂等与崩溃恢复部分索引）及完整回滚 SQL，不修改任何 Mastra 内部表。
+  - **验证命令**: 全量 8 包 `tsc --noEmit`、`bun run lint`、`contracts:check`、`agent-server` 全量测试（303 pass / 9 skip / 3 已知沙盒 `realpath '/private'` EPERM）与 `git diff --check`
+  - **验证结果**: 通过；真实 PostgreSQL 16 `EXPLAIN ANALYZE` 需在本地启动数据库后执行。
 
 ## Phase 4 - 客户端
 

@@ -20,9 +20,11 @@ Environment variables:
 
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Union
@@ -187,6 +189,27 @@ def health():
         "model": MODEL_ID,
         "loaded": _model is not None,
     }
+
+
+@app.post("/unload")
+def unload_model():
+    """Releases resident embedding weights to reclaim Apple Silicon unified memory."""
+    global _model, _tokenizer
+    with _infer_lock:
+        with _load_lock:
+            was_loaded = _model is not None or _tokenizer is not None
+            _model = None
+            _tokenizer = None
+    if was_loaded:
+        gc.collect()
+        try:
+            import mlx.core as mx
+
+            if hasattr(mx, "clear_cache"):
+                mx.clear_cache()
+        except Exception:
+            pass
+    return {"status": "ok", "unloaded": was_loaded, "loaded": False}
 
 
 @app.get("/v1/models")

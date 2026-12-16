@@ -256,10 +256,18 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
   app.get(`${basePath}/sessions/:id`, async (c) => {
     const session = await store.getSession(c.req.param("id"));
     if (!session) return c.json({ error: "Session not found" }, 404);
-    const messages = await store.listMessages(session.id, 100);
+    const rawLimit = Number(c.req.query("limit") ?? 100);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 200) : 100;
+    const beforeCreatedAt = c.req.query("beforeCreatedAt")?.trim() || undefined;
+    const beforeId = c.req.query("beforeId")?.trim() || undefined;
+    const messages = await store.listMessages(
+      session.id,
+      limit,
+      beforeCreatedAt ? { beforeCreatedAt, beforeId } : undefined,
+    );
     const activeStream = bus.getActiveStream(session.id);
-    // Queued prompts are not persisted yet; clients re-create their optimistic
-    // bubbles from this snapshot after a refresh or SSE reconnect.
+    // Queued prompts are also mirrored in memory; clients re-create their
+    // optimistic bubbles from this snapshot after a refresh or SSE reconnect.
     const queuedTurns = turns.queuedSnapshot(session.id);
     return c.json({ session, messages, activeStream, queuedTurns });
   });

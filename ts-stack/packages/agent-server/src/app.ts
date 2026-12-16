@@ -103,12 +103,12 @@ function isLoopbackHost(host: string): boolean {
 
 export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime {
   const app = new Hono();
-  const embedder = new EmbeddingProvider(config);
-  const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
   const modelRouter = new ModelRouter(config);
+  const embedder = new EmbeddingProvider(config, modelRouter.mlxQueue);
+  const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
   const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
   const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);
-  const imageGen = new ImageGenProvider(config);
+  const imageGen = new ImageGenProvider(config, modelRouter.mlxQueue);
   const externalServers = parseExternalMCPServersEnv(config.MCP_SERVERS_JSON);
   const mcpHub = new MatrixMCPHub({
     enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS,

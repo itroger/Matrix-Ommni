@@ -94,6 +94,7 @@ export class MatrixPostgresStore {
         connectionString: databaseUrl,
         max: 10,
         idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 10_000,
       });
     if (typeof this.pool.on === "function") {
       this.pool.on("error", (err) => {
@@ -192,8 +193,12 @@ export class MatrixPostgresStore {
     return appendMessageRow(this.db, input);
   }
 
-  async listMessages(sessionId: string, limit = 100): Promise<Message[]> {
-    return listMessageRows(this.db, sessionId, limit);
+  async listMessages(
+    sessionId: string,
+    limit = 100,
+    cursor?: { beforeCreatedAt?: string; beforeId?: string },
+  ): Promise<Message[]> {
+    return listMessageRows(this.db, sessionId, limit, cursor);
   }
 
   async truncateMessages(sessionId: string, keepCount: number): Promise<number> {

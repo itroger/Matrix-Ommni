@@ -49,6 +49,7 @@ Environment variables:
 from __future__ import annotations
 
 import base64
+import gc
 import os
 import re
 import sys
@@ -495,6 +496,39 @@ def health():
         "pup_loaded": _pup is not None and getattr(_pup, "model", None) is not None,
         "busy": _busy["active"],
         "busy_prompt": _busy["prompt"],
+    }
+
+
+@app.post("/unload")
+def unload_models():
+    """Unloads resident FLUX 3 Klein and PUP weights to reclaim Apple Silicon unified memory."""
+    global _flux3, _pup
+    with _infer_lock:
+        with _load_lock:
+            unloaded_flux = _flux3 is not None
+            unloaded_pup = _pup is not None
+            if _pup is not None and hasattr(_pup, "unload"):
+                try:
+                    _pup.unload()
+                except Exception:
+                    pass
+            _pup = None
+            _flux3 = None
+    if unloaded_flux or unloaded_pup:
+        gc.collect()
+        try:
+            import mlx.core as mx
+
+            if hasattr(mx, "clear_cache"):
+                mx.clear_cache()
+        except Exception:
+            pass
+    return {
+        "status": "ok",
+        "unloaded_flux": unloaded_flux,
+        "unloaded_pup": unloaded_pup,
+        "loaded": False,
+        "pup_loaded": False,
     }
 
 

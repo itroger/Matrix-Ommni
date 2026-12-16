@@ -16,6 +16,8 @@ const REPO_ROOT =
  * ready (probing every turn would cost seconds of extra latency per message).
  */
 const PROCESS_YOUNG_MS = 150_000;
+/** Short TTL for skipping redundant readiness probes on rapid consecutive turns. */
+const DEFAULT_VERIFIED_TTL_MS = 15_000;
 
 /**
  * Ensures a single-model MLX OpenAI-compatible server is running the requested
@@ -23,8 +25,8 @@ const PROCESS_YOUNG_MS = 150_000;
  *
  * These servers can only host one model at a time and ignore the `model` field
  * on requests, so switching models requires restarting the server process.
- * Restarts are serialized in-process and performed by the matching script under
- * `infra/scripts`, which also applies the memory guards.
+ * Restarts are serialized in-process, deduplicated for identical concurrent
+ * target models, and performed by the matching script under `infra/scripts`.
  */
 export interface MlxServerManagerOptions {
   /** PID file name under the shared log dir (e.g. `mlx-lm.pid`). */
@@ -35,6 +37,17 @@ export interface MlxServerManagerOptions {
   baseUrl?: string;
   /** How long to wait for weights to finish loading before failing the switch. */
   readyTimeoutMs?: number;
+  /** TTL during which a recently verified loaded model skips redundant probes. */
+  verifiedTtlMs?: number;
+}
+
+export interface MlxServerManagerStatus {
+  activeModelId: string | null;
+  lastUsedAt: number | null;
+  idleMs: number | null;
+  switchingTo: string | null;
+  switchCount: number;
+  dedupedCount: number;
 }
 
 export class MlxServerModelManager {
@@ -42,22 +55,107 @@ export class MlxServerModelManager {
   private readonly restartScript: string;
   protected readonly baseUrl?: string;
   protected readonly readyTimeoutMs: number;
+  private readonly verifiedTtlMs: number;
 
   /** Chains restarts so two turns can never swap the server concurrently. */
   private switchChain: Promise<void> = Promise.resolve();
+  /** Coalesces concurrent requests targeting the same model id. */
+  private inFlightSwitch: { modelId: string; promise: Promise<void> } | null = null;
+  private lastVerified: { modelId: string; at: number } | null = null;
+  private activeModelId: string | null = null;
+  private lastUsedAt: number | null = null;
+  private switchCount = 0;
+  private dedupedCount = 0;
 
   constructor(options: MlxServerManagerOptions) {
     this.pidFile = join(LOG_DIR, options.pidFile);
     this.restartScript = join(REPO_ROOT, "infra", "scripts", options.restartScript);
     this.baseUrl = options.baseUrl?.replace(/\/+$/, "");
     this.readyTimeoutMs = options.readyTimeoutMs ?? 180_000;
+    this.verifiedTtlMs = options.verifiedTtlMs ?? DEFAULT_VERIFIED_TTL_MS;
   }
 
-  async ensureLoaded(modelId: string): Promise<void> {
-    const run = this.switchChain.then(() => this.ensureLoadedInner(modelId));
+  getStatus(): MlxServerManagerStatus {
+    const now = Date.now();
+    return {
+      activeModelId: this.activeModelId,
+      lastUsedAt: this.lastUsedAt,
+      idleMs: this.lastUsedAt !== null ? Math.max(0, now - this.lastUsedAt) : null,
+      switchingTo: this.inFlightSwitch?.modelId ?? null,
+      switchCount: this.switchCount,
+      dedupedCount: this.dedupedCount,
+    };
+  }
+
+  /** Marks the current resident model as actively used (resets idle timer). */
+  touch(modelId?: string): void {
+    if (modelId) this.activeModelId = modelId;
+    this.lastUsedAt = Date.now();
+  }
+
+  async ensureLoaded(modelId: string, options?: { signal?: AbortSignal }): Promise<void> {
+    if (options?.signal?.aborted) {
+      throw new Error(`Model load for "${modelId}" aborted before start`);
+    }
+
+    // Fast path: recently verified same model with no switch in flight.
+    if (
+      !this.inFlightSwitch &&
+      this.lastVerified &&
+      this.lastVerified.modelId === modelId &&
+      Date.now() - this.lastVerified.at < this.verifiedTtlMs
+    ) {
+      this.touch(modelId);
+      this.dedupedCount += 1;
+      return;
+    }
+
+    // Deduplicate concurrent loads targeting the exact same model.
+    if (this.inFlightSwitch && this.inFlightSwitch.modelId === modelId) {
+      this.dedupedCount += 1;
+      return this.awaitWithSignal(this.inFlightSwitch.promise, modelId, options?.signal);
+    }
+
+    const run = this.switchChain.then(() => this.ensureLoadedInner(modelId, options?.signal));
+    this.inFlightSwitch = { modelId, promise: run };
     // Keep the chain alive even if one switch fails.
-    this.switchChain = run.catch(() => {});
-    return run;
+    this.switchChain = run
+      .catch(() => {})
+      .finally(() => {
+        if (this.inFlightSwitch?.promise === run) {
+          this.inFlightSwitch = null;
+        }
+      });
+
+    return this.awaitWithSignal(run, modelId, options?.signal);
+  }
+
+  /**
+   * Releases an idle local server process to reclaim Apple Silicon unified
+   * memory when no requests have touched it for `idleMs`.
+   */
+  async releaseIfIdle(idleMs: number): Promise<boolean> {
+    if (idleMs <= 0) return false;
+    if (this.inFlightSwitch) return false;
+    if (this.lastUsedAt === null) return false;
+    if (Date.now() - this.lastUsedAt < idleMs) return false;
+
+    const pid = await this.readPid();
+    if (!pid || !/^\d+$/.test(pid)) {
+      this.activeModelId = null;
+      this.lastVerified = null;
+      return false;
+    }
+
+    try {
+      process.kill(Number(pid), "SIGTERM");
+      this.activeModelId = null;
+      this.lastVerified = null;
+      this.lastUsedAt = null;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The model id currently passed to the server's `--model`, if detectable. */
@@ -75,17 +173,27 @@ export class MlxServerModelManager {
     }
   }
 
-  private async ensureLoadedInner(modelId: string): Promise<void> {
+  protected async restartServer(modelId: string): Promise<void> {
+    await execFileAsync("/bin/bash", [this.restartScript, modelId], {
+      // Large weights (26B) can take a couple of minutes to stream + load,
+      // and the script now waits for a real generation before exiting.
+      timeout: 360_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+  }
+
+  private async ensureLoadedInner(modelId: string, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      throw new Error(`Model load for "${modelId}" aborted`);
+    }
+
     const loaded = await this.readLoadedModel();
     if (loaded !== modelId) {
       try {
-        await execFileAsync("/bin/bash", [this.restartScript, modelId], {
-          // Large weights (26B) can take a couple of minutes to stream + load,
-          // and the script now waits for a real generation before exiting.
-          timeout: 360_000,
-          maxBuffer: 8 * 1024 * 1024,
-        });
+        await this.restartServer(modelId);
+        this.switchCount += 1;
       } catch (err) {
+        this.lastVerified = null;
         const detail =
           err && typeof err === "object" && "stderr" in err
             ? String((err as { stderr?: unknown }).stderr ?? "").trim()
@@ -99,9 +207,35 @@ export class MlxServerModelManager {
 
     // `GET /v1/models` answers 200 while weights are still loading and chat
     // completions fail with 503, so verify actual readiness before handing
-    // the turn to the server (this is what made image turns error out right
-    // after a model switch).
-    await this.waitForReady(modelId);
+    // the turn to the server.
+    await this.waitForReady(modelId, signal);
+    this.lastVerified = { modelId, at: Date.now() };
+    this.touch(modelId);
+  }
+
+  private awaitWithSignal(
+    promise: Promise<void>,
+    modelId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!signal) return promise;
+    if (signal.aborted) {
+      return Promise.reject(new Error(`Model load for "${modelId}" aborted`));
+    }
+    return new Promise<void>((resolvePromise, rejectPromise) => {
+      const onAbort = () => rejectPromise(new Error(`Model load for "${modelId}" aborted`));
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        () => {
+          signal.removeEventListener("abort", onAbort);
+          resolvePromise();
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          rejectPromise(err);
+        },
+      );
+    });
   }
 
   /**
@@ -112,9 +246,12 @@ export class MlxServerModelManager {
     return true;
   }
 
-  private async waitForReady(modelId: string): Promise<void> {
+  private async waitForReady(modelId: string, signal?: AbortSignal): Promise<void> {
     const deadline = Date.now() + this.readyTimeoutMs;
     for (;;) {
+      if (signal?.aborted) {
+        throw new Error(`Model load for "${modelId}" aborted while waiting for readiness`);
+      }
       if (await this.isReady(modelId)) return;
       if (Date.now() >= deadline) {
         throw new Error(
@@ -122,7 +259,16 @@ export class MlxServerModelManager {
             " (still loading weights?). Check ~/Library/Logs/matrix-agent/.",
         );
       }
-      await new Promise((r) => setTimeout(r, 2_000));
+      await new Promise<void>((resolveSleep) => {
+        const timer = setTimeout(resolveSleep, 2_000);
+        if (signal) {
+          const onAbort = () => {
+            clearTimeout(timer);
+            resolveSleep();
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      });
     }
   }
 

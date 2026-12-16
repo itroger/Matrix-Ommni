@@ -1,20 +1,92 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { totalmem } from "node:os";
 
-export type QueuePriority = "high" | "normal" | "low";
+/**
+ * Priority tiers for local Apple Silicon MLX workloads.
+ *
+ * Legacy 3-tier names (`high`, `normal`, `low`) remain supported and map onto
+ * the 6-tier hardware scheduling order:
+ * 1. `interactive-chat` (`high`)
+ * 2. `interactive-code`
+ * 3. `interactive-image`
+ * 4. `interactive-embed` (`normal`)
+ * 5. `background-memory`
+ * 6. `background-evals` (`low`)
+ */
+export type QueuePriority =
+  | "interactive-chat"
+  | "interactive-code"
+  | "interactive-image"
+  | "interactive-embed"
+  | "background-memory"
+  | "background-evals"
+  | "high"
+  | "normal"
+  | "low";
+
+export type MlxWorkloadKind = "llm" | "vlm" | "imagegen" | "embedding";
 
 const PRIORITY_WEIGHT: Record<QueuePriority, number> = {
+  "interactive-chat": 0,
   high: 0,
-  normal: 1,
-  low: 2,
+  "interactive-code": 1,
+  "interactive-image": 2,
+  "interactive-embed": 3,
+  normal: 3,
+  "background-memory": 4,
+  "background-evals": 5,
+  low: 5,
 };
+
+const DEFAULT_WORKLOAD_MEMORY_MB: Record<MlxWorkloadKind, number> = {
+  llm: 8_192,
+  vlm: 6_800,
+  imagegen: 16_384,
+  embedding: 2_048,
+};
+
+export class MLXQueueTimeoutError extends Error {
+  readonly code = "MLX_QUEUE_TIMEOUT";
+  readonly label: string;
+  readonly waitedMs: number;
+
+  constructor(label: string, waitedMs: number) {
+    super(`MLX task "${label}" timed out after waiting ${waitedMs}ms in queue`);
+    this.name = "MLXQueueTimeoutError";
+    this.label = label;
+    this.waitedMs = waitedMs;
+  }
+}
+
+export interface MLXSerialQueueOptions {
+  /** Unified memory budget in MB (defaults to 75% of host physical RAM). */
+  memoryBudgetMb?: number;
+  /** Default max wait time in queue before rejecting with MLXQueueTimeoutError (0 = disabled). */
+  defaultQueueTimeoutMs?: number;
+  /** Wait duration before low-priority tasks start aging upward to prevent starvation. */
+  agingThresholdMs?: number;
+  /** Interval per priority-level boost once past `agingThresholdMs`. */
+  agingStepMs?: number;
+}
+
+export interface MLXEnqueueOptions {
+  priority?: QueuePriority;
+  workload?: MlxWorkloadKind;
+  estimatedMemoryMb?: number;
+  queueTimeoutMs?: number;
+  signal?: AbortSignal;
+}
 
 interface QueuedTask<T> {
   id: string;
   label: string;
   priority: QueuePriority;
+  workload: MlxWorkloadKind;
+  estimatedMemoryMb: number;
   enqueuedAt: number;
   signal?: AbortSignal;
   detachAbort?: () => void;
+  timeoutTimer?: ReturnType<typeof setTimeout>;
   fn: () => Promise<T>;
   resolve: (value: T | PromiseLike<T>) => void;
   reject: (reason?: unknown) => void;
@@ -23,35 +95,75 @@ interface QueuedTask<T> {
 export interface MLXQueueSnapshot {
   running: boolean;
   activeLabel: string | null;
+  activeWorkload: MlxWorkloadKind | null;
+  activePriority: QueuePriority | null;
+  activeStartedAt: number | null;
+  activeElapsedMs: number;
   pendingCount: number;
+  pendingByPriority: Record<string, number>;
   completedCount: number;
+  timedOutCount: number;
+  abortedCount: number;
+  averageWaitMs: number;
+  maxWaitMs: number;
+  memoryBudgetMb: number;
+  estimatedActiveMemoryMb: number;
 }
 
 /**
- * Serial execution lock for Apple Silicon `mlx_lm.server`.
- * Prevents concurrent local LLM inferences from thrashing or OOMing unified memory.
- * Interactive turns (chat/code) use priority="high"; background memory summarization uses "low".
+ * Local Apple Silicon unified-memory resource controller for MLX workloads
+ * (`mlx-lm`, `mlx-vlm`, `mlx-embeddings`, `mlx-imagegen`).
+ *
+ * Strictly manages local hardware mutual exclusion, priority ordering,
+ * starvation aging, queue timeouts, cancellation, and observability — never
+ * blocks cloud inference and never acts as a general Agent Runtime.
  */
 export class MLXSerialQueue {
   private readonly queue: Array<QueuedTask<unknown>> = [];
   private readonly activeContext = new AsyncLocalStorage<string>();
   private activeTask: QueuedTask<unknown> | null = null;
+  private activeStartedAt: number | null = null;
+
+  private readonly memoryBudgetMb: number;
+  private readonly defaultQueueTimeoutMs: number;
+  private readonly agingThresholdMs: number;
+  private readonly agingStepMs: number;
+
   private completedCount = 0;
+  private timedOutCount = 0;
+  private abortedCount = 0;
+  private startedCount = 0;
+  private totalWaitMs = 0;
+  private maxWaitMs = 0;
+
+  constructor(options?: MLXSerialQueueOptions) {
+    const hostRamMb = Math.round(totalmem() / (1024 * 1024));
+    this.memoryBudgetMb = options?.memoryBudgetMb ?? Math.max(4_096, Math.round(hostRamMb * 0.75));
+    this.defaultQueueTimeoutMs = options?.defaultQueueTimeoutMs ?? 120_000;
+    this.agingThresholdMs = options?.agingThresholdMs ?? 30_000;
+    this.agingStepMs = Math.max(1, options?.agingStepMs ?? 15_000);
+  }
 
   enqueue<T>(
     label: string,
     fn: () => Promise<T>,
-    options?: { priority?: QueuePriority; signal?: AbortSignal },
+    options?: MLXEnqueueOptions,
   ): Promise<T> {
-    const priority = options?.priority ?? "normal";
+    const priority: QueuePriority = options?.priority ?? "normal";
+    const workload: MlxWorkloadKind = options?.workload ?? "llm";
+    const estimatedMemoryMb =
+      options?.estimatedMemoryMb ?? DEFAULT_WORKLOAD_MEMORY_MB[workload];
+    const queueTimeoutMs = options?.queueTimeoutMs ?? this.defaultQueueTimeoutMs;
     const signal = options?.signal;
 
     if (signal?.aborted) {
+      this.abortedCount += 1;
       return Promise.reject(new Error(`MLX task "${label}" aborted before enqueue`));
     }
 
-    // Re-entrant check: allow nested local MLX tool calls (e.g. Chat -> Workflow/Network)
-    // inside the currently active lock holder without deadlocking.
+    // Re-entrant check: allow nested local MLX calls (e.g. Chat -> image.generate
+    // or Chat -> Workflow/Network) inside the currently active lock holder
+    // without deadlocking.
     if (this.activeTask !== null && this.activeContext.getStore() === this.activeTask.id) {
       return fn();
     }
@@ -61,6 +173,8 @@ export class MLXSerialQueue {
         id: crypto.randomUUID(),
         label,
         priority,
+        workload,
+        estimatedMemoryMb,
         enqueuedAt: Date.now(),
         signal,
         fn,
@@ -68,11 +182,22 @@ export class MLXSerialQueue {
         reject,
       };
 
+      const cleanupTaskHandles = () => {
+        task.detachAbort?.();
+        task.detachAbort = undefined;
+        if (task.timeoutTimer !== undefined) {
+          clearTimeout(task.timeoutTimer);
+          task.timeoutTimer = undefined;
+        }
+      };
+
       if (signal) {
         const onAbort = () => {
           const idx = this.queue.findIndex((item) => item.id === task.id);
           if (idx !== -1) {
             this.queue.splice(idx, 1);
+            cleanupTaskHandles();
+            this.abortedCount += 1;
             reject(new Error(`MLX task "${label}" aborted while queued`));
           }
         };
@@ -80,43 +205,112 @@ export class MLXSerialQueue {
         task.detachAbort = () => signal.removeEventListener("abort", onAbort);
       }
 
-      // Insert maintaining priority order (FIFO within same priority)
-      const insertIdx = this.queue.findIndex(
-        (existing) => PRIORITY_WEIGHT[existing.priority] > PRIORITY_WEIGHT[priority],
-      );
-      if (insertIdx === -1) {
-        this.queue.push(task as QueuedTask<unknown>);
-      } else {
-        this.queue.splice(insertIdx, 0, task as QueuedTask<unknown>);
+      if (queueTimeoutMs > 0) {
+        task.timeoutTimer = setTimeout(() => {
+          const idx = this.queue.findIndex((item) => item.id === task.id);
+          if (idx !== -1) {
+            this.queue.splice(idx, 1);
+            cleanupTaskHandles();
+            this.timedOutCount += 1;
+            const waitedMs = Date.now() - task.enqueuedAt;
+            reject(new MLXQueueTimeoutError(label, waitedMs));
+          }
+        }, queueTimeoutMs);
+        // Do not keep the process alive solely for a queue timeout timer.
+        if (typeof task.timeoutTimer.unref === "function") {
+          task.timeoutTimer.unref();
+        }
       }
 
+      this.queue.push(task as QueuedTask<unknown>);
       void this.drain();
     });
   }
 
   snapshot(): MLXQueueSnapshot {
+    const pendingByPriority: Record<string, number> = {};
+    for (const item of this.queue) {
+      pendingByPriority[item.priority] = (pendingByPriority[item.priority] ?? 0) + 1;
+    }
     return {
       running: this.activeTask !== null,
       activeLabel: this.activeTask?.label ?? null,
+      activeWorkload: this.activeTask?.workload ?? null,
+      activePriority: this.activeTask?.priority ?? null,
+      activeStartedAt: this.activeStartedAt,
+      activeElapsedMs:
+        this.activeStartedAt !== null ? Math.max(0, Date.now() - this.activeStartedAt) : 0,
       pendingCount: this.queue.length,
+      pendingByPriority,
       completedCount: this.completedCount,
+      timedOutCount: this.timedOutCount,
+      abortedCount: this.abortedCount,
+      averageWaitMs:
+        this.startedCount > 0 ? Math.round(this.totalWaitMs / this.startedCount) : 0,
+      maxWaitMs: this.maxWaitMs,
+      memoryBudgetMb: this.memoryBudgetMb,
+      estimatedActiveMemoryMb: this.activeTask?.estimatedMemoryMb ?? 0,
     };
+  }
+
+  private effectivePriorityWeight(task: QueuedTask<unknown>, now: number): number {
+    const base = PRIORITY_WEIGHT[task.priority];
+    if (base === 0 || this.agingThresholdMs <= 0) return base;
+    const waitedMs = now - task.enqueuedAt;
+    if (waitedMs < this.agingThresholdMs) return base;
+    const boost = 1 + Math.floor((waitedMs - this.agingThresholdMs) / this.agingStepMs);
+    return Math.max(0, base - boost);
+  }
+
+  private popNextTask(): QueuedTask<unknown> | undefined {
+    if (this.queue.length === 0) return undefined;
+    const now = Date.now();
+    let bestIdx = 0;
+    let bestWeight = this.effectivePriorityWeight(this.queue[0]!, now);
+
+    for (let i = 1; i < this.queue.length; i++) {
+      const candidate = this.queue[i]!;
+      const weight = this.effectivePriorityWeight(candidate, now);
+      if (
+        weight < bestWeight ||
+        (weight === bestWeight && candidate.enqueuedAt < this.queue[bestIdx]!.enqueuedAt)
+      ) {
+        bestIdx = i;
+        bestWeight = weight;
+      }
+    }
+
+    const [selected] = this.queue.splice(bestIdx, 1);
+    return selected;
   }
 
   private async drain(): Promise<void> {
     if (this.activeTask !== null) return;
-    const next = this.queue.shift();
+    const next = this.popNextTask();
     if (!next) return;
+
     next.detachAbort?.();
     next.detachAbort = undefined;
+    if (next.timeoutTimer !== undefined) {
+      clearTimeout(next.timeoutTimer);
+      next.timeoutTimer = undefined;
+    }
 
     if (next.signal?.aborted) {
+      this.abortedCount += 1;
       next.reject(new Error(`MLX task "${next.label}" aborted before start`));
       void this.drain();
       return;
     }
 
+    const now = Date.now();
+    const waitMs = Math.max(0, now - next.enqueuedAt);
+    this.startedCount += 1;
+    this.totalWaitMs += waitMs;
+    if (waitMs > this.maxWaitMs) this.maxWaitMs = waitMs;
+
     this.activeTask = next;
+    this.activeStartedAt = now;
     try {
       const result = await this.activeContext.run(next.id, () => next.fn());
       this.completedCount += 1;
@@ -125,6 +319,7 @@ export class MLXSerialQueue {
       next.reject(err);
     } finally {
       this.activeTask = null;
+      this.activeStartedAt = null;
       void this.drain();
     }
   }
