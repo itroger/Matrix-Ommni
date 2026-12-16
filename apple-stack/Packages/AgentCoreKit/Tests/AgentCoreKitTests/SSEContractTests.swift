@@ -141,6 +141,33 @@ final class SSEContractTests: XCTestCase {
         XCTAssertEqual(interrupted, false)
     }
 
+    func testMessageCompletedPrefersCanonicalContent() throws {
+        let json = """
+        {
+          "eventId": "e-6b",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "message.completed",
+          "payload": {
+            "messageId": "assistant-canonical",
+            "engine": "mastra",
+            "modelId": "gemma-4",
+            "content": "canonical text",
+            "parts": [
+              {"kind": "text", "partId": "m:0", "text": "derived text"}
+            ]
+          }
+        }
+        """
+
+        guard case let .messageCompleted(_, messageId, content, _, _, _, _, _, _, _, _)? =
+            OmniSSEStream.decodeEvent(from: json) else {
+            return XCTFail("message.completed should decode")
+        }
+        XCTAssertEqual(messageId, "assistant-canonical")
+        XCTAssertEqual(content, "canonical text")
+    }
+
     func testFormRequestedDecodesOpenCodeForm() throws {
         let json = """
         {

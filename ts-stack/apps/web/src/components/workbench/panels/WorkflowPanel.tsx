@@ -1,4 +1,9 @@
-import type { OmniClient } from "@matrix-agent/client-sdk";
+import {
+  listWorkflowSummaries,
+  type OmniClient,
+  resumeWorkflowRun,
+  streamWorkflowRun,
+} from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
 import type {
   WorkflowRunResult,
@@ -30,9 +35,10 @@ export function WorkflowsPanel({
   const [streamEvents, setStreamEvents] = useState<WorkflowStreamEventEnvelope[]>([]);
   const [customTitle, setCustomTitle] = useState("");
 
+  const mastraClient = client.getMastraClient();
   const workflowsQuery = useQuery({
     queryKey: queryKeys.workflows(client.baseUrl),
-    queryFn: () => client.listWorkflows(),
+    queryFn: ({ signal }) => listWorkflowSummaries(mastraClient, signal),
   });
   const workflows = workflowsQuery.data ?? [];
   const loading = workflowsQuery.isPending;
@@ -47,7 +53,7 @@ export function WorkflowsPanel({
       if ((wf.id === "workspace-audit" || wf.id === "daily-briefing") && workspacePath) {
         input.workspacePath = workspacePath;
       }
-      return client.streamWorkflow(wf.id, input, appendEvent);
+      return streamWorkflowRun(mastraClient, wf.id, input, appendEvent);
     },
     onMutate: () => {
       setStreamEvents([]);
@@ -64,7 +70,8 @@ export function WorkflowsPanel({
     mutationFn: async ({ approved }: { approved: boolean }) => {
       if (!lastRun) throw new Error("没有可恢复的工作流运行");
       const stepId = lastRun.suspendedSteps?.[0]?.[0] ?? "approval-gate";
-      return client.resumeWorkflowStream(
+      return resumeWorkflowRun(
+        mastraClient,
         lastRun.workflowId,
         lastRun.runId,
         stepId,

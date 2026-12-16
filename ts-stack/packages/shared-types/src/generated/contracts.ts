@@ -880,6 +880,7 @@ export const MessageCompletedPayloadSchema = z.object({
   "mode": InteractionModeSchema.optional(),
   "engine": EngineKindSchema,
   "modelId": z.string(),
+  "content": z.string().optional(),
   "parts": z.array(TranscriptPartSchema).optional(),
   "finish": z.string().optional(),
   "error": MessageErrorSchema.optional(),

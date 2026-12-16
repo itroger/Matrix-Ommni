@@ -316,6 +316,7 @@ export function reduceOmniEvent(
         messageId,
         engine,
         modelId,
+        content: completedContent,
         usage,
         parts: completedParts,
         finish,
@@ -324,7 +325,9 @@ export function reduceOmniEvent(
       } = event.payload;
       ctx.snapshotCutoff.delete(messageId);
       const authoritativeParts = Array.isArray(completedParts) ? completedParts : undefined;
-      const content = textFromParts(authoritativeParts ?? []);
+      // New servers send the canonical flattened content alongside parts;
+      // only fall back to projecting parts for backward compatibility.
+      const content = completedContent ?? textFromParts(authoritativeParts ?? []);
       const existing = state.transcript.findIndex((entry) => entry.id === messageId);
       if (existing === -1) {
         patch.transcript = [

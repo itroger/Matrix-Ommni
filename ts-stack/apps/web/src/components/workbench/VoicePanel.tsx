@@ -1,4 +1,4 @@
-import type { OmniClient } from "@matrix-agent/client-sdk";
+import { type OmniClient, transcribeAudio } from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -66,7 +66,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
       filename: string;
       mimeType: string;
     }) =>
-      client.transcribeAudio(audio, {
+      transcribeAudio(client.getMastraClient(), audio, {
         filename,
         mimeType,
         language: "zh",

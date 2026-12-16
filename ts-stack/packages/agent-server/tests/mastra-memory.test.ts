@@ -571,6 +571,72 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(engine.getStatus().engine).toBe("@mastra/memory");
   });
 
+  test("keeps Mastra thread conversation aligned with persisted UI turns across truncation and context notes", async () => {
+    const { engine } = createTestEngine();
+    const replies = ["First answer", "Second answer"];
+    let replyIndex = 0;
+    const { model } = createMockLanguageModel(() => replies[replyIndex++] ?? "fallback");
+
+    const agent = new Agent({
+      id: "consistency-agent",
+      name: "consistency-agent",
+      instructions: "You are Matrix Agent.",
+      model,
+      memory: engine.memory,
+    });
+
+    const session = {
+      id: "sess-ui-consistency",
+      title: "UI consistency",
+      mode: "chat" as const,
+      workspacePath: null,
+      mastraThreadId: "mastra-thread-custom",
+    };
+    const callOptions = engine.getMemoryCallOptions(session);
+    expect(callOptions.thread.id).toBe("mastra-thread-custom");
+    expect(engine.getMemoryCallOptions({ ...session, mastraThreadId: null }).thread.id).toBe(
+      session.id,
+    );
+
+    // Simulate Matrix product persistence: one user row + one assistant row per turn.
+    const uiRows: Array<{ role: "user" | "assistant"; content: string }> = [];
+    for (const prompt of ["First question", "Second question"]) {
+      uiRows.push({ role: "user", content: prompt });
+      const result = await agent.generate(prompt, { memory: callOptions });
+      uiRows.push({ role: "assistant", content: result.text });
+    }
+
+    const before = await engine.listThreadMessages("mastra-thread-custom");
+    expect(before.filter((m) => !m.contextNote).map((m) => [m.role, m.content])).toEqual([
+      ["user", "First question"],
+      ["assistant", "First answer"],
+      ["user", "Second question"],
+      ["assistant", "Second answer"],
+    ]);
+    expect(before.filter((m) => !m.contextNote).map((m) => m.content)).toEqual(
+      uiRows.map((row) => row.content),
+    );
+
+    // Context notes live in the same thread for semantic recall but are not UI rows.
+    await engine.saveContextNote({
+      threadId: "mastra-thread-custom",
+      content: "Remember: UI history and Mastra conversation turns must stay aligned.",
+      kind: "decision",
+    });
+
+    // Withdraw the second UI turn (2 messages): Mastra deletes the matching
+    // conversation turn while preserving the memory annotation.
+    const deleted = await engine.truncateThreadMessages("mastra-thread-custom", 2);
+    expect(deleted).toBe(2);
+    const after = await engine.listThreadMessages("mastra-thread-custom");
+    expect(after.filter((m) => !m.contextNote).map((m) => [m.role, m.content])).toEqual([
+      ["user", "First question"],
+      ["assistant", "First answer"],
+    ]);
+    expect(after.filter((m) => m.contextNote)).toHaveLength(1);
+    expect(after.find((m) => m.contextNote)?.content).toContain("UI history");
+  });
+
   test("MatrixPgVector honors explicit vectorType while defaulting >2000 dims to halfvec", async () => {
     const captured: Array<{ indexName: string; dimension: number; vectorType?: string }> = [];
     const originalCreateIndex = PgVector.prototype.createIndex;

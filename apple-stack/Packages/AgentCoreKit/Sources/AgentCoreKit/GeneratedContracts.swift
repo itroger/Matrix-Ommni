@@ -2144,7 +2144,10 @@ public struct MessageCompletedPayload: Codable, Hashable, Sendable, Equatable {
     public let mode: InteractionMode?
     public let engine: EngineKind
     public let modelId: String
-    /// Authoritative ordered parts from OpenCode's final assistant message.
+    /// Authoritative flattened assistant text (same projection as text parts). New servers always send this; clients fall back to deriving it from `parts` for older servers.
+
+    public let content: String?
+    /// Authoritative ordered parts from the final assistant message.
 
     public let parts: [TranscriptPart]?
     /// OpenCode assistant message finish reason (stop/length/tool-calls/error/...).
@@ -2166,6 +2169,7 @@ public struct MessageCompletedPayload: Codable, Hashable, Sendable, Equatable {
         mode: InteractionMode? = nil,
         engine: EngineKind,
         modelId: String,
+        content: String? = nil,
         parts: [TranscriptPart]? = nil,
         finish: String? = nil,
         error: MessageError? = nil,
@@ -2177,6 +2181,7 @@ public struct MessageCompletedPayload: Codable, Hashable, Sendable, Equatable {
         self.mode = mode
         self.engine = engine
         self.modelId = modelId
+        self.content = content
         self.parts = parts
         self.finish = finish
         self.error = error

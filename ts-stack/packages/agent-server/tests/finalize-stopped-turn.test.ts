@@ -77,6 +77,7 @@ describe("createStoppedTurnFinalizer", () => {
     expect(completed).toMatchObject({
       messageId: "message-1",
       interrupted: true,
+      content: "partial answer",
       reasoning: "thinking…",
       parts: [
         { kind: "reasoning", text: "thinking…" },

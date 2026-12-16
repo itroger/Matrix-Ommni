@@ -53,10 +53,15 @@ export class MemoryBridge {
           .slice(-6)
           .map((m) => `[${m.role}] ${m.content.slice(0, 300)}`)
           .join("\n");
+        const session = await (this.store.getSession?.(sessionId) ?? Promise.resolve(null)).catch(
+          () => null,
+        );
+        const threadId = session?.mastraThreadId || sessionId;
 
         await this.memoryEngine
           .saveContextNote({
             sessionId,
+            threadId,
             sourceMode: "code",
             kind: "code_context",
             content: `Mode switch digest (code -> ${toMode}):\n${digest}`,

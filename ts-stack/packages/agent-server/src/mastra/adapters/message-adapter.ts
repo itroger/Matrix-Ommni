@@ -215,6 +215,7 @@ export async function finalizeAndPersistAssistantTurn(
     messageId: assistantMessageId,
     engine,
     modelId,
+    content,
     ...(usage !== undefined ? { usage } : {}),
     ...(parts.length ? { parts } : {}),
     ...(resolvedReasoning ? { reasoning: resolvedReasoning } : {}),

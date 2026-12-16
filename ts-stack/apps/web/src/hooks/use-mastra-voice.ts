@@ -1,4 +1,4 @@
-import type { OmniClient } from "@matrix-agent/client-sdk";
+import { type OmniClient, synthesizeSpeech } from "@matrix-agent/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createAudioCaptureNode } from "../lib/audio-capture-worklet.ts";
 import { downsampleToPcm16 } from "../lib/pcm.ts";
@@ -60,7 +60,8 @@ export function useMastraTts(client: OmniClient): UseMastraTtsResult {
       abortRef.current = controller;
 
       try {
-        const { blob } = await client.synthesizeSpeech(
+        const { blob } = await synthesizeSpeech(
+          client.getMastraClient(),
           {
             text: trimmed.slice(0, 12000),
             ...(options?.speaker ? { speaker: options.speaker } : {}),

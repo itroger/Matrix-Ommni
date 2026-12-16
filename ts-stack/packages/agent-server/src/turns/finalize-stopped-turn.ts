@@ -1,5 +1,6 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import { buildFinalizedSnapshotParts } from "../engines/assistant-parts.ts";
 
 export interface FinalizeStoppedTurnDeps {
   bus: SSEEventBus;
@@ -39,47 +40,15 @@ export function createStoppedTurnFinalizer(
             const content = snapshot.content;
             const modelId = snapshot.modelId ?? "unknown";
             const completedAt = new Date().toISOString();
-            const finalizedTools = snapshot.tools.map((tool) =>
-              tool.status === "running"
-                ? {
-                    ...tool,
-                    status: "error" as const,
-                    result: tool.result ?? "用户中断或未收到工具结果",
-                    completedAt,
-                  }
-                : tool,
-            );
-            const parts = [
-              ...(snapshot.reasoning
-                ? [
-                    {
-                      kind: "reasoning" as const,
-                      partId: `${snapshot.messageId}:interrupted-reasoning`,
-                      text: snapshot.reasoning,
-                    },
-                  ]
-                : []),
-              ...finalizedTools.map((tool) => ({
-                kind: "tool" as const,
-                partId: tool.callId,
-                callId: tool.callId,
-                toolName: tool.toolName,
-                args: tool.args,
-                status: tool.status,
-                ...(tool.result !== undefined ? { result: tool.result } : {}),
-                startedAt: tool.startedAt,
-                ...(tool.completedAt ? { completedAt: tool.completedAt } : {}),
-              })),
-              ...(content
-                ? [
-                    {
-                      kind: "text" as const,
-                      partId: `${snapshot.messageId}:interrupted-text`,
-                      text: content,
-                    },
-                  ]
-                : []),
-            ];
+            const parts = buildFinalizedSnapshotParts({
+              messageId: snapshot.messageId,
+              content,
+              reasoning: snapshot.reasoning,
+              tools: snapshot.tools,
+              suffix: "interrupted",
+              runningToolReason: "用户中断或未收到工具结果",
+              completedAt,
+            });
             await store.appendMessage({
               sessionId,
               role: "assistant",
@@ -100,6 +69,7 @@ export function createStoppedTurnFinalizer(
               messageId: snapshot.messageId,
               engine: snapshot.engine,
               modelId,
+              content,
               interrupted: true,
               ...(parts.length ? { parts } : {}),
               ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),

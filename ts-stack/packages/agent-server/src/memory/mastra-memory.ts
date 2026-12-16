@@ -15,7 +15,12 @@ import {
   createMatrixMastraStorage,
   createMatrixMemoryInstance,
 } from "./memory-config.ts";
-import { mapMastraMessageToRecallHit, mapThreadToSummary } from "./memory-mappers.ts";
+import {
+  extractMastraMessageText,
+  isMemoryContextNote,
+  mapMastraMessageToRecallHit,
+  mapThreadToSummary,
+} from "./memory-mappers.ts";
 import {
   DEFAULT_WORKING_MEMORY_THREAD_ID,
   type MatrixMemoryEngineDeps,
@@ -28,7 +33,7 @@ export { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts"
 export { createMatrixPgVector, MatrixPgVector } from "../mastra/compat/pg-vector.ts";
 export { MatrixTokenLimiter, wrapToolModelOutput } from "../mastra/compat/token-limiter.ts";
 export { createMatrixMastraStorage } from "./memory-config.ts";
-export { extractMastraMessageText } from "./memory-mappers.ts";
+export { extractMastraMessageText, isMemoryContextNote } from "./memory-mappers.ts";
 export {
   DEFAULT_FILTERED_TOOLS,
   DEFAULT_WORKING_MEMORY_THREAD_ID,
@@ -257,13 +262,16 @@ export class MatrixMemoryEngine {
    */
   async saveContextNote(input: {
     sessionId?: string | null;
+    /** Explicit Mastra thread id; takes precedence over `sessionId`. */
+    threadId?: string | null;
     content: string;
     kind?: MemoryRecallHit["kind"];
     sourceMode?: MemoryRecallHit["sourceMode"];
     importance?: number;
     metadata?: Record<string, unknown>;
   }): Promise<{ id: string; threadId: string }> {
-    const threadId = input.sessionId ?? DEFAULT_WORKING_MEMORY_THREAD_ID;
+    const threadId =
+      input.threadId ?? input.sessionId ?? DEFAULT_WORKING_MEMORY_THREAD_ID;
     await this.ensureThread(threadId, this.resourceId);
     const id = crypto.randomUUID();
     const kind = input.kind ?? "fact";
@@ -347,9 +355,15 @@ export class MatrixMemoryEngine {
   }
 
   /**
-   * Truncates a `@mastra/memory` thread to its oldest `keepCount` messages so
-   * Chat mode history withdrawal/editing stays synchronized with the model's
-   * native Mastra memory context.
+   * Truncates a `@mastra/memory` thread's conversation to its oldest
+   * `keepCount` messages so Matrix UI history withdrawal/editing stays
+   * synchronized with the model's native Mastra memory context.
+   *
+   * Matrix context notes (`saveContextNote`, metadata.matrixKind) are memory
+   * annotations that never appear as product UI transcript rows; they do not
+   * consume `keepCount` and are preserved across UI truncation. Without this,
+   * UI turn counts would drift from Mastra's stored messages whenever notes
+   * were saved into the session thread.
    */
   async truncateThreadMessages(threadId: string, keepCount: number): Promise<number> {
     const safeKeep = Math.max(0, Math.trunc(keepCount));
@@ -365,8 +379,9 @@ export class MatrixMemoryEngine {
       orderBy: { field: "createdAt", direction: "ASC" },
     });
 
-    if (messages.length <= safeKeep) return 0;
-    const toDelete = messages
+    const conversation = messages.filter((message) => !isMemoryContextNote(message));
+    if (conversation.length <= safeKeep) return 0;
+    const toDelete = conversation
       .slice(safeKeep)
       .map((m) => m.id)
       .filter((id): id is string => typeof id === "string" && id.length > 0);
@@ -374,6 +389,42 @@ export class MatrixMemoryEngine {
 
     await this.memory.deleteMessages(toDelete);
     return toDelete.length;
+  }
+
+  /**
+   * Returns the ordered messages stored in a Mastra thread (read-only).
+   * Used by consistency checks/tests between `@mastra/memory` history and the
+   * product `messages` transcript owned by Matrix.
+   */
+  async listThreadMessages(threadId: string): Promise<
+    Array<{
+      id: string;
+      role: string;
+      content: string;
+      createdAt: string;
+      contextNote: boolean;
+    }>
+  > {
+    const existing = await this.memory
+      .getThreadById({ threadId, resourceId: this.resourceId })
+      .catch(() => null);
+    if (!existing) return [];
+    const { messages } = await this.memory.recall({
+      threadId,
+      resourceId: this.resourceId,
+      perPage: false,
+      orderBy: { field: "createdAt", direction: "ASC" },
+    });
+    return messages.map((message) => ({
+      id: message.id,
+      role: message.role,
+      content: extractMastraMessageText(message),
+      createdAt:
+        message.createdAt instanceof Date
+          ? message.createdAt.toISOString()
+          : String(message.createdAt),
+      contextNote: isMemoryContextNote(message),
+    }));
   }
 
   /**

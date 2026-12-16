@@ -285,7 +285,9 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
       updated = await store.renameSession(sessionId, title);
       if (updated) {
         if (openCodeEnabled) await opencodeEngine.syncSessionTitle(updated, title);
-        await deps.memoryEngine?.syncThreadTitle(sessionId, title).catch(() => {});
+        await deps.memoryEngine
+          ?.syncThreadTitle(updated.mastraThreadId || sessionId, title)
+          .catch(() => {});
       }
     }
 
@@ -321,7 +323,9 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
           await opencodeEngine.removeRemoteSession(session);
         }
         if (removed) {
-          await deps.memoryEngine?.deleteThread(sessionId).catch(() => {});
+          await deps.memoryEngine
+            ?.deleteThread(session?.mastraThreadId || sessionId)
+            .catch(() => {});
         }
         return removed;
       });

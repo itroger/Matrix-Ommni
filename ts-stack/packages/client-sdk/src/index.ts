@@ -15,15 +15,30 @@ export {
 } from "./mastra-client.ts";
 
 // Matrix client & structured errors/types
-export { MatrixClientError, type FetchLike } from "./http.ts";
+export {
+  MATRIX_AGENT_ID,
+  MATRIX_API,
+  MATRIX_RESOURCE_ID,
+  NATIVE_API,
+  WORKING_MEMORY_THREAD_ID,
+  MatrixClientError,
+  type FetchLike,
+} from "./http.ts";
 export { getAssetUrl } from "./assets.ts";
 export { OmniClient, type OmniClientOptions } from "./client.ts";
-export type {
-  AgentNetworkStreamResult,
-  ConnectionState,
-  MastraNetworkChunk,
-  SubscribeEventsHandlers,
+export {
+  streamNetworkTask,
+  type AgentNetworkStreamResult,
+  type ConnectionState,
+  type MastraNetworkChunk,
+  type SubscribeEventsHandlers,
 } from "./streaming.ts";
+export {
+  listWorkflowSummaries,
+  resumeWorkflowRun,
+  streamWorkflowRun,
+} from "./workflows.ts";
+export { synthesizeSpeech, transcribeAudio } from "./voice.ts";
 export type {
   ChatWorkspaceSkillSummary,
   LogStreamSummary,

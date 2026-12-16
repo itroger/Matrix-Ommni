@@ -28,6 +28,21 @@ export function extractMastraMessageText(message: MastraDBMessage): string {
   return "";
 }
 
+/**
+ * True when a Mastra message is a Matrix context note saved via
+ * `saveContextNote` (e.g. `memory_save_fact`, workflow archive, mode-switch
+ * digest) rather than a product UI user/assistant turn.
+ */
+export function isMemoryContextNote(message: MastraDBMessage): boolean {
+  const content = message.content;
+  if (!content || typeof content !== "object") return false;
+  const metadata =
+    "metadata" in content && content.metadata && typeof content.metadata === "object"
+      ? (content.metadata as Record<string, unknown>)
+      : undefined;
+  return typeof metadata?.matrixKind === "string" && metadata.matrixKind.length > 0;
+}
+
 export function mapThreadToSummary(thread: StorageThreadType): MemoryThreadSummary {
   return {
     id: thread.id,

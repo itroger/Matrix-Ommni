@@ -77,6 +77,37 @@ describe("turn queue lifecycle reduction", () => {
     expect(result.state.isRunning).toBe(true);
   });
 
+  test("message.completed prefers canonical content without re-projecting parts", () => {
+    const result = reduceOmniEvent(
+      state({ pendingTurns: 0, isRunning: true }),
+      event("message.completed", {
+        messageId: "m-canonical",
+        engine: "mastra",
+        modelId: "model",
+        content: "canonical text",
+        parts: [{ kind: "text", partId: "m-canonical:0", text: "derived text" }],
+      }),
+      ctx(),
+    );
+    const entry = result.state.transcript?.find((item) => item.id === "m-canonical");
+    expect(entry?.content).toBe("canonical text");
+  });
+
+  test("message.completed falls back to projecting parts for older servers", () => {
+    const result = reduceOmniEvent(
+      state({ pendingTurns: 0, isRunning: true }),
+      event("message.completed", {
+        messageId: "m-legacy",
+        engine: "mastra",
+        modelId: "model",
+        parts: [{ kind: "text", partId: "m-legacy:0", text: "legacy derived text" }],
+      }),
+      ctx(),
+    );
+    const entry = result.state.transcript?.find((item) => item.id === "m-legacy");
+    expect(entry?.content).toBe("legacy derived text");
+  });
+
   test("message.completed clears the running state once the queue is drained", () => {
     const result = reduceOmniEvent(
       state({ pendingTurns: 0, isRunning: true }),

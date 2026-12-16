@@ -241,3 +241,31 @@ Last updated: 2026-12-17
   - **实际改动**: 将 `MatrixPgVector`（`halfvec` 自动选择）、`MatrixTokenLimiter` + 旧 MCP 输出归一化、EmbeddingProvider→Mastra 适配器、`__registerInternalWorkflow`（`scoreTraces`）统一收口至 `src/mastra/compat/`，每个模块注明对应 Mastra 版本限制与升级复查触发条件；旧导入路径保持 re-export 兼容。
   - **验证命令**: `cd ts-stack/packages/agent-server && bun run typecheck && bun test tests`
   - **验证结果**: 类型检查通过；`agent-server` 全量 352 pass / 11 skip / 0 fail。
+
+## 第四阶段 - 收敛产品协议
+
+- [x] 审查自定义 HTTP API
+  - **修改文件**: `docs/refactor/10-product-protocol.md`, `ts-stack/packages/agent-server/src/memory/mastra-om-events.ts`
+  - **实际改动**: 逐条审查 `/api/mastra/matrix/*` 全部自定义路由并登记规范路径、保留原因与兼容别名：确认 Agents/Workflows/Memory/Scores/Datasets/Schedules/Observability 均走 `@mastra/hono` 原生端点；`network/run` 与 `opencode/commands|skills|references|fs/find|fs/list` 标注为保留兼容（不删除仍在 OpenAPI/契约/客户端使用的接口）；修正未注册的 `memory/om/events` 虚假路由注释。
+  - **验证命令**: `bun contracts/codegen/generate.ts --check`, `cd ts-stack && bunx biome lint --diagnostic-level=error .`
+  - **验证结果**: 通过（347 文件零错误）。
+- [x] 增加官方 `@mastra/client-js` 的直接使用
+  - **修改文件**: `ts-stack/packages/client-sdk/src/workflows.ts`, `client.ts`, `index.ts`, `ts-stack/apps/web/src/components/workbench/panels/{MemoryPanel,WorkflowPanel,NetworkPanel}.tsx`, `VoicePanel.tsx`, `ts-stack/apps/web/src/hooks/use-mastra-voice.ts`, `ts-stack/packages/client-sdk/tests/mastra-client-direct.test.ts`
+  - **实际改动**: 抽离 `workflows.ts` 官方客户端流式/目录薄映射并导出常量与流式/语音调用函数；Web 的 Memory、Workflow、Network、Voice 面板与 TTS 钩子改为直接通过 `client.getMastraClient()` 调用官方 `getWorkingMemory/updateWorkingMemory/searchMemory/listWorkflows/agent.network/voice.listen/voice.speak`；`OmniClient` 保留同名便捷方法作向后兼容委托。
+  - **验证命令**: `cd ts-stack && bun run typecheck && bun test packages/client-sdk/tests`
+  - **验证结果**: 8/8 包类型检查通过；client-sdk 全部测试通过（含新增直连官方客户端路径/鉴权断言）。
+- [x] 减少 SSE 消息重复转换
+  - **修改文件**: `contracts/schemas/sse-events.schema.json`, `ts-stack/packages/shared-types/src/generated/contracts.ts`, `apple-stack/Packages/AgentCoreKit/Sources/AgentCoreKit/{GeneratedContracts.swift,OmniSSEClient.swift}`, `Tests/AgentCoreKitTests/SSEContractTests.swift`, `ts-stack/packages/agent-server/src/mastra/adapters/message-adapter.ts`, `turns/{finalize-stopped-turn,finalize-errored-turn}.ts`, `engines/assistant-parts.ts`, `ts-stack/packages/client-sdk/src/omni-sse-reducer.ts`
+  - **实际改动**: `message.completed` 契约新增可选 `content` 权威扁平文本并由统一终结器/中断终结器始终发送；TS 共享 Reducer 与 Swift 解码器优先读取 `content`，仅旧服务端缺失时回退从 `parts` 投影；将停止/失败终结器重复的快照→`TranscriptPart[]` 转换合并为 `buildFinalizedSnapshotParts`。
+  - **验证命令**: `bun contracts/codegen/generate.ts --check`, `cd ts-stack && bun test packages/client-sdk/tests packages/agent-server/tests`, `swift test --package-path apple-stack/Packages/AgentCoreKit`
+  - **验证结果**: TS 418 pass / 11 skip / 0 fail；Swift `AgentCoreKit` 51/51 通过。
+- [x] 验证 Memory 与 UI 历史的一致性
+  - **修改文件**: `ts-stack/packages/agent-server/src/routes/core-routes.ts`, `bridge/memory-bridge.ts`, `memory/{mastra-memory,memory-mappers}.ts`, `tests/mastra-memory.test.ts`
+  - **实际改动**: 重命名/删除会话同步 Mastra thread 时统一使用 `mastraThreadId || session.id`；`MemoryBridge` 写入模式切换摘要优先使用会话 `mastraThreadId`；`truncateThreadMessages` 区分对话消息与 `metadata.matrixKind` 记忆注释（UI 截断只计数并裁剪对话消息，保留记忆注释）；新增 `listThreadMessages()` 只读检查接口与两轮 Agent 生成/上下文注释/UI 截断一致性回归测试。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/mastra-memory.test.ts packages/agent-server/tests/mastra-runtime-adapters.test.ts`
+  - **验证结果**: 通过（Mastra thread user/assistant 顺序与内容和 UI 行一致，截断仅移除对应轮次并保留记忆注释）。
+- [x] 明确 OpenCode 原生会话的产品需求
+  - **修改文件**: `docs/refactor/10-product-protocol.md`
+  - **实际改动**: 明确普通 Chat/Code 统一走 Mastra 主循环，OpenCode 仅作为可选执行器；工具委派使用一次性临时会话并立即清理，仅显式 `sessions/:id/command` 与 `sessions/:id/skill`（resume）可创建/复用持久化原生会话；补充绑定关系、标题/删除/截断同步、MemoryBridge 蒸馏边界、审批/表单、离线门禁、并发与历史权威契约及非目标。
+  - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/opencode-routes.test.ts packages/agent-server/tests/opencode-engine-no-fallback.test.ts packages/agent-server/tests/opencode-capabilities.test.ts`
+  - **验证结果**: 通过。

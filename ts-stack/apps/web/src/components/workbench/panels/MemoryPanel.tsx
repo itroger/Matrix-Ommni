@@ -1,4 +1,9 @@
-import type { OmniClient } from "@matrix-agent/client-sdk";
+import {
+  MATRIX_AGENT_ID,
+  MATRIX_RESOURCE_ID,
+  WORKING_MEMORY_THREAD_ID,
+  type OmniClient,
+} from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -26,9 +31,21 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
     };
   }, []);
 
+  // Native Memory calls go straight through the official @mastra/client-js
+  // client returned by OmniClient; no Matrix wrapper re-implements them.
+  const mastraClient = client.getMastraClient();
   const workingMemoryQuery = useQuery({
     queryKey: queryKeys.workingMemory(baseUrl),
-    queryFn: () => client.getWorkingMemory(),
+    queryFn: async () => {
+      const workingMemory = await mastraClient.getWorkingMemory({
+        agentId: MATRIX_AGENT_ID,
+        threadId: WORKING_MEMORY_THREAD_ID,
+        resourceId: MATRIX_RESOURCE_ID,
+      });
+      if (typeof workingMemory === "string") return workingMemory;
+      if (workingMemory == null) return "";
+      return JSON.stringify(workingMemory);
+    },
   });
 
   useEffect(() => {
@@ -38,7 +55,15 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
   }, [workingMemoryQuery.data]);
 
   const saveMutation = useMutation({
-    mutationFn: (content: string) => client.updateWorkingMemory(content),
+    mutationFn: async (content: string) => {
+      await mastraClient.updateWorkingMemory({
+        agentId: MATRIX_AGENT_ID,
+        threadId: WORKING_MEMORY_THREAD_ID,
+        workingMemory: content,
+        resourceId: MATRIX_RESOURCE_ID,
+      });
+      return { saved: true, id: MATRIX_RESOURCE_ID };
+    },
     onSuccess: () => {
       setSaveMessage("已同步至 PostgreSQL");
       void queryClient.invalidateQueries({ queryKey: queryKeys.workingMemory(baseUrl) });
@@ -51,7 +76,17 @@ export function MemoryPanel({ client }: { client: OmniClient }) {
   });
 
   const searchMutation = useMutation({
-    mutationFn: (trimmed: string) => client.searchMemories(trimmed, 8),
+    mutationFn: async (trimmed: string) => {
+      const response = await mastraClient.searchMemory({
+        agentId: MATRIX_AGENT_ID,
+        resourceId: MATRIX_RESOURCE_ID,
+        searchQuery: trimmed,
+        memoryConfig: {
+          semanticRecall: { topK: 8, messageRange: { before: 0, after: 0 } },
+        },
+      });
+      return response.results;
+    },
   });
 
   const error = workingMemoryQuery.error ?? saveMutation.error ?? searchMutation.error;

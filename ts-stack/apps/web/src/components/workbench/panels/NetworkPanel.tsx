@@ -1,4 +1,9 @@
-import type { AgentNetworkStreamResult, MastraNetworkChunk, OmniClient } from "@matrix-agent/client-sdk";
+import {
+  type AgentNetworkStreamResult,
+  type MastraNetworkChunk,
+  type OmniClient,
+  streamNetworkTask,
+} from "@matrix-agent/client-sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../../lib/query-client.ts";
@@ -38,7 +43,8 @@ export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelT
       const controller = new AbortController();
       abortRef.current = controller;
       try {
-        const res = await client.streamNetworkTask(
+        const res = await streamNetworkTask(
+          client.getMastraClient(),
           { task: trimmedTask, modelTier },
           (chunk: MastraNetworkChunk) => {
             const event = chunk as unknown as {

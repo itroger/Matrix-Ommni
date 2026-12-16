@@ -164,10 +164,14 @@
         "mode": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
         "engine": { "$ref": "interaction.schema.json#/$defs/EngineKind" },
         "modelId": { "type": "string" },
+        "content": {
+          "type": "string",
+          "description": "Authoritative flattened assistant text (same projection as text parts). New servers always send this; clients fall back to deriving it from `parts` for older servers."
+        },
         "parts": {
           "type": "array",
           "items": { "$ref": "#/$defs/TranscriptPart" },
-          "description": "Authoritative ordered parts from OpenCode's final assistant message."
+          "description": "Authoritative ordered parts from the final assistant message."
         },
         "finish": { "type": "string", "description": "OpenCode assistant message finish reason (stop/length/tool-calls/error/...)." },
         "error": {

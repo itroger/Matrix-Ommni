@@ -1,6 +1,7 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { TurnNotDispatchedError } from "./intent.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import { buildFinalizedSnapshotParts } from "../engines/assistant-parts.ts";
 
 export interface FinalizeErroredTurnDeps {
   bus: SSEEventBus;
@@ -38,47 +39,15 @@ export async function finalizeErroredTurn(
     const session = await deps.store.getSession(sessionId);
     if (!session) return;
     const completedAt = new Date().toISOString();
-    const finalizedTools = snapshot.tools.map((tool) =>
-      tool.status === "running"
-        ? {
-            ...tool,
-            status: "error" as const,
-            result: tool.result ?? "生成失败，未收到工具结果",
-            completedAt,
-          }
-        : tool,
-    );
-    const parts = [
-      ...(snapshot.reasoning
-        ? [
-            {
-              kind: "reasoning" as const,
-              partId: `${snapshot.messageId}:errored-reasoning`,
-              text: snapshot.reasoning,
-            },
-          ]
-        : []),
-      ...finalizedTools.map((tool) => ({
-        kind: "tool" as const,
-        partId: tool.callId,
-        callId: tool.callId,
-        toolName: tool.toolName,
-        args: tool.args,
-        status: tool.status,
-        ...(tool.result !== undefined ? { result: tool.result } : {}),
-        startedAt: tool.startedAt,
-        ...(tool.completedAt ? { completedAt: tool.completedAt } : {}),
-      })),
-      ...(snapshot.content
-        ? [
-            {
-              kind: "text" as const,
-              partId: `${snapshot.messageId}:errored-text`,
-              text: snapshot.content,
-            },
-          ]
-        : []),
-    ];
+    const parts = buildFinalizedSnapshotParts({
+      messageId: snapshot.messageId,
+      content: snapshot.content,
+      reasoning: snapshot.reasoning,
+      tools: snapshot.tools,
+      suffix: "errored",
+      runningToolReason: "生成失败，未收到工具结果",
+      completedAt,
+    });
     await deps.store.appendMessage({
       sessionId,
       role: "assistant",

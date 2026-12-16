@@ -186,6 +186,7 @@ public struct OmniSSEStream: Sendable {
                     let messageId: String
                     let engine: EngineKind
                     let modelId: String?
+                    let content: String?
                     let usage: TokenUsage?
                     let reasoning: String?
                     let parts: [TranscriptPart]?
@@ -196,7 +197,9 @@ public struct OmniSSEStream: Sendable {
                 let payload: Body
             }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
-            let content = (parsed.payload.parts ?? [])
+            // Prefer the server's canonical content; only derive it from parts
+            // when talking to an older server that omitted the field.
+            let content = parsed.payload.content ?? (parsed.payload.parts ?? [])
                 .compactMap { $0.kind == .text ? $0.text : nil }
                 .joined(separator: "\n\n")
             return .messageCompleted(

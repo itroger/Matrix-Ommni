@@ -248,6 +248,7 @@ describe("Mastra runtime adapters (Phase 2)", () => {
       messageId: "msg-oc-1",
       engine: "opencode",
       modelId: "deepseek/chat",
+      content: "Review passed.",
       finish: "stop",
       reasoning: "checked diff",
     });
