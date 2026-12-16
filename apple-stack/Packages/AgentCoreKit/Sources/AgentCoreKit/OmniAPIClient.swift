@@ -172,6 +172,16 @@ public actor OmniAPIClient {
         )
     }
 
+    public struct SendMessageResult: Sendable, Equatable {
+        public let messageId: String
+        public let deduplicated: Bool
+
+        public init(messageId: String, deduplicated: Bool = false) {
+            self.messageId = messageId
+            self.deduplicated = deduplicated
+        }
+    }
+
     public func sendMessage(
         sessionId: String,
         turnMode: TurnMode = .chat,
@@ -184,6 +194,32 @@ public actor OmniAPIClient {
         attachments: [ChatAttachment]? = nil,
         clientRequestId: String? = nil
     ) async throws -> String {
+        try await sendMessageForResult(
+            sessionId: sessionId,
+            turnMode: turnMode,
+            content: content,
+            platform: platform,
+            modelTier: modelTier,
+            localModelId: localModelId,
+            cloudModelId: cloudModelId,
+            context: context,
+            attachments: attachments,
+            clientRequestId: clientRequestId
+        ).messageId
+    }
+
+    public func sendMessageForResult(
+        sessionId: String,
+        turnMode: TurnMode = .chat,
+        content: String,
+        platform: ClientPlatform,
+        modelTier: ModelTier? = nil,
+        localModelId: String? = nil,
+        cloudModelId: String? = nil,
+        context: PromptContext? = nil,
+        attachments: [ChatAttachment]? = nil,
+        clientRequestId: String? = nil
+    ) async throws -> SendMessageResult {
         struct Payload: Encodable {
             let turnMode: TurnMode
             let content: String
@@ -198,6 +234,7 @@ public actor OmniAPIClient {
         struct Response: Decodable {
             let accepted: Bool
             let messageId: String
+            let deduplicated: Bool?
         }
         let requestId = clientRequestId ?? UUID().uuidString
         let payload = Payload(
@@ -224,7 +261,10 @@ public actor OmniAPIClient {
                     body: payload,
                     headers: ["Idempotency-Key": requestId]
                 )
-                return response.messageId
+                return SendMessageResult(
+                    messageId: response.messageId,
+                    deduplicated: response.deduplicated ?? false
+                )
             } catch {
                 attempt += 1
                 guard attempt < maxAttempts,

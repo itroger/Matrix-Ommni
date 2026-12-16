@@ -721,7 +721,7 @@ export function AppProvider(props: {
       );
 
       setIsRunning(true);
-      const { messageId } = await props.client.sendMessage(current.id, {
+      const { messageId, deduplicated } = await props.client.sendMessage(current.id, {
         turnMode: snapshot.turnMode,
         content: snapshot.content,
         platform: snapshot.platform,
@@ -736,6 +736,15 @@ export function AppProvider(props: {
       });
       if (failedSendKey) failedSendRequestIds.delete(failedSendKey);
       if (activeSession()?.id !== current.id) return;
+      if (deduplicated) {
+        // The server already had this exact request (e.g. a lost response from
+        // an earlier attempt whose turn may even have finished). Reload the
+        // authoritative history/stream state so a completed retry restores
+        // history and stops running instead of waiting for SSE events that
+        // will never arrive.
+        await selectSession(current.id);
+        return;
+      }
       // Tag the optimistic bubble with the turn's reserved id so SSE
       // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
       // If the queued echo already arrived over SSE (it raced the 202

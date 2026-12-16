@@ -334,7 +334,7 @@ export function useStream(
         }
 
         latest.setIsRunning(true);
-        const { messageId } = await client.sendMessage(
+        const { messageId, deduplicated } = await client.sendMessage(
           current.id,
           {
             turnMode: snapshot.turnMode,
@@ -358,12 +358,23 @@ export function useStream(
         // its cleanup pass aborts this accepted turn once the request settles.
         // Do not resurrect the bubble or running state here.
         if (tracker.superseded) return;
-        // Tag the optimistic bubble with the turn's reserved id so SSE
-        // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
         // If the user switched sessions while the POST was in flight, skip
         // mutating the other session's transcript.
         const afterSend = useOmniWorkbenchStore.getState();
         if (afterSend.activeSession?.id !== targetSessionId) return;
+        if (deduplicated) {
+          // The server already had this exact request (e.g. a lost response
+          // from an earlier attempt whose turn may even have finished). Reload
+          // the authoritative history/stream state instead of leaving the
+          // optimistic bubble pending and waiting for events that will never
+          // arrive: a completed retry restores history and stops running.
+          await deps.selectSession(targetSessionId);
+          return;
+        }
+        // Tag the optimistic bubble with the turn's reserved id so SSE
+        // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
+        // The queued echo may have raced the 202 response; drop the local
+        // duplicate instead.
         const echoedQueued = afterSend.transcript.some(
           (entry) => entry.id === `queued-${messageId}`,
         );
@@ -486,7 +497,7 @@ export function useStream(
         resolveDone();
       }
     },
-    [client],
+    [client, deps.selectSession],
   );
 
   const abortGeneration = useCallback(async () => {

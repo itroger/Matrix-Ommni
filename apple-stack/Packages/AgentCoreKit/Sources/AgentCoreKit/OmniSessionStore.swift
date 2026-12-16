@@ -640,7 +640,7 @@ public final class OmniSessionStore {
             }
 
             isRunning = true
-            let messageId = try await client.sendMessage(
+            let response = try await client.sendMessageForResult(
                 sessionId: session.id,
                 turnMode: snapshot.turnMode,
                 content: snapshot.content,
@@ -652,7 +652,21 @@ public final class OmniSessionStore {
                 attachments: snapshot.attachments,
                 clientRequestId: clientRequestId
             )
+            let messageId = response.messageId
             failedSendRequestIds.removeValue(forKey: failedSendKey ?? "")
+            if response.deduplicated {
+                // The server already had this exact request (e.g. a lost
+                // response from an earlier attempt whose turn may even have
+                // finished). Do not wait for SSE events that will never come:
+                // reload the authoritative history/stream state so a completed
+                // retry restores history and stops running.
+                if activeSession?.id == session.id {
+                    await selectSession(session.id)
+                } else {
+                    isRunning = false
+                }
+                return
+            }
             // Tag the optimistic bubble with the turn's reserved id so SSE
             // turn.queued/turn.started/turn.queue.cleared events can reconcile
             // it. If the queued echo already raced the HTTP response, drop the
