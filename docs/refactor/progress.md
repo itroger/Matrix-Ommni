@@ -165,10 +165,24 @@ Last updated: 2026-12-16
 
 ## Phase 5 - 工程收尾
 
-- [ ] 依赖清理
-- [ ] 历史实现清理
-- [ ] CI 完善
-- [ ] 全量测试
-- [ ] 架构文档更新
-- [ ] 迁移说明
-- [ ] 最终报告
+- [x] 依赖清理
+  - **修改文件**: 全量审查 `ts-stack/**/package.json`、`apple-stack/Packages/AgentCoreKit/Package.swift`、`apple-stack/macOS-App/Package.swift`、`infra/pyproject.toml`
+  - **实际改动**: 逐一核查静态导入、动态 `import()`（`@ast-grep/*`、云端 Deployers）、CSS 导入（`katex`/`streamdown`）与运行时依赖（`typescript` LSP worker），确认零未使用依赖与零非法外部基础设施，保持 `bun.lock` 零漂移。
+- [x] 历史实现清理
+  - **修改文件**: `.env.example`
+  - **实际改动**: 全量扫描 `ts-stack/packages/*/src` 与 `apps/*/src`，确认无生产环境测试替身/Mock 模型/失效 Engine 包装，补齐 `MLX_IMAGE_RETURN_BASE64` 与 `MATRIX_PYTHON` 配置说明。
+- [x] CI 完善
+  - **修改文件**: `.github/workflows/ci.yml`
+  - **实际改动**: 在 `infra-lint` 中新增 `infra/pyproject.toml` `tomllib` 与 `uv lock --project infra --check` 校验；在 `postgres-integration` 中新增 `002_phase3_perf_indexes.sql` 应用、回滚（`.down.sql`）与重放验证，全面覆盖 Bun/Lint/Typecheck/Test/Build/PG/Contracts/Python/Shell/Swift/macOS/iOS/WebView。
+- [x] 全量测试
+  - **验证命令**: `bun contracts/codegen/generate.ts --check`、`biome lint --diagnostic-level=error .`、全 8 包 `tsc --noEmit`、`shared-types`/`client-sdk`/`markdown-renderer`/`web`/`cli`/`agent-server` 单测、`web`/`webview` 生产构建、Python 语法/`tomllib`/单测、逐文件 `bash -n`、`swift test --package-path apple-stack/Packages/AgentCoreKit`、`git diff --check`
+  - **验证结果**: Contracts、Biome（310 文件 0 错误）、8/8 包 Typecheck、68/68 客户端与共享 TS 单测、41/41 Swift 单测、Web/WebView 构建、Python & Shell 检查全部通过；`agent-server` 303 pass / 9 skip / 3 已知沙盒 `realpath '/private'` EPERM；`git diff --check` 清洁。
+- [x] 架构文档更新
+  - **修改文件**: `docs/refactor/07-final-report.md`
+  - **实际改动**: 输出包含 6 张 Mermaid 架构图（系统架构、模块依赖、Agent 消息调用链、模型资源调度、数据持久化关系、多端同步流程）的最终架构与交付文档。
+- [x] 迁移说明
+  - **修改文件**: `docs/refactor/06-migration-notes.md`
+  - **实际改动**: 完整记录新增环境变量、PostgreSQL 索引迁移与回滚、Python `uv` 环境迁移、服务启动、API 兼容性与回滚方案。
+- [x] 最终报告
+  - **修改文件**: `docs/refactor/07-final-report.md`, `docs/refactor/progress.md`
+  - **实际改动**: 汇总 Phase 0 – Phase 5 全部成果、Mastra 原生化结论、代码变更统计、真实性能对比、全量测试结果与剩余风险。

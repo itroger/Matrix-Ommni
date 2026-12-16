@@ -32,6 +32,13 @@ jobs:
       - name: Python infra unit tests
         run: python3 -m unittest discover -s infra/tests -v
 
+      - name: Python pyproject & lock check
+        run: |
+          python3 -c "import tomllib, pathlib; data = tomllib.loads(pathlib.Path('infra/pyproject.toml').read_text()); assert data['project']['name'] == 'matrix-agent-infra'"
+          if [ -f infra/uv.lock ] && command -v uv >/dev/null 2>&1; then
+            uv lock --project infra --check
+          fi
+
       - name: Shell syntax check (per-file)
         run: |
           for script in infra/scripts/*.sh apple-stack/macOS-App/Plugins/build-webview-bundle.sh; do
@@ -147,6 +154,10 @@ jobs:
           export PATH="$PG_BIN_DIR:$PATH"
           createdb "$PG_DATABASE"
           psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/001_init.sql
+          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_phase3_perf_indexes.sql
+          # Verify rollback and clean re-apply of Phase 3 indexes
+          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_phase3_perf_indexes.down.sql
+          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_phase3_perf_indexes.sql
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4
