@@ -1258,4 +1258,37 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     );
     expect(queue.isStopping("sess-1")).toBe(false);
   });
+
+  test("multi-stage stop waits share one deadline instead of resetting the full budget", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const neverIdle = deferred<void>();
+    const queue = new SessionTurnQueue(
+      {
+        ...baseDeps,
+        runTurn: async (_session, _input, _assistantMessageId, signal) => {
+          await new Promise<void>((resolve) => {
+            const settleAfterAbort = () => setTimeout(resolve, 100);
+            if (signal.aborted) settleAfterAbort();
+            else signal.addEventListener("abort", settleAfterAbort, { once: true });
+          });
+          throw new Error("aborted");
+        },
+        onSessionIdle: () => neverIdle.promise,
+      },
+      { abortGraceMs: 200, stopSettlePollMs: 5 },
+    );
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+
+    const startedAt = Date.now();
+    await expect(queue.abort("sess-1")).rejects.toThrow(
+      "Stop timed out during session idle cleanup",
+    );
+    const elapsedMs = Date.now() - startedAt;
+    // Old behavior granted the idle stage another full 200ms grace (~300ms total).
+    expect(elapsedMs).toBeLessThan(255);
+    expect(queue.isStopping("sess-1")).toBe(false);
+  });
 });

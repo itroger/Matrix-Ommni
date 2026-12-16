@@ -193,6 +193,10 @@ interface ActiveTurn {
   turn: QueuedTurn;
 }
 
+interface StopDeadline {
+  expiresAtMs: number;
+}
+
 export interface AbortOptions {
   /** When set, only cancel this specific turn (conditional/late stop safety). */
   messageId?: string;
@@ -833,6 +837,7 @@ export class SessionTurnQueue {
   async cancelTurn(sessionId: string, messageId: string): Promise<boolean> {
     await this.waitForStopToSettle(sessionId);
 
+    const deadline = this.createStopDeadline();
     const queue = this.queued.get(sessionId);
     const queuedIndex = queue?.findIndex((turn) => turn.assistantMessageId === messageId) ?? -1;
     if (queue && queuedIndex >= 0) {
@@ -849,7 +854,7 @@ export class SessionTurnQueue {
         if (turn.prepared) {
           await this.withStopTimeout(
             Promise.allSettled([turn.prepared.catch(() => {})]),
-            this.abortGraceMs,
+            deadline,
             `Stop timed out waiting for persistence of turn ${messageId}`,
           );
         }
@@ -857,7 +862,7 @@ export class SessionTurnQueue {
         const ids = turn.persistedMessageId ? [turn.persistedMessageId] : [];
         await this.withStopTimeout(
           this.cancelPersistedTurns(sessionId, ids),
-          this.abortGraceMs,
+          deadline,
           `Stop timed out cancelling queued turn ${messageId}`,
         );
       } catch (err) {
@@ -882,9 +887,10 @@ export class SessionTurnQueue {
     if (this.stopping.has(sessionId)) throw new SessionBusyError(sessionId);
     this.stopping.add(sessionId);
     let activeError: unknown;
+    let stopFailure: unknown;
     try {
       active.abortController.abort();
-      const settled = await this.waitForActiveSettlement(active);
+      const settled = await this.waitForActiveSettlement(active, deadline);
       this.recordPreStartTimeout(active, settled);
       // A first message can be active while its durable insert is still in
       // flight. Wait for that preparation so a persistence cancellation
@@ -894,7 +900,7 @@ export class SessionTurnQueue {
         try {
           await this.withStopTimeout(
             active.turn.prepared.catch(() => {}),
-            this.abortGraceMs,
+            deadline,
             `Stop timed out waiting for persistence of turn ${active.messageId}`,
           );
         } catch (err) {
@@ -905,14 +911,21 @@ export class SessionTurnQueue {
         this.active.delete(sessionId);
       }
       activeError = active.turn.cancelError ?? active.turn.finalStateError;
+    } catch (err) {
+      stopFailure = err;
     } finally {
+      let idleFailure: unknown;
       try {
-        await this.runSessionIdleWithTimeout(sessionId, active.messageId);
+        await this.runSessionIdleWithTimeout(sessionId, active.messageId, deadline);
+      } catch (err) {
+        idleFailure = err;
       } finally {
         this.stopping.delete(sessionId);
         this.startNext(sessionId);
       }
+      if (stopFailure === undefined) stopFailure = idleFailure;
     }
+    if (stopFailure) throw stopFailure;
     if (activeError) throw activeError;
     return true;
   }
@@ -938,10 +951,17 @@ export class SessionTurnQueue {
     // the lock wins and the loser fails fast (it will succeed on retry).
     if (this.stopping.has(sessionId)) throw new SessionBusyError(sessionId);
     this.stopping.add(sessionId);
+    // Every bounded wait on this stop path (active settlement, queued
+    // persistence/cancellation, crash recovery, idle cleanup) shares one
+    // deadline, so a multi-stage stop cannot consume the full grace budget
+    // repeatedly.
+    const deadline = this.createStopDeadline();
 
     const activeMessageId = this.active.get(sessionId)?.messageId;
+    let stopFailure: unknown;
+    let result: { aborted: boolean; value: T } | undefined;
     try {
-      const aborted = await this.stopActive(sessionId);
+      const aborted = await this.stopActive(sessionId, deadline);
       const value = await fn(aborted);
       // If startup recovery was still running, wait until it observes this stop
       // and durably cancels any pending queued rows for the session before we
@@ -950,7 +970,7 @@ export class SessionTurnQueue {
       if (recoveryAtStop) {
         await this.withStopTimeout(
           recoveryAtStop.catch(() => {}),
-          this.abortGraceMs,
+          deadline,
           `Stop timed out waiting for crash recovery of session ${sessionId}`,
         );
       }
@@ -959,17 +979,27 @@ export class SessionTurnQueue {
       const recoveryError = this.recoveryStopErrors.get(sessionId);
       this.recoveryStopErrors.delete(sessionId);
       if (recoveryError) throw recoveryError;
-      return { aborted: aborted || recoveryCancelled > 0, value };
+      result = { aborted: aborted || recoveryCancelled > 0, value };
+    } catch (err) {
+      stopFailure = err;
     } finally {
       // `fn` may need the live snapshot (e.g. to persist partial output), so
       // only release it after maintenance has finished. Always unblock the
       // session even if the idle hook fails or its database write hangs.
+      let idleFailure: unknown;
       try {
-        await this.runSessionIdleWithTimeout(sessionId, activeMessageId);
+        await this.runSessionIdleWithTimeout(sessionId, activeMessageId, deadline);
+      } catch (err) {
+        idleFailure = err;
       } finally {
         this.stopping.delete(sessionId);
       }
+      // Preserve the primary stop failure instead of masking it with a
+      // secondary idle-cleanup timeout after the shared budget is exhausted.
+      if (stopFailure === undefined) stopFailure = idleFailure;
     }
+    if (stopFailure) throw stopFailure;
+    return result!;
   }
 
   /**
@@ -1024,14 +1054,26 @@ export class SessionTurnQueue {
   }
 
   /**
+   * Single wall-clock deadline shared by every bounded await in one stop
+   * operation. A multi-stage stop (active settlement -> persistence/cancel ->
+   * recovery -> idle cleanup) spends from this one budget instead of granting
+   * each stage a fresh full timeout.
+   */
+  private createStopDeadline(): StopDeadline {
+    return { expiresAtMs: Date.now() + this.abortGraceMs };
+  }
+
+  /**
    * Bounds a stop-path await (database write, persistence preparation, idle
    * cleanup) so a permanently blocked database call cannot keep the session
-   * in `stopping` forever. The timed-out promise may still settle later; race
-   * attaches rejection handlers so it never becomes unhandled.
+   * in `stopping` forever. Uses the shared stop deadline so sequential stages
+   * cannot each consume a full timeout budget. The timed-out promise may still
+   * settle later; race attaches rejection handlers so it never becomes
+   * unhandled.
    */
   private async withStopTimeout<T>(
     promise: Promise<T>,
-    timeoutMs: number,
+    deadline: StopDeadline,
     message: string,
   ): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1039,7 +1081,8 @@ export class SessionTurnQueue {
       return await Promise.race([
         promise,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+          const remainingMs = Math.max(0, deadline.expiresAtMs - Date.now());
+          timer = setTimeout(() => reject(new Error(message)), remainingMs);
         }),
       ]);
     } finally {
@@ -1047,10 +1090,14 @@ export class SessionTurnQueue {
     }
   }
 
-  private async runSessionIdleWithTimeout(sessionId: string, messageId?: string): Promise<void> {
+  private async runSessionIdleWithTimeout(
+    sessionId: string,
+    messageId: string | undefined,
+    deadline: StopDeadline,
+  ): Promise<void> {
     await this.withStopTimeout(
       Promise.resolve().then(() => this.deps.onSessionIdle(sessionId, messageId)),
-      this.abortGraceMs,
+      deadline,
       `Stop timed out during session idle cleanup for ${sessionId}`,
     );
   }
@@ -1061,7 +1108,10 @@ export class SessionTurnQueue {
    * expired (e.g. a stuck engine), so callers can distinguish a genuine
    * engine timeout from a stuck pre-start persistence/query transition.
    */
-  private async waitForActiveSettlement(active: ActiveTurn): Promise<boolean> {
+  private async waitForActiveSettlement(
+    active: ActiveTurn,
+    deadline: StopDeadline,
+  ): Promise<boolean> {
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
@@ -1070,7 +1120,8 @@ export class SessionTurnQueue {
           () => true,
         ),
         new Promise<boolean>((resolve) => {
-          graceTimer = setTimeout(() => resolve(false), this.abortGraceMs);
+          const remainingMs = Math.max(0, deadline.expiresAtMs - Date.now());
+          graceTimer = setTimeout(() => resolve(false), remainingMs);
         }),
       ]);
     } finally {
@@ -1091,7 +1142,7 @@ export class SessionTurnQueue {
     );
   }
 
-  private async stopActive(sessionId: string): Promise<boolean> {
+  private async stopActive(sessionId: string, deadline: StopDeadline): Promise<boolean> {
     // Drop pending follow-ups first so the active turn's completion handler
     // cannot immediately start another turn while we are stopping.
     const dropped = this.queued.get(sessionId) ?? [];
@@ -1126,7 +1177,7 @@ export class SessionTurnQueue {
             try {
               await this.withStopTimeout(
                 Promise.allSettled(preparingTurns.map((prepared) => prepared.catch(() => {}))),
-                this.abortGraceMs,
+                deadline,
                 "Stop timed out waiting for queued turn persistence",
               );
             } catch (err) {
@@ -1136,7 +1187,7 @@ export class SessionTurnQueue {
           try {
             await this.withStopTimeout(
               this.cancelPersistedTurns(sessionId, persistedIds),
-              this.abortGraceMs,
+              deadline,
               "Stop timed out cancelling queued turns",
             );
           } catch (err) {
@@ -1169,7 +1220,7 @@ export class SessionTurnQueue {
     // forever. The engine already received the abort signal, so abandoning the
     // wait is safe: its completion handler skips persistence for aborted turns
     // and the identity guard below keeps it from touching a newer turn.
-    const activeSettled = this.waitForActiveSettlement(active);
+    const activeSettled = this.waitForActiveSettlement(active, deadline);
     // The first prompt is active immediately while its durable insert is still
     // in flight. Wait for preparation so cancellation failures propagate to the
     // stop request instead of being lost in the fire-and-forget enqueue path,
@@ -1177,7 +1228,7 @@ export class SessionTurnQueue {
     const activePrepared = active.turn.prepared
       ? this.withStopTimeout(
           active.turn.prepared.catch(() => {}),
-          this.abortGraceMs,
+          deadline,
           `Stop timed out waiting for persistence of turn ${active.messageId}`,
         ).then(
           () => true,
