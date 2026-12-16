@@ -160,6 +160,20 @@ public final class OmniSessionStore {
     /// Streaming metrics backing `liveTps` (mirrors `omniStreamControl.metrics`).
     var tpsStartMs: Double = 0
     var tpsChars: Int = 0
+    /// Idempotency keys of failed prompt sends, keyed by session + content +
+    /// attachments. Retrying the same failed prompt reuses the original key.
+    private var failedSendRequestIds: [String: String] = [:]
+
+    private func failedSendFingerprint(
+        sessionId: String,
+        content: String,
+        attachments: [ChatAttachment]?
+    ) -> String {
+        let attachmentKey = (attachments ?? []).map { attachment in
+            "\(attachment.name):\(attachment.mime):\(attachment.size ?? 0):\(attachment.data.count):\(attachment.data.prefix(64))"
+        }.joined(separator: "|")
+        return "\(sessionId)\u{0}\(content)\u{0}\(attachmentKey)"
+    }
 
     public var currentModelTier: ModelTier {
         get { modelTierByMode[mode] ?? (mode == .code ? .cloudFast : .local) }
@@ -503,7 +517,8 @@ public final class OmniSessionStore {
         }
         lastError = nil
         let optimisticId = "user-\(UUID().uuidString)"
-        let clientRequestId = UUID().uuidString
+        var clientRequestId = UUID().uuidString
+        var failedSendKey: String?
 
         do {
             let session: Session
@@ -519,6 +534,16 @@ public final class OmniSessionStore {
                 activeSession = created
                 upsertSession(created)
                 session = created
+            }
+
+            let key = failedSendFingerprint(
+                sessionId: session.id,
+                content: content,
+                attachments: outgoingAttachments
+            )
+            failedSendKey = key
+            if let retryId = failedSendRequestIds[key] {
+                clientRequestId = retryId
             }
 
             transcript.append(
@@ -548,6 +573,7 @@ public final class OmniSessionStore {
                 attachments: outgoingAttachments,
                 clientRequestId: clientRequestId
             )
+            failedSendRequestIds.removeValue(forKey: failedSendKey ?? "")
             // Tag the optimistic bubble with the turn's reserved id so SSE
             // turn.queued/turn.started/turn.queue.cleared events can reconcile
             // it. If the queued echo already raced the HTTP response, drop the
@@ -558,6 +584,13 @@ public final class OmniSessionStore {
                 transcript[idx].turnMessageId = messageId
             }
         } catch {
+            if let failedSendKey {
+                if failedSendRequestIds.count >= 50,
+                   let oldest = failedSendRequestIds.keys.first {
+                    failedSendRequestIds.removeValue(forKey: oldest)
+                }
+                failedSendRequestIds[failedSendKey] = clientRequestId
+            }
             // The server never accepted this turn; roll back the optimistic
             // bubble so the transcript matches the persisted history.
             transcript.removeAll { $0.id == optimisticId }

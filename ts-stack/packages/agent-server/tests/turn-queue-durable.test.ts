@@ -825,6 +825,130 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await queue.abort("sess-1");
   });
 
+  test("active first message cancellation failure propagates to unconditional and conditional stops", async () => {
+    for (const conditional of [false, true]) {
+      const h = createDurableHarness();
+      const baseDeps = h.makeDeps();
+      const persistGate = deferred<void>();
+      const queue = new SessionTurnQueue({
+        ...baseDeps,
+        persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+          await persistGate.promise;
+          return baseDeps.persistQueuedMessage!(
+            session,
+            input,
+            turnId,
+            clientRequestId,
+            options,
+          );
+        },
+        dropQueuedMessages: async () => {
+          throw new Error("drop failed");
+        },
+        markTurnState: async (messageId, state, extra) => {
+          if (state === "cancelled") throw new Error("mark failed");
+          await baseDeps.markTurnState!(messageId, state, extra);
+        },
+      });
+      const s1 = h.sessions.get("sess-1")!;
+      const firstOutcome = queue
+        .enqueueDurable(s1, { content: "first", platform: "web" }, "t-first")
+        .then(
+          (value) => ({ ok: true as const, value }),
+          (error: unknown) => ({ ok: false as const, error }),
+        );
+      await tick();
+      const abortOutcome = (
+        conditional
+          ? queue.abort("sess-1", { messageId: "t-first" })
+          : queue.abort("sess-1")
+      ).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+      persistGate.resolve();
+      const [aborted, first] = await Promise.all([abortOutcome, firstOutcome]);
+      expect(aborted.ok).toBe(false);
+      expect(first.ok).toBe(false);
+      if (!aborted.ok) expect(String(aborted.error)).toContain("drop failed");
+      if (!first.ok) expect(String(first.error)).toContain("drop failed");
+    }
+  });
+
+  test("conditional queue cancellation event targets the cancelled message and reports remaining depth", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const cleared: string[] = [];
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      onQueueCleared: (_sessionId, droppedCount, info) => {
+        cleared.push(`${droppedCount}:${info?.messageId ?? ""}:${info?.remaining ?? -1}`);
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+    await queue.enqueueDurable(s1, { content: "keep-1", platform: "web" }, "t-b");
+    await queue.enqueueDurable(s1, { content: "cancel", platform: "web" }, "t-c");
+    await queue.enqueueDurable(s1, { content: "keep-2", platform: "web" }, "t-d");
+
+    await expect(queue.abort("sess-1", { messageId: "t-c" })).resolves.toBe(true);
+    expect(cleared).toEqual(["1:t-c:2"]);
+    expect(queue.queuedSnapshot("sess-1").map((t) => t.messageId)).toEqual(["t-b", "t-d"]);
+
+    await queue.abort("sess-1");
+    h.gates.get("sess-1:active")?.resolve();
+    await tick();
+  });
+
+  test("conditional cancellation clears event ordering behind pending queued broadcasts", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const persistGate = deferred<void>();
+    const events: string[] = [];
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+        if (input.content === "durable") await persistGate.promise;
+        return baseDeps.persistQueuedMessage!(
+          session,
+          input,
+          turnId,
+          clientRequestId,
+          options,
+        );
+      },
+      onTurnQueued: (_sessionId, info) => {
+        events.push(`queued:${info.content}:${info.position}`);
+      },
+      onQueueCleared: (_sessionId, droppedCount, info) => {
+        events.push(`cleared:${droppedCount}:${info?.messageId}:${info?.remaining}`);
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
+    await tick();
+    const durable = queue.enqueueDurable(
+      s1,
+      { content: "durable", platform: "web" },
+      "t-d",
+    );
+    queue.enqueueCustom("sess-1", { content: "custom", platform: "web" }, "t-c", {
+      appendUserMessage: async () => {},
+      runTurn: async () => {},
+    });
+    await tick();
+    expect(events).toEqual([]);
+
+    await expect(queue.abort("sess-1", { messageId: "t-c" })).resolves.toBe(true);
+    persistGate.resolve();
+    await expect(durable).resolves.toEqual({ accepted: true, messageId: "t-d" });
+    await tick();
+    expect(events).toEqual(["queued:durable:1", "cleared:1:t-c:1"]);
+
+    await queue.abort("sess-1");
+  });
+
   test("deduplicates when persistence hits a database unique constraint race", async () => {
     const h = createDurableHarness();
     const baseDeps = h.makeDeps();

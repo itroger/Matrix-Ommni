@@ -115,6 +115,20 @@ final class OmniSessionStoreQueueTests: XCTestCase {
         XCTAssertTrue(store.transcript.isEmpty)
     }
 
+    func testTurnQueueCancelledRemovesOnlyTargetedPendingBubble() {
+        let store = makeStore()
+        store.handle(turnQueued("assistant-2", content: "first", position: 1))
+        store.handle(turnQueued("assistant-3", content: "second", position: 2))
+        store.handle(turnQueued("assistant-4", content: "third", position: 3))
+        XCTAssertEqual(store.pendingTurns, 3)
+
+        store.handle(.turnQueueCancelled(sessionId: sessionId, messageId: "assistant-3", remaining: 2))
+
+        XCTAssertEqual(store.pendingTurns, 2)
+        XCTAssertEqual(store.transcript.map(\.turnMessageId), ["assistant-2", "assistant-4"])
+        XCTAssertTrue(store.transcript.allSatisfy(\.pending))
+    }
+
     func testMessageCompletedClearsIsRunningWhenQueueIsEmpty() {
         let store = makeStore()
         store.handle(.messageStarted(sessionId: sessionId, messageId: "assistant-1", engine: .mastra, modelId: nil))

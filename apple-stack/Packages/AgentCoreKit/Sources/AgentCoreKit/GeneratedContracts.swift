@@ -2427,15 +2427,25 @@ public struct TurnStartedPayload: Codable, Sendable, Equatable {
     }
 }
 
-/// A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles.
+/// A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles. When `messageId` is present this was a conditional cancellation of one specific queued turn (which may be in the middle of the queue).
 public struct TurnQueueClearedPayload: Codable, Sendable, Equatable {
     /// Number of queued turns dropped from the tail of the queue.
 
     public let droppedCount: Int
+    /// Reserved assistant/turn id of the single queued turn cancelled by a conditional stop.
+
+    public let messageId: String?
+    /// Authoritative number of queued turns still waiting after this clear.
+
+    public let remaining: Int?
 
     public init(
-        droppedCount: Int
+        droppedCount: Int,
+        messageId: String? = nil,
+        remaining: Int? = nil
     ) {
         self.droppedCount = droppedCount
+        self.messageId = messageId
+        self.remaining = remaining
     }
 }

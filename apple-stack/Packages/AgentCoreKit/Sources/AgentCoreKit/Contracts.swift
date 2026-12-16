@@ -776,6 +776,7 @@ public enum OmniSSEEvent: Sendable {
     case turnQueued(sessionId: String, messageId: String, content: String, platform: String, position: Int)
     case turnStarted(sessionId: String, messageId: String, remaining: Int)
     case turnQueueCleared(sessionId: String, droppedCount: Int)
+    case turnQueueCancelled(sessionId: String, messageId: String, remaining: Int?)
     case error(sessionId: String, code: String, message: String, recoverable: Bool)
     case unknown(type: String)
 }

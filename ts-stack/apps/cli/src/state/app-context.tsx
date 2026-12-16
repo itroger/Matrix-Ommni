@@ -113,6 +113,21 @@ export function AppProvider(props: {
 
   const streamMetrics: OmniStreamMetrics = { startMs: 0, chars: 0 };
   const snapshotCutoff = new Map<string, number>();
+  /** Idempotency keys of failed sends so retrying the same prompt reuses its id. */
+  const failedSendRequestIds = new Map<string, string>();
+  const failedSendFingerprint = (
+    sessionId: string,
+    content: string,
+    attachments?: ChatAttachment[],
+  ): string => {
+    const attachmentKey = (attachments ?? [])
+      .map(
+        (attachment) =>
+          `${attachment.name}:${attachment.mime}:${attachment.size ?? 0}:${attachment.data.length}:${attachment.data.slice(0, 64)}`,
+      )
+      .join("|");
+    return `${sessionId}\u0000${content}\u0000${attachmentKey}`;
+  };
   let selectSeq = 0;
 
   const contextUsage = createMemo<ContextUsageSummary>(() => {
@@ -604,6 +619,8 @@ export function AppProvider(props: {
     }
 
     let localUserId: string | null = null;
+    let failedSendKey: string | null = null;
+    let clientRequestId = "";
     try {
       let current = activeSession();
       if (!current) {
@@ -619,7 +636,10 @@ export function AppProvider(props: {
 
       setRoute("session");
 
-      const clientRequestId = crypto.randomUUID();
+      failedSendKey = failedSendFingerprint(current.id, text, attachments);
+      clientRequestId =
+        failedSendRequestIds.get(failedSendKey) ?? crypto.randomUUID();
+      failedSendRequestIds.delete(failedSendKey);
       localUserId = `user-${crypto.randomUUID()}`;
       setTranscript((prev) => [
         ...prev,
@@ -654,6 +674,7 @@ export function AppProvider(props: {
         ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
         ...(attachments?.length ? { attachments } : {}),
       });
+      if (failedSendKey) failedSendRequestIds.delete(failedSendKey);
       if (activeSession()?.id !== current.id) return;
       // Tag the optimistic bubble with the turn's reserved id so SSE
       // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
@@ -670,6 +691,13 @@ export function AppProvider(props: {
             ),
       );
     } catch (err) {
+      if (failedSendKey && clientRequestId) {
+        if (failedSendRequestIds.size >= 50) {
+          const oldest = failedSendRequestIds.keys().next().value;
+          if (oldest !== undefined) failedSendRequestIds.delete(oldest);
+        }
+        failedSendRequestIds.set(failedSendKey, clientRequestId);
+      }
       if (localUserId) {
         setTranscript((prev) => prev.filter((entry) => entry.id !== localUserId));
       }

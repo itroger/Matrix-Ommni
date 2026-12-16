@@ -300,11 +300,13 @@
     },
     "TurnQueueClearedPayload": {
       "type": "object",
-      "description": "A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles.",
+      "description": "A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles. When `messageId` is present this was a conditional cancellation of one specific queued turn (which may be in the middle of the queue).",
       "additionalProperties": false,
       "required": ["droppedCount"],
       "properties": {
-        "droppedCount": { "type": "integer", "minimum": 0, "description": "Number of queued turns dropped from the tail of the queue." }
+        "droppedCount": { "type": "integer", "minimum": 0, "description": "Number of queued turns dropped from the tail of the queue." },
+        "messageId": { "type": "string", "description": "Reserved assistant/turn id of the single queued turn cancelled by a conditional stop." },
+        "remaining": { "type": "integer", "minimum": 0, "description": "Authoritative number of queued turns still waiting after this clear." }
       }
     },
     "OmniSSEEvent": {

@@ -529,14 +529,75 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
 
   app.post(`${basePath}/sessions/:id/abort`, async (c) => {
     try {
-      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-      const rawTarget =
-        body?.messageId ?? body?.expectedMessageId ?? body?.turnId ?? c.req.query("messageId");
-      if (rawTarget !== undefined && typeof rawTarget !== "string") {
-        return c.json({ error: "Invalid messageId" }, 400);
+      // Strictly validate the optional conditional-cancel target. A malformed
+      // body or an empty/invalid `messageId` must never silently downgrade to
+      // an unconditional abort that could cancel a newer active turn.
+      const rawBody = await c.req.text().catch(() => "");
+      let parsedBody: unknown;
+      if (rawBody.trim().length > 0) {
+        try {
+          parsedBody = JSON.parse(rawBody);
+        } catch {
+          return c.json({ error: "Invalid JSON body" }, 400);
+        }
+        if (
+          parsedBody === null ||
+          typeof parsedBody !== "object" ||
+          Array.isArray(parsedBody)
+        ) {
+          return c.json({ error: "Invalid abort request body" }, 400);
+        }
+        const bodyRecord = parsedBody as Record<string, unknown>;
+        const allowedKeys = new Set(["messageId", "expectedMessageId", "turnId"]);
+        const unknownKeys = Object.keys(bodyRecord).filter((key) => !allowedKeys.has(key));
+        if (unknownKeys.length > 0) {
+          return c.json(
+            { error: `Unknown abort field(s): ${unknownKeys.join(", ")}` },
+            400,
+          );
+        }
       }
-      const targetMessageId =
-        typeof rawTarget === "string" ? rawTarget.trim() || undefined : undefined;
+
+      const bodyRecord =
+        parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
+          ? (parsedBody as Record<string, unknown>)
+          : {};
+      const aliasValues: string[] = [];
+      for (const key of ["messageId", "expectedMessageId", "turnId"] as const) {
+        if (!Object.prototype.hasOwnProperty.call(bodyRecord, key)) continue;
+        const value = bodyRecord[key];
+        if (typeof value !== "string") {
+          return c.json({ error: `${key} must be a non-empty string` }, 400);
+        }
+        const trimmed = value.trim();
+        if (!trimmed) {
+          return c.json({ error: `${key} must be a non-empty string` }, 400);
+        }
+        aliasValues.push(trimmed);
+      }
+      if (new Set(aliasValues).size > 1) {
+        return c.json({ error: "Conflicting abort messageId fields" }, 400);
+      }
+
+      const queryValues = c.req.queries("messageId") ?? [];
+      if (queryValues.length > 1) {
+        return c.json({ error: "Duplicate messageId query parameter" }, 400);
+      }
+      let queryTarget: string | undefined;
+      if (queryValues.length === 1) {
+        const trimmed = queryValues[0]!.trim();
+        if (!trimmed) {
+          return c.json({ error: "messageId query must be a non-empty string" }, 400);
+        }
+        queryTarget = trimmed;
+      }
+
+      const bodyTarget = aliasValues[0];
+      if (bodyTarget && queryTarget && bodyTarget !== queryTarget) {
+        return c.json({ error: "Conflicting abort messageId fields" }, 400);
+      }
+      const targetMessageId = bodyTarget ?? queryTarget;
+
       const aborted = targetMessageId
         ? await turns.abort(c.req.param("id"), { messageId: targetMessageId })
         : await turns.abort(c.req.param("id"));

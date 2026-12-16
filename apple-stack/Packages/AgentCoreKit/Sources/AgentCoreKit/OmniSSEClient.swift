@@ -272,6 +272,13 @@ public struct OmniSSEStream: Sendable {
         case "turn.queue.cleared":
             struct P: Decodable { let payload: TurnQueueClearedPayload }
             guard let parsed = try? decoder.decode(P.self, from: data) else { return nil }
+            if let messageId = parsed.payload.messageId {
+                return .turnQueueCancelled(
+                    sessionId: env.sessionId,
+                    messageId: messageId,
+                    remaining: parsed.payload.remaining
+                )
+            }
             return .turnQueueCleared(
                 sessionId: env.sessionId,
                 droppedCount: parsed.payload.droppedCount

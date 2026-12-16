@@ -178,6 +178,32 @@ describe("turn queue lifecycle reduction", () => {
     expect(result.state.transcript?.[0]?.id).toBe("user-0");
   });
 
+  test("conditional turn.queue.cleared removes only the targeted pending bubble", () => {
+    const result = reduceOmniEvent(
+      state({
+        pendingTurns: 3,
+        transcript: [
+          userEntry({ id: "user-0", turnMessageId: "m-a", pending: false }),
+          userEntry({ id: "user-1", turnMessageId: "m-b", pending: true }),
+          userEntry({ id: "user-2", turnMessageId: "m-c", pending: true }),
+          userEntry({ id: "user-3", turnMessageId: "m-d", pending: true }),
+        ],
+      }),
+      event("turn.queue.cleared", {
+        droppedCount: 1,
+        messageId: "m-c",
+        remaining: 2,
+      }),
+      ctx(),
+    );
+    expect(result.state.pendingTurns).toBe(2);
+    expect(result.state.transcript?.map((entry) => entry.id)).toEqual([
+      "user-0",
+      "user-1",
+      "user-3",
+    ]);
+  });
+
   test("turn.queue.cleared never touches the persisted active turn's message", () => {
     const result = reduceOmniEvent(
       state({

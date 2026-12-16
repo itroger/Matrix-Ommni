@@ -73,6 +73,13 @@ export const omniStreamControl = {
   latestSendSeqBySession: new Map<string, number>(),
   /** Deltas at/before these timestamps are already in an activeStream snapshot. */
   snapshotCutoff: new Map<string, number>(),
+  /**
+   * Idempotency keys of failed send requests, keyed by session + prompt
+   * fingerprint. Retrying the same failed prompt reuses its original key so a
+   * request that actually reached the server is deduplicated instead of
+   * persisted twice.
+   */
+  failedSendClientRequestIds: new Map<string, string>(),
   /** Live TPS sampling window. */
   metrics: { startMs: 0, chars: 0 },
 };

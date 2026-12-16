@@ -400,8 +400,12 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         remaining: info.remaining,
       });
     },
-    onQueueCleared: (sessionId, droppedCount) => {
-      bus.emit(sessionId, "turn.queue.cleared", { droppedCount });
+    onQueueCleared: (sessionId, droppedCount, info) => {
+      bus.emit(sessionId, "turn.queue.cleared", {
+        droppedCount,
+        ...(info?.messageId ? { messageId: info.messageId } : {}),
+        ...(typeof info?.remaining === "number" ? { remaining: info.remaining } : {}),
+      });
     },
   });
 

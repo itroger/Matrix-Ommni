@@ -322,6 +322,13 @@ extension OmniSessionStore {
                 dropped += 1
             }
 
+        case .turnQueueCancelled(let sessionId, let messageId, let remaining):
+            guard sessionId == activeSession?.id else { return }
+            pendingTurns = remaining ?? max(0, pendingTurns - 1)
+            transcript.removeAll {
+                $0.role == .user && $0.pending && $0.turnMessageId == messageId
+            }
+
         case .error(let sessionId, _, let message, _):
             guard sessionId == activeSession?.id else { return }
             isRunning = pendingTurns > 0

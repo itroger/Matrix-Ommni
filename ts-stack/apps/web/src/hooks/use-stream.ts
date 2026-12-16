@@ -69,6 +69,20 @@ function withTimeout<T>(
   });
 }
 
+function failedSendFingerprint(
+  sessionId: string,
+  content: string,
+  attachments?: ChatAttachment[],
+): string {
+  const attachmentKey = (attachments ?? [])
+    .map(
+      (attachment) =>
+        `${attachment.name}:${attachment.mime}:${attachment.size ?? 0}:${attachment.data.length}:${attachment.data.slice(0, 64)}`,
+    )
+    .join("|");
+  return `${sessionId}\u0000${content}\u0000${attachmentKey}`;
+}
+
 function streamStateFromStore(store: OmniWorkbenchState): OmniStreamState {
   return {
     transcript: store.transcript,
@@ -179,6 +193,7 @@ export function useStream(
       if (!content && !attachments?.length) return;
       let localUserId: string | null = null;
       let targetSessionId: string | null = null;
+      let failedSendKey: string | null = null;
 
       // Capture the stop generation and previous stop synchronously so a stop
       // triggered right after this call deterministically supersedes the send.
@@ -189,7 +204,7 @@ export function useStream(
         resolveDone = resolve;
       });
       const sendController = new AbortController();
-      const clientRequestId = crypto.randomUUID();
+      let clientRequestId: string = crypto.randomUUID();
       const tracker: InFlightSend = {
         sessionId: useOmniWorkbenchStore.getState().activeSession?.id ?? null,
         stopSeq: startStopSeq,
@@ -239,6 +254,13 @@ export function useStream(
           writeSessionUrl(created.id, true);
         }
         targetSessionId = current.id;
+        failedSendKey = failedSendFingerprint(targetSessionId, content, attachments);
+        const retryRequestId =
+          omniStreamControl.failedSendClientRequestIds.get(failedSendKey);
+        if (retryRequestId) {
+          clientRequestId = retryRequestId;
+          tracker.clientRequestId = retryRequestId;
+        }
         tracker.sessionId = targetSessionId;
         tracker.taskSeq = ++omniStreamControl.sendSeq;
         omniStreamControl.latestSendSeqBySession.set(targetSessionId, tracker.taskSeq);
@@ -277,6 +299,7 @@ export function useStream(
           },
           sendController.signal,
         );
+        if (failedSendKey) omniStreamControl.failedSendClientRequestIds.delete(failedSendKey);
         tracker.accepted = true;
         tracker.acceptedMessageId = messageId;
         // A stop that raced this POST already cleared the optimistic bubble;
@@ -304,6 +327,20 @@ export function useStream(
           );
         }
       } catch (err) {
+        // Keep the idempotency key for a manual retry of this failed send (for
+        // example after the response was lost or all automatic retries failed).
+        if (!tracker.superseded && targetSessionId) {
+          const key =
+            failedSendKey ??
+            failedSendFingerprint(targetSessionId, content, attachments);
+          if (omniStreamControl.failedSendClientRequestIds.size >= 50) {
+            const oldest = omniStreamControl.failedSendClientRequestIds.keys().next().value;
+            if (oldest !== undefined) {
+              omniStreamControl.failedSendClientRequestIds.delete(oldest);
+            }
+          }
+          omniStreamControl.failedSendClientRequestIds.set(key, clientRequestId);
+        }
         // A superseded send was canceled by the user: its optimistic bubble was
         // already removed by abortGeneration, and any server error (typically a
         // 409 because the stop won) should not surface as a failure toast.

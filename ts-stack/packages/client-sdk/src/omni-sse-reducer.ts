@@ -417,8 +417,23 @@ export function reduceOmniEvent(
     }
 
     case "turn.queue.cleared": {
-      const { droppedCount } = event.payload;
-      patch.pendingTurns = 0;
+      const { droppedCount, messageId, remaining } = event.payload;
+      if (messageId) {
+        // Conditional cancellation targets one queued turn (possibly in the
+        // middle of the queue); remove only that pending bubble.
+        patch.pendingTurns =
+          remaining ?? Math.max(0, state.pendingTurns - Math.max(droppedCount, 1));
+        patch.transcript = state.transcript.filter(
+          (entry) =>
+            !(
+              entry.role === "user" &&
+              entry.pending &&
+              entry.turnMessageId === messageId
+            ),
+        );
+        break;
+      }
+      patch.pendingTurns = remaining ?? 0;
       // Drop the queued turns' optimistic bubbles from the tail: their user
       // messages were never persisted, so leaving them would strand stale
       // entries that no server snapshot can ever reconcile.

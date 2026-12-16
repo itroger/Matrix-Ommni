@@ -40,6 +40,7 @@ import {
   MATRIX_API,
   MATRIX_RESOURCE_ID,
   WORKING_MEMORY_THREAD_ID,
+  MatrixClientError,
   requestJson,
   type FetchLike,
   type OmniHttpContext,
@@ -69,6 +70,58 @@ export interface OmniClientOptions {
   reconnectBaseDelayMs?: number;
   maxReconnectDelayMs?: number;
   fetch?: FetchLike;
+  /** Total attempts for an idempotent sendMessage (including the first). */
+  sendMaxAttempts?: number;
+  /** Base delay between idempotent send retries, doubled per attempt. */
+  sendRetryBaseDelayMs?: number;
+}
+
+const RETRYABLE_SEND_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      (err as { name?: unknown }).name === "AbortError") ||
+    (typeof DOMException !== "undefined" && err instanceof DOMException && err.name === "AbortError")
+  );
+}
+
+function shouldRetrySend(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted || isAbortError(err)) return false;
+  if (err instanceof MatrixClientError) {
+    return RETRYABLE_SEND_STATUSES.has(err.status);
+  }
+  // Network/fetch failures have no HTTP status and are safe to retry because
+  // every attempt carries the same idempotency key.
+  return true;
+}
+
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(
+      typeof DOMException !== "undefined"
+        ? new DOMException("Aborted", "AbortError")
+        : Object.assign(new Error("Aborted"), { name: "AbortError" }),
+    );
+  }
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(
+        typeof DOMException !== "undefined"
+          ? new DOMException("Aborted", "AbortError")
+          : Object.assign(new Error("Aborted"), { name: "AbortError" }),
+      );
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -85,6 +138,8 @@ export class OmniClient {
   private readonly authToken?: string;
   private readonly reconnectBaseDelayMs: number;
   private readonly maxReconnectDelayMs: number;
+  private readonly sendMaxAttempts: number;
+  private readonly sendRetryBaseDelayMs: number;
   private readonly fetchImpl: FetchLike;
   private readonly http: OmniHttpContext;
   private mastraClient?: MastraClient;
@@ -94,6 +149,8 @@ export class OmniClient {
     this.authToken = options.authToken;
     this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1000;
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 15000;
+    this.sendMaxAttempts = Math.max(1, options.sendMaxAttempts ?? 3);
+    this.sendRetryBaseDelayMs = Math.max(0, options.sendRetryBaseDelayMs ?? 150);
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.http = {
       baseUrl: this.baseUrl,
@@ -279,18 +336,36 @@ export class OmniClient {
     return sessionsApi.deleteSession(this.http, sessionId, signal);
   }
 
-  sendMessage(
+  async sendMessage(
     sessionId: string,
     input: SendMessageRequest,
     signal?: AbortSignal,
   ): Promise<{ accepted: boolean; messageId: string; deduplicated?: boolean }> {
+    // Generate the idempotency key once per logical send and reuse it for every
+    // internal retry, even when the first attempt failed after reaching the
+    // server (lost response / 5xx). Callers retrying manually can pass the same
+    // clientRequestId explicitly.
     const clientRequestId = input.clientRequestId?.trim() || crypto.randomUUID();
-    return sessionsApi.sendMessage(
-      this.http,
-      sessionId,
-      { ...input, clientRequestId },
-      signal,
-    );
+    const payload = { ...input, clientRequestId };
+    let lastError: unknown;
+    for (let attempt = 0; attempt < this.sendMaxAttempts; attempt += 1) {
+      try {
+        return await sessionsApi.sendMessage(
+          this.http,
+          sessionId,
+          payload,
+          signal,
+        );
+      } catch (err) {
+        lastError = err;
+        if (attempt + 1 >= this.sendMaxAttempts || !shouldRetrySend(err, signal)) {
+          throw err;
+        }
+        const delayMs = this.sendRetryBaseDelayMs * 2 ** attempt;
+        await waitForRetry(delayMs, signal);
+      }
+    }
+    throw lastError;
   }
 
   abortSession(

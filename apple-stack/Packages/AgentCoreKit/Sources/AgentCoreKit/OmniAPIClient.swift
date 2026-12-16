@@ -182,22 +182,51 @@ public actor OmniAPIClient {
             let messageId: String
         }
         let requestId = clientRequestId ?? UUID().uuidString
-
-        let response: Response = try await request(
-            "api/mastra/matrix/sessions/\(sessionId)/messages",
-            body: Payload(
-                turnMode: turnMode,
-                content: content,
-                platform: platform,
-                modelTier: modelTier,
-                localModelId: localModelId,
-                context: context,
-                attachments: attachments,
-                clientRequestId: requestId
-            ),
-            headers: ["Idempotency-Key": requestId]
+        let payload = Payload(
+            turnMode: turnMode,
+            content: content,
+            platform: platform,
+            modelTier: modelTier,
+            localModelId: localModelId,
+            context: context,
+            attachments: attachments,
+            clientRequestId: requestId
         )
-        return response.messageId
+
+        // Retry transient failures with the exact same idempotency key so a
+        // request that reached the server before the response was lost cannot
+        // create a duplicate turn.
+        let maxAttempts = 3
+        var attempt = 0
+        while true {
+            do {
+                let response: Response = try await request(
+                    "api/mastra/matrix/sessions/\(sessionId)/messages",
+                    body: payload,
+                    headers: ["Idempotency-Key": requestId]
+                )
+                return response.messageId
+            } catch {
+                attempt += 1
+                guard attempt < maxAttempts,
+                      Self.isRetryableSendError(error) else {
+                    throw error
+                }
+                let delayMs = 150 * (1 << (attempt - 1))
+                try await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
+            }
+        }
+    }
+
+    nonisolated static func isRetryableSendError(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if let apiError = error as? OmniAPIError {
+            return [408, 425, 429, 500, 502, 503, 504].contains(apiError.statusCode)
+        }
+        if let urlError = error as? URLError {
+            return urlError.code != .cancelled && urlError.code != .badURL
+        }
+        return false
     }
 
     public func abortSession(sessionId: String, messageId: String? = nil) async throws {

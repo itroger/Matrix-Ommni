@@ -986,9 +986,11 @@ export const TurnStartedPayloadSchema = z.object({
 });
 export type TurnStartedPayload = z.infer<typeof TurnStartedPayloadSchema>;
 
-/** A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles. */
+/** A stop (abort/truncate/delete) dropped queued turns. Their user messages were never persisted, so clients must remove the corresponding optimistic bubbles. When `messageId` is present this was a conditional cancellation of one specific queued turn (which may be in the middle of the queue). */
 export const TurnQueueClearedPayloadSchema = z.object({
-  "droppedCount": z.number().int().min(0)
+  "droppedCount": z.number().int().min(0),
+  "messageId": z.string().optional(),
+  "remaining": z.number().int().min(0).optional()
 });
 export type TurnQueueClearedPayload = z.infer<typeof TurnQueueClearedPayloadSchema>;
 

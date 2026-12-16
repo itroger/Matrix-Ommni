@@ -274,5 +274,22 @@ final class SSEContractTests: XCTestCase {
             return XCTFail("turn.queue.cleared should decode to .turnQueueCleared")
         }
         XCTAssertEqual(droppedCount, 2)
+
+        let cancelledJSON = """
+        {
+          "eventId": "e-14",
+          "sessionId": "11111111-1111-4111-8111-111111111111",
+          "timestamp": "2026-12-04T00:00:00.000Z",
+          "type": "turn.queue.cleared",
+          "payload": {"droppedCount": 1, "messageId": "assistant-9", "remaining": 2}
+        }
+        """
+
+        guard case .turnQueueCancelled(_, let cancelledId, let remaining)? =
+            OmniSSEStream.decodeEvent(from: cancelledJSON) else {
+            return XCTFail("targeted turn.queue.cleared should decode to .turnQueueCancelled")
+        }
+        XCTAssertEqual(cancelledId, "assistant-9")
+        XCTAssertEqual(remaining, 2)
     }
 }
