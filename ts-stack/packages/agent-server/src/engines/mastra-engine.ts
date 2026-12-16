@@ -1,15 +1,9 @@
 import { expandCapabilities } from "../workspace/capabilities.ts";
 import { Mastra } from "@mastra/core";
-import type {
-  Agent,
-  PublicStructuredOutputOptions,
-  ToolsetsInput,
-} from "@mastra/core/agent";
-import type { BrowserContext } from "@mastra/core/browser";
-import type { ChunkType } from "@mastra/core/stream";
+import type { Agent, ToolsetsInput } from "@mastra/core/agent";
+import { smoothStream, type ChunkType } from "@mastra/core/stream";
 import type { UserContent } from "ai";
 import type {
-  ModelTier,
   SendMessageRequest,
   Session,
 } from "@matrix-agent/shared-types";
@@ -23,22 +17,13 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-background-tasks.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
-import type {
-  GuardrailTripwireInfo,
-  MatrixGuardrailsEngine,
-} from "../guardrails/mastra-guardrails.ts";
+import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
 import type { MatrixMastraHarnessEngine } from "../harness/mastra-harness.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
-import {
-  buildVNextStreamPipeline,
-  VNextStreamReplayRegistry,
-  type VNextSmoothConfig,
-  type VNextStreamFormat,
-} from "../streaming/vnext-stream.ts";
 import { resolveTurnModel } from "../turns/gateway.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
@@ -53,20 +38,14 @@ import {
 import {
   MastraTurnStreamAdapter,
   MatrixToolPartEmitter,
-  wrapTurnStream,
 } from "../mastra/adapters/stream-adapter.ts";
 import { createMatrixChatAgent, type MatrixChatAgent } from "../mastra/agents/chat-agent.ts";
 import { createMatrixCodingAgent } from "../mastra/agents/code-agent.ts";
 import {
-  buildStructuredOutputOptions,
   buildTurnInstructions,
   createTurnRequestContext,
-  DEFAULT_CHAT_INSTRUCTIONS,
   normalizeUsage,
   type ChatRequestContextValues,
-  type InferStructuredOutput,
-  type StructuredOutputCallOptions,
-  type StructuredOutputSchema,
   type StructuredOutputUsage,
 } from "../mastra/context/turn-context.ts";
 import {
@@ -86,9 +65,6 @@ import { TurnDeadline } from "./turn-deadline.ts";
 export {
   condenseToolResultForModel,
   type ChatRequestContextValues,
-  type InferStructuredOutput,
-  type StructuredOutputCallOptions,
-  type StructuredOutputSchema,
   type StructuredOutputUsage,
 };
 
@@ -108,7 +84,6 @@ export interface MastraEngineDeps {
   networkEngine?: MatrixAgentNetworkEngine;
   evalsEngine?: MatrixEvalsEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
-  streamReplayRegistry?: VNextStreamReplayRegistry;
   voiceEngine?: MatrixVoiceEngine;
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
@@ -118,63 +93,6 @@ export interface MastraEngineDeps {
   backgroundTasksEngine?: MatrixBackgroundTasksEngine;
   /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
   mastra?: Mastra;
-}
-
-export interface VNextStreamCallOptions {
-  prompt: string | Array<{ role: "user"; content: UserContent }>;
-  instructions?: string;
-  modelTier?: ModelTier;
-  localModelId?: string;
-  session?: Session;
-  enableTools?: boolean;
-  maxSteps?: number;
-  /** Output wire format: native Mastra VNext, AI SDK v5, or UI Message stream. */
-  format?: VNextStreamFormat;
-  /** Enable `@mastra/core/stream` `smoothStream()` chunk pacing. */
-  smooth?: boolean | VNextSmoothConfig;
-  /** Cache stream chunks via `withStreamCaching` so they can be replayed by `runId`. */
-  cacheForReplay?: boolean;
-  /** Optional structured output schema (Zod or JSON Schema). */
-  output?: StructuredOutputSchema;
-  structuredInstructions?: string;
-  jsonPromptInjection?: boolean | "system" | "inline" | "auto";
-  errorStrategy?: "strict" | "warn" | "fallback";
-  fallbackValue?: unknown;
-  disableGuardrails?: boolean;
-  browser?: BrowserContext;
-  signal?: AbortSignal;
-}
-
-export interface VNextStreamResult {
-  runId: string;
-  format: VNextStreamFormat;
-  cached: boolean;
-  stream: AsyncIterable<unknown>;
-  text: Promise<string>;
-  usage: Promise<StructuredOutputUsage | undefined>;
-  finishReason: Promise<string | undefined>;
-  tripwire: () => GuardrailTripwireInfo | undefined;
-  modelId: string;
-  provider: string;
-}
-
-export interface StructuredGenerateResult<TOutput> {
-  object: TOutput;
-  text: string;
-  modelId: string;
-  provider: string;
-  usage?: StructuredOutputUsage;
-}
-
-export interface StructuredStreamResult<TOutput> {
-  objectStream: AsyncIterable<Partial<TOutput>>;
-  textStream: AsyncIterable<string>;
-  fullStream: AsyncIterable<unknown>;
-  object: Promise<TOutput>;
-  text: Promise<string>;
-  usage: Promise<StructuredOutputUsage | undefined>;
-  modelId: string;
-  provider: string;
 }
 
 /**
@@ -191,7 +109,6 @@ export class MastraChatEngine {
   private readonly codingAgent: Agent;
   private readonly chatAgent: MatrixChatAgent;
   private readonly mastra: Mastra;
-  private readonly streamReplayRegistry: VNextStreamReplayRegistry;
   private readonly toolEmitter: MatrixToolPartEmitter;
 
   constructor(deps: MastraEngineDeps) {
@@ -245,14 +162,6 @@ export class MastraChatEngine {
     if (this.deps.harnessEngine) {
       this.deps.harnessEngine.bindChatAgent(this.chatAgent, this.mastra, this.codingAgent);
     }
-
-    this.streamReplayRegistry =
-      deps.streamReplayRegistry ?? new VNextStreamReplayRegistry(this.mastra);
-  }
-
-  /** Returns the VNext stream replay registry backed by `Mastra.getServerCache()`. */
-  getStreamReplayRegistry(): VNextStreamReplayRegistry {
-    return this.streamReplayRegistry;
   }
 
   /** Returns the singleton `Mastra` runtime instance reused across all turns. */
@@ -313,345 +222,6 @@ export class MastraChatEngine {
     } finally {
       resumeDeadlineOnce();
     }
-  }
-
-  /**
-   * Holds the MLX model guard across the entire lifetime of a returned stream
-   * handle (shared by `streamStructured` and `streamVNext`).
-   */
-  private runGuardedStream<THandle>(params: {
-    sessionId: string;
-    label: string;
-    resolved: ResolvedModel;
-    deadline: TurnDeadline;
-    signal?: AbortSignal;
-    start: () => Promise<{ handle: THandle; waitUntilDone: Promise<unknown> }>;
-  }): Promise<THandle> {
-    const { sessionId, label, resolved, deadline, signal, start } = params;
-    let resolveReady!: (handle: THandle) => void;
-    let rejectReady!: (err: unknown) => void;
-    const readyPromise = new Promise<THandle>((res, rej) => {
-      resolveReady = res;
-      rejectReady = rej;
-    });
-
-    void (async () => {
-      let settledReady = false;
-      try {
-        await this.runWithModelGuard(resolved, label, deadline, signal, async () => {
-          const { handle, waitUntilDone } = await start();
-          settledReady = true;
-          resolveReady(handle);
-
-          await Promise.race([
-            waitUntilDone,
-            new Promise<void>((resolveAbort) => {
-              if (deadline.signal.aborted) {
-                resolveAbort();
-                return;
-              }
-              deadline.signal.addEventListener("abort", () => resolveAbort(), { once: true });
-            }),
-          ]);
-        });
-      } catch (err) {
-        if (!settledReady) {
-          settledReady = true;
-          rejectReady(err);
-        }
-      } finally {
-        this.toolEmitter.clearSession(sessionId);
-        deadline.dispose();
-      }
-    })();
-
-    return readyPromise;
-  }
-
-  /**
-   * Executes a non-streaming `Agent.generate()` call on the singleton `Mastra`
-   * agent with Zod (or JSON Schema) structured output validation (`structuredOutput`).
-   */
-  async generateStructured<TSchema extends StructuredOutputSchema>(
-    options: StructuredOutputCallOptions<TSchema>,
-  ): Promise<StructuredGenerateResult<InferStructuredOutput<TSchema>>> {
-    type TOutput = InferStructuredOutput<TSchema>;
-
-    const tier = options.modelTier ?? options.session?.modelTier ?? "local";
-    const resolved = this.deps.modelRouter.resolve(tier, "chat", options.localModelId);
-    const sessionId = options.session?.id ?? `structured-${crypto.randomUUID()}`;
-    const enableTools = Boolean(options.enableTools);
-    const instructions = options.instructions ?? DEFAULT_CHAT_INSTRUCTIONS;
-
-    const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, options.signal);
-    const requestContext = createTurnRequestContext(
-      {
-        sessionId,
-        modelTier: tier,
-        resolved,
-        instructions,
-        pupAutoImage: false,
-        enableTools,
-        disableMemoryProcessors: !options.session,
-        signal: options.signal,
-        deadline,
-      },
-      this.deps.harnessEngine,
-    );
-
-    const mcpTools = enableTools ? getMCPCoreTools(this.deps.mcpHub) : {};
-    const toolsets: ToolsetsInput = Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
-    const managedAgent = this.mastra.getAgent("matrixChat");
-    const structuredOutput = buildStructuredOutputOptions(options);
-
-    try {
-      return await this.runWithModelGuard(
-        resolved,
-        `mastra:structured:generate:${sessionId}`,
-        deadline,
-        options.signal,
-        async () => {
-          const result = await managedAgent.generate(options.prompt, {
-            requestContext,
-            structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
-            toolsets,
-            maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
-            ...(options.session
-              ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
-              : {}),
-            modelSettings: {
-              maxOutputTokens: this.maxOutputTokensFor(resolved),
-              maxRetries: resolved.isLocal ? 0 : 2,
-            },
-            abortSignal: deadline.signal,
-          });
-
-          return {
-            object: result.object as TOutput,
-            text: result.text,
-            modelId: resolved.modelId,
-            provider: resolved.provider,
-            usage: normalizeUsage(result.usage),
-          };
-        },
-      );
-    } finally {
-      this.toolEmitter.clearSession(sessionId);
-      deadline.dispose();
-    }
-  }
-
-  /**
-   * Executes a streaming `Agent.stream()` call on the singleton `Mastra` agent
-   * with Zod (or JSON Schema) structured output (`structuredOutput`).
-   */
-  async streamStructured<TSchema extends StructuredOutputSchema>(
-    options: StructuredOutputCallOptions<TSchema>,
-  ): Promise<StructuredStreamResult<InferStructuredOutput<TSchema>>> {
-    type TOutput = InferStructuredOutput<TSchema>;
-
-    const tier = options.modelTier ?? options.session?.modelTier ?? "local";
-    const resolved = this.deps.modelRouter.resolve(tier, "chat", options.localModelId);
-    const sessionId = options.session?.id ?? `structured-${crypto.randomUUID()}`;
-    const enableTools = Boolean(options.enableTools);
-    const instructions = options.instructions ?? DEFAULT_CHAT_INSTRUCTIONS;
-
-    const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, options.signal);
-    const requestContext = createTurnRequestContext(
-      {
-        sessionId,
-        modelTier: tier,
-        resolved,
-        instructions,
-        pupAutoImage: false,
-        enableTools,
-        disableMemoryProcessors: !options.session,
-        signal: options.signal,
-        deadline,
-      },
-      this.deps.harnessEngine,
-    );
-
-    const mcpTools = enableTools ? getMCPCoreTools(this.deps.mcpHub) : {};
-    const toolsets: ToolsetsInput = Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
-    const managedAgent = this.mastra.getAgent("matrixChat");
-    const structuredOutput = buildStructuredOutputOptions(options);
-
-    return this.runGuardedStream<StructuredStreamResult<TOutput>>({
-      sessionId,
-      label: `mastra:structured:stream:${sessionId}`,
-      resolved,
-      deadline,
-      signal: options.signal,
-      start: async () => {
-        const streamResult = await managedAgent.stream(options.prompt, {
-          requestContext,
-          structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
-          toolsets,
-          maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
-          ...(options.session
-            ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
-            : {}),
-          modelSettings: {
-            maxOutputTokens: this.maxOutputTokensFor(resolved),
-            maxRetries: resolved.isLocal ? 0 : 2,
-          },
-          abortSignal: deadline.signal,
-        });
-
-        const objectPromise = Promise.resolve(streamResult.object) as Promise<TOutput>;
-        const textPromise = Promise.resolve(streamResult.text);
-        const usagePromise = Promise.resolve(streamResult.usage)
-          .then((raw) => normalizeUsage(raw))
-          .catch(() => undefined);
-
-        return {
-          handle: {
-            objectStream: wrapTurnStream(
-              streamResult.objectStream as AsyncIterable<Partial<TOutput>>,
-              deadline,
-              options.signal,
-            ),
-            textStream: wrapTurnStream(streamResult.textStream, deadline, options.signal),
-            fullStream: wrapTurnStream(streamResult.fullStream, deadline, options.signal),
-            object: objectPromise,
-            text: textPromise,
-            usage: usagePromise,
-            modelId: resolved.modelId,
-            provider: resolved.provider,
-          },
-          waitUntilDone: Promise.allSettled([objectPromise, textPromise]),
-        };
-      },
-    });
-  }
-
-  /**
-   * Executes a Mastra VNext `Agent.stream()` call with native VNext, AI SDK v5,
-   * or UI Message output formatting, optional smoothing, replay caching, and
-   * Guardrails tripwire metadata exposure.
-   */
-  async streamVNext(options: VNextStreamCallOptions): Promise<VNextStreamResult> {
-    const tier = options.modelTier ?? options.session?.modelTier ?? "local";
-    const resolved = this.deps.modelRouter.resolve(tier, "chat", options.localModelId);
-    const sessionId = options.session?.id ?? `vnext-${crypto.randomUUID()}`;
-    const enableTools = Boolean(options.enableTools);
-    const instructions = options.instructions ?? DEFAULT_CHAT_INSTRUCTIONS;
-
-    const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, options.signal);
-    const requestContext = createTurnRequestContext(
-      {
-        sessionId,
-        modelTier: tier,
-        resolved,
-        instructions,
-        pupAutoImage: false,
-        enableTools,
-        disableMemoryProcessors: !options.session,
-        disableGuardrails: options.disableGuardrails,
-        browser: options.browser,
-        signal: options.signal,
-        deadline,
-      },
-      this.deps.harnessEngine,
-    );
-
-    const mcpTools = enableTools ? getMCPCoreTools(this.deps.mcpHub) : {};
-    const toolsets: ToolsetsInput = Object.keys(mcpTools).length > 0 ? { mcp: mcpTools } : {};
-    const managedAgent = this.mastra.getAgent("matrixChat");
-    const structuredOutput = options.output
-      ? buildStructuredOutputOptions({
-          prompt: options.prompt,
-          output: options.output,
-          structuredInstructions: options.structuredInstructions,
-          jsonPromptInjection: options.jsonPromptInjection,
-          errorStrategy: options.errorStrategy,
-          fallbackValue: options.fallbackValue as Record<string, unknown> | undefined,
-        })
-      : undefined;
-
-    return this.runGuardedStream<VNextStreamResult>({
-      sessionId,
-      label: `mastra:vnext:stream:${sessionId}`,
-      resolved,
-      deadline,
-      signal: options.signal,
-      start: async () => {
-        const baseStreamOpts = {
-          requestContext,
-          toolsets,
-          maxSteps: options.maxSteps ?? (enableTools ? 6 : 1),
-          ...(options.session
-            ? { memory: this.deps.memoryEngine.getMemoryCallOptions(options.session) }
-            : {}),
-          modelSettings: {
-            maxOutputTokens: this.maxOutputTokensFor(resolved),
-            maxRetries: resolved.isLocal ? 0 : 2,
-          },
-          abortSignal: deadline.signal,
-        };
-
-        const streamResult = structuredOutput
-          ? await managedAgent.stream(options.prompt, {
-              ...baseStreamOpts,
-              structuredOutput: structuredOutput as PublicStructuredOutputOptions<any>,
-            })
-          : await managedAgent.stream(options.prompt, baseStreamOpts);
-
-        const pipeline = buildVNextStreamPipeline(
-          streamResult.fullStream as unknown as ReadableStream<ChunkType<any>>,
-          {
-            format: options.format ?? "mastra",
-            smooth:
-              options.smooth !== undefined
-                ? options.smooth
-                : this.deps.config.MASTRA_STREAM_SMOOTHING
-                  ? {
-                      delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
-                      chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
-                    }
-                  : false,
-            cacheForReplay: Boolean(options.cacheForReplay),
-            modelId: resolved.modelId,
-            provider: resolved.provider,
-            replayRegistry: this.streamReplayRegistry,
-          },
-        );
-
-        const textPromise = Promise.resolve(streamResult.text).catch(() => "");
-        const usagePromise = Promise.resolve(streamResult.totalUsage ?? streamResult.usage)
-          .then((raw) => normalizeUsage(raw))
-          .catch(() => undefined);
-        const finishReasonPromise = Promise.resolve(streamResult.finishReason).catch(
-          () => undefined,
-        );
-
-        return {
-          handle: {
-            runId: pipeline.runId,
-            format: pipeline.format,
-            cached: pipeline.cached,
-            stream: wrapTurnStream(pipeline.stream, deadline, options.signal),
-            text: textPromise,
-            usage: usagePromise,
-            finishReason: finishReasonPromise,
-            tripwire: () => {
-              const tw = streamResult.tripwire;
-              if (!tw) return undefined;
-              return {
-                reason: tw.reason,
-                processorId: tw.processorId ?? "guardrail-processor",
-                retry: tw.retry,
-                metadata: tw.metadata,
-              };
-            },
-            modelId: resolved.modelId,
-            provider: resolved.provider,
-          },
-          waitUntilDone: Promise.allSettled([textPromise, finishReasonPromise]),
-        };
-      },
-    });
   }
 
   async handleMessage(
@@ -861,26 +431,33 @@ export class MastraChatEngine {
 
           const MAX_APPROVAL_RESUMES = 10;
           for (let approvalPass = 0; approvalPass <= MAX_APPROVAL_RESUMES; approvalPass++) {
-            const pipeline = buildVNextStreamPipeline(
-              result.fullStream as unknown as ReadableStream<ChunkType<any>>,
-              {
-                format: "mastra",
-                smooth:
-                  this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage
-                    ? {
-                        delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
-                        chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
-                      }
-                    : false,
-                cacheForReplay: !pupAutoImage && approvalPass === 0,
-                replayRegistry: this.streamReplayRegistry,
-                runId: assistantMessageId,
-                modelId: resolved.modelId,
-                provider: resolved.provider,
-              },
-            );
+            let turnStream: AsyncIterable<unknown> = result.fullStream;
+            if (this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage) {
+              const smoothed = (
+                result.fullStream as unknown as ReadableStream<ChunkType<any>>
+              ).pipeThrough(
+                smoothStream({
+                  delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
+                  chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
+                }) as unknown as TransformStream<ChunkType<any>, ChunkType<any>>,
+              );
+              turnStream = {
+                async *[Symbol.asyncIterator]() {
+                  const reader = smoothed.getReader();
+                  try {
+                    while (true) {
+                      const { done, value } = await reader.read();
+                      if (done) break;
+                      yield value;
+                    }
+                  } finally {
+                    reader.releaseLock();
+                  }
+                },
+              };
+            }
 
-            const pendingApprovals = await streamAdapter.consumePass(pipeline.stream);
+            const pendingApprovals = await streamAdapter.consumePass(turnStream);
             if (pendingApprovals.length === 0 || signal?.aborted) {
               break;
             }

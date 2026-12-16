@@ -8,11 +8,13 @@ import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/share
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
 import {
-  createCodeBlockValidityScorer,
   createContentSimilarityScorer,
   createKeywordCoverageScorer,
-  createResponseConcisenessScorer,
   createTextualDifferenceScorer,
+} from "@mastra/evals/scorers/prebuilt";
+import {
+  createCodeBlockValidityScorer,
+  createResponseConcisenessScorer,
   MatrixEvalsEngine,
 } from "../src/evals/mastra-evals.ts";
 import { MatrixGuardrailsEngine } from "../src/guardrails/mastra-guardrails.ts";
@@ -70,29 +72,6 @@ function createMockLanguageModel(
       return { stream };
     },
   };
-}
-
-function parseSseFrames(raw: string): Array<{ event: string; data: any }> {
-  const frames: Array<{ event: string; data: any }> = [];
-  for (const block of raw.split(/\n\n+/)) {
-    const trimmed = block.trim();
-    if (!trimmed) continue;
-    let event = "message";
-    const dataLines: string[] = [];
-    for (const line of trimmed.split("\n")) {
-      if (line.startsWith("event:")) event = line.slice(6).trim();
-      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-    }
-    if (dataLines.length > 0) {
-      const joined = dataLines.join("\n");
-      try {
-        frames.push({ event, data: JSON.parse(joined) });
-      } catch {
-        frames.push({ event, data: joined });
-      }
-    }
-  }
-  return frames;
 }
 
 function createHarness(options?: {
@@ -211,7 +190,6 @@ function createHarness(options?: {
   registerMastraRoutes(app, "/api/mastra/matrix", {
     store: store as any,
     memoryEngine: memoryEngine as any,
-    mastraEngine,
     guardrailsEngine,
     workflowEngine: {} as any,
     ragEngine: {} as any,
@@ -505,99 +483,5 @@ describe("Mastra New Scorers (@mastra/core/evals & @mastra/evals)", () => {
       body: JSON.stringify({ input: "hi", output: "hello" }),
     });
     expect(notFoundRes.status).toBe(404);
-  });
-});
-
-// =============================================================================
-// 3. Mastra VNext Streaming (`fullStream`, `smoothStream`, AI SDK v5, Replay)
-// =============================================================================
-
-describe("Mastra VNext Streaming (@mastra/core/stream)", () => {
-  test("streamVNext supports native mastra format, smoothStream, and aisdk-v5 / ui-message conversion", async () => {
-    const { mastraEngine } = createHarness({
-      responder: () => "Hello smooth VNext streaming world!",
-    });
-
-    // 1. Native Mastra format with smoothStream
-    const mastraHandle = await mastraEngine.streamVNext({
-      prompt: "Say hello",
-      format: "mastra",
-      smooth: { delayInMs: 0, chunking: "word" },
-    });
-
-    const mastraChunks: any[] = [];
-    for await (const chunk of mastraHandle.stream) {
-      mastraChunks.push(chunk);
-    }
-    const textDeltas = mastraChunks.filter((c) => c.type === "text-delta");
-    expect(textDeltas.length).toBeGreaterThanOrEqual(2);
-    expect(textDeltas.map((c) => c.payload.text).join("")).toBe(
-      "Hello smooth VNext streaming world!",
-    );
-    expect(await mastraHandle.text).toBe("Hello smooth VNext streaming world!");
-    expect(await mastraHandle.finishReason).toBe("stop");
-
-    // 2. AI SDK v5 format (`convertMastraChunkToAISDKv5`)
-    const aiSdkHandle = await mastraEngine.streamVNext({
-      prompt: "Say hello in AI SDK v5 format",
-      format: "aisdk-v5",
-    });
-    const aiSdkChunks: any[] = [];
-    for await (const chunk of aiSdkHandle.stream) {
-      aiSdkChunks.push(chunk);
-    }
-    const aiTextDeltas = aiSdkChunks.filter((c) => c.type === "text-delta");
-    expect(aiTextDeltas.length).toBeGreaterThan(0);
-    expect(aiTextDeltas.map((c) => c.text).join("")).toBe("Hello smooth VNext streaming world!");
-
-    // 3. UI Message format (`convertFullStreamChunkToUIMessageStream`)
-    const uiHandle = await mastraEngine.streamVNext({
-      prompt: "Say hello in UI Message format",
-      format: "ui-message",
-    });
-    const uiChunks: any[] = [];
-    for await (const chunk of uiHandle.stream) {
-      uiChunks.push(chunk);
-    }
-    const uiTextDeltas = uiChunks.filter((c) => c.type === "text-delta");
-    expect(uiTextDeltas.length).toBeGreaterThan(0);
-    expect(uiTextDeltas.map((c) => c.delta).join("")).toBe("Hello smooth VNext streaming world!");
-  });
-
-  test("engine.streamVNext with cacheForReplay caches chunks and replays via GET /api/mastra/matrix/agent/streams/:runId/replay", async () => {
-    const { app, mastraEngine } = createHarness({
-      responder: () => "Replayable VNext output text.",
-    });
-
-    const handle = await mastraEngine.streamVNext({
-      prompt: "Test replayable VNext stream",
-      format: "mastra",
-      cacheForReplay: true,
-    });
-    expect(handle.cached).toBe(true);
-    for await (const _chunk of handle.stream) {
-      // drain to populate Mastra server cache
-    }
-    expect(await handle.text).toBe("Replayable VNext output text.");
-    expect(await handle.finishReason).toBe("stop");
-    const runId = handle.runId;
-
-    // Now replay the cached stream from Mastra's server cache!
-    const replayRes = await app.request(`/api/mastra/matrix/agent/streams/${runId}/replay?format=aisdk-v5`);
-    expect(replayRes.status).toBe(200);
-    const replayFrames = parseSseFrames(await replayRes.text());
-
-    expect(replayFrames[0]?.event).toBe("replay-start");
-    expect(replayFrames[replayFrames.length - 1]?.event).toBe("replay-complete");
-
-    const replayedText = replayFrames
-      .filter((f) => f.event === "text-delta")
-      .map((f) => f.data.text)
-      .join("");
-    expect(replayedText).toBe("Replayable VNext output text.");
-
-    // Unknown runId returns 404
-    const missingRes = await app.request("/api/mastra/matrix/agent/streams/non-existent-run/replay");
-    expect(missingRes.status).toBe(404);
   });
 });

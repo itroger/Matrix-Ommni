@@ -15,17 +15,15 @@ import {
   MatrixChannelsEngine,
   MatrixWebhookChannelProvider,
 } from "../src/channels/mastra-channels.ts";
-import { MatrixDatasetsEngine } from "../src/datasets/mastra-datasets.ts";
+import { parseDatasetSnapshot } from "@mastra/core/datasets";
+import { createMatrixDatasetSnapshot } from "../src/datasets/mastra-datasets.ts";
 import { createMatrixMastraLogger } from "../src/logger/mastra-logger.ts";
 import {
   createOmStreamTransform,
   MatrixOmEventTracker,
 } from "../src/memory/mastra-om-events.ts";
 import { registerMastraExtendedRoutes } from "../src/routes/mastra-extended-routes.ts";
-import {
-  createMatrixSchedulesConfig,
-  MatrixSchedulesEngine,
-} from "../src/schedules/mastra-schedules.ts";
+import { createMatrixSchedulesConfig } from "../src/schedules/mastra-schedules.ts";
 import { MatrixEventedWorkflowsEngine } from "../src/workflows/mastra-evented-workflows.ts";
 
 /**
@@ -113,12 +111,6 @@ function createTestHarness() {
     server: { auth: authProvider },
   });
 
-  const datasetsEngine = new MatrixDatasetsEngine({ mastra });
-  const schedulesEngine = new MatrixSchedulesEngine({
-    mastra,
-    config,
-    lifecycleLog,
-  });
   const backgroundTasksEngine = new MatrixBackgroundTasksEngine({ mastra, config });
   const eventedWorkflowsEngine = new MatrixEventedWorkflowsEngine({ mastra });
   const channelsEngine = new MatrixChannelsEngine({
@@ -129,8 +121,6 @@ function createTestHarness() {
 
   const app = new Hono();
   registerMastraExtendedRoutes(app, "/api/mastra/matrix", {
-    datasetsEngine,
-    schedulesEngine,
     backgroundTasksEngine,
     eventedWorkflowsEngine,
     channelsEngine,
@@ -143,8 +133,6 @@ function createTestHarness() {
     app,
     config,
     mastra,
-    datasetsEngine,
-    schedulesEngine,
     backgroundTasksEngine,
     eventedWorkflowsEngine,
     channelsEngine,
@@ -261,82 +249,70 @@ describe("Observational Memory (@mastra/core/memory/om-events)", () => {
 });
 
 describe("Datasets & Experiments (@mastra/core/datasets)", () => {
-  test("supports dataset CRUD, item insertion, snapshots, experiments, and comparison", async () => {
-    const { app, datasetsEngine } = createTestHarness();
+  test("supports dataset CRUD, item insertion, snapshots, experiments, and comparison natively", async () => {
+    const { mastra } = createTestHarness();
 
-    // Dataset CRUD is served natively by @mastra/hono; create via the engine here.
-    const { dataset } = await datasetsEngine.createDataset({
+    const handle = await mastra.datasets.create({
       name: "qa-golden-set",
       description: "Golden Q&A dataset",
       targetType: "agent",
       targetIds: ["echoAgent"],
     });
+    const dataset = await handle.getDetails();
     expect(dataset.name).toBe("qa-golden-set");
 
-    // Add items directly to the versioned Mastra Dataset
-    const added = await datasetsEngine.addItems(dataset.id, [
-      {
-        input: "What is Mastra?",
-        groundTruth: { expected: "TypeScript AI framework" },
-      },
-      {
-        input: "What is A2A?",
-        groundTruth: { expected: "Agent-to-Agent protocol" },
-      },
-    ]);
+    const added = await handle.addItems({
+      items: [
+        {
+          input: "What is Mastra?",
+          groundTruth: { expected: "TypeScript AI framework" },
+        },
+        {
+          input: "What is A2A?",
+          groundTruth: { expected: "Agent-to-Agent protocol" },
+        },
+      ],
+    });
     expect(added.length).toBe(2);
 
-    // Snapshot round-trip via createDatasetSnapshot / parseDatasetSnapshot
-    const snapshot = await datasetsEngine.createSnapshot(dataset.id);
+    const snapshot = await createMatrixDatasetSnapshot(mastra, dataset.id);
     expect(snapshot.items.length).toBe(2);
-    const parsedSnapshot = datasetsEngine.parseSnapshot(JSON.stringify(snapshot));
+    const parsedSnapshot = parseDatasetSnapshot(JSON.stringify(snapshot));
     expect(parsedSnapshot.digest).toBe(snapshot.digest);
 
-    // Run two Mastra Experiments and compare them
-    const exp1 = await datasetsEngine.runExperiment({
-      datasetId: dataset.id,
+    const exp1 = await handle.startExperiment({
       name: "baseline-run",
       targetType: "agent",
       targetId: "echoAgent",
-      scorerIds: ["nonEmptyScorer"],
+      scorers: [mastra.getScorer("nonEmptyScorer")],
     });
     expect("experimentId" in exp1).toBe(true);
     if ("succeededCount" in exp1) {
       expect(exp1.succeededCount).toBe(2);
     }
 
-    const exp2 = await datasetsEngine.runExperiment({
-      datasetId: dataset.id,
+    const exp2 = await handle.startExperiment({
       name: "variant-run",
       targetType: "agent",
       targetId: "echoAgent",
-      scorerIds: ["nonEmptyScorer"],
+      scorers: [mastra.getScorer("nonEmptyScorer")],
     });
 
-    const compareRes = await app.request("/api/mastra/matrix/datasets/experiments/compare", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        experimentIds: [exp1.experimentId, exp2.experimentId],
-        baselineId: exp1.experimentId,
-      }),
+    const comparison = await mastra.datasets.compareExperiments({
+      experimentIds: [exp1.experimentId, exp2.experimentId],
+      baselineId: exp1.experimentId,
     });
-    expect(compareRes.status).toBe(200);
-    const comparison = (await compareRes.json()) as {
-      baselineId: string;
-      items: Array<{ itemId: string }>;
-    };
     expect(comparison.baselineId).toBe(exp1.experimentId);
     expect(comparison.items.length).toBe(2);
   });
 });
 
 describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
-  test("Schedules CRUD (agent schedules, pause, resume, delete) via engine", async () => {
-    // Schedule CRUD is served natively by @mastra/hono; exercise the engine here.
-    const { schedulesEngine } = createTestHarness();
+  test("Schedules CRUD (agent schedules, pause, resume, delete) natively via mastra.schedules", async () => {
+    const { mastra, config } = createTestHarness();
 
-    const created = await schedulesEngine.create({
+    const created = await mastra.schedules.create({
+      timezone: config.MASTRA_SCHEDULER_TIMEZONE,
       agentId: "echoAgent",
       prompt: "Generate daily status summary",
       cron: "0 9 * * *",
@@ -345,17 +321,17 @@ describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
     expect(created.id.startsWith("agent_")).toBe(true);
     expect(created.status).toBe("active");
 
-    const paused = await schedulesEngine.pause(created.id);
+    const paused = await mastra.schedules.pause(created.id);
     expect(paused.status).toBe("paused");
 
-    const resumed = await schedulesEngine.resume(created.id);
+    const resumed = await mastra.schedules.resume(created.id);
     expect(resumed.status).toBe("active");
 
-    const listed = await schedulesEngine.list({});
+    const listed = await mastra.schedules.list({});
     expect(listed.some((s: { id: string }) => s.id === created.id)).toBe(true);
 
-    await schedulesEngine.delete(created.id);
-    const afterDelete = await schedulesEngine.list({});
+    await mastra.schedules.delete(created.id);
+    const afterDelete = await mastra.schedules.list({});
     expect(afterDelete.some((s: { id: string }) => s.id === created.id)).toBe(false);
   });
 

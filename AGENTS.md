@@ -1,0 +1,37 @@
+# Matrix-AI Architecture Rules
+
+## Mastra First
+
+Matrix-AI is a local-first AI Agent application built on Mastra.
+
+1. 优先使用当前安装版本的 Mastra 原生能力。
+
+2. 新增功能前检查 Mastra 官方 API、SDK 和源码类型定义。
+
+3. Mastra 已经提供的功能，禁止重复实现同等能力。
+
+4. 禁止创建仅转发 Mastra 方法的 Engine、Manager 或 Service。
+
+5. 优先直接使用 Mastra Agent、Tools、Workflows、
+   Memory、Storage、Vector、Processors、Scorers。
+
+6. 优先使用 MastraServer 原生 HTTP API。
+
+7. TypeScript 客户端优先使用 @mastra/client-js。
+
+8. 自定义 API 仅用于 Matrix 特有业务能力。
+
+9. 自定义适配层必须具备明确的业务价值。
+
+10. Mastra 已管理的状态和数据，避免重复持久化。
+
+11. 禁止另行构建独立的 Agent Runtime、Agent Loop、
+    Workflow Engine 或通用 Memory Engine。
+
+12. 本地 MLX、OpenCode、Apple 系统能力通过
+    Mastra 提供的扩展机制接入。
+
+13. 测试替身应放在测试目录。
+
+14. Mastra 升级后重新检查自定义兼容逻辑，
+    对已被原生能力覆盖的实现进行清理。

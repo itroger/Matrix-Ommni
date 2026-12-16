@@ -9,13 +9,11 @@ import {
   RagIngestRequestSchema,
   RagQueryRequestSchema,
 } from "@matrix-agent/shared-types";
-import type { MastraChatEngine } from "../engines/mastra-engine.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
-import { adaptVNextChunk, type VNextStreamFormat } from "../streaming/vnext-stream.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 
@@ -41,7 +39,6 @@ export interface MastraRoutesDeps {
   store: MatrixPostgresStore;
   config?: Pick<CoreConfig, "OBSERVABILITY_ENABLED" | "OBSERVABILITY_OTLP_ENDPOINT" | "OBSERVABILITY_SERVICE_NAME">;
   memoryEngine?: MatrixMemoryEngine;
-  mastraEngine?: MastraChatEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
   workflowEngine?: MatrixWorkflowEngine;
   ragEngine: MatrixRagEngine;
@@ -80,7 +77,6 @@ export function registerMastraRoutes(
 ): void {
   const {
     memoryEngine,
-    mastraEngine,
     guardrailsEngine,
     ragEngine,
     networkEngine,
@@ -495,69 +491,4 @@ export function registerMastraRoutes(
       return c.json({ error: message }, status);
     }
   });
-
-  // ---------------------------------------------------------------------------
-  // Mastra VNext Streaming (`fullStream`, `smoothStream`, AI SDK v5 / UI Message, Replay)
-  //
-  // Native `POST {MASTRA_API_PREFIX}/agents/:agentId/stream/vnext` covers
-  // VNext streaming; Matrix only exposes the server-cache replay endpoints.
-  // ---------------------------------------------------------------------------
-  if (mastraEngine) {
-    app.get(`${basePath}/agent/streams/:runId/replay`, async (c) => {
-      const runId = c.req.param("runId");
-      const offsetParam = Number(c.req.query("offset") ?? "0");
-      const offset = Number.isFinite(offsetParam) && offsetParam >= 0 ? Math.trunc(offsetParam) : 0;
-      const formatParam = c.req.query("format");
-      const formatOverride: VNextStreamFormat | undefined =
-        formatParam === "mastra" || formatParam === "aisdk-v5" || formatParam === "ui-message"
-          ? formatParam
-          : undefined;
-
-      const replay = await mastraEngine.getStreamReplayRegistry().createReplay(runId, offset);
-      if (!replay) {
-        return c.json({ error: `Cached stream "${runId}" not found` }, 404);
-      }
-
-      const format = formatOverride ?? replay.meta.format;
-
-      return streamSSE(c, async (sse) => {
-        await sse.writeSSE({
-          event: "replay-start",
-          data: JSON.stringify({
-            runId,
-            format,
-            offset,
-            createdAt: replay.meta.createdAt,
-            modelId: replay.meta.modelId,
-            provider: replay.meta.provider,
-          }),
-        });
-
-        const reader = replay.stream.getReader();
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            const adapted = adaptVNextChunk(value, format);
-            if (adapted === undefined) continue;
-            const eventName =
-              typeof adapted === "object" && adapted !== null && "type" in adapted
-                ? String((adapted as { type: unknown }).type)
-                : "chunk";
-            await sse.writeSSE({
-              event: eventName,
-              data: JSON.stringify(adapted),
-            });
-          }
-        } finally {
-          reader.releaseLock();
-        }
-
-        await sse.writeSSE({
-          event: "replay-complete",
-          data: JSON.stringify({ runId, format }),
-        });
-      });
-    });
-  }
 }

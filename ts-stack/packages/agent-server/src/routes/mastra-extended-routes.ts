@@ -5,21 +5,14 @@ import type { MatrixA2AHub } from "../a2a/mastra-a2a.ts";
 import type { MatrixMastraAuthProvider } from "../auth/mastra-auth.ts";
 import type { MatrixBackgroundTasksEngine } from "../background-tasks/mastra-background-tasks.ts";
 import type { MatrixChannelsEngine } from "../channels/mastra-channels.ts";
-import type { MatrixDatasetsEngine } from "../datasets/mastra-datasets.ts";
 import type { MatrixDurableLoopEngine } from "../durable/mastra-durable-loop.ts";
 import type { MatrixMastraHarnessEngine } from "../harness/mastra-harness.ts";
 import type { MatrixMastraLoggerBundle } from "../logger/mastra-logger.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixOrchestrationEngine } from "../orchestration/mastra-orchestration.ts";
-import type { MatrixSchedulesEngine } from "../schedules/mastra-schedules.ts";
 import type { MatrixSemanticEngine } from "../semantic/mastra-semantic.ts";
 import type { MatrixEventedWorkflowsEngine } from "../workflows/mastra-evented-workflows.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
-
-const CompareExperimentsRequestSchema = z.object({
-  experimentIds: z.array(z.string().trim().min(1)).min(2).max(20),
-  baselineId: z.string().trim().min(1).optional(),
-});
 
 const EnqueueBackgroundTaskRequestSchema = z.object({
   toolName: z.string().trim().min(1),
@@ -109,8 +102,6 @@ function parseQueryLimit(raw: string | undefined, fallback = 50, max?: number): 
 
 export interface MastraExtendedRoutesDeps {
   memoryEngine?: MatrixMemoryEngine;
-  datasetsEngine?: MatrixDatasetsEngine;
-  schedulesEngine?: MatrixSchedulesEngine;
   backgroundTasksEngine?: MatrixBackgroundTasksEngine;
   eventedWorkflowsEngine?: MatrixEventedWorkflowsEngine;
   channelsEngine?: MatrixChannelsEngine;
@@ -180,60 +171,7 @@ export function registerMastraExtendedRoutes(
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Datasets & Experiments — Matrix-specific extras (`@mastra/core/datasets`)
-  //
-  // Dataset/experiment CRUD is served natively at
-  // `{MASTRA_API_PREFIX}/datasets/*` and `{MASTRA_API_PREFIX}/experiments/*`.
-  // ---------------------------------------------------------------------------
-  if (deps.datasetsEngine) {
-    const datasets = deps.datasetsEngine;
-
-    app.get(`${basePath}/datasets/status`, (c) => c.json(datasets.getStatus()));
-
-    app.post(`${basePath}/datasets/experiments/compare`, async (c) => {
-      const parsed = CompareExperimentsRequestSchema.safeParse(
-        await c.req.json().catch(() => null),
-      );
-      if (!parsed.success) {
-        return c.json({ error: parsed.error.flatten() }, 400);
-      }
-      try {
-        const comparison = await datasets.compareExperiments(parsed.data);
-        return c.json(comparison);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    });
-
-    app.get(`${basePath}/datasets/:id/snapshot`, async (c) => {
-      try {
-        const snapshot = await datasets.createSnapshot(c.req.param("id"));
-        return c.json(snapshot);
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
-      }
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // 3. Schedules status & lifecycle (`@mastra/core/schedules`)
-  //
-  // Schedule CRUD/pause/resume/run is served natively at
-  // `{MASTRA_API_PREFIX}/schedules/*`.
-  // ---------------------------------------------------------------------------
-  if (deps.schedulesEngine) {
-    const schedules = deps.schedulesEngine;
-
-    app.get(`${basePath}/schedules/status`, (c) =>
-      c.json({
-        ...schedules.getStatus(),
-        recentLifecycle: schedules.getLifecycleHistory(20),
-      }),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // 4. Background Tasks — Matrix-specific enqueue/cancel/restart
+  // 2. Background Tasks — Matrix-specific enqueue/cancel/restart
   //    (`@mastra/core/background-tasks`)
   //
   // Task listing, get, resume, and the SSE stream are served natively at

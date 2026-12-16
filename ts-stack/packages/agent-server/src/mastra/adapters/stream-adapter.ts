@@ -30,26 +30,6 @@ export interface CollectedFile {
 }
 
 /**
- * Wraps any `AsyncIterable` so every yielded chunk refreshes the turn's idle
- * `TurnDeadline` and stops immediately once `signal` aborts.
- */
-export function wrapTurnStream<T>(
-  source: AsyncIterable<T>,
-  deadline: TurnDeadline,
-  signal: AbortSignal | undefined,
-): AsyncIterable<T> {
-  return {
-    async *[Symbol.asyncIterator]() {
-      for await (const item of source) {
-        deadline.touch();
-        if (signal?.aborted) break;
-        yield item;
-      }
-    },
-  };
-}
-
-/**
  * Tracks live tool parts emitted to `SSEEventBus` across Mastra turns,
  * internal tools (memory/RAG/workflow/network), and PUP auto-image calls.
  */

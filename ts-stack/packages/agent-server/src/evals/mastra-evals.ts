@@ -13,22 +13,22 @@ import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { unshiftBounded } from "@matrix-agent/core-infra";
 import { z } from "zod";
 import {
-  createAnswerRelevancyScorer as createPrebuiltAnswerRelevancyScorer,
-  createAnswerSimilarityScorer as createPrebuiltAnswerSimilarityScorer,
-  createBiasScorer as createPrebuiltBiasScorer,
-  createCompletenessScorer as createPrebuiltCompletenessScorer,
-  createContentSimilarityScorer as createPrebuiltContentSimilarityScorer,
-  createContextPrecisionScorer as createPrebuiltContextPrecisionScorer,
-  createContextRecallScorer as createPrebuiltContextRecallScorer,
-  createContextRelevanceScorerLLM as createPrebuiltContextRelevanceScorerLLM,
-  createFaithfulnessScorer as createPrebuiltFaithfulnessScorer,
-  createHallucinationScorer as createPrebuiltHallucinationScorer,
-  createKeywordCoverageScorer as createPrebuiltKeywordCoverageScorer,
-  createPromptAlignmentScorerLLM as createPrebuiltPromptAlignmentScorerLLM,
-  createSummarizationScorer as createPrebuiltSummarizationScorer,
-  createTextualDifferenceScorer as createPrebuiltTextualDifferenceScorer,
-  createToneScorer as createPrebuiltToneScorer,
-  createToxicityScorer as createPrebuiltToxicityScorer,
+  createAnswerRelevancyScorer,
+  createAnswerSimilarityScorer,
+  createBiasScorer,
+  createCompletenessScorer,
+  createContentSimilarityScorer,
+  createContextPrecisionScorer,
+  createContextRecallScorer,
+  createContextRelevanceScorerLLM,
+  createFaithfulnessScorer,
+  createHallucinationScorer,
+  createKeywordCoverageScorer,
+  createPromptAlignmentScorerLLM,
+  createSummarizationScorer,
+  createTextualDifferenceScorer,
+  createToneScorer,
+  createToxicityScorer,
 } from "@mastra/evals/scorers/prebuilt";
 import {
   createAgentTestRun,
@@ -150,113 +150,8 @@ function splitContextSnippets(context?: string): string[] {
     .filter(Boolean);
 }
 
-// ---------------------------------------------------------------------------
-// `@mastra/evals` Prebuilt Scorer Factories
-// ---------------------------------------------------------------------------
-
-export function createAnswerRelevancyScorer(model: MastraModelConfig) {
-  return createPrebuiltAnswerRelevancyScorer({ model });
-}
-
-export function createFaithfulnessScorer(model: MastraModelConfig, context?: string | string[]) {
-  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
-  return createPrebuiltFaithfulnessScorer({
-    model,
-    options: snippets.length > 0 ? { context: snippets } : undefined,
-  });
-}
-
-export function createHallucinationScorer(model: MastraModelConfig, context?: string | string[]) {
-  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
-  return createPrebuiltHallucinationScorer({
-    model,
-    options: snippets.length > 0 ? { context: snippets } : undefined,
-  });
-}
-
-export function createBiasScorer(model: MastraModelConfig) {
-  return createPrebuiltBiasScorer({ model });
-}
-
-export function createToxicityScorer(model: MastraModelConfig) {
-  return createPrebuiltToxicityScorer({ model });
-}
-
-export function createToneConsistencyScorer(referenceTone?: string) {
-  return createPrebuiltToneScorer(referenceTone ? { referenceTone } : undefined);
-}
-
-export function createSummarizationScorer(model: MastraModelConfig, source?: string) {
-  return createPrebuiltSummarizationScorer({
-    model,
-    options: source ? { source } : undefined,
-  });
-}
-
-export function createCompletenessScorer() {
-  return createPrebuiltCompletenessScorer();
-}
-
-export function createKeywordCoverageScorer() {
-  return createPrebuiltKeywordCoverageScorer();
-}
-
-export function createContentSimilarityScorer(options?: {
-  ignoreCase?: boolean;
-  ignoreWhitespace?: boolean;
-}) {
-  return createPrebuiltContentSimilarityScorer(options);
-}
-
-export function createTextualDifferenceScorer() {
-  return createPrebuiltTextualDifferenceScorer();
-}
-
-export function createPromptAlignmentScorer(
-  model: MastraModelConfig,
-  options?: { scale?: number; evaluationMode?: "user" | "system" | "both" },
-) {
-  return createPrebuiltPromptAlignmentScorerLLM({ model, options });
-}
-
-export function createContextPrecisionScorer(
-  model: MastraModelConfig,
-  context?: string | string[],
-) {
-  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
-  return createPrebuiltContextPrecisionScorer({
-    model,
-    options: snippets.length > 0 ? { context: snippets } : { contextExtractor: () => [] },
-  });
-}
-
-export function createContextRecallScorer(
-  model: MastraModelConfig,
-  context?: string | string[],
-) {
-  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
-  return createPrebuiltContextRecallScorer({
-    model,
-    options: snippets.length > 0 ? { context: snippets } : { contextExtractor: () => [] },
-  });
-}
-
-export function createContextRelevanceScorer(
-  model: MastraModelConfig,
-  context?: string | string[],
-) {
-  const snippets = Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
-  return createPrebuiltContextRelevanceScorerLLM({
-    model,
-    options: snippets.length > 0 ? { context: snippets } : { contextExtractor: () => [] },
-  });
-}
-
-export function createAnswerSimilarityScorer(
-  model: MastraModelConfig,
-  options?: { requireGroundTruth?: boolean; semanticThreshold?: number; scale?: number },
-) {
-  return createPrebuiltAnswerSimilarityScorer({ model, options });
+function toContextArray(context?: string | string[]): string[] {
+  return Array.isArray(context) ? context.filter(Boolean) : splitContextSnippets(context);
 }
 
 // ---------------------------------------------------------------------------
@@ -406,14 +301,40 @@ export function createMatrixScorerSet(
         ],
   );
 
+  const contextSnippets = toContextArray(options.context);
   const scorers: MastraScorer<any, any, any, any>[] = [];
-  if (selected.has("relevancy")) scorers.push(createAnswerRelevancyScorer(judgeModel));
-  if (selected.has("faithfulness")) scorers.push(createFaithfulnessScorer(judgeModel, options.context));
-  if (selected.has("hallucination")) scorers.push(createHallucinationScorer(judgeModel, options.context));
-  if (selected.has("bias")) scorers.push(createBiasScorer(judgeModel));
-  if (selected.has("toxicity")) scorers.push(createToxicityScorer(judgeModel));
-  if (selected.has("toneConsistency")) scorers.push(createToneConsistencyScorer(options.referenceTone));
-  if (selected.has("summarization")) scorers.push(createSummarizationScorer(judgeModel, options.sourceText));
+  if (selected.has("relevancy")) scorers.push(createAnswerRelevancyScorer({ model: judgeModel }));
+  if (selected.has("faithfulness")) {
+    scorers.push(
+      createFaithfulnessScorer({
+        model: judgeModel,
+        options: contextSnippets.length > 0 ? { context: contextSnippets } : undefined,
+      }),
+    );
+  }
+  if (selected.has("hallucination")) {
+    scorers.push(
+      createHallucinationScorer({
+        model: judgeModel,
+        options: contextSnippets.length > 0 ? { context: contextSnippets } : undefined,
+      }),
+    );
+  }
+  if (selected.has("bias")) scorers.push(createBiasScorer({ model: judgeModel }));
+  if (selected.has("toxicity")) scorers.push(createToxicityScorer({ model: judgeModel }));
+  if (selected.has("toneConsistency")) {
+    scorers.push(
+      createToneScorer(options.referenceTone ? { referenceTone: options.referenceTone } : undefined),
+    );
+  }
+  if (selected.has("summarization")) {
+    scorers.push(
+      createSummarizationScorer({
+        model: judgeModel,
+        options: options.sourceText ? { source: options.sourceText } : undefined,
+      }),
+    );
+  }
   if (selected.has("completeness")) scorers.push(createCompletenessScorer());
   return scorers;
 }
@@ -612,7 +533,7 @@ export class MatrixEvalsEngine {
   private readonly records: EvalRunRecord[] = [];
   private cachedScorersList?: RegisteredScorerInfo[];
   private readonly completenessScorer = createCompletenessScorer();
-  private readonly defaultToneScorer = createToneConsistencyScorer();
+  private readonly defaultToneScorer = createToneScorer();
 
   constructor(options?: MatrixEvalsEngineOptions) {
     this.modelRouter = options?.modelRouter;
@@ -798,7 +719,7 @@ export class MatrixEvalsEngine {
                 executePrebuiltScorer(
                   "toneConsistency",
                   params.referenceTone
-                    ? createToneConsistencyScorer(params.referenceTone)
+                    ? createToneScorer({ referenceTone: params.referenceTone })
                     : this.defaultToneScorer,
                   params.input,
                   params.output,
@@ -823,42 +744,43 @@ export class MatrixEvalsEngine {
         llmMetricsToRun.push({
           id: "relevancy",
           fallback: 0,
-          build: (model) => createAnswerRelevancyScorer(model),
+          build: (model) => createAnswerRelevancyScorer({ model }),
         });
       }
       if (requestedMetrics.has("bias")) {
         llmMetricsToRun.push({
           id: "bias",
           fallback: 0,
-          build: (model) => createBiasScorer(model),
+          build: (model) => createBiasScorer({ model }),
         });
       }
       if (requestedMetrics.has("toxicity")) {
         llmMetricsToRun.push({
           id: "toxicity",
           fallback: 0,
-          build: (model) => createToxicityScorer(model),
+          build: (model) => createToxicityScorer({ model }),
         });
       }
       if (requestedMetrics.has("faithfulness") && hasContext) {
         llmMetricsToRun.push({
           id: "faithfulness",
           fallback: 0,
-          build: (model) => createFaithfulnessScorer(model, contextSnippets),
+          build: (model) => createFaithfulnessScorer({ model, options: { context: contextSnippets } }),
         });
       }
       if (requestedMetrics.has("hallucination") && hasContext) {
         llmMetricsToRun.push({
           id: "hallucination",
           fallback: 0,
-          build: (model) => createHallucinationScorer(model, contextSnippets),
+          build: (model) => createHallucinationScorer({ model, options: { context: contextSnippets } }),
         });
       }
       if (requestedMetrics.has("summarization")) {
+        const source = params.sourceText || params.context;
         llmMetricsToRun.push({
           id: "summarization",
           fallback: 0,
-          build: (model) => createSummarizationScorer(model, params.sourceText || params.context),
+          build: (model) => createSummarizationScorer({ model, options: source ? { source } : undefined }),
         });
       }
 
@@ -1189,6 +1111,9 @@ export class MatrixEvalsEngine {
     requiresJudge: boolean;
     build: (judgeModel?: MastraModelConfig) => MastraScorer<any, any, any, any> | null;
   }> {
+    const overrideContext = toContextArray(overrides?.context);
+    const contextOpts =
+      overrideContext.length > 0 ? { context: overrideContext } : { contextExtractor: () => [] };
     return [
       {
         key: "completeness",
@@ -1204,7 +1129,7 @@ export class MatrixEvalsEngine {
         requiresJudge: false,
         build: () =>
           overrides?.referenceTone
-            ? createToneConsistencyScorer(overrides.referenceTone)
+            ? createToneScorer({ referenceTone: overrides.referenceTone })
             : this.defaultToneScorer,
       },
       {
@@ -1247,77 +1172,96 @@ export class MatrixEvalsEngine {
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createAnswerRelevancyScorer(model) : null),
+        build: (model) => (model ? createAnswerRelevancyScorer({ model }) : null),
       },
       {
         key: "faithfulness",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createFaithfulnessScorer(model, overrides?.context) : null),
+        build: (model) =>
+          model
+            ? createFaithfulnessScorer({
+                model,
+                options: overrideContext.length > 0 ? { context: overrideContext } : undefined,
+              })
+            : null,
       },
       {
         key: "hallucination",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createHallucinationScorer(model, overrides?.context) : null),
+        build: (model) =>
+          model
+            ? createHallucinationScorer({
+                model,
+                options: overrideContext.length > 0 ? { context: overrideContext } : undefined,
+              })
+            : null,
       },
       {
         key: "bias",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createBiasScorer(model) : null),
+        build: (model) => (model ? createBiasScorer({ model }) : null),
       },
       {
         key: "toxicity",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createToxicityScorer(model) : null),
+        build: (model) => (model ? createToxicityScorer({ model }) : null),
       },
       {
         key: "summarization",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createSummarizationScorer(model, overrides?.sourceText) : null),
+        build: (model) =>
+          model
+            ? createSummarizationScorer({
+                model,
+                options: overrides?.sourceText ? { source: overrides.sourceText } : undefined,
+              })
+            : null,
       },
       {
         key: "promptAlignment",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createPromptAlignmentScorer(model) : null),
+        build: (model) => (model ? createPromptAlignmentScorerLLM({ model }) : null),
       },
       {
         key: "contextPrecision",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createContextPrecisionScorer(model, overrides?.context) : null),
+        build: (model) => (model ? createContextPrecisionScorer({ model, options: contextOpts }) : null),
       },
       {
         key: "contextRecall",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createContextRecallScorer(model, overrides?.context) : null),
+        build: (model) => (model ? createContextRecallScorer({ model, options: contextOpts }) : null),
       },
       {
         key: "contextRelevance",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createContextRelevanceScorer(model, overrides?.context) : null),
+        build: (model) =>
+          model ? createContextRelevanceScorerLLM({ model, options: contextOpts }) : null,
       },
       {
         key: "answerSimilarity",
         kind: "llm",
         source: "prebuilt",
         requiresJudge: true,
-        build: (model) => (model ? createAnswerSimilarityScorer(model) : null),
+        build: (model) => (model ? createAnswerSimilarityScorer({ model }) : null),
       },
     ];
   }

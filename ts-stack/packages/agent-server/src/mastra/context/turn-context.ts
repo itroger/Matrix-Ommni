@@ -1,8 +1,5 @@
-import type { PublicStructuredOutputOptions } from "@mastra/core/agent";
 import type { BrowserContext } from "@mastra/core/browser";
 import { RequestContext } from "@mastra/core/request-context";
-import type { UserContent } from "ai";
-import { z } from "zod";
 import type {
   ModelTier,
   SendMessageRequest,
@@ -53,46 +50,9 @@ export interface ChatRequestContextValues {
   deadline?: TurnDeadline;
 }
 
-/**
- * Accepted schema types for structured output: either a Zod schema (with full
- * compile-time inference via `z.infer`) or a JSON Schema 7 object (for HTTP
- * API callers).
- */
-export type StructuredOutputSchema = z.ZodTypeAny | Record<string, unknown>;
-
-export type InferStructuredOutput<TSchema extends StructuredOutputSchema> =
-  TSchema extends z.ZodTypeAny ? z.infer<TSchema> : Record<string, unknown>;
-
 export interface StructuredOutputUsage {
   promptTokens: number;
   completionTokens: number;
-}
-
-export interface StructuredOutputCallOptions<
-  TSchema extends StructuredOutputSchema = z.ZodTypeAny,
-> {
-  prompt: string | Array<{ role: "user"; content: UserContent }>;
-  /** Zod schema (or JSON Schema object) passed to Mastra `structuredOutput.schema`. */
-  output: TSchema;
-  instructions?: string;
-  /** Optional guidance specifically for the structured output pass. */
-  structuredInstructions?: string;
-  modelTier?: ModelTier;
-  localModelId?: string;
-  /** When supplied, binds `@mastra/memory` thread/resource context to the call. */
-  session?: Session;
-  /** Whether to expose Matrix memory/RAG/MCP tools during structured generation (default: false). */
-  enableTools?: boolean;
-  maxSteps?: number;
-  /**
-   * Controls Mastra `structuredOutput.jsonPromptInjection`. Defaults to `"auto"`
-   * so native JSON schema mode is used when supported and prompt injection is
-   * used automatically for local/OpenAI-compatible providers that lack it.
-   */
-  jsonPromptInjection?: boolean | "system" | "inline" | "auto";
-  errorStrategy?: "strict" | "warn" | "fallback";
-  fallbackValue?: InferStructuredOutput<TSchema>;
-  signal?: AbortSignal;
 }
 
 /**
@@ -185,33 +145,6 @@ export function buildTurnInstructions(params: {
   ]
     .filter(Boolean)
     .join("\n\n");
-}
-
-export function buildStructuredOutputOptions<TSchema extends StructuredOutputSchema>(
-  options: StructuredOutputCallOptions<TSchema>,
-): PublicStructuredOutputOptions<InferStructuredOutput<TSchema>> {
-  const base = {
-    schema: options.output as PublicStructuredOutputOptions<
-      InferStructuredOutput<TSchema>
-    >["schema"],
-    jsonPromptInjection: options.jsonPromptInjection ?? "auto",
-    ...(options.structuredInstructions
-      ? { instructions: options.structuredInstructions }
-      : {}),
-  };
-
-  if (options.errorStrategy === "fallback") {
-    return {
-      ...base,
-      errorStrategy: "fallback",
-      fallbackValue: options.fallbackValue as InferStructuredOutput<TSchema>,
-    };
-  }
-
-  return {
-    ...base,
-    ...(options.errorStrategy ? { errorStrategy: options.errorStrategy } : {}),
-  };
 }
 
 export function normalizeUsage(

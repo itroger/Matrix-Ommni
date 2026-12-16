@@ -1,36 +1,5 @@
 import type { Mastra } from "@mastra/core";
-import {
-  AGENT_SCHEDULE_PREFIX,
-  defineSchedule,
-  Schedules,
-  WORKFLOW_SCHEDULE_PREFIX,
-  type AgentSchedule,
-  type AnySchedule,
-  type CreateAgentScheduleInput,
-  type CreateScheduleInput,
-  type CreateWorkflowScheduleInput,
-  type ListSchedulesFilter,
-  type ScheduleHooks,
-  type SchedulesConfig,
-  type UpdateScheduleInput,
-  type WorkflowSchedule,
-} from "@mastra/core/schedules";
-import type { CoreConfig } from "@matrix-agent/core-infra";
-
-export {
-  AGENT_SCHEDULE_PREFIX,
-  WORKFLOW_SCHEDULE_PREFIX,
-  Schedules,
-  defineSchedule,
-  type AgentSchedule,
-  type WorkflowSchedule,
-  type AnySchedule,
-  type CreateScheduleInput,
-  type CreateAgentScheduleInput,
-  type CreateWorkflowScheduleInput,
-  type UpdateScheduleInput,
-  type ListSchedulesFilter,
-};
+import type { ScheduleHooks, SchedulesConfig } from "@mastra/core/schedules";
 
 export interface ScheduleLifecycleRecord {
   scheduleId: string;
@@ -40,18 +9,12 @@ export interface ScheduleLifecycleRecord {
   error?: string;
 }
 
-export interface MatrixSchedulesEngineDeps {
-  mastra: Mastra;
-  config: CoreConfig;
-  lifecycleLog?: ScheduleLifecycleRecord[];
-}
-
 const MAX_LIFECYCLE_RECORDS = 100;
 
 /**
  * Builds the `schedules` lifecycle-hook configuration passed to `new Mastra({ schedules })`.
  * Captures every agent-schedule fire (`onPrepare`, `onFinish`, `onError`, `onAbort`)
- * into a shared ring buffer.
+ * into a shared ring buffer. Schedule CRUD/pause/resume/run uses `mastra.schedules` directly.
  */
 export function createMatrixSchedulesConfig(deps?: {
   lifecycleLog?: ScheduleLifecycleRecord[];
@@ -109,90 +72,4 @@ export function createMatrixSchedulesConfig(deps?: {
     schedulesConfig: hooks,
     lifecycleLog,
   };
-}
-
-/**
- * Schedules Engine wrapping Mastra's native `@mastra/core/schedules` (`mastra.schedules`)
- * and cron scheduler (`mastra.getScheduler()`).
- */
-export class MatrixSchedulesEngine {
-  private readonly mastra: Mastra;
-  private readonly config: CoreConfig;
-  private readonly lifecycleLog: ScheduleLifecycleRecord[];
-
-  constructor(deps: MatrixSchedulesEngineDeps) {
-    this.mastra = deps.mastra;
-    this.config = deps.config;
-    this.lifecycleLog = deps.lifecycleLog ?? [];
-  }
-
-  /** Returns the underlying `@mastra/core/schedules` `Schedules` service. */
-  getService(): Schedules {
-    return this.mastra.schedules;
-  }
-
-  async createAgentSchedule(input: CreateAgentScheduleInput): Promise<AgentSchedule> {
-    const schedule = await this.mastra.schedules.create({
-      timezone: this.config.MASTRA_SCHEDULER_TIMEZONE,
-      ...input,
-    });
-    return schedule;
-  }
-
-  async createWorkflowSchedule(input: CreateWorkflowScheduleInput): Promise<WorkflowSchedule> {
-    const schedule = await this.mastra.schedules.create({
-      timezone: this.config.MASTRA_SCHEDULER_TIMEZONE,
-      ...input,
-    });
-    return schedule;
-  }
-
-  async create(input: CreateScheduleInput): Promise<AnySchedule> {
-    if ("agentId" in input && input.agentId) {
-      return this.createAgentSchedule(input);
-    }
-    return this.createWorkflowSchedule(input as CreateWorkflowScheduleInput);
-  }
-
-  async get(id: string): Promise<AnySchedule | null> {
-    return this.mastra.schedules.get(id);
-  }
-
-  async list(filter?: ListSchedulesFilter): Promise<AnySchedule[]> {
-    return this.mastra.schedules.list(filter);
-  }
-
-  async update(id: string, patch: UpdateScheduleInput): Promise<AnySchedule> {
-    return this.mastra.schedules.update(id, patch);
-  }
-
-  async pause(id: string): Promise<AnySchedule> {
-    return this.mastra.schedules.pause(id);
-  }
-
-  async resume(id: string): Promise<AnySchedule> {
-    return this.mastra.schedules.resume(id);
-  }
-
-  async delete(id: string): Promise<void> {
-    await this.mastra.schedules.delete(id);
-  }
-
-  async triggerNow(id: string) {
-    return this.mastra.schedules.run(id);
-  }
-
-  getLifecycleHistory(limit = 50): ScheduleLifecycleRecord[] {
-    return this.lifecycleLog.slice(-Math.max(1, limit));
-  }
-
-  getStatus() {
-    return {
-      engine: "@mastra/core/schedules",
-      enabled: this.config.MASTRA_SCHEDULER_ENABLED,
-      pollIntervalMs: this.config.MASTRA_SCHEDULER_POLL_INTERVAL_MS,
-      defaultTimezone: this.config.MASTRA_SCHEDULER_TIMEZONE,
-      lifecycleEventsRecorded: this.lifecycleLog.length,
-    };
-  }
 }

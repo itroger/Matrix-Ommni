@@ -26,7 +26,6 @@ import {
   MatrixChannelsEngine,
   MatrixWebhookChannelProvider,
 } from "./channels/mastra-channels.ts";
-import { MatrixDatasetsEngine } from "./datasets/mastra-datasets.ts";
 import { MatrixDurableLoopEngine } from "./durable/mastra-durable-loop.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
@@ -64,10 +63,7 @@ import { registerDiagnosticsRoutes } from "./routes/diagnostics-routes.ts";
 import { registerOpenCodeRoutes } from "./routes/opencode-routes.ts";
 import { registerPushRoutes } from "./routes/push-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
-import {
-  MatrixSchedulesEngine,
-  type ScheduleLifecycleRecord,
-} from "./schedules/mastra-schedules.ts";
+import type { ScheduleLifecycleRecord } from "./schedules/mastra-schedules.ts";
 import {
   LOCAL_AUTH_KEYCHAIN_ACCOUNT,
   LOCAL_AUTH_KEYCHAIN_SERVICE,
@@ -97,8 +93,6 @@ export interface AgentServerRuntime {
   guardrailsEngine: MatrixGuardrailsEngine;
   /** Native Mastra `Observability` subsystem (`@mastra/observability`); undefined when disabled. */
   observability: Observability | undefined;
-  datasetsEngine: MatrixDatasetsEngine;
-  schedulesEngine: MatrixSchedulesEngine;
   backgroundTasksEngine: MatrixBackgroundTasksEngine;
   eventedWorkflowsEngine: MatrixEventedWorkflowsEngine;
   channelsEngine: MatrixChannelsEngine;
@@ -205,12 +199,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
   registerScorersOnMastra(mastra, evalsEngine);
 
-  const datasetsEngine = new MatrixDatasetsEngine({ mastra, evalsEngine });
-  const schedulesEngine = new MatrixSchedulesEngine({
-    mastra,
-    config,
-    lifecycleLog: scheduleLifecycleLog,
-  });
   const backgroundTasksEngine = new MatrixBackgroundTasksEngine({
     mastra,
     config,
@@ -497,7 +485,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     store,
     config,
     memoryEngine,
-    mastraEngine,
     guardrailsEngine,
     workflowEngine,
     ragEngine,
@@ -507,8 +494,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
   });
   registerMastraExtendedRoutes(app, matrixApiBase, {
     memoryEngine,
-    datasetsEngine,
-    schedulesEngine,
     backgroundTasksEngine,
     eventedWorkflowsEngine,
     channelsEngine,
@@ -612,8 +597,6 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
     mastraEngine,
     guardrailsEngine,
     observability,
-    datasetsEngine,
-    schedulesEngine,
     backgroundTasksEngine,
     eventedWorkflowsEngine,
     channelsEngine,

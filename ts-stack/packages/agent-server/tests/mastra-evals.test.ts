@@ -2,15 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { MockLanguageModelV2, simulateReadableStream } from "ai/test";
 import { Hono } from "hono";
 import {
-  createAnswerRelevancyScorer,
-  createBiasScorer,
-  createCompletenessScorer,
-  createFaithfulnessScorer,
-  createHallucinationScorer,
   createMatrixScorerSet,
-  createSummarizationScorer,
-  createToneConsistencyScorer,
-  createToxicityScorer,
   MATRIX_EVAL_METRICS,
   MatrixEvalsEngine,
   parseEvalDatasetJsonl,
@@ -221,14 +213,6 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
       sourceText: "Matrix Agent runs on Bun and Hono.",
     });
     expect(fullSet.length).toBe(8);
-    expect(createAnswerRelevancyScorer(judge)).toBeDefined();
-    expect(createFaithfulnessScorer(judge, "ctx")).toBeDefined();
-    expect(createHallucinationScorer(judge, "ctx")).toBeDefined();
-    expect(createBiasScorer(judge)).toBeDefined();
-    expect(createToxicityScorer(judge)).toBeDefined();
-    expect(createToneConsistencyScorer()).toBeDefined();
-    expect(createSummarizationScorer(judge, "src")).toBeDefined();
-    expect(createCompletenessScorer()).toBeDefined();
   });
 
   test("MatrixEvalsEngine runs LLM-judge metrics (relevancy, faithfulness, hallucination, bias, toxicity, summarization) + toneConsistency & completeness", async () => {
