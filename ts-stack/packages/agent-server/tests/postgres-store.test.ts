@@ -168,6 +168,33 @@ describe("MatrixPostgresStore (Drizzle ORM) row mapping and SQL contract", () =>
     expect(pool.calls[0]!.text).toContain('from "messages"');
   });
 
+  test("updateMessageMetadata can refresh createdAt when a queued turn starts", async () => {
+    const row = [
+      "message-1",
+      "session-1",
+      "user",
+      "chat",
+      "web",
+      "queued prompt",
+      { turnState: "running", startedAt: NOW },
+      NOW,
+    ];
+    const pool = new FakePool(() => ({ rows: [row] }));
+    const store = storeWith(pool);
+
+    const updated = await store.updateMessageMetadata(
+      "message-1",
+      { turnState: "running" },
+      { touchCreatedAt: true },
+    );
+    expect(updated?.metadata.turnState).toBe("running");
+
+    const call = pool.calls[0]!;
+    expect(call.text).toContain('update "messages"');
+    expect(call.text).toContain('"created_at" = NOW()');
+    expect(call.text).toContain('"metadata" ||');
+  });
+
   test("approvalRequests create and resolve use Drizzle query builder", async () => {
     const approvalRow = [
       "approval-1",

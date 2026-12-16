@@ -215,8 +215,9 @@ export class MatrixPostgresStore {
   async updateMessageMetadata(
     messageId: string,
     patch: Record<string, unknown>,
+    options?: { touchCreatedAt?: boolean },
   ): Promise<Message | null> {
-    return updateMessageMetadataRow(this.db, messageId, patch);
+    return updateMessageMetadataRow(this.db, messageId, patch, options);
   }
 
   async deleteMessagesByIds(sessionId: string, ids: string[]): Promise<number> {

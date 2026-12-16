@@ -282,11 +282,17 @@ export async function updateMessageMetadata(
   db: MatrixDb,
   messageId: string,
   patch: Record<string, unknown>,
+  options?: { touchCreatedAt?: boolean },
 ): Promise<Message | null> {
   const [row] = await db
     .update(messages)
     .set({
       metadata: sql`${messages.metadata} || ${JSON.stringify(patch)}::jsonb`,
+      // A durably queued user message is inserted when the prompt is accepted,
+      // before the active turn's assistant reply exists. Reset its transcript
+      // timestamp when it actually starts executing so history ordering follows
+      // execution order instead of enqueue order.
+      ...(options?.touchCreatedAt ? { createdAt: sql`NOW()` } : {}),
     })
     .where(eq(messages.id, messageId))
     .returning();

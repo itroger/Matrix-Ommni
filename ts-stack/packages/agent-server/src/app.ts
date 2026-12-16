@@ -318,10 +318,17 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
       return { id: persisted.id };
     },
     markTurnState: async (messageId, state, extraMetadata) => {
-      await store.updateMessageMetadata(messageId, {
-        turnState: state,
-        ...(extraMetadata ?? {}),
-      });
+      await store.updateMessageMetadata(
+        messageId,
+        {
+          turnState: state,
+          ...(extraMetadata ?? {}),
+        },
+        // Queued prompts are persisted at enqueue time (before the active
+        // turn's assistant reply is written). Refresh createdAt when the turn
+        // starts so GET /sessions/:id orders history by execution order.
+        { touchCreatedAt: state === "running" },
+      );
     },
     dropQueuedMessages: async (sessionId, messageIds) => {
       await store.deleteMessagesByIds(sessionId, messageIds);
