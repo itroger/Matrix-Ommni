@@ -152,6 +152,7 @@ export function useStream(
         sessionId: useOmniWorkbenchStore.getState().activeSession?.id ?? null,
         stopSeq: startStopSeq,
         superseded: false,
+        accepted: false,
         done,
       };
       omniStreamControl.inflightSends.add(tracker);
@@ -222,9 +223,10 @@ export function useStream(
           ...(localModelId ? { localModelId } : {}),
           ...(attachments?.length ? { attachments } : {}),
         });
-        // A stop that raced this POST already cleared the optimistic bubble and
-        // will abort the accepted turn once this request settles. Do not
-        // resurrect the bubble or running state.
+        tracker.accepted = true;
+        // A stop that raced this POST already cleared the optimistic bubble;
+        // its cleanup pass aborts this accepted turn once the request settles.
+        // Do not resurrect the bubble or running state here.
         if (tracker.superseded) return;
         // Tag the optimistic bubble with the turn's reserved id so SSE
         // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
@@ -287,10 +289,10 @@ export function useStream(
     const previousAbort = omniStreamControl.abortInFlight;
     const stopSeq = ++omniStreamControl.stopSeq;
 
-    // Sends started before this stop are superseded: mark them so their
-    // continuations never resurrect UI state, and remember them so the abort
-    // request is issued only after their POST has settled. Otherwise the abort
-    // can reach the server first and the message then runs after the stop.
+    // Sends started before this stop are superseded so their continuations
+    // never resurrect UI state. The abort request is still sent immediately;
+    // if one of these late POSTs is accepted after it, the cleanup pass aborts
+    // that session again once the send settles.
     const supersededSends: InFlightSend[] = [];
     for (const send of omniStreamControl.inflightSends) {
       if (
@@ -325,23 +327,37 @@ export function useStream(
       }),
     );
 
+    const initialTargets = new Set<string>();
+    if (sid) initialTargets.add(sid);
+    for (const send of supersededSends) {
+      if (send.sessionId) initialTargets.add(send.sessionId);
+    }
+    const abortTargets = async (targets: Set<string>) => {
+      for (const target of targets) {
+        try {
+          await client.abortSession(target);
+        } catch {
+          // A concurrent truncate may have already stopped the turn (409).
+        }
+      }
+    };
+    // Send the stop request right away instead of waiting for in-flight send
+    // POSTs, which may be slow or stalled.
+    const initialAbort = abortTargets(initialTargets);
+
     let request: Promise<void> | null = null;
     request = (async (): Promise<void> => {
       try {
-        if (previousAbort) await previousAbort;
+        await initialAbort;
+        // Wait for any earlier stop's cleanup before attaching late aborts, so
+        // an old send can never abort a newer turn started after this stop.
+        if (previousAbort) await previousAbort.catch(() => {});
         await Promise.all(supersededSends.map((send) => send.done));
-        const targets = new Set<string>();
-        if (sid) targets.add(sid);
+        const lateTargets = new Set<string>();
         for (const send of supersededSends) {
-          if (send.sessionId) targets.add(send.sessionId);
+          if (send.accepted && send.sessionId) lateTargets.add(send.sessionId);
         }
-        for (const target of targets) {
-          try {
-            await client.abortSession(target);
-          } catch {
-            // A concurrent truncate may have already stopped the turn (409).
-          }
-        }
+        await abortTargets(lateTargets);
       } finally {
         if (request && omniStreamControl.abortInFlight === request) {
           omniStreamControl.abortInFlight = null;
@@ -349,7 +365,7 @@ export function useStream(
       }
     })();
     omniStreamControl.abortInFlight = request;
-    await request;
+    await initialAbort;
     store.notify("Generation interrupted", "warn");
   }, [client]);
 

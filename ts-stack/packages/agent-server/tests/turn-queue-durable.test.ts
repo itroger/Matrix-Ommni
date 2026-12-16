@@ -294,6 +294,56 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await tick();
   });
 
+  test("failed queued persistence leaves no ghost snapshot or queued event", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const events: string[] = [];
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+        if (input.content === "ghost") throw new Error("insert failed");
+        return baseDeps.persistQueuedMessage!(
+          session,
+          input,
+          turnId,
+          clientRequestId,
+          options,
+        );
+      },
+      onTurnQueued: (sessionId, info) => {
+        events.push(`queued:${sessionId}:${info.messageId}:${info.position}`);
+      },
+      onTurnStarted: (sessionId, info) => {
+        events.push(`started:${sessionId}:${info.messageId}:${info.remaining}`);
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "turn-a");
+    await tick();
+    await expect(
+      queue.enqueueDurable(s1, { content: "ghost", platform: "web" }, "turn-g"),
+    ).rejects.toThrow("insert failed");
+
+    // The failed row was never inserted and its reserved queue slot was removed.
+    expect(h.dbMessages.some((m) => m.content === "ghost")).toBe(false);
+    expect(queue.queuedSnapshot("sess-1")).toEqual([]);
+    expect(queue.pendingCount("sess-1")).toBe(1);
+    expect(events).toEqual([]);
+
+    // A later follow-up queues and executes normally with no ghost ahead of it.
+    await expect(
+      queue.enqueueDurable(s1, { content: "next", platform: "web" }, "turn-n"),
+    ).resolves.toEqual({ accepted: true, messageId: "turn-n" });
+    expect(events).toEqual(["queued:sess-1:turn-n:1"]);
+    h.gates.get("sess-1:active")?.resolve();
+    await tick();
+    expect(h.executed).toEqual(["sess-1:active", "sess-1:next"]);
+    expect(events).toContain("started:sess-1:turn-n:0");
+    h.gates.get("sess-1:next")?.resolve();
+    await tick();
+  });
+
   test("deduplicates sequential and concurrent retries with the same clientRequestId", async () => {
     const h = createDurableHarness();
     const queue = new SessionTurnQueue(h.makeDeps());
@@ -325,6 +375,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       messageId: a.messageId,
     });
     expect(h.dbMessages.length).toBe(1);
+    expect(queue.queuedSnapshot("sess-1")).toEqual([]);
 
     await tick();
     expect(h.executed).toEqual(["sess-1:idempotent hello"]);

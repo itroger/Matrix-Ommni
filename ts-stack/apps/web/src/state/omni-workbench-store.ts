@@ -39,6 +39,8 @@ export interface InFlightSend {
   stopSeq: number;
   /** Set when a later stop must cancel this send. */
   superseded: boolean;
+  /** True once the server accepted this send (HTTP 202). */
+  accepted: boolean;
   /** Resolves once the send's HTTP request has settled. */
   done: Promise<void>;
 }
@@ -51,10 +53,9 @@ export const omniStreamControl = {
   /** In-flight "stop" request so regenerate/recall never races an abort. */
   abortInFlight: null as Promise<void> | null,
   /**
-   * Sends whose HTTP request may still be in flight. A stop waits for the
-   * sends it supersedes to settle before aborting their session, otherwise the
-   * abort request can reach the server before the message is enqueued and the
-   * message then runs after the user already pressed stop.
+   * Sends whose HTTP request may still be in flight. A stop marks the sends it
+   * supersedes and aborts immediately, then issues a follow-up abort if one of
+   * those late sends is accepted after the first stop request settled.
    */
   inflightSends: new Set<InFlightSend>(),
   /** Deltas at/before these timestamps are already in an activeStream snapshot. */

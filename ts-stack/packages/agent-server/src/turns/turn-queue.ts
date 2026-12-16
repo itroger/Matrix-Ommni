@@ -151,6 +151,8 @@ interface QueuedTurn {
   enqueuedAtMs: number;
   /** True when the turn waited behind an active/queued turn before executing. */
   wasQueued: boolean;
+  /** Queue position captured at push time for deferred `onTurnQueued` emission. */
+  queuedPosition?: number;
   /** Optional per-turn overrides (used for OpenCode session.command / session.skill). */
   appendUserMessageOverride?: (session: Session) => Promise<void>;
   runTurnOverride?: (
@@ -350,6 +352,9 @@ export class SessionTurnQueue {
     const turn = this.pushToQueue(session.id, input, assistantMessageId, {
       prepared,
       enqueuedAtMs,
+      // Do not broadcast a queued bubble until durable persistence succeeds;
+      // otherwise a failed insert leaves clients with a ghost optimistic entry.
+      deferQueuedEvent: true,
     });
 
     const work = (async (): Promise<EnqueueDurableResult> => {
@@ -358,6 +363,7 @@ export class SessionTurnQueue {
           const existing = await this.deps.findByClientRequestId(session.id, clientRequestId);
           if (existing) {
             turn.dropped = true;
+            this.removeQueuedTurn(session.id, turn);
             settlePrepared({ run: false });
             return {
               accepted: true,
@@ -387,6 +393,8 @@ export class SessionTurnQueue {
           turn.abortController.signal.aborted ||
           this.stopping.has(session.id)
         ) {
+          turn.dropped = true;
+          this.removeQueuedTurn(session.id, turn);
           if (persistedMessageId && this.deps.dropQueuedMessages) {
             await this.deps.dropQueuedMessages(session.id, [persistedMessageId]).catch(() => {});
           }
@@ -395,10 +403,19 @@ export class SessionTurnQueue {
         }
 
         turn.persistedMessageId = persistedMessageId;
+        if (turn.wasQueued) {
+          this.deps.onTurnQueued?.(session.id, {
+            messageId: assistantMessageId,
+            content: input.content,
+            platform: input.platform,
+            position: turn.queuedPosition ?? 1,
+          });
+        }
         settlePrepared({ run: true, persistedMessageId });
         return { accepted: true, messageId: assistantMessageId };
       } catch (err) {
         turn.dropped = true;
+        this.removeQueuedTurn(session.id, turn);
         settlePrepared({ run: false });
         throw err;
       }
@@ -527,6 +544,15 @@ export class SessionTurnQueue {
     return true;
   }
 
+  private removeQueuedTurn(sessionId: string, turn: QueuedTurn): void {
+    const queue = this.queued.get(sessionId);
+    if (!queue) return;
+    const index = queue.indexOf(turn);
+    if (index === -1) return;
+    queue.splice(index, 1);
+    if (queue.length === 0) this.queued.delete(sessionId);
+  }
+
   private pushToQueue(
     sessionId: string,
     input: SendMessageRequest,
@@ -535,6 +561,7 @@ export class SessionTurnQueue {
       persistedMessageId?: string;
       enqueuedAtMs?: number;
       prepared?: Promise<PreparedTurn>;
+      deferQueuedEvent?: boolean;
     },
   ): QueuedTurn {
     const queue = this.queued.get(sessionId) ?? [];
@@ -552,12 +579,15 @@ export class SessionTurnQueue {
     queue.push(turn);
     this.queued.set(sessionId, queue);
     if (wasQueued) {
-      this.deps.onTurnQueued?.(sessionId, {
-        messageId: assistantMessageId,
-        content: input.content,
-        platform: input.platform,
-        position: queue.length,
-      });
+      turn.queuedPosition = queue.length;
+      if (!options?.deferQueuedEvent) {
+        this.deps.onTurnQueued?.(sessionId, {
+          messageId: assistantMessageId,
+          content: input.content,
+          platform: input.platform,
+          position: turn.queuedPosition,
+        });
+      }
     }
     this.startNext(sessionId);
     return turn;
