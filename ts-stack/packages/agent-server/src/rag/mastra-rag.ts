@@ -6,17 +6,8 @@ import { resolveModelConfig } from "@mastra/core/llm";
 import type { RelevanceScoreProvider } from "@mastra/core/relevance";
 import {
   MastraVector,
-  type CreateIndexParams,
-  type DeleteIndexParams,
-  type DeleteVectorParams,
-  type DeleteVectorsParams,
-  type DescribeIndexParams,
-  type IndexStats,
   type MastraEmbeddingModel,
   type QueryResult,
-  type QueryVectorParams,
-  type UpdateVectorParams,
-  type UpsertVectorParams,
   type VectorFilter,
 } from "@mastra/core/vector";
 import {
@@ -51,167 +42,7 @@ import type {
 } from "@matrix-agent/shared-types";
 
 export const MATRIX_RAG_INDEX_NAME = "matrix_rag_chunks";
-
-function cosineSimilarity(a: number[], b: number[]): number {
-  let dot = 0;
-  let na = 0;
-  let nb = 0;
-  const len = Math.min(a.length, b.length);
-  for (let i = 0; i < len; i++) {
-    const av = a[i] ?? 0;
-    const bv = b[i] ?? 0;
-    dot += av * bv;
-    na += av * av;
-    nb += bv * bv;
-  }
-  if (na === 0 || nb === 0) return 0;
-  return dot / (Math.sqrt(na) * Math.sqrt(nb));
-}
-
-function matchesVectorFilter(
-  metadata: Record<string, unknown>,
-  filter?: Record<string, unknown>,
-): boolean {
-  if (!filter) return true;
-  for (const [key, expected] of Object.entries(filter)) {
-    if (key === "sourcePrefix" && typeof expected === "string") {
-      if (!String(metadata.source ?? "").startsWith(expected)) return false;
-      continue;
-    }
-    if (expected && typeof expected === "object" && !Array.isArray(expected)) {
-      const ops = expected as Record<string, unknown>;
-      if ("$ne" in ops) {
-        const target = ops.$ne;
-        if (target === null || target === undefined) {
-          if (metadata[key] === null || metadata[key] === undefined) return false;
-        } else if (metadata[key] === target) {
-          return false;
-        }
-        continue;
-      }
-      if ("$eq" in ops) {
-        if (metadata[key] !== ops.$eq) return false;
-        continue;
-      }
-      if ("$exists" in ops) {
-        if ((key in metadata) !== Boolean(ops.$exists)) return false;
-        continue;
-      }
-    }
-    if (expected !== undefined && metadata[key] !== expected) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * Lightweight in-memory `MastraVector` used only when `MatrixRagEngine` is
- * instantiated without a `@mastra/pg` `MatrixPgVector` (e.g. offline unit tests).
- * Production always injects the shared `MatrixPgVector` from `MatrixMemoryEngine`.
- */
-class InMemoryRagVectorStore extends MastraVector<VectorFilter> {
-  private readonly items = new Map<
-    string,
-    { id: string; vector: number[]; metadata: Record<string, unknown> }
-  >();
-  private dimension: number;
-
-  constructor(dimension: number) {
-    super({ id: "matrix-rag-inmemory-vector" });
-    this.dimension = dimension;
-  }
-
-  override async createIndex(params: CreateIndexParams): Promise<void> {
-    if (params.dimension > 0) this.dimension = params.dimension;
-  }
-
-  override async listIndexes(): Promise<string[]> {
-    return [MATRIX_RAG_INDEX_NAME];
-  }
-
-  override async describeIndex(_params: DescribeIndexParams): Promise<IndexStats> {
-    return {
-      dimension: this.dimension,
-      count: this.items.size,
-      metric: "cosine",
-    };
-  }
-
-  override async deleteIndex(_params: DeleteIndexParams): Promise<void> {
-    this.items.clear();
-  }
-
-  override async upsert(params: UpsertVectorParams): Promise<string[]> {
-    const ids: string[] = [];
-    for (let i = 0; i < params.vectors.length; i++) {
-      const id = params.ids?.[i] ?? `${params.indexName}-${i}-${Date.now()}`;
-      const vector = params.vectors[i] ?? [];
-      const metadata = (params.metadata?.[i] ?? {}) as Record<string, unknown>;
-      this.items.set(id, { id, vector, metadata });
-      ids.push(id);
-    }
-    return ids;
-  }
-
-  override async query(params: QueryVectorParams<VectorFilter>): Promise<QueryResult[]> {
-    const filterObj =
-      params.filter && typeof params.filter === "object" && !Array.isArray(params.filter)
-        ? (params.filter as Record<string, unknown>)
-        : undefined;
-    const minScore = (params as { minScore?: number }).minScore ?? 0;
-    const topK = params.topK ?? 10;
-
-    return Array.from(this.items.values())
-      .filter((entry) => matchesVectorFilter(entry.metadata, filterObj))
-      .map((entry) => ({
-        id: entry.id,
-        score: Number(
-          Math.max(0, cosineSimilarity(params.queryVector ?? [], entry.vector)).toFixed(4),
-        ),
-        metadata: entry.metadata,
-        ...(params.includeVector ? { vector: entry.vector } : {}),
-      }))
-      .filter((hit) => hit.score >= minScore)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, topK);
-  }
-
-  override async updateVector(params: UpdateVectorParams<VectorFilter>): Promise<void> {
-    const id = "id" in params ? params.id : undefined;
-    if (!id) return;
-    const existing = this.items.get(id);
-    if (!existing) return;
-    this.items.set(id, {
-      id,
-      vector: params.update?.vector ?? existing.vector,
-      metadata: params.update?.metadata
-        ? { ...existing.metadata, ...params.update.metadata }
-        : existing.metadata,
-    });
-  }
-
-  override async deleteVector(params: DeleteVectorParams): Promise<void> {
-    this.items.delete(params.id);
-  }
-
-  override async deleteVectors(params: DeleteVectorsParams<VectorFilter>): Promise<void> {
-    if (params.ids?.length) {
-      for (const id of params.ids) this.items.delete(id);
-    }
-    const filterObj =
-      params.filter && typeof params.filter === "object" && !Array.isArray(params.filter)
-        ? (params.filter as Record<string, unknown>)
-        : undefined;
-    if (filterObj) {
-      for (const [id, entry] of Array.from(this.items.entries())) {
-        if (matchesVectorFilter(entry.metadata, filterObj)) {
-          this.items.delete(id);
-        }
-      }
-    }
-  }
-}
+export const MATRIX_RAG_LOCAL_HASH_INDEX_NAME = "matrix_rag_chunks_local_hash";
 
 export type RagDocType = "markdown" | "text" | "json" | "html";
 
@@ -313,10 +144,9 @@ export interface MatrixRagEngineOptions {
   dimension?: number;
   /**
    * Native `@mastra/core/vector` `MastraVector` store (in production: the shared
-   * `MatrixPgVector` from `MatrixMemoryEngine`). Falls back to an in-memory
-   * `MastraVector` only when omitted in unit tests.
+   * `MatrixPgVector` from `MatrixMemoryEngine`; in tests: inject a test double).
    */
-  vectorStore?: MastraVector<VectorFilter>;
+  vectorStore: MastraVector<VectorFilter>;
   /** Default cosine similarity threshold for GraphRAG edges (default 0.65). */
   graphThreshold?: number;
   /** Optional custom AI SDK V2 embedding model (mainly for tests). */
@@ -492,19 +322,23 @@ export class MatrixRagEngine {
     this.mastraEmbedder =
       options?.mastraEmbedder ??
       (options?.embedder ? createRagQueryEmbeddingModel(options.embedder) : undefined);
-    if (!options?.vectorStore && process.env.NODE_ENV === "production") {
-      // Production must share the PostgreSQL pgvector store; silently falling
-      // back to a per-process Map would make ingested knowledge vanish on
-      // restart and diverge between instances.
+    if (!options?.vectorStore) {
       throw new Error(
-        "MatrixRagEngine requires a persistent MastraVector (pgvector) in production",
+        "MatrixRagEngine requires a MastraVector store (e.g. MatrixPgVector in production or a test double in tests).",
       );
     }
-    this.vectorStore =
-      options?.vectorStore ?? new InMemoryRagVectorStore(this.graphDimension);
+    this.vectorStore = options.vectorStore;
     this.extractModelOverride = options?.extractModel;
     this.rerankModelOverride = options?.rerankModel;
     this.rerankScorerOverride = options?.rerankScorer;
+  }
+
+  /** Returns the active vector index name, isolating explicit local-hash mode from neural embeddings. */
+  getIndexName(): string {
+    if (this.embedder?.getInfo().mode === "local-fallback") {
+      return MATRIX_RAG_LOCAL_HASH_INDEX_NAME;
+    }
+    return MATRIX_RAG_INDEX_NAME;
   }
 
   /** Returns the native `MastraVector` (`MatrixPgVector` in production) backing RAG chunks. */
@@ -512,11 +346,26 @@ export class MatrixRagEngine {
     return this.vectorStore;
   }
 
+  private getActiveVectorSpace() {
+    if (this.embedder) {
+      return this.embedder.getVectorSpace();
+    }
+    const provider = this.mastraEmbedder?.provider ?? "custom";
+    const model = this.mastraEmbedder?.modelId ?? "custom";
+    return {
+      mode: "neural" as const,
+      provider,
+      model,
+      dimensions: this.graphDimension,
+      key: `neural:${provider}:${model}:${this.graphDimension}`,
+    };
+  }
+
   private async ensureVectorIndex(dimension = this.graphDimension): Promise<void> {
     if (!this.vectorIndexReady) {
       this.vectorIndexReady = this.vectorStore
         .createIndex({
-          indexName: MATRIX_RAG_INDEX_NAME,
+          indexName: this.getIndexName(),
           dimension,
           metric: "cosine",
         })
@@ -528,22 +377,69 @@ export class MatrixRagEngine {
     return this.vectorIndexReady;
   }
 
-  private async embedPassages(texts: string[]): Promise<number[][]> {
-    if (texts.length === 0) return [];
+  private async embedPassages(texts: string[]): Promise<{
+    vectors: number[][];
+    provider: string;
+    model: string;
+    dimensions: number;
+    vectorSpace: string;
+  }> {
+    const space = this.getActiveVectorSpace();
+    if (texts.length === 0) {
+      return {
+        vectors: [],
+        provider: space.provider,
+        model: space.model,
+        dimensions: space.dimensions,
+        vectorSpace: space.key,
+      };
+    }
     if (this.embedder) {
-      const batch = await this.embedder.embedBatch(texts, { input: "passage" });
-      return batch.vectors;
+      const info = this.embedder.getInfo();
+      const batch = await this.embedder.embedBatch(texts, {
+        input: "passage",
+        allowFallback: info.mode === "local-fallback",
+      });
+      if ((info.endpoint || info.mode === "neural") && batch.provider === "local-fallback") {
+        throw new Error(
+          `Refusing to write RAG vectors: neural embedding endpoint (${info.model}) degraded to local-fallback.`,
+        );
+      }
+      const dimensions = batch.vectors[0]?.length || info.dimensions;
+      return {
+        vectors: batch.vectors,
+        provider: batch.provider,
+        model: batch.model,
+        dimensions,
+        vectorSpace: `${info.mode}:${batch.provider}:${batch.model}:${dimensions}`,
+      };
     }
     if (this.mastraEmbedder) {
       const { embeddings } = await this.mastraEmbedder.doEmbed({ values: texts });
-      return embeddings;
+      const dimensions = embeddings[0]?.length || this.graphDimension;
+      return {
+        vectors: embeddings,
+        provider: space.provider,
+        model: space.model,
+        dimensions,
+        vectorSpace: `neural:${space.provider}:${space.model}:${dimensions}`,
+      };
     }
-    return texts.map(() => new Array<number>(this.graphDimension).fill(0));
+    throw new Error("RAG ingestion requires an EmbeddingProvider or mastraEmbedder.");
   }
 
   private async embedQueryText(query: string): Promise<number[]> {
     if (this.embedder) {
-      const embedded = await this.embedder.embed(query, { input: "query" });
+      const info = this.embedder.getInfo();
+      const embedded = await this.embedder.embed(query, {
+        input: "query",
+        allowFallback: info.mode === "local-fallback",
+      });
+      if ((info.endpoint || info.mode === "neural") && embedded.provider === "local-fallback") {
+        throw new Error(
+          `Refusing to query neural RAG index: embedding endpoint (${info.model}) degraded to local-fallback.`,
+        );
+      }
       return embedded.vector;
     }
     if (this.mastraEmbedder) {
@@ -722,6 +618,16 @@ export class MatrixRagEngine {
     const extractRequested = normalizeExtractConfig(input.extract) !== null;
 
     const existing = await this.store.getRagDocumentBySource(source);
+    const activeSpace = this.getActiveVectorSpace();
+    const existingEmbeddingMeta =
+      existing?.metadata &&
+      typeof existing.metadata.embedding === "object" &&
+      existing.metadata.embedding !== null
+        ? (existing.metadata.embedding as Record<string, unknown>)
+        : undefined;
+    const sameVectorSpace =
+      !existingEmbeddingMeta?.vectorSpace ||
+      existingEmbeddingMeta.vectorSpace === activeSpace.key;
     const alreadyExtracted = Boolean(
       existing?.metadata &&
         typeof existing.metadata.extractedMetadata === "object" &&
@@ -733,6 +639,8 @@ export class MatrixRagEngine {
       !input.force &&
       existing &&
       existing.contentHash === contentHash &&
+      existing.chunkCount > 0 &&
+      sameVectorSpace &&
       (!extractRequested || alreadyExtracted)
     ) {
       return {
@@ -795,45 +703,125 @@ export class MatrixRagEngine {
       baseMeta.extractedMetadata = extractedMetadataSummary;
     }
 
-    const document = await this.store.upsertRagDocument({
-      source,
-      title: input.title,
-      docType,
-      contentHash,
-      metadata: baseMeta,
-      chunkCount: rawChunks.length,
-    });
-
-    const vectors = await this.embedPassages(rawChunks.map((c) => c.text));
-    const dim = vectors[0]?.length || this.graphDimension;
+    // Compute embeddings BEFORE mutating rag_documents or deleting old vectors
+    // so an embedding failure leaves existing data intact and retries unblocked.
+    const embedded = await this.embedPassages(rawChunks.map((c) => c.text));
+    const dim = embedded.dimensions || this.graphDimension;
     this.graphDimension = dim;
+    const indexName = this.getIndexName();
     await this.ensureVectorIndex(dim);
 
-    if (existing?.id) {
-      await this.vectorStore
-        .deleteVectors({
-          indexName: MATRIX_RAG_INDEX_NAME,
-          filter: { documentId: existing.id },
-        })
-        .catch(() => {});
-    }
+    const ingestVersion = crypto.randomUUID();
+    const embeddingMeta = {
+      provider: embedded.provider,
+      model: embedded.model,
+      dimensions: dim,
+      vectorSpace: embedded.vectorSpace,
+      indexName,
+      ingestVersion,
+    };
+    baseMeta.embedding = embeddingMeta;
 
-    if (rawChunks.length > 0) {
-      await this.vectorStore.upsert({
-        indexName: MATRIX_RAG_INDEX_NAME,
-        vectors,
-        ids: rawChunks.map((_, idx) => `${document.id}:chunk:${idx}`),
-        metadata: rawChunks.map((chunk, idx) => ({
-          ...chunk.metadata,
-          // `@mastra/rag`'s rerank(), createVectorQueryTool(), and createGraphRAGTool() read `metadata.text`
-          text: chunk.text,
-          title: input.title,
+    let document: RagDocument;
+
+    if (existing?.id) {
+      // Versioned update: stage new vectors while old vectors remain live,
+      // update catalog metadata, then delete ONLY superseded vector versions.
+      const stagedIds = rawChunks.map((_, idx) => `${existing.id}:v:${ingestVersion}:chunk:${idx}`);
+      if (rawChunks.length > 0) {
+        await this.vectorStore.upsert({
+          indexName,
+          vectors: embedded.vectors,
+          ids: stagedIds,
+          metadata: rawChunks.map((chunk, idx) => ({
+            ...chunk.metadata,
+            // `@mastra/rag`'s rerank(), createVectorQueryTool(), and createGraphRAGTool() read `metadata.text`
+            text: chunk.text,
+            title: input.title,
+            source,
+            docType,
+            chunkIndex: idx,
+            documentId: existing.id,
+            ingestVersion,
+            embeddingProvider: embedded.provider,
+            embeddingModel: embedded.model,
+            embeddingDimensions: dim,
+            vectorSpace: embedded.vectorSpace,
+          })),
+        });
+      }
+
+      try {
+        document = await this.store.upsertRagDocument({
           source,
+          title: input.title,
           docType,
-          chunkIndex: idx,
-          documentId: document.id,
-        })),
+          contentHash,
+          metadata: baseMeta,
+          chunkCount: rawChunks.length,
+        });
+      } catch (err) {
+        if (stagedIds.length > 0) {
+          await this.vectorStore.deleteVectors({ indexName, ids: stagedIds }).catch((cleanupErr) => {
+            console.warn(
+              `[Matrix RAG] Failed to roll back staged vectors after catalog error: ${
+                cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
+              }`,
+            );
+          });
+        }
+        throw err;
+      }
+
+      await this.vectorStore.deleteVectors({
+        indexName,
+        filter: { documentId: existing.id, ingestVersion: { $ne: ingestVersion } },
       });
+    } else {
+      // New document: create catalog entry to obtain UUID, upsert vectors,
+      // and roll back the catalog entry if vector upsert fails so retries
+      // are never blocked by contentHash deduplication.
+      document = await this.store.upsertRagDocument({
+        source,
+        title: input.title,
+        docType,
+        contentHash,
+        metadata: baseMeta,
+        chunkCount: rawChunks.length,
+      });
+
+      if (rawChunks.length > 0) {
+        try {
+          await this.vectorStore.upsert({
+            indexName,
+            vectors: embedded.vectors,
+            ids: rawChunks.map((_, idx) => `${document.id}:v:${ingestVersion}:chunk:${idx}`),
+            metadata: rawChunks.map((chunk, idx) => ({
+              ...chunk.metadata,
+              text: chunk.text,
+              title: input.title,
+              source,
+              docType,
+              chunkIndex: idx,
+              documentId: document.id,
+              ingestVersion,
+              embeddingProvider: embedded.provider,
+              embeddingModel: embedded.model,
+              embeddingDimensions: dim,
+              vectorSpace: embedded.vectorSpace,
+            })),
+          });
+        } catch (err) {
+          await this.store.deleteRagDocument(document.id).catch((cleanupErr) => {
+            console.warn(
+              `[Matrix RAG] Failed to roll back catalog row after vector upsert error: ${
+                cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)
+              }`,
+            );
+          });
+          throw err;
+        }
+      }
     }
 
     this.invalidateGraph();
@@ -1088,7 +1076,7 @@ export class MatrixRagEngine {
     // Metadata-only query (no query vector): fetches every indexed chunk
     // instead of relying on an approximate HNSW nearest-neighbour probe.
     const hits = await this.vectorStore.query({
-      indexName: MATRIX_RAG_INDEX_NAME,
+      indexName: this.getIndexName(),
       filter: { documentId: { $ne: null } },
       topK: options?.maxNodes ?? 1500,
       includeVector: true,
@@ -1201,16 +1189,7 @@ export class MatrixRagEngine {
       return [];
     }
 
-    let queryVector: number[];
-    if (this.embedder) {
-      const embedded = await this.embedder.embed(query, { input: "query" });
-      queryVector = embedded.vector;
-    } else if (this.mastraEmbedder) {
-      const embedded = await this.mastraEmbedder.doEmbed({ values: [query] });
-      queryVector = embedded.embeddings[0] ?? [];
-    } else {
-      throw new Error("GraphRAG query requires an EmbeddingProvider or mastraEmbedder.");
-    }
+    const queryVector = await this.embedQueryText(query);
 
     if (queryVector.length !== this.graphDimension) {
       // Fallback to native MastraVector query if the graph dimension differs from query vector dimension
@@ -1300,7 +1279,7 @@ export class MatrixRagEngine {
       await this.ensureVectorIndex(queryVector.length || this.graphDimension);
 
       const vectorHits = await this.vectorStore.query({
-        indexName: MATRIX_RAG_INDEX_NAME,
+        indexName: this.getIndexName(),
         queryVector,
         topK: options.sourcePrefix ? Math.min(fetchTopK * 3, 60) : fetchTopK,
         ...(options.filter && Object.keys(options.filter).length > 0
@@ -1378,7 +1357,7 @@ export class MatrixRagEngine {
         options?.description ??
         "Search the local @mastra/rag pgvector knowledge base using vector similarity, optional metadata filtering, and LLM reranking.",
       vectorStore: this.vectorStore,
-      indexName: MATRIX_RAG_INDEX_NAME,
+      indexName: this.getIndexName(),
       model: this.mastraEmbedder,
       enableFilter: options?.enableFilter ?? true,
       includeSources: options?.includeSources ?? true,
@@ -1400,7 +1379,7 @@ export class MatrixRagEngine {
         options?.description ??
         "Traverse the local @mastra/rag knowledge base using GraphRAG (semantic graph + random walk with restart) to find multi-hop related chunks.",
       vectorStore: this.vectorStore,
-      indexName: MATRIX_RAG_INDEX_NAME,
+      indexName: this.getIndexName(),
       model: this.mastraEmbedder,
       enableFilter: options?.enableFilter ?? false,
       includeSources: options?.includeSources ?? true,
@@ -1423,15 +1402,25 @@ export class MatrixRagEngine {
 
   async deleteDocument(idOrSource: string): Promise<boolean> {
     const existingBySource = await this.store.getRagDocumentBySource?.(idOrSource).catch(() => null);
+    const targetDocId = existingBySource?.id ?? idOrSource;
+    const docMeta =
+      existingBySource?.metadata &&
+      typeof existingBySource.metadata.embedding === "object" &&
+      existingBySource.metadata.embedding !== null
+        ? (existingBySource.metadata.embedding as Record<string, unknown>)
+        : undefined;
+    const indexName =
+      typeof docMeta?.indexName === "string" ? docMeta.indexName : this.getIndexName();
+
+    // Delete vectors first and surface failures so orphaned chunks are never
+    // left behind silently when removing a document.
+    await this.vectorStore.deleteVectors({
+      indexName,
+      filter: { documentId: targetDocId },
+    });
+
     const deleted = await this.store.deleteRagDocument(idOrSource);
     if (deleted) {
-      const targetDocId = existingBySource?.id ?? idOrSource;
-      await this.vectorStore
-        .deleteVectors({
-          indexName: MATRIX_RAG_INDEX_NAME,
-          filter: { documentId: targetDocId },
-        })
-        .catch(() => {});
       this.invalidateGraph();
     }
     return deleted;
@@ -1441,7 +1430,7 @@ export class MatrixRagEngine {
     const storeStats = await this.store.getRagStats();
     try {
       const indexStats = await this.vectorStore.describeIndex({
-        indexName: MATRIX_RAG_INDEX_NAME,
+        indexName: this.getIndexName(),
       });
       return {
         documentCount: storeStats.documentCount,
@@ -1453,7 +1442,7 @@ export class MatrixRagEngine {
   }
 
   /**
-   * Re-embeds all chunks in the `@mastra/rag` `MastraVector` index (`matrix_rag_chunks`)
+   * Re-embeds all chunks in the active `@mastra/rag` `MastraVector` index
    * using the active `EmbeddingProvider`, refusing to write if a configured neural
    * endpoint is currently unreachable.
    */
@@ -1465,16 +1454,25 @@ export class MatrixRagEngine {
     if (!this.embedder) {
       throw new Error("Reindexing requires an EmbeddingProvider.");
     }
-    const probe = await this.embedder.embed("probe", { input: "passage" });
     const info = this.embedder.getInfo();
+    const allowFallback = info.mode === "local-fallback";
+    let probe;
+    try {
+      probe = await this.embedder.embed("probe", { input: "passage", allowFallback });
+    } catch (err) {
+      throw new Error(
+        `Refusing to reindex: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     if ((info.endpoint || info.mode === "neural") && probe.provider === "local-fallback") {
       throw new Error(
         `Refusing to reindex: neural embedding endpoint (${info.model}) is unreachable and fell back to local-fallback.`,
       );
     }
 
+    const indexName = this.getIndexName();
     const indexStats = await this.vectorStore
-      .describeIndex({ indexName: MATRIX_RAG_INDEX_NAME })
+      .describeIndex({ indexName })
       .catch(() => ({ dimension: probe.vector.length, count: 0 }));
     const count = indexStats.count ?? 0;
     if (count === 0) {
@@ -1486,7 +1484,7 @@ export class MatrixRagEngine {
     // Metadata-only query (no query vector): fetches every indexed chunk
     // instead of relying on an approximate HNSW nearest-neighbour probe.
     const existing = await this.vectorStore.query({
-      indexName: MATRIX_RAG_INDEX_NAME,
+      indexName,
       filter: { documentId: { $ne: null } },
       topK: Math.min(Math.max(count, 1), 10_000),
     });
@@ -1497,21 +1495,25 @@ export class MatrixRagEngine {
       return { provider: probe.provider, model: probe.model, ragChunksUpdated: 0 };
     }
 
-    const batch = await this.embedder.embedBatch(texts, { input: "passage" });
+    const batch = await this.embedder.embedBatch(texts, { input: "passage", allowFallback });
     if ((info.endpoint || info.mode === "neural") && batch.provider === "local-fallback") {
       throw new Error(
         "Refusing to reindex: embedding degraded to local-fallback mid-flight; no vectors were written.",
       );
     }
-    await this.ensureVectorIndex(batch.vectors[0]?.length || dim);
+    const actualDim = batch.vectors[0]?.length || dim;
+    const vectorSpace = `${info.mode}:${batch.provider}:${batch.model}:${actualDim}`;
+    await this.ensureVectorIndex(actualDim);
     await this.vectorStore.upsert({
-      indexName: MATRIX_RAG_INDEX_NAME,
+      indexName,
       ids: existing.map((hit) => hit.id),
       vectors: batch.vectors,
       metadata: existing.map((hit) => ({
         ...(hit.metadata ?? {}),
         embeddingProvider: batch.provider,
         embeddingModel: batch.model,
+        embeddingDimensions: actualDim,
+        vectorSpace,
       })),
     });
     this.invalidateGraph();

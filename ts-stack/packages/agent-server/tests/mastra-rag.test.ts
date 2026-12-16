@@ -13,6 +13,7 @@ import type {
 import { RagIngestRequestSchema, RagQueryRequestSchema } from "@matrix-agent/shared-types";
 import type { MastraEmbeddingModel } from "@mastra/core/vector";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
+import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 /**
@@ -173,6 +174,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     const engine = new MatrixRagEngine(store, {
       mastraEmbedder: embedder,
       extractModel,
+      vectorStore: new InMemoryRagVectorStore(8),
     });
 
     const res = await engine.ingestText({
@@ -223,6 +225,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     const engine = new MatrixRagEngine(store, {
       mastraEmbedder: embedder,
       extractModel: failingModel,
+      vectorStore: new InMemoryRagVectorStore(8),
     });
 
     const res = await engine.ingestText({
@@ -256,6 +259,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       mastraEmbedder: embedder,
       rerankScorer: scorer,
       dimension: 8,
+      vectorStore: new InMemoryRagVectorStore(8),
     });
 
     await engine.ingestText({
@@ -300,6 +304,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     const engine = new MatrixRagEngine(store, {
       mastraEmbedder: embedder,
       graphThreshold: 0.7,
+      vectorStore: new InMemoryRagVectorStore(8),
     });
 
     await engine.ingestText({ title: "A", source: "docs://a.md", content: "node-a entry point" });
@@ -357,6 +362,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       mastraEmbedder: embedder,
       rerankScorer: scorer,
       dimension: 8,
+      vectorStore: new InMemoryRagVectorStore(8),
     });
 
     await engine.ingestText({
@@ -429,6 +435,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       mastraEmbedder: embedder,
       extractModel,
       rerankScorer: scorer,
+      vectorStore: new InMemoryRagVectorStore(8),
     });
 
     const app = new Hono();

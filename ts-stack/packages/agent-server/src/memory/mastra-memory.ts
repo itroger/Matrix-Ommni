@@ -441,11 +441,6 @@ export class MatrixMemoryEngine {
     }
   }
 
-  /** Returns the concrete `@mastra/memory` `Memory` instance for direct memory operations. */
-  getRawMemory(): Memory {
-    return this.memory;
-  }
-
   /** Returns the configured resource ID (owner of resource-scoped memory). */
   getResourceId(): string {
     return this.resourceId;
@@ -864,11 +859,6 @@ export class MatrixMemoryEngine {
    */
   processOmStreamChunk(chunk: unknown, fallbackThreadId?: string): OmEvent | undefined {
     return this.omEvents.processChunk(chunk, fallbackThreadId);
-  }
-
-  /** Returns the current Observational Memory event & thread window snapshot. */
-  getObservationalMemorySnapshot(threadId?: string): OmTrackerSnapshot {
-    return this.omEvents.getSnapshot(threadId);
   }
 
   private mapThread(thread: StorageThreadType): MemoryThreadSummary {

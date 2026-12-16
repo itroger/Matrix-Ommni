@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import { EmbeddingProvider, loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
+import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 describe("RAG ingest path guard", () => {
   test("rejects files outside allowed roots, including symlink escapes", async () => {
@@ -15,6 +16,7 @@ describe("RAG ingest path guard", () => {
     try {
       const engine = new MatrixRagEngine({} as MatrixPostgresStore, {
         allowedRoots: [allowed],
+        vectorStore: new InMemoryRagVectorStore(),
       });
 
       await expect(engine.ingestPath({ targetPath: outsideFile })).rejects.toThrow(
@@ -49,6 +51,8 @@ describe("RAG ingest path guard", () => {
     try {
       const engine = new MatrixRagEngine(store, {
         allowedRoots: [allowed],
+        embedder: new EmbeddingProvider(loadCoreConfig({ EMBEDDING_API_KEY: "" })),
+        vectorStore: new InMemoryRagVectorStore(),
       });
 
       // Directly-targeted secrets must be rejected before anything is read.

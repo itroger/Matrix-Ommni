@@ -12,6 +12,14 @@ export interface EmbeddingInfo {
   endpoint: string | null;
 }
 
+export interface EmbeddingVectorSpace {
+  mode: "neural" | "local-fallback";
+  provider: string;
+  model: string;
+  dimensions: number;
+  key: string;
+}
+
 /**
  * Semantic role of an embedding input. The bundled mlx-embeddings server owns
  * EmbeddingGemma's task prompts, so Matrix never prefixes the text itself.
@@ -21,6 +29,12 @@ export type EmbeddingInputKind = "query" | "passage";
 export interface EmbeddingOptions {
   /** Defaults to `"passage"` (storage). Retrieval callers must pass `"query"`. */
   input?: EmbeddingInputKind;
+  /**
+   * When `false` and a neural endpoint is configured, throws on remote failure
+   * instead of degrading to `local-feature-hash-2304`. Vector indexes MUST pass
+   * `allowFallback: false` to prevent cross-space vector pollution.
+   */
+  allowFallback?: boolean;
 }
 
 export interface EmbeddingResult {
@@ -119,9 +133,26 @@ export class EmbeddingProvider {
   }
 
   /**
+   * Returns a deterministic descriptor identifying the active embedding vector
+   * space (`mode:provider:model:dimensions`) so indexes never mix incompatible
+   * embeddings.
+   */
+  getVectorSpace(): EmbeddingVectorSpace {
+    const info = this.getInfo();
+    return {
+      mode: info.mode,
+      provider: info.provider,
+      model: info.model,
+      dimensions: info.dimensions,
+      key: `${info.mode}:${info.provider}:${info.model}:${info.dimensions}`,
+    };
+  }
+
+  /**
    * Exposes this provider as an AI SDK `EmbeddingModelV2<string>` so Mastra
-   * (`@mastra/memory`) can consume it without a bespoke adapter. The only
-   * Matrix-specific logic is the local hash fallback owned by `embedBatch`.
+   * (`@mastra/memory`, `@mastra/rag`) can consume it directly. When a neural
+   * endpoint is configured, fallback to local-hash is disabled so persistent
+   * neural vector indexes are never polluted.
    */
   asEmbeddingModel(input: EmbeddingInputKind = "passage"): EmbeddingModelV2<string> {
     const info = this.getInfo();
@@ -132,7 +163,10 @@ export class EmbeddingProvider {
       maxEmbeddingsPerCall: 32,
       supportsParallelCalls: true,
       doEmbed: async ({ values }: { values: string[] }) => {
-        const batch = await this.embedBatch(values, { input });
+        const batch = await this.embedBatch(values, {
+          input,
+          allowFallback: info.mode === "local-fallback",
+        });
         const tokens = values.reduce(
           (sum, value) => sum + Math.max(1, Math.ceil(value.length / 4)),
           0,
@@ -168,16 +202,21 @@ export class EmbeddingProvider {
 
     const values = texts.map((text) => (text ?? "").slice(0, 8000) || " ");
 
+    const allowFallback = options?.allowFallback ?? true;
+
     try {
       const { embeddings } = await embedMany({
         model: this.remoteModel,
         values,
-        // A failed remote call degrades immediately to the local hash embedder
-        // instead of blocking a chat turn on long retry backoff.
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(this.timeoutMs),
       });
       if (embeddings.length !== texts.length) {
+        if (!allowFallback) {
+          throw new Error(
+            `Neural embedding endpoint (${this.model}) returned ${embeddings.length} vectors for ${texts.length} inputs`,
+          );
+        }
         return localFallback();
       }
       return {
@@ -185,7 +224,13 @@ export class EmbeddingProvider {
         provider: this.providerName,
         model: this.model,
       };
-    } catch {
+    } catch (err) {
+      if (!allowFallback) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `Neural embedding endpoint (${this.model}) is unavailable (${msg}); refusing to degrade to local-fallback`,
+        );
+      }
       return localFallback();
     }
   }

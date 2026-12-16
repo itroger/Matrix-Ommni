@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EmbeddingProvider, loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
-import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
+import {
+  MATRIX_RAG_INDEX_NAME,
+  MATRIX_RAG_LOCAL_HASH_INDEX_NAME,
+  MatrixRagEngine,
+} from "../src/rag/mastra-rag.ts";
+import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 describe("EmbeddingProvider — mlx-embeddings local endpoint", () => {
   test("defaults to the local mlx-embeddings server on :8081", () => {
@@ -86,11 +91,205 @@ describe("reindexAllEmbeddings — vector-space safety guard", () => {
     const fakeStore = {
       embedder: unreachableProvider,
     } as unknown as MatrixPostgresStore;
-    const engine = new MatrixRagEngine(fakeStore, { embedder: unreachableProvider });
+    const engine = new MatrixRagEngine(fakeStore, {
+      embedder: unreachableProvider,
+      vectorStore: new InMemoryRagVectorStore(),
+    });
 
     // Warm the circuit breaker so the probe fails fast without network waits.
     await unreachableProvider.embed("warm-up");
 
     await expect(engine.reindexAllEmbeddings()).rejects.toThrow(/Refusing to reindex/);
+  });
+
+  test("refuses normal ingestText and query while neural endpoint is down, writing nothing", async () => {
+    let upsertDocCalls = 0;
+    const fakeStore = {
+      getRagDocumentBySource: async () => null,
+      upsertRagDocument: async () => {
+        upsertDocCalls += 1;
+        throw new Error("should not be called when embedding fails");
+      },
+    } as unknown as MatrixPostgresStore;
+    const vectorStore = new InMemoryRagVectorStore();
+    const engine = new MatrixRagEngine(fakeStore, {
+      embedder: unreachableProvider,
+      vectorStore,
+    });
+
+    await expect(
+      engine.ingestText({
+        title: "Outage Test",
+        source: "docs://outage.md",
+        content: "This must not pollute the neural index.",
+      }),
+    ).rejects.toThrow(/unavailable|local-fallback/);
+
+    expect(upsertDocCalls).toBe(0);
+    const stats = await vectorStore.describeIndex({ indexName: MATRIX_RAG_INDEX_NAME });
+    expect(stats.count).toBe(0);
+
+    await expect(engine.query({ query: "outage test" })).rejects.toThrow(
+      /unavailable|local-fallback/,
+    );
+  });
+
+  test("isolates explicit local-hash mode into its own index separate from neural index", async () => {
+    const hashProvider = new EmbeddingProvider(loadCoreConfig({ EMBEDDING_API_KEY: "" }));
+    const docs = new Map<string, any>();
+    const fakeStore = {
+      getRagDocumentBySource: async (source: string) => docs.get(source) ?? null,
+      upsertRagDocument: async (input: any) => {
+        const doc = {
+          id: docs.get(input.source)?.id ?? crypto.randomUUID(),
+          ...input,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        docs.set(input.source, doc);
+        return doc;
+      },
+    } as unknown as MatrixPostgresStore;
+    const vectorStore = new InMemoryRagVectorStore();
+    const engine = new MatrixRagEngine(fakeStore, {
+      embedder: hashProvider,
+      vectorStore,
+    });
+
+    expect(engine.getIndexName()).toBe(MATRIX_RAG_LOCAL_HASH_INDEX_NAME);
+    const res = await engine.ingestText({
+      title: "Hash Mode Doc",
+      source: "docs://hash.md",
+      content: "Explicit hash mode stays isolated from neural vectors.",
+    });
+    expect(res.skipped).toBe(false);
+
+    const hashStats = await vectorStore.describeIndex({
+      indexName: MATRIX_RAG_LOCAL_HASH_INDEX_NAME,
+    });
+    const neuralStats = await vectorStore.describeIndex({ indexName: MATRIX_RAG_INDEX_NAME });
+    expect(hashStats.count).toBeGreaterThan(0);
+    expect(neuralStats.count).toBe(0);
+  });
+});
+
+describe("RAG document-vector write & delete consistency", () => {
+  test("update embedding failure preserves old document & vectors and allows retry", async () => {
+    let failEmbed = false;
+    const docs = new Map<string, any>();
+    const fakeStore = {
+      getRagDocumentBySource: async (source: string) => docs.get(source) ?? null,
+      upsertRagDocument: async (input: any) => {
+        const doc = {
+          id: docs.get(input.source)?.id ?? "doc-1",
+          ...input,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        docs.set(input.source, doc);
+        return doc;
+      },
+      deleteRagDocument: async (idOrSource: string) => {
+        for (const [k, v] of docs.entries()) {
+          if (v.id === idOrSource || k === idOrSource) {
+            docs.delete(k);
+            return true;
+          }
+        }
+        return false;
+      },
+    } as unknown as MatrixPostgresStore;
+
+    const mastraEmbedder = {
+      specificationVersion: "v2" as const,
+      provider: "mock-neural",
+      modelId: "mock-v1",
+      maxEmbeddingsPerCall: 32,
+      supportsParallelCalls: true,
+      doEmbed: async ({ values }: { values: string[] }) => {
+        if (failEmbed) throw new Error("transient embedding outage");
+        return { embeddings: values.map(() => [1, 0, 0, 0]), usage: { tokens: values.length } };
+      },
+    };
+    const vectorStore = new InMemoryRagVectorStore(4);
+    const engine = new MatrixRagEngine(fakeStore, { mastraEmbedder, vectorStore, dimension: 4 });
+
+    // 1. Initial ingest succeeds
+    const first = await engine.ingestText({
+      title: "Doc v1",
+      source: "docs://consistency.md",
+      content: "Initial stable content v1.",
+    });
+    expect(first.skipped).toBe(false);
+    const oldHash = first.document.contentHash;
+
+    // 2. Update fails during embedding -> old doc & old vectors stay intact
+    failEmbed = true;
+    await expect(
+      engine.ingestText({
+        title: "Doc v2",
+        source: "docs://consistency.md",
+        content: "Updated content v2 that fails embedding.",
+      }),
+    ).rejects.toThrow(/transient embedding outage/);
+
+    expect(docs.get("docs://consistency.md")?.contentHash).toBe(oldHash);
+    const hitsAfterFailure = await vectorStore.query({
+      indexName: MATRIX_RAG_INDEX_NAME,
+      queryVector: [1, 0, 0, 0],
+      topK: 10,
+    });
+    expect(hitsAfterFailure.length).toBe(1);
+    expect(hitsAfterFailure[0]?.metadata?.text).toContain("Initial stable content v1");
+
+    // 3. Recovery retry succeeds and replaces old vectors cleanly
+    failEmbed = false;
+    const retry = await engine.ingestText({
+      title: "Doc v2",
+      source: "docs://consistency.md",
+      content: "Updated content v2 that fails embedding.",
+    });
+    expect(retry.skipped).toBe(false);
+    const hitsAfterRetry = await vectorStore.query({
+      indexName: MATRIX_RAG_INDEX_NAME,
+      queryVector: [1, 0, 0, 0],
+      topK: 10,
+    });
+    expect(hitsAfterRetry.length).toBe(1);
+    expect(hitsAfterRetry[0]?.metadata?.text).toContain("Updated content v2");
+  });
+
+  test("deleteDocument surfaces vector deletion errors without silently dropping catalog row", async () => {
+    const docs = new Map<string, any>([
+      [
+        "docs://del.md",
+        {
+          id: "doc-del-1",
+          source: "docs://del.md",
+          title: "To Delete",
+          docType: "markdown",
+          contentHash: "abc",
+          chunkCount: 1,
+          metadata: {},
+        },
+      ],
+    ]);
+    let deleteRowCalled = false;
+    const fakeStore = {
+      getRagDocumentBySource: async (source: string) => docs.get(source) ?? null,
+      deleteRagDocument: async () => {
+        deleteRowCalled = true;
+        return true;
+      },
+    } as unknown as MatrixPostgresStore;
+
+    const vectorStore = new InMemoryRagVectorStore(4);
+    vectorStore.deleteVectors = async () => {
+      throw new Error("pgvector delete failed");
+    };
+    const engine = new MatrixRagEngine(fakeStore, { vectorStore, dimension: 4 });
+
+    await expect(engine.deleteDocument("docs://del.md")).rejects.toThrow(/pgvector delete failed/);
+    expect(deleteRowCalled).toBe(false);
   });
 });
