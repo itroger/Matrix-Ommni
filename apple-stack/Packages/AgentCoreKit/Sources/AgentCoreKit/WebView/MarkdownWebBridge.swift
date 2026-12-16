@@ -70,6 +70,7 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
     /// Token usage reported when the turn completed (cloud models).
     public var usage: TokenUsageWire?
     public var error: String?
+    public var failed: Bool?
     public var interrupted: Bool?
     /// The answerable question is shown natively; hide the running card.
     public var hideRunningQuestion: Bool?
@@ -81,7 +82,7 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         mode: String? = nil, modelId: String? = nil,
         createdAt: String? = nil, completedAt: String? = nil,
         turnId: String? = nil, usage: TokenUsageWire? = nil,
-        error: String? = nil, interrupted: Bool? = nil,
+        error: String? = nil, failed: Bool? = nil, interrupted: Bool? = nil,
         hideRunningQuestion: Bool? = nil
     ) {
         self.id = id
@@ -98,6 +99,7 @@ public struct ChatMessageWire: Codable, Sendable, Identifiable, Equatable {
         self.turnId = turnId
         self.usage = usage
         self.error = error
+        self.failed = failed
         self.interrupted = interrupted
         self.hideRunningQuestion = hideRunningQuestion
     }
@@ -124,6 +126,8 @@ public enum NativeEvent: Sendable {
     case regenerate(messageId: String)
     /// User-prompt action bar: recall (truncate + refill the composer).
     case recallMessage(messageId: String)
+    /// User-prompt action bar: retry the same failed message.
+    case retryMessage(messageId: String)
     /// User-prompt action bar: edit-and-resend (content already edited inline).
     case editMessage(messageId: String, content: String)
     case contentHeightChanged(height: Double)
@@ -173,6 +177,8 @@ public final class MarkdownWebBridge: NSObject {
     /// User-prompt recall request (entry id of the user message). The host
     /// truncates the transcript after it and refills the composer.
     public var onRecallMessage: ((String) -> Void)?
+    /// User-prompt retry request for a failed send (entry id of the user message).
+    public var onRetryMessage: ((String) -> Void)?
     /// User-prompt edit-and-resend request (entry id + edited content).
     public var onEditMessage: ((String, String) -> Void)?
 
@@ -370,6 +376,9 @@ public final class MarkdownWebBridge: NSObject {
         case .recallMessage(let messageId):
             onRecallMessage?(messageId)
 
+        case .retryMessage(let messageId):
+            onRetryMessage?(messageId)
+
         case .editMessage(let messageId, let content):
             onEditMessage?(messageId, content)
 
@@ -532,6 +541,9 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler, 
         case "recallMessage":
             guard let messageId = dict["messageId"] as? String else { break }
             return .recallMessage(messageId: messageId)
+        case "retryMessage":
+            guard let messageId = dict["messageId"] as? String else { break }
+            return .retryMessage(messageId: messageId)
         case "editMessage":
             guard let messageId = dict["messageId"] as? String,
                   let content = dict["content"] as? String else { break }

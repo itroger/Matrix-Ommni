@@ -27,6 +27,8 @@ public struct MarkdownSessionWebView: View {
     var onRegenerate: ((String) -> Void)?
     /// User-prompt recall request from the web action row (撤回).
     var onRecallMessage: ((String) -> Void)?
+    /// User-prompt retry request for a failed send.
+    var onRetryMessage: ((String) -> Void)?
     /// User-prompt edit-and-resend request from the web action row (编辑).
     var onEditMessage: ((String, String) -> Void)?
 
@@ -36,6 +38,7 @@ public struct MarkdownSessionWebView: View {
         onFileAction: ((String, String, Int?) -> Void)? = nil,
         onRegenerate: ((String) -> Void)? = nil,
         onRecallMessage: ((String) -> Void)? = nil,
+        onRetryMessage: ((String) -> Void)? = nil,
         onEditMessage: ((String, String) -> Void)? = nil
     ) {
         self.onCopyCode = onCopyCode
@@ -43,6 +46,7 @@ public struct MarkdownSessionWebView: View {
         self.onFileAction = onFileAction
         self.onRegenerate = onRegenerate
         self.onRecallMessage = onRecallMessage
+        self.onRetryMessage = onRetryMessage
         self.onEditMessage = onEditMessage
     }
 
@@ -66,6 +70,7 @@ public struct MarkdownSessionWebView: View {
                 bridge.onFileAction = onFileAction
                 bridge.onRegenerate = onRegenerate
                 bridge.onRecallMessage = onRecallMessage
+                bridge.onRetryMessage = onRetryMessage
                 bridge.onEditMessage = onEditMessage
                 // Push the *current* appearance in case the system switched
                 // while another surface was on screen.

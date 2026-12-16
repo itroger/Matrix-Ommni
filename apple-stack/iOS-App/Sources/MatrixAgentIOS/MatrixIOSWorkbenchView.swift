@@ -266,12 +266,34 @@ public struct MatrixIOSWorkbenchView: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(store.transcript) { entry in
                         if entry.role == .user {
-                            HStack {
-                                Spacer(minLength: 48)
-                                Text(entry.content)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 9)
-                                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 16))
+                            VStack(alignment: .trailing, spacing: 4) {
+                                HStack {
+                                    Spacer(minLength: 48)
+                                    Text(entry.content)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            (entry.failed ? Color.red : Color.accentColor).opacity(0.15),
+                                            in: RoundedRectangle(cornerRadius: 16)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16)
+                                                .strokeBorder(entry.failed ? Color.red.opacity(0.4) : Color.clear, lineWidth: 1)
+                                        )
+                                }
+                                if entry.failed {
+                                    HStack(spacing: 8) {
+                                        Text(entry.error.map { "发送失败：" + $0 } ?? "发送失败")
+                                            .font(.caption)
+                                            .foregroundStyle(.red)
+                                        if !store.isRunning {
+                                            Button("重试") {
+                                                Task { await store.retryFailedMessage(messageId: entry.id) }
+                                            }
+                                            .font(.caption.weight(.medium))
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 6) {

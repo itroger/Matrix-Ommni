@@ -75,6 +75,7 @@ interface UserRowProps {
   onEditingTextChange: (text: string) => void;
   onCommitEdit: (idx: number) => void;
   onRecallMessage: (idx: number) => void;
+  onRetryFailedMessage: (idx: number) => void;
 }
 
 const UserRow = memo(function UserRow({
@@ -88,6 +89,7 @@ const UserRow = memo(function UserRow({
   onEditingTextChange,
   onCommitEdit,
   onRecallMessage,
+  onRetryFailedMessage,
 }: UserRowProps) {
   return (
     <UserTurnRow
@@ -102,6 +104,10 @@ const UserRow = memo(function UserRow({
       onEditingTextChange={onEditingTextChange}
       onCommitEdit={() => onCommitEdit(idx)}
       onRecall={() => onRecallMessage(idx)}
+      failed={entry.failed === true}
+      error={entry.error}
+      onRetry={() => onRetryFailedMessage(idx)}
+      retryDisabled={isRunning}
     />
   );
 });
@@ -222,6 +228,7 @@ export interface TranscriptViewProps {
   onInspectDiff: (diff: CodeDiffPayload) => void;
   onRecallMessage: (index: number) => void;
   onRegenerateMessage: (index: number) => void;
+  onRetryFailedMessage: (index: number) => void;
   onEditAndResend: (index: number, content: string) => void;
   speakingMessageId?: string | null;
   loadingTtsMessageId?: string | null;
@@ -267,6 +274,7 @@ export function TranscriptView({
   onInspectDiff,
   onRecallMessage,
   onRegenerateMessage,
+  onRetryFailedMessage,
   onEditAndResend,
   speakingMessageId,
   loadingTtsMessageId,
@@ -399,6 +407,7 @@ export function TranscriptView({
                 onEditingTextChange={setEditingText}
                 onCommitEdit={commitEdit}
                 onRecallMessage={onRecallMessage}
+                onRetryFailedMessage={onRetryFailedMessage}
               />
             );
           }

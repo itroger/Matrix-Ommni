@@ -46,6 +46,8 @@ export interface ChatMessage {
   usage?: TokenUsage;
   /** Turn-level error text shown as a failure banner. */
   error?: string;
+  /** True when sending this optimistic user message failed. */
+  failed?: boolean;
   /** Turn ended without a text answer because it was interrupted. */
   interrupted?: boolean;
   /** A live answerable question is shown natively; hide the running card. */
@@ -79,6 +81,8 @@ export type NativeEventMap = {
   editMessage: { messageId: string; content: string };
   /** User-prompt action bar: recall (truncate + refill native composer). */
   recallMessage: { messageId: string };
+  /** User-prompt action bar: retry the same failed message. */
+  retryMessage: { messageId: string };
   contentHeightChanged: { height: number };
   scrollBottomChanged: { isAtBottom: boolean };
   error: { message: string };

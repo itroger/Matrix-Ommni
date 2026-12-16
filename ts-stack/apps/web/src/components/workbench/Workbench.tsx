@@ -201,6 +201,13 @@ export function Workbench() {
     [wb.regenerateMessage],
   );
 
+  const handleRetryFailedMessage = useCallback(
+    (idx: number) => {
+      void wb.retryFailedMessage(idx);
+    },
+    [wb.retryFailedMessage],
+  );
+
   const handleEditAndResend = useCallback(
     (idx: number, text: string) => {
       void wb.editAndResendMessage(idx, text);
@@ -327,6 +334,7 @@ export function Workbench() {
           onInspectDiff={handleInspectDiff}
           onRecallMessage={handleRecallMessage}
           onRegenerateMessage={handleRegenerateMessage}
+          onRetryFailedMessage={handleRetryFailedMessage}
           onEditAndResend={handleEditAndResend}
           onApprovalDecision={handleApprovalDecision}
           speakingMessageId={tts.speakingId}

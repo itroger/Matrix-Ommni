@@ -51,6 +51,8 @@ export interface TranscriptEntry {
   turnMessageId?: string;
   usage?: { promptTokens: number; completionTokens: number };
   error?: string;
+  /** True when the client failed to deliver this optimistic user message. */
+  failed?: boolean;
   finish?: string;
   interrupted?: boolean;
   createdAt: string;
@@ -187,7 +189,7 @@ export function finalizeRunningParts(
 export function countPersistedMessageRows(entries: TranscriptEntry[]): number {
   return entries.filter((entry) => {
     if (entry.streaming) return false;
-    if (entry.pending) return false;
+    if (entry.pending || entry.failed) return false;
     if (entry.role !== "user" && entry.role !== "assistant") return false;
     if (entry.id.startsWith("err-") || entry.id.startsWith("diff-")) return false;
     return true;

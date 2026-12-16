@@ -42,6 +42,14 @@ describe("countPersistedMessageRows", () => {
     expect(countPersistedMessageRows(entries)).toBe(0);
   });
 
+  test("excludes failed optimistic sends (never accepted by the server)", () => {
+    const entries = [
+      entry({ id: "u1", role: "user" }),
+      entry({ id: "u2", role: "user", failed: true, error: "network down" }),
+    ];
+    expect(countPersistedMessageRows(entries)).toBe(1);
+  });
+
   test("excludes streaming entries (truncate-owned stop discards the partial row)", () => {
     const entries = [
       entry({ id: "u1", role: "user" }),

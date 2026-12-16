@@ -258,6 +258,7 @@ export interface NativeBridgeHandle {
     fileAction(action: "preview" | "openInEditor", filePath: string, line?: number): void;
     regenerate(messageId: string): void;
     recallMessage(messageId: string): void;
+    retryMessage(messageId: string): void;
     editMessage(messageId: string, content: string): void;
   };
 }
@@ -341,6 +342,9 @@ export function installNativeBridge(container?: HTMLElement | null): NativeBridg
       },
       recallMessage(messageId) {
         postEvent("recallMessage", { messageId });
+      },
+      retryMessage(messageId) {
+        postEvent("retryMessage", { messageId });
       },
       editMessage(messageId, content) {
         postEvent("editMessage", { messageId, content });

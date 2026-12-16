@@ -261,9 +261,9 @@ export function useStream(
         tracker.taskSeq = ++omniStreamControl.sendSeq;
         omniStreamControl.latestSendSeqBySession.set(targetSessionId, tracker.taskSeq);
 
-        useOmniWorkbenchStore.getState().appendTranscriptEntry({
+        const optimisticEntry = {
           id: localUserId,
-          role: "user",
+          role: "user" as const,
           mode: current.mode,
           content,
           ...(attachments?.length ? { attachments } : {}),
@@ -274,7 +274,19 @@ export function useStream(
           // turn actually starts executing (it may be queued, HTTP 202).
           pending: true,
           createdAt: new Date().toISOString(),
-        });
+        };
+        const beforeSend = useOmniWorkbenchStore.getState();
+        if (beforeSend.transcript.some((entry) => entry.id === localUserId)) {
+          // Retrying the same failed message updates its existing bubble in
+          // place instead of duplicating the transcript row.
+          beforeSend.setTranscript(
+            beforeSend.transcript.map((entry) =>
+              entry.id === localUserId ? optimisticEntry : entry,
+            ),
+          );
+        } else {
+          beforeSend.appendTranscriptEntry(optimisticEntry);
+        }
 
         const latest = useOmniWorkbenchStore.getState();
         latest.setIsRunning(true);
@@ -316,7 +328,13 @@ export function useStream(
           afterSend.setTranscript(
             afterSend.transcript.map((entry) =>
               entry.id === localUserId
-                ? { ...entry, turnMessageId: messageId, pending: true }
+                ? {
+                    ...entry,
+                    turnMessageId: messageId,
+                    pending: true,
+                    failed: false,
+                    error: undefined,
+                  }
                 : entry,
             ),
           );
@@ -346,16 +364,30 @@ export function useStream(
         }
         const store = useOmniWorkbenchStore.getState();
         if (targetSessionId === null || store.activeSession?.id === targetSessionId) {
-          // The server never accepted this turn (e.g. SESSION_BUSY): roll back the
-          // optimistic user bubble so the transcript matches the persisted history.
-          store.removeTranscriptEntry(localUserId);
-          const afterRollback = useOmniWorkbenchStore.getState();
+          // Keep the failed user bubble so the user can explicitly retry the
+          // same message with its original clientRequestId.
+          const failureMessage =
+            err instanceof Error ? err.message : "Failed to send message";
+          store.setTranscript(
+            store.transcript.map((entry) =>
+              entry.id === localUserId
+                ? {
+                    ...entry,
+                    pending: false,
+                    failed: true,
+                    error: failureMessage,
+                    streaming: false,
+                  }
+                : entry,
+            ),
+          );
+          const afterFailure = useOmniWorkbenchStore.getState();
           // Do not clobber isRunning if an earlier turn is still streaming or queued.
           if (
-            afterRollback.pendingTurns === 0 &&
-            !afterRollback.transcript.some((entry) => entry.streaming)
+            afterFailure.pendingTurns === 0 &&
+            !afterFailure.transcript.some((entry) => entry.streaming)
           ) {
-            afterRollback.setIsRunning(false);
+            afterFailure.setIsRunning(false);
           }
         }
         store.notify(err instanceof Error ? err.message : "Failed to send message", "error");
@@ -651,6 +683,18 @@ export function useStream(
     [client, sendMessage],
   );
 
+  const retryFailedMessage = useCallback(
+    async (entryIndex: number): Promise<void> => {
+      const transcript = useOmniWorkbenchStore.getState().transcript;
+      const target = transcript[entryIndex];
+      if (!target || target.role !== "user" || !target.failed) return;
+      await sendMessage(target.content, target.attachments, {
+        originalMessageId: target.id,
+      });
+    },
+    [sendMessage],
+  );
+
   const editAndResendMessage = useCallback(
     async (entryIndex: number, rawContent: string): Promise<void> => {
       const nextContent = rawContent.trim();
@@ -742,6 +786,7 @@ export function useStream(
     abortGeneration,
     recallMessage,
     regenerateMessage,
+    retryFailedMessage,
     editAndResendMessage,
   };
 }

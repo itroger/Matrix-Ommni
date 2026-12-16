@@ -85,6 +85,13 @@ export interface UserTurnRowProps {
   onEditingTextChange: (text: string) => void;
   onCommitEdit: () => void;
   onRecall: () => void;
+  /** True when sending this user message failed and it can be retried. */
+  failed?: boolean;
+  /** Failure reason shown under a failed user message. */
+  error?: string;
+  /** Retry the same failed message with its original idempotency key. */
+  onRetry?: () => void;
+  retryDisabled?: boolean;
   /** Host clipboard hook; falls back to the Web Clipboard API. */
   onCopy?: (text: string) => void;
   /** Override the bubble/edit-card max width (host-specific). */
@@ -107,6 +114,10 @@ export const UserTurnRow = memo(function UserTurnRow({
   onEditingTextChange,
   onCommitEdit,
   onRecall,
+  failed = false,
+  error,
+  onRetry,
+  retryDisabled = false,
   onCopy,
   bubbleClassName = "max-w-[92%] rounded-2xl sm:max-w-[85%]",
 }: UserTurnRowProps) {
@@ -191,7 +202,10 @@ export const UserTurnRow = memo(function UserTurnRow({
       {content.trim().length > 0 && (
         <div
           className={cn(
-            "rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-ink",
+            "rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words",
+            failed
+              ? "border border-crimson/40 bg-crimson/8 text-ink"
+              : "bg-surface-hover text-ink",
             bubbleClassName,
           )}
         >
@@ -201,15 +215,36 @@ export const UserTurnRow = memo(function UserTurnRow({
       {attachments.length > 0 && (
         <UserAttachmentList attachments={attachments} entryId={entryId} />
       )}
-      <div className="flex items-center gap-0.5 pr-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100">
-        <IconActionButton label="编辑" disabled={isRunning} onClick={onStartEdit}>
-          <PencilIcon className="h-3.5 w-3.5" />
-        </IconActionButton>
-        <CopyButton text={content} {...(onCopy ? { onCopy } : {})} />
-        <IconActionButton label="撤回" onClick={onRecall}>
-          <UndoIcon className="h-3.5 w-3.5" />
-        </IconActionButton>
-      </div>
+      {failed && (
+        <div className="flex max-w-[92%] items-center justify-end gap-2 rounded-lg border border-crimson/30 bg-crimson/8 px-2.5 py-1.5 text-xs text-crimson sm:max-w-[85%]">
+          <span className="min-w-0 break-words">
+            <strong className="mr-1 font-semibold">发送失败</strong>
+            {error && <span className="font-mono">{error}</span>}
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              disabled={retryDisabled}
+              onClick={onRetry}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-crimson/35 px-2 py-0.5 font-medium hover:bg-crimson/12 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshIcon className="h-3 w-3" />
+              重试
+            </button>
+          )}
+        </div>
+      )}
+      {!failed && (
+        <div className="flex items-center gap-0.5 pr-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100">
+          <IconActionButton label="编辑" disabled={isRunning} onClick={onStartEdit}>
+            <PencilIcon className="h-3.5 w-3.5" />
+          </IconActionButton>
+          <CopyButton text={content} {...(onCopy ? { onCopy } : {})} />
+          <IconActionButton label="撤回" onClick={onRecall}>
+            <UndoIcon className="h-3.5 w-3.5" />
+          </IconActionButton>
+        </div>
+      )}
     </div>
   );
 });

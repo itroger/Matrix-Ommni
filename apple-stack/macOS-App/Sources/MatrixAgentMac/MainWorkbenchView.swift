@@ -344,6 +344,10 @@ public struct MainWorkbenchView: View {
                       store.transcript[idx].role == .assistant else { return }
                 Task { await store.regenerateMessage(at: idx) }
             },
+            onRetryMessage: { messageId in
+                guard !store.isRunning else { return }
+                Task { await store.retryFailedMessage(messageId: messageId) }
+            },
             onRecallMessage: { messageId in
                 // Same contract as the Web workbench's 撤回: truncate after
                 // the recalled prompt and refill it into the composer.

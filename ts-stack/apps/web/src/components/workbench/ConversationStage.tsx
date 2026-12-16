@@ -32,6 +32,7 @@ export interface ConversationStageProps {
   onInspectDiff: (diff: CodeDiffPayload) => void;
   onRecallMessage: (index: number) => void;
   onRegenerateMessage: (index: number) => void;
+  onRetryFailedMessage: (index: number) => void;
   onEditAndResend: (index: number, content: string) => void;
   onApprovalDecision: (approvalId: string, decision: ApprovalDecision) => void;
   speakingMessageId?: string | null;
@@ -48,6 +49,7 @@ export function ConversationStage({
   onInspectDiff,
   onRecallMessage,
   onRegenerateMessage,
+  onRetryFailedMessage,
   onEditAndResend,
   onApprovalDecision,
   speakingMessageId,
@@ -80,6 +82,7 @@ export function ConversationStage({
         onInspectDiff={onInspectDiff}
         onRecallMessage={onRecallMessage}
         onRegenerateMessage={onRegenerateMessage}
+        onRetryFailedMessage={onRetryFailedMessage}
         onEditAndResend={onEditAndResend}
         speakingMessageId={speakingMessageId}
         loadingTtsMessageId={loadingTtsMessageId}

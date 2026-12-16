@@ -94,6 +94,8 @@ public struct TranscriptEntry: Sendable, Identifiable, Equatable {
     /// Reserved assistant-turn id this optimistic bubble belongs to; SSE
     /// `turn.queued`/`turn.started` reconcile the bubble via this tag.
     public var turnMessageId: String? = nil
+    /// True when the client failed to deliver this optimistic user message.
+    public var failed: Bool = false
 }
 
 /// Shared `@Observable @MainActor` state machine powering both macOS and iOS apps.
@@ -548,20 +550,24 @@ public final class OmniSessionStore {
                 clientRequestId = retryId
             }
 
-            transcript.append(
-                TranscriptEntry(
-                    id: optimisticId,
-                    role: .user,
-                    mode: session.mode,
-                    modelId: nil,
-                    content: content,
-                    diffs: [],
-                    streaming: false,
-                    error: nil,
-                    createdAt: ISO8601.nowString(),
-                    pending: true
-                )
+            let optimisticEntry = TranscriptEntry(
+                id: optimisticId,
+                role: .user,
+                mode: session.mode,
+                modelId: nil,
+                content: content,
+                diffs: [],
+                streaming: false,
+                error: nil,
+                createdAt: ISO8601.nowString(),
+                pending: true
             )
+            if let existing = transcript.firstIndex(where: { $0.id == optimisticId }) {
+                // Retrying the same failed message updates its bubble in place.
+                transcript[existing] = optimisticEntry
+            } else {
+                transcript.append(optimisticEntry)
+            }
 
             isRunning = true
             let messageId = try await client.sendMessage(
@@ -584,6 +590,8 @@ public final class OmniSessionStore {
                 transcript.removeAll { $0.id == optimisticId }
             } else if let idx = transcript.firstIndex(where: { $0.id == optimisticId }) {
                 transcript[idx].turnMessageId = messageId
+                transcript[idx].failed = false
+                transcript[idx].error = nil
             }
         } catch {
             if let failedSendKey {
@@ -593,12 +601,36 @@ public final class OmniSessionStore {
                 }
                 failedSendRequestIds[failedSendKey] = clientRequestId
             }
-            // The server never accepted this turn; roll back the optimistic
-            // bubble so the transcript matches the persisted history.
-            transcript.removeAll { $0.id == optimisticId }
+            // Keep the failed user bubble so it can be explicitly retried with
+            // the same original clientRequestId.
+            if let idx = transcript.firstIndex(where: { $0.id == optimisticId }) {
+                transcript[idx].pending = false
+                transcript[idx].streaming = false
+                transcript[idx].failed = true
+                transcript[idx].error = error.localizedDescription
+            }
             isRunning = false
             lastError = error.localizedDescription
         }
+    }
+
+    /// Retries the same failed user message, reusing its original message id
+    /// (and therefore its stored clientRequestId) so a request that actually
+    /// reached the server is deduplicated instead of creating a duplicate turn.
+    public func retryFailedMessage(at index: Int) async {
+        guard !isRunning,
+              transcript.indices.contains(index),
+              transcript[index].role == .user,
+              transcript[index].failed else { return }
+        let entry = transcript[index]
+        await sendPrompt(entry.content, originalMessageId: entry.id)
+    }
+
+    public func retryFailedMessage(messageId: String) async {
+        guard let index = transcript.firstIndex(where: {
+            $0.id == messageId && $0.role == .user && $0.failed
+        }) else { return }
+        await retryFailedMessage(at: index)
     }
 
     public func abortGeneration() async {
@@ -695,7 +727,7 @@ public final class OmniSessionStore {
         guard transcript.indices.contains(index), transcript[index].role == .user else { return nil }
         let recalled = transcript[index].content
         let deleteCount = transcript.suffix(from: index).filter {
-            ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
+            ($0.role == .user && !$0.pending && !$0.failed) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
@@ -719,7 +751,7 @@ public final class OmniSessionStore {
         let prompt = transcript[userIndex].content
         let originalMessageId = transcript[userIndex].id
         let deleteCount = transcript.suffix(from: userIndex).filter {
-            ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
+            ($0.role == .user && !$0.pending && !$0.failed) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {
@@ -737,7 +769,7 @@ public final class OmniSessionStore {
         let trimmed = newContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, transcript.indices.contains(index), transcript[index].role == .user else { return }
         let deleteCount = transcript.suffix(from: index).filter {
-            ($0.role == .user && !$0.pending) || ($0.role == .assistant && $0.error == nil)
+            ($0.role == .user && !$0.pending && !$0.failed) || ($0.role == .assistant && $0.error == nil)
         }.count
         do {
             if let sid = activeSession?.id {

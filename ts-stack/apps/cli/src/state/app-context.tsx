@@ -591,6 +591,18 @@ export function AppProvider(props: {
       case "interrupt":
         await interruptActiveSession();
         return true;
+      case "retry": {
+        const activeFailed = [...transcript()]
+          .reverse()
+          .find((entry) => entry.role === "user" && entry.failed);
+        if (!activeFailed) {
+          showNotice("没有可重试的失败消息", "info");
+          return true;
+        }
+        showNotice("正在重试失败消息…", "info");
+        await retryFailedMessage(activeFailed.id);
+        return true;
+      }
       default: {
         if (projectCommands().some((c) => c.name === cmdToken)) {
           return false;
@@ -609,14 +621,15 @@ export function AppProvider(props: {
     const text = rawText.trim();
     if (!text && !attachments?.length) return;
 
+    const originalMessageId = options?.originalMessageId?.trim();
+    const localUserId = originalMessageId || `user-${crypto.randomUUID()}`;
+
     setPromptHistory((prev) => [text, ...prev.filter((h) => h !== text)].slice(0, 50));
 
-    if (await handleSlashCommand(text)) {
+    if (!originalMessageId && (await handleSlashCommand(text))) {
       return;
     }
 
-    const originalMessageId = options?.originalMessageId?.trim();
-    const localUserId = originalMessageId || `user-${crypto.randomUUID()}`;
     let targetSessionId: string | null = null;
     let failedSendKey: string | null = null;
     let clientRequestId = "";
@@ -643,22 +656,25 @@ export function AppProvider(props: {
       } else {
         clientRequestId = crypto.randomUUID();
       }
-      setTranscript((prev) => [
-        ...prev,
-        {
-          id: localUserId,
-          role: "user" as const,
-          mode: current!.mode,
-          content: text || "请查看附件。",
-          parts: [],
-          diffs: [],
-          streaming: false,
-          // No DB row yet: the server persists the user message only when the
-          // turn actually starts executing (it may be queued, HTTP 202).
-          pending: true,
-          createdAt: new Date().toISOString(),
-        },
-      ]);
+      const optimisticEntry: TranscriptEntry = {
+        id: localUserId,
+        role: "user",
+        mode: current.mode,
+        content: text || "请查看附件。",
+        ...(attachments?.length ? { attachments } : {}),
+        parts: [],
+        diffs: [],
+        streaming: false,
+        // No DB row yet: the server persists the user message only when the
+        // turn actually starts executing (it may be queued, HTTP 202).
+        pending: true,
+        createdAt: new Date().toISOString(),
+      };
+      setTranscript((prev) =>
+        prev.some((entry) => entry.id === localUserId)
+          ? prev.map((entry) => (entry.id === localUserId ? optimisticEntry : entry))
+          : [...prev, optimisticEntry],
+      );
 
       setIsRunning(true);
       const prefix = /^[@/](code|chat)\s+([\s\S]+)$/i.exec(text);
@@ -688,7 +704,13 @@ export function AppProvider(props: {
           ? prev.filter((entry) => entry.id !== localUserId)
           : prev.map((entry) =>
               entry.id === localUserId
-                ? { ...entry, turnMessageId: messageId, pending: true }
+                ? {
+                    ...entry,
+                    turnMessageId: messageId,
+                    pending: true,
+                    failed: false,
+                    error: undefined,
+                  }
                 : entry,
             ),
       );
@@ -702,12 +724,44 @@ export function AppProvider(props: {
         }
         failedSendRequestIds.set(key, clientRequestId);
       }
-      setTranscript((prev) => prev.filter((entry) => entry.id !== localUserId));
+      const failureMessage =
+        err instanceof Error ? err.message : "Failed to send message";
+      setTranscript((prev) =>
+        prev.map((entry) =>
+          entry.id === localUserId
+            ? {
+                ...entry,
+                pending: false,
+                failed: true,
+                error: failureMessage,
+                streaming: false,
+              }
+            : entry,
+        ),
+      );
       if (pendingTurns() === 0 && !transcript().some((entry) => entry.streaming)) {
         setIsRunning(false);
       }
-      showNotice(err instanceof Error ? err.message : "Failed to send message", "error");
+      showNotice(failureMessage, "error");
     }
+  };
+
+  const retryFailedMessage = async (messageId?: string) => {
+    const entries = transcript();
+    const target = messageId
+      ? entries.find((entry) => entry.id === messageId)
+      : [...entries].reverse().find((entry) => entry.role === "user" && entry.failed);
+    if (!target || target.role !== "user" || !target.failed) {
+      showNotice("没有可重试的失败消息", "info");
+      return;
+    }
+    if (isRunning()) {
+      showNotice("当前仍在生成，请先停止或等待完成", "warn");
+      return;
+    }
+    await submitPrompt(target.content, target.attachments, {
+      originalMessageId: target.id,
+    });
   };
 
   const interruptActiveSession = async () => {
@@ -847,6 +901,7 @@ export function AppProvider(props: {
     notice,
     showNotice,
     submitPrompt,
+    retryFailedMessage,
     interruptActiveSession,
     quitApp,
   };

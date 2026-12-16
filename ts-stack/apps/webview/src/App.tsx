@@ -132,6 +132,10 @@ const MessageRow = memo(function MessageRow({
         onCommitEdit={() => onCommitEdit(message)}
         onRecall={() => bridge.ui.recallMessage(message.id)}
         onCopy={bridge.ui.copyCode}
+        failed={message.failed === true}
+        error={message.error}
+        onRetry={() => bridge.ui.retryMessage(message.id)}
+        retryDisabled={isRunning}
         bubbleClassName="max-w-[85%] rounded-2xl"
       />
     );

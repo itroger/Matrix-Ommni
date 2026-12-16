@@ -38,6 +38,16 @@ function UserTurn(props: { entry: TranscriptEntry }) {
       <text fg={t().textBright} wrapMode="word">
         {props.entry.content}
       </text>
+      <Show when={props.entry.failed}>
+        <box marginTop={1} flexDirection="row" gap={1}>
+          <text fg={t().error} wrapMode="word">
+            ✗ 发送失败{props.entry.error ? `: ${props.entry.error}` : ""}
+          </text>
+          <text fg={t().textDim} wrapMode="none">
+            · 输入 /retry 重试
+          </text>
+        </box>
+      </Show>
     </box>
   );
 }

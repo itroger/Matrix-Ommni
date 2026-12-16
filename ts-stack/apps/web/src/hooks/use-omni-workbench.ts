@@ -202,6 +202,7 @@ export function useOmniWorkbench() {
     abortGeneration: streamApi.abortGeneration,
     recallMessage: streamApi.recallMessage,
     regenerateMessage: streamApi.regenerateMessage,
+    retryFailedMessage: streamApi.retryFailedMessage,
     editAndResendMessage: streamApi.editAndResendMessage,
     replyApproval: approvalsApi.replyApproval,
     replyForm: approvalsApi.replyForm,

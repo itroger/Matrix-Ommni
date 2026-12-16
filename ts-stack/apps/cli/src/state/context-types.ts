@@ -119,6 +119,7 @@ export interface AppContextValue {
     attachments?: ChatAttachment[],
     options?: { originalMessageId?: string },
   ) => Promise<void>;
+  retryFailedMessage: (messageId?: string) => Promise<void>;
   interruptActiveSession: () => Promise<void>;
   quitApp: () => void;
 }

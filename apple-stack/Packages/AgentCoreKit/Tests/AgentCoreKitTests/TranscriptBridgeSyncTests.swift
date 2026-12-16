@@ -48,6 +48,29 @@ final class TranscriptBridgeSyncTests: XCTestCase {
         XCTAssertEqual(bridge.upserts.last?.parts?.count, 1)
     }
 
+    /// Failed optimistic user sends stay visible with their failure reason and
+    /// retry flag so the WebView can offer a true same-message retry.
+    func testFailedUserBubbleKeepsFailedStateOnWire() {
+        var entry = TranscriptEntry(
+            id: "user-failed-1",
+            role: .user,
+            mode: .chat,
+            modelId: nil,
+            content: "hello",
+            diffs: [],
+            streaming: false,
+            error: "network down",
+            createdAt: "2026-12-09T10:00:00.000Z",
+            failed: true
+        )
+        entry.failed = true
+        let wires = TranscriptBridgeSync.wires(from: [entry])
+        XCTAssertEqual(wires.count, 1)
+        XCTAssertEqual(wires[0].role, .user)
+        XCTAssertEqual(wires[0].failed, true)
+        XCTAssertEqual(wires[0].error, "network down")
+    }
+
     /// Completed empty turns (interrupted before any delta) produce no wire
     /// messages — no lingering placeholder once streaming ends.
     func testFinishedEmptyAssistantEmitsNothing() {

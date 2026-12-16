@@ -68,7 +68,9 @@ public final class TranscriptBridgeSync {
                         id: entry.id,
                         role: .user,
                         order: order,
-                        content: entry.content
+                        content: entry.content,
+                        error: entry.failed ? (entry.error ?? "发送失败") : nil,
+                        failed: entry.failed ? true : nil
                     )
                 )
                 order += 1

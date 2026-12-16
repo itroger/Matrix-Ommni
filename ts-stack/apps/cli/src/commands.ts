@@ -97,6 +97,13 @@ export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
     description: "查看快捷键速查表与斜杠命令说明",
   },
   {
+    name: "retry",
+    aliases: [],
+    usage: "/retry",
+    category: "Session",
+    description: "重试上一条发送失败的消息（复用原 clientRequestId）",
+  },
+  {
     name: "skill",
     aliases: ["skills"],
     usage: "/skill [id|name] [prompt]",
