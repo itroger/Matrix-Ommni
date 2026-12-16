@@ -234,6 +234,10 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 ## 校验与构建
 
 ```bash
+# Biome 静态检查与代码格式化
+cd ts-stack && bun run lint
+cd ts-stack && bun run format       # 写入格式化（format:check 仅检查，check:fix 格式化+自动修复）
+
 # 全仓 TypeScript 类型检查（Turborepo 并行 + 本地缓存）
 cd ts-stack && bun run typecheck
 
