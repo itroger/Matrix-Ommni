@@ -348,11 +348,6 @@ export class MatrixRagEngine {
     return MATRIX_RAG_INDEX_NAME;
   }
 
-  /** Returns the native `MastraVector` (`MatrixPgVector` in production) backing RAG chunks. */
-  getVectorStore(): MastraVector<VectorFilter> {
-    return this.vectorStore;
-  }
-
   private getActiveVectorSpace() {
     if (this.embedder) {
       return this.embedder.getVectorSpace();

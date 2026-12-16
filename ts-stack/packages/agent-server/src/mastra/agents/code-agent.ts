@@ -27,7 +27,7 @@ export function createMatrixCodingAgent(deps: MatrixCodingAgentDeps): Agent {
       deps.modelRouter.resolve("local", "code").model,
     workspace: ({ requestContext }) =>
       (requestContext?.get("codeWorkspace") as MatrixChatWorkspaceEngine | undefined)?.getWorkspace(),
-    memory: deps.memoryEngine.getMemory(),
+    memory: deps.memoryEngine.memory,
     inputProcessors: ({ requestContext }) => {
       const resolved =
         (requestContext?.get("resolved") as ResolvedModel | undefined) ??

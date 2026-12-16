@@ -1,6 +1,5 @@
 import type { MastraDBMessage } from "@mastra/core/agent";
 import type {
-  MastraMemory,
   StorageThreadType,
   WorkingMemoryTemplate,
 } from "@mastra/core/memory";
@@ -285,6 +284,21 @@ export class MatrixPgVector extends PgVector {
   }
 }
 
+/** Creates the shared `@mastra/pg` vector adapter owned by a Matrix runtime. */
+export function createMatrixPgVector(
+  config: Pick<CoreConfig, "DATABASE_URL">,
+): MatrixPgVector {
+  return new MatrixPgVector({
+    id: "matrix-mastra-vector",
+    connectionString: config.DATABASE_URL,
+    pgPoolOptions: {
+      max: 5,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+    },
+  });
+}
+
 /**
  * Adapts Matrix's dual-mode `EmbeddingProvider` (local MLX neural embeddings
  * with zero-dependency local hash fallback) to AI SDK's `EmbeddingModelV2<string>`
@@ -343,10 +357,13 @@ export class MatrixMemoryEngine {
   private readonly config: CoreConfig;
   private readonly embedder: EmbeddingProvider;
   private readonly modelRouter?: ModelRouter;
-  private readonly storage: MastraCompositeStore | PostgresStore;
-  private readonly vector: MastraVector<any> | PgVector;
-  private readonly memory: Memory;
-  private readonly resourceId: string;
+  /** Shared Mastra storage adapter; injected into the unified Mastra runtime. */
+  readonly storage: MastraCompositeStore | PostgresStore;
+  /** Shared Mastra vector adapter; injected into RAG. */
+  readonly vector: MastraVector<any> | PgVector;
+  /** Native `@mastra/memory` instance passed to Agents and the Network supervisor. */
+  readonly memory: Memory;
+  readonly resourceId: string;
   private readonly storageLabel: string;
   private readonly vectorLabel: string;
   private readonly observationalMemoryActive: boolean;
@@ -362,17 +379,7 @@ export class MatrixMemoryEngine {
     this.storageLabel =
       this.storage instanceof PostgresStore ? "@mastra/pg:PostgresStore" : "custom-storage";
 
-    this.vector =
-      deps.vector ??
-      new MatrixPgVector({
-        id: "matrix-mastra-vector",
-        connectionString: deps.config.DATABASE_URL,
-        pgPoolOptions: {
-          max: 5,
-          idleTimeoutMillis: 30_000,
-          connectionTimeoutMillis: 10_000,
-        },
-      });
+    this.vector = deps.vector ?? createMatrixPgVector(deps.config);
     this.vectorLabel = deps.vector ? "custom-vector" : "@mastra/pg:MatrixPgVector(halfvec)";
 
     const maxHistoryTokens = deps.config.MEMORY_MAX_HISTORY_TOKENS;
@@ -440,26 +447,6 @@ export class MatrixMemoryEngine {
     });
   }
 
-  /** Returns the underlying `@mastra/memory` `Memory` instance typed for `new Agent({ memory })`. */
-  getMemory(): MastraMemory {
-    return this.memory;
-  }
-
-  /**
-   * Returns the underlying Mastra storage adapter (by default the `@mastra/pg`
-   * `PostgresStore`) so the unified `Mastra` runtime can share the same store
-   * and connection pool across memory, workflows, observability, datasets,
-   * schedules, scores, and Studio / `@mastra/hono`.
-   */
-  getStorage(): MastraCompositeStore | PostgresStore {
-    return this.storage;
-  }
-
-  /** Returns the shared `@mastra/pg` `MatrixPgVector` (auto-`halfvec`) store. */
-  getVectorStore(): MastraVector {
-    return this.vector;
-  }
-
   /** Closes the underlying storage and vector pools when owned by `@mastra/pg`. */
   async close(): Promise<void> {
     if (this.vector instanceof PgVector) {
@@ -468,11 +455,6 @@ export class MatrixMemoryEngine {
     if (this.storage instanceof PostgresStore) {
       await this.storage.close();
     }
-  }
-
-  /** Returns the configured resource ID (owner of resource-scoped memory). */
-  getResourceId(): string {
-    return this.resourceId;
   }
 
   /**

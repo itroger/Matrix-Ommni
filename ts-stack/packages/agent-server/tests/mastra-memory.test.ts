@@ -284,7 +284,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       name: "test-chat-agent",
       instructions: "You are Matrix Agent.",
       model,
-      memory: engine.getMemory(),
+      memory: engine.memory,
       inputProcessors: engine.buildInputProcessors({ isLocal: true, enableSummarizer: false }),
     });
 

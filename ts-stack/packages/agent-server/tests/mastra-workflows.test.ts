@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
+import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
 import { MockLanguageModelV2 } from "ai/test";
 import { MatrixWorkflowEngine } from "../src/workflows/mastra-workflows.ts";
@@ -59,7 +60,6 @@ function createHarness(options?: {
   // Memory persistence goes through @mastra/memory (MatrixMemoryEngine);
   // the legacy MatrixPostgresStore memory track no longer exists.
   const memoryEngine = {
-    getStorage: () => undefined,
     getWorkingMemory: async () => "用户偏好：注重架构清晰与端到端测试。",
     saveContextNote: async (entry: Record<string, unknown>) => {
       savedMemories.push(entry);
@@ -106,6 +106,9 @@ function createHarness(options?: {
     OMNI_WORKSPACE_ROOTS: [ws],
   };
 
+  const mastra = new Mastra({
+    storage: options?.storage ?? new InMemoryStore({ id: "workflow-test-store" }),
+  });
   const engine = new MatrixWorkflowEngine({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     config: config as any,
@@ -117,11 +120,12 @@ function createHarness(options?: {
     memoryEngine: memoryEngine as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     mcpHub: mcpHub as any,
-    storage: options?.storage,
+    mastra,
   });
 
   return {
     engine,
+    mastra,
     ws,
     savedMemories,
     createdNotes,
@@ -131,8 +135,8 @@ function createHarness(options?: {
 
 describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & streaming", () => {
   test("registers built-in workflows and sub-workflows directly on Mastra", () => {
-    const { engine } = createHarness();
-    const ids = Object.keys(engine.getMastra().listWorkflows());
+    const { mastra } = createHarness();
+    const ids = Object.keys(mastra.listWorkflows());
     expect(ids).toContain("daily-briefing");
     expect(ids).toContain("workspace-audit");
     expect(ids).toContain("iterative-research");
@@ -302,8 +306,8 @@ describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & strea
   });
 
   test("native Mastra run.stream(), run.resumeStream(), and workflow.listWorkflowRuns() work end-to-end", async () => {
-    const { engine } = createHarness();
-    const wf = engine.getWorkflow("daily-briefing");
+    const { engine, mastra } = createHarness();
+    const wf = mastra.getWorkflow("daily-briefing");
     const run = await wf.createRun();
 
     const startStream = run.stream({ inputData: { modelTier: "local" }, closeOnSuspend: true });

@@ -1,0 +1,313 @@
+import type { Mastra } from "@mastra/core";
+import type { IDeployer } from "@mastra/core/deployer";
+import type { Observability } from "@mastra/observability";
+import {
+  EmbeddingProvider,
+  getAllowedWorkspaceRoots,
+  ImageGenProvider,
+  loadCoreConfig,
+  ModelRouter,
+  MatrixPostgresStore,
+  type CoreConfig,
+} from "@matrix-agent/core-infra";
+import { ApprovalGate } from "./approval/gate.ts";
+import { createMatrixMastraAuth, type MatrixMastraAuthProvider } from "./auth/mastra-auth.ts";
+import { registerMatrixBackgroundExecutors } from "./background-tasks/mastra-background-tasks.ts";
+import { MemoryBridge } from "./bridge/memory-bridge.ts";
+import { SSEEventBus } from "./bus/sse-bus.ts";
+import { MastraChatEngine } from "./engines/mastra-engine.ts";
+import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
+import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
+import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
+import {
+  createMatrixMastraLogger,
+  type MatrixMastraLoggerBundle,
+} from "./logger/mastra-logger.ts";
+import { createMastraDeployer } from "./mastra/deployer.ts";
+import {
+  createUnifiedMastra,
+  registerNetworkAgentsOnMastra,
+  registerScorersOnMastra,
+} from "./mastra/hub.ts";
+import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mcp/mastra-mcp.ts";
+import {
+  createMatrixMastraStorage,
+  createMatrixPgVector,
+  MatrixMemoryEngine,
+} from "./memory/mastra-memory.ts";
+import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
+import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
+import { createMatrixObservability } from "./observability/mastra-observability.ts";
+import { MatrixRagEngine } from "./rag/mastra-rag.ts";
+import type { ScheduleLifecycleRecord } from "./schedules/mastra-schedules.ts";
+import { resolveLocalAuthToken, type LocalAuthResolution } from "./security/local-access.ts";
+import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
+import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
+import { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
+
+/**
+ * Shared Mastra dependency graph used by both entry points:
+ * - `src/app.ts` (self-built Bun + Hono server / `@mastra/hono` adapter)
+ * - `src/mastra/index.ts` (Mastra CLI dev/build entry point)
+ *
+ * Each entry point must obtain its Mastra instance and engines from
+ * `createMatrixRuntime()`; no entry point may construct a second Mastra runtime
+ * or duplicate these dependencies.
+ */
+export interface MatrixRuntime {
+  config: CoreConfig;
+  modelRouter: ModelRouter;
+  embedder: EmbeddingProvider;
+  store: MatrixPostgresStore;
+  localModels: LocalMlxModelManager;
+  vlmModels: LocalMlxVlmManager;
+  imageGen: ImageGenProvider;
+  mcpHub: MatrixMCPHub;
+  bus: SSEEventBus;
+  approvalGate: ApprovalGate;
+  memoryEngine: MatrixMemoryEngine;
+  memoryBridge: MemoryBridge;
+  evalsEngine: MatrixEvalsEngine;
+  guardrailsEngine: MatrixGuardrailsEngine;
+  voiceEngine: MatrixVoiceEngine;
+  observability: Observability | undefined;
+  loggerBundle: MatrixMastraLoggerBundle;
+  authProvider: MatrixMastraAuthProvider;
+  authResolution: LocalAuthResolution;
+  scheduleLifecycleLog: ScheduleLifecycleRecord[];
+  mastra: Mastra;
+  workflowEngine: MatrixWorkflowEngine;
+  ragEngine: MatrixRagEngine;
+  backgroundTaskTools: string[];
+  networkEngine: MatrixAgentNetworkEngine;
+  chatWorkspaceEngine: MatrixChatWorkspaceEngine;
+  mastraEngine: MastraChatEngine;
+  opencodeEngine: OpenCodeV2Engine;
+  readonly deployer: IDeployer | undefined;
+  /** Resolves once async adapters (deployer resolution) are ready. */
+  ready: Promise<void>;
+  /** Idempotently releases every resource owned by this runtime. */
+  close: () => Promise<void>;
+}
+
+export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): MatrixRuntime {
+  const modelRouter = new ModelRouter(config);
+  const embedder = new EmbeddingProvider(config, modelRouter.mlxQueue);
+  const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
+  const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
+  const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);
+  const imageGen = new ImageGenProvider(config, modelRouter.mlxQueue);
+  const externalServers = parseExternalMCPServersEnv(config.MCP_SERVERS_JSON);
+  const mcpHub = new MatrixMCPHub({
+    enableAppleScripts: config.MCP_ENABLE_APPLE_SCRIPTS,
+    // Builtin filesystem tools (git.status) share the same OMNI_WORKSPACE_ROOTS
+    // boundary as the workspace browser and RAG ingestion; omitting this would
+    // let the model inspect repositories anywhere on disk.
+    allowedWorkspaceRoots: getAllowedWorkspaceRoots(config),
+    // Local FLUX 3 image generation (infra/mlx-imagegen on :8082). Registered
+    // unconditionally: the tools surface a clear error when the service is down.
+    imageGen,
+    externalServers,
+  });
+  if (externalServers.length > 0) {
+    void mcpHub.connectConfiguredServers().then(({ mounted, errors }) => {
+      if (mounted.length > 0) {
+        console.info(
+          `[Matrix MCP] Mounted external MCP servers via @mastra/mcp: ${mounted.join(", ")}`,
+        );
+      }
+      for (const [serverId, err] of Object.entries(errors)) {
+        console.warn(`[Matrix MCP] Failed to mount external server "${serverId}": ${err}`);
+      }
+    });
+  }
+  const bus = new SSEEventBus();
+  const approvalGate = new ApprovalGate(store, bus);
+
+  // Requests that timed out while the server was offline must not reappear as
+  // pending after a restart. Do not block startup if the DB is still warming up.
+  void store.expireStaleApprovals().catch(() => {});
+
+  // One shared `@mastra/pg` storage + vector instance per runtime; injected into
+  // `@mastra/memory`, the unified `Mastra` instance, and RAG to avoid duplicate
+  // pools and adapters.
+  const storage = createMatrixMastraStorage(config, store.getPool());
+  const vector = createMatrixPgVector(config);
+  const memoryEngine = new MatrixMemoryEngine({
+    config,
+    embedder,
+    modelRouter,
+    pool: store.getPool(),
+    storage,
+    vector,
+  });
+  const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
+  const evalsEngine = new MatrixEvalsEngine({ modelRouter });
+  const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter });
+  const voiceEngine = new MatrixVoiceEngine({ config });
+
+  const configuredToken = config.OMNI_AUTH_TOKEN?.trim() ?? "";
+  const authResolution = resolveLocalAuthToken(configuredToken);
+  const tokenPersisted = authResolution.persisted && authResolution.token.length > 0;
+
+  // Cloud deployers are loaded lazily only when MASTRA_DEPLOYER !== "none" so
+  // default local Bun + Hono startup never imports cloud bundler packages.
+  let resolvedDeployer: IDeployer | undefined;
+  const deployerReady =
+    config.MASTRA_DEPLOYER !== "none"
+      ? createMastraDeployer(config).then((d) => {
+          resolvedDeployer = d;
+        })
+      : Promise.resolve();
+  const observability = createMatrixObservability(config);
+  const loggerBundle = createMatrixMastraLogger(config);
+  const authProvider = createMatrixMastraAuth({
+    config,
+    token: authResolution.token,
+    tokenPersisted,
+  });
+  const scheduleLifecycleLog: ScheduleLifecycleRecord[] = [];
+
+  const mastra = createUnifiedMastra({
+    config,
+    storage,
+    mcpHub,
+    observability,
+    authProvider,
+    loggerBundle,
+    scheduleLifecycleLog,
+  });
+  registerScorersOnMastra(mastra, evalsEngine);
+
+  const workflowEngine = new MatrixWorkflowEngine({
+    config,
+    modelRouter,
+    store,
+    memoryEngine,
+    mcpHub,
+    mastra,
+  });
+
+  // RAG ingestion must be bounded by the exact same roots as the workspace
+  // browser (`OMNI_WORKSPACE_ROOTS`, defaulting to `$HOME`). A separate RAG
+  // allowlist would let the RAG ingest endpoint vectorize files the rest of the
+  // server refuses to read.
+  const ragEngine = new MatrixRagEngine(store, {
+    allowedRoots: getAllowedWorkspaceRoots(config),
+    embedder,
+    modelRouter,
+    vectorStore: vector,
+  });
+  const backgroundTaskTools = registerMatrixBackgroundExecutors(mastra, {
+    workflowEngine,
+    ragEngine,
+    mcpHub,
+  });
+
+  const networkEngine = new MatrixAgentNetworkEngine({
+    modelRouter,
+    store,
+    memoryEngine,
+    mcpHub,
+    ragEngine,
+    evalsEngine,
+  });
+  registerNetworkAgentsOnMastra(mastra, networkEngine);
+
+  const chatWorkspaceEngine = new MatrixChatWorkspaceEngine({ config });
+
+  const mastraEngine = new MastraChatEngine({
+    config,
+    modelRouter,
+    localModels,
+    vlmModels,
+    store,
+    memoryEngine,
+    mcpHub,
+    approvalGate,
+    bus,
+    workflowEngine,
+    ragEngine,
+    networkEngine,
+    evalsEngine,
+    guardrailsEngine,
+    voiceEngine,
+    chatWorkspaceEngine,
+    backgroundTaskTools,
+    mastra,
+  });
+
+  const opencodeEngine = new OpenCodeV2Engine({
+    config,
+    modelRouter,
+    localModels,
+    vlmModels,
+    store,
+    approvalGate,
+    memoryBridge,
+    bus,
+  });
+
+  let closePromise: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    if (!closePromise) {
+      closePromise = (async () => {
+        const resources: Array<[string, () => Promise<unknown> | undefined]> = [
+          ["mastra workers", () => mastra.stopWorkers()],
+          ["chat workspace", () => chatWorkspaceEngine.destroy()],
+          ["background task manager", () => mastra.backgroundTaskManager?.shutdown()],
+          ["observability", () => observability?.shutdown()],
+          ["MCP hub", () => mcpHub.closeAll()],
+          ["memory engine", () => memoryEngine.close()],
+          ["postgres store", () => store.close()],
+        ];
+        for (const [label, release] of resources) {
+          try {
+            await release();
+          } catch (err) {
+            console.warn(
+              `[Matrix Runtime] Failed to close ${label}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      })();
+    }
+    return closePromise;
+  };
+
+  return {
+    config,
+    modelRouter,
+    embedder,
+    store,
+    localModels,
+    vlmModels,
+    imageGen,
+    mcpHub,
+    bus,
+    approvalGate,
+    memoryEngine,
+    memoryBridge,
+    evalsEngine,
+    guardrailsEngine,
+    voiceEngine,
+    observability,
+    loggerBundle,
+    authProvider,
+    authResolution,
+    scheduleLifecycleLog,
+    mastra,
+    workflowEngine,
+    ragEngine,
+    backgroundTaskTools,
+    networkEngine,
+    chatWorkspaceEngine,
+    mastraEngine,
+    opencodeEngine,
+    get deployer() {
+      return resolvedDeployer;
+    },
+    ready: deployerReady,
+    close,
+  };
+}

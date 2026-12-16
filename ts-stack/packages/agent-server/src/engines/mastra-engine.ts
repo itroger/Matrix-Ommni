@@ -1,5 +1,5 @@
 import { expandCapabilities } from "../workspace/capabilities.ts";
-import { Mastra } from "@mastra/core";
+import type { Mastra } from "@mastra/core";
 import type { Agent, ToolsetsInput } from "@mastra/core/agent";
 import { smoothStream, type ChunkType } from "@mastra/core/stream";
 import type { UserContent } from "ai";
@@ -87,8 +87,8 @@ export interface MastraEngineDeps {
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
   /** Registered background-task executor tool names for system prompt guidance. */
   backgroundTaskTools?: readonly string[];
-  /** Optional shared unified Mastra instance (used by @mastra/hono + Mastra Studio). */
-  mastra?: Mastra;
+  /** Shared unified Mastra instance owned by `createMatrixRuntime()`. */
+  mastra: Mastra;
 }
 
 /**
@@ -137,32 +137,16 @@ export class MastraChatEngine {
         ),
     });
 
-    if (deps.mastra) {
-      this.mastra = deps.mastra;
-      this.mastra.addAgent(this.chatAgent, "matrixChat");
-    } else {
-      this.mastra = new Mastra({
-        agents: { matrixChat: this.chatAgent },
-        mcpServers: this.deps.mcpHub.getMastraMCPServers(),
-      });
-    }
+    this.mastra = deps.mastra;
+    this.mastra.addAgent(this.chatAgent, "matrixChat");
 
     this.codingAgent = createMatrixCodingAgent({
       modelRouter: deps.modelRouter,
       memoryEngine: deps.memoryEngine,
       guardrailsEngine: deps.guardrailsEngine,
     });
-    this.codingAgent.__registerMastra(this.mastra);
-  }
-
-  /** Returns the singleton `Mastra` runtime instance reused across all turns. */
-  getMastra(): Mastra {
-    return this.mastra;
-  }
-
-  /** Returns the singleton chat `Agent` registered on the `Mastra` instance. */
-  getChatAgent() {
-    return this.mastra.getAgent("matrixChat");
+    // Public registration API instead of the internal `__registerMastra()` hook.
+    this.mastra.addAgent(this.codingAgent, "matrixCoding");
   }
 
   /** Cloud turns keep the larger floor; local MLX uses the configured cap. */

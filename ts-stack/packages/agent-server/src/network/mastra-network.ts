@@ -282,8 +282,8 @@ export class MatrixAgentNetworkEngine {
         "After gathering the necessary specialist outputs, provide a clear, concise final answer in Chinese.",
       ].join("\n"),
       model: resolveModelFromContext,
-      ...(typeof this.deps.memoryEngine?.getMemory === "function"
-        ? { memory: this.deps.memoryEngine.getMemory() }
+      ...(this.deps.memoryEngine?.memory
+        ? { memory: this.deps.memoryEngine.memory }
         : {}),
       ...(supervisorScorers ? { scorers: supervisorScorers } : {}),
       agents: { researchAgent, workspaceAgent, writerAgent },

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
 import { Memory } from "@mastra/memory";
 import { loadCoreConfig, ModelRouter } from "@matrix-agent/core-infra";
@@ -185,8 +186,8 @@ function createTestHarness(options?: {
   };
 
   const memoryEngine = {
-    getResourceId: () => "matrix-test-user",
-    getMemory: () => memory,
+    resourceId: "matrix-test-user",
+    memory,
     buildInputProcessors: () => [],
     getMemoryCallOptions: (session: Pick<Session, "id" | "title" | "mode" | "workspacePath">) => ({
       thread: { id: session.id, title: session.title },
@@ -217,6 +218,10 @@ function createTestHarness(options?: {
   };
 
   const bus = new SSEEventBus();
+  const mastra = new Mastra({
+    storage: new InMemoryStore({ id: "engine-singleton-store" }),
+    mcpServers: mcpHub.getMastraMCPServers(),
+  });
 
   const engine = new MastraChatEngine({
     chatWorkspaceEngine: options?.workspace,
@@ -229,10 +234,12 @@ function createTestHarness(options?: {
     mcpHub: mcpHub as any,
     approvalGate: { requireApproval: async () => ({ approved: options?.approved ?? true }) } as any,
     bus,
+    mastra,
   });
 
   return {
     engine,
+    mastra,
     records,
     appendedMessages,
     mcpInvocations,
@@ -452,9 +459,8 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
   });
 
   test("reuses the same Mastra and Agent singletons across turns while resolving per-turn RequestContext dynamically", async () => {
-    const { engine, records, mcpInvocations } = createTestHarness();
-    const mastraBefore = engine.getMastra();
-    const agentBefore = engine.getChatAgent();
+    const { engine, mastra, records, mcpInvocations } = createTestHarness();
+    const agentBefore = mastra.getAgent("matrixChat");
 
     const session = makeSession("session-singleton-1", "local");
 
@@ -485,8 +491,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     await engine.handleMessage(session, turn3, "msg-3");
 
     // Exact same Mastra & Agent instances reused across every turn
-    expect(engine.getMastra()).toBe(mastraBefore);
-    expect(engine.getChatAgent()).toBe(agentBefore);
+    expect(mastra.getAgent("matrixChat")).toBe(agentBefore);
 
     // Three turns routed to three distinct models via RequestContext
     expect(records).toHaveLength(3);

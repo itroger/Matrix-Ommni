@@ -206,11 +206,6 @@ export class MatrixEvalsEngine {
     this.mastra = options?.mastra;
   }
 
-  /** Attaches the unified Mastra instance so eval runs persist to `scores` storage. */
-  attachMastra(mastra: Mastra): void {
-    this.mastra = mastra;
-  }
-
   private async persistRecordToMastraStore(record: EvalRunRecord): Promise<void> {
     if (!this.mastra) return;
     try {

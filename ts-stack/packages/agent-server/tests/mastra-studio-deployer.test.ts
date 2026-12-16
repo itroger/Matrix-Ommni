@@ -104,13 +104,14 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
     try {
       // Unified Mastra shares the real @mastra/pg PostgresStore (and its pool/domains) with MatrixMemoryEngine
       const mastraStorage = runtime.mastra.getStorage();
-      const memoryStorage = runtime.memoryEngine.getStorage();
+      const memoryStorage = runtime.memoryEngine.storage as PostgresStore;
       expect(mastraStorage).toBeInstanceOf(PostgresStore);
       expect(mastraStorage?.id).toBe(memoryStorage.id);
       expect(mastraStorage?.stores).toBe(memoryStorage.stores as unknown);
       expect((mastraStorage as unknown as PostgresStore).pool).toBe(
-        (memoryStorage as PostgresStore).pool,
+        memoryStorage.pool,
       );
+      expect(mastraStorage?.getStore).toBeDefined();
 
       // Unified Mastra holds chat agent, network specialist/supervisor agents, workflows, and deployer
       expect(runtime.deployer).toBeInstanceOf(VercelDeployer);

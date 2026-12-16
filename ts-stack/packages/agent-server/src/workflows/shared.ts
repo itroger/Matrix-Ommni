@@ -1,6 +1,4 @@
 import type { Mastra } from "@mastra/core";
-import type { MastraCompositeStore } from "@mastra/core/storage";
-import type { PostgresStore } from "@mastra/pg";
 import { z } from "zod";
 import type {
   CoreConfig,
@@ -21,10 +19,8 @@ export interface WorkflowDeps {
   store: MatrixPostgresStore;
   memoryEngine?: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
-  /** Optional shared Mastra runtime (e.g. unified hub for Mastra Studio / @mastra/hono). */
-  mastra?: Mastra;
-  /** Optional Mastra storage adapter when running standalone without a shared `mastra` instance. */
-  storage?: MastraCompositeStore | PostgresStore;
+  /** Shared unified Mastra runtime owned by `createMatrixRuntime()`. */
+  mastra: Mastra;
 }
 
 export interface WorkflowRunOutcome {

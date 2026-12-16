@@ -1,10 +1,7 @@
-import { Mastra } from "@mastra/core";
+import type { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
-import { InMemoryStore } from "@mastra/core/storage";
-import type { AnyWorkflow } from "@mastra/core/workflows";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
 import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
-import { createMatrixMastraStorage } from "../memory/mastra-memory.ts";
 import { createContextCollectorSubWorkflow } from "./context-collector.ts";
 import { createDailyBriefingWorkflow } from "./daily-briefing.ts";
 import { createIterativeResearchWorkflow } from "./iterative-research.ts";
@@ -42,17 +39,7 @@ export class MatrixWorkflowEngine {
   private readonly mastra: Mastra;
 
   constructor(deps: WorkflowDeps) {
-    if (deps.mastra) {
-      this.mastra = deps.mastra;
-    } else {
-      const storage =
-        deps.storage ??
-        deps.memoryEngine?.getStorage() ??
-        (deps.config.DATABASE_URL
-          ? createMatrixMastraStorage(deps.config)
-          : new InMemoryStore({ id: "matrix-workflow-storage" }));
-      this.mastra = new Mastra({ storage });
-    }
+    this.mastra = deps.mastra;
 
     // Native Mastra Agent used by workflow steps so LLM calls inherit Mastra
     // telemetry, tracing, and RequestContext instead of calling raw generateText().
@@ -65,7 +52,8 @@ export class MatrixWorkflowEngine {
         return (ctxModel ?? deps.modelRouter.resolve("local", "chat")).model as any;
       },
     });
-    workflowStepAgent.__registerMastra(this.mastra);
+    // Public registration API instead of the internal `__registerMastra()` hook.
+    this.mastra.addAgent(workflowStepAgent, "matrixWorkflowStep");
 
     const runtime: WorkflowRuntimeHelpers = {
       deps,
@@ -98,14 +86,6 @@ export class MatrixWorkflowEngine {
       createIterativeResearchWorkflow(runtime, memoryArchiveSubWorkflow),
       "iterative-research",
     );
-  }
-
-  getMastra(): Mastra {
-    return this.mastra;
-  }
-
-  getWorkflow(workflowId: string): AnyWorkflow {
-    return this.mastra.getWorkflow(workflowId);
   }
 
   async startWorkflow(

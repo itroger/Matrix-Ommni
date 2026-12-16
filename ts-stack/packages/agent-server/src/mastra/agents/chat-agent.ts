@@ -87,7 +87,7 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
         deadline: requestContext.get("deadline"),
       });
     },
-    memory: deps.memoryEngine.getMemory(),
+    memory: deps.memoryEngine.memory,
     inputProcessors: ({ requestContext }) => {
       const pupAutoImage = Boolean(requestContext?.get("pupAutoImage"));
       const disableMemory = Boolean(requestContext?.get("disableMemoryProcessors"));

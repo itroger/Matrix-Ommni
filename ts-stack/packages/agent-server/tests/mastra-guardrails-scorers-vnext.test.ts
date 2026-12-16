@@ -119,7 +119,7 @@ function createHarness(options?: {
   };
 
   const memoryEngine = {
-    getMemory: () => memory,
+    memory,
     buildInputProcessors: () => [],
     getMemoryCallOptions: (session: Session) => ({
       thread: { id: session.id, title: session.title, metadata: { mode: session.mode } },

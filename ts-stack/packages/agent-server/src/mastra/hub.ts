@@ -16,7 +16,6 @@ import {
   type MatrixMastraLoggerBundle,
 } from "../logger/mastra-logger.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import { createMatrixMastraStorage } from "../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import { createMatrixObservability } from "../observability/mastra-observability.ts";
 import {
@@ -27,11 +26,10 @@ import {
 export interface UnifiedMastraDeps {
   config: CoreConfig;
   /**
-   * Shared Mastra storage adapter (typically `memoryEngine.getStorage()`, i.e.
-   * `@mastra/pg` `PostgresStore`). Defaults to a `PostgresStore` bound to
-   * `config.DATABASE_URL` when omitted.
+   * Shared Mastra storage adapter (the `@mastra/pg` `PostgresStore` created by
+   * the Matrix runtime and also used by `@mastra/memory`).
    */
-  storage?: MastraCompositeStore | PostgresStore;
+  storage: MastraCompositeStore | PostgresStore;
   mcpHub: MatrixMCPHub;
   deployer?: IDeployer;
   observability?: ObservabilityEntrypoint;
@@ -54,7 +52,7 @@ export interface UnifiedMastraDeps {
  * - Optional `@mastra/deployer-*` (`VercelDeployer` / `CloudflareDeployer` / `NetlifyDeployer`)
  */
 export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
-  const storage = deps.storage ?? createMatrixMastraStorage(deps.config);
+  const storage = deps.storage;
   const deployer = deps.deployer;
   const observability = deps.observability ?? createMatrixObservability(deps.config);
   const loggerBundle = deps.loggerBundle ?? createMatrixMastraLogger(deps.config);
@@ -91,8 +89,11 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
 
   // Register Mastra's internal `__batch-scoring-traces` workflow so
   // `scoreTraces({ scorerId, targets, mastra })` and Mastra Studio's
-  // trace-scoring UI work out of the box.
-  if (!mastra.__hasInternalWorkflow?.(scoreTracesWorkflow.id)) {
+  // trace-scoring UI work out of the box. Mastra 1.89 exposes no public API
+  // for this registry — `scoreTraces()` resolves it exclusively through
+  // `__getInternalWorkflow()` — so `__registerInternalWorkflow()` is the only
+  // supported integration point. Re-audit on Mastra upgrades (AGENTS.md Rule 16).
+  if (!mastra.__hasInternalWorkflow(scoreTracesWorkflow.id)) {
     mastra.__registerInternalWorkflow(scoreTracesWorkflow);
   }
 
