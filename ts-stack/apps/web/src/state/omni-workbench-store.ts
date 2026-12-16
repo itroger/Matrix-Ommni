@@ -32,11 +32,31 @@ export interface OmniToast {
  * session actions. Kept outside the zustand store because it must never
  * trigger re-renders.
  */
+export interface InFlightSend {
+  /** Target session once known; null while a new session is still being created. */
+  sessionId: string | null;
+  /** Stop generation at the time the send started. */
+  stopSeq: number;
+  /** Set when a later stop must cancel this send. */
+  superseded: boolean;
+  /** Resolves once the send's HTTP request has settled. */
+  done: Promise<void>;
+}
+
 export const omniStreamControl = {
   /** Guards against out-of-order `selectSession` completions. */
   selectSeq: 0,
+  /** Monotonic stop generation used to detect sends racing a stop. */
+  stopSeq: 0,
   /** In-flight "stop" request so regenerate/recall never races an abort. */
   abortInFlight: null as Promise<void> | null,
+  /**
+   * Sends whose HTTP request may still be in flight. A stop waits for the
+   * sends it supersedes to settle before aborting their session, otherwise the
+   * abort request can reach the server before the message is enqueued and the
+   * message then runs after the user already pressed stop.
+   */
+  inflightSends: new Set<InFlightSend>(),
   /** Deltas at/before these timestamps are already in an activeStream snapshot. */
   snapshotCutoff: new Map<string, number>(),
   /** Live TPS sampling window. */

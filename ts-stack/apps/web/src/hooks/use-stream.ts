@@ -12,6 +12,7 @@ import { writeSessionUrl } from "../lib/session-url.ts";
 import {
   omniStreamControl,
   useOmniWorkbenchStore,
+  type InFlightSend,
   type OmniWorkbenchState,
 } from "../state/omni-workbench-store.ts";
 
@@ -139,7 +140,30 @@ export function useStream(
       let localUserId: string | null = null;
       let targetSessionId: string | null = null;
 
+      // Capture the stop generation and previous stop synchronously so a stop
+      // triggered right after this call deterministically supersedes the send.
+      const startStopSeq = omniStreamControl.stopSeq;
+      const previousAbort = omniStreamControl.abortInFlight;
+      let resolveDone!: () => void;
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const tracker: InFlightSend = {
+        sessionId: useOmniWorkbenchStore.getState().activeSession?.id ?? null,
+        stopSeq: startStopSeq,
+        superseded: false,
+        done,
+      };
+      omniStreamControl.inflightSends.add(tracker);
+
       try {
+        // A send issued right after "stop" must wait for the abort to settle,
+        // otherwise its POST can be canceled by the still-running abort.
+        if (previousAbort) {
+          await previousAbort;
+          if (tracker.superseded) return;
+        }
+
         const store = useOmniWorkbenchStore.getState();
         const { turnMode } = store;
         let current = store.activeSession;
@@ -152,6 +176,9 @@ export function useStream(
             modelTier: store.modelTierByMode[store.mode],
           });
           const created = current;
+          // The user pressed "stop" while the session was being created: do
+          // not select the new session or send the message.
+          if (tracker.superseded) return;
           const after = useOmniWorkbenchStore.getState();
           after.upsertSession(created);
           // If the user switched to another session while createSession was in
@@ -164,6 +191,7 @@ export function useStream(
           writeSessionUrl(created.id, true);
         }
         targetSessionId = current.id;
+        tracker.sessionId = targetSessionId;
 
         localUserId = `user-${crypto.randomUUID()}`;
         useOmniWorkbenchStore.getState().appendTranscriptEntry({
@@ -194,6 +222,10 @@ export function useStream(
           ...(localModelId ? { localModelId } : {}),
           ...(attachments?.length ? { attachments } : {}),
         });
+        // A stop that raced this POST already cleared the optimistic bubble and
+        // will abort the accepted turn once this request settles. Do not
+        // resurrect the bubble or running state.
+        if (tracker.superseded) return;
         // Tag the optimistic bubble with the turn's reserved id so SSE
         // turn.queued/turn.started/turn.queue.cleared events can reconcile it.
         // If the user switched sessions while the POST was in flight, skip
@@ -215,6 +247,15 @@ export function useStream(
           );
         }
       } catch (err) {
+        // A superseded send was canceled by the user: its optimistic bubble was
+        // already removed by abortGeneration, and any server error (typically a
+        // 409 because the stop won) should not surface as a failure toast.
+        if (tracker.superseded) {
+          if (localUserId) {
+            useOmniWorkbenchStore.getState().removeTranscriptEntry(localUserId);
+          }
+          return;
+        }
         const store = useOmniWorkbenchStore.getState();
         if (targetSessionId === null || store.activeSession?.id === targetSessionId) {
           // The server never accepted this turn (e.g. SESSION_BUSY): roll back the
@@ -232,6 +273,9 @@ export function useStream(
           }
         }
         store.notify(err instanceof Error ? err.message : "Failed to send message", "error");
+      } finally {
+        omniStreamControl.inflightSends.delete(tracker);
+        resolveDone();
       }
     },
     [client],
@@ -240,6 +284,24 @@ export function useStream(
   const abortGeneration = useCallback(async () => {
     const store = useOmniWorkbenchStore.getState();
     const sid = store.activeSession?.id ?? null;
+    const previousAbort = omniStreamControl.abortInFlight;
+    const stopSeq = ++omniStreamControl.stopSeq;
+
+    // Sends started before this stop are superseded: mark them so their
+    // continuations never resurrect UI state, and remember them so the abort
+    // request is issued only after their POST has settled. Otherwise the abort
+    // can reach the server first and the message then runs after the stop.
+    const supersededSends: InFlightSend[] = [];
+    for (const send of omniStreamControl.inflightSends) {
+      if (
+        send.stopSeq < stopSeq &&
+        (sid === null || send.sessionId === null || send.sessionId === sid)
+      ) {
+        send.superseded = true;
+        supersededSends.push(send);
+      }
+    }
+
     omniStreamControl.snapshotCutoff.clear();
     const completedAtMs = Date.now();
     store.setIsRunning(false);
@@ -262,22 +324,32 @@ export function useStream(
         };
       }),
     );
-    if (sid) {
-      let request: Promise<void> | null = null;
-      request = (async (): Promise<void> => {
-        try {
-          await client.abortSession(sid);
-        } catch {
-          // A concurrent truncate may have already stopped the turn (409).
-        } finally {
-          if (request && omniStreamControl.abortInFlight === request) {
-            omniStreamControl.abortInFlight = null;
+
+    let request: Promise<void> | null = null;
+    request = (async (): Promise<void> => {
+      try {
+        if (previousAbort) await previousAbort;
+        await Promise.all(supersededSends.map((send) => send.done));
+        const targets = new Set<string>();
+        if (sid) targets.add(sid);
+        for (const send of supersededSends) {
+          if (send.sessionId) targets.add(send.sessionId);
+        }
+        for (const target of targets) {
+          try {
+            await client.abortSession(target);
+          } catch {
+            // A concurrent truncate may have already stopped the turn (409).
           }
         }
-      })();
-      omniStreamControl.abortInFlight = request;
-      await request;
-    }
+      } finally {
+        if (request && omniStreamControl.abortInFlight === request) {
+          omniStreamControl.abortInFlight = null;
+        }
+      }
+    })();
+    omniStreamControl.abortInFlight = request;
+    await request;
     store.notify("Generation interrupted", "warn");
   }, [client]);
 

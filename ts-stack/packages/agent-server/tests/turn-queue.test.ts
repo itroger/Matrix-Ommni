@@ -215,6 +215,39 @@ describe("SessionTurnQueue", () => {
     gates.get("after")?.resolve();
   });
 
+  test("a stop supersedes messages admitted before it, but not messages sent after it", async () => {
+    const { queue, events, gates } = setup();
+
+    // Simulate a send request that arrived (and created its admission) before
+    // the user pressed stop, while its HTTP handler was awaiting DB lookups.
+    const early = queue.beginMessageAdmission("sess-1");
+    const abortPromise = queue.abort("sess-1");
+    expect(early.cancelled).toBe(true);
+    await abortPromise;
+
+    const earlyResult = await queue.enqueueDurable(session(), request("early"), "m-early", {
+      admission: early,
+    });
+    expect(earlyResult.accepted).toBe(false);
+    queue.endMessageAdmission(early);
+
+    // A send that arrives while/after the stop waits for it to settle and then
+    // runs normally; it must not be canceled by the earlier stop.
+    const late = queue.beginMessageAdmission("sess-1");
+    expect(late.cancelled).toBe(false);
+    await abortPromise;
+    const lateResult = await queue.enqueueDurable(session(), request("late"), "m-late", {
+      admission: late,
+    });
+    expect(lateResult.accepted).toBe(true);
+    queue.endMessageAdmission(late);
+    await tick();
+
+    expect(events).not.toContain("start:early");
+    expect(events).toContain("start:late");
+    gates.get("late")?.resolve();
+  });
+
   test("runExclusive waits for an in-flight stop and then proceeds", async () => {
     const { queue, events, gates } = setup({ slowTurns: new Set(["slow"]) });
     queue.enqueue("sess-1", request("slow"), "m-slow");

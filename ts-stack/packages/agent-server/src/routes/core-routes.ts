@@ -432,78 +432,99 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
   // ---------------------------------------------------------------------------
   app.post(`${basePath}/sessions/:id/messages`, async (c) => {
     const sessionId = c.req.param("id");
-    const session = await store.getSession(sessionId);
-    if (!session) return c.json({ error: "Session not found" }, 404);
+    // Register admission synchronously before any await so a stop invoked after
+    // this request arrived supersedes it deterministically.
+    const admission = turns.beginMessageAdmission(sessionId);
+    try {
+      const session = await store.getSession(sessionId);
+      if (!session) return c.json({ error: "Session not found" }, 404);
 
-    const body = await readJsonBody(c);
-    if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
+      const body = await readJsonBody(c);
+      if (!body.ok) return c.json({ error: "Invalid JSON body" }, 400);
 
-    const parsed = SendMessageRequestSchema.safeParse(body.data);
-    if (!parsed.success) {
-      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
-    }
-
-    const { mode } = routeTurn(parsed.data);
-    if (mode === "code" && !session.workspacePath) {
-      return c.json({ error: "请先选择项目工作区，再发送编程任务。" }, 400);
-    }
-    if (parsed.data.content.length > MAX_MESSAGE_CONTENT_LENGTH) {
-      return c.json(
-        { error: `Message content exceeds maximum length of ${MAX_MESSAGE_CONTENT_LENGTH} characters` },
-        400,
-      );
-    }
-
-    let totalAttachmentBytes = 0;
-    for (const attachment of parsed.data.attachments ?? []) {
-      const mime = attachment.mime.trim();
-      if (!SAFE_MIME_REGEX.test(mime)) {
-        return c.json({ error: `Invalid attachment MIME type: ${attachment.mime}` }, 400);
+      const parsed = SendMessageRequestSchema.safeParse(body.data);
+      if (!parsed.success) {
+        return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
       }
-      if (mime.toLowerCase() === "image/svg+xml") {
-        return c.json({ error: "SVG attachments are not permitted" }, 400);
+
+      const { mode } = routeTurn(parsed.data);
+      if (mode === "code" && !session.workspacePath) {
+        return c.json({ error: "请先选择项目工作区，再发送编程任务。" }, 400);
       }
-      if (attachment.data.length > MAX_ATTACHMENT_BASE64_LENGTH) {
+      if (parsed.data.content.length > MAX_MESSAGE_CONTENT_LENGTH) {
         return c.json(
-          { error: `Attachment "${attachment.name}" exceeds maximum allowed size` },
+          { error: `Message content exceeds maximum length of ${MAX_MESSAGE_CONTENT_LENGTH} characters` },
           400,
         );
       }
-      totalAttachmentBytes += attachment.data.length;
-      if (totalAttachmentBytes > MAX_TOTAL_ATTACHMENTS_BASE64_LENGTH) {
-        return c.json({ error: "Total attachments size exceeds maximum allowed limit" }, 400);
+
+      let totalAttachmentBytes = 0;
+      for (const attachment of parsed.data.attachments ?? []) {
+        const mime = attachment.mime.trim();
+        if (!SAFE_MIME_REGEX.test(mime)) {
+          return c.json({ error: `Invalid attachment MIME type: ${attachment.mime}` }, 400);
+        }
+        if (mime.toLowerCase() === "image/svg+xml") {
+          return c.json({ error: "SVG attachments are not permitted" }, 400);
+        }
+        if (attachment.data.length > MAX_ATTACHMENT_BASE64_LENGTH) {
+          return c.json(
+            { error: `Attachment "${attachment.name}" exceeds maximum allowed size` },
+            400,
+          );
+        }
+        totalAttachmentBytes += attachment.data.length;
+        if (totalAttachmentBytes > MAX_TOTAL_ATTACHMENTS_BASE64_LENGTH) {
+          return c.json({ error: "Total attachments size exceeds maximum allowed limit" }, 400);
+        }
       }
-    }
 
-    const assistantMessageId = crypto.randomUUID();
-    const idempotencyKey =
-      c.req.header("Idempotency-Key")?.trim() || parsed.data.clientRequestId?.trim() || undefined;
-    // "Stop then immediately regenerate" should not surface SESSION_BUSY: give
-    // an in-flight stop a moment to finish before rejecting the message.
-    try {
-      await turns.waitForStopToSettle(session.id);
-    } catch {
-      // Stop never settled; fall through so enqueueDurable's own check rejects it.
-    }
-    const enqueued = await turns.enqueueDurable(session, parsed.data, assistantMessageId, {
-      clientRequestId: idempotencyKey,
-    });
-    if (!enqueued.accepted) {
+      if (admission.cancelled) {
+        return c.json(
+          { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+
+      const assistantMessageId = crypto.randomUUID();
+      const idempotencyKey =
+        c.req.header("Idempotency-Key")?.trim() || parsed.data.clientRequestId?.trim() || undefined;
+      // "Stop then immediately regenerate" should not surface SESSION_BUSY: give
+      // an in-flight stop a moment to finish before rejecting the message.
+      try {
+        await turns.waitForStopToSettle(session.id);
+      } catch {
+        // Stop never settled; fall through so enqueueDurable's own check rejects it.
+      }
+      if (admission.cancelled) {
+        return c.json(
+          { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+      const enqueued = await turns.enqueueDurable(session, parsed.data, assistantMessageId, {
+        clientRequestId: idempotencyKey,
+        admission,
+      });
+      if (!enqueued.accepted) {
+        return c.json(
+          { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+
       return c.json(
-        { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
-        409,
+        {
+          accepted: true,
+          messageId: enqueued.messageId,
+          mode,
+          ...(enqueued.deduplicated ? { deduplicated: true } : {}),
+        },
+        202,
       );
+    } finally {
+      turns.endMessageAdmission(admission);
     }
-
-    return c.json(
-      {
-        accepted: true,
-        messageId: enqueued.messageId,
-        mode,
-        ...(enqueued.deduplicated ? { deduplicated: true } : {}),
-      },
-      202,
-    );
   });
 
   app.post(`${basePath}/sessions/:id/abort`, async (c) => {

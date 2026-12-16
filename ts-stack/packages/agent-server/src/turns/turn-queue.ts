@@ -14,6 +14,17 @@ export interface EnqueueDurableResult {
   messageId: string;
 }
 
+/**
+ * Created synchronously when a send request enters the HTTP layer, before any
+ * awaits (session lookup, JSON parsing, stop settling). A stop cancels every
+ * admission created before it, so a message that arrived before the user's
+ * stop cannot slip in after the stop finishes and start running.
+ */
+export interface MessageAdmission {
+  readonly sessionId: string;
+  cancelled: boolean;
+}
+
 export type TurnRunner = (
   session: Session,
   input: SendMessageRequest,
@@ -193,6 +204,8 @@ export class SessionTurnQueue {
   private readonly stopping = new Set<string>();
   /** In-flight idempotency promises keyed by `${sessionId}:${clientRequestId}`. */
   private readonly inflightRequests = new Map<string, Promise<EnqueueDurableResult>>();
+  /** Send requests that have entered the HTTP layer but not finished enqueueing. */
+  private readonly admissions = new Map<string, Set<MessageAdmission>>();
   private readonly stopSettleTimeoutMs: number;
   private readonly stopSettlePollMs: number;
   private readonly abortGraceMs: number;
@@ -208,6 +221,32 @@ export class SessionTurnQueue {
 
   isStopping(sessionId: string): boolean {
     return this.stopping.has(sessionId);
+  }
+
+  /** Registers a send request synchronously at route entry. */
+  beginMessageAdmission(sessionId: string): MessageAdmission {
+    const admission: MessageAdmission = { sessionId, cancelled: false };
+    let set = this.admissions.get(sessionId);
+    if (!set) {
+      set = new Set();
+      this.admissions.set(sessionId, set);
+    }
+    set.add(admission);
+    return admission;
+  }
+
+  /** Releases a send admission once the request has been accepted/rejected. */
+  endMessageAdmission(admission: MessageAdmission): void {
+    const set = this.admissions.get(admission.sessionId);
+    if (!set) return;
+    set.delete(admission);
+    if (set.size === 0) this.admissions.delete(admission.sessionId);
+  }
+
+  private cancelAdmissions(sessionId: string): void {
+    const set = this.admissions.get(sessionId);
+    if (!set) return;
+    for (const admission of set) admission.cancelled = true;
   }
 
   /**
@@ -243,10 +282,11 @@ export class SessionTurnQueue {
     session: Session,
     input: SendMessageRequest,
     assistantMessageId: string,
-    options?: { clientRequestId?: string },
+    options?: { clientRequestId?: string; admission?: MessageAdmission },
   ): Promise<EnqueueDurableResult> {
     const clientRequestId = options?.clientRequestId?.trim() || input.clientRequestId?.trim();
     const dedupKey = clientRequestId ? `${session.id}:${clientRequestId}` : null;
+    const admission = options?.admission;
 
     if (dedupKey) {
       const inflight = this.inflightRequests.get(dedupKey);
@@ -256,7 +296,7 @@ export class SessionTurnQueue {
       }
     }
 
-    if (this.stopping.has(session.id)) {
+    if (admission?.cancelled || this.stopping.has(session.id)) {
       return { accepted: false, messageId: assistantMessageId };
     }
 
@@ -299,6 +339,7 @@ export class SessionTurnQueue {
         // Re-check after awaiting DB persistence: if a stop/delete/abort raced
         // in, remove the unstarted queued row and reject cleanly.
         if (
+          admission?.cancelled ||
           turn.dropped ||
           turn.abortController.signal.aborted ||
           this.stopping.has(session.id)
@@ -528,6 +569,9 @@ export class SessionTurnQueue {
     sessionId: string,
     fn: (aborted: boolean) => Promise<T>,
   ): Promise<{ aborted: boolean; value: T }> {
+    // Synchronously supersede send requests that arrived before this stop.
+    // Sends that arrive afterwards are admitted only after the stop settles.
+    this.cancelAdmissions(sessionId);
     // A user that just pressed "stop" often immediately presses "regenerate":
     // wait for the in-flight stop to finish instead of failing with 409.
     await this.waitForStopToSettle(sessionId);
