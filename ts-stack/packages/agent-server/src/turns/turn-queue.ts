@@ -114,12 +114,26 @@ export interface TurnQueueDeps {
   ) => Promise<void>;
 }
 
+interface PreparedTurn {
+  run: boolean;
+  persistedMessageId?: string;
+}
+
 interface QueuedTurn {
   sessionId: string;
   input: SendMessageRequest;
   assistantMessageId: string;
   /** Persisted DB row ID when created via `enqueueDurable` or recovered. */
   persistedMessageId?: string;
+  /**
+   * Resolves once an enqueue-time persistence step has finished. The slot is
+   * reserved in the FIFO queue synchronously when the request arrives, so
+   * concurrent DB writes cannot reorder execution. The engine turn does not
+   * start until this promise settles.
+   */
+  prepared?: Promise<PreparedTurn>;
+  /** Set when a stop drops this turn before it executes. */
+  dropped?: boolean;
   abortController: AbortController;
   /** Epoch ms when the HTTP layer accepted the turn. */
   enqueuedAtMs: number;
@@ -242,46 +256,68 @@ export class SessionTurnQueue {
       }
     }
 
+    if (this.stopping.has(session.id)) {
+      return { accepted: false, messageId: assistantMessageId };
+    }
+
+    // Reserve the FIFO slot synchronously before awaiting persistence. When
+    // several prompts arrive concurrently, their queue order is their arrival
+    // order even if the PostgreSQL inserts finish out of order. The turn's
+    // runner awaits `prepared` before touching the row or starting the engine.
+    let settlePrepared!: (value: PreparedTurn) => void;
+    const prepared = new Promise<PreparedTurn>((resolve) => {
+      settlePrepared = resolve;
+    });
+    const turn = this.pushToQueue(session.id, input, assistantMessageId, { prepared });
+
     const work = (async (): Promise<EnqueueDurableResult> => {
-      if (this.stopping.has(session.id)) {
-        return { accepted: false, messageId: assistantMessageId };
-      }
-
-      if (clientRequestId && this.deps.findByClientRequestId) {
-        const existing = await this.deps.findByClientRequestId(session.id, clientRequestId);
-        if (existing) {
-          return {
-            accepted: true,
-            deduplicated: true,
-            messageId: existing.turnId,
-          };
+      try {
+        if (clientRequestId && this.deps.findByClientRequestId) {
+          const existing = await this.deps.findByClientRequestId(session.id, clientRequestId);
+          if (existing) {
+            turn.dropped = true;
+            settlePrepared({ run: false });
+            return {
+              accepted: true,
+              deduplicated: true,
+              messageId: existing.turnId,
+            };
+          }
         }
-      }
 
-      let persistedMessageId: string | undefined;
-      if (this.deps.persistQueuedMessage) {
-        const persisted = await this.deps.persistQueuedMessage(
-          session,
-          input,
-          assistantMessageId,
-          clientRequestId,
-        );
-        persistedMessageId = persisted.id;
-      }
-
-      // Re-check after awaiting DB persistence: if a stop/delete raced in,
-      // remove the unstarted queued row and reject cleanly.
-      if (this.stopping.has(session.id)) {
-        if (persistedMessageId && this.deps.dropQueuedMessages) {
-          await this.deps.dropQueuedMessages(session.id, [persistedMessageId]).catch(() => {});
+        let persistedMessageId: string | undefined;
+        if (this.deps.persistQueuedMessage) {
+          const persisted = await this.deps.persistQueuedMessage(
+            session,
+            input,
+            assistantMessageId,
+            clientRequestId,
+          );
+          persistedMessageId = persisted.id;
         }
-        return { accepted: false, messageId: assistantMessageId };
-      }
 
-      this.pushToQueue(session.id, input, assistantMessageId, {
-        persistedMessageId,
-      });
-      return { accepted: true, messageId: assistantMessageId };
+        // Re-check after awaiting DB persistence: if a stop/delete/abort raced
+        // in, remove the unstarted queued row and reject cleanly.
+        if (
+          turn.dropped ||
+          turn.abortController.signal.aborted ||
+          this.stopping.has(session.id)
+        ) {
+          if (persistedMessageId && this.deps.dropQueuedMessages) {
+            await this.deps.dropQueuedMessages(session.id, [persistedMessageId]).catch(() => {});
+          }
+          settlePrepared({ run: false });
+          return { accepted: false, messageId: assistantMessageId };
+        }
+
+        turn.persistedMessageId = persistedMessageId;
+        settlePrepared({ run: true, persistedMessageId });
+        return { accepted: true, messageId: assistantMessageId };
+      } catch (err) {
+        turn.dropped = true;
+        settlePrepared({ run: false });
+        throw err;
+      }
     })();
 
     if (dedupKey) {
@@ -391,19 +427,22 @@ export class SessionTurnQueue {
     options?: {
       persistedMessageId?: string;
       enqueuedAtMs?: number;
+      prepared?: Promise<PreparedTurn>;
     },
-  ): void {
+  ): QueuedTurn {
     const queue = this.queued.get(sessionId) ?? [];
     const wasQueued = this.active.has(sessionId) || queue.length > 0;
-    queue.push({
+    const turn: QueuedTurn = {
       sessionId,
       input,
       assistantMessageId,
       persistedMessageId: options?.persistedMessageId,
+      prepared: options?.prepared,
       abortController: new AbortController(),
       enqueuedAtMs: options?.enqueuedAtMs ?? Date.now(),
       wasQueued,
-    });
+    };
+    queue.push(turn);
     this.queued.set(sessionId, queue);
     if (wasQueued) {
       this.deps.onTurnQueued?.(sessionId, {
@@ -414,6 +453,7 @@ export class SessionTurnQueue {
       });
     }
     this.startNext(sessionId);
+    return turn;
   }
 
   /**
@@ -519,6 +559,10 @@ export class SessionTurnQueue {
     const droppedQueuedTurns = dropped.length > 0;
     if (droppedQueuedTurns) {
       this.queued.delete(sessionId);
+      for (const turn of dropped) {
+        turn.dropped = true;
+        turn.abortController.abort();
+      }
       const persistedIds = dropped
         .map((turn) => turn.persistedMessageId)
         .filter((id): id is string => typeof id === "string" && id.length > 0);
@@ -568,16 +612,6 @@ export class SessionTurnQueue {
       return;
     }
 
-    // A turn that waited in the queue is now executing: its user message is
-    // persisted right below, so clients can stop treating its bubble as
-    // optimistic-only. `remaining` is the authoritative queue depth behind it.
-    if (next.wasQueued) {
-      this.deps.onTurnStarted?.(sessionId, {
-        messageId: next.assistantMessageId,
-        remaining: this.queued.get(sessionId)?.length ?? 0,
-      });
-    }
-
     const completion = (async () => {
       try {
         await this.runTurn(next);
@@ -605,6 +639,32 @@ export class SessionTurnQueue {
   }
 
   private async runTurn(turn: QueuedTurn): Promise<void> {
+    if (turn.prepared) {
+      let prepared: PreparedTurn;
+      try {
+        prepared = await turn.prepared;
+      } catch {
+        // The enqueue caller received the persistence error; never run a turn
+        // whose durable acceptance failed.
+        return;
+      }
+      if (!prepared.run || turn.dropped) return;
+      if (prepared.persistedMessageId) {
+        turn.persistedMessageId = prepared.persistedMessageId;
+      }
+    }
+
+    // A turn that waited in the queue is now executing: its user message is
+    // persisted (or about to be marked running) by this point, so clients can
+    // stop treating its bubble as optimistic-only. `remaining` is the
+    // authoritative queue depth behind it.
+    if (turn.wasQueued) {
+      this.deps.onTurnStarted?.(turn.sessionId, {
+        messageId: turn.assistantMessageId,
+        remaining: this.queued.get(turn.sessionId)?.length ?? 0,
+      });
+    }
+
     const session = await this.deps.getSession(turn.sessionId);
     if (!session) {
       if (turn.persistedMessageId && this.deps.dropQueuedMessages) {

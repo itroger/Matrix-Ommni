@@ -186,6 +186,67 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     expect(h.dbMessages[1]!.metadata?.turnState).toBe("completed");
   });
 
+  test("preserves arrival FIFO order when concurrent persistence calls finish out of order", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const persistGates = new Map<string, Deferred<void>>();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async (session, input, turnId, clientRequestId) => {
+        const gate = deferred();
+        persistGates.set(input.content, gate);
+        await gate.promise;
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId);
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+
+    const first = queue.enqueueDurable(s1, { content: "first", platform: "web" }, "turn-1");
+    const second = queue.enqueueDurable(s1, { content: "second", platform: "web" }, "turn-2");
+    await tick();
+
+    // The second persistence finishes while the first is still blocked.
+    persistGates.get("second")?.resolve();
+    await expect(second).resolves.toEqual({ accepted: true, messageId: "turn-2" });
+    await tick();
+    expect(h.executed).toEqual([]);
+
+    // Releasing the first persistence must start "first" before "second".
+    persistGates.get("first")?.resolve();
+    await expect(first).resolves.toEqual({ accepted: true, messageId: "turn-1" });
+    await tick();
+    expect(h.executed).toEqual(["sess-1:first"]);
+
+    h.gates.get("sess-1:first")?.resolve();
+    await tick();
+    expect(h.executed).toEqual(["sess-1:first", "sess-1:second"]);
+    h.gates.get("sess-1:second")?.resolve();
+    await tick();
+  });
+
+  test("skips a durably queued turn whose persistence fails and still runs the next one", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async (session, input, turnId, clientRequestId) => {
+        if (input.content === "broken") throw new Error("insert failed");
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId);
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+
+    const broken = queue.enqueueDurable(s1, { content: "broken", platform: "web" }, "turn-b");
+    const next = queue.enqueueDurable(s1, { content: "ok", platform: "web" }, "turn-n");
+    await expect(broken).rejects.toThrow("insert failed");
+    await expect(next).resolves.toEqual({ accepted: true, messageId: "turn-n" });
+    await tick();
+
+    expect(h.executed).toEqual(["sess-1:ok"]);
+    h.gates.get("sess-1:ok")?.resolve();
+    await tick();
+  });
+
   test("deduplicates sequential and concurrent retries with the same clientRequestId", async () => {
     const h = createDurableHarness();
     const queue = new SessionTurnQueue(h.makeDeps());
