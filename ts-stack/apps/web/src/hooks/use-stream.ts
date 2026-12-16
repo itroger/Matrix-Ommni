@@ -29,6 +29,40 @@ const GLOBAL_OMNI_EVENT_TYPES: ReadonlySet<string> = new Set([
   "session.updated",
 ]);
 
+/** Upper bound for background stop cleanup waiting on superseded send POSTs. */
+const STOP_CLEANUP_TIMEOUT_MS = 5_000;
+
+function errorStatus(err: unknown): number | undefined {
+  if (typeof err !== "object" || err === null || !("status" in err)) return undefined;
+  const status = (err as { status?: unknown }).status;
+  return typeof status === "number" ? status : undefined;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(message));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 function streamStateFromStore(store: OmniWorkbenchState): OmniStreamState {
   return {
     transcript: store.transcript,
@@ -332,14 +366,30 @@ export function useStream(
     for (const send of supersededSends) {
       if (send.sessionId) initialTargets.add(send.sessionId);
     }
-    const abortTargets = async (targets: Set<string>) => {
-      for (const target of targets) {
-        try {
-          await client.abortSession(target);
-        } catch {
-          // A concurrent truncate may have already stopped the turn (409).
-        }
-      }
+    const abortTargets = async (targets: Set<string>): Promise<unknown[]> => {
+      const results = await Promise.all(
+        [...targets].map(async (target) => {
+          try {
+            await withTimeout(
+              client.abortSession(target),
+              STOP_CLEANUP_TIMEOUT_MS,
+              "停止请求超时",
+            );
+            return null;
+          } catch (err) {
+            // A concurrent truncate may have already stopped the turn (409).
+            return errorStatus(err) === 409 ? null : err;
+          }
+        }),
+      );
+      return results.filter((err) => err !== null);
+    };
+    const notifyAbortErrors = (errors: unknown[], label: string) => {
+      const first = errors[0];
+      const message = first instanceof Error ? first.message : String(first ?? "");
+      useOmniWorkbenchStore
+        .getState()
+        .notify(message ? `${label}: ${message}` : label, "error");
     };
     // Send the stop request right away instead of waiting for in-flight send
     // POSTs, which may be slow or stalled.
@@ -348,16 +398,40 @@ export function useStream(
     let request: Promise<void> | null = null;
     request = (async (): Promise<void> => {
       try {
-        await initialAbort;
+        const initialErrors = await initialAbort;
         // Wait for any earlier stop's cleanup before attaching late aborts, so
         // an old send can never abort a newer turn started after this stop.
-        if (previousAbort) await previousAbort.catch(() => {});
-        await Promise.all(supersededSends.map((send) => send.done));
+        if (previousAbort) {
+          await withTimeout(previousAbort, STOP_CLEANUP_TIMEOUT_MS, "之前的停止清理超时").catch(
+            () => {},
+          );
+        }
+        let sendsSettled = true;
+        try {
+          await withTimeout(
+            Promise.all(supersededSends.map((send) => send.done.catch(() => {}))),
+            STOP_CLEANUP_TIMEOUT_MS,
+            "等待发送请求超时",
+          );
+        } catch {
+          sendsSettled = false;
+        }
         const lateTargets = new Set<string>();
         for (const send of supersededSends) {
           if (send.accepted && send.sessionId) lateTargets.add(send.sessionId);
         }
-        await abortTargets(lateTargets);
+        const lateErrors = await abortTargets(lateTargets);
+        if (lateErrors.length > 0) notifyAbortErrors(lateErrors, "停止清理失败");
+        if (!sendsSettled) {
+          useOmniWorkbenchStore
+            .getState()
+            .notify("停止清理超时，稍后可能需要再次停止", "warn");
+        }
+        if (initialErrors.length > 0) notifyAbortErrors(initialErrors, "停止请求失败");
+      } catch (err) {
+        // Background cleanup must never reject into an unhandled promise.
+        const message = err instanceof Error ? err.message : String(err);
+        useOmniWorkbenchStore.getState().notify(`停止清理失败: ${message}`, "error");
       } finally {
         if (request && omniStreamControl.abortInFlight === request) {
           omniStreamControl.abortInFlight = null;

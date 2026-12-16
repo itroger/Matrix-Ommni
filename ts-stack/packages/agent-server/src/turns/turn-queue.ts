@@ -151,8 +151,15 @@ interface QueuedTurn {
   enqueuedAtMs: number;
   /** True when the turn waited behind an active/queued turn before executing. */
   wasQueued: boolean;
+  /**
+   * True once the turn is durably accepted and safe to expose in session
+   * snapshots / execute. Durable turns stay false while their insert is pending.
+   */
+  ready: boolean;
   /** Queue position captured at push time for deferred `onTurnQueued` emission. */
   queuedPosition?: number;
+  /** Resolves the ordered queued-event chain entry once persistence settles. */
+  resolveQueuedEvent?: (emit: boolean) => void;
   /** Optional per-turn overrides (used for OpenCode session.command / session.skill). */
   appendUserMessageOverride?: (session: Session) => Promise<void>;
   runTurnOverride?: (
@@ -232,6 +239,11 @@ export class SessionTurnQueue {
   private lastEnqueuedAtMs = 0;
   /** Blocks new durable enqueues until startup crash recovery has restored old turns. */
   private recoveryBarrier: Promise<void> | null = null;
+  /** Global stop counter + per-session last stop, used to cancel recovery/enqueue races. */
+  private stopSequence = 0;
+  private readonly lastSessionStopSeq = new Map<string, number>();
+  /** Serializes deferred `onTurnQueued` broadcasts in arrival order per session. */
+  private readonly queuedEventChains = new Map<string, Promise<void>>();
 
   constructor(
     private readonly deps: TurnQueueDeps,
@@ -333,9 +345,23 @@ export class SessionTurnQueue {
     // Requests arriving while a restart is still restoring previously accepted
     // queued turns must wait, so recovered turns keep their place at the front.
     if (this.recoveryBarrier) {
+      const stopSeqAtWait = this.lastSessionStopSeq.get(session.id) ?? 0;
       await this.recoveryBarrier;
-      if (admission?.cancelled || this.stopping.has(session.id)) {
+      if (
+        admission?.cancelled ||
+        this.stopping.has(session.id) ||
+        (this.lastSessionStopSeq.get(session.id) ?? 0) !== stopSeqAtWait
+      ) {
         return { accepted: false, messageId: assistantMessageId };
+      }
+      // Concurrent retries that all waited on the recovery barrier must
+      // re-check the in-flight map; otherwise both would write a duplicate row.
+      if (dedupKey) {
+        const inflightAfterRecovery = this.inflightRequests.get(dedupKey);
+        if (inflightAfterRecovery) {
+          const res = await inflightAfterRecovery;
+          return { ...res, deduplicated: true };
+        }
       }
     }
 
@@ -352,6 +378,7 @@ export class SessionTurnQueue {
     const turn = this.pushToQueue(session.id, input, assistantMessageId, {
       prepared,
       enqueuedAtMs,
+      ready: false,
       // Do not broadcast a queued bubble until durable persistence succeeds;
       // otherwise a failed insert leaves clients with a ghost optimistic entry.
       deferQueuedEvent: true,
@@ -395,22 +422,18 @@ export class SessionTurnQueue {
         ) {
           turn.dropped = true;
           this.removeQueuedTurn(session.id, turn);
-          if (persistedMessageId && this.deps.dropQueuedMessages) {
-            await this.deps.dropQueuedMessages(session.id, [persistedMessageId]).catch(() => {});
+          if (persistedMessageId) {
+            await this.cancelPersistedTurns(session.id, [persistedMessageId]);
           }
           settlePrepared({ run: false });
           return { accepted: false, messageId: assistantMessageId };
         }
 
         turn.persistedMessageId = persistedMessageId;
-        if (turn.wasQueued) {
-          this.deps.onTurnQueued?.(session.id, {
-            messageId: assistantMessageId,
-            content: input.content,
-            platform: input.platform,
-            position: turn.queuedPosition ?? 1,
-          });
-        }
+        turn.ready = true;
+        // Emit through the per-session chain so concurrent inserts that finish
+        // out of order still broadcast turn.queued in arrival FIFO order.
+        turn.resolveQueuedEvent?.(true);
         settlePrepared({ run: true, persistedMessageId });
         return { accepted: true, messageId: assistantMessageId };
       } catch (err) {
@@ -471,6 +494,7 @@ export class SessionTurnQueue {
       return { recoveredQueued: 0, markedInterrupted: 0 };
     }
 
+    const recoveryStartStopSeq = this.stopSequence;
     const pending = [...(await this.deps.listPendingTurnMessages())].sort((a, b) => {
       return pendingEnqueuedAtMs(a) - pendingEnqueuedAtMs(b);
     });
@@ -496,6 +520,14 @@ export class SessionTurnQueue {
       }
 
       if (turnState === "queued") {
+        // A stop/abort/delete issued after recovery started supersedes any
+        // queued rows not yet restored. Cancel them durably instead of
+        // re-enqueueing them after the stop finishes.
+        if ((this.lastSessionStopSeq.get(msg.sessionId) ?? 0) > recoveryStartStopSeq) {
+          await this.cancelPersistedTurns(msg.sessionId, [msg.id]);
+          continue;
+        }
+
         const recoveredInput: SendMessageRequest = {
           content: msg.content,
           platform: msg.platform ?? "web",
@@ -545,6 +577,7 @@ export class SessionTurnQueue {
   }
 
   private removeQueuedTurn(sessionId: string, turn: QueuedTurn): void {
+    turn.resolveQueuedEvent?.(false);
     const queue = this.queued.get(sessionId);
     if (!queue) return;
     const index = queue.indexOf(turn);
@@ -561,6 +594,7 @@ export class SessionTurnQueue {
       persistedMessageId?: string;
       enqueuedAtMs?: number;
       prepared?: Promise<PreparedTurn>;
+      ready?: boolean;
       deferQueuedEvent?: boolean;
     },
   ): QueuedTurn {
@@ -575,12 +609,41 @@ export class SessionTurnQueue {
       abortController: new AbortController(),
       enqueuedAtMs: options?.enqueuedAtMs ?? this.nextEnqueuedAtMs(),
       wasQueued,
+      ready: options?.ready ?? true,
     };
     queue.push(turn);
     this.queued.set(sessionId, queue);
     if (wasQueued) {
       turn.queuedPosition = queue.length;
-      if (!options?.deferQueuedEvent) {
+      if (options?.deferQueuedEvent) {
+        let resolveEvent!: (emit: boolean) => void;
+        const eventReady = new Promise<boolean>((resolve) => {
+          resolveEvent = resolve;
+        });
+        turn.resolveQueuedEvent = resolveEvent;
+        const previous = this.queuedEventChains.get(sessionId) ?? Promise.resolve();
+        let chain!: Promise<void>;
+        chain = previous
+          .then(async () => {
+            const emit = await eventReady;
+            if (!emit || turn.dropped) return;
+            const currentQueue = this.queued.get(sessionId);
+            const index = currentQueue?.indexOf(turn) ?? -1;
+            this.deps.onTurnQueued?.(sessionId, {
+              messageId: assistantMessageId,
+              content: input.content,
+              platform: input.platform,
+              position: index >= 0 ? index + 1 : (turn.queuedPosition ?? 1),
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (this.queuedEventChains.get(sessionId) === chain) {
+              this.queuedEventChains.delete(sessionId);
+            }
+          });
+        this.queuedEventChains.set(sessionId, chain);
+      } else {
         this.deps.onTurnQueued?.(sessionId, {
           messageId: assistantMessageId,
           content: input.content,
@@ -620,6 +683,7 @@ export class SessionTurnQueue {
       abortController: new AbortController(),
       enqueuedAtMs: this.nextEnqueuedAtMs(),
       wasQueued,
+      ready: true,
       appendUserMessageOverride: handlers.appendUserMessage,
       runTurnOverride: handlers.runTurn,
     });
@@ -643,12 +707,17 @@ export class SessionTurnQueue {
     platform: SendMessageRequest["platform"];
     enqueuedAt: string;
   }> {
-    return (this.queued.get(sessionId) ?? []).map((turn) => ({
-      messageId: turn.assistantMessageId,
-      content: turn.input.content,
-      platform: turn.input.platform,
-      enqueuedAt: new Date(turn.enqueuedAtMs).toISOString(),
-    }));
+    return (this.queued.get(sessionId) ?? [])
+      .filter(
+        (turn) =>
+          turn.ready && !turn.dropped && !turn.abortController.signal.aborted,
+      )
+      .map((turn) => ({
+        messageId: turn.assistantMessageId,
+        content: turn.input.content,
+        platform: turn.input.platform,
+        enqueuedAt: new Date(turn.enqueuedAtMs).toISOString(),
+      }));
   }
 
   /** Stops the active turn (if any) and drops all queued follow-ups. */
@@ -668,6 +737,8 @@ export class SessionTurnQueue {
     // Synchronously supersede send requests that arrived before this stop.
     // Sends that arrive afterwards are admitted only after the stop settles.
     this.cancelAdmissions(sessionId);
+    this.stopSequence += 1;
+    this.lastSessionStopSeq.set(sessionId, this.stopSequence);
     // A user that just pressed "stop" often immediately presses "regenerate":
     // wait for the in-flight stop to finish instead of failing with 409.
     await this.waitForStopToSettle(sessionId);
@@ -692,29 +763,88 @@ export class SessionTurnQueue {
     }
   }
 
+  /**
+   * Cancels persisted queued rows. Prefer deletion, fall back to marking them
+   * `cancelled` so a stop never silently leaves resurrectable queued rows.
+   */
+  private async cancelPersistedTurns(sessionId: string, messageIds: string[]): Promise<void> {
+    if (messageIds.length === 0) return;
+    let dropError: unknown;
+    if (this.deps.dropQueuedMessages) {
+      try {
+        await this.deps.dropQueuedMessages(sessionId, messageIds);
+        return;
+      } catch (err) {
+        dropError = err;
+      }
+    }
+    if (this.deps.markTurnState) {
+      try {
+        const cancelledAt = new Date().toISOString();
+        for (const messageId of messageIds) {
+          await this.deps.markTurnState(messageId, "cancelled", { cancelledAt });
+        }
+        return;
+      } catch (markError) {
+        throw dropError ?? markError;
+      }
+    }
+    if (dropError) throw dropError;
+  }
+
+  private async reportTurnError(sessionId: string, err: unknown): Promise<void> {
+    try {
+      await this.deps.onTurnError(sessionId, err);
+    } catch {
+      // Never let error reporting break queue cleanup.
+    }
+  }
+
+  private async markPersistedTurnFinalState(
+    turn: QueuedTurn,
+    state: DurableTurnState,
+    extraMetadata?: Record<string, unknown>,
+  ): Promise<void> {
+    if (!turn.persistedMessageId || !this.deps.markTurnState) return;
+    try {
+      await this.deps.markTurnState(turn.persistedMessageId, state, extraMetadata);
+    } catch (err) {
+      await this.reportTurnError(turn.sessionId, err);
+    }
+  }
+
   private async stopActive(sessionId: string): Promise<boolean> {
     // Drop pending follow-ups first so the active turn's completion handler
     // cannot immediately start another turn while we are stopping.
     const dropped = this.queued.get(sessionId) ?? [];
     const droppedQueuedTurns = dropped.length > 0;
+    let cancelError: unknown;
     if (droppedQueuedTurns) {
       this.queued.delete(sessionId);
       for (const turn of dropped) {
         turn.dropped = true;
         turn.abortController.abort();
+        turn.resolveQueuedEvent?.(false);
       }
       const persistedIds = dropped
         .map((turn) => turn.persistedMessageId)
         .filter((id): id is string => typeof id === "string" && id.length > 0);
-      if (persistedIds.length > 0 && this.deps.dropQueuedMessages) {
-        await this.deps.dropQueuedMessages(sessionId, persistedIds).catch(() => {});
+      try {
+        await this.cancelPersistedTurns(sessionId, persistedIds);
+      } catch (err) {
+        cancelError = err;
+      } finally {
+        // Drop matching optimistic bubbles on connected clients even if the
+        // durable cleanup failed; the error is still surfaced to the caller.
+        this.deps.onQueueCleared?.(sessionId, dropped.length);
       }
-      // Drop matching optimistic bubbles on connected clients.
-      this.deps.onQueueCleared?.(sessionId, dropped.length);
     }
 
     const active = this.active.get(sessionId);
-    if (!active) return droppedQueuedTurns;
+    if (!active) {
+      if (cancelError) throw cancelError;
+      return droppedQueuedTurns;
+    }
 
     active.abortController.abort();
     // Engines normally settle within ~1s of the abort signal, but a stuck
@@ -735,6 +865,7 @@ export class SessionTurnQueue {
     if (this.active.get(sessionId)?.abortController === active.abortController) {
       this.active.delete(sessionId);
     }
+    if (cancelError) throw cancelError;
     return true;
   }
 
@@ -807,15 +938,15 @@ export class SessionTurnQueue {
 
     const session = await this.deps.getSession(turn.sessionId);
     if (!session) {
-      if (turn.persistedMessageId && this.deps.dropQueuedMessages) {
-        await this.deps.dropQueuedMessages(turn.sessionId, [turn.persistedMessageId]).catch(() => {});
+      if (turn.persistedMessageId) {
+        await this.cancelPersistedTurns(turn.sessionId, [turn.persistedMessageId]).catch((err) =>
+          this.reportTurnError(turn.sessionId, err),
+        );
       }
       return;
     }
     if (turn.abortController.signal.aborted) {
-      if (turn.persistedMessageId && this.deps.markTurnState) {
-        await this.deps.markTurnState(turn.persistedMessageId, "cancelled").catch(() => {});
-      }
+      await this.markPersistedTurnFinalState(turn, "cancelled");
       return;
     }
 
@@ -829,9 +960,7 @@ export class SessionTurnQueue {
       await this.deps.appendUserMessage(session, turn.input, turn.assistantMessageId);
     }
     if (turn.abortController.signal.aborted) {
-      if (turn.persistedMessageId && this.deps.markTurnState) {
-        await this.deps.markTurnState(turn.persistedMessageId, "cancelled").catch(() => {});
-      }
+      await this.markPersistedTurnFinalState(turn, "cancelled");
       return;
     }
 
@@ -846,27 +975,19 @@ export class SessionTurnQueue {
           turn.abortController.signal,
         );
       }
-      if (turn.persistedMessageId && this.deps.markTurnState) {
-        const finalState: DurableTurnState = turn.abortController.signal.aborted
-          ? "cancelled"
-          : "completed";
-        await this.deps
-          .markTurnState(turn.persistedMessageId, finalState, {
-            completedAt: new Date().toISOString(),
-          })
-          .catch(() => {});
-      }
+      const finalState: DurableTurnState = turn.abortController.signal.aborted
+        ? "cancelled"
+        : "completed";
+      await this.markPersistedTurnFinalState(turn, finalState, {
+        completedAt: new Date().toISOString(),
+      });
     } catch (err) {
-      if (turn.persistedMessageId && this.deps.markTurnState) {
-        const finalState: DurableTurnState = turn.abortController.signal.aborted
-          ? "cancelled"
-          : "failed";
-        await this.deps
-          .markTurnState(turn.persistedMessageId, finalState, {
-            completedAt: new Date().toISOString(),
-          })
-          .catch(() => {});
-      }
+      const finalState: DurableTurnState = turn.abortController.signal.aborted
+        ? "cancelled"
+        : "failed";
+      await this.markPersistedTurnFinalState(turn, finalState, {
+        completedAt: new Date().toISOString(),
+      });
       throw err;
     }
   }
