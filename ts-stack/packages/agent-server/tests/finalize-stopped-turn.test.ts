@@ -86,6 +86,88 @@ describe("createStoppedTurnFinalizer", () => {
     expect(bus.getActiveStream("session-1")).toBeNull();
   });
 
+  test("delayed cleanup for turn A never clears turn B's live snapshot", async () => {
+    const bus = new SSEEventBus();
+    bus.emit("session-3", "message.started", {
+      messageId: "message-A",
+      engine: "mastra",
+      modelId: "gemma-4",
+    });
+    bus.emit("session-3", "message.part.delta", {
+      messageId: "message-A",
+      partId: "part-a",
+      kind: "text",
+      delta: "old partial",
+    });
+
+    let releaseGetSession!: () => void;
+    const getSessionGate = new Promise<void>((resolve) => {
+      releaseGetSession = resolve;
+    });
+    const store = {
+      getSession: async (id: string) => {
+        await getSessionGate;
+        return fakeSession(id);
+      },
+      appendMessage: async (input: Record<string, unknown>) => input,
+    } as unknown as MatrixPostgresStore;
+
+    const finalize = createStoppedTurnFinalizer({
+      bus,
+      store,
+      discardPartialOnStop: new Set(),
+    });
+    // Simulate turn A's cleanup timing out while awaiting the database, then
+    // a newer turn B starting and establishing its own live snapshot.
+    const oldCleanup = finalize("session-3", "message-A");
+    bus.emit("session-3", "message.started", {
+      messageId: "message-B",
+      engine: "mastra",
+      modelId: "gemma-4",
+    });
+    bus.emit("session-3", "message.part.delta", {
+      messageId: "message-B",
+      partId: "part-b",
+      kind: "text",
+      delta: "new answer",
+    });
+
+    releaseGetSession();
+    await oldCleanup;
+
+    const snapshot = bus.getActiveStream("session-3");
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.messageId).toBe("message-B");
+    expect(snapshot?.content).toBe("new answer");
+  });
+
+  test("mismatched messageId cleanup leaves the current turn snapshot untouched", async () => {
+    const bus = new SSEEventBus();
+    bus.emit("session-4", "message.started", {
+      messageId: "message-B",
+      engine: "mastra",
+      modelId: "gemma-4",
+    });
+    let appendCalls = 0;
+    const store = {
+      getSession: async (id: string) => fakeSession(id),
+      appendMessage: async () => {
+        appendCalls += 1;
+        return {};
+      },
+    } as unknown as MatrixPostgresStore;
+    const finalize = createStoppedTurnFinalizer({
+      bus,
+      store,
+      discardPartialOnStop: new Set(),
+    });
+
+    await finalize("session-4", "message-A");
+
+    expect(appendCalls).toBe(0);
+    expect(bus.getActiveStream("session-4")?.messageId).toBe("message-B");
+  });
+
   test("discards partial output when delete/truncate owns the stop", async () => {
     const bus = new SSEEventBus();
     bus.emit("session-2", "message.started", {

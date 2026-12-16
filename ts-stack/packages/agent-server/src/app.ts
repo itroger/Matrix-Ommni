@@ -381,7 +381,7 @@ export function createAgentServer(config = loadCoreConfig()): AgentServerRuntime
         recoverable: true,
       });
     },
-    onSessionIdle: (sessionId) => finalizeStoppedTurn(sessionId),
+    onSessionIdle: (sessionId, messageId) => finalizeStoppedTurn(sessionId, messageId),
     // Queue lifecycle: the user message of a queued turn is persisted only
     // when the turn starts executing, so clients need explicit events to keep
     // their optimistic bubble, stay "running" between turns, and clean up

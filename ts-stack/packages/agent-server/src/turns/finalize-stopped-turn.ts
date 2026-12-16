@@ -15,13 +15,20 @@ export interface FinalizeStoppedTurnDeps {
  */
 export function createStoppedTurnFinalizer(
   deps: FinalizeStoppedTurnDeps,
-): (sessionId: string) => Promise<void> {
+): (sessionId: string, messageId?: string) => Promise<void> {
   const { bus, store, discardPartialOnStop } = deps;
 
-  return async (sessionId: string): Promise<void> => {
+  return async (sessionId: string, messageId?: string): Promise<void> => {
+    const snapshot = bus.getActiveStream(sessionId);
+    // Identity guard for delayed cleanup: once a stop callback times out the
+    // queue may start a newer turn B before this callback resumes. Only touch
+    // the snapshot of the turn being stopped and only clear that same turn's
+    // snapshot in finally, never B's.
+    const guardMessageId = messageId ?? snapshot?.messageId;
+    const snapshotMatches =
+      snapshot !== null && (messageId === undefined || snapshot.messageId === messageId);
     try {
-      const snapshot = bus.getActiveStream(sessionId);
-      if (snapshot && !discardPartialOnStop.has(sessionId)) {
+      if (snapshot && snapshotMatches && !discardPartialOnStop.has(sessionId)) {
         const hasPartial =
           snapshot.content.trim().length > 0 ||
           snapshot.reasoning.trim().length > 0 ||
@@ -104,7 +111,7 @@ export function createStoppedTurnFinalizer(
       // Best-effort: abort/delete must still release the session if the DB is
       // unavailable or the session vanished mid-flight.
     } finally {
-      bus.clearActiveStream(sessionId);
+      bus.clearActiveStream(sessionId, guardMessageId);
     }
   };
 }

@@ -45,7 +45,7 @@ export interface TurnQueueDeps {
    * Runs once a session has no active turn (abort/delete/truncate). May persist
    * a partial answer, so the queue awaits it before letting maintenance run.
    */
-  onSessionIdle: (sessionId: string) => void | Promise<void>;
+  onSessionIdle: (sessionId: string, messageId?: string) => void | Promise<void>;
   /**
    * Fired when a prompt is accepted but queued behind the active turn. The
    * user message is NOT persisted yet, so clients must keep (or create) an
@@ -907,7 +907,7 @@ export class SessionTurnQueue {
       activeError = active.turn.cancelError ?? active.turn.finalStateError;
     } finally {
       try {
-        await this.runSessionIdleWithTimeout(sessionId);
+        await this.runSessionIdleWithTimeout(sessionId, active.messageId);
       } finally {
         this.stopping.delete(sessionId);
         this.startNext(sessionId);
@@ -939,6 +939,7 @@ export class SessionTurnQueue {
     if (this.stopping.has(sessionId)) throw new SessionBusyError(sessionId);
     this.stopping.add(sessionId);
 
+    const activeMessageId = this.active.get(sessionId)?.messageId;
     try {
       const aborted = await this.stopActive(sessionId);
       const value = await fn(aborted);
@@ -964,7 +965,7 @@ export class SessionTurnQueue {
       // only release it after maintenance has finished. Always unblock the
       // session even if the idle hook fails or its database write hangs.
       try {
-        await this.runSessionIdleWithTimeout(sessionId);
+        await this.runSessionIdleWithTimeout(sessionId, activeMessageId);
       } finally {
         this.stopping.delete(sessionId);
       }
@@ -1046,9 +1047,9 @@ export class SessionTurnQueue {
     }
   }
 
-  private async runSessionIdleWithTimeout(sessionId: string): Promise<void> {
+  private async runSessionIdleWithTimeout(sessionId: string, messageId?: string): Promise<void> {
     await this.withStopTimeout(
-      Promise.resolve().then(() => this.deps.onSessionIdle(sessionId)),
+      Promise.resolve().then(() => this.deps.onSessionIdle(sessionId, messageId)),
       this.abortGraceMs,
       `Stop timed out during session idle cleanup for ${sessionId}`,
     );

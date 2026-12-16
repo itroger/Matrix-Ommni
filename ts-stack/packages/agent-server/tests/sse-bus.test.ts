@@ -148,6 +148,18 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     expect(bus.getActiveStream("sess-abort")).toBeNull();
   });
 
+  test("clearActiveStream with messageId never deletes a newer turn's snapshot", () => {
+    const bus = new SSEEventBus();
+    bus.emit("sess-guard", "message.started", {
+      messageId: "m-new",
+      engine: "mastra",
+    });
+    bus.clearActiveStream("sess-guard", "m-old");
+    expect(bus.getActiveStream("sess-guard")?.messageId).toBe("m-new");
+    bus.clearActiveStream("sess-guard", "m-new");
+    expect(bus.getActiveStream("sess-guard")).toBeNull();
+  });
+
   test("replays newer events when Last-Event-ID is a heartbeat id absent from history", () => {
     const bus = new SSEEventBus(50);
     // Heartbeats call nextEventId() but are written straight to the stream, so

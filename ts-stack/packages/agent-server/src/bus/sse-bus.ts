@@ -155,7 +155,16 @@ export class SSEEventBus {
     };
   }
 
-  clearActiveStream(sessionId: string): void {
+  /**
+   * Drops the live snapshot for a session. When `messageId` is supplied, only
+   * a snapshot belonging to that turn is removed: a delayed cleanup for an old
+   * turn that timed out must never delete a newer turn's snapshot.
+   */
+  clearActiveStream(sessionId: string, messageId?: string): void {
+    if (messageId !== undefined) {
+      const snap = this.activeStreams.get(sessionId);
+      if (!snap || snap.messageId !== messageId) return;
+    }
     this.activeStreams.delete(sessionId);
   }
 

@@ -93,8 +93,9 @@ function setup(
     onTurnError: (sessionId, err) => {
       events.push(`error:${sessionId}:${err instanceof Error ? err.message : String(err)}`);
     },
-    onSessionIdle: (sessionId) => {
+    onSessionIdle: (sessionId, messageId) => {
       events.push(`idle:${sessionId}`);
+      events.push(`idleMessage:${sessionId}:${messageId ?? ""}`);
     },
     onTurnQueued: (sessionId, info) => {
       events.push(`queued:${sessionId}:${info.messageId}:${info.content}:${info.position}`);
@@ -146,6 +147,7 @@ describe("SessionTurnQueue", () => {
     await expect(queue.abort("sess-1")).resolves.toBe(true);
 
     expect(events).toContain("idle:sess-1");
+    expect(events).toContain("idleMessage:sess-1:m-a");
     expect(events).not.toContain("user:b");
     expect(events).not.toContain("start:b");
     expect(queue.hasPendingTurns("sess-1")).toBe(false);
