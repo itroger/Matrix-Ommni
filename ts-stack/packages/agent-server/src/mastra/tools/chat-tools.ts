@@ -1,12 +1,13 @@
 import { createTool, type Tool } from "@mastra/core/tools";
-import { z } from "zod";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import { z } from "zod";
+import type { TurnDeadline } from "../../engines/turn-deadline.ts";
+import { wrapToolModelOutput } from "../../mastra/compat/token-limiter.ts";
 import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
-import { wrapToolModelOutput, type MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
+import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
 import type { MatrixWorkflowEngine } from "../../workflows/mastra-workflows.ts";
-import type { TurnDeadline } from "../../engines/turn-deadline.ts";
 
 /**
  * Inline payload strings larger than this are stripped from the value returned
@@ -44,9 +45,7 @@ export function condenseToolResultForModel(result: unknown): unknown {
  * `requireApproval` flags and `toModelOutput` condensing — no per-turn
  * `createTool()` re-wrapping.
  */
-export function getMCPCoreTools(
-  mcpHub: MatrixMCPHub,
-): Record<string, Tool<any, any, any, any>> {
+export function getMCPCoreTools(mcpHub: MatrixMCPHub): Record<string, Tool<any, any, any, any>> {
   if (typeof mcpHub.getAgentTools === "function") {
     return mcpHub.getAgentTools({
       toModelOutput: (result) => wrapToolModelOutput(condenseToolResultForModel(result)),

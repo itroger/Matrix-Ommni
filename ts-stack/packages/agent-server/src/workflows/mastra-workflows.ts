@@ -1,18 +1,14 @@
 import type { Mastra } from "@mastra/core";
-import { Agent } from "@mastra/core/agent";
-import type { ResolvedModel } from "@matrix-agent/core-infra";
-import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
 import { createContextCollectorSubWorkflow } from "./context-collector.ts";
 import { createDailyBriefingWorkflow } from "./daily-briefing.ts";
 import { createIterativeResearchWorkflow } from "./iterative-research.ts";
 import { createMemoryArchiveSubWorkflow } from "./memory-archive.ts";
+import { registerMatrixWorkflows } from "./register.ts";
 import {
-  extractWorkflowRunOutcome,
-  persistWorkflowOutputToMemory,
-  resolveWorkflowWorkspace,
+  resumeMastraWorkflow,
+  startMastraWorkflow,
   type WorkflowDeps,
   type WorkflowRunOutcome,
-  type WorkflowRuntimeHelpers,
 } from "./shared.ts";
 import { createWorkspaceAuditWorkflow } from "./workspace-audit.ts";
 
@@ -27,88 +23,34 @@ export {
 };
 
 /**
- * Registers Matrix business workflows (`daily-briefing`, `workspace-audit`,
- * `iterative-research`) and reusable sub-workflows (`context-collector`,
- * `memory-archive`) directly on the unified `Mastra` instance.
+ * Thin Matrix facade over native Mastra workflows.
  *
- * Listing, streaming, watching, and run persistence are handled natively by
- * Mastra (`mastra.getWorkflow()`, `run.stream()`, `run.resumeStream()`,
- * `workflow.listWorkflowRuns()`, and `@mastra/hono` `/api/mastra/workflows/*`).
+ * Registration, persistence, listing, streaming, and resuming are owned by
+ * Mastra (`mastra.addWorkflow`, `getWorkflow().createRun()`, `@mastra/hono`
+ * `/api/mastra/workflows/*`). This class only registers Matrix's business
+ * workflows once and returns the summarized Matrix tool/background-task outcome.
  */
 export class MatrixWorkflowEngine {
   private readonly mastra: Mastra;
 
   constructor(deps: WorkflowDeps) {
     this.mastra = deps.mastra;
-
-    // Native Mastra Agent used by workflow steps so LLM calls inherit Mastra
-    // telemetry, tracing, and RequestContext instead of calling raw generateText().
-    const workflowStepAgent = new Agent({
-      id: "matrix-workflow-step-agent",
-      name: "Matrix Workflow Step Agent",
-      instructions: "You are a concise, structured workflow synthesis assistant.",
-      model: ({ requestContext }) => {
-        const ctxModel = requestContext?.get("resolvedModel") as ResolvedModel | undefined;
-        return (ctxModel ?? deps.modelRouter.resolve("local", "chat")).model as any;
-      },
-    });
-    // Public registration API instead of the internal `__registerMastra()` hook.
-    this.mastra.addAgent(workflowStepAgent, "matrixWorkflowStep");
-
-    const runtime: WorkflowRuntimeHelpers = {
-      deps,
-      resolveWorkspace: (rawPath) => resolveWorkflowWorkspace(deps.config, rawPath),
-      generateText: async (resolved, prompt, maxOutputTokens) => {
-        const requestContext = createTypedRequestContext({ resolvedModel: resolved });
-        const res = await workflowStepAgent.generate(prompt, {
-          requestContext,
-          modelSettings: { maxOutputTokens },
-        });
-        return (res.text ?? "").trim();
-      },
-      persistToMemory: (input) => persistWorkflowOutputToMemory(deps.memoryEngine, input),
-    };
-
-    const contextCollectorSubWorkflow = createContextCollectorSubWorkflow(runtime);
-    const memoryArchiveSubWorkflow = createMemoryArchiveSubWorkflow(runtime);
-
-    this.mastra.addWorkflow(contextCollectorSubWorkflow, "context-collector");
-    this.mastra.addWorkflow(memoryArchiveSubWorkflow, "memory-archive");
-    this.mastra.addWorkflow(
-      createDailyBriefingWorkflow(runtime, contextCollectorSubWorkflow, memoryArchiveSubWorkflow),
-      "daily-briefing",
-    );
-    this.mastra.addWorkflow(
-      createWorkspaceAuditWorkflow(runtime, memoryArchiveSubWorkflow),
-      "workspace-audit",
-    );
-    this.mastra.addWorkflow(
-      createIterativeResearchWorkflow(runtime, memoryArchiveSubWorkflow),
-      "iterative-research",
-    );
+    registerMatrixWorkflows(deps);
   }
 
-  async startWorkflow(
+  startWorkflow(
     workflowId: string,
     inputData: Record<string, unknown>,
   ): Promise<WorkflowRunOutcome> {
-    const wf = this.mastra.getWorkflow(workflowId);
-    const run = await wf.createRun();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const output = await run.start({ inputData: inputData as any });
-    return extractWorkflowRunOutcome(workflowId, run.runId, output);
+    return startMastraWorkflow(this.mastra, workflowId, inputData);
   }
 
-  async resumeWorkflow(
+  resumeWorkflow(
     workflowId: string,
     runId: string,
     stepId: string,
     resumeData: Record<string, unknown>,
   ): Promise<WorkflowRunOutcome> {
-    const wf = this.mastra.getWorkflow(workflowId);
-    const run = await wf.createRun({ runId });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const output = await run.resume({ step: stepId, resumeData: resumeData as any });
-    return extractWorkflowRunOutcome(workflowId, runId, output);
+    return resumeMastraWorkflow(this.mastra, workflowId, runId, stepId, resumeData);
   }
 }

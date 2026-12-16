@@ -1,15 +1,15 @@
 import type { Mastra } from "@mastra/core";
-import { z } from "zod";
 import type {
   CoreConfig,
-  ModelRouter,
   MatrixPostgresStore,
+  ModelRouter,
   ResolvedModel,
 } from "@matrix-agent/core-infra";
 import {
   getAllowedWorkspaceRoots,
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
+import { z } from "zod";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 
@@ -75,10 +75,7 @@ export const ArchiveOutputSchema = z.object({
  * Workflows read directory listings / READMEs / git state, so an unvalidated
  * path would bypass the same boundary enforced by workspace browsing and RAG.
  */
-export function resolveWorkflowWorkspace(
-  config: CoreConfig,
-  rawPath: string | undefined,
-): string {
+export function resolveWorkflowWorkspace(config: CoreConfig, rawPath: string | undefined): string {
   const allowedRoots = getAllowedWorkspaceRoots(config);
   const resolved = resolveWorkspacePathInsideRoots(
     allowedRoots,
@@ -115,6 +112,30 @@ export async function persistWorkflowOutputToMemory(
     .catch(() => false);
 }
 
+export async function startMastraWorkflow(
+  mastra: Mastra,
+  workflowId: string,
+  inputData: Record<string, unknown>,
+): Promise<WorkflowRunOutcome> {
+  const run = await mastra.getWorkflow(workflowId).createRun();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const output = await run.start({ inputData: inputData as any });
+  return extractWorkflowRunOutcome(workflowId, run.runId, output);
+}
+
+export async function resumeMastraWorkflow(
+  mastra: Mastra,
+  workflowId: string,
+  runId: string,
+  stepId: string,
+  resumeData: Record<string, unknown>,
+): Promise<WorkflowRunOutcome> {
+  const run = await mastra.getWorkflow(workflowId).createRun({ runId });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const output = await run.resume({ step: stepId, resumeData: resumeData as any });
+  return extractWorkflowRunOutcome(workflowId, runId, output);
+}
+
 export function extractWorkflowRunOutcome(
   workflowId: string,
   runId: string,
@@ -124,9 +145,7 @@ export function extractWorkflowRunOutcome(
   const suspendedSteps: string[][] | undefined = Array.isArray(output?.suspended)
     ? output.suspended
     : undefined;
-  const suspendedStepId = Array.isArray(suspendedSteps?.[0])
-    ? suspendedSteps[0][0]
-    : undefined;
+  const suspendedStepId = Array.isArray(suspendedSteps?.[0]) ? suspendedSteps[0][0] : undefined;
   const suspendPayload = suspendedStepId
     ? (output?.steps?.[suspendedStepId]?.suspendPayload as Record<string, unknown> | undefined)
     : undefined;

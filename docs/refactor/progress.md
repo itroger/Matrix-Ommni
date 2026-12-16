@@ -218,3 +218,26 @@ Last updated: 2026-12-17
   - **实际改动**: 增加 `turnPhaseScheduling` 场景，模拟推理→审批→工具→推理，验证审批与工具期间第二请求可进入；保留队列调度开销、六级顺序、实时 TTFT/tok-s、嵌入吞吐基准。
   - **验证命令**: `cd ts-stack && bun run scripts/benchmark-mlx.ts --json`
   - **验证结果**: 通过；Apple M4 Pro 24GB 上 1,000 任务队列开销约 `1.05ms`，审批/工具期间第二推理请求延迟约 `5.7ms`；本地文本/嵌入服务未启动时实时指标如实标注 `unmeasured`。
+
+## 第三阶段 - 减少 Mastra 重复封装
+
+- [x] 简化 `MastraChatEngine`
+  - **修改文件**: `ts-stack/packages/agent-server/src/engines/mastra-engine.ts`, `engines/turn-stream.ts`, `engines/turn-toolsets.ts`
+  - **实际改动**: 将流式输出平滑、工具审批恢复循环迁移至 `consumeStreamWithApprovals`，将 MCP/工作区/OpenCode 工具集构建迁移至 `buildTurnToolsets`；`MastraChatEngine` 只保留 Agent 单例构造、模型解析与回合编排（493L → 407L）。
+- [x] 简化 `MatrixWorkflowEngine`
+  - **修改文件**: `ts-stack/packages/agent-server/src/workflows/mastra-workflows.ts`, `workflows/register.ts`, `workflows/shared.ts`
+  - **实际改动**: 工作流/子工作流与 step Agent 注册提取至 `registerMatrixWorkflows`，`start/resume` 统一复用 `startMastraWorkflow`/`resumeMastraWorkflow`，引擎类缩减为 56 行薄适配层。
+- [x] 拆分 `MatrixMemoryEngine`
+  - **修改文件**: `ts-stack/packages/agent-server/src/memory/mastra-memory.ts`, `memory/memory-config.ts`, `memory/memory-mappers.ts`, `memory/memory-types.ts`
+  - **实际改动**: 将 `@mastra/memory` 实例/存储配置、Input Processor 链与状态快照拆至 `memory-config.ts`，DTO/消息映射拆至 `memory-mappers.ts`，常量与类型拆至 `memory-types.ts`；原入口保留全部导出兼容（924L → 447L）。
+- [x] 拆分 `MatrixRagEngine`
+  - **修改文件**: `ts-stack/packages/agent-server/src/rag/mastra-rag.ts`, `rag/rag-types.ts`, `rag/rag-chunking.ts`, `rag/rag-embeddings.ts`, `rag/rag-files.ts`, `rag/rag-ingestion.ts`, `rag/rag-graph-index.ts`, `rag/rag-rerank.ts`
+  - **实际改动**: 按职责拆分为类型契约、`MDocument` 分块与抽取、Embedding、文件路径安全与遍历、写入编排与版本切换、GraphRAG 索引状态、Rerank；原入口保留全部公共导出，并保持 `@mastra/rag`/`@mastra/pg` 原生能力调用不变（1545L → 634L）。
+- [x] 审查 Guardrails、Evals、Network 封装
+  - **修改文件**: `ts-stack/packages/agent-server/src/guardrails/mastra-guardrails.ts`, `guardrails/guardrail-processors.ts`, `guardrails/guardrail-types.ts`, `evals/mastra-evals.ts`, `evals/eval-records.ts`, `evals/eval-types.ts`, `network/mastra-network.ts`, `network/network-suite.ts`, `network/network-runner.ts`, `network/network-types.ts`
+  - **实际改动**: Guardrails 合并 Input/Output 重复 Regex 规则构建并拆分 Processor 工厂与类型；Evals 提取类型、统计与 Mastra `scores` 持久化，并删除无实际行为的 `runWithJudgeGuard` 包装；Network 拆分 Agent 套件构建、流式交互历史收集与类型定义。保留的类均对应 Matrix 独有的配置路由、事件诊断、评估聚合与多智能体交互历史业务。
+- [x] 集中管理 Mastra 兼容逻辑
+  - **修改文件**: `ts-stack/packages/agent-server/src/mastra/compat/index.ts`, `compat/pg-vector.ts`, `compat/token-limiter.ts`, `compat/embedding-model.ts`, `compat/internal-workflow.ts`, `memory/mastra-memory.ts`, `mastra/hub.ts`, `mastra/tools/chat-tools.ts`
+  - **实际改动**: 将 `MatrixPgVector`（`halfvec` 自动选择）、`MatrixTokenLimiter` + 旧 MCP 输出归一化、EmbeddingProvider→Mastra 适配器、`__registerInternalWorkflow`（`scoreTraces`）统一收口至 `src/mastra/compat/`，每个模块注明对应 Mastra 版本限制与升级复查触发条件；旧导入路径保持 re-export 兼容。
+  - **验证命令**: `cd ts-stack/packages/agent-server && bun run typecheck && bun test tests`
+  - **验证结果**: 类型检查通过；`agent-server` 全量 352 pass / 11 skip / 0 fail。

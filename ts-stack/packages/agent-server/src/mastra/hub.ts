@@ -1,14 +1,10 @@
 import { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
-import { scoreTracesWorkflow } from "@mastra/core/evals/scoreTraces";
 import type { ObservabilityEntrypoint } from "@mastra/core/observability";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import type { PostgresStore } from "@mastra/pg";
 import type { CoreConfig } from "@matrix-agent/core-infra";
-import {
-  createMatrixMastraAuth,
-  type MatrixMastraAuthProvider,
-} from "../auth/mastra-auth.ts";
+import { createMatrixMastraAuth, type MatrixMastraAuthProvider } from "../auth/mastra-auth.ts";
 import { createMatrixBackgroundTasksConfig } from "../background-tasks/mastra-background-tasks.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import {
@@ -22,6 +18,7 @@ import {
   createMatrixSchedulesConfig,
   type ScheduleLifecycleRecord,
 } from "../schedules/mastra-schedules.ts";
+import { registerMatrixInternalWorkflows } from "./compat/internal-workflow.ts";
 
 export interface UnifiedMastraDeps {
   config: CoreConfig;
@@ -87,15 +84,7 @@ export function createUnifiedMastra(deps: UnifiedMastraDeps): Mastra {
     },
   });
 
-  // Register Mastra's internal `__batch-scoring-traces` workflow so
-  // `scoreTraces({ scorerId, targets, mastra })` and Mastra Studio's
-  // trace-scoring UI work out of the box. Mastra 1.89 exposes no public API
-  // for this registry — `scoreTraces()` resolves it exclusively through
-  // `__getInternalWorkflow()` — so `__registerInternalWorkflow()` is the only
-  // supported integration point. Re-audit on Mastra upgrades (AGENTS.md Rule 16).
-  if (!mastra.__hasInternalWorkflow(scoreTracesWorkflow.id)) {
-    mastra.__registerInternalWorkflow(scoreTracesWorkflow);
-  }
+  registerMatrixInternalWorkflows(mastra);
 
   return mastra;
 }
@@ -120,9 +109,6 @@ export function registerNetworkAgentsOnMastra(
  * onto the unified `Mastra` runtime so they are accessible in Mastra Studio /
  * Playground, Dataset Experiments, and `@mastra/hono` `/scores` endpoints.
  */
-export function registerScorersOnMastra(
-  mastra: Mastra,
-  evalsEngine: MatrixEvalsEngine,
-): string[] {
+export function registerScorersOnMastra(mastra: Mastra, evalsEngine: MatrixEvalsEngine): string[] {
   return evalsEngine.registerOnMastra(mastra);
 }

@@ -1,0 +1,97 @@
+import type { ToolsetsInput } from "@mastra/core/agent";
+import type { CoreConfig, ResolvedModel } from "@matrix-agent/core-infra";
+import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type { ApprovalGate } from "../approval/gate.ts";
+import type { SSEEventBus } from "../bus/sse-bus.ts";
+import { getMCPCoreTools } from "../mastra/tools/chat-tools.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import { codingTools } from "../workspace/coding-tools.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
+import type { CodingExecutor } from "./coding-executor.ts";
+import { createOpenCodeTools } from "./delegate-opencode-tool.ts";
+import type { TurnDeadline } from "./turn-deadline.ts";
+
+export interface TurnToolsetDeps {
+  config: CoreConfig;
+  approvalGate: ApprovalGate;
+  bus: SSEEventBus;
+  mcpHub: MatrixMCPHub;
+}
+
+/**
+ * Builds the per-turn Mastra toolsets (MCP, code workspace, OpenCode
+ * delegation) and performs chat-workspace initialization if needed.
+ */
+export async function buildTurnToolsets(args: {
+  deps: TurnToolsetDeps;
+  session: Session;
+  input: SendMessageRequest;
+  assistantMessageId: string;
+  tier: ModelTier;
+  resolved: ResolvedModel;
+  resolvedSignal: AbortSignal;
+  signal?: AbortSignal;
+  pupAutoImage: boolean;
+  deadline: TurnDeadline;
+  codeWorkspace?: MatrixChatWorkspaceEngine;
+  chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
+  task?: string;
+  canDelegate: boolean;
+  executor?: CodingExecutor;
+  onDelegated: (executorId: string) => void;
+}): Promise<ToolsetsInput> {
+  const { deps, session, input, codeWorkspace, task, canDelegate, executor } = args;
+  const toolsets: ToolsetsInput =
+    args.pupAutoImage || codeWorkspace ? {} : { mcp: filteredMCPTools(deps.mcpHub) };
+
+  if (Object.keys(toolsets.mcp ?? {}).length === 0) {
+    delete toolsets.mcp;
+  }
+
+  if (codeWorkspace && !(task && canDelegate)) {
+    toolsets.project = codingTools(
+      codeWorkspace.getWorkspace(),
+      codeWorkspace.getBasePath(),
+      session.id,
+      deps.approvalGate,
+      args.resolvedSignal,
+      (diff) =>
+        deps.bus.emit(session.id, "code.diff", {
+          ...diff,
+          messageId: args.assistantMessageId,
+        }),
+    );
+  }
+
+  if (canDelegate && executor && codeWorkspace) {
+    toolsets.delegation = createOpenCodeTools({
+      executor,
+      approvalGate: deps.approvalGate,
+      deadline: args.deadline,
+      signal: args.resolvedSignal,
+      session,
+      workspaceRoot: codeWorkspace.getBasePath(),
+      platform: input.platform,
+      modelTier: args.tier,
+      localModelId: input.localModelId,
+      resolvedModel: args.resolved,
+      assistantMessageId: args.assistantMessageId,
+      explicitTask: task,
+      onDelegated: args.onDelegated,
+    });
+  }
+
+  if (!args.pupAutoImage && !codeWorkspace && args.chatWorkspaceEngine) {
+    await args.chatWorkspaceEngine.ensureInitialized().catch(() => {});
+  }
+
+  return toolsets;
+}
+
+function filteredMCPTools(mcpHub: MatrixMCPHub) {
+  return Object.fromEntries(
+    Object.entries(getMCPCoreTools(mcpHub)).filter(
+      ([name]) => name !== "image_generate" && name !== "image_edit",
+    ),
+  );
+}

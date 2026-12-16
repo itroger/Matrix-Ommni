@@ -1,357 +1,59 @@
 import type { MastraDBMessage } from "@mastra/core/agent";
-import type { StorageThreadType, WorkingMemoryTemplate } from "@mastra/core/memory";
-import {
-  type InputProcessorOrWorkflow,
-  type ProcessLLMRequestArgs,
-  TokenLimiterProcessor,
-  ToolCallFilter,
-} from "@mastra/core/processors";
+import type { WorkingMemoryTemplate } from "@mastra/core/memory";
+import type { InputProcessorOrWorkflow } from "@mastra/core/processors";
 import type { MastraCompositeStore } from "@mastra/core/storage";
-import type { MastraEmbeddingModel, MastraVector } from "@mastra/core/vector";
-import { Memory, type SummarizeConversationResult, type SummarizeModel } from "@mastra/memory";
+import type { MastraVector } from "@mastra/core/vector";
+import type { Memory, SummarizeConversationResult, SummarizeModel } from "@mastra/memory";
 import { PgVector, PostgresStore } from "@mastra/pg";
-import type {
-  CoreConfig,
-  EmbeddingProvider,
-  MatrixPostgresStore,
-  ModelRouter,
-} from "@matrix-agent/core-infra";
+import type { CoreConfig, EmbeddingProvider, ModelRouter } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
-import { MatrixOmEventTracker, type OmEvent, type OmTrackerSnapshot } from "./mastra-om-events.ts";
+import { createMatrixPgVector } from "../mastra/compat/pg-vector.ts";
+import { MatrixOmEventTracker, type OmEvent } from "./mastra-om-events.ts";
+import {
+  buildMatrixMemoryInputProcessors,
+  buildMatrixMemoryStatus,
+  createMatrixMastraStorage,
+  createMatrixMemoryInstance,
+} from "./memory-config.ts";
+import { mapMastraMessageToRecallHit, mapThreadToSummary } from "./memory-mappers.ts";
+import {
+  DEFAULT_WORKING_MEMORY_THREAD_ID,
+  type MatrixMemoryEngineDeps,
+  type MemoryEngineStatus,
+  type MemoryRecallHit,
+  type MemoryThreadSummary,
+} from "./memory-types.ts";
 
-type PromptMessage = ProcessLLMRequestArgs["prompt"][number];
-type PromptPart = Extract<PromptMessage, { role: "assistant" | "tool" }>["content"][number];
-type ToolResult = Extract<PromptPart, { type: "tool-result" }>;
-
-export function wrapToolModelOutput(value: unknown): ToolResult["output"] {
-  if (typeof value === "string") return { type: "text", value };
-  return { type: "json", value: JSON.parse(JSON.stringify(value) ?? "null") };
-}
-
-function normalizeLegacyToolResult<Part extends PromptPart>(part: Part): Part | ToolResult {
-  if (part.type !== "tool-result") return part;
-  const output: unknown = part.output;
-  if (output && typeof output === "object" && "type" in output) {
-    if (output.type === "execution-denied") return part;
-    if ("value" in output) {
-      if (output.type === "json" || output.type === "error-json") return part;
-      if (
-        (output.type === "text" || output.type === "error-text") &&
-        typeof output.value === "string"
-      )
-        return part;
-      if (output.type === "content" && Array.isArray(output.value)) return part;
-    }
-  }
-  // Older MCP history can contain the raw result where Mastra expects an output envelope.
-  return { ...part, output: wrapToolModelOutput(output) };
-}
-
-function countablePromptPart<Part extends PromptPart>(part: Part): Part | ToolResult {
-  if (part.type !== "tool-result") return part;
-  // Mastra 1.89 types this hook as V2, but it also receives V3 denial outputs.
-  const output = part.output as
-    | ToolResult["output"]
-    | { type: "execution-denied"; reason?: string };
-  if (output.type !== "execution-denied") return part;
-  return {
-    ...part,
-    output: { type: "error-text", value: output.reason ?? "Tool execution denied" },
-  };
-}
-
-/**
- * Compatibility subclass of `@mastra/core/processors` `TokenLimiterProcessor`.
- *
- * Verified against `@mastra/core@1.89.0`:
- * - `TokenLimiterProcessor.countPromptMessageTokens()` handles `text`,
- *   `error-text`, `json`, and `error-json` `tool-result` outputs, then falls
- *   through to `for (const entry of part.output.value)` assuming a `content`
- *   array. When V3 `{ type: "execution-denied", reason? }` (no `.value` array)
- *   or legacy unwrapped MCP tool results arrive in prompt history, the native
- *   processor throws `TypeError: part.output.value is not iterable`.
- * - Re-audit on Mastra upgrade (AGENTS.md Rule 16); delete once native
- *   `TokenLimiterProcessor` handles `execution-denied` and legacy results.
- */
-export class MatrixTokenLimiter extends TokenLimiterProcessor {
-  override async processLLMRequest(args: ProcessLLMRequestArgs) {
-    const originals = new Map<PromptMessage, PromptMessage>();
-    function mapParts(
-      message: PromptMessage,
-      transform: typeof countablePromptPart,
-    ): PromptMessage {
-      if (message.role !== "tool" && message.role !== "assistant") return message;
-      // Keep role and content correlated for the provider prompt types.
-      const updated: PromptMessage =
-        message.role === "tool"
-          ? { ...message, content: message.content.map(transform) }
-          : { ...message, content: message.content.map(transform) };
-      return updated.content.every((part, index) => part === message.content[index])
-        ? message
-        : updated;
-    }
-
-    const normalizedPrompt = args.prompt.map((message) =>
-      mapParts(message, normalizeLegacyToolResult),
-    );
-    const prompt = normalizedPrompt.map((message) => {
-      const countableMessage = mapParts(message, countablePromptPart);
-      if (countableMessage === message) return message;
-      originals.set(countableMessage, message);
-      return countableMessage;
-    });
-    const result = await super.processLLMRequest({ ...args, prompt });
-    if (!result?.prompt) {
-      return normalizedPrompt.some((message, index) => message !== args.prompt[index])
-        ? { ...result, prompt: normalizedPrompt }
-        : result;
-    }
-    if (originals.size === 0) return result;
-    return { ...result, prompt: result.prompt.map((message) => originals.get(message) ?? message) };
-  }
-}
-
-/**
- * Structured Working Memory Markdown template used by `@mastra/memory`.
- *
- * Resource-scoped: Mastra automatically injects this template (and its latest
- * populated content) into the agent's system message via the built-in
- * `WorkingMemory` input processor, and exposes `updateWorkingMemory` so the
- * agent keeps it up to date across all conversation threads.
- */
-export const MATRIX_WORKING_MEMORY_TEMPLATE = `# User Profile
-
-## Identity
-- **Name**:
-- **Role / Occupation**:
-- **Location / Timezone**:
-- **Preferred Language**:
-
-## Tech Stack & Workspace
-- **Primary Languages & Frameworks**:
-- **Active Repositories / Projects**:
-- **Preferred Tools & Workflows**:
-
-## Communication & Style Preferences
-- **Response Style**:
-- **Code & Formatting Conventions**:
-
-## Ongoing Goals & Priorities
-- **Current Focus**:
-- **Upcoming Deadlines / Milestones**:
-
-## Key Facts & Decisions
-- **Important Context**:
-`;
-
-/**
- * Anchor thread ID used when reading/writing resource-scoped Working Memory
- * or saving cross-mode notes outside a specific chat session.
- */
-export const DEFAULT_WORKING_MEMORY_THREAD_ID = "matrix-working-memory-anchor";
-
-/** Default tools whose verbose historical payloads are filtered from older steps. */
-export const DEFAULT_FILTERED_TOOLS: readonly string[] = [
-  "image.generate",
-  "image.edit",
-  "rag_ingest_path",
-];
-
-export interface MemoryRecallHit {
-  id: string;
-  sessionId: string | null;
-  threadId: string;
-  role: string;
-  sourceMode: "chat" | "code" | "system";
-  kind: "fact" | "preference" | "decision" | "summary" | "code_context";
-  content: string;
-  importance: number;
-  metadata: Record<string, unknown>;
-  similarity?: number;
-  createdAt: string;
-}
-
-export interface MemoryThreadSummary {
-  id: string;
-  resourceId: string;
-  title?: string;
-  createdAt: string;
-  updatedAt: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface MemoryEngineStatus {
-  engine: "@mastra/memory";
-  storage: string;
-  vector: string;
-  resourceId: string;
-  workingMemory: {
-    enabled: boolean;
-    scope: "resource" | "thread";
-    template: string;
-  };
-  semanticRecall: {
-    enabled: boolean;
-    scope: "resource" | "thread";
-    topK: number;
-    messageRange: { before: number; after: number };
-    threshold: number;
-    embeddingModel: string;
-    embeddingDimensions: number;
-  };
-  processors: {
-    messageHistory: {
-      lastMessages: number;
-      maxTokens: number;
-      atMaxRemoveTokens: number;
-    };
-    toolCallFilter: {
-      filterAfterToolSteps: number;
-      preserveModelOutput: boolean;
-      excludedTools: string[];
-    };
-    tokenLimiter: {
-      defaultLocalLimit: number;
-      defaultCloudLimit: number;
-    };
-  };
-  observationalMemory: {
-    enabled: boolean;
-    scope: "thread" | "resource";
-    messageTokens: number;
-    observationTokens: number;
-    asyncBuffering: boolean;
-    trackedEvents: number;
-  };
-}
-
-export interface MatrixMemoryEngineDeps {
-  config: CoreConfig;
-  embedder: EmbeddingProvider;
-  modelRouter?: ModelRouter;
-  /** Optional shared `pg.Pool` (reused from `MatrixPostgresStore` for `PostgresStore` to avoid opening duplicate pools). */
-  pool?: ReturnType<MatrixPostgresStore["getPool"]>;
-  /** Optional custom storage adapter (defaults to `@mastra/pg` `PostgresStore`). */
-  storage?: MastraCompositeStore | PostgresStore;
-  /** Optional custom vector adapter (defaults to `MatrixPgVector` extending `@mastra/pg` `PgVector`). */
-  vector?: MastraVector<any> | PgVector;
-  /** Optional custom embedder (defaults to `createMastraEmbeddingModel(embedder)`). */
-  mastraEmbedder?: MastraEmbeddingModel<string>;
-}
-
-/**
- * Creates the canonical `@mastra/pg` `PostgresStore` shared by `@mastra/memory`
- * and the unified `Mastra` runtime (workflows, observability, scores, datasets,
- * experiments, schedules, background tasks, channels, Studio / `@mastra/hono`).
- */
-export function createMatrixMastraStorage(
-  config: Pick<CoreConfig, "DATABASE_URL">,
-  pool?: ReturnType<MatrixPostgresStore["getPool"]>,
-): PostgresStore {
-  if (pool) {
-    return new PostgresStore({
-      id: "matrix-mastra-storage",
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      pool: pool as any,
-    });
-  }
-  return new PostgresStore({
-    id: "matrix-mastra-storage",
-    connectionString: config.DATABASE_URL,
-  });
-}
-
-/**
- * Minimal `PgVector` subclass that automatically selects `halfvec` when
- * `dimension > 2000`.
- *
- * Verified against `@mastra/pg@1.40.0`, `@mastra/core@1.89.0`, and
- * `@mastra/memory@1.43.0`:
- * - While `PgVector.createIndex()` natively accepts `vectorType: "halfvec"`,
- *   its default is `"vector"` and `@mastra/core` / `@mastra/memory` internal
- *   semantic-recall and observation index creation calls `vector.createIndex()`
- *   without passing `vectorType`.
- * - PostgreSQL pgvector caps HNSW/IVFFlat indexes on `vector` columns at 2,000
- *   dimensions, whereas `halfvec` supports up to 4,000 dimensions (required for
- *   local EmbeddingGemma-2's 2,304-dim embeddings).
- * - Re-audit on Mastra upgrade (AGENTS.md Rule 16).
- */
-export class MatrixPgVector extends PgVector {
-  override async createIndex(params: Parameters<PgVector["createIndex"]>[0]): Promise<void> {
-    const vectorType = params.vectorType ?? (params.dimension > 2000 ? "halfvec" : "vector");
-    return super.createIndex({
-      ...params,
-      vectorType,
-    });
-  }
-}
-
-/** Creates the shared `@mastra/pg` vector adapter owned by a Matrix runtime. */
-export function createMatrixPgVector(config: Pick<CoreConfig, "DATABASE_URL">): MatrixPgVector {
-  return new MatrixPgVector({
-    id: "matrix-mastra-vector",
-    connectionString: config.DATABASE_URL,
-    pgPoolOptions: {
-      max: 5,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-    },
-  });
-}
-
-/**
- * Adapts Matrix's dual-mode `EmbeddingProvider` (local MLX neural embeddings
- * with zero-dependency local hash fallback) to AI SDK's `EmbeddingModelV2<string>`
- * interface consumed by `@mastra/memory`.
- */
-export function createMastraEmbeddingModel(
-  embedder: EmbeddingProvider,
-  input: "passage" | "query" = "passage",
-): MastraEmbeddingModel<string> {
-  return embedder.asEmbeddingModel(input);
-}
-
-/**
- * Extracts plain text from a `MastraDBMessage`'s v2 content payload.
- */
-export function extractMastraMessageText(message: MastraDBMessage): string {
-  const content = message.content;
-  if (!content) return "";
-  if (typeof content === "string") return content;
-  if (typeof content.content === "string" && content.content.trim().length > 0) {
-    return content.content;
-  }
-  if (Array.isArray(content.parts)) {
-    const pieces: string[] = [];
-    for (const part of content.parts) {
-      if (part && typeof part === "object" && "type" in part) {
-        if (part.type === "text" && "text" in part && typeof part.text === "string") {
-          pieces.push(part.text);
-        }
-      }
-    }
-    return pieces.join("\n").trim();
-  }
-  return "";
-}
+export { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts";
+export { createMatrixPgVector, MatrixPgVector } from "../mastra/compat/pg-vector.ts";
+export { MatrixTokenLimiter, wrapToolModelOutput } from "../mastra/compat/token-limiter.ts";
+export { createMatrixMastraStorage } from "./memory-config.ts";
+export { extractMastraMessageText } from "./memory-mappers.ts";
+export {
+  DEFAULT_FILTERED_TOOLS,
+  DEFAULT_WORKING_MEMORY_THREAD_ID,
+  MATRIX_WORKING_MEMORY_TEMPLATE,
+  type MatrixMemoryEngineDeps,
+  type MemoryEngineStatus,
+  type MemoryRecallHit,
+  type MemoryThreadSummary,
+} from "./memory-types.ts";
 
 /**
  * Unified Memory Engine powered by `@mastra/memory` + `@mastra/pg` +
  * `@mastra/core/processors`.
  *
- * Replaces hand-rolled `MatrixPostgresStore` working-memory & semantic-recall SQL +
- * manual System Prompt concatenation with Mastra's native:
- * - Automatic thread & message history lifecycle (`Memory` + `PostgresStore`)
- * - Structured Working Memory template (`scope: "resource"`, built-in `WorkingMemory` processor & `updateWorkingMemory` tool)
- * - Automatic pgvector Semantic Recall (`MatrixPgVector` + `EmbeddingProvider` V2 adapter)
- * - Input Processor pipeline (`ToolCallFilter`, `TokenLimiterProcessor`)
- * - Native Observational Memory for older-turn condensation
- * - Thread summarization (`Memory.summarizeThread()`)
+ * Matrix-specific responsibilities retained here:
+ * - Owns the derived recall index mirrored from Matrix's primary
+ *   `sessions`/`messages` transcript (`GET /sessions/:id` never reads Mastra).
+ * - Maps Mastra threads/messages to Matrix recall/thread/status DTOs.
  *
- * Transcript ownership: `MatrixPostgresStore`'s `sessions`/`messages` tables are the
- * single primary transcript (API/UI history). Mastra threads/messages are a
- * derived recall index kept in sync here; this engine is never used to serve
- * `GET /sessions/:id`.
+ * All other capabilities are native Mastra:
+ * - Automatic thread & message history lifecycle (`Memory` + `PostgresStore`)
+ * - Structured Working Memory template (`scope: "resource"`)
+ * - Automatic pgvector Semantic Recall
+ * - Input Processor pipeline (`ToolCallFilter`, `MatrixTokenLimiter`)
+ * - Native Observational Memory and thread summarization
  */
 export class MatrixMemoryEngine {
   private readonly config: CoreConfig;
@@ -382,69 +84,14 @@ export class MatrixMemoryEngine {
     this.vector = deps.vector ?? createMatrixPgVector(deps.config);
     this.vectorLabel = deps.vector ? "custom-vector" : "@mastra/pg:MatrixPgVector(halfvec)";
 
-    const maxHistoryTokens = deps.config.MEMORY_MAX_HISTORY_TOKENS;
-    const atMaxRemoveTokens = Math.max(1024, Math.floor(maxHistoryTokens * 0.25));
     this.omEvents = new MatrixOmEventTracker();
-
-    // Optional Observational Memory (@mastra/memory + @mastra/core/memory/om-events).
-    // Only enabled when explicitly configured AND an observer model is available.
-    let observationalMemoryOption: Record<string, unknown> | undefined;
-    if (deps.config.MEMORY_OBSERVATIONAL_ENABLED && deps.modelRouter) {
-      try {
-        const omModel = deps.modelRouter.resolve("local", "chat", undefined, {
-          priority: "background-memory",
-        }).model;
-        observationalMemoryOption = {
-          model: omModel,
-          scope: deps.config.MEMORY_OBSERVATIONAL_SCOPE,
-          observation: {
-            messageTokens: deps.config.MEMORY_OBSERVATIONAL_MESSAGE_TOKENS,
-            ...(deps.config.MEMORY_OBSERVATIONAL_ASYNC_BUFFERING ? {} : { bufferTokens: false }),
-          },
-          reflection: {
-            observationTokens: deps.config.MEMORY_OBSERVATIONAL_OBSERVATION_TOKENS,
-          },
-        };
-      } catch {
-        observationalMemoryOption = undefined;
-      }
-    }
-    this.observationalMemoryActive = Boolean(observationalMemoryOption);
-
-    this.memory = new Memory({
-      storage: this.storage,
-      vector: this.vector,
-      embedder: deps.mastraEmbedder ?? createMastraEmbeddingModel(deps.embedder),
-      options: {
-        lastMessages: deps.config.MEMORY_LAST_MESSAGES,
-        messageHistory: {
-          maxTokens: maxHistoryTokens,
-          atMaxRemoveTokens,
-        },
-        semanticRecall: {
-          topK: 5,
-          messageRange: { before: 1, after: 1 },
-          scope: "resource",
-          threshold: 0.14,
-          indexConfig: {
-            type: "hnsw",
-            metric: "cosine",
-          },
-        },
-        workingMemory: {
-          enabled: true,
-          scope: "resource",
-          template: MATRIX_WORKING_MEMORY_TEMPLATE,
-        },
-        ...(observationalMemoryOption
-          ? {
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              observationalMemory: observationalMemoryOption as any,
-            }
-          : {}),
-        generateTitle: false,
-      },
-    });
+    const { memory, observationalMemoryActive } = createMatrixMemoryInstance(
+      deps,
+      this.storage,
+      this.vector,
+    );
+    this.memory = memory;
+    this.observationalMemoryActive = observationalMemoryActive;
   }
 
   /** Closes the underlying storage and vector pools when owned by `@mastra/pg`. */
@@ -483,49 +130,14 @@ export class MatrixMemoryEngine {
     };
   }
 
-  /**
-   * Builds the Memory Input Processors pipeline attached to the Chat Agent:
-   * 1. `ToolCallFilter` — strips verbose historical tool calls/results while
-   *    preserving recent tool steps and compact model outputs.
-   * 2. `TokenLimiterProcessor` — enforces the model's context token budget at
-   *    the provider prompt stage without mutating stored messages.
-   *
-   * Older-turn condensation is owned by `@mastra/memory`'s native
-   * Observational Memory (configured in the constructor), not a bespoke
-   * summarization processor.
-   */
+  /** Builds the native `@mastra/core/processors` pipeline for this config. */
   buildInputProcessors(options?: {
     tokenLimit?: number;
     isLocal?: boolean;
     filterAfterToolSteps?: number;
     excludedTools?: string[];
   }): InputProcessorOrWorkflow[] {
-    const isLocal = options?.isLocal ?? true;
-    const defaultTokenLimit = isLocal
-      ? Math.max(4096, Math.floor(this.config.MLX_CONTEXT_WINDOW * 0.7))
-      : Math.max(16_384, Math.min(128_000, Math.floor(this.config.DEEPSEEK_CONTEXT_WINDOW * 0.25)));
-    const tokenLimit = options?.tokenLimit ?? defaultTokenLimit;
-
-    const filterAfterToolSteps =
-      options?.filterAfterToolSteps ?? this.config.MEMORY_FILTER_TOOL_STEPS;
-    const excludedTools = options?.excludedTools ?? [...DEFAULT_FILTERED_TOOLS];
-
-    const processors: InputProcessorOrWorkflow[] = [
-      new ToolCallFilter({
-        exclude: excludedTools.length > 0 ? excludedTools : undefined,
-        filterAfterToolSteps,
-        preserveModelOutput: true,
-      }),
-    ];
-
-    processors.push(
-      new MatrixTokenLimiter({
-        limit: tokenLimit,
-        trimMode: "contiguous",
-      }),
-    );
-
-    return processors;
+    return buildMatrixMemoryInputProcessors(this.config, options);
   }
 
   /** Ensures an anchor thread exists so resource-scoped API calls always have a valid threadId. */
@@ -618,7 +230,7 @@ export class MatrixMemoryEngine {
     });
 
     return result.messages
-      .map((msg) => this.mapMastraMessageToRecallHit(msg))
+      .map((msg) => mapMastraMessageToRecallHit(msg))
       .filter((hit) => hit.content.length > 0);
   }
 
@@ -635,7 +247,7 @@ export class MatrixMemoryEngine {
       orderBy: { field: "createdAt", direction: "DESC" },
     });
     return out.messages
-      .map((msg) => this.mapMastraMessageToRecallHit(msg))
+      .map((msg) => mapMastraMessageToRecallHit(msg))
       .filter((hit) => hit.content.length > 0);
   }
 
@@ -695,7 +307,7 @@ export class MatrixMemoryEngine {
       perPage: options?.perPage ?? 50,
     });
     return {
-      threads: result.threads.map((t) => this.mapThread(t)),
+      threads: result.threads.map(mapThreadToSummary),
       total: result.total,
       page: result.page,
       perPage: result.perPage,
@@ -709,7 +321,7 @@ export class MatrixMemoryEngine {
     resourceId = this.resourceId,
   ): Promise<MemoryThreadSummary | null> {
     const thread = await this.memory.getThreadById({ threadId, resourceId });
-    return thread ? this.mapThread(thread) : null;
+    return thread ? mapThreadToSummary(thread) : null;
   }
 
   /** Synchronizes a Matrix session rename to the underlying `@mastra/memory` thread. */
@@ -805,55 +417,15 @@ export class MatrixMemoryEngine {
 
   /** Returns diagnostic status of the `@mastra/memory` subsystem and active processors. */
   getStatus(): MemoryEngineStatus {
-    const embInfo = this.embedder.getInfo();
-    const maxHistoryTokens = this.config.MEMORY_MAX_HISTORY_TOKENS;
-    return {
-      engine: "@mastra/memory",
-      storage: this.storageLabel,
-      vector: this.vectorLabel,
+    return buildMatrixMemoryStatus({
+      config: this.config,
+      embedder: this.embedder,
       resourceId: this.resourceId,
-      workingMemory: {
-        enabled: true,
-        scope: "resource",
-        template: MATRIX_WORKING_MEMORY_TEMPLATE,
-      },
-      semanticRecall: {
-        enabled: true,
-        scope: "resource",
-        topK: 5,
-        messageRange: { before: 1, after: 1 },
-        threshold: 0.14,
-        embeddingModel: embInfo.model,
-        embeddingDimensions: embInfo.dimensions,
-      },
-      processors: {
-        messageHistory: {
-          lastMessages: this.config.MEMORY_LAST_MESSAGES,
-          maxTokens: maxHistoryTokens,
-          atMaxRemoveTokens: Math.max(1024, Math.floor(maxHistoryTokens * 0.25)),
-        },
-        toolCallFilter: {
-          filterAfterToolSteps: this.config.MEMORY_FILTER_TOOL_STEPS,
-          preserveModelOutput: true,
-          excludedTools: [...DEFAULT_FILTERED_TOOLS],
-        },
-        tokenLimiter: {
-          defaultLocalLimit: Math.max(4096, Math.floor(this.config.MLX_CONTEXT_WINDOW * 0.7)),
-          defaultCloudLimit: Math.max(
-            16_384,
-            Math.min(128_000, Math.floor(this.config.DEEPSEEK_CONTEXT_WINDOW * 0.25)),
-          ),
-        },
-      },
-      observationalMemory: {
-        enabled: this.observationalMemoryActive,
-        scope: this.config.MEMORY_OBSERVATIONAL_SCOPE,
-        messageTokens: this.config.MEMORY_OBSERVATIONAL_MESSAGE_TOKENS,
-        observationTokens: this.config.MEMORY_OBSERVATIONAL_OBSERVATION_TOKENS,
-        asyncBuffering: this.config.MEMORY_OBSERVATIONAL_ASYNC_BUFFERING,
-        trackedEvents: this.omEvents.getSnapshot().totalEvents,
-      },
-    };
+      storageLabel: this.storageLabel,
+      vectorLabel: this.vectorLabel,
+      observationalMemoryActive: this.observationalMemoryActive,
+      trackedEvents: this.omEvents.getSnapshot().totalEvents,
+    });
   }
 
   /**
@@ -862,63 +434,5 @@ export class MatrixMemoryEngine {
    */
   processOmStreamChunk(chunk: unknown, fallbackThreadId?: string): OmEvent | undefined {
     return this.omEvents.processChunk(chunk, fallbackThreadId);
-  }
-
-  private mapThread(thread: StorageThreadType): MemoryThreadSummary {
-    return {
-      id: thread.id,
-      resourceId: thread.resourceId,
-      title: thread.title,
-      createdAt:
-        thread.createdAt instanceof Date
-          ? thread.createdAt.toISOString()
-          : String(thread.createdAt),
-      updatedAt:
-        thread.updatedAt instanceof Date
-          ? thread.updatedAt.toISOString()
-          : String(thread.updatedAt),
-      metadata: thread.metadata,
-    };
-  }
-
-  private mapMastraMessageToRecallHit(msg: MastraDBMessage): MemoryRecallHit {
-    const meta =
-      msg.content &&
-      typeof msg.content === "object" &&
-      "metadata" in msg.content &&
-      msg.content.metadata
-        ? (msg.content.metadata as Record<string, unknown>)
-        : {};
-    const kind =
-      meta.matrixKind === "preference" ||
-      meta.matrixKind === "decision" ||
-      meta.matrixKind === "summary" ||
-      meta.matrixKind === "code_context"
-        ? meta.matrixKind
-        : "fact";
-    const sourceMode =
-      meta.matrixSourceMode === "code" || meta.matrixSourceMode === "system"
-        ? meta.matrixSourceMode
-        : "chat";
-    const similarity =
-      typeof (msg as { score?: unknown }).score === "number"
-        ? ((msg as { score?: number }).score as number)
-        : typeof meta.similarity === "number"
-          ? meta.similarity
-          : undefined;
-    return {
-      id: msg.id,
-      sessionId: msg.threadId ?? null,
-      threadId: msg.threadId ?? DEFAULT_WORKING_MEMORY_THREAD_ID,
-      role: msg.role,
-      sourceMode,
-      kind,
-      content: extractMastraMessageText(msg),
-      importance: typeof meta.importance === "number" ? meta.importance : 0.7,
-      ...(similarity !== undefined ? { similarity } : {}),
-      metadata: meta,
-      createdAt:
-        msg.createdAt instanceof Date ? msg.createdAt.toISOString() : String(msg.createdAt),
-    };
   }
 }

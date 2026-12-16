@@ -1,0 +1,71 @@
+import type { Mastra } from "@mastra/core";
+import type { MastraModelConfig } from "@mastra/core/llm";
+import type { ModelRouter } from "@matrix-agent/core-infra";
+import type {
+  EvalAverages,
+  EvalBatchItemResult,
+  EvalDatasetItem,
+  EvalMetricName,
+} from "@matrix-agent/shared-types";
+import type { MetricResult } from "./scorers.ts";
+
+export interface EvalRunRecord {
+  id: string;
+  source: "chat" | "network" | "manual" | "batch";
+  sessionId?: string;
+  modelId?: string;
+  inputPreview: string;
+  outputPreview: string;
+  scores: {
+    relevancy: number;
+    completeness: number;
+    safety: number;
+    faithfulness?: number;
+    hallucination?: number;
+    bias?: number;
+    toxicity?: number;
+    toneConsistency?: number;
+    summarization?: number;
+    overall: number;
+  };
+  details: Record<string, MetricResult>;
+  createdAt: string;
+}
+
+export interface EvalSummary {
+  totalRuns: number;
+  averages: EvalAverages;
+  recent: EvalRunRecord[];
+}
+
+export interface EvaluateTurnParams {
+  source: "chat" | "network" | "manual" | "batch";
+  input: string;
+  output: string;
+  context?: string;
+  sourceText?: string;
+  referenceTone?: string;
+  groundTruth?: string;
+  sessionId?: string;
+  modelId?: string;
+  metrics?: EvalMetricName[];
+  persist?: boolean;
+}
+
+export interface EvaluateDatasetParams {
+  datasetName?: string;
+  items: EvalDatasetItem[];
+  metrics?: EvalMetricName[];
+  concurrency?: number;
+  thresholds?: Record<string, number>;
+  persist?: boolean;
+  onItemComplete?: (item: EvalBatchItemResult) => void | Promise<void>;
+}
+
+export interface MatrixEvalsEngineOptions {
+  modelRouter?: ModelRouter;
+  judgeModel?: MastraModelConfig;
+  defaultMetrics?: EvalMetricName[];
+  /** Optional Mastra instance whose storage `scores` domain persists eval runs. */
+  mastra?: Mastra;
+}
