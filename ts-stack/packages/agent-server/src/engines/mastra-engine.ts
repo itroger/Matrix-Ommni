@@ -223,6 +223,7 @@ export class MastraChatEngine {
     const requestContext = createTurnRequestContext({
       ...contextValues,
       instructions: DEFAULT_CHAT_INSTRUCTIONS,
+      explicitSkillResolution: true,
     });
     // Agent skill APIs type RequestContext as unknown-keyed; runtime entries
     // still match ChatRequestContextValues.

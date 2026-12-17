@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
 import { Memory } from "@mastra/memory";
-import { loadCoreConfig, ModelRouter } from "@matrix-agent/core-infra";
+import { loadCoreConfig, ModelRouter, resolveModelProfile } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
@@ -88,6 +88,7 @@ function createTestHarness(options?: {
   approved?: boolean;
   delegation?: "manual" | "auto" | "off";
   workspace?: MatrixChatWorkspaceEngine;
+  localSupportsTools?: boolean;
   localResponse?: (promptText: string, callIndex: number) => string;
   cloudResponse?: (promptText: string, callIndex: number) => string;
   vlmResponse?: (promptText: string, callIndex: number) => string;
@@ -160,6 +161,17 @@ function createTestHarness(options?: {
         modelId: localModelId ?? "local-qwen",
         isLocal: true,
         model: localModel,
+        ...(options?.localSupportsTools === false
+          ? {
+              profile: resolveModelProfile({
+                modelId: localModelId ?? "local-qwen",
+                provider: "mlx",
+                overrides: { supportsTools: false },
+                fallbackContextWindow: config.MLX_CONTEXT_WINDOW,
+                fallbackMaxOutputTokens: config.MLX_MAX_TOKENS,
+              }),
+            }
+          : {}),
       };
     },
     resolveVision() {
@@ -429,6 +441,77 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
       expect(codeRecord.promptText).not.toContain("SKILL_BODY_BETA_MARKER");
       expect(codeRecord.promptText).not.toContain("Alpha discovery description");
       expect(codeRecord.toolNames).not.toContain("skill");
+    } finally {
+      await workspace.destroy();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("explicit /skill resolves native inline and workspace skills for tool-less local models without enabling tools", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-skills-no-tools-"));
+    const workspaceSkillDir = join(root, "skills", "workspace-only-skill");
+    mkdirSync(workspaceSkillDir, { recursive: true });
+    writeFileSync(
+      join(workspaceSkillDir, "SKILL.md"),
+      [
+        "---",
+        "name: workspace-only-skill",
+        "description: Workspace skill for explicit lookup",
+        "---",
+        "WORKSPACE_SKILL_BODY_MARKER run the workspace checklist.",
+      ].join("\n"),
+      "utf8",
+    );
+    const workspace = new MatrixChatWorkspaceEngine({
+      basePath: root,
+      allowedRoots: [root],
+      enableSandbox: false,
+      inlineSkills: [
+        createSkill({
+          name: "inline-only-skill",
+          description: "Inline skill for explicit lookup",
+          instructions: "INLINE_SKILL_BODY_MARKER follow the inline checklist.",
+        }),
+      ],
+    });
+    try {
+      const { engine, records } = createTestHarness({
+        delegation: "off",
+        workspace,
+        localSupportsTools: false,
+      });
+      const session = makeSession("session-skills-no-tools", "local");
+
+      // Tool-less turns keep autonomous skills catalog/tools disabled.
+      await engine.handleMessage(session, { platform: "cli", content: "hello" }, "no-tools-normal");
+      expect(records[0]!.toolNames).not.toContain("skill");
+      expect(records[0]!.promptText).not.toContain("inline-only-skill");
+      expect(records[0]!.promptText).not.toContain("INLINE_SKILL_BODY_MARKER");
+
+      // Explicit /skill still resolves inline and workspace skills natively.
+      await engine.handleMessage(
+        session,
+        { platform: "cli", content: "/skill INLINE-only-skill summarize" },
+        "no-tools-inline",
+      );
+      expect(records[1]!.toolNames).not.toContain("skill");
+      expect(records[1]!.promptText).toContain(
+        "Explicitly Activated Chat Skill (`inline-only-skill`)",
+      );
+      expect(records[1]!.promptText.split("INLINE_SKILL_BODY_MARKER").length - 1).toBe(1);
+      expect(records[1]!.promptText).not.toContain("WORKSPACE_SKILL_BODY_MARKER");
+
+      await engine.handleMessage(
+        session,
+        { platform: "cli", content: "/skill workspace-only-skill summarize" },
+        "no-tools-workspace",
+      );
+      expect(records[2]!.toolNames).not.toContain("skill");
+      expect(records[2]!.promptText).toContain(
+        "Explicitly Activated Chat Skill (`workspace-only-skill`)",
+      );
+      expect(records[2]!.promptText.split("WORKSPACE_SKILL_BODY_MARKER").length - 1).toBe(1);
+      expect(records[2]!.promptText).not.toContain("INLINE_SKILL_BODY_MARKER");
     } finally {
       await workspace.destroy();
       rmSync(root, { recursive: true, force: true });

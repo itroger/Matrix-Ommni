@@ -49,6 +49,13 @@ export interface ChatRequestContextValues {
   instructions: string;
   pupAutoImage: boolean;
   enableTools: boolean;
+  /**
+   * Programmatic `/skill` lookup only: resolves native Agent skills and the
+   * Chat Workspace without enabling model tools. Kept separate from
+   * `enableTools`/`supportsTools` so explicit skill resolution works for local
+   * models whose profile disables autonomous tool calling.
+   */
+  explicitSkillResolution?: boolean;
   disableMemoryProcessors?: boolean;
   disableGuardrails?: boolean;
   signal?: AbortSignal;

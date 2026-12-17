@@ -46,6 +46,20 @@ function requestAllowsTools(
 }
 
 /**
+ * Native skills catalog/skill tools follow autonomous tool-calling capability,
+ * except for programmatic explicit `/skill` lookups which resolve the same
+ * Mastra Agent skills without exposing tools to the model.
+ */
+function requestAllowsSkills(
+  requestContext: RequestContext<ChatRequestContextValues> | undefined,
+): boolean {
+  if (!requestContext) return false;
+  if (requestContext.get("pupAutoImage")) return false;
+  if (requestContext.get("explicitSkillResolution")) return true;
+  return requestAllowsTools(requestContext);
+}
+
+/**
  * Creates the singleton Mastra Chat Agent. Per-turn state (model, instructions,
  * workspace, tools, processors) is resolved dynamically from `RequestContext`
  * so one `Agent` instance serves all conversations and structured calls.
@@ -79,7 +93,7 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
     // explicitly activated. The resolver is needed because registration is
     // mutable at runtime and Chat skills must not leak into Code/image/no-tool turns.
     skills: ({ requestContext }) => {
-      if (!requestContext || !requestAllowsTools(requestContext)) return [];
+      if (!requestContext || !requestAllowsSkills(requestContext)) return [];
       if (requestContext.get("codeWorkspace")) return [];
       return deps.chatWorkspaceEngine?.getInlineSkills() ?? [];
     },
@@ -164,7 +178,7 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
     ...(deps.chatWorkspaceEngine
       ? {
           workspace: ({ requestContext }) => {
-            if (requestContext && !requestAllowsTools(requestContext)) return undefined;
+            if (requestContext && !requestAllowsSkills(requestContext)) return undefined;
             return (requestContext?.get("codeWorkspace") ?? deps.chatWorkspaceEngine)?.getWorkspace();
           },
         }
