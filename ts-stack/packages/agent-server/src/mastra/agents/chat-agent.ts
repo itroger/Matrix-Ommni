@@ -11,6 +11,7 @@ import {
   DEFAULT_CHAT_INSTRUCTIONS,
   type ChatRequestContextValues,
 } from "../context/turn-context.ts";
+import { toolSchemaTokenBudget } from "../context/context-budget.ts";
 import { selectToolsForTurn } from "../tools/tool-loader.ts";
 
 export interface MatrixChatAgentDeps {
@@ -98,6 +99,7 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
         mode: "chat",
         maxTools,
         supportsTools: profile?.supportsTools ?? true,
+        ...(profile ? { maxToolSchemaTokens: toolSchemaTokenBudget(profile) } : {}),
       }).tools;
     },
     memory: deps.memoryEngine.memory,

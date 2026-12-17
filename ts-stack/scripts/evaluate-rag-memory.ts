@@ -18,7 +18,11 @@ import {
   loadCoreConfig,
   type RagSearchResult,
 } from "../packages/core-infra/src/index.ts";
-import { fuseVectorAndLexicalRRF } from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
+import {
+  buildLexicalCandidates,
+  fuseDualPathRRF,
+  fuseVectorAndLexicalRRF,
+} from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
 import {
   computeRetrievalMetrics,
   cosineSimilarity,
@@ -50,8 +54,20 @@ async function main() {
     { input: "query", allowFallback: !useLive },
   );
 
+  const corpusChunks: RagSearchResult[] = corpus.map((doc) => ({
+    chunkId: `${doc.id}:chunk:0`,
+    documentId: doc.id,
+    source: doc.source,
+    title: doc.title,
+    docType: "text",
+    chunkIndex: 0,
+    content: doc.content,
+    similarity: 0,
+    metadata: { category: doc.category },
+  }));
   const ragVectorRankings: RankingRecord[] = [];
   const ragHybridRankings: RankingRecord[] = [];
+  const ragDualPathRankings: RankingRecord[] = [];
   for (let qi = 0; qi < suite.rag.queries.length; qi++) {
     const query = suite.rag.queries[qi]!;
     const queryVector = ragQueryEmbeds.vectors[qi]!;
@@ -73,6 +89,15 @@ async function main() {
     const fused = fuseVectorAndLexicalRRF(candidates, query.query);
     const hybridLatency = performance.now() - t0;
 
+    const tDual = performance.now();
+    const lexicalCandidates = buildLexicalCandidates(corpusChunks, query.query, 24);
+    const dualPath = fuseDualPathRRF(
+      candidates.slice(0, 24),
+      lexicalCandidates,
+      query.query,
+    );
+    const dualPathLatency = performance.now() - tDual;
+
     ragVectorRankings.push({
       expected: query.expectedDocIds,
       forbidden: query.forbiddenDocIds,
@@ -84,6 +109,12 @@ async function main() {
       forbidden: query.forbiddenDocIds,
       returned: fused.map((c) => c.documentId),
       latencyMs: Number(hybridLatency.toFixed(3)),
+    });
+    ragDualPathRankings.push({
+      expected: query.expectedDocIds,
+      forbidden: query.forbiddenDocIds,
+      returned: dualPath.map((c) => c.documentId),
+      latencyMs: Number(dualPathLatency.toFixed(3)),
     });
   }
 
@@ -137,6 +168,7 @@ async function main() {
       categories: Array.from(new Set(suite.rag.queries.map((q) => q.category))),
       baselineVectorOnly: computeRetrievalMetrics(ragVectorRankings),
       hybridRrfFusion: computeRetrievalMetrics(ragHybridRankings),
+      dualPathHybrid: computeRetrievalMetrics(ragDualPathRankings),
     },
     memory: {
       recordCount: suite.memory.records.length,
@@ -159,6 +191,9 @@ async function main() {
   );
   console.log(
     `- RAG hybrid RRF: Recall@5=${report.rag.hybridRrfFusion.recallAt5} MRR=${report.rag.hybridRrfFusion.mrr} nDCG@5=${report.rag.hybridRrfFusion.ndcgAt5}`,
+  );
+  console.log(
+    `- RAG dual-path (dense + independent lexical): Recall@5=${report.rag.dualPathHybrid.recallAt5} MRR=${report.rag.dualPathHybrid.mrr} nDCG@5=${report.rag.dualPathHybrid.ndcgAt5}`,
   );
   console.log(
     `- Memory recall: Recall@5=${report.memory.recall.recallAt5} MRR=${report.memory.recall.mrr} forbiddenHitRate=${report.memory.recall.forbiddenHitRate}`,

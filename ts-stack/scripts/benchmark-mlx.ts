@@ -28,7 +28,7 @@ function nowMs(): number {
   return performance.now();
 }
 
-function getHardwareInfo() {
+export function getHardwareInfo() {
   let cpuBrand = cpus()[0]?.model ?? "unknown";
   try {
     cpuBrand = execFileSync("sysctl", ["-n", "machdep.cpu.brand_string"], {
@@ -42,7 +42,7 @@ function getHardwareInfo() {
   return { cpuBrand, totalRamGb, platform: process.platform, arch: process.arch };
 }
 
-async function probeService(
+export async function probeService(
   url: string,
 ): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
   const start = nowMs();
@@ -62,7 +62,7 @@ async function probeService(
   }
 }
 
-async function runQueueSchedulingBenchmark() {
+export async function runQueueSchedulingBenchmark() {
   const queue = new MLXSerialQueue({
     defaultQueueTimeoutMs: 10_000,
     agingThresholdMs: 40,
@@ -161,7 +161,7 @@ async function runQueueSchedulingBenchmark() {
  * hardware queue is held only during inference, so approval waits and tool
  * execution never block other local inference requests.
  */
-async function runTurnPhaseBenchmark() {
+export async function runTurnPhaseBenchmark() {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const queue = new MLXSerialQueue({ defaultQueueTimeoutMs: 10_000 });
   const inferenceMs = 12;
@@ -245,7 +245,7 @@ async function runTurnPhaseBenchmark() {
   };
 }
 
-async function benchmarkLiveChat(
+export async function benchmarkLiveChat(
   baseUrl: string,
   model: string,
   prompt: string,
@@ -312,7 +312,7 @@ async function benchmarkLiveChat(
   }
 }
 
-async function benchmarkLiveEmbeddings(baseUrl: string, model: string): Promise<LiveMetric> {
+export async function benchmarkLiveEmbeddings(baseUrl: string, model: string): Promise<LiveMetric> {
   const texts = Array.from(
     { length: 32 },
     (_, i) =>
@@ -351,7 +351,7 @@ async function benchmarkLiveEmbeddings(baseUrl: string, model: string): Promise<
   }
 }
 
-async function main() {
+export async function main() {
   const asJson = process.argv.includes("--json");
   const config = loadCoreConfig();
   const hardware = getHardwareInfo();
@@ -446,4 +446,4 @@ async function main() {
   );
 }
 
-await main();
+if (import.meta.main) await main();

@@ -43,6 +43,8 @@ export async function buildTurnToolsets(args: {
   /** Per-turn tool budget derived from the model capability profile. */
   maxTools?: number;
   supportsTools?: boolean;
+  /** Optional schema token ceiling derived from the local context budget. */
+  maxToolSchemaTokens?: number;
 }): Promise<ToolsetsInput> {
   const { deps, session, input, codeWorkspace, task, canDelegate, executor } = args;
   const toolsets: ToolsetsInput =
@@ -89,15 +91,22 @@ export async function buildTurnToolsets(args: {
     await args.chatWorkspaceEngine.ensureInitialized().catch(() => {});
   }
 
-  if (args.maxTools === undefined && args.supportsTools === undefined) {
+  if (
+    args.maxTools === undefined &&
+    args.supportsTools === undefined &&
+    args.maxToolSchemaTokens === undefined
+  ) {
     return toolsets;
   }
   return selectToolsetsForTurn({
     toolsets: toolsets as Record<string, Record<string, any>>,
-    query: args.task ?? input.content,
+    query: [args.task, input.content, input.context?.activeFilePath]
+      .filter(Boolean)
+      .join(" "),
     mode: session.mode,
     maxTools: args.maxTools ?? Number.MAX_SAFE_INTEGER,
     supportsTools: args.supportsTools,
+    maxToolSchemaTokens: args.maxToolSchemaTokens,
   }) as ToolsetsInput;
 }
 

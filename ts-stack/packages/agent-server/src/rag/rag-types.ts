@@ -1,7 +1,12 @@
 import type { MastraLanguageModel } from "@mastra/core/agent";
 import type { RelevanceScoreProvider } from "@mastra/core/relevance";
 import type { MastraEmbeddingModel, MastraVector, VectorFilter } from "@mastra/core/vector";
-import type { EmbeddingProvider, ModelRouter, RagDocument } from "@matrix-agent/core-infra";
+import type {
+  EmbeddingProvider,
+  ModelRouter,
+  RagDocument,
+  RagSearchResult,
+} from "@matrix-agent/core-infra";
 import type {
   ModelTier,
   RagExtractConfig,
@@ -117,6 +122,18 @@ export interface RagGraphStats {
   builtAt: string | null;
 }
 
+/**
+ * Independent lexical retrieval leg (PostgreSQL full-text/LIKE search over the
+ * `@mastra/pg` chunk metadata). When omitted, Matrix falls back to scanning
+ * indexed chunks in the provided `MastraVector` test double.
+ */
+export type RagLexicalSearchFn = (args: {
+  query: string;
+  topK: number;
+  filter?: Record<string, unknown>;
+  sourcePrefix?: string;
+}) => Promise<RagSearchResult[]>;
+
 export interface MatrixRagEngineOptions {
   allowedRoots?: string[];
   embedder?: EmbeddingProvider;
@@ -138,6 +155,8 @@ export interface MatrixRagEngineOptions {
   rerankModel?: MastraLanguageModel;
   /** Optional custom `RelevanceScoreProvider` for `rerankWithScorer()` (mainly for tests). */
   rerankScorer?: RelevanceScoreProvider;
+  /** Independent lexical/code/path retrieval path (production: MatrixPgVector metadata search). */
+  lexicalSearch?: RagLexicalSearchFn;
 }
 
 export interface CreateRagVectorToolOptions {

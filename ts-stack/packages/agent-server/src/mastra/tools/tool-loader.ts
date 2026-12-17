@@ -104,11 +104,29 @@ export interface ToolSelectionResult {
   droppedNames: string[];
   estimatedToolSchemaTokens: number;
   maxTools: number;
+  /** True when always-loaded core tools alone exceed the schema token budget. */
+  schemaBudgetExceeded?: boolean;
 }
 
 function tokenizeQuery(query: string): string[] {
-  const words = query.toLowerCase().match(/[a-z0-9_.-]{2,}/g) ?? [];
-  return Array.from(new Set(words));
+  const lower = query.toLowerCase();
+  const words = lower.match(/[a-z0-9_.-]{2,}/g) ?? [];
+  const tokens = new Set(words);
+  // CJK queries usually have no spaces; add bigrams/trigrams so tool aliases
+  // and descriptions still match without relying only on catalog aliases.
+  for (const run of lower.match(/[\u4e00-\u9fff\u3400-\u4dbf]{2,}/g) ?? []) {
+    for (let i = 0; i < run.length - 1; i++) {
+      tokens.add(run.slice(i, i + 2));
+    }
+    if (run.length <= 4) tokens.add(run);
+  }
+  return Array.from(tokens);
+}
+
+function toolSchemaCost(name: string, tool: Tool<any, any, any, any>): number {
+  return estimateToolSchemaTokens({
+    [name]: { name, description: String(tool.description ?? "") },
+  });
 }
 
 function scoreTool(
@@ -151,6 +169,8 @@ export function selectToolsForTurn(args: {
   maxTools: number;
   supportsTools?: boolean;
   alwaysInclude?: string[];
+  /** Optional prompt-token ceiling for selected tool schemas. */
+  maxToolSchemaTokens?: number;
 }): ToolSelectionResult {
   const entries = Object.entries(args.tools);
   if (args.supportsTools === false || entries.length === 0) {
@@ -185,7 +205,28 @@ export function selectToolsForTurn(args: {
       return a.index - b.index;
     });
 
-  const selected = ranked.slice(0, maxTools);
+  const maxSchemaTokens =
+    typeof args.maxToolSchemaTokens === "number" &&
+    Number.isFinite(args.maxToolSchemaTokens) &&
+    args.maxToolSchemaTokens > 0
+      ? Math.trunc(args.maxToolSchemaTokens)
+      : Number.POSITIVE_INFINITY;
+  const selected: typeof ranked = [];
+  let schemaTokens = 0;
+  for (const entry of ranked) {
+    if (selected.length >= maxTools) break;
+    const cost = toolSchemaCost(entry.name, entry.tool);
+    if (
+      !entry.always &&
+      Number.isFinite(maxSchemaTokens) &&
+      selected.length > 0 &&
+      schemaTokens + cost > maxSchemaTokens
+    ) {
+      break;
+    }
+    selected.push(entry);
+    schemaTokens += cost;
+  }
   const selectedNames = selected.map((entry) => entry.name);
   const selectedSet = new Set(selectedNames);
   const droppedNames = entries
@@ -209,6 +250,9 @@ export function selectToolsForTurn(args: {
       ),
     ),
     maxTools,
+    ...(Number.isFinite(maxSchemaTokens) && schemaTokens > maxSchemaTokens
+      ? { schemaBudgetExceeded: true }
+      : {}),
   };
 }
 
@@ -225,6 +269,8 @@ export function selectToolsetsForTurn<
   maxTools: number;
   supportsTools?: boolean;
   alwaysIncludeByToolset?: Record<string, string[]>;
+  /** Optional prompt-token ceiling for selected tool schemas across all toolsets. */
+  maxToolSchemaTokens?: number;
 }): T {
   const entries: Array<{
     toolset: string;
@@ -262,7 +308,29 @@ export function selectToolsetsForTurn<
     if (b.score !== a.score) return b.score - a.score;
     return a.order - b.order;
   });
-  const selected = entries.slice(0, maxTools).sort((a, b) => a.order - b.order);
+  const maxSchemaTokens =
+    typeof args.maxToolSchemaTokens === "number" &&
+    Number.isFinite(args.maxToolSchemaTokens) &&
+    args.maxToolSchemaTokens > 0
+      ? Math.trunc(args.maxToolSchemaTokens)
+      : Number.POSITIVE_INFINITY;
+  const selectedEntries: typeof entries = [];
+  let schemaTokens = 0;
+  for (const entry of entries) {
+    if (selectedEntries.length >= maxTools) break;
+    const cost = toolSchemaCost(entry.name, entry.tool);
+    if (
+      !entry.always &&
+      Number.isFinite(maxSchemaTokens) &&
+      selectedEntries.length > 0 &&
+      schemaTokens + cost > maxSchemaTokens
+    ) {
+      break;
+    }
+    selectedEntries.push(entry);
+    schemaTokens += cost;
+  }
+  const selected = selectedEntries.sort((a, b) => a.order - b.order);
   const filtered: Record<string, Record<string, Tool<any, any, any, any>>> = {};
   for (const toolset of Object.keys(args.toolsets)) {
     filtered[toolset] = {};

@@ -333,3 +333,31 @@ Last updated: 2026-12-17
   - **实际改动**: 将三个 `@mastra/deployer-*` 移至 `optionalDependencies`，保持按 `MASTRA_DEPLOYER` 动态 `import()` 并新增缺失可选包的清晰错误提示；`bun install --dry-run --frozen-lockfile --offline` 通过。
   - **验证命令**: `cd ts-stack/packages/agent-server && bun run typecheck && bun test tests`；`cd ts-stack && bunx biome lint --diagnostic-level=error packages/agent-server/src packages/agent-server/tests`
   - **验证结果**: 类型检查通过；`agent-server` 全量 381 pass / 11 skip / 0 fail；Biome 检查 169 文件零错误。
+
+## 第七阶段 - 提升本地模型效果
+
+- [x] 模型能力感知增强
+  - **修改文件**: `ts-stack/packages/core-infra/src/llm/model-profile.ts`, `src/llm/model-router.ts`, `src/config.ts`, `ts-stack/packages/agent-server/src/runtime.ts`, `.env.example`
+  - **实际改动**: 扩展 `/models` 元数据解析（视觉/音频/推理/结构化输出/温度/工具调用格式/多模态架构字段）；新增 `MODEL_PROFILE_OVERRIDES_JSON` 环境覆盖（精确/子串/通配，provider 元数据优先）；启动预热全部 MLX 模型能力档案。
+  - **验证命令**: `bun test packages/agent-server/tests/local-model-effect.test.ts packages/agent-server/tests/model-profile.test.ts`
+  - **验证结果**: 通过。
+- [x] 动态工具选择与本地上下文预算优化
+  - **修改文件**: `ts-stack/packages/agent-server/src/mastra/tools/tool-loader.ts`, `src/mastra/context/context-budget.ts`, `src/mastra/agents/chat-agent.ts`, `src/engines/turn-toolsets.ts`, `src/engines/mastra-engine.ts`
+  - **实际改动**: 查询分词支持中文 bigram/trigram 描述匹配；新增按模型可用窗口 22% 推导的 `maxToolSchemaTokens` 预算并跨 toolsets 共享；工具查询合并 task、用户输入与活动文件路径。
+  - **验证命令**: `bun test packages/agent-server/tests/dynamic-tool-loading.test.ts packages/agent-server/tests/local-model-effect.test.ts`
+  - **验证结果**: 通过。
+- [x] 真正的双路混合检索
+  - **修改文件**: `ts-stack/packages/agent-server/src/rag/hybrid-retrieval.ts`, `src/rag/rag-lexical-pg.ts`（新增）, `src/rag/mastra-rag.ts`, `src/rag/rag-types.ts`, `src/runtime.ts`, `ts-stack/scripts/evaluate-rag-memory.ts`
+  - **实际改动**: 向量检索与独立 PostgreSQL 词法/代码/路径检索并行执行并 RRF 融合；新增 `fuseDualPathRRF()`、`searchPgVectorLexical()`（仅读 `@mastra/pg` 元数据、LIKE 转义、过滤 key 白名单、失败降级）、`dualPathHybrid` 评测指标。
+  - **验证命令**: `bun test packages/agent-server/tests/hybrid-retrieval.test.ts packages/agent-server/tests/mastra-rag.test.ts packages/agent-server/tests/local-model-effect.test.ts && bun run scripts/evaluate-rag-memory.ts --json`
+  - **验证结果**: 通过；离线双路 Recall@5/MRR/nDCG@5 = 1.0，forbiddenHitRate = 0.0。
+- [x] GPU 调度优先级与后台评估资源优化
+  - **修改文件**: `ts-stack/packages/core-infra/src/llm/mlx-queue.ts`, `src/config.ts`, `ts-stack/packages/agent-server/src/evals/mastra-evals.ts`, `src/evals/eval-types.ts`, `src/runtime.ts`, `.env.example`
+  - **实际改动**: 队列新增 `backgroundEvalsMinIntervalMs`（默认 750ms）节流与 workload/throttle 观测字段；后台本地 Judge 串行门控与最小间隔、输入截断、自动回合 LLM 指标上限及总开关；新增 `getResourceStats()`。
+  - **验证命令**: `bun test packages/agent-server/tests/mlx-resource-queue.test.ts packages/agent-server/tests/mlx-model-scheduling.test.ts packages/agent-server/tests/mastra-evals.test.ts packages/agent-server/tests/local-model-effect.test.ts`
+  - **验证结果**: 通过。
+- [x] 本地模型性能与质量基准
+  - **修改文件**: `ts-stack/scripts/benchmark-local-models.ts`（新增）, `ts-stack/evals/local-model-benchmark-baseline.json`（新增）, `ts-stack/scripts/benchmark-mlx.ts`, `ts-stack/packages/agent-server/src/evals/local-quality-suites.ts`, `ts-stack/package.json`, `.github/workflows/ci.yml`, `docs/refactor/13-local-model-effect.md`
+  - **实际改动**: 新增统一性能+质量基准脚本与版本化阈值基线（回归退出码非零），支持录制结果与 `--live`；评测汇总新增 token/吞吐指标；CI 增加离线基准回归检查。
+  - **验证命令**: `cd ts-stack && bun run scripts/benchmark-local-models.ts --json`
+  - **验证结果**: 通过（离线基线比较 PASS；`--live` 本机实测 gemma-4-12B TTFT≈20.9s / 14.4 tok/s、嵌入≈9.98 texts/s，基线比较 PASS）。

@@ -68,4 +68,14 @@ export interface MatrixEvalsEngineOptions {
   defaultMetrics?: EvalMetricName[];
   /** Optional Mastra instance whose storage `scores` domain persists eval runs. */
   mastra?: Mastra;
+  /** When false, automatic network/chat turns skip LLM-judge metrics. */
+  backgroundEnabled?: boolean;
+  /** Max concurrent local judge executions (default 1). */
+  localJudgeMaxConcurrency?: number;
+  /** Minimum spacing between local judge inference starts (default 0). */
+  localJudgeMinIntervalMs?: number;
+  /** Clip oversized judge inputs/outputs/context to this many chars. */
+  judgeMaxInputChars?: number;
+  /** Cap LLM-judge metrics on automatic background turns. */
+  backgroundMaxLlmMetrics?: number;
 }

@@ -56,6 +56,16 @@ export function estimateToolSchemaTokens(tools: Record<string, ToolPromptShape>)
   return total;
 }
 
+/**
+ * Caps the prompt budget spent on tool JSON schemas (default ~22% of the
+ * usable context window, at least 900 tokens) so dynamic tool loading cannot
+ * crowd out conversation history on small local models.
+ */
+export function toolSchemaTokenBudget(profile: ModelCapabilityProfile): number {
+  const usableWindow = Math.floor(profile.contextWindow * profile.contextSafetyRatio);
+  return Math.max(900, Math.floor(usableWindow * 0.22));
+}
+
 export function resolveMaxOutputTokens(
   profile: ModelCapabilityProfile,
   configuredMaxTokens: number,

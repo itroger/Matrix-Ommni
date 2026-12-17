@@ -9,6 +9,7 @@ import {
   loadCoreConfig,
   MatrixPostgresStore,
   ModelRouter,
+  type RagSearchResult,
 } from "@matrix-agent/core-infra";
 import { ApprovalGate } from "./approval/gate.ts";
 import { createMatrixMastraAuth, type MatrixMastraAuthProvider } from "./auth/mastra-auth.ts";
@@ -36,6 +37,7 @@ import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts
 import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
 import { createMatrixObservability } from "./observability/mastra-observability.ts";
 import { MatrixRagEngine } from "./rag/mastra-rag.ts";
+import { searchPgVectorLexical } from "./rag/rag-lexical-pg.ts";
 import type { ScheduleLifecycleRecord } from "./schedules/mastra-schedules.ts";
 import { type LocalAuthResolution, resolveLocalAuthToken } from "./security/local-access.ts";
 import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
@@ -90,8 +92,9 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   const modelRouter = new ModelRouter(config);
   // Warm cached provider `/models` capability profiles in the background; all
   // callers keep synchronous conservative fallbacks until metadata arrives.
-  for (const modelId of new Set([config.MLX_DEFAULT_MODEL, config.MLX_FAST_MODEL])) {
-    void modelRouter.getModelProfile("mlx", modelId).catch(() => {});
+  for (const modelId of new Set(config.MLX_MODELS)) {
+    const provider = modelId === config.MLX_VLM_MODEL ? "mlx-vlm" : "mlx";
+    void modelRouter.getModelProfile(provider, modelId).catch(() => {});
   }
   if (modelRouter.getCloudStatus().configured) {
     void modelRouter.getModelProfile("deepseek", config.DEEPSEEK_MODEL).catch(() => {});
@@ -155,7 +158,14 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     vector,
   });
   const memoryBridge = new MemoryBridge(store, bus, memoryEngine);
-  const evalsEngine = new MatrixEvalsEngine({ modelRouter });
+  const evalsEngine = new MatrixEvalsEngine({
+    modelRouter,
+    backgroundEnabled: config.EVAL_BACKGROUND_ENABLED,
+    localJudgeMaxConcurrency: config.EVAL_LOCAL_JUDGE_MAX_CONCURRENCY,
+    localJudgeMinIntervalMs: config.EVAL_LOCAL_JUDGE_MIN_INTERVAL_MS,
+    judgeMaxInputChars: config.EVAL_JUDGE_MAX_INPUT_CHARS,
+    backgroundMaxLlmMetrics: config.EVAL_BACKGROUND_MAX_LLM_METRICS,
+  });
   const guardrailsEngine = new MatrixGuardrailsEngine({ config, modelRouter });
   const voiceEngine = new MatrixVoiceEngine({ config });
 
@@ -205,11 +215,19 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   // browser (`OMNI_WORKSPACE_ROOTS`, defaulting to `$HOME`). A separate RAG
   // allowlist would let the RAG ingest endpoint vectorize files the rest of the
   // server refuses to read.
-  const ragEngine = new MatrixRagEngine(store, {
+  const ragEngine: MatrixRagEngine = new MatrixRagEngine(store, {
     allowedRoots: getAllowedWorkspaceRoots(config),
     embedder,
     modelRouter,
     vectorStore: vector,
+    // True dual-path retrieval: dense `@mastra/rag` vector search + independent
+    // PostgreSQL lexical search over the same `@mastra/pg` chunk metadata.
+    lexicalSearch: (args): Promise<RagSearchResult[]> =>
+      searchPgVectorLexical({
+        pool: vector.pool,
+        indexName: ragEngine.getIndexName(),
+        ...args,
+      }),
   });
   const backgroundTaskTools = registerMatrixBackgroundExecutors(mastra, {
     ragEngine,

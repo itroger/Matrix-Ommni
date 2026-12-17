@@ -198,6 +198,8 @@ export interface LocalModelCaseResult {
   score: number;
   criteria: EvalCriterion[];
   latencyMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 function parseJsonCandidate(text: string): unknown {
@@ -364,6 +366,8 @@ export function evaluateLocalModelCase(
     score: criteria.length > 0 ? Number((passedCount / criteria.length).toFixed(4)) : 1,
     criteria,
     ...(response.latencyMs !== undefined ? { latencyMs: response.latencyMs } : {}),
+    ...(response.inputTokens !== undefined ? { inputTokens: response.inputTokens } : {}),
+    ...(response.outputTokens !== undefined ? { outputTokens: response.outputTokens } : {}),
   };
 }
 
@@ -373,6 +377,9 @@ export function summarizeLocalModelResults(results: LocalModelCaseResult[]): {
   passRate: number;
   averageScore: number;
   averageLatencyMs: number | null;
+  averageInputTokens: number | null;
+  averageOutputTokens: number | null;
+  averageOutputTokensPerSec: number | null;
   byCategory: Record<string, { total: number; passed: number; passRate: number }>;
 } {
   const total = results.length;
@@ -388,6 +395,21 @@ export function summarizeLocalModelResults(results: LocalModelCaseResult[]): {
   const latencies = results
     .map((r) => r.latencyMs)
     .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const inputTokens = results
+    .map((r) => r.inputTokens)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const outputTokens = results
+    .map((r) => r.outputTokens)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const throughputs = results
+    .filter(
+      (r) =>
+        typeof r.outputTokens === "number" &&
+        r.outputTokens > 0 &&
+        typeof r.latencyMs === "number" &&
+        r.latencyMs > 0,
+    )
+    .map((r) => (r.outputTokens! / r.latencyMs!) * 1000);
   return {
     total,
     passed,
@@ -399,6 +421,27 @@ export function summarizeLocalModelResults(results: LocalModelCaseResult[]): {
     averageLatencyMs:
       latencies.length > 0
         ? Number((latencies.reduce((sum, value) => sum + value, 0) / latencies.length).toFixed(2))
+        : null,
+    averageInputTokens:
+      inputTokens.length > 0
+        ? Number(
+            (inputTokens.reduce((sum, value) => sum + value, 0) / inputTokens.length).toFixed(2),
+          )
+        : null,
+    averageOutputTokens:
+      outputTokens.length > 0
+        ? Number(
+            (outputTokens.reduce((sum, value) => sum + value, 0) / outputTokens.length).toFixed(2),
+          )
+        : null,
+    averageOutputTokensPerSec:
+      throughputs.length > 0
+        ? Number(
+            (
+              throughputs.reduce((sum, value) => sum + value, 0) /
+              throughputs.length
+            ).toFixed(2),
+          )
         : null,
     byCategory,
   };

@@ -12,6 +12,7 @@ import { type MLXEnqueueOptions, MLXSerialQueue, type QueuePriority } from "./ml
 import {
   extractModelMetadata,
   type ModelCapabilityProfile,
+  type ModelProfileOverrides,
   resolveModelProfile as buildModelProfile,
 } from "./model-profile.ts";
 
@@ -147,6 +148,61 @@ export function injectMlxSampling(config: CoreConfig): typeof fetch {
   return wrapped as typeof fetch;
 }
 
+function parseModelProfileOverrides(
+  raw: string | undefined,
+): Record<string, ModelProfileOverrides> {
+  if (!raw?.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, ModelProfileOverrides> = {};
+    for (const [modelPattern, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const source = value as Record<string, unknown>;
+      const override: ModelProfileOverrides = {};
+      for (const key of ["contextWindow", "maxOutputTokens", "maxTools"] as const) {
+        const num = source[key];
+        if (typeof num === "number" && Number.isFinite(num) && num > 0) {
+          override[key] = Math.trunc(num);
+        }
+      }
+      if (
+        typeof source.contextSafetyRatio === "number" &&
+        Number.isFinite(source.contextSafetyRatio) &&
+        source.contextSafetyRatio > 0
+      ) {
+        override.contextSafetyRatio = source.contextSafetyRatio;
+      }
+      for (const key of [
+        "supportsTools",
+        "supportsVision",
+        "supportsAudio",
+        "supportsReasoning",
+        "supportsStructuredOutput",
+        "supportsTemperature",
+      ] as const) {
+        if (typeof source[key] === "boolean") override[key] = source[key];
+      }
+      if (
+        source.toolCallFormat === "native" ||
+        source.toolCallFormat === "prompted" ||
+        source.toolCallFormat === "none"
+      ) {
+        override.toolCallFormat = source.toolCallFormat;
+      }
+      if (Object.keys(override).length > 0) out[modelPattern] = override;
+    }
+    return out;
+  } catch (err) {
+    console.warn(
+      `[ModelRouter] Ignoring invalid MODEL_PROFILE_OVERRIDES_JSON: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return {};
+  }
+}
+
 /** The active cloud source: DeepSeek (the only supported cloud provider). */
 export type CloudSource = "deepseek";
 
@@ -167,10 +223,17 @@ export class ModelRouter {
     string,
     { expiresAt: number; profile: ModelCapabilityProfile }
   >();
+  private readonly profileOverrides: Record<string, ModelProfileOverrides>;
 
-  constructor(config: CoreConfig, mlxQueue = new MLXSerialQueue()) {
+  constructor(
+    config: CoreConfig,
+    mlxQueue = new MLXSerialQueue({
+      backgroundEvalsMinIntervalMs: config.MLX_BACKGROUND_EVAL_MIN_INTERVAL_MS,
+    }),
+  ) {
     this.config = config;
     this.mlxQueue = mlxQueue;
+    this.profileOverrides = parseModelProfileOverrides(config.MODEL_PROFILE_OVERRIDES_JSON);
 
     this.mlxProvider = createOpenAICompatible({
       name: "mlx-lm",
@@ -394,12 +457,23 @@ export class ModelRouter {
     return this.vlmModel(this.config.MLX_VLM_MODEL, priority);
   }
 
+  private overridesFor(modelId: string): ModelProfileOverrides | undefined {
+    if (Object.keys(this.profileOverrides).length === 0) return undefined;
+    if (this.profileOverrides[modelId]) return this.profileOverrides[modelId];
+    const normalized = modelId.toLowerCase();
+    for (const [pattern, override] of Object.entries(this.profileOverrides)) {
+      if (pattern !== "*" && normalized.includes(pattern.toLowerCase())) return override;
+    }
+    return this.profileOverrides["*"];
+  }
+
   private buildProfileInput(
     provider: ResolvedModel["provider"],
     modelId: string,
   ): {
     modelId: string;
     provider: ResolvedModel["provider"];
+    overrides?: ModelProfileOverrides;
     fallbackContextWindow: number;
     fallbackMaxOutputTokens: number;
   } {
@@ -407,12 +481,14 @@ export class ModelRouter {
       ? {
           modelId,
           provider,
+          overrides: this.overridesFor(modelId),
           fallbackContextWindow: this.config.DEEPSEEK_CONTEXT_WINDOW,
           fallbackMaxOutputTokens: this.config.DEEPSEEK_MAX_OUTPUT_TOKENS,
         }
       : {
           modelId,
           provider,
+          overrides: this.overridesFor(modelId),
           fallbackContextWindow: this.config.MLX_CONTEXT_WINDOW,
           fallbackMaxOutputTokens: this.config.MLX_MAX_TOKENS,
         };

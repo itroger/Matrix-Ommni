@@ -80,6 +80,14 @@ const EnvSchema = z.object({
   // Fallbacks used only when the local `/models` endpoint does not report limits.
   MLX_CONTEXT_WINDOW: z.coerce.number().int().positive().default(32_768),
   MLX_MAX_TOKENS: z.coerce.number().int().positive().default(8192),
+  // Optional per-model capability overrides, e.g.
+  // {"mlx-community/custom-model":{"contextWindow":65536,"maxTools":6,"supportsVision":true}}.
+  // Exact model IDs take precedence; a key matching a substring of the model ID
+  // is used as a fallback. Provider `/models` metadata still wins for limits it reports.
+  MODEL_PROFILE_OVERRIDES_JSON: z.string().optional(),
+  // Minimum spacing between background evaluation tasks entering the shared
+  // local MLX hardware queue. 0 disables spacing.
+  MLX_BACKGROUND_EVAL_MIN_INTERVAL_MS: z.coerce.number().int().min(0).default(750),
 
   // DeepSeek direct connection (OpenAI-compatible, no gateway in between).
   DEEPSEEK_BASE_URL: z.string().url().default("https://api.deepseek.com/v1"),
@@ -269,6 +277,20 @@ const EnvSchema = z.object({
 
   // Mastra New Scorers (@mastra/core/evals + @mastra/evals): Live Agent sampling
   SCORERS_LIVE_SAMPLING_RATE: z.coerce.number().min(0).max(1).default(0),
+  // Background LLM-as-a-judge resource budget. Network/chat evaluations are
+  // low-priority background work and must not monopolize the local model:
+  // - EVAL_BACKGROUND_ENABLED=false skips automatic network evaluation judges
+  // - local judge calls are serialized and spaced by MIN_INTERVAL_MS
+  // - oversized judge inputs/contexts are clipped before scoring
+  // - automatic background turns cap how many LLM-judge metrics are run
+  EVAL_BACKGROUND_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((value) => value === "true" || value === "1"),
+  EVAL_LOCAL_JUDGE_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  EVAL_LOCAL_JUDGE_MIN_INTERVAL_MS: z.coerce.number().int().min(0).default(250),
+  EVAL_JUDGE_MAX_INPUT_CHARS: z.coerce.number().int().min(500).max(64_000).default(6_000),
+  EVAL_BACKGROUND_MAX_LLM_METRICS: z.coerce.number().int().min(0).max(8).default(4),
 
   // Mastra VNext Streaming (@mastra/core/stream): smoothStream & replay caching
   MASTRA_STREAM_SMOOTHING: z

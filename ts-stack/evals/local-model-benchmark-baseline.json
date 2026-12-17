@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "name": "matrix-local-model-benchmark",
+  "generatedAt": "2026-12-17T00:00:00.000Z",
+  "mode": "offline",
+  "thresholds": {
+    "scheduling": {
+      "maxQueueOverhead1000TasksMs": 500,
+      "maxTurnPhaseProbeLatencyMs": 350,
+      "requireApprovalOverlap": true,
+      "requireToolOverlap": true
+    },
+    "quality": {
+      "minLocalModelCases": 15,
+      "minLocalModelPassRate": 0.9,
+      "minToolCallingCases": 15,
+      "minToolDiscoverability": 0.95,
+      "minRagDualPathRecallAt5": 0.9,
+      "maxRagForbiddenHitRate": 0
+    }
+  },
+  "measured": {
+    "queueOverhead1000TasksMs": 1.05,
+    "approvalOverlappedInference": true,
+    "toolOverlappedInference": true,
+    "localModelCases": 16,
+    "toolCallingCases": 15,
+    "ragDualPathRecallAt5": 1,
+    "ragForbiddenHitRate": 0,
+    "toolDiscoverability": 1
+  }
+}

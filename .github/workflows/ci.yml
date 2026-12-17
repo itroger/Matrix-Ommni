@@ -106,6 +106,7 @@ jobs:
           bun run scripts/evaluate-local-models.ts --json > /dev/null
           bun run scripts/evaluate-tool-calling.ts --json > /dev/null
           bun run scripts/evaluate-rag-memory.ts --json > /dev/null
+          bun run scripts/benchmark-local-models.ts --json > /dev/null
 
       - name: Typecheck all workspaces
         run: bun run typecheck

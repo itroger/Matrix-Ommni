@@ -35,7 +35,8 @@
     "db:generate": "bun run --cwd packages/core-infra db:generate",
     "db:push": "bun run --cwd packages/core-infra db:push",
     "db:migrate": "bun run --cwd packages/core-infra db:migrate",
-    "db:studio": "bun run --cwd packages/core-infra db:studio"
+    "db:studio": "bun run --cwd packages/core-infra db:studio",
+    "bench:local-models": "bun run scripts/benchmark-local-models.ts"
   },
   "overrides": {
     "@mastra/core": "1.89.0",

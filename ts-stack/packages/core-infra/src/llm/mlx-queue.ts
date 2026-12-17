@@ -67,6 +67,12 @@ export interface MLXSerialQueueOptions {
   agingThresholdMs?: number;
   /** Interval per priority-level boost once past `agingThresholdMs`. */
   agingStepMs?: number;
+  /**
+   * Minimum spacing between consecutive `background-evals` starts. When only
+   * background evals are pending, the queue still runs them, but never in a
+   * tight burst that starves unified memory / thermal headroom. 0 disables.
+   */
+  backgroundEvalsMinIntervalMs?: number;
 }
 
 export interface MLXEnqueueOptions {
@@ -102,13 +108,17 @@ export interface MLXQueueSnapshot {
   activeElapsedMs: number;
   pendingCount: number;
   pendingByPriority: Record<string, number>;
+  pendingByWorkload: Record<string, number>;
   completedCount: number;
   timedOutCount: number;
   abortedCount: number;
+  throttledCount: number;
   averageWaitMs: number;
   maxWaitMs: number;
   memoryBudgetMb: number;
   estimatedActiveMemoryMb: number;
+  backgroundEvalsMinIntervalMs: number;
+  lastBackgroundEvalStartedAt: number | null;
 }
 
 /**
@@ -129,10 +139,14 @@ export class MLXSerialQueue {
   private readonly defaultQueueTimeoutMs: number;
   private readonly agingThresholdMs: number;
   private readonly agingStepMs: number;
+  private readonly backgroundEvalsMinIntervalMs: number;
+  private backgroundThrottleTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastBackgroundEvalStartedAt: number | null = null;
 
   private completedCount = 0;
   private timedOutCount = 0;
   private abortedCount = 0;
+  private throttledCount = 0;
   private startedCount = 0;
   private totalWaitMs = 0;
   private maxWaitMs = 0;
@@ -143,6 +157,14 @@ export class MLXSerialQueue {
     this.defaultQueueTimeoutMs = options?.defaultQueueTimeoutMs ?? 120_000;
     this.agingThresholdMs = options?.agingThresholdMs ?? 30_000;
     this.agingStepMs = Math.max(1, options?.agingStepMs ?? 15_000);
+    this.backgroundEvalsMinIntervalMs = Math.max(
+      0,
+      options?.backgroundEvalsMinIntervalMs ?? 0,
+    );
+  }
+
+  private isBackgroundEvalPriority(priority: QueuePriority): boolean {
+    return priority === "background-evals" || priority === "low";
   }
 
   enqueue<T>(label: string, fn: () => Promise<T>, options?: MLXEnqueueOptions): Promise<T> {
@@ -242,8 +264,10 @@ export class MLXSerialQueue {
 
   snapshot(): MLXQueueSnapshot {
     const pendingByPriority: Record<string, number> = {};
+    const pendingByWorkload: Record<string, number> = {};
     for (const item of this.queue) {
       pendingByPriority[item.priority] = (pendingByPriority[item.priority] ?? 0) + 1;
+      pendingByWorkload[item.workload] = (pendingByWorkload[item.workload] ?? 0) + 1;
     }
     return {
       running: this.activeTask !== null,
@@ -255,13 +279,17 @@ export class MLXSerialQueue {
         this.activeStartedAt !== null ? Math.max(0, Date.now() - this.activeStartedAt) : 0,
       pendingCount: this.queue.length,
       pendingByPriority,
+      pendingByWorkload,
       completedCount: this.completedCount,
       timedOutCount: this.timedOutCount,
       abortedCount: this.abortedCount,
+      throttledCount: this.throttledCount,
       averageWaitMs: this.startedCount > 0 ? Math.round(this.totalWaitMs / this.startedCount) : 0,
       maxWaitMs: this.maxWaitMs,
       memoryBudgetMb: this.memoryBudgetMb,
       estimatedActiveMemoryMb: this.activeTask?.estimatedMemoryMb ?? 0,
+      backgroundEvalsMinIntervalMs: this.backgroundEvalsMinIntervalMs,
+      lastBackgroundEvalStartedAt: this.lastBackgroundEvalStartedAt,
     };
   }
 
@@ -301,6 +329,35 @@ export class MLXSerialQueue {
     const next = this.popNextTask();
     if (!next) return;
 
+    // Background evals yield thermal/memory headroom by spacing consecutive
+    // starts of the lowest-priority tier without starving when idle.
+    if (
+      this.backgroundEvalsMinIntervalMs > 0 &&
+      this.isBackgroundEvalPriority(next.priority) &&
+      this.lastBackgroundEvalStartedAt !== null
+    ) {
+      const elapsed = Date.now() - this.lastBackgroundEvalStartedAt;
+      if (elapsed < this.backgroundEvalsMinIntervalMs) {
+        // Put the selected task back at the front of its priority position.
+        this.queue.unshift(next as QueuedTask<unknown>);
+        if (this.backgroundThrottleTimer === undefined) {
+          this.throttledCount += 1;
+          this.backgroundThrottleTimer = setTimeout(() => {
+            this.backgroundThrottleTimer = undefined;
+            void this.drain();
+          }, this.backgroundEvalsMinIntervalMs - elapsed);
+          if (typeof this.backgroundThrottleTimer.unref === "function") {
+            this.backgroundThrottleTimer.unref();
+          }
+        }
+        return;
+      }
+    }
+    if (this.backgroundThrottleTimer !== undefined) {
+      clearTimeout(this.backgroundThrottleTimer);
+      this.backgroundThrottleTimer = undefined;
+    }
+
     if (next.timeoutTimer !== undefined) {
       clearTimeout(next.timeoutTimer);
       next.timeoutTimer = undefined;
@@ -324,6 +381,9 @@ export class MLXSerialQueue {
 
     this.activeTask = next;
     this.activeStartedAt = now;
+    if (this.isBackgroundEvalPriority(next.priority)) {
+      this.lastBackgroundEvalStartedAt = now;
+    }
     let result: unknown;
     let failure: unknown;
     let succeeded = false;

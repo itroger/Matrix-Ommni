@@ -274,3 +274,180 @@ export function fuseVectorAndLexicalRRF(
   const minSim = options?.minSimilarity ?? 0;
   return fused.filter((item) => item.similarity >= minSim);
 }
+
+
+/** Produces compact, escaped LIKE patterns from bilingual/code query signals. */
+export function buildLexicalSearchTerms(signals: HybridQuerySignals, limit = 24): string[] {
+  const terms = [...signals.exactPaths, ...signals.exactIdentifiers, ...signals.terms]
+    .map((term) => term.trim().toLowerCase())
+    .filter((term) => term.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  return Array.from(new Set(terms)).slice(0, limit);
+}
+
+/** Builds independent lexical candidates from a full chunk list (test/eval helper). */
+export function buildLexicalCandidates(
+  chunks: RagSearchResult[],
+  query: string,
+  limit = 24,
+): RagSearchResult[] {
+  const signals = extractQuerySignals(query);
+  return chunks
+    .map((chunk) => {
+      const lexicalScore = scoreLexicalCandidate(chunk, signals);
+      return {
+        ...chunk,
+        similarity: lexicalScore,
+        metadata: {
+          ...chunk.metadata,
+          hybrid: {
+            ...(typeof chunk.metadata.hybrid === "object" && chunk.metadata.hybrid !== null
+              ? (chunk.metadata.hybrid as Record<string, unknown>)
+              : {}),
+            lexicalScore,
+          },
+        },
+      };
+    })
+    .filter((chunk) => chunk.similarity > 0)
+    .sort((a, b) => b.similarity - a.similarity || a.chunkId.localeCompare(b.chunkId))
+    .slice(0, limit);
+}
+
+export interface DualPathFusionOptions extends HybridFusionOptions {
+  /** Maximum lexical-path candidates fetched from the independent retrieval leg. */
+  lexicalCandidateLimit?: number;
+}
+
+/**
+ * True dual-path RRF fusion: dense vector ranking and independent lexical/code
+ * ranking are computed over their own candidate sets, then merged. A chunk that
+ * is only discoverable by exact path/identifier/CJK terms still enters the
+ * result set even when it falls outside the vector HNSW candidate window.
+ */
+export function fuseDualPathRRF(
+  vectorCandidates: RagSearchResult[],
+  lexicalCandidates: RagSearchResult[],
+  query: string,
+  options?: DualPathFusionOptions,
+): RagSearchResult[] {
+  const vectorLimit = options?.lexicalCandidateLimit ?? 60;
+  const signals = extractQuerySignals(query);
+  const k = options?.rrfK ?? 60;
+  const vectorWeight = options?.vectorWeight ?? 0.55;
+  const lexicalWeight = options?.lexicalWeight ?? 0.45;
+  const maxRrf = (vectorWeight + lexicalWeight) / (k + 1);
+
+  const byId = new Map<string, RagSearchResult>();
+  const contentSeen = new Set<string>();
+  // Dedupe each path, then union; vector metadata wins for shared chunk ids.
+  const seenVectorIds = new Set<string>();
+  const uniqueVector: RagSearchResult[] = [];
+  for (const item of vectorCandidates) {
+    if (seenVectorIds.has(item.chunkId)) continue;
+    const key = `${item.documentId}::${item.content.trim().slice(0, 240)}`;
+    if (contentSeen.has(key)) continue;
+    seenVectorIds.add(item.chunkId);
+    contentSeen.add(key);
+    uniqueVector.push(item);
+    byId.set(item.chunkId, { ...item, metadata: { ...item.metadata } });
+  }
+
+  const seenLexicalIds = new Set<string>();
+  const uniqueLexical: RagSearchResult[] = [];
+  for (const item of lexicalCandidates) {
+    if (seenLexicalIds.has(item.chunkId)) continue;
+    const key = `${item.documentId}::${item.content.trim().slice(0, 240)}`;
+    if (contentSeen.has(key) && !byId.has(item.chunkId)) continue;
+    seenLexicalIds.add(item.chunkId);
+    uniqueLexical.push(item);
+    if (!byId.has(item.chunkId)) {
+      contentSeen.add(key);
+      byId.set(item.chunkId, { ...item, metadata: { ...item.metadata } });
+    }
+  }
+
+  const byVector = [...uniqueVector].sort((a, b) => b.similarity - a.similarity);
+  const vectorRank = new Map<string, number>();
+  byVector.forEach((item, idx) => vectorRank.set(item.chunkId, idx + 1));
+
+  const lexicalScores = new Map<string, number>();
+  for (const item of uniqueLexical) {
+    const metaHybrid =
+      item.metadata.hybrid && typeof item.metadata.hybrid === "object"
+        ? (item.metadata.hybrid as Record<string, unknown>)
+        : undefined;
+    const provided =
+      typeof metaHybrid?.lexicalScore === "number"
+        ? metaHybrid.lexicalScore
+        : item.similarity;
+    lexicalScores.set(item.chunkId, Math.max(provided, scoreLexicalCandidate(item, signals)));
+  }
+  const byLexical = [...uniqueLexical].sort((a, b) => {
+    const diff = (lexicalScores.get(b.chunkId) ?? 0) - (lexicalScores.get(a.chunkId) ?? 0);
+    if (diff !== 0) return diff;
+    return b.similarity - a.similarity;
+  });
+  const lexicalRank = new Map<string, number>();
+  byLexical.forEach((item, idx) => lexicalRank.set(item.chunkId, idx + 1));
+
+  const fused = Array.from(byId.values()).map((item): RagSearchResult => {
+    const vRank = vectorRank.get(item.chunkId);
+    const lRank = lexicalRank.get(item.chunkId);
+    const originalVectorSimilarity =
+      typeof item.similarity === "number" && vRank !== undefined ? item.similarity : 0;
+    const lexScore =
+      lexicalScores.get(item.chunkId) ??
+      (typeof item.metadata.hybrid === "object" &&
+      item.metadata.hybrid !== null &&
+      typeof (item.metadata.hybrid as Record<string, unknown>).lexicalScore === "number"
+        ? Number((item.metadata.hybrid as Record<string, unknown>).lexicalScore)
+        : 0);
+
+    const rawRrf =
+      (vRank !== undefined ? vectorWeight / (k + vRank) : 0) +
+      (lRank !== undefined && lexScore > 0 ? lexicalWeight / (k + lRank) : 0);
+    const normalizedRrf = Math.min(1, rawRrf / maxRrf);
+    const retrievedBy: string[] = [];
+    if (vRank !== undefined) retrievedBy.push("vector");
+    if (lRank !== undefined && lexScore > 0) retrievedBy.push("lexical");
+
+    // Pure vector path keeps its original score; fused hits blend both signals.
+    const combinedScore =
+      retrievedBy.length === 1 && retrievedBy[0] === "vector" && lexScore === 0
+        ? originalVectorSimilarity
+        : Math.min(
+            1,
+            0.55 * normalizedRrf +
+              0.25 * originalVectorSimilarity +
+              0.2 * lexScore,
+          );
+
+    return {
+      ...item,
+      similarity: Number(combinedScore.toFixed(4)),
+      metadata: {
+        ...item.metadata,
+        hybrid: {
+          mode: "dual-path-rrf",
+          vectorSimilarity: Number(originalVectorSimilarity.toFixed(4)),
+          lexicalScore: Number(lexScore.toFixed(4)),
+          vectorRank: vRank ?? null,
+          lexicalRank: lRank ?? null,
+          rrfScore: Number(rawRrf.toFixed(6)),
+          retrievedBy,
+        },
+      },
+    };
+  });
+
+  fused.sort((a, b) => {
+    if (b.similarity !== a.similarity) return b.similarity - a.similarity;
+    return a.chunkId.localeCompare(b.chunkId);
+  });
+
+  const minSim = options?.minSimilarity ?? 0;
+  return fused
+    .filter((item) => item.similarity >= minSim)
+    .slice(0, Math.max(vectorLimit, options?.lexicalCandidateLimit ?? vectorLimit));
+}

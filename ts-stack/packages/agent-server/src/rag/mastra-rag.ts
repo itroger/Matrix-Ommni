@@ -19,7 +19,10 @@ import {
   type RagRerankWeights,
 } from "@matrix-agent/shared-types";
 import { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts";
-import { fuseVectorAndLexicalRRF } from "./hybrid-retrieval.ts";
+import {
+  buildLexicalCandidates,
+  fuseDualPathRRF,
+} from "./hybrid-retrieval.ts";
 import { embedRagQuery } from "./rag-embeddings.ts";
 import { ingestRagPath } from "./rag-files.ts";
 import { MatrixGraphRagIndex } from "./rag-graph-index.ts";
@@ -38,6 +41,7 @@ import {
   MATRIX_RAG_LOCAL_HASH_INDEX_NAME,
   type MatrixRagEngineOptions,
   type RagGraphStats,
+  type RagLexicalSearchFn,
   type RagQueryOptions,
 } from "./rag-types.ts";
 
@@ -87,6 +91,7 @@ export class MatrixRagEngine {
   private readonly extractModelOverride?: MastraLanguageModel;
   private readonly rerankModelOverride?: MastraLanguageModel;
   private readonly rerankScorerOverride?: RelevanceScoreProvider;
+  private readonly lexicalSearch?: RagLexicalSearchFn;
 
   private vectorIndexReady: Promise<void> | null = null;
   private readonly graphIndex: MatrixGraphRagIndex;
@@ -116,6 +121,7 @@ export class MatrixRagEngine {
     this.extractModelOverride = options?.extractModel;
     this.rerankModelOverride = options?.rerankModel;
     this.rerankScorerOverride = options?.rerankScorer;
+    this.lexicalSearch = options?.lexicalSearch;
   }
 
   /** Returns the active vector index name, isolating explicit local-hash mode from neural embeddings. */
@@ -163,6 +169,48 @@ export class MatrixRagEngine {
   /** Marks the in-memory `GraphRAG` index stale so the next graph query rebuilds it. */
   invalidateGraph(): void {
     this.graphIndex.invalidate();
+  }
+
+  /**
+   * Runs the lexical/code/path retrieval leg. Production injects the
+   * PostgreSQL metadata searcher; offline/test stores scan their chunks
+   * independently of the dense vector candidate window.
+   */
+  private async runLexicalPath(args: {
+    query: string;
+    topK: number;
+    filter?: Record<string, unknown>;
+    sourcePrefix?: string;
+  }): Promise<RagSearchResult[]> {
+    if (this.lexicalSearch) {
+      return this.lexicalSearch(args);
+    }
+    const hasFilter = Boolean(args.filter && Object.keys(args.filter).length > 0);
+    const hits = await this.vectorStore.query({
+      indexName: this.getIndexName(),
+      filter: (hasFilter ? args.filter : { documentId: { $ne: null } }) as VectorFilter,
+      topK: 500,
+    });
+    const chunks: RagSearchResult[] = hits
+      .map((hit) => {
+        const meta = (hit.metadata ?? {}) as Record<string, unknown>;
+        return {
+          chunkId: hit.id,
+          documentId: String(meta.documentId ?? ""),
+          source: String(meta.source ?? ""),
+          title: String(meta.title ?? ""),
+          docType: String(meta.docType ?? "text"),
+          chunkIndex: Number(meta.chunkIndex ?? 0),
+          content: String(meta.text ?? ""),
+          similarity: 0,
+          metadata: meta,
+        };
+      })
+      .filter(
+        (item) =>
+          !args.sourcePrefix || item.source.startsWith(args.sourcePrefix),
+      );
+    return buildLexicalCandidates(chunks, args.query, Math.min(Math.max(args.topK, 1), 200));
   }
 
   private async resolveLanguageModel(
@@ -384,6 +432,24 @@ export class MatrixRagEngine {
         : fetchTopK;
     const minSimilarity = options.minSimilarity ?? 0;
 
+    // Start the lexical leg immediately so it overlaps the embedding model
+    // call (the second path does not depend on the query vector).
+    const lexicalPromise: Promise<RagSearchResult[]> = useHybridFusion
+      ? this.runLexicalPath({
+          query: options.query,
+          topK: vectorCandidateTopK,
+          filter: options.filter,
+          sourcePrefix: options.sourcePrefix,
+        }).catch((err) => {
+          console.warn(
+            `[Matrix RAG] lexical retrieval leg failed, continuing with dense path: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+          return [];
+        })
+      : Promise.resolve([]);
+
     const queryVector = await embedRagQuery(
       {
         embedder: this.embedder,
@@ -425,8 +491,12 @@ export class MatrixRagEngine {
         return true;
       });
 
+    const lexicalHits = await lexicalPromise;
     const baseResults: RagSearchResult[] = useHybridFusion
-      ? fuseVectorAndLexicalRRF(mappedHits, options.query, { minSimilarity }).slice(0, fetchTopK)
+      ? fuseDualPathRRF(mappedHits, lexicalHits, options.query, {
+          minSimilarity,
+          lexicalCandidateLimit: fetchTopK,
+        }).slice(0, fetchTopK)
       : mappedHits.filter((item) => item.similarity >= minSimilarity).slice(0, fetchTopK);
 
     if (options.rerank && baseResults.length > 1) {

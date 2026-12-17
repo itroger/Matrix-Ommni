@@ -27,6 +27,7 @@ import { createMatrixCodingAgent } from "../mastra/agents/code-agent.ts";
 import {
   computeContextBudget,
   resolveMaxOutputTokens,
+  toolSchemaTokenBudget,
 } from "../mastra/context/context-budget.ts";
 import {
   buildTurnInstructions,
@@ -295,6 +296,7 @@ export class MastraChatEngine {
         executor,
         maxTools: profile.supportsTools ? profile.maxTools : 0,
         supportsTools: profile.supportsTools,
+        maxToolSchemaTokens: toolSchemaTokenBudget(profile),
         onDelegated: (executorId) => {
           delegatedTo = executorId;
         },

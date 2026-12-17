@@ -102,11 +102,76 @@ export class MatrixEvalsEngine {
   private readonly completenessScorer = createCompletenessScorer();
   private readonly defaultToneScorer = createToneScorer();
 
+  private readonly backgroundEnabled: boolean;
+  private readonly localJudgeMaxConcurrency: number;
+  private readonly localJudgeMinIntervalMs: number;
+  private readonly judgeMaxInputChars: number;
+  private readonly backgroundMaxLlmMetrics: number;
+  private localJudgeActive = 0;
+  private localJudgeWaiters: Array<() => void> = [];
+  private lastLocalJudgeStartedAt = 0;
+  private readonly resourceStats = {
+    localJudgeCalls: 0,
+    localJudgeQueued: 0,
+    skippedBackgroundMetrics: 0,
+    truncatedJudgeInputs: 0,
+  };
+
   constructor(options?: MatrixEvalsEngineOptions) {
     this.modelRouter = options?.modelRouter;
     this.explicitJudgeModel = options?.judgeModel;
     this.defaultMetrics = options?.defaultMetrics;
     this.mastra = options?.mastra;
+    this.backgroundEnabled = options?.backgroundEnabled ?? true;
+    this.localJudgeMaxConcurrency = Math.max(
+      1,
+      Math.trunc(options?.localJudgeMaxConcurrency ?? 1),
+    );
+    this.localJudgeMinIntervalMs = Math.max(
+      0,
+      Math.trunc(options?.localJudgeMinIntervalMs ?? 0),
+    );
+    this.judgeMaxInputChars = Math.max(500, Math.trunc(options?.judgeMaxInputChars ?? 6000));
+    this.backgroundMaxLlmMetrics = Math.max(
+      0,
+      Math.trunc(options?.backgroundMaxLlmMetrics ?? 4),
+    );
+  }
+
+  /** Resource-budget observability for background eval throttling. */
+  getResourceStats(): {
+    localJudgeCalls: number;
+    localJudgeQueued: number;
+    skippedBackgroundMetrics: number;
+    truncatedJudgeInputs: number;
+  } {
+    return { ...this.resourceStats };
+  }
+
+  private truncateJudgeText(text: string): string {
+    if (text.length <= this.judgeMaxInputChars) return text;
+    this.resourceStats.truncatedJudgeInputs += 1;
+    return `${text.slice(0, this.judgeMaxInputChars)}\n…[truncated for local judge budget]`;
+  }
+
+  private async runLocalJudgeGate<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.localJudgeActive >= this.localJudgeMaxConcurrency) {
+      this.resourceStats.localJudgeQueued += 1;
+      await new Promise<void>((resolve) => this.localJudgeWaiters.push(resolve));
+    }
+    this.localJudgeActive += 1;
+    try {
+      const waitMs =
+        this.lastLocalJudgeStartedAt + this.localJudgeMinIntervalMs - Date.now();
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      this.lastLocalJudgeStartedAt = Date.now();
+      this.resourceStats.localJudgeCalls += 1;
+      return await fn();
+    } finally {
+      this.localJudgeActive -= 1;
+      const next = this.localJudgeWaiters.shift();
+      next?.();
+    }
   }
 
   /** Lists metadata for all `@mastra/evals` metrics supported by this engine. */
@@ -187,6 +252,13 @@ export class MatrixEvalsEngine {
     );
 
     const details: Record<string, MetricResult> = {};
+    const automaticBackground = params.source === "network" || params.source === "chat";
+    const judgeInput = this.truncateJudgeText(params.input);
+    const judgeOutput = this.truncateJudgeText(params.output);
+    const judgeContextSnippets = contextSnippets
+      .slice(0, 8)
+      .map((snippet) => this.truncateJudgeText(snippet));
+    const judgeContext = judgeContextSnippets.join("\n\n");
 
     // 1. Code-based `@mastra/evals` prebuilt scorers (fast, zero LLM cost)
     const [completenessRes, toneRes] = await Promise.all([
@@ -258,7 +330,7 @@ export class MatrixEvalsEngine {
         id: "faithfulness",
         fallback: 0,
         build: (model) =>
-          createFaithfulnessScorer({ model, options: { context: contextSnippets } }),
+          createFaithfulnessScorer({ model, options: { context: judgeContextSnippets } }),
       });
     }
     if (requestedMetrics.has("hallucination") && hasContext) {
@@ -266,11 +338,11 @@ export class MatrixEvalsEngine {
         id: "hallucination",
         fallback: 0,
         build: (model) =>
-          createHallucinationScorer({ model, options: { context: contextSnippets } }),
+          createHallucinationScorer({ model, options: { context: judgeContextSnippets } }),
       });
     }
     if (requestedMetrics.has("summarization")) {
-      const source = params.sourceText || params.context;
+      const source = this.truncateJudgeText(params.sourceText || judgeContext);
       llmMetricsToRun.push({
         id: "summarization",
         fallback: 0,
@@ -279,16 +351,38 @@ export class MatrixEvalsEngine {
       });
     }
 
-    if (judge) {
-      const executeOne = async (entry: (typeof llmMetricsToRun)[number]) => {
+    const automaticDisabled = automaticBackground && !this.backgroundEnabled;
+    let judgeMetricsToRun = llmMetricsToRun;
+    if (automaticBackground && params.metrics === undefined && !automaticDisabled) {
+      judgeMetricsToRun = llmMetricsToRun.slice(0, this.backgroundMaxLlmMetrics);
+      const kept = new Set(judgeMetricsToRun.map((entry) => entry.id));
+      for (const entry of llmMetricsToRun) {
+        if (!kept.has(entry.id)) {
+          this.resourceStats.skippedBackgroundMetrics += 1;
+          details[entry.id] = {
+            score: entry.fallback,
+            reason: "Skipped: background LLM-judge metric budget reached",
+            info: {
+              metric: entry.id,
+              polarity: getMetricPolarity(entry.id),
+              skipped: true,
+              reason: "background-metric-budget",
+            },
+          };
+        }
+      }
+    }
+
+    if (judge && !automaticDisabled) {
+      const executeOne = async (entry: (typeof judgeMetricsToRun)[number]) => {
         const res = await this.runMetricSafe(
           entry.id,
           () =>
             executePrebuiltScorer(
               entry.id,
               entry.build(judge.model),
-              params.input,
-              params.output,
+              judgeInput,
+              judgeOutput,
               params.groundTruth,
             ),
           entry.fallback,
@@ -297,22 +391,28 @@ export class MatrixEvalsEngine {
       };
 
       if (judge.resolved?.isLocal) {
-        // Run sequentially on local MLX to keep unified memory pressure low.
-        for (const entry of llmMetricsToRun) {
-          await executeOne(entry);
+        // Local MLX judge calls are serialized + spaced by the throttle gate so
+        // concurrent background evaluations cannot pile onto the GPU.
+        for (const entry of judgeMetricsToRun) {
+          await this.runLocalJudgeGate(() => executeOne(entry));
         }
       } else {
-        await Promise.all(llmMetricsToRun.map(executeOne));
+        await Promise.all(judgeMetricsToRun.map(executeOne));
       }
     } else {
-      for (const entry of llmMetricsToRun) {
+      const reason = automaticDisabled
+        ? "Skipped: background evaluations disabled (EVAL_BACKGROUND_ENABLED=false)"
+        : "Skipped: no LLM judge model configured";
+      for (const entry of judgeMetricsToRun) {
+        if (automaticDisabled) this.resourceStats.skippedBackgroundMetrics += 1;
         details[entry.id] = {
           score: entry.fallback,
-          reason: "Skipped: no LLM judge model configured",
+          reason,
           info: {
             metric: entry.id,
             polarity: getMetricPolarity(entry.id),
             skipped: true,
+            ...(automaticDisabled ? { reason: "background-evals-disabled" } : {}),
           },
         };
       }

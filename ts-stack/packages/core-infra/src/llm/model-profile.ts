@@ -17,10 +17,15 @@ export interface ProviderModelMetadata {
   outputModalities?: string[];
   supportsTools?: boolean;
   supportsTemperature?: boolean;
+  supportsVision?: boolean;
+  supportsAudio?: boolean;
+  supportsReasoning?: boolean;
+  supportsStructuredOutput?: boolean;
+  toolCallFormat?: ModelToolCallFormat;
 }
 
 export type ModelToolCallFormat = "native" | "prompted" | "none";
-export type ModelProfileSource = "builtin" | "provider" | "fallback";
+export type ModelProfileSource = "builtin" | "provider" | "override" | "fallback";
 
 export interface ModelCapabilityProfile {
   id: string;
@@ -32,6 +37,7 @@ export interface ModelCapabilityProfile {
   supportsAudio: boolean;
   supportsReasoning: boolean;
   supportsStructuredOutput: boolean;
+  supportsTemperature: boolean;
   toolCallFormat: ModelToolCallFormat;
   /** Conservative maximum number of tools exposed to the model in one step. */
   maxTools: number;
@@ -48,6 +54,7 @@ export interface ModelProfileOverrides {
   supportsAudio?: boolean;
   supportsReasoning?: boolean;
   supportsStructuredOutput?: boolean;
+  supportsTemperature?: boolean;
   toolCallFormat?: ModelToolCallFormat;
   maxTools?: number;
   contextSafetyRatio?: number;
@@ -55,7 +62,7 @@ export interface ModelProfileOverrides {
 
 type BuiltinProfile = Omit<
   ModelCapabilityProfile,
-  "id" | "provider" | "source"
+  "id" | "provider" | "source" | "supportsTemperature"
 > & { match: string[] };
 
 const BUILTIN_PROFILES: BuiltinProfile[] = [
@@ -149,13 +156,38 @@ export function extractModelMetadata(
   if (!entry) return null;
 
   const capabilities = asRecord(entry.capabilities);
+  const architecture = asRecord(entry.architecture);
+  const extraCapabilities = asRecord(entry.model_capabilities);
 
-  const inputModalities = toStringArray(entry.input_modalities);
-  const outputModalities = toStringArray(entry.output_modalities);
+  const inputModalities =
+    toStringArray(entry.input_modalities) ??
+    toStringArray(architecture?.input_modalities) ??
+    toStringArray(entry.input_modalities);
+  const outputModalities =
+    toStringArray(entry.output_modalities) ??
+    toStringArray(architecture?.output_modalities);
 
+  const visionCapability =
+    capabilities?.vision ?? capabilities?.image ?? extraCapabilities?.vision;
+  const audioCapability = capabilities?.audio ?? extraCapabilities?.audio;
+  const reasoningCapability = capabilities?.reasoning ?? extraCapabilities?.reasoning;
+  const structuredCapability =
+    capabilities?.structured_output ??
+    capabilities?.structuredOutput ??
+    extraCapabilities?.structured_output;
+
+  const rawToolFormat =
+    capabilities?.tool_call_format ?? entry.tool_call_format ?? extraCapabilities?.tool_call_format;
+  const toolCallFormat: ModelToolCallFormat | undefined =
+    rawToolFormat === "native" || rawToolFormat === "prompted" || rawToolFormat === "none"
+      ? rawToolFormat
+      : undefined;
+
+  const contextWindow = toPositiveInt(entry.context_window);
+  const maxOutputTokens = toPositiveInt(entry.max_output_tokens);
   return {
-    contextWindow: toPositiveInt(entry.context_window),
-    maxOutputTokens: toPositiveInt(entry.max_output_tokens),
+    ...(contextWindow ? { contextWindow } : {}),
+    ...(maxOutputTokens ? { maxOutputTokens } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(outputModalities ? { outputModalities } : {}),
     ...(typeof capabilities?.tools === "boolean"
@@ -164,6 +196,15 @@ export function extractModelMetadata(
     ...(typeof capabilities?.temperature === "boolean"
       ? { supportsTemperature: capabilities.temperature }
       : {}),
+    ...(typeof visionCapability === "boolean" ? { supportsVision: visionCapability } : {}),
+    ...(typeof audioCapability === "boolean" ? { supportsAudio: audioCapability } : {}),
+    ...(typeof reasoningCapability === "boolean"
+      ? { supportsReasoning: reasoningCapability }
+      : {}),
+    ...(typeof structuredCapability === "boolean"
+      ? { supportsStructuredOutput: structuredCapability }
+      : {}),
+    ...(toolCallFormat ? { toolCallFormat } : {}),
   };
 }
 
@@ -215,8 +256,17 @@ export function resolveModelProfile(input: {
   const inputModalities = metadata?.inputModalities;
   const providerContext = metadata?.contextWindow;
   const providerOutput = metadata?.maxOutputTokens;
+  const hasOverrides = Boolean(overrides && Object.keys(overrides).length > 0);
   const hasProviderData = Boolean(
-    providerContext || providerOutput || inputModalities || metadata?.supportsTools !== undefined,
+    providerContext ||
+      providerOutput ||
+      inputModalities ||
+      metadata?.supportsTools !== undefined ||
+      metadata?.supportsVision !== undefined ||
+      metadata?.supportsAudio !== undefined ||
+      metadata?.supportsReasoning !== undefined ||
+      metadata?.supportsStructuredOutput !== undefined ||
+      metadata?.toolCallFormat !== undefined,
   );
 
   const contextWindow = clampPositive(providerContext ?? baseContext, fallbackContext);
@@ -226,9 +276,11 @@ export function resolveModelProfile(input: {
   );
 
   const supportsVision = overrides?.supportsVision
+    ?? metadata?.supportsVision
     ?? (inputModalities ? inputModalities.includes("image") : builtin?.supportsVision)
     ?? false;
   const supportsAudio = overrides?.supportsAudio
+    ?? metadata?.supportsAudio
     ?? (inputModalities ? inputModalities.includes("audio") : builtin?.supportsAudio)
     ?? false;
   const supportsTools = overrides?.supportsTools
@@ -238,6 +290,7 @@ export function resolveModelProfile(input: {
 
   const toolCallFormat: ModelToolCallFormat =
     overrides?.toolCallFormat
+    ?? metadata?.toolCallFormat
     ?? (supportsTools ? (builtin?.toolCallFormat ?? "native") : "none");
 
   const maxTools = Math.max(
@@ -257,16 +310,22 @@ export function resolveModelProfile(input: {
     supportsTools,
     supportsVision,
     supportsAudio,
-    supportsReasoning: overrides?.supportsReasoning ?? builtin?.supportsReasoning ?? false,
+    supportsReasoning:
+      overrides?.supportsReasoning ?? metadata?.supportsReasoning ?? builtin?.supportsReasoning ?? false,
     supportsStructuredOutput:
-      overrides?.supportsStructuredOutput ?? builtin?.supportsStructuredOutput ?? supportsTools,
+      overrides?.supportsStructuredOutput ??
+      metadata?.supportsStructuredOutput ??
+      builtin?.supportsStructuredOutput ??
+      supportsTools,
+    supportsTemperature:
+      overrides?.supportsTemperature ?? metadata?.supportsTemperature ?? true,
     toolCallFormat,
     maxTools: supportsTools ? maxTools : 0,
     contextSafetyRatio: clampRatio(
       overrides?.contextSafetyRatio ?? builtin?.contextSafetyRatio ?? 0.75,
       0.75,
     ),
-    source: hasProviderData || overrides ? "provider" : builtin ? "builtin" : "fallback",
+    source: hasProviderData ? "provider" : hasOverrides ? "override" : builtin ? "builtin" : "fallback",
   };
 }
 
@@ -281,6 +340,9 @@ export function summarizeModelProfile(profile: ModelCapabilityProfile): string {
     `tools=${profile.supportsTools ? profile.toolCallFormat : "none"}`,
     `maxTools=${profile.maxTools}`,
     `input=${modalities.join("+")}`,
+    `reasoning=${profile.supportsReasoning}`,
+    `structured=${profile.supportsStructuredOutput}`,
+    `temperature=${profile.supportsTemperature}`,
     `source=${profile.source}`,
   ].join(" ");
 }
