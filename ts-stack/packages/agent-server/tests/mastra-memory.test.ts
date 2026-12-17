@@ -637,6 +637,50 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(after.find((m) => m.contextNote)?.content).toContain("UI history");
   });
 
+  test("truncateThreadMessages propagates storage errors instead of treating them as an empty thread", async () => {
+    const { engine } = createTestEngine();
+    const memory = engine.memory as any;
+    const originalGetThreadById = memory.getThreadById;
+    const originalDeleteMessages = memory.deleteMessages;
+    let deleteCalls = 0;
+
+    try {
+      memory.getThreadById = async () => {
+        throw new Error("memory storage unavailable");
+      };
+      await expect(engine.truncateThreadMessages("thread-error", 0)).rejects.toThrow(
+        "memory storage unavailable",
+      );
+
+      memory.getThreadById = originalGetThreadById;
+      memory.deleteMessages = async () => {
+        deleteCalls += 1;
+        throw new Error("delete failed");
+      };
+      await engine.saveContextNote({ sessionId: "thread-delete-error", content: "note" });
+      // Seed a thread that has a stored message before forcing delete failure.
+      await engine.memory.saveMessages({
+        messages: [
+          {
+            id: crypto.randomUUID(),
+            role: "user",
+            createdAt: new Date(),
+            threadId: "thread-delete-error",
+            resourceId: engine.resourceId,
+            content: { format: 2, parts: [{ type: "text", text: "hello" }], content: "hello" },
+          },
+        ],
+      });
+      await expect(engine.truncateThreadMessages("thread-delete-error", 0)).rejects.toThrow(
+        "delete failed",
+      );
+      expect(deleteCalls).toBe(1);
+    } finally {
+      memory.getThreadById = originalGetThreadById;
+      memory.deleteMessages = originalDeleteMessages;
+    }
+  });
+
   test("MatrixPgVector honors explicit vectorType while defaulting >2000 dims to halfvec", async () => {
     const captured: Array<{ indexName: string; dimension: number; vectorType?: string }> = [];
     const originalCreateIndex = PgVector.prototype.createIndex;

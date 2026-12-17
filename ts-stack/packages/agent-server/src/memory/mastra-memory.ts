@@ -367,9 +367,13 @@ export class MatrixMemoryEngine {
    */
   async truncateThreadMessages(threadId: string, keepCount: number): Promise<number> {
     const safeKeep = Math.max(0, Math.trunc(keepCount));
-    const existing = await this.memory
-      .getThreadById({ threadId, resourceId: this.resourceId })
-      .catch(() => null);
+    // Do not swallow storage errors here: callers rely on a thrown error to
+    // abort the Matrix transcript truncation so both histories stay aligned.
+    // `getThreadById` returns null when the thread genuinely does not exist.
+    const existing = await this.memory.getThreadById({
+      threadId,
+      resourceId: this.resourceId,
+    });
     if (!existing) return 0;
 
     const { messages } = await this.memory.recall({
