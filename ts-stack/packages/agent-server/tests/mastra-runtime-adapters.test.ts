@@ -133,6 +133,41 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     expect(snap?.tools[1]?.status).toBe("error");
   });
 
+  it("MastraTurnStreamAdapter exposes PUP auto-image captions emitted on the reasoning channel", async () => {
+    const bus = new SSEEventBus();
+    const toolEmitter = new MatrixToolPartEmitter(bus);
+    const deadline = new TurnDeadline(30_000);
+    const sessionId = "sess-pup";
+    const assistantMessageId = "msg-pup";
+
+    const adapter = new MastraTurnStreamAdapter({
+      sessionId,
+      assistantMessageId,
+      pupAutoImage: true,
+      bus,
+      toolEmitter,
+      mcpHub: { resolveToolName: (n: string) => n } as any,
+      memoryEngine: {} as any,
+      deadline,
+    });
+
+    async function* chunks() {
+      yield { type: "step-start", payload: {} };
+      yield { type: "reasoning-delta", payload: { text: " walnut study caption" } };
+      yield { type: "finish", payload: { stepResult: { reason: "stop" } } };
+    }
+
+    await adapter.consumePass(chunks());
+    adapter.finalizeParts();
+    deadline.dispose();
+
+    expect(adapter.fullText).toBe("");
+    expect(adapter.fullReasoning).toBe(" walnut study caption");
+    expect(adapter.autoImageCaption).toBe("walnut study caption");
+    // PUP's internal caption must stay out of the live transcript.
+    expect(bus.getActiveStream(sessionId)?.reasoning).toBeUndefined();
+  });
+
   it("MemoryBridge.syncOnModeSwitch skips Mastra-managed code turns and only distills external OpenCode turns", async () => {
     const savedNotes: any[] = [];
     const bus = new SSEEventBus();

@@ -273,6 +273,7 @@ export async function persistAndCompleteAssistantMessage(
   } = params;
 
   const persistedContent = pupAutoImage ? "" : fullText;
+  const persistedReasoning = pupAutoImage ? "" : fullReasoning;
 
   await finalizeAndPersistAssistantTurn({
     store,
@@ -284,7 +285,7 @@ export async function persistAndCompleteAssistantMessage(
     engine: "mastra",
     modelId: resolved.modelId,
     content: persistedContent,
-    reasoning: fullReasoning,
+    reasoning: persistedReasoning,
     usage,
     includeModeInCompleted: true,
     signal,

@@ -389,8 +389,9 @@ export class MastraChatEngine {
           : new Error(String(streamAdapter.streamError));
       }
 
-      if (!signal?.aborted && pupAutoImage && streamAdapter.fullText.trim().length > 0) {
-        await this.generatePupAutoImage(session.id, streamAdapter.fullText.trim(), deadline);
+      const autoImageCaption = pupAutoImage ? streamAdapter.autoImageCaption : "";
+      if (!signal?.aborted && autoImageCaption.length > 0) {
+        await this.generatePupAutoImage(session.id, autoImageCaption, deadline);
       }
 
       const rawUsage = signal?.aborted

@@ -131,6 +131,16 @@ export class MastraTurnStreamAdapter {
 
   private textStarted = false;
   private reasoningStarted = false;
+
+  /**
+   * Caption produced by the PUP auto-image model. Some local VLM chat
+   * templates classify PUP's plain caption as a reasoning channel, so accept
+   * either channel as the image prompt.
+   */
+  get autoImageCaption(): string {
+    return this.fullText.trim() || this.fullReasoning.trim();
+  }
+
   private readonly textPartId: string;
   private readonly reasoningPartId: string;
   private readonly activeToolCalls = new Set<string>();
