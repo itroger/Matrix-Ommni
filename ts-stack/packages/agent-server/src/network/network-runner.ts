@@ -1,5 +1,6 @@
 import type { Agent } from "@mastra/core/agent";
 import { trace } from "@opentelemetry/api";
+import { normalizeMastraStreamChunk } from "../mastra/adapters/stream-chunks.ts";
 
 function serializePayload(value: unknown): string {
   if (typeof value === "string") return value;
@@ -55,30 +56,30 @@ export async function streamNetworkTask(args: {
     requestContext: args.requestContext as never,
   });
 
-  for await (const part of streamResult.fullStream) {
-    if (part.type === "tool-call") {
-      const { toolName, toolCallId, args: toolArgs } = part.payload;
-      if (toolName?.startsWith("agent-")) {
-        callArgs.set(toolCallId, toolArgs);
-        callAgents.set(toolCallId, toolName.slice("agent-".length));
+  for await (const rawPart of streamResult.fullStream) {
+    const event = normalizeMastraStreamChunk(rawPart);
+    if (!event) continue;
+    if (event.kind === "tool-call") {
+      if (event.toolName.startsWith("agent-")) {
+        callArgs.set(event.toolCallId, event.args);
+        callAgents.set(event.toolCallId, event.toolName.slice("agent-".length));
       }
-    } else if (part.type === "tool-result") {
-      const { toolName, toolCallId, result } = part.payload;
-      if (toolName?.startsWith("agent-")) {
-        const agentKey = callAgents.get(toolCallId) ?? toolName.slice("agent-".length);
+    } else if (event.kind === "tool-result") {
+      if (event.toolName.startsWith("agent-")) {
+        const agentKey =
+          callAgents.get(event.toolCallId) ?? event.toolName.slice("agent-".length);
         const entries = interactionHistory[agentKey] ?? [];
         entries.push({
-          input: serializePayload(callArgs.get(toolCallId)),
-          output: serializePayload(result),
+          input: serializePayload(callArgs.get(event.toolCallId)),
+          output: serializePayload(event.result),
           timestamp: new Date().toISOString(),
         });
         interactionHistory[agentKey] = entries;
       }
-    } else if (part.type === "text-delta") {
-      const delta = part.payload.text;
-      if (delta) fullText += delta;
-    } else if (part.type === "error") {
-      streamError = part.payload.error;
+    } else if (event.kind === "text-delta") {
+      if (event.text) fullText += event.text;
+    } else if (event.kind === "error") {
+      streamError = event.error;
       break;
     }
   }

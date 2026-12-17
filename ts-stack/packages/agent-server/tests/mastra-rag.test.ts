@@ -442,7 +442,6 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     registerMastraRoutes(app, "/api/mastra/matrix", {
       store,
       memoryEngine: {} as never,
-      workflowEngine: {} as never,
       ragEngine,
       networkEngine: {} as never,
       evalsEngine: {} as never,

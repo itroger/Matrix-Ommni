@@ -99,7 +99,12 @@ export class MemoryBridge {
     // For Code mode (OpenCode), surface Mastra's native Working Memory plus
     // recent Chat-mode context so coding sessions stay aligned with user intent.
     const [workingMemory, chatMemories] = await Promise.all([
-      this.memoryEngine.getWorkingMemory(sessionId).catch(() => null),
+      this.memoryEngine.memory
+        .getWorkingMemory({
+          threadId: sessionId,
+          resourceId: this.memoryEngine.resourceId,
+        })
+        .catch(() => null),
       this.listCrossModeMemories("chat", 6),
     ]);
     const sections: string[] = [];

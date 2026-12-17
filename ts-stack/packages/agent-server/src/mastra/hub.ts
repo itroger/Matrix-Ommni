@@ -38,7 +38,7 @@ export interface UnifiedMastraDeps {
 /**
  * Creates the single unified `Mastra` runtime shared across:
  * - `MastraChatEngine` (`matrixChat` agent)
- * - `MatrixWorkflowEngine` (Mastra vNext workflows registered via `mastra.addWorkflow`)
+ * - Matrix business workflows registered directly via `mastra.addWorkflow`
  * - `MatrixAgentNetworkEngine` (`researchAgent`, `workspaceAgent`, `writerAgent`, `networkSupervisor`)
  * - `MatrixMCPHub` (`mcpServers`)
  * - Mastra native `Observability` (`@mastra/observability` tracing + `scoreTraces`)
@@ -98,10 +98,16 @@ export function registerNetworkAgentsOnMastra(
   mastra: Mastra,
   networkEngine: MatrixAgentNetworkEngine,
 ): void {
-  const agents = networkEngine.getStudioAgents("local");
-  for (const [key, agent] of Object.entries(agents)) {
-    mastra.addAgent(agent, key);
-  }
+  const {
+    researchAgent,
+    workspaceAgent,
+    writerAgent,
+    supervisor,
+  } = networkEngine.agents;
+  mastra.addAgent(researchAgent, "researchAgent");
+  mastra.addAgent(workspaceAgent, "workspaceAgent");
+  mastra.addAgent(writerAgent, "writerAgent");
+  mastra.addAgent(supervisor, "networkSupervisor");
 }
 
 /**

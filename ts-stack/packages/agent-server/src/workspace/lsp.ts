@@ -11,12 +11,22 @@ import { checkedFile } from "./coding-policy.ts";
 /**
  * Hard scope cap for Matrix's lightweight built-in `project_lsp` tool.
  *
+ * Comparison with Mastra's native Workspace LSP (`@mastra/core/workspace`
+ * `lsp: true` + `mastra_workspace_lsp_inspect`): Mastra spawns external
+ * language-server processes through a sandbox process manager, requires the
+ * optional `vscode-jsonrpc` peer plus installed server binaries, and is aimed
+ * at workspace edit diagnostics/location inspection. Matrix's default local
+ * Code path must work with zero external language-server installs, so this
+ * module keeps a bounded in-process Worker TypeScript LanguageService for
+ * definition/reference lookups over explicitly supplied snapshots.
+ *
  * Architectural boundary:
  * - Kept strictly for zero-OpenCode JS/TS definition & reference lookups over
  *   explicitly supplied source files.
  * - Do NOT expand this module into project-wide semantic indexing, tsconfig /
  *   node_modules resolution, multi-language LSP management, rename/codeAction,
- *   or continuous diagnostics. Those heavy capabilities belong in OpenCode
+ *   or continuous diagnostics. Those heavy capabilities belong in Mastra
+ *   Workspace LSP (when language servers are installed) or OpenCode
  *   (`delegate_opencode`).
  */
 export const LSP_SCOPE_LIMITS = {

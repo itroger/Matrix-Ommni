@@ -27,7 +27,12 @@ export interface ReconciledTurn {
   authoritative: boolean;
 }
 
-function flattenToolContent(content: unknown): unknown {
+/**
+ * Flattens OpenCode tool `content` parts into readable text (or the sole raw
+ * part for structured payloads). Shared by authoritative message mapping and
+ * live `session.tool.*` SSE event conversion.
+ */
+export function flattenOpenCodeToolContent(content: unknown): unknown {
   if (!Array.isArray(content) || content.length === 0) return undefined;
 
   const text = content
@@ -47,6 +52,31 @@ function flattenToolContent(content: unknown): unknown {
   return content.length === 1 ? content[0] : content;
 }
 
+/**
+ * Extracts the final result value for an OpenCode tool event from content,
+ * error, and fallback output fields.
+ */
+export function extractOpenCodeToolResult(input: {
+  content?: unknown;
+  error?: unknown;
+  output?: unknown;
+  structuredError?: boolean;
+}): unknown {
+  const flattened = flattenOpenCodeToolContent(input.content);
+  if (flattened !== undefined) return flattened;
+
+  const error = input.error;
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object") {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string" && !input.structuredError) return message;
+    return error;
+  }
+
+  if (input.output !== undefined) return input.output;
+  return input.content;
+}
+
 function toToolPart(part: SessionMessageAssistantTool): TranscriptPart {
   const state = part.state;
   const args =
@@ -59,13 +89,13 @@ function toToolPart(part: SessionMessageAssistantTool): TranscriptPart {
 
   let result: unknown;
   if (state.status === "completed") {
-    result = flattenToolContent(state.content);
+    result = extractOpenCodeToolResult({ content: state.content });
   } else if (state.status === "error") {
-    result =
-      flattenToolContent(state.content) ??
-      (state.error?.message
-        ? { type: state.error.type, message: state.error.message }
-        : state.error);
+    result = extractOpenCodeToolResult({
+      content: state.content,
+      error: state.error,
+      structuredError: true,
+    });
   }
 
   return {

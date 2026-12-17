@@ -1,6 +1,7 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { DEFAULT_MODEL_TIER } from "@matrix-agent/shared-types";
 import { z } from "zod";
+import { DEFAULT_WORKING_MEMORY_THREAD_ID } from "../memory/memory-types.ts";
 import type { WorkflowRuntimeHelpers } from "./shared.ts";
 
 /**
@@ -55,8 +56,15 @@ export function createContextCollectorSubWorkflow(runtime: WorkflowRuntimeHelper
     inputSchema: collectorInputSchema,
     outputSchema: z.object({ workingMemory: z.string() }),
     execute: async () => {
-      const wm = runtime.deps.memoryEngine
-        ? await runtime.deps.memoryEngine.getWorkingMemory().catch(() => "")
+      const memoryEngine = runtime.deps.memoryEngine;
+      const wm = memoryEngine
+        ? await memoryEngine.memory
+            .getWorkingMemory({
+              threadId: DEFAULT_WORKING_MEMORY_THREAD_ID,
+              resourceId: memoryEngine.resourceId,
+            })
+            .then((value) => value ?? "")
+            .catch(() => "")
         : "";
       return { workingMemory: wm.slice(0, 2000) };
     },

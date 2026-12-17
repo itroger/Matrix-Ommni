@@ -98,7 +98,6 @@ describe("MatrixVoiceEngine (@mastra/voice-openai + @mastra/voice-openai-realtim
     const app = new Hono();
     registerMastraRoutes(app, "/api/mastra/matrix", {
       store: {} as never,
-      workflowEngine: {} as never,
       ragEngine: {} as never,
       networkEngine: {} as never,
       evalsEngine: {} as never,

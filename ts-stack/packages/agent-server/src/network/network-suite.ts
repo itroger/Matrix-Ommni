@@ -5,6 +5,7 @@ import type { ResolvedModel } from "@matrix-agent/core-infra";
 import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
+import { DEFAULT_WORKING_MEMORY_THREAD_ID } from "../memory/memory-types.ts";
 import type { AgentNetworkDeps } from "./network-types.ts";
 
 export interface NetworkRequestContextValues {
@@ -95,6 +96,9 @@ export function createMatrixNetworkSuite(deps: AgentNetworkDeps): MatrixNetworkA
     requestContext?: RequestContext<NetworkRequestContextValues>;
   }) => resolveNetworkModelFromContext(deps, requestContext);
 
+  const memoryEngine = deps.memoryEngine;
+  const nativeMemory = memoryEngine?.memory;
+
   const researchAgent = new Agent<any, any, any, NetworkRequestContextValues>({
     id: "research-agent",
     name: "Research Agent",
@@ -115,13 +119,17 @@ export function createMatrixNetworkSuite(deps: AgentNetworkDeps): MatrixNetworkA
         }),
         execute: async (context) => {
           const [workingMemory, hits] = await Promise.all([
-            deps.memoryEngine
-              ? deps.memoryEngine.getWorkingMemory().catch(() => "")
+            memoryEngine && nativeMemory
+              ? nativeMemory
+                  .getWorkingMemory({
+                    threadId: DEFAULT_WORKING_MEMORY_THREAD_ID,
+                    resourceId: memoryEngine.resourceId,
+                  })
+                  .then((value) => value ?? "")
+                  .catch(() => "")
               : Promise.resolve(""),
-            deps.memoryEngine
-              ? deps.memoryEngine
-                  .recallSemantic(context.query, { topK: context.limit })
-                  .catch(() => [])
+            memoryEngine
+              ? memoryEngine.recallSemantic(context.query, { topK: context.limit }).catch(() => [])
               : Promise.resolve([]),
           ]);
           return {
@@ -175,7 +183,7 @@ export function createMatrixNetworkSuite(deps: AgentNetworkDeps): MatrixNetworkA
       "After gathering the necessary specialist outputs, provide a clear, concise final answer in Chinese.",
     ].join("\n"),
     model,
-    ...(deps.memoryEngine?.memory ? { memory: deps.memoryEngine.memory } : {}),
+    ...(nativeMemory ? { memory: nativeMemory } : {}),
     ...(supervisorScorers ? { scorers: supervisorScorers } : {}),
     agents: { researchAgent, workspaceAgent, writerAgent },
   });

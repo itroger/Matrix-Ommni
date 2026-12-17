@@ -1,3 +1,4 @@
+import type { Mastra } from "@mastra/core";
 import { createTool, type Tool } from "@mastra/core/tools";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
-import type { MatrixWorkflowEngine } from "../../workflows/mastra-workflows.ts";
+import { resumeMastraWorkflow, startMastraWorkflow } from "../../workflows/shared.ts";
 
 /**
  * Inline payload strings larger than this are stripped from the value returned
@@ -73,7 +74,8 @@ export interface ToolPartEmitter {
 
 export interface ChatToolsDeps {
   memoryEngine: MatrixMemoryEngine;
-  workflowEngine?: MatrixWorkflowEngine;
+  /** Shared unified Mastra instance used to start/resume registered workflows. */
+  mastra?: Mastra;
   ragEngine?: MatrixRagEngine;
   networkEngine?: MatrixAgentNetworkEngine;
   toolEmitter: ToolPartEmitter;
@@ -176,14 +178,14 @@ export function buildMastraChatTools(
       inputSchema: z.object({}),
       execute: async () => {
         const callId = emitCall("workflow.daily-briefing", {});
-        if (!deps.workflowEngine) {
+        if (!deps.mastra) {
           const out = { error: "Workflow engine not initialized" };
           emitResult(callId, "workflow.daily-briefing", false, out);
           return out;
         }
         deadline?.suspend();
         try {
-          const res = await deps.workflowEngine.startWorkflow("daily-briefing", {
+          const res = await startMastraWorkflow(deps.mastra, "daily-briefing", {
             modelTier,
           });
           emitResult(callId, "workflow.daily-briefing", true, res);
@@ -214,14 +216,15 @@ export function buildMastraChatTools(
           runId: context.runId,
           approved: context.approved,
         });
-        if (!deps.workflowEngine) {
+        if (!deps.mastra) {
           const out = { error: "Workflow engine not initialized" };
           emitResult(callId, "workflow.daily-briefing.resume", false, out);
           return out;
         }
         deadline?.suspend();
         try {
-          const res = await deps.workflowEngine.resumeWorkflow(
+          const res = await resumeMastraWorkflow(
+            deps.mastra,
             "daily-briefing",
             context.runId,
             "approval-gate",
@@ -251,14 +254,14 @@ export function buildMastraChatTools(
         const callId = emitCall("workflow.workspace-audit", {
           workspacePath: context.workspacePath ?? "default",
         });
-        if (!deps.workflowEngine) {
+        if (!deps.mastra) {
           const out = { error: "Workflow engine not initialized" };
           emitResult(callId, "workflow.workspace-audit", false, out);
           return out;
         }
         deadline?.suspend();
         try {
-          const res = await deps.workflowEngine.startWorkflow("workspace-audit", {
+          const res = await startMastraWorkflow(deps.mastra, "workspace-audit", {
             workspacePath: context.workspacePath,
             modelTier,
           });

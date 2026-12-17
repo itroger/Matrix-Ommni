@@ -176,9 +176,8 @@ function createHarness(options?: { failStream?: boolean }) {
 
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
-    store: {} as any,
     memoryEngine: {
-      getWorkingMemory: async () => "",
+      resourceId: "network-test-user",
       recallSemantic: async () => [],
     } as any,
     mcpHub: {
@@ -193,9 +192,7 @@ function createHarness(options?: { failStream?: boolean }) {
   const app = new Hono();
   registerMastraRoutes(app, "/api/mastra/matrix", {
     store: {} as any,
-    workflowEngine: {} as any,
     ragEngine: {} as any,
-    mcpHub: {} as any,
     networkEngine,
     evalsEngine,
   });

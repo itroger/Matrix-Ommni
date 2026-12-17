@@ -15,7 +15,11 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { ModelDegenerationError, RepetitionGuard } from "../streaming/degeneration-guard.ts";
 import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
-import { reconcileTurn } from "./opencode-parts.ts";
+import {
+  extractOpenCodeToolResult,
+  reconcileTurn,
+  type ReconciledTurn,
+} from "./opencode-parts.ts";
 import { mapOpencodeForm } from "./opencode-forms.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 import {
@@ -377,30 +381,32 @@ async function runOpenCodeTurnInternal(
     return typeof name === "string" && name.length > 0 ? name : "tool";
   };
 
-  // `session.tool.success` returns structured content parts; flatten text
-  // parts so clients render plain output instead of a raw JSON array.
-  const flattenToolContent = (data: Record<string, unknown>): unknown => {
-    const content = data.content;
-    if (Array.isArray(content)) {
-      const text = content
-        .map((part) => {
-          if (part && typeof part === "object" && "text" in part) {
-            const value = (part as { text?: unknown }).text;
-            return typeof value === "string" ? value : "";
-          }
-          return "";
-        })
-        .filter(Boolean)
-        .join("\n");
-      if (text) return text;
-      if (content.length === 1 && content[0] && typeof content[0] === "object") {
-        return content[0];
-      }
+  /** Unifies authoritative reconciled results and live-accumulator fallbacks. */
+  const buildTurnResult = (
+    reconciled: ReconciledTurn | null,
+    forceInterrupted?: boolean,
+  ): OpenCodeTurnResult => {
+    const resolvedInterrupted = forceInterrupted ?? interrupted;
+    if (reconciled?.authoritative) {
+      return {
+        text: reconciled.text,
+        reasoning: reconciled.reasoning,
+        usage: reconciled.usage ?? usage,
+        interrupted: resolvedInterrupted || reconciled.interrupted,
+        parts: reconciled.parts,
+        ...(reconciled.finish ? { finish: reconciled.finish } : {}),
+        ...(reconciled.error ? { error: reconciled.error } : {}),
+        authoritative: true,
+      };
     }
-    const error = data.error as { message?: unknown } | string | undefined;
-    if (typeof error === "string") return error;
-    if (error && typeof error.message === "string") return error.message;
-    return data.output ?? data.content ?? null;
+    return {
+      text: textStream.finalText(),
+      reasoning: reasoningStream.finalText(),
+      usage,
+      interrupted: resolvedInterrupted,
+      parts: [],
+      authoritative: false,
+    };
   };
 
   const handleEvent = (evt: { type?: string; data?: Record<string, unknown> }) => {
@@ -536,7 +542,11 @@ async function runOpenCodeTurnInternal(
         const callId = String(data.id ?? "");
         if (runningToolIds.delete(callId)) deadline.resume();
         const previous = liveToolParts.get(callId);
-        const result = flattenToolContent(data);
+        const result = extractOpenCodeToolResult({
+          content: data.content,
+          error: data.error,
+          output: data.output,
+        });
         const part: Extract<TranscriptPart, { kind: "tool" }> = {
           kind: "tool",
           partId: callId,
@@ -782,76 +792,16 @@ async function runOpenCodeTurnInternal(
     if (executionError) throw executionError;
 
     const reconciled = await reconcile();
-    if (reconciled?.authoritative) {
-      return {
-        text: reconciled.text,
-        reasoning: reconciled.reasoning,
-        usage: reconciled.usage ?? usage,
-        interrupted: interrupted || reconciled.interrupted,
-        parts: reconciled.parts,
-        ...(reconciled.finish ? { finish: reconciled.finish } : {}),
-        ...(reconciled.error ? { error: reconciled.error } : {}),
-        authoritative: true,
-      };
-    }
-
-    return {
-      text: textStream.finalText(),
-      reasoning: reasoningStream.finalText(),
-      usage,
-      interrupted,
-      parts: [],
-      authoritative: false,
-    };
+    return buildTurnResult(reconciled);
   } catch (err) {
     if (executionError) throw executionError;
     if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
     if (promptError && !signal?.aborted) throw promptError;
     if (signal?.aborted) {
-      const reconciled = await reconcile();
-      if (reconciled?.authoritative) {
-        return {
-          text: reconciled.text,
-          reasoning: reconciled.reasoning,
-          usage: reconciled.usage ?? usage,
-          interrupted: true,
-          parts: reconciled.parts,
-          ...(reconciled.finish ? { finish: reconciled.finish } : {}),
-          ...(reconciled.error ? { error: reconciled.error } : {}),
-          authoritative: true,
-        };
-      }
-      return {
-        text: textStream.finalText(),
-        reasoning: reasoningStream.finalText(),
-        usage,
-        interrupted: true,
-        parts: [],
-        authoritative: false,
-      };
+      return buildTurnResult(await reconcile(), true);
     }
     if (!streamController.signal.aborted) throw err;
-    const reconciled = await reconcile();
-    if (reconciled?.authoritative) {
-      return {
-        text: reconciled.text,
-        reasoning: reconciled.reasoning,
-        usage: reconciled.usage ?? usage,
-        interrupted: true,
-        parts: reconciled.parts,
-        ...(reconciled.finish ? { finish: reconciled.finish } : {}),
-        ...(reconciled.error ? { error: reconciled.error } : {}),
-        authoritative: true,
-      };
-    }
-    return {
-      text: textStream.finalText(),
-      reasoning: reasoningStream.finalText(),
-      usage,
-      interrupted: true,
-      parts: [],
-      authoritative: false,
-    };
+    return buildTurnResult(await reconcile(), true);
   } finally {
     // Sync workspace file diffs even when the turn was aborted or failed:
     // OpenCode may already have written files before the interruption.

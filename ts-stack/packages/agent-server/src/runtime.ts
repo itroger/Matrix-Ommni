@@ -39,7 +39,7 @@ import { MatrixRagEngine } from "./rag/mastra-rag.ts";
 import type { ScheduleLifecycleRecord } from "./schedules/mastra-schedules.ts";
 import { type LocalAuthResolution, resolveLocalAuthToken } from "./security/local-access.ts";
 import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
-import { MatrixWorkflowEngine } from "./workflows/mastra-workflows.ts";
+import { registerMatrixWorkflows } from "./workflows/register.ts";
 import { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
 
 /**
@@ -73,7 +73,6 @@ export interface MatrixRuntime {
   authResolution: LocalAuthResolution;
   scheduleLifecycleLog: ScheduleLifecycleRecord[];
   mastra: Mastra;
-  workflowEngine: MatrixWorkflowEngine;
   ragEngine: MatrixRagEngine;
   backgroundTaskTools: string[];
   networkEngine: MatrixAgentNetworkEngine;
@@ -193,7 +192,7 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   });
   registerScorersOnMastra(mastra, evalsEngine);
 
-  const workflowEngine = new MatrixWorkflowEngine({
+  registerMatrixWorkflows({
     config,
     modelRouter,
     store,
@@ -213,14 +212,12 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     vectorStore: vector,
   });
   const backgroundTaskTools = registerMatrixBackgroundExecutors(mastra, {
-    workflowEngine,
     ragEngine,
     mcpHub,
   });
 
   const networkEngine = new MatrixAgentNetworkEngine({
     modelRouter,
-    store,
     memoryEngine,
     mcpHub,
     ragEngine,
@@ -240,7 +237,6 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     mcpHub,
     approvalGate,
     bus,
-    workflowEngine,
     ragEngine,
     networkEngine,
     evalsEngine,
@@ -311,7 +307,6 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     authResolution,
     scheduleLifecycleLog,
     mastra,
-    workflowEngine,
     ragEngine,
     backgroundTaskTools,
     networkEngine,

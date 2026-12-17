@@ -1,5 +1,4 @@
 import type { MastraDBMessage } from "@mastra/core/agent";
-import type { WorkingMemoryTemplate } from "@mastra/core/memory";
 import type { InputProcessorOrWorkflow } from "@mastra/core/processors";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import type { MastraVector } from "@mastra/core/vector";
@@ -19,14 +18,12 @@ import {
   extractMastraMessageText,
   isMemoryContextNote,
   mapMastraMessageToRecallHit,
-  mapThreadToSummary,
 } from "./memory-mappers.ts";
 import {
   DEFAULT_WORKING_MEMORY_THREAD_ID,
   type MatrixMemoryEngineDeps,
   type MemoryEngineStatus,
   type MemoryRecallHit,
-  type MemoryThreadSummary,
 } from "./memory-types.ts";
 
 export { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts";
@@ -165,40 +162,6 @@ export class MatrixMemoryEngine {
     }
   }
 
-  /** Reads the structured Working Memory for the resource (or a specific thread). */
-  async getWorkingMemory(
-    threadId = DEFAULT_WORKING_MEMORY_THREAD_ID,
-    resourceId = this.resourceId,
-  ): Promise<string> {
-    const wm = await this.memory.getWorkingMemory({ threadId, resourceId });
-    return wm ?? "";
-  }
-
-  /** Returns the configured structured Working Memory template. */
-  async getWorkingMemoryTemplate(): Promise<WorkingMemoryTemplate | null> {
-    return this.memory.getWorkingMemoryTemplate({});
-  }
-
-  /** Updates the resource-scoped Working Memory profile via `@mastra/memory`. */
-  async updateWorkingMemory(
-    workingMemory: string,
-    threadId = DEFAULT_WORKING_MEMORY_THREAD_ID,
-    resourceId = this.resourceId,
-  ): Promise<{ workingMemory: string; resourceId: string; threadId: string }> {
-    const cleaned = workingMemory.trim();
-    await this.ensureThread(threadId, resourceId);
-    await this.memory.updateWorkingMemory({
-      threadId,
-      resourceId,
-      workingMemory: cleaned,
-    });
-    return {
-      workingMemory: cleaned,
-      resourceId,
-      threadId,
-    };
-  }
-
   /**
    * Performs semantic recall across stored `@mastra/memory` conversations using
    * `memory.recall({ vectorSearchString, ... })`.
@@ -300,38 +263,6 @@ export class MatrixMemoryEngine {
     return { id, threadId };
   }
 
-  /** Lists threads managed by `@mastra/memory`. */
-  async listThreads(options?: { resourceId?: string; page?: number; perPage?: number }): Promise<{
-    threads: MemoryThreadSummary[];
-    total: number;
-    page: number;
-    perPage: number | false;
-    hasMore: boolean;
-  }> {
-    const resourceId = options?.resourceId ?? this.resourceId;
-    const result = await this.memory.listThreads({
-      filter: { resourceId },
-      page: options?.page ?? 0,
-      perPage: options?.perPage ?? 50,
-    });
-    return {
-      threads: result.threads.map(mapThreadToSummary),
-      total: result.total,
-      page: result.page,
-      perPage: result.perPage,
-      hasMore: result.hasMore,
-    };
-  }
-
-  /** Retrieves a single thread by ID. */
-  async getThreadById(
-    threadId: string,
-    resourceId = this.resourceId,
-  ): Promise<MemoryThreadSummary | null> {
-    const thread = await this.memory.getThreadById({ threadId, resourceId });
-    return thread ? mapThreadToSummary(thread) : null;
-  }
-
   /** Synchronizes a Matrix session rename to the underlying `@mastra/memory` thread. */
   async syncThreadTitle(threadId: string, title: string): Promise<void> {
     const existing = await this.memory
@@ -343,15 +274,6 @@ export class MatrixMemoryEngine {
       title,
       metadata: { ...(existing.metadata ?? {}), titlePinned: true },
     });
-  }
-
-  /** Deletes a thread (and its messages & vector embeddings) from `@mastra/memory`. */
-  async deleteThread(threadId: string): Promise<void> {
-    const existing = await this.memory
-      .getThreadById({ threadId, resourceId: this.resourceId })
-      .catch(() => null);
-    if (!existing) return;
-    await this.memory.deleteThread(threadId);
   }
 
   /**
@@ -463,11 +385,6 @@ export class MatrixMemoryEngine {
       ...(options?.lastMessages !== undefined ? { lastMessages: options.lastMessages } : {}),
       ...(options?.maxInputTokens !== undefined ? { maxInputTokens: options.maxInputTokens } : {}),
     });
-  }
-
-  /** Waits for any background `@mastra/memory` work (e.g. vector cleanup) to settle. */
-  async settled(): Promise<void> {
-    await this.memory.settled();
   }
 
   /** Returns diagnostic status of the `@mastra/memory` subsystem and active processors. */

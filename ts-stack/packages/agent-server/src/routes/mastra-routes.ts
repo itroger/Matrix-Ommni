@@ -7,6 +7,7 @@ import {
 } from "@matrix-agent/shared-types";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
+import { listNetworkSpecialists } from "../network/network-types.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 
@@ -177,7 +178,7 @@ export function registerMastraRoutes(
   app.get(`${basePath}/network/agents`, (c) => {
     return c.json({
       networkName: "matrix-collaborative-network",
-      agents: networkEngine.listSpecialists(),
+      agents: listNetworkSpecialists(),
     });
   });
 

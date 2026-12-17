@@ -10,6 +10,11 @@ import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
 import type { ToolPartEmitter } from "../tools/chat-tools.ts";
 import { ModelDegenerationError, RepetitionGuard } from "../../streaming/degeneration-guard.ts";
+import {
+  normalizeMastraStreamChunk,
+  type NormalizedFile,
+  type NormalizedSource,
+} from "./stream-chunks.ts";
 
 export interface PendingToolApproval {
   runId: string;
@@ -18,16 +23,8 @@ export interface PendingToolApproval {
   args: Record<string, unknown>;
 }
 
-export interface CollectedSource {
-  id?: string;
-  sourceType?: string;
-  title?: string;
-  url?: string;
-}
-
-export interface CollectedFile {
-  mimeType?: string;
-}
+export type CollectedSource = NormalizedSource;
+export type CollectedFile = NormalizedFile;
 
 /**
  * Tracks live tool parts emitted to `SSEEventBus` across Mastra turns,
@@ -173,164 +170,159 @@ export class MastraTurnStreamAdapter {
         // Translate & record Observational Memory `data-om-*` chunks via @mastra/core/memory/om-events
         memoryEngine.processOmStreamChunk?.(part, sessionId);
 
-        if (part.type === "text-delta") {
-          this.fullText += part.payload.text;
-          // Abort on model degeneration instead of streaming repetition garbage.
-          const verdict = this.textGuard.observe(part.payload.text);
-          if (verdict.tripped) {
-            this.fullText = this.fullText.slice(0, verdict.cleanLength);
-            throw new ModelDegenerationError(verdict.preview);
+        const event = normalizeMastraStreamChunk(part);
+        if (!event) continue;
+
+        switch (event.kind) {
+          case "text-delta": {
+            this.fullText += event.text;
+            // Abort on model degeneration instead of streaming repetition garbage.
+            const verdict = this.textGuard.observe(event.text);
+            if (verdict.tripped) {
+              this.fullText = this.fullText.slice(0, verdict.cleanLength);
+              throw new ModelDegenerationError(verdict.preview);
+            }
+            // In auto-image mode PUP's caption is an internal model input,
+            // not an assistant answer. Keep it out of the live transcript.
+            if (pupAutoImage) break;
+            this.emitTextDelta(event.text);
+            break;
           }
-          // In auto-image mode PUP's caption is an internal model input,
-          // not an assistant answer. Keep it out of the live transcript.
-          if (pupAutoImage) continue;
-          this.emitTextDelta(part.payload.text);
-        } else if (part.type === "reasoning-delta") {
-          this.fullReasoning += part.payload.text;
-          const reasoningVerdict = this.reasoningGuard.observe(part.payload.text);
-          if (reasoningVerdict.tripped) {
-            this.fullReasoning = this.fullReasoning.slice(0, reasoningVerdict.cleanLength);
-            throw new ModelDegenerationError(reasoningVerdict.preview);
-          }
-          if (pupAutoImage) continue;
-          if (!this.reasoningStarted) {
-            this.reasoningStarted = true;
-            bus.emit(sessionId, "message.part.started", {
+
+          case "reasoning-delta": {
+            this.fullReasoning += event.text;
+            const reasoningVerdict = this.reasoningGuard.observe(event.text);
+            if (reasoningVerdict.tripped) {
+              this.fullReasoning = this.fullReasoning.slice(0, reasoningVerdict.cleanLength);
+              throw new ModelDegenerationError(reasoningVerdict.preview);
+            }
+            if (pupAutoImage) break;
+            if (!this.reasoningStarted) {
+              this.reasoningStarted = true;
+              bus.emit(sessionId, "message.part.started", {
+                messageId: assistantMessageId,
+                part: { kind: "reasoning", partId: this.reasoningPartId, text: "" },
+              });
+            }
+            bus.emit(sessionId, "message.part.delta", {
               messageId: assistantMessageId,
-              part: { kind: "reasoning", partId: this.reasoningPartId, text: "" },
+              partId: this.reasoningPartId,
+              kind: "reasoning",
+              delta: event.text,
             });
+            break;
           }
-          bus.emit(sessionId, "message.part.delta", {
-            messageId: assistantMessageId,
-            partId: this.reasoningPartId,
-            kind: "reasoning",
-            delta: part.payload.text,
-          });
-        } else if (part.type === "tool-call" && !pupAutoImage) {
-          const canonicalToolName =
-            mcpHub.resolveToolName?.(part.payload.toolName) ?? part.payload.toolName;
-          const toolArgs =
-            typeof part.payload.args === "object" && part.payload.args !== null
-              ? (part.payload.args as Record<string, unknown>)
-              : {};
-          if (!this.activeToolCalls.has(part.payload.toolCallId)) {
-            this.activeToolCalls.add(part.payload.toolCallId);
-            deadline.suspend();
+
+          case "tool-call": {
+            if (pupAutoImage) break;
+            const canonicalToolName =
+              mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
+            if (!this.activeToolCalls.has(event.toolCallId)) {
+              this.activeToolCalls.add(event.toolCallId);
+              deadline.suspend();
+            }
+            toolEmitter.emitToolStarted(
+              sessionId,
+              event.toolCallId,
+              canonicalToolName,
+              event.args,
+            );
+            break;
           }
-          toolEmitter.emitToolStarted(
-            sessionId,
-            part.payload.toolCallId,
-            canonicalToolName,
-            toolArgs,
-          );
-        } else if (part.type === "tool-call-approval" && !pupAutoImage) {
-          const payload = part.payload as {
-            runId?: string;
-            toolCallId?: string;
-            toolName?: string;
-            args?: Record<string, unknown>;
-          };
-          const canonicalToolName =
-            mcpHub.resolveToolName?.(String(payload.toolName ?? "")) ??
-            String(payload.toolName ?? "");
-          const toolCallId = String(payload.toolCallId ?? crypto.randomUUID());
-          const toolArgs =
-            typeof payload.args === "object" && payload.args !== null
-              ? (payload.args as Record<string, unknown>)
-              : {};
-          if (!this.activeToolCalls.has(toolCallId)) {
-            this.activeToolCalls.add(toolCallId);
-            deadline.suspend();
-            toolEmitter.emitToolStarted(sessionId, toolCallId, canonicalToolName, toolArgs);
+
+          case "tool-approval": {
+            if (pupAutoImage) break;
+            const { approval } = event;
+            const canonicalToolName =
+              mcpHub.resolveToolName?.(approval.toolName) ?? approval.toolName;
+            if (!this.activeToolCalls.has(approval.toolCallId)) {
+              this.activeToolCalls.add(approval.toolCallId);
+              deadline.suspend();
+              toolEmitter.emitToolStarted(
+                sessionId,
+                approval.toolCallId,
+                canonicalToolName,
+                approval.args,
+              );
+            }
+            if (
+              approval.runId &&
+              !pendingApprovals.some((item) => item.toolCallId === approval.toolCallId)
+            ) {
+              pendingApprovals.push({
+                runId: approval.runId,
+                toolCallId: approval.toolCallId,
+                toolName: canonicalToolName,
+                args: approval.args,
+              });
+            }
+            break;
           }
-          const approvalRunId = String(
-            payload.runId ?? (part as { runId?: string }).runId ?? "",
-          );
-          if (
-            approvalRunId &&
-            !pendingApprovals.some((item) => item.toolCallId === toolCallId)
-          ) {
-            pendingApprovals.push({
-              runId: approvalRunId,
-              toolCallId,
-              toolName: canonicalToolName,
-              args: toolArgs,
+
+          case "tool-result": {
+            if (pupAutoImage) break;
+            const canonicalToolName =
+              mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
+            if (this.activeToolCalls.delete(event.toolCallId)) {
+              deadline.resume();
+            }
+            toolEmitter.emitToolResult(
+              sessionId,
+              event.toolCallId,
+              canonicalToolName,
+              !event.failed,
+              event.result,
+            );
+            toolEmitter.deleteToolPart(sessionId, event.toolCallId);
+            break;
+          }
+
+          case "step-start":
+            this.stepCount += 1;
+            break;
+
+          case "step-finish":
+            if (event.finishReason) {
+              this.finishReason = event.finishReason;
+            }
+            break;
+
+          case "source":
+            this.collectedSources.push(event.source);
+            break;
+
+          case "file":
+            this.collectedFiles.push(event.file);
+            break;
+
+          case "tripwire": {
+            this.tripwireInfo = event.tripwire;
+            guardrailsEngine?.recordEvent({
+              phase: this.textStarted ? "output" : "input",
+              kind: "tripwire",
+              processorId: this.tripwireInfo.processorId,
+              sessionId,
+              reason: this.tripwireInfo.reason,
+              retry: this.tripwireInfo.retry,
+              metadata: this.tripwireInfo.metadata,
             });
+            // Surface a clear notice to the user if a non-retrying tripwire halted generation
+            if (!pupAutoImage && !this.tripwireInfo.retry && !this.fullText.trim()) {
+              const notice = `[Guardrail Blocked (${this.tripwireInfo.processorId})]: ${this.tripwireInfo.reason}`;
+              this.fullText = notice;
+              this.emitTextDelta(notice);
+            }
+            break;
           }
-        } else if (part.type === "tool-result" && !pupAutoImage) {
-          const canonicalToolName =
-            mcpHub.resolveToolName?.(part.payload.toolName) ?? part.payload.toolName;
-          if (this.activeToolCalls.delete(part.payload.toolCallId)) {
-            deadline.resume();
-          }
-          toolEmitter.emitToolResult(
-            sessionId,
-            part.payload.toolCallId,
-            canonicalToolName,
-            !part.payload.isError &&
-              !(
-                part.payload.result &&
-                typeof part.payload.result === "object" &&
-                "ok" in part.payload.result &&
-                part.payload.result.ok === false
-              ),
-            part.payload.result,
-          );
-          toolEmitter.deleteToolPart(sessionId, part.payload.toolCallId);
-        } else if (part.type === "step-start") {
-          this.stepCount += 1;
-        } else if (part.type === "step-finish" || part.type === "finish") {
-          const payload = part.payload as { stepResult?: { reason?: string } };
-          if (payload?.stepResult?.reason) {
-            this.finishReason = payload.stepResult.reason;
-          }
-        } else if (part.type === "source") {
-          const payload = part.payload as CollectedSource;
-          this.collectedSources.push({
-            ...(payload.id ? { id: payload.id } : {}),
-            ...(payload.sourceType ? { sourceType: payload.sourceType } : {}),
-            ...(payload.title ? { title: payload.title } : {}),
-            ...(payload.url ? { url: payload.url } : {}),
-          });
-        } else if (part.type === "file") {
-          const payload = part.payload as CollectedFile;
-          this.collectedFiles.push({
-            ...(payload.mimeType ? { mimeType: payload.mimeType } : {}),
-          });
-        } else if (part.type === "tripwire") {
-          const payload = part.payload as {
-            reason?: string;
-            processorId?: string;
-            retry?: boolean;
-            metadata?: unknown;
-          };
-          this.tripwireInfo = {
-            reason: payload.reason ?? "Blocked by Mastra guardrail processor",
-            processorId: payload.processorId ?? "guardrail-processor",
-            ...(payload.retry !== undefined ? { retry: payload.retry } : {}),
-            ...(payload.metadata !== undefined ? { metadata: payload.metadata } : {}),
-          };
-          guardrailsEngine?.recordEvent({
-            phase: this.textStarted ? "output" : "input",
-            kind: "tripwire",
-            processorId: this.tripwireInfo.processorId,
-            sessionId,
-            reason: this.tripwireInfo.reason,
-            retry: this.tripwireInfo.retry,
-            metadata: this.tripwireInfo.metadata,
-          });
-          // Surface a clear notice to the user if a non-retrying tripwire halted generation
-          if (!pupAutoImage && !this.tripwireInfo.retry && !this.fullText.trim()) {
-            const notice = `[Guardrail Blocked (${this.tripwireInfo.processorId})]: ${this.tripwireInfo.reason}`;
-            this.fullText = notice;
-            this.emitTextDelta(notice);
-          }
-        } else if (part.type === "error") {
-          if (!signal?.aborted) {
-            this.streamError = part.payload.error;
-          }
-          break;
+
+          case "error":
+            if (!signal?.aborted) {
+              this.streamError = event.error;
+            }
+            break;
         }
+
+        if (event.kind === "error") break;
       }
     } catch (err) {
       if (!signal?.aborted) {

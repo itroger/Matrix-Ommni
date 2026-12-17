@@ -11,9 +11,26 @@ export interface MastraDeployerInfo {
   options: Record<string, unknown>;
 }
 
+async function loadOptionalDeployerPackage<T>(
+  packageName: string,
+  kind: string,
+  loader: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await loader();
+  } catch (error) {
+    throw new Error(
+      `MASTRA_DEPLOYER=${kind} requires the optional package "${packageName}". ` +
+        `Install it explicitly (for example: bun add ${packageName}) or set MASTRA_DEPLOYER=none for self-hosted Bun + Hono.`,
+      { cause: error },
+    );
+  }
+}
+
 /**
  * Lazily resolves the configured `@mastra/deployer-*` instance from `CoreConfig`
- * via dynamic ESM `import()`.
+ * via dynamic ESM `import()`. The cloud deployer packages are declared as
+ * `optionalDependencies` so default local installs/builds never require them.
  *
  * Matrix Agent runs a self-built Bun + Hono server by default (`MASTRA_DEPLOYER=none`),
  * where Mastra routes are mounted via `@mastra/hono` (`MastraServer`). Cloud
@@ -23,7 +40,11 @@ export interface MastraDeployerInfo {
 export async function createMastraDeployer(config: CoreConfig): Promise<IDeployer | undefined> {
   switch (config.MASTRA_DEPLOYER) {
     case "vercel": {
-      const { VercelDeployer } = await import("@mastra/deployer-vercel");
+      const { VercelDeployer } = await loadOptionalDeployerPackage(
+        "@mastra/deployer-vercel",
+        "vercel",
+        () => import("@mastra/deployer-vercel"),
+      );
       return new VercelDeployer({
         ...(config.MASTRA_DEPLOYER_VERCEL_MAX_DURATION !== undefined
           ? { maxDuration: config.MASTRA_DEPLOYER_VERCEL_MAX_DURATION }
@@ -39,7 +60,11 @@ export async function createMastraDeployer(config: CoreConfig): Promise<IDeploye
     }
 
     case "cloudflare": {
-      const { CloudflareDeployer } = await import("@mastra/deployer-cloudflare");
+      const { CloudflareDeployer } = await loadOptionalDeployerPackage(
+        "@mastra/deployer-cloudflare",
+        "cloudflare",
+        () => import("@mastra/deployer-cloudflare"),
+      );
       return new CloudflareDeployer({
         name: config.MASTRA_DEPLOYER_CLOUDFLARE_NAME,
         compatibility_date: config.MASTRA_DEPLOYER_CLOUDFLARE_COMPATIBILITY_DATE,
@@ -47,7 +72,11 @@ export async function createMastraDeployer(config: CoreConfig): Promise<IDeploye
     }
 
     case "netlify": {
-      const { NetlifyDeployer } = await import("@mastra/deployer-netlify");
+      const { NetlifyDeployer } = await loadOptionalDeployerPackage(
+        "@mastra/deployer-netlify",
+        "netlify",
+        () => import("@mastra/deployer-netlify"),
+      );
       return new NetlifyDeployer({
         target: config.MASTRA_DEPLOYER_NETLIFY_TARGET,
       });

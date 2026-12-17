@@ -290,6 +290,28 @@ interface ExternalToolRecord {
   tool: Tool<any, any, any, any>;
 }
 
+interface BuiltinToolMeta {
+  serverId: string;
+  riskLevel: ApprovalRiskLevel;
+}
+
+type ResolvedMCPTool =
+  | {
+      kind: "builtin";
+      canonicalName: string;
+      tool: Tool<any, any, any, any>;
+      meta: BuiltinToolMeta;
+    }
+  | {
+      kind: "external";
+      canonicalName: string;
+      entry: ExternalToolRecord;
+    };
+
+function safeToolName(canonicalName: string): string {
+  return canonicalName.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 /**
  * Official Mastra MCP Hub powered by `@mastra/mcp` (`MCPServer` + `MCPClient`).
  *
@@ -379,6 +401,89 @@ export class MatrixMCPHub {
     return this.safeNameToCanonical.get(safeOrCanonicalName) ?? safeOrCanonicalName;
   }
 
+  /** Keeps the LLM-safe alias map consistent with the single tool registry. */
+  private rebuildSafeNameLookup(): void {
+    this.safeNameToCanonical.clear();
+    for (const name of Object.keys(this.builtinTools)) {
+      this.safeNameToCanonical.set(safeToolName(name), name);
+    }
+    for (const name of this.externalTools.keys()) {
+      this.safeNameToCanonical.set(safeToolName(name), name);
+    }
+  }
+
+  private builtinMetaFor(canonicalName: string): BuiltinToolMeta {
+    return (
+      this.builtinMeta.get(canonicalName) ?? {
+        serverId: this.mcpServer.id,
+        riskLevel: "low",
+      }
+    );
+  }
+
+  /**
+   * Single canonical tool lookup shared by `getTool`, `getMastraTool`,
+   * `invokeTool`, agent toolsets, and tool-name resolution.
+   */
+  private resolveTool(safeOrCanonicalName: string): ResolvedMCPTool | undefined {
+    const canonicalName = this.resolveToolName(safeOrCanonicalName);
+    const builtin = this.builtinTools[canonicalName];
+    if (builtin) {
+      return {
+        kind: "builtin",
+        canonicalName,
+        tool: builtin,
+        meta: this.builtinMetaFor(canonicalName),
+      };
+    }
+    const entry = this.externalTools.get(canonicalName);
+    if (entry) {
+      return { kind: "external", canonicalName, entry };
+    }
+    return undefined;
+  }
+
+  private describeBuiltinTool(
+    canonicalName: string,
+    description: string,
+    inputSchema: Record<string, unknown>,
+  ): MCPToolDefinition {
+    const meta = this.builtinMetaFor(canonicalName);
+    return {
+      name: canonicalName,
+      serverId: meta.serverId,
+      description,
+      riskLevel: meta.riskLevel,
+      inputSchema,
+      execute: async (args) => this.invokeBuiltinTool(canonicalName, args),
+    };
+  }
+
+  private describeExternalTool(entry: ExternalToolRecord): MCPToolDefinition {
+    return {
+      name: entry.name,
+      serverId: entry.serverId,
+      description: entry.description,
+      riskLevel: entry.riskLevel,
+      inputSchema: entry.inputSchema,
+      execute: async (args) => this.invokeExternalTool(entry, args),
+    };
+  }
+
+  /** Applies approval + model-output policy to a native Mastra `Tool` once. */
+  private applyNativeToolPolicy(
+    tool: Tool<any, any, any, any>,
+    riskLevel: ApprovalRiskLevel,
+    toModelOutput?: (output: unknown) => unknown,
+  ): void {
+    if (riskLevel !== "low") {
+      tool.requireApproval = true;
+    }
+    if (toModelOutput && !tool.toModelOutput) {
+      tool.toModelOutput = toModelOutput;
+    }
+  }
+
   /**
    * Returns cached native Mastra `Tool` objects keyed by LLM-safe names,
    * carrying native `requireApproval` flags for non-low-risk tools and optional
@@ -392,33 +497,19 @@ export class MatrixMCPHub {
       return this.cachedAgentTools;
     }
     const tools: Record<string, Tool<any, any, any, any>> = {};
-    this.safeNameToCanonical.clear();
 
     for (const [canonicalName, mastraTool] of Object.entries(this.builtinTools)) {
-      const safeName = canonicalName.replace(/[^a-zA-Z0-9_-]/g, "_");
-      const meta = this.builtinMeta.get(canonicalName);
-      if (meta && meta.riskLevel !== "low") {
-        mastraTool.requireApproval = true;
-      }
-      if (options?.toModelOutput && !mastraTool.toModelOutput) {
-        mastraTool.toModelOutput = options.toModelOutput;
-      }
-      tools[safeName] = mastraTool;
-      this.safeNameToCanonical.set(safeName, canonicalName);
+      const meta = this.builtinMetaFor(canonicalName);
+      this.applyNativeToolPolicy(mastraTool, meta.riskLevel, options?.toModelOutput);
+      tools[safeToolName(canonicalName)] = mastraTool;
     }
 
     for (const [canonicalName, ext] of this.externalTools.entries()) {
-      const safeName = canonicalName.replace(/[^a-zA-Z0-9_-]/g, "_");
-      if (ext.riskLevel !== "low") {
-        ext.tool.requireApproval = true;
-      }
-      if (options?.toModelOutput && !ext.tool.toModelOutput) {
-        ext.tool.toModelOutput = options.toModelOutput;
-      }
-      tools[safeName] = ext.tool;
-      this.safeNameToCanonical.set(safeName, canonicalName);
+      this.applyNativeToolPolicy(ext.tool, ext.riskLevel, options?.toModelOutput);
+      tools[safeToolName(canonicalName)] = ext.tool;
     }
 
+    this.rebuildSafeNameLookup();
     this.cachedAgentTools = tools;
     this.cachedAgentToolsHasModelOutput = wantsModelOutput;
     return tools;
@@ -485,80 +576,51 @@ export class MatrixMCPHub {
     const builtinInfos = "then" in serverToolList ? [] : serverToolList.tools;
 
     for (const info of builtinInfos) {
-      const meta = this.builtinMeta.get(info.id) ?? {
-        serverId: this.mcpServer.id,
-        riskLevel: "low" as ApprovalRiskLevel,
-      };
-      result.push({
-        name: info.id,
-        serverId: meta.serverId,
-        description: info.description ?? "",
-        riskLevel: meta.riskLevel,
-        inputSchema: info.inputSchema ?? { type: "object", properties: {} },
-        execute: async (args) => this.invokeBuiltinTool(info.id, args),
-      });
+      result.push(
+        this.describeBuiltinTool(
+          info.id,
+          info.description ?? "",
+          info.inputSchema ?? { type: "object", properties: {} },
+        ),
+      );
     }
 
     for (const ext of this.externalTools.values()) {
-      result.push({
-        name: ext.name,
-        serverId: ext.serverId,
-        description: ext.description,
-        riskLevel: ext.riskLevel,
-        inputSchema: ext.inputSchema,
-        execute: async (args) => this.invokeExternalTool(ext, args),
-      });
+      result.push(this.describeExternalTool(ext));
     }
 
     return result;
   }
 
   getTool(name: string): MCPToolDefinition | undefined {
-    const canonical = this.resolveToolName(name);
-    const builtin = this.builtinTools[canonical];
-    if (builtin) {
-      const meta = this.builtinMeta.get(canonical) ?? {
-        serverId: this.mcpServer.id,
-        riskLevel: "low" as ApprovalRiskLevel,
-      };
-      return {
-        name: canonical,
-        serverId: meta.serverId,
-        description: builtin.description ?? "",
-        riskLevel: meta.riskLevel,
-        inputSchema: { type: "object", properties: {} },
-        execute: async (args) => this.invokeBuiltinTool(canonical, args),
-      };
+    const resolved = this.resolveTool(name);
+    if (!resolved) return undefined;
+    if (resolved.kind === "external") {
+      return this.describeExternalTool(resolved.entry);
     }
-    const ext = this.externalTools.get(canonical);
-    if (ext) {
-      return {
-        name: ext.name,
-        serverId: ext.serverId,
-        description: ext.description,
-        riskLevel: ext.riskLevel,
-        inputSchema: ext.inputSchema,
-        execute: async (args) => this.invokeExternalTool(ext, args),
-      };
-    }
-    return undefined;
+    return this.describeBuiltinTool(
+      resolved.canonicalName,
+      resolved.tool.description ?? "",
+      { type: "object", properties: {} },
+    );
   }
 
   /** Returns the underlying native Mastra `Tool` for a built-in or external MCP tool. */
   getMastraTool(name: string): Tool<any, any, any, any> | undefined {
-    return this.builtinTools[name] ?? this.externalTools.get(name)?.tool;
+    const resolved = this.resolveTool(name);
+    if (!resolved) return undefined;
+    return resolved.kind === "builtin" ? resolved.tool : resolved.entry.tool;
   }
 
   /** Executes a built-in tool via `MCPServer.executeTool()` or an external tool via `MCPClient`. */
   async invokeTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-    if (name in this.builtinTools) {
-      return this.invokeBuiltinTool(name, args);
+    const resolved = this.resolveTool(name);
+    if (!resolved) {
+      throw new Error(`MCP tool not found: ${name}`);
     }
-    const ext = this.externalTools.get(name);
-    if (ext) {
-      return this.invokeExternalTool(ext, args);
-    }
-    throw new Error(`MCP tool not found: ${name}`);
+    return resolved.kind === "builtin"
+      ? this.invokeBuiltinTool(resolved.canonicalName, args)
+      : this.invokeExternalTool(resolved.entry, args);
   }
 
   private toMastraServerDef(config: ExternalMCPServerConfig): MastraMCPServerDefinition {
@@ -643,9 +705,7 @@ export class MatrixMCPHub {
             ? (rawSchema as Record<string, unknown>)
             : { type: "object", properties: {} };
         const riskLevel = cfg.defaultRiskLevel ?? "high";
-        if (riskLevel !== "low") {
-          mastraTool.requireApproval = true;
-        }
+        this.applyNativeToolPolicy(mastraTool, riskLevel);
 
         this.externalTools.set(namespaced, {
           name: namespaced,
@@ -656,15 +716,12 @@ export class MatrixMCPHub {
           inputSchema,
           tool: mastraTool,
         });
-        this.safeNameToCanonical.set(
-          namespaced.replace(/[^a-zA-Z0-9_-]/g, "_"),
-          namespaced,
-        );
         registeredNames.push(namespaced);
       }
       registeredByServer[serverId] = registeredNames;
     }
 
+    this.rebuildSafeNameLookup();
     if (anyMounted) {
       this.externalClient = client;
     } else {
@@ -672,6 +729,23 @@ export class MatrixMCPHub {
     }
 
     return { errors, registeredByServer };
+  }
+
+  /** Collects currently mounted external configs, optionally adding/removing one. */
+  private collectActiveExternalConfigs(options?: {
+    include?: ExternalMCPServerConfig;
+    excludeId?: string;
+  }): Map<string, ExternalMCPServerConfig> {
+    const active = new Map<string, ExternalMCPServerConfig>();
+    for (const id of this.mountedExternalIds) {
+      if (id === options?.excludeId) continue;
+      const existing = this.externalConfigs.get(id);
+      if (existing) active.set(id, existing);
+    }
+    if (options?.include) {
+      active.set(options.include.id, options.include);
+    }
+    return active;
   }
 
   /**
@@ -682,13 +756,7 @@ export class MatrixMCPHub {
     this.externalConfigs.set(config.id, config);
     this.externalErrors.delete(config.id);
 
-    const activeConfigs = new Map<string, ExternalMCPServerConfig>();
-    for (const id of this.mountedExternalIds) {
-      const existing = this.externalConfigs.get(id);
-      if (existing) activeConfigs.set(id, existing);
-    }
-    activeConfigs.set(config.id, config);
-
+    const activeConfigs = this.collectActiveExternalConfigs({ include: config });
     const { errors, registeredByServer } = await this.syncExternalClient(activeConfigs);
     const discoveryError = errors[config.id];
     if (discoveryError) {
@@ -707,12 +775,7 @@ export class MatrixMCPHub {
     this.externalErrors.delete(serverId);
     if (!hadServer) return false;
 
-    const remaining = new Map<string, ExternalMCPServerConfig>();
-    for (const id of this.mountedExternalIds) {
-      if (id === serverId) continue;
-      const cfg = this.externalConfigs.get(id);
-      if (cfg) remaining.set(id, cfg);
-    }
+    const remaining = this.collectActiveExternalConfigs({ excludeId: serverId });
     await this.syncExternalClient(remaining);
     return true;
   }
@@ -784,15 +847,10 @@ export class MatrixMCPHub {
     riskLevel: ApprovalRiskLevel,
     mastraTool: Tool<any, any, any, any>,
   ): void {
-    if (riskLevel !== "low") {
-      mastraTool.requireApproval = true;
-    }
+    this.applyNativeToolPolicy(mastraTool, riskLevel);
     this.builtinTools[mastraTool.id] = mastraTool;
     this.builtinMeta.set(mastraTool.id, { serverId, riskLevel });
-    this.safeNameToCanonical.set(
-      mastraTool.id.replace(/[^a-zA-Z0-9_-]/g, "_"),
-      mastraTool.id,
-    );
+    this.rebuildSafeNameLookup();
     this.cachedAgentTools = null;
     this.cachedAgentToolsHasModelOutput = false;
   }

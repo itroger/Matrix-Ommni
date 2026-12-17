@@ -273,7 +273,6 @@ describe("Mastra v1 native Observability (@mastra/observability, MastraStorageEx
     const app = new Hono();
     registerMastraRoutes(app, "/api/mastra/matrix", {
       store: fakeStore,
-      workflowEngine: {} as never,
       ragEngine: {} as never,
       networkEngine: {} as never,
       evalsEngine,

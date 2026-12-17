@@ -334,10 +334,17 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
         if (openCodeEnabled && removed && session) {
           await opencodeEngine.removeRemoteSession(session);
         }
-        if (removed) {
-          await deps.memoryEngine
-            ?.deleteThread(session?.mastraThreadId || sessionId)
-            .catch(() => {});
+        if (removed && deps.memoryEngine) {
+          const threadId = session?.mastraThreadId || sessionId;
+          const existing = await deps.memoryEngine.memory
+            .getThreadById({
+              threadId,
+              resourceId: deps.memoryEngine.resourceId,
+            })
+            .catch(() => null);
+          if (existing) {
+            await deps.memoryEngine.memory.deleteThread(threadId).catch(() => {});
+          }
         }
         return removed;
       });

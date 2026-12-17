@@ -257,25 +257,55 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
   test("provides structured Working Memory template and persists updates across threads", async () => {
     const { engine } = createTestEngine();
 
-    const template = await engine.getWorkingMemoryTemplate();
+    const template = await engine.memory.getWorkingMemoryTemplate({});
     expect(template).not.toBeNull();
     expect(template?.content).toBe(MATRIX_WORKING_MEMORY_TEMPLATE.trim());
     expect(template?.content).toContain("# User Profile");
     expect(template?.content).toContain("## Tech Stack & Workspace");
 
     const profile = `# User Profile\n\n## Identity\n- **Name**: Roger\n- **Preferred Language**: Chinese\n\n## Tech Stack & Workspace\n- **Primary Languages & Frameworks**: TypeScript, Swift 6, Next.js`;
-    const saved = await engine.updateWorkingMemory(profile, "thread-a");
-    expect(saved.workingMemory).toBe(profile);
+    await engine.memory.saveThread({
+      thread: {
+        id: "thread-a",
+        resourceId: engine.resourceId,
+        title: "Profile Anchor",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        metadata: {},
+      },
+    });
+    await engine.memory.updateWorkingMemory({
+      threadId: "thread-a",
+      resourceId: engine.resourceId,
+      workingMemory: profile,
+    });
 
     // Resource-scoped: reading from a completely different thread returns the same profile
-    const loadedFromThreadB = await engine.getWorkingMemory("thread-b");
+    const loadedFromThreadB = await engine.memory.getWorkingMemory({
+      threadId: "thread-b",
+      resourceId: engine.resourceId,
+    });
     expect(loadedFromThreadB).toContain("Roger");
     expect(loadedFromThreadB).toContain("Swift 6");
   });
 
   test("automatically manages threads, injects Working Memory into Agent system prompt, and loads multi-turn history", async () => {
     const { engine } = createTestEngine();
-    await engine.updateWorkingMemory("# User Profile\n- **Name**: Roger\n- **Role**: Principal Engineer");
+    await engine.memory.saveThread({
+      thread: {
+        id: "thread-bootstrap",
+        resourceId: engine.resourceId,
+        title: "Profile Anchor",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        metadata: {},
+      },
+    });
+    await engine.memory.updateWorkingMemory({
+      threadId: "thread-bootstrap",
+      resourceId: engine.resourceId,
+      workingMemory: "# User Profile\n- **Name**: Roger\n- **Role**: Principal Engineer",
+    });
 
     const { model, seenPrompts } = createMockLanguageModel(() => "Hello Roger, I remember your context!");
 
@@ -313,17 +343,27 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(secondPromptJson).toContain("Let's design the new memory pipeline.");
     expect(secondPromptJson).toContain("Hello Roger, I remember your context!");
 
-    // Thread lifecycle: list, rename, delete
-    const listed = await engine.listThreads();
+    // Thread lifecycle: native @mastra/memory CRUD plus Matrix title sync
+    const listed = await engine.memory.listThreads({
+      filter: { resourceId: engine.resourceId },
+      page: 0,
+      perPage: 50,
+    });
     expect(listed.threads.some((t) => t.id === "session-auto-1")).toBe(true);
 
     await engine.syncThreadTitle("session-auto-1", "Renamed Memory Thread");
-    const renamed = await engine.getThreadById("session-auto-1");
+    const renamed = await engine.memory.getThreadById({
+      threadId: "session-auto-1",
+      resourceId: engine.resourceId,
+    });
     expect(renamed?.title).toBe("Renamed Memory Thread");
 
-    await engine.deleteThread("session-auto-1");
-    await engine.settled();
-    const afterDelete = await engine.getThreadById("session-auto-1");
+    await engine.memory.deleteThread("session-auto-1");
+    await engine.memory.settled();
+    const afterDelete = await engine.memory.getThreadById({
+      threadId: "session-auto-1",
+      resourceId: engine.resourceId,
+    });
     expect(afterDelete).toBeNull();
   });
 

@@ -5,6 +5,7 @@ import {
   type BackgroundTaskManagerConfig,
 } from "@mastra/core/background-tasks";
 import type { CoreConfig } from "@matrix-agent/core-infra";
+import { startMastraWorkflow } from "../workflows/shared.ts";
 
 /**
  * Builds the `backgroundTasks` config passed into `new Mastra({ backgroundTasks })`.
@@ -24,9 +25,6 @@ export function createMatrixBackgroundTasksConfig(
 }
 
 export interface MatrixBackgroundExecutorsDeps {
-  workflowEngine?: {
-    startWorkflow: (workflowId: string, inputData: Record<string, unknown>) => Promise<unknown>;
-  };
   ragEngine?: {
     ingestText: (input: {
       title: string;
@@ -79,21 +77,18 @@ export function registerMatrixBackgroundExecutors(
   });
   registered.push("matrix.background.noop");
 
-  if (deps.workflowEngine) {
-    const wfEngine = deps.workflowEngine;
-    manager.registerStaticExecutor("matrix.workflow.run", {
-      execute: async (args) => {
-        const workflowId = String(args.workflowId ?? "").trim();
-        if (!workflowId) throw new Error("workflowId is required");
-        const inputData =
-          args.inputData && typeof args.inputData === "object"
-            ? (args.inputData as Record<string, unknown>)
-            : {};
-        return wfEngine.startWorkflow(workflowId, inputData);
-      },
-    });
-    registered.push("matrix.workflow.run");
-  }
+  manager.registerStaticExecutor("matrix.workflow.run", {
+    execute: async (args) => {
+      const workflowId = String(args.workflowId ?? "").trim();
+      if (!workflowId) throw new Error("workflowId is required");
+      const inputData =
+        args.inputData && typeof args.inputData === "object"
+          ? (args.inputData as Record<string, unknown>)
+          : {};
+      return startMastraWorkflow(mastra, workflowId, inputData);
+    },
+  });
+  registered.push("matrix.workflow.run");
 
   if (deps.ragEngine) {
     const rag = deps.ragEngine;

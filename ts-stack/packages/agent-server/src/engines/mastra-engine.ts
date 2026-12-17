@@ -44,7 +44,6 @@ import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import { resolveTurnModel } from "../turns/gateway.ts";
 import { TurnNotDispatchedError } from "../turns/intent.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
-import type { MatrixWorkflowEngine } from "../workflows/mastra-workflows.ts";
 import { expandCapabilities } from "../workspace/capabilities.ts";
 import { projectRoot } from "../workspace/coding-policy.ts";
 import {
@@ -70,7 +69,6 @@ export interface MastraEngineDeps {
   mcpHub: MatrixMCPHub;
   approvalGate: ApprovalGate;
   bus: SSEEventBus;
-  workflowEngine?: MatrixWorkflowEngine;
   ragEngine?: MatrixRagEngine;
   networkEngine?: MatrixAgentNetworkEngine;
   evalsEngine?: MatrixEvalsEngine;
@@ -117,7 +115,7 @@ export class MastraChatEngine {
         buildMastraChatTools(
           {
             memoryEngine: this.deps.memoryEngine,
-            workflowEngine: this.deps.workflowEngine,
+            mastra: this.deps.mastra,
             ragEngine: this.deps.ragEngine,
             networkEngine: this.deps.networkEngine,
             toolEmitter: this.toolEmitter,

@@ -307,3 +307,29 @@ Last updated: 2026-12-17
   - **实际改动**: 汇总六项能力实现、评测集说明、验证命令与实测结果；在 CI 的 TS 测试任务中增加三套离线质量评测校验步骤。
   - **验证命令**: `cd ts-stack && bun test packages/agent-server/tests/model-profile.test.ts packages/agent-server/tests/dynamic-tool-loading.test.ts packages/agent-server/tests/local-quality-suites.test.ts` 与三条离线评测脚本。
   - **验证结果**: 通过。
+
+## 第六阶段 - 重复封装清理与可选依赖隔离
+
+- [x] 删除 `MatrixWorkflowEngine` 转发类
+  - **修改文件**: `ts-stack/packages/agent-server/src/workflows/mastra-workflows.ts`（删除）、`src/workflows/register.ts`、`src/runtime.ts`、`src/background-tasks/mastra-background-tasks.ts`、`src/mastra/tools/chat-tools.ts`、`src/engines/mastra-engine.ts`、`tests/mastra-workflows.test.ts`
+  - **实际改动**: 工作流注册直接调用 `registerMatrixWorkflows`，启动/恢复直接调用 `startMastraWorkflow`/`resumeMastraWorkflow`；运行时、Chat 工具与后台任务执行器不再持有 `workflowEngine` 转发对象。
+- [x] 审计 `MatrixMemoryEngine` 通用 CRUD
+  - **修改文件**: `src/memory/mastra-memory.ts`、`src/bridge/memory-bridge.ts`、`src/network/network-suite.ts`、`src/workflows/context-collector.ts`、`src/routes/core-routes.ts`、`tests/mastra-memory.test.ts`
+  - **实际改动**: 移除 `getWorkingMemory`、`getWorkingMemoryTemplate`、`updateWorkingMemory`、`listThreads`、`getThreadById`、`deleteThread`、`settled` 等纯转发包装，调用方直接使用公开的 `engine.memory.*` 原生 CRUD；仅保留 Matrix 业务策略与 DTO 映射方法。
+- [x] 收缩 `MatrixAgentNetworkEngine`
+  - **修改文件**: `src/network/mastra-network.ts`、`src/network/network-types.ts`、`src/network/network-suite.ts`、`src/mastra/hub.ts`、`src/routes/mastra-routes.ts`、`src/runtime.ts`
+  - **实际改动**: 删除未使用的 `runNativeNetwork`、`listSpecialists`、`getStudioAgents` 与未使用的 `store` 依赖；专家列表改由 `listNetworkSpecialists()` 提供，Studio 注册复用共享 `agents` 套件，仅保留任务执行与评估聚合。
+- [x] 审计 MCP Hub 重复实现
+  - **修改文件**: `src/mcp/mastra-mcp.ts`
+  - **实际改动**: 统一 `resolveTool()` 单点查找/分发、`MCPToolDefinition` 构造、`requireApproval`/`toModelOutput` 策略应用、LLM 安全别名重建与外部活动配置收集，消除 `getTool`/`getMastraTool`/`invokeTool` 重复解析。
+- [x] 对比 Mastra LSP 与自定义 LSP
+  - **修改文件**: `src/workspace/lsp.ts`、`docs/refactor/12-dedup-cleanup.md`
+  - **实际改动**: 记录 Mastra Workspace LSP（外部 language server 进程、诊断/hover、可选 `vscode-jsonrpc` peer 与二进制依赖）与自定义 `project_lsp`（进程内 Worker TypeScript LanguageService、严格 JS/TS definition/references 与快照安全边界）对比；默认继续保留自定义轻量工具，不隐式启用外部 LSP。
+- [x] 统一流式消息转换
+  - **修改文件**: `src/mastra/adapters/stream-chunks.ts`（新增）、`src/mastra/adapters/stream-adapter.ts`、`src/network/network-runner.ts`、`src/engines/opencode-parts.ts`、`src/engines/opencode-turn-runner.ts`、`tests/stream-chunks.test.ts`
+  - **实际改动**: 新增统一 Mastra `fullStream` chunk → 规范事件转换，供 SSE 流适配器与 Network 运行器共用；OpenCode 工具内容扁平化与权威/回退结果组装分别统一为 `extractOpenCodeToolResult` 与 `buildTurnResult`。
+- [x] 对可选部署组件进行依赖隔离
+  - **修改文件**: `ts-stack/packages/agent-server/package.json`、`ts-stack/bun.lock`、`src/mastra/deployer.ts`
+  - **实际改动**: 将三个 `@mastra/deployer-*` 移至 `optionalDependencies`，保持按 `MASTRA_DEPLOYER` 动态 `import()` 并新增缺失可选包的清晰错误提示；`bun install --dry-run --frozen-lockfile --offline` 通过。
+  - **验证命令**: `cd ts-stack/packages/agent-server && bun run typecheck && bun test tests`；`cd ts-stack && bunx biome lint --diagnostic-level=error packages/agent-server/src packages/agent-server/tests`
+  - **验证结果**: 类型检查通过；`agent-server` 全量 381 pass / 11 skip / 0 fail；Biome 检查 169 文件零错误。

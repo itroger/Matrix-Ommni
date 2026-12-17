@@ -125,7 +125,6 @@ function createHarness(options?: {
       thread: { id: session.id, title: session.title, metadata: { mode: session.mode } },
       resource: "matrix-test-user",
     }),
-    getWorkingMemory: async () => "",
     recallSemantic: async () => [],
     rememberNote: async () => ({ id: "mem-1", content: "" }),
   };

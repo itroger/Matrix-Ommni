@@ -1,4 +1,4 @@
-import type { MatrixPostgresStore, ModelRouter } from "@matrix-agent/core-infra";
+import type { ModelRouter } from "@matrix-agent/core-infra";
 import type { EvalRunRecord, MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
@@ -6,7 +6,6 @@ import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 
 export interface AgentNetworkDeps {
   modelRouter: ModelRouter;
-  store: MatrixPostgresStore;
   memoryEngine?: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   ragEngine: MatrixRagEngine;
@@ -33,6 +32,13 @@ export interface AgentNetworkRunResult {
 }
 
 export const NETWORK_NAME = "matrix-collaborative-network";
+
+export function listNetworkSpecialists(): SpecialistAgentInfo[] {
+  return NETWORK_SPECIALISTS.map((specialist) => ({
+    ...specialist,
+    capabilities: [...specialist.capabilities],
+  }));
+}
 
 export const NETWORK_SPECIALISTS: readonly SpecialistAgentInfo[] = [
   {
