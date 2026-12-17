@@ -59,6 +59,7 @@ typeOverrides:
     OpenCodeCommandInfo: AgentCoreKit.OpenCodeCommandInfo
     OpenCodeFileReadResult: AgentCoreKit.OpenCodeFileReadResult
     OpenCodeFsEntry: AgentCoreKit.OpenCodeFsEntry
+    OpenCodeFsWriteRequest: AgentCoreKit.OpenCodeFsWriteRequest
     OpenCodeFsWriteResult: AgentCoreKit.OpenCodeFsWriteResult
     OpenCodeMCPServer: AgentCoreKit.OpenCodeMCPServer
     OpenCodeReferenceInfo: AgentCoreKit.OpenCodeReferenceInfo

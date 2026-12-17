@@ -14,6 +14,22 @@ private final class OpenAPIRecordingURLProtocol: URLProtocol {
         let url: String?
         let authorization: String?
         let idempotencyKey: String?
+        let body: Data?
+    }
+
+    private static func bodyData(from request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 
     nonisolated(unsafe) private static var stub = ResponseStub(
@@ -45,7 +61,8 @@ private final class OpenAPIRecordingURLProtocol: URLProtocol {
             method: request.httpMethod,
             url: request.url?.absoluteString,
             authorization: request.value(forHTTPHeaderField: "Authorization"),
-            idempotencyKey: request.value(forHTTPHeaderField: "Idempotency-Key")
+            idempotencyKey: request.value(forHTTPHeaderField: "Idempotency-Key"),
+            body: Self.bodyData(from: request)
         )
         let stub: ResponseStub
         Self.lock.lock()
@@ -147,5 +164,41 @@ final class OmniAPIClientOpenAPITests: XCTestCase {
             request.url,
             "http://127.0.0.1:3000/api/mastra/matrix/sessions/sess-1/messages"
         )
+    }
+
+    func testWriteOpenCodeFileSendsSessionIdInJSONBody() async throws {
+        OpenAPIRecordingURLProtocol.configure(
+            .init(
+                statusCode: 200,
+                contentType: "application/json",
+                body: Data("{\"path\":\"notes.txt\"}".utf8)
+            )
+        )
+        let client = makeClient()
+        let result = try await client.writeOpenCodeFile(
+            sessionId: "sess-code",
+            path: "notes.txt",
+            content: "hello",
+            encoding: "utf8",
+            workspacePath: "/tmp/repo"
+        )
+
+        XCTAssertEqual(result.path, "notes.txt")
+        let request = try XCTUnwrap(OpenAPIRecordingURLProtocol.recorded().first)
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.authorization, "Bearer test-token")
+        XCTAssertEqual(
+            request.url,
+            "http://127.0.0.1:3000/api/mastra/matrix/opencode/fs/write"
+        )
+        let body = try XCTUnwrap(request.body)
+        let decoded = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: body) as? [String: Any]
+        )
+        XCTAssertEqual(decoded["sessionId"] as? String, "sess-code")
+        XCTAssertEqual(decoded["workspace"] as? String, "/tmp/repo")
+        XCTAssertEqual(decoded["path"] as? String, "notes.txt")
+        XCTAssertEqual(decoded["content"] as? String, "hello")
+        XCTAssertEqual(decoded["encoding"] as? String, "utf8")
     }
 }

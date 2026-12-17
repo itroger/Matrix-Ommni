@@ -392,6 +392,30 @@ public struct CancelFormRequest: Codable, Hashable, Sendable, Equatable {
     }
 }
 
+public struct OpenCodeFsWriteRequest: Codable, Hashable, Sendable, Equatable {
+    public let workspace: String?
+    /// Session that owns the approval request for this workspace write.
+
+    public let sessionId: String?
+    public let path: String
+    public let content: String
+    public let encoding: String
+
+    public init(
+        workspace: String? = nil,
+        sessionId: String? = nil,
+        path: String,
+        content: String,
+        encoding: String = "utf8"
+    ) {
+        self.workspace = workspace
+        self.sessionId = sessionId
+        self.path = path
+        self.content = content
+        self.encoding = encoding
+    }
+}
+
 public enum RagDocType: String, Codable, Hashable, Sendable, CaseIterable {
     case markdown
     case text

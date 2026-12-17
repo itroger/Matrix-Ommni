@@ -125,13 +125,15 @@ extension OmniAPIClient {
     }
 
     public func writeOpenCodeFile(
+        sessionId: String,
         path: String,
         content: String,
         encoding: String = "utf8",
         workspacePath: String? = nil
     ) async throws -> OpenCodeFsWriteResult {
-        let body = Components.Schemas.OpenCodeFsWriteRequest(
+        let body = OpenCodeFsWriteRequest(
             workspace: normalizedWorkspace(workspacePath),
+            sessionId: sessionId,
             path: path,
             content: content,
             encoding: encoding

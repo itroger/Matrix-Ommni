@@ -63,17 +63,6 @@ export const OpenCodeFileReadResultSchema = z.object({
 });
 export type OpenCodeFileReadResult = z.infer<typeof OpenCodeFileReadResultSchema>;
 
-export const OpenCodeFsWriteRequestSchema = z
-  .object({
-    workspace: z.string().trim().min(1).optional(),
-    sessionId: z.string().trim().min(1).optional(),
-    path: z.string().trim().min(1).max(4096),
-    content: z.string(),
-    encoding: z.enum(["utf8", "base64"]).default("utf8"),
-  })
-  .strict();
-export type OpenCodeFsWriteRequest = z.infer<typeof OpenCodeFsWriteRequestSchema>;
-
 export const OpenCodeFsWriteResultSchema = z.object({
   path: z.string(),
 });

@@ -3005,24 +3005,42 @@
       },
       "OpenCodeFsWriteRequest": {
         "type": "object",
+        "additionalProperties": false,
+        "x-ts-strict": true,
+        "required": [
+          "path",
+          "content"
+        ],
         "properties": {
           "workspace": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "x-ts-trim": true
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "x-ts-trim": true,
+            "description": "Session that owns the approval request for this workspace write."
           },
           "path": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "x-ts-trim": true
           },
           "content": {
             "type": "string"
           },
           "encoding": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "default": "utf8"
           }
-        },
-        "required": [
-          "path",
-          "content"
-        ]
+        }
       },
       "OpenCodeFsWriteResult": {
         "type": "object",

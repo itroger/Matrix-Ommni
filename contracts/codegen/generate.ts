@@ -22,6 +22,7 @@
  * Custom keywords:
  *   x-any           – any JSON value (TS: unknown, Swift: JSONValue)
  *   x-ts-trim       – emit Zod .trim() before length checks
+ *   x-ts-strict     – emit Zod .strict() on an object schema
  *   x-swift-flat    – oneOf with const discriminator merges into one tolerant
  *                     Swift struct (used by TranscriptPart)
  *   x-swift-nested-in – emit the def as a nested Swift type inside <container>
@@ -291,6 +292,7 @@ function tsObjectExpr(schema: Def, fromFile: string): string {
   });
 
   let expr = `z.object({\n${fields.map((f) => "  " + f).join(",\n")}\n})`;
+  if (schema["x-ts-strict"]) expr += ".strict()";
   if (schema.additionalProperties === true) expr += ".passthrough()";
   return expr;
 }
@@ -416,7 +418,7 @@ function swiftPropsFor(def: Def, fromFile: string): SwiftProp[] {
     if (explicitOptional || nullable) defaultExpr = "nil";
     else if (hasDefault) {
       const target = ref ? REGISTRY.get(ref)!.def : propSchema;
-      if (target.enum) defaultExpr = `.${swiftCaseName(propSchema.default)}`;
+      if (ref && target.enum) defaultExpr = `.${swiftCaseName(propSchema.default)}`;
       else if (typeof propSchema.default === "string") defaultExpr = JSON.stringify(propSchema.default);
       else defaultExpr = String(propSchema.default);
     }

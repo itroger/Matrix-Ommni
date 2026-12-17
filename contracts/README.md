@@ -49,6 +49,7 @@ bun contracts/codegen/generate.ts --check
 | --- | --- |
 | `x-any` | 任意 JSON 值（TS: `z.unknown()`，Swift: `JSONValue`） |
 | `x-ts-trim` | TS 侧在长度校验前 `.trim()` |
+| `x-ts-strict` | TS 侧对象生成 `.strict()` 拒绝未知字段 |
 | `x-swift-flat` | 判别联合在 Swift 侧合并为一个宽容结构体（`TranscriptPart` 用） |
 | `x-swift-nested-in` / `x-swift-nested-name` | 在 Swift 容器类型内嵌套声明并重命名（如 `OmniHealthStatus.Services`） |
 | `x-swift-type` | 覆盖 Swift 属性类型（如 `FormField.default: FormAnswerValue?`） |

@@ -216,6 +216,15 @@ export const CancelFormRequestSchema = z.object({
 });
 export type CancelFormRequest = z.infer<typeof CancelFormRequestSchema>;
 
+export const OpenCodeFsWriteRequestSchema = z.object({
+  "workspace": z.string().trim().min(1).optional(),
+  "sessionId": z.string().trim().min(1).optional(),
+  "path": z.string().trim().min(1).max(4096),
+  "content": z.string(),
+  "encoding": z.enum(["utf8", "base64"]).default("utf8")
+}).strict();
+export type OpenCodeFsWriteRequest = z.infer<typeof OpenCodeFsWriteRequestSchema>;
+
 export const RagDocTypeSchema = z.enum(["markdown", "text", "json", "html"]);
 export type RagDocType = z.infer<typeof RagDocTypeSchema>;
 

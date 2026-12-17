@@ -178,15 +178,6 @@ const EXTRA_SCHEMAS: Record<string, Schema> = {
     },
     ["path", "content", "encoding", "sizeBytes"],
   ),
-  OpenCodeFsWriteRequest: obj(
-    {
-      workspace: str(),
-      path: str(),
-      content: str(),
-      encoding: str(),
-    },
-    ["path", "content"],
-  ),
   OpenCodeFsWriteResult: obj({ path: str() }, ["path"]),
   SessionCommandRequest: obj(
     {
