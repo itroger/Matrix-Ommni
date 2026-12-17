@@ -8,7 +8,6 @@ import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
 import { Sidebar } from "./Sidebar.tsx";
-import { StatusBar } from "./StatusBar.tsx";
 
 const DiffInspector = lazy(() =>
   import("./DiffInspector.tsx").then((m) => ({ default: m.DiffInspector })),
@@ -344,9 +343,6 @@ export function Workbench() {
           loadingTtsMessageId={tts.loadingId}
           onSpeakMessage={(id, text) => void tts.speak(id, text)}
         />
-
-        {/* Fixed status bar: local MLX online state + resident memory. */}
-        <StatusBar health={wb.health} onRefresh={() => void wb.refreshTelemetry()} />
       </main>
 
       {/* Right Monaco DiffEditor Inspector (Code Mode, lazy-loaded on demand) */}
