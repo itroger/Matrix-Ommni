@@ -5,16 +5,19 @@ import type { CoreConfig } from "@matrix-agent/core-infra";
  * Minimal `PgVector` subclass that automatically selects `halfvec` when
  * `dimension > 2000`.
  *
- * Verified against `@mastra/pg@1.40.0`, `@mastra/core@1.89.0`, and
- * `@mastra/memory@1.43.0`:
- * - While `PgVector.createIndex()` natively accepts `vectorType: "halfvec"`,
- *   its default is `"vector"` and `@mastra/core` / `@mastra/memory` internal
- *   semantic-recall and observation index creation calls `vector.createIndex()`
- *   without passing `vectorType`.
- * - PostgreSQL pgvector caps HNSW/IVFFlat indexes on `vector` columns at 2,000
- *   dimensions, whereas `halfvec` supports up to 4,000 dimensions (required for
- *   local EmbeddingGemma-2's 2,304-dim embeddings).
- * - Re-audit on Mastra upgrade (AGENTS.md Rule 16).
+ * Maintenance note (verified against `@mastra/pg@1.40.0`, `@mastra/core@1.89.0`,
+ * and `@mastra/memory@1.43.0`):
+ * - Native gap: `PgVector.createIndex()` accepts `vectorType` but defaults to
+ *   `"vector"`; `VectorIndexConfig` has no vectorType field, and internal
+ *   `createIndex()` calls (semantic recall, observational memory, knowledge
+ *   indexing) omit it.
+ * - Matrix scenario: local EmbeddingGemma-2 emits 2304-dim vectors; pgvector
+ *   vector HNSW indexes cap at 2000 dimensions while halfvec supports 4000.
+ *   Auto-selection preserves existing indexes without migrating user data.
+ * - Delete when native PgVector auto-selects halfvec for > 2000 dimensions or
+ *   Mastra exposes a public config that forwards vectorType to internal calls.
+ * - Regression tests: tests/mastra-memory.test.ts, tests/rag-comparison.test.ts,
+ *   tests/mastra-upgrade-compat.test.ts.
  */
 export class MatrixPgVector extends PgVector {
   override async createIndex(params: Parameters<PgVector["createIndex"]>[0]): Promise<void> {

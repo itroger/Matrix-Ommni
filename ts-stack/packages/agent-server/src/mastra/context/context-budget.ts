@@ -5,10 +5,24 @@ import type { ModelCapabilityProfile } from "@matrix-agent/core-infra";
  *
  * Static local/cloud token limits either waste large cloud windows or overflow
  * smaller local models once tool schemas and output reserves are counted. This
- * pure calculator derives the prompt token limit from the active model
+ * pure policy calculator derives the prompt token limit from the active model
  * capability profile, the turn's instruction/tool prompt overhead, and the
  * reserved output budget. The resulting limit is passed to the native Mastra
- * `MatrixTokenLimiter` processor instead of hard-coded defaults.
+ * `TokenLimiterProcessor` wrapper (`MatrixTokenLimiter`) instead of hard-coded
+ * defaults. It does not trim messages or replace Mastra's runtime token limiter.
+ *
+ * Maintenance note for the deterministic estimators below (verified against
+ * @mastra/core@1.89.0):
+ * - Native gap: Mastra's TokenLimiterProcessor.countTokens() uses tokenx but is
+ *   private; @mastra/core/workspace does not publicly export its internal
+ *   estimateTokenCount; Memory.estimateTokens is a naive message counter/word
+ *   heuristic without tool JSON-schema envelope accounting.
+ * - Matrix scenario: pre-request budget planning needs a synchronous, offline
+ *   estimate for arbitrary instruction text and tool-schema envelopes before a
+ *   model call exists.
+ * - Delete when Mastra exposes a public text/tool-schema token estimator with
+ *   comparable semantics; keep the model capability profile and reserve policy.
+ * - Regression tests: tests/model-profile.test.ts.
  */
 export interface ContextBudget {
   profileId: string;

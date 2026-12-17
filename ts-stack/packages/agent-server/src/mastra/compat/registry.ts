@@ -24,42 +24,57 @@ export type MastraCompatPackage = keyof typeof VERIFIED_MASTRA_VERSIONS;
 export interface MastraCompatModule {
   id: string;
   file: string;
+  /** Dependency versions this workaround was verified against. */
+  verified: string;
+  /** Native API capability gap that forces the workaround. */
   reason: string;
+  /** Matrix product behavior that depends on the workaround. */
+  businessScenario: string;
+  /** Condition under which the workaround can be deleted. */
   obsoleteWhen: string;
+  /** Regression tests covering the retained behavior. */
+  tests: string;
 }
 
 export const MASTRA_COMPAT_MODULES: readonly MastraCompatModule[] = [
   {
     id: "pg-vector-halfvec",
     file: "src/mastra/compat/pg-vector.ts",
+    verified: "@mastra/pg@1.40.0, @mastra/core@1.89.0, @mastra/memory@1.43.0",
     reason:
-      "PgVector.createIndex() defaults to vectorType=vector, while @mastra/core/@mastra/memory call it without vectorType for 2304-dim local embeddings that require halfvec.",
+      "PgVector.createIndex() accepts vectorType but defaults to vector; @mastra/core/@mastra/memory internal index creation (semantic recall, observational memory, knowledge) never passes vectorType. VectorIndexConfig has no vectorType field.",
+    businessScenario:
+      "Local EmbeddingGemma-2 produces 2304-dim vectors; pgvector HNSW on vector caps at 2000 dimensions, so Matrix auto-selects halfvec for dimensions > 2000 without touching existing indexes.",
     obsoleteWhen:
-      "Native PgVector.createIndex() automatically selects halfvec for dimensions > 2000.",
+      "Native PgVector.createIndex() automatically selects halfvec for dimensions > 2000 or Mastra's public indexConfig/config API can pass vectorType through internal createIndex calls.",
+    tests:
+      "tests/mastra-memory.test.ts (halfvec/explicit vectorType cases), tests/rag-comparison.test.ts (isolated PostgreSQL halfvec(2304) check).",
   },
   {
     id: "token-limiter",
     file: "src/mastra/compat/token-limiter.ts",
+    verified: "@mastra/core@1.89.0",
     reason:
-      "Native TokenLimiterProcessor assumes tool-result outputs have a content array; V3 execution-denied outputs and legacy unwrapped MCP results either throw or are not normalized.",
+      "Native TokenLimiterProcessor.countPromptMessageTokens iterates part.output.value for content outputs; V3 execution-denied outputs (no value array) and legacy unwrapped MCP tool results throw or are not normalized.",
+    businessScenario:
+      "Historical @mastra/mcp messages and approval denial results must remain loadable and token-limited without mutating stored message history.",
     obsoleteWhen:
       "Native TokenLimiterProcessor accepts execution-denied outputs and normalizes legacy unwrapped tool results without throwing.",
+    tests:
+      "tests/mastra-memory.test.ts (V2/V3 tool-result formats, execution-denied, legacy MCP outputs, contiguous trim), tests/mastra-upgrade-compat.test.ts (native vs compat probe).",
   },
   {
     id: "internal-workflow",
     file: "src/mastra/compat/internal-workflow.ts",
+    verified: "@mastra/core@1.89.0",
     reason:
-      "scoreTraces() resolves __batch-scoring-traces exclusively through the internal workflow registry; no public registry API exists in @mastra/core 1.89.0.",
+      "scoreTraces() resolves __batch-scoring-traces exclusively through Mastra.__getInternalWorkflow(); @mastra/core@1.89.0 exposes no public API to register internal scoring workflows or auto-register them.",
+    businessScenario:
+      "Matrix observability exposes native scoreTraces batch scoring for captured agent traces from its unified Mastra runtime.",
     obsoleteWhen:
       "Mastra exposes a public API to register/query internal scoring workflows or registers the batch workflow itself.",
-  },
-  {
-    id: "embedding-model",
-    file: "src/mastra/compat/embedding-model.ts",
-    reason:
-      "Matrix's dual-mode EmbeddingProvider (MLX neural + local hash fallback) must be adapted to the AI SDK EmbeddingModel v2 contract expected by @mastra/memory and @mastra/rag.",
-    obsoleteWhen:
-      "Mastra natively accepts Matrix EmbeddingProvider or the local/hash provider is expressed directly as an EmbeddingModel v2.",
+    tests:
+      "tests/mastra-upgrade-compat.test.ts, tests/mastra-observability.test.ts.",
   },
 ] as const;
 
@@ -223,33 +238,6 @@ export async function probeMastraCompat(): Promise<CompatProbeResult[]> {
       id: "internal-workflow",
       status: "broken",
       detail: `Failed to load scoreTraces workflow: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    });
-  }
-  try {
-    const [{ EmbeddingProvider }, { createMastraEmbeddingModel }] = await Promise.all([
-      import("@matrix-agent/core-infra"),
-      import("./embedding-model.ts"),
-    ]);
-    const embedder = new EmbeddingProvider({ EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "" });
-    const model = createMastraEmbeddingModel(embedder);
-    const specOk = model.specificationVersion === "v2";
-    const result = await model.doEmbed({ values: ["matrix mastra compat probe"] });
-    const embedOk = Array.isArray(result.embeddings) && (result.embeddings[0]?.length ?? 0) > 0;
-    results.push({
-      id: "embedding-model",
-      status: specOk && embedOk ? "needed" : "broken",
-      detail:
-        specOk && embedOk
-          ? "EmbeddingProvider adapted to EmbeddingModel v2"
-          : `Adapter contract mismatch (specOk=${specOk}, embedOk=${embedOk})`,
-    });
-  } catch (err) {
-    results.push({
-      id: "embedding-model",
-      status: "broken",
-      detail: `Failed to adapt EmbeddingProvider: ${
         err instanceof Error ? err.message : String(err)
       }`,
     });

@@ -2,7 +2,7 @@ import { type InputProcessorOrWorkflow, ToolCallFilter } from "@mastra/core/proc
 import { Memory } from "@mastra/memory";
 import { PostgresStore } from "@mastra/pg";
 import type { CoreConfig, EmbeddingProvider, MatrixPostgresStore } from "@matrix-agent/core-infra";
-import { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts";
+import type { ObservationalMemoryOptions } from "@mastra/core/memory";
 import { MatrixTokenLimiter } from "../mastra/compat/token-limiter.ts";
 import {
   DEFAULT_FILTERED_TOOLS,
@@ -23,8 +23,7 @@ export function createMatrixMastraStorage(
   if (pool) {
     return new PostgresStore({
       id: "matrix-mastra-storage",
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      pool: pool as any,
+      pool,
     });
   }
   return new PostgresStore({
@@ -35,7 +34,7 @@ export function createMatrixMastraStorage(
 
 function buildObservationalMemoryOption(
   deps: MatrixMemoryEngineDeps,
-): Record<string, unknown> | undefined {
+): ObservationalMemoryOptions | undefined {
   if (!deps.config.MEMORY_OBSERVATIONAL_ENABLED || !deps.modelRouter) return undefined;
   try {
     const omModel = deps.modelRouter.resolve("local", "chat", undefined, {
@@ -70,7 +69,7 @@ export function createMatrixMemoryInstance(
   const memory = new Memory({
     storage,
     vector,
-    embedder: deps.mastraEmbedder ?? createMastraEmbeddingModel(deps.embedder),
+    embedder: deps.mastraEmbedder ?? deps.embedder.asEmbeddingModel(),
     options: {
       lastMessages: deps.config.MEMORY_LAST_MESSAGES,
       messageHistory: {
@@ -92,12 +91,7 @@ export function createMatrixMemoryInstance(
         scope: "resource",
         template: MATRIX_WORKING_MEMORY_TEMPLATE,
       },
-      ...(observationalMemoryOption
-        ? {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            observationalMemory: observationalMemoryOption as any,
-          }
-        : {}),
+      ...(observationalMemoryOption ? { observationalMemory: observationalMemoryOption } : {}),
       generateTitle: false,
     },
   });

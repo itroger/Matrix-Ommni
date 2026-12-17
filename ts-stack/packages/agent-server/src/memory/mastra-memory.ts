@@ -26,7 +26,6 @@ import {
   type MemoryRecallHit,
 } from "./memory-types.ts";
 
-export { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts";
 export { createMatrixPgVector, MatrixPgVector } from "../mastra/compat/pg-vector.ts";
 export { MatrixTokenLimiter, wrapToolModelOutput } from "../mastra/compat/token-limiter.ts";
 export { createMatrixMastraStorage } from "./memory-config.ts";

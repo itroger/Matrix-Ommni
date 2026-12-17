@@ -27,7 +27,7 @@ export function registerMatrixWorkflows(deps: WorkflowDeps): void {
     instructions: "You are a concise, structured workflow synthesis assistant.",
     model: ({ requestContext }) => {
       const ctxModel = requestContext?.get("resolvedModel") as ResolvedModel | undefined;
-      return (ctxModel ?? deps.modelRouter.resolve("local", "chat")).model as any;
+      return (ctxModel ?? deps.modelRouter.resolve("local", "chat")).model;
     },
   });
   // Public registration API instead of the internal `__registerMastra()` hook.

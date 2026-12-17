@@ -36,8 +36,11 @@ describe("Mastra upgrade compatibility baseline", () => {
       MASTRA_COMPAT_MODULES.map((module) => module.id).sort(),
     );
     for (const module of MASTRA_COMPAT_MODULES) {
+      expect(module.verified.length).toBeGreaterThan(10);
       expect(module.reason.length).toBeGreaterThan(20);
+      expect(module.businessScenario.length).toBeGreaterThan(20);
       expect(module.obsoleteWhen.length).toBeGreaterThan(20);
+      expect(module.tests.length).toBeGreaterThan(20);
     }
   });
 
@@ -109,7 +112,7 @@ describe("Mastra upgrade compatibility baseline", () => {
     expect(probeStatus("token-limiter")).toBe("needed");
     expect(probeStatus("pg-vector-halfvec")).toBe("needed");
     expect(probeStatus("internal-workflow")).toBe("needed");
-    expect(probeStatus("embedding-model")).toBe("needed");
+    expect(probeStatus("embedding-model")).toBeUndefined();
 
     const prompt = [
       {

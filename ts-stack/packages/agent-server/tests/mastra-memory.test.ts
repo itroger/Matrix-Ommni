@@ -23,7 +23,6 @@ import {
   MatrixMemoryEngine,
   MatrixPgVector,
   MatrixTokenLimiter,
-  createMastraEmbeddingModel,
 } from "../src/memory/mastra-memory.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
@@ -604,6 +603,8 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
         id: "test-pg-vec",
         connectionString: "postgres://postgres:postgres@127.0.0.1:5432/omni_agent",
       });
+      await vec.createIndex({ indexName: "idx_2000", dimension: 2000 });
+      await vec.createIndex({ indexName: "idx_2001", dimension: 2001 });
       await vec.createIndex({ indexName: "idx_2304", dimension: 2304 });
       await vec.createIndex({ indexName: "idx_1536", dimension: 1536 });
       await vec.disconnect().catch(() => {});
@@ -611,13 +612,15 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       PgVector.prototype.createIndex = originalCreateIndex;
     }
 
-    expect(captured[0]?.vectorType).toBe("halfvec");
-    expect(captured[1]?.vectorType).toBe("vector");
+    expect(captured[0]?.vectorType).toBe("vector");
+    expect(captured[1]?.vectorType).toBe("halfvec");
+    expect(captured[2]?.vectorType).toBe("halfvec");
+    expect(captured[3]?.vectorType).toBe("vector");
   });
 
-  test("createMastraEmbeddingModel adapts EmbeddingProvider to AI SDK V2", async () => {
+  test("EmbeddingProvider exposes the native AI SDK V2 embedding model contract", async () => {
     const embedder = new EmbeddingProvider({ EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "" });
-    const model = createMastraEmbeddingModel(embedder);
+    const model = embedder.asEmbeddingModel();
     expect(model.specificationVersion).toBe("v2");
     const res = await model.doEmbed({ values: ["hello mastra memory", "pgvector recall"] });
     expect(res.embeddings.length).toBe(2);
@@ -783,6 +786,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
         connectionString: "postgresql://localhost:5432/matrix_test",
       });
       await vec.createIndex({ indexName: "idx_explicit_halfvec", dimension: 1536, vectorType: "halfvec" });
+      await vec.createIndex({ indexName: "idx_explicit_vector", dimension: 2304, vectorType: "vector" });
       await vec.createIndex({ indexName: "idx_auto_halfvec", dimension: 2304 });
       await vec.disconnect().catch(() => {});
     } finally {
@@ -790,7 +794,8 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     }
 
     expect(captured[0]?.vectorType).toBe("halfvec");
-    expect(captured[1]?.vectorType).toBe("halfvec");
+    expect(captured[1]?.vectorType).toBe("vector");
+    expect(captured[2]?.vectorType).toBe("halfvec");
   });
 
   test("MatrixTokenLimiter handles V2/V3 tool-results, execution-denied, legacy MCP outputs, and contiguous truncation", async () => {
@@ -853,5 +858,68 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(trimmed!.prompt.length).toBeLessThan(longPrompt.length);
     const lastMsg = trimmed!.prompt[trimmed!.prompt.length - 1] as any;
     expect(lastMsg.content[0].text).toBe("Latest short question");
+  });
+
+  test("MatrixTokenLimiter preserves native tool outputs and normalizes raw historical outputs", async () => {
+    const limiter = new MatrixTokenLimiter({ limit: 4000, trimMode: "contiguous" });
+    const nativeOutputs = [
+      { type: "text", value: "plain" },
+      { type: "json", value: { ok: true } },
+      { type: "error-text", value: "failed" },
+      { type: "error-json", value: { code: 1 } },
+      { type: "content", value: [{ type: "text", text: "nested" }] },
+      { type: "execution-denied", reason: "denied" },
+    ];
+    const rawOutputs: unknown[] = [
+      "raw string",
+      { raw: true },
+      null,
+      { type: "content", content: [{ type: "text", text: "old mcp" }] },
+    ];
+    const content = [...nativeOutputs, ...rawOutputs].map((output, index) => ({
+      type: "tool-result",
+      toolCallId: `tc-${index}`,
+      toolName: "tool",
+      output,
+    }));
+    const result = await limiter.processLLMRequest({
+      prompt: [{ role: "tool", content }],
+    } as any);
+    const outputs = (result!.prompt[0] as any).content.map((part: any) => part.output);
+
+    expect(outputs.slice(0, nativeOutputs.length)).toEqual(nativeOutputs);
+    expect(outputs[nativeOutputs.length]).toEqual({ type: "text", value: "raw string" });
+    expect(outputs[nativeOutputs.length + 1]).toEqual({ type: "json", value: { raw: true } });
+    expect(outputs[nativeOutputs.length + 2]).toEqual({ type: "json", value: null });
+    expect(outputs[nativeOutputs.length + 3]).toEqual({
+      type: "json",
+      value: { type: "content", content: [{ type: "text", text: "old mcp" }] },
+    });
+  });
+
+  test("keeps native Observational Memory configuration active when enabled", () => {
+    const config = loadCoreConfig({
+      EMBEDDING_BASE_URL: undefined,
+      EMBEDDING_API_KEY: undefined,
+      MEMORY_OBSERVATIONAL_ENABLED: "true",
+      MEMORY_OBSERVATIONAL_SCOPE: "thread",
+      MEMORY_OBSERVATIONAL_MESSAGE_TOKENS: "12000",
+      MEMORY_OBSERVATIONAL_OBSERVATION_TOKENS: "60000",
+      MEMORY_OBSERVATIONAL_ASYNC_BUFFERING: "false",
+    });
+    const { model } = createMockLanguageModel(() => "unused");
+    const engine = new MatrixMemoryEngine({
+      config,
+      embedder: new EmbeddingProvider({ EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "" }),
+      storage: new InMemoryStore({ id: "test-om-store" }),
+      vector: new InMemoryTestVector(),
+      modelRouter: {
+        resolve: () => ({ model, modelId: "mock", provider: "mock", isLocal: true }),
+      } as any,
+    });
+    const status = engine.getStatus();
+    expect(status.observationalMemory.enabled).toBe(true);
+    expect(status.observationalMemory.messageTokens).toBe(12000);
+    expect(status.observationalMemory.observationTokens).toBe(60000);
   });
 });

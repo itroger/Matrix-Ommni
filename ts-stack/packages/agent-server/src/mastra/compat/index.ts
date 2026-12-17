@@ -8,7 +8,6 @@
  * upgrade, re-verify these modules against the installed types/sources and
  * delete anything now covered natively (AGENTS.md Rule 16).
  */
-export * from "./embedding-model.ts";
 export * from "./internal-workflow.ts";
 export * from "./pg-vector.ts";
 export * from "./registry.ts";

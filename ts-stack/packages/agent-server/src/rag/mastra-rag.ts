@@ -18,7 +18,6 @@ import {
   type ModelTier,
   type RagRerankWeights,
 } from "@matrix-agent/shared-types";
-import { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts";
 import {
   buildLexicalCandidates,
   fuseDualPathRRF,
@@ -69,7 +68,7 @@ export {
 export function createRagQueryEmbeddingModel(
   embedder: EmbeddingProvider,
 ): MastraEmbeddingModel<string> {
-  return createMastraEmbeddingModel(embedder, "query");
+  return embedder.asEmbeddingModel("query");
 }
 
 /**

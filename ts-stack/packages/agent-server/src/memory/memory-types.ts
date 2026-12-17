@@ -132,6 +132,6 @@ export interface MatrixMemoryEngineDeps {
   storage?: MastraCompositeStore | PostgresStore;
   /** Optional custom vector adapter (defaults to `MatrixPgVector` extending `@mastra/pg` `PgVector`). */
   vector?: MastraVector<any> | PgVector;
-  /** Optional custom embedder (defaults to `createMastraEmbeddingModel(embedder)`). */
+  /** Optional custom embedder (defaults to `embedder.asEmbeddingModel()`). */
   mastraEmbedder?: MastraEmbeddingModel<string>;
 }

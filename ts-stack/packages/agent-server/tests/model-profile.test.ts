@@ -160,6 +160,16 @@ describe("dynamic context budget", () => {
     expect(cloudBudget.promptTokenLimit).toBeGreaterThan(localBudget.promptTokenLimit);
     expect(resolveMaxOutputTokens(local, 1_048_576)).toBe(local.maxOutputTokens);
     expect(resolveMaxOutputTokens(cloud, 8_192)).toBe(8_192);
+
+    const withMemoryReserve = computeContextBudget({
+      profile: local,
+      instructions: "You are a helpful assistant.",
+      tools: { a: { name: "a", description: "tool a" } },
+      requestedMaxOutputTokens: 4_096,
+      memoryReserveTokens: 1024,
+    });
+    expect(localBudget.promptTokenLimit - withMemoryReserve.promptTokenLimit).toBe(1024);
+    expect(withMemoryReserve.memoryReserveTokens).toBe(1024);
   });
 
   test("never collapses prompt budget below a safe floor", () => {

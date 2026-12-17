@@ -28,6 +28,15 @@ type MastraTextMessage = MastraDBMessage | MastraMessageV1;
 /**
  * Normalizes legacy Mastra content objects that predate the `format: 2`
  * marker so the public `convertMessages` API can still parse them.
+ *
+ * Maintenance note (verified against @mastra/core@1.89.0):
+ * - Native gap: `convertMessages([formatlessParts]).to("AIV5.UI")` treats a
+ *   content object without `format: 2` as unknown and returns empty parts.
+ * - Matrix scenario: historical rows persisted before Mastra V2 formatting must
+ *   remain readable for memory recall and guardrail checks.
+ * - Delete when native `convertMessages` recognizes formatless content.parts.
+ * - Regression tests: tests/mastra-message-text.test.ts
+ *   ("historical V1 arrays and formatless content objects remain readable").
  */
 function toConvertibleMessage(message: MastraTextMessage): MastraTextMessage {
   const content = message.content;

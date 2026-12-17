@@ -29,28 +29,6 @@ interface BridgeSyncState {
   boundary: BridgeSyncBoundary | null;
 }
 
-interface BridgeThreadStore {
-  getThreadById(input: {
-    threadId: string;
-    resourceId?: string;
-  }): Promise<{ metadata?: Record<string, unknown> } | null>;
-  saveThread(input: {
-    thread: {
-      id: string;
-      resourceId: string;
-      title: string;
-      createdAt: Date;
-      updatedAt: Date;
-      metadata: Record<string, unknown>;
-    };
-  }): Promise<unknown>;
-  updateThreadMetadata?(input: {
-    threadId: string;
-    resourceId?: string;
-    update: (thread: { metadata?: Record<string, unknown> }) => Record<string, unknown> | undefined;
-  }): Promise<unknown>;
-}
-
 function normalizeBridgeSyncState(raw: unknown): BridgeSyncState | null {
   if (!raw || typeof raw !== "object") return null;
   const value = raw as Record<string, unknown>;
@@ -165,8 +143,8 @@ export class MemoryBridge {
    */
   private async readBridgeSyncState(threadId: string): Promise<BridgeSyncState | null> {
     if (!this.memoryEngine) return null;
-    const memory = this.memoryEngine.memory as unknown as Partial<BridgeThreadStore> | undefined;
-    if (typeof memory?.getThreadById !== "function") return null;
+    const memory = this.memoryEngine.memory;
+    if (typeof memory.getThreadById !== "function") return null;
     const thread = await memory.getThreadById({
       threadId,
       resourceId: this.memoryEngine.resourceId,
@@ -177,10 +155,10 @@ export class MemoryBridge {
   /** Persists the recoverable sync boundary using Mastra native thread metadata. */
   private async saveBridgeSyncState(threadId: string, state: BridgeSyncState): Promise<void> {
     if (!this.memoryEngine) return;
-    const memory = this.memoryEngine.memory as unknown as Partial<BridgeThreadStore> | undefined;
+    const memory = this.memoryEngine.memory;
     if (
-      typeof memory?.getThreadById !== "function" ||
-      typeof memory?.saveThread !== "function"
+      typeof memory.getThreadById !== "function" ||
+      typeof memory.saveThread !== "function"
     ) {
       return;
     }

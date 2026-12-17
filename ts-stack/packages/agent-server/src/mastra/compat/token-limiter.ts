@@ -8,8 +8,13 @@ type ToolResult = Extract<PromptPart, { type: "tool-result" }>;
  * Wraps raw/legacy tool outputs into the `{ type, value }` envelope expected by
  * Mastra's prompt types and token counting.
  *
- * Compatibility note: older `@mastra/mcp` history can persist raw results
- * where Mastra expects a model-output envelope. Re-audit on Mastra upgrade.
+ * Maintenance note (verified against @mastra/core@1.89.0):
+ * - Native gap: toModelOutput/prompt typing requires a ToolResultOutput envelope,
+ *   while historical @mastra/mcp rows can contain unwrapped raw results.
+ * - Matrix scenario: MCP tools and historical tool messages must pass native
+ *   TokenLimiterProcessor without changing stored history.
+ * - Delete when native Mastra prompt normalization accepts raw outputs directly.
+ * - Regression tests: tests/mastra-memory.test.ts, tests/mastra-upgrade-compat.test.ts.
  */
 export function wrapToolModelOutput(value: unknown): ToolResult["output"] {
   if (typeof value === "string") return { type: "text", value };
@@ -51,15 +56,17 @@ function countablePromptPart<Part extends PromptPart>(part: Part): Part | ToolRe
 /**
  * Compatibility subclass of `@mastra/core/processors` `TokenLimiterProcessor`.
  *
- * Verified against `@mastra/core@1.89.0`:
- * - `TokenLimiterProcessor.countPromptMessageTokens()` handles `text`,
- *   `error-text`, `json`, and `error-json` `tool-result` outputs, then falls
- *   through to `for (const entry of part.output.value)` assuming a `content`
- *   array. When V3 `{ type: "execution-denied", reason? }` (no `.value` array)
- *   or legacy unwrapped MCP tool results arrive in prompt history, the native
- *   processor throws `TypeError: part.output.value is not iterable`.
- * - Re-audit on Mastra upgrade (AGENTS.md Rule 16); delete once native
- *   `TokenLimiterProcessor` handles `execution-denied` and legacy results.
+ * Maintenance note (verified against @mastra/core@1.89.0):
+ * - Native gap: `countPromptMessageTokens()` handles native `text`,
+ *   `error-text`, `json`, `error-json`, and `content` outputs, then assumes
+ *   `part.output.value` is iterable. V3 `{ type: "execution-denied", reason? }`
+ *   and legacy unwrapped MCP results throw `TypeError` or are not normalized.
+ * - Matrix scenario: approval denials and historical MCP messages can appear in
+ *   persisted prompt history; trimming must stay transient and restore original
+ *   output shapes without implementing a second limiter.
+ * - Delete when native `TokenLimiterProcessor` handles execution-denied and
+ *   legacy results (the compat probe reports `obsolete` automatically).
+ * - Regression tests: tests/mastra-memory.test.ts, tests/mastra-upgrade-compat.test.ts.
  */
 export class MatrixTokenLimiter extends TokenLimiterProcessor {
   override async processLLMRequest(args: ProcessLLMRequestArgs) {
@@ -69,7 +76,7 @@ export class MatrixTokenLimiter extends TokenLimiterProcessor {
       transform: typeof countablePromptPart,
     ): PromptMessage {
       if (message.role !== "tool" && message.role !== "assistant") return message;
-      // Keep role and content correlated for the provider prompt types.
+      // Keep role and content correlated so TypeScript narrows tool-result arrays.
       const updated: PromptMessage =
         message.role === "tool"
           ? { ...message, content: message.content.map(transform) }
