@@ -35,8 +35,54 @@ class FakeMemoryEngine {
   threadReadCalls: string[] = [];
   workingMemory: string | null = "# User Profile";
   private noteClock = 0;
+  readonly threads = new Map<
+    string,
+    {
+      id: string;
+      resourceId: string;
+      title: string;
+      metadata: Record<string, unknown>;
+      createdAt: Date;
+      updatedAt: Date;
+    }
+  >();
   readonly memory = {
     getWorkingMemory: async () => this.workingMemory,
+    getThreadById: async (input: { threadId: string; resourceId?: string }) => {
+      const thread = this.threads.get(input.threadId);
+      if (!thread) return null;
+      if (input.resourceId && thread.resourceId !== input.resourceId) return null;
+      return thread;
+    },
+    saveThread: async (input: {
+      thread: {
+        id: string;
+        resourceId: string;
+        title: string;
+        metadata: Record<string, unknown>;
+        createdAt: Date;
+        updatedAt: Date;
+      };
+    }) => {
+      this.threads.set(input.thread.id, { ...input.thread });
+      return input.thread;
+    },
+    updateThreadMetadata: async (input: {
+      threadId: string;
+      resourceId?: string;
+      update: (thread: {
+        metadata?: Record<string, unknown>;
+      }) => Record<string, unknown> | undefined;
+    }) => {
+      const thread = this.threads.get(input.threadId);
+      if (!thread) return null;
+      if (input.resourceId && thread.resourceId !== input.resourceId) return null;
+      const patch = input.update(thread);
+      if (!patch) return thread;
+      const updated = { ...thread, metadata: { ...thread.metadata, ...patch } };
+      this.threads.set(input.threadId, updated);
+      return updated;
+    },
   };
 
   async listThreadMessages(threadId: string) {
@@ -451,6 +497,116 @@ describe("MemoryBridge OpenCode incremental sync (P0-01)", () => {
     // msg-ok was not rewritten during retry.
     const okCalls = memory.saveCalls.filter((call) => call.metadata?.sourceMessageId === "msg-ok");
     expect(okCalls).toHaveLength(1);
+  });
+
+  test("first sync write failure rejects and persists initialization separately from written notes", async () => {
+    const { store, session, memory, bridge } = createBridgeFixture();
+    store.append(session.id, {
+      id: "msg-first-fail",
+      content: "first sync cannot be persisted",
+      metadata: opencodeMessage("user"),
+    });
+    memory.failOnCall = () => true;
+
+    await expect(bridge.syncOnModeSwitch(session.id, "code", "chat")).rejects.toThrow(
+      /failed to persist initial OpenCode context/,
+    );
+    expect(memory.notes.size).toBe(0);
+    expect(memory.saveCalls.length).toBeGreaterThanOrEqual(1);
+
+    const thread = memory.threads.get("thread-bridge-1");
+    const state = thread?.metadata.matrixOpenCodeBridgeSync as
+      | { version: number; initializedAt: string; boundary: { id: string } | null }
+      | undefined;
+    expect(state?.version).toBe(1);
+    expect(typeof state?.initializedAt).toBe("string");
+    expect(state?.boundary?.id).toBe("msg-first-fail");
+
+    memory.failOnCall = undefined;
+    const retried = await bridge.syncOnModeSwitch(session.id, "code", "chat");
+    expect(retried.writtenEntries).toBe(1);
+    expect(memory.notes.size).toBe(1);
+    expect(memory.notes.has(bridgeMessageId("thread-bridge-1", session.id, "msg-first-fail"))).toBe(
+      true,
+    );
+  });
+
+  test("failed first-sync source is recovered after history grows beyond the initial window", async () => {
+    const { store, session, memory, bridge } = createBridgeFixture();
+    for (let i = 0; i < 20; i++) {
+      store.append(session.id, {
+        id: `legacy-oc-${i}`,
+        content: `legacy opencode ${i}`,
+        metadata: opencodeMessage("user"),
+      });
+    }
+    store.append(session.id, {
+      id: "msg-first-fail",
+      content: "failed but within the initial window",
+      metadata: opencodeMessage("assistant"),
+    });
+    memory.failOnCall = () => true;
+
+    await expect(bridge.syncOnModeSwitch(session.id, "code", "chat")).rejects.toThrow();
+    expect(memory.notes.size).toBe(0);
+
+    // Push the failed source far outside the latest 12 transcript rows.
+    for (let i = 0; i < 30; i++) {
+      store.append(session.id, {
+        id: `new-chat-${i}`,
+        content: `newer chat ${i}`,
+        mode: "chat",
+        metadata: { engine: "mastra" },
+      });
+    }
+
+    memory.failOnCall = undefined;
+    const retried = await bridge.syncOnModeSwitch(session.id, "code", "chat");
+    expect(retried.writtenEntries).toBe(12);
+    const sourceIds = [...memory.notes.values()].map((n) => n.metadata.sourceMessageId);
+    expect(sourceIds).toContain("msg-first-fail");
+    expect(sourceIds).toContain("legacy-oc-9");
+    expect(sourceIds).not.toContain("legacy-oc-8");
+    expect(sourceIds).not.toContain("legacy-oc-0");
+  });
+
+  test("process restart after first failure retries from the persisted boundary without duplicates", async () => {
+    const { store, session, memory, bridge } = createBridgeFixture();
+    store.append(session.id, {
+      id: "msg-restart-fail",
+      content: "first attempt fails before restart",
+      metadata: opencodeMessage("user"),
+    });
+    memory.failOnCall = () => true;
+    await expect(bridge.syncOnModeSwitch(session.id, "code", "chat")).rejects.toThrow();
+
+    // Fresh bridge instance with the same persisted Mastra storage; meanwhile
+    // newer transcript rows arrive so the failed row is outside the window.
+    for (let i = 0; i < 20; i++) {
+      store.append(session.id, {
+        id: `post-restart-chat-${i}`,
+        content: `chat after failure ${i}`,
+        mode: "chat",
+        metadata: { engine: "mastra" },
+      });
+    }
+    memory.failOnCall = undefined;
+    const restarted = new MemoryBridge(
+      store.asStore(),
+      createBus().bus,
+      memory as unknown as MatrixMemoryEngine,
+    );
+
+    const retried = await restarted.syncOnModeSwitch(session.id, "code", "chat");
+    expect(retried.writtenEntries).toBe(1);
+    expect(memory.notes.size).toBe(1);
+    expect(
+      memory.notes.has(bridgeMessageId("thread-bridge-1", session.id, "msg-restart-fail")),
+    ).toBe(true);
+
+    const repeated = await restarted.syncOnModeSwitch(session.id, "code", "chat");
+    expect(repeated.writtenEntries).toBe(0);
+    expect(memory.notes.size).toBe(1);
   });
 
   test("transcript rewind and resend neither duplicates kept sources nor drops the new one", async () => {
