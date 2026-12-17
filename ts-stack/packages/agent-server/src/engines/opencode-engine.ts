@@ -112,32 +112,104 @@ export interface OpenCodeEngineDeps {
 /** Max remote OpenCode sessions tracked in the engine's ensured-session cache. */
 const ENSURED_SESSIONS_LIMIT = 256;
 
+const CONNECTION_FAILURE_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EPIPE",
+  "ETIMEDOUT",
+]);
+
+const CONNECTION_FAILURE_CODE_PATTERN = new RegExp(
+  `\\b(?:${[...CONNECTION_FAILURE_CODES].join("|")})\\b`,
+);
+
 /**
- * Only structured transport/offline failures may degrade file suggestions to
- * the local workspace. Permission, authentication, validation and not-found
- * errors must surface intact. Classify by SDK error shape instead of matching
- * natural-language error messages, which can mention "unavailable" or "socket"
- * while still being an authorization failure.
+ * Errors that describe a rejected request or missing resource rather than an
+ * unavailable OpenCode dependency. Neither local file fallback nor service
+ * discovery may mask these errors. Classify by SDK error shape instead of
+ * matching natural-language top-level messages, which can mention
+ * "unavailable" or "socket" while still being an authorization failure.
  */
-function canFallbackToLocalFiles(error: unknown): boolean {
-  // 1. Permission errors must never fall back.
-  if (isForbiddenError(error)) return false;
-  // 2. Authentication errors must never fall back.
-  if (isUnauthorizedError(error)) return false;
-  // 3. Invalid requests and missing resources must never fall back.
-  if (
+function isNonFallbackOpenCodeError(error: unknown): boolean {
+  return (
+    isForbiddenError(error) ||
+    isUnauthorizedError(error) ||
     isInvalidRequestError(error) ||
     isFileNotFoundError(error) ||
     isLocationNotFoundError(error)
-  ) {
-    return false;
+  );
+}
+
+function causesOf(error: unknown): readonly unknown[] {
+  const causes: unknown[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    causes.push(current);
+    current = (current as { cause?: unknown }).cause;
   }
-  // 4. Prefer the SDK's structured transport failure.
-  if (error instanceof ClientError && error.reason === "Transport") return true;
-  // 5. Explicit service-unavailable errors may degrade to local search.
-  if (isServiceUnavailableError(error)) return true;
-  // 6. Unknown errors are rethrown unchanged.
+  return causes;
+}
+
+function isConnectionFailureCause(error: unknown): boolean {
+  for (const cause of causesOf(error)) {
+    if (!(cause instanceof Error)) continue;
+    const code = (cause as Error & { code?: unknown }).code;
+    if (typeof code === "string" && CONNECTION_FAILURE_CODES.has(code)) return true;
+    if (CONNECTION_FAILURE_CODE_PATTERN.test(cause.message)) return true;
+  }
   return false;
+}
+
+function isTimeoutCause(error: unknown): boolean {
+  return causesOf(error).some(
+    (cause) =>
+      typeof cause === "object" &&
+      cause !== null &&
+      (cause as { name?: unknown }).name === "TimeoutError",
+  );
+}
+
+function isServiceUnavailableFailure(error: unknown): boolean {
+  if (isServiceUnavailableError(error)) return true;
+  // server.info returns undeclared 503 as ClientError("UnexpectedStatus").
+  return (
+    error instanceof ClientError &&
+    error.reason === "UnexpectedStatus" &&
+    (error.cause as { status?: unknown } | undefined)?.status === 503
+  );
+}
+
+/**
+ * Local file search may degrade on structured transport/offline failures.
+ * Permission, authentication, validation and not-found errors must surface
+ * intact, and unknown errors are rethrown unchanged.
+ */
+function canFallbackToLocalFiles(error: unknown): boolean {
+  if (isNonFallbackOpenCodeError(error)) return false;
+  if (error instanceof ClientError && error.reason === "Transport") return true;
+  return isServiceUnavailableFailure(error);
+}
+
+/**
+ * Service discovery may switch to another OpenCode instance only when the
+ * configured server clearly cannot serve the request: an explicit connection
+ * failure, a structured service-unavailable failure, or the expected 800ms
+ * probe timeout. Authentication failures, unexpected HTTP statuses, aborts and
+ * unknown transport failures must surface instead of silently switching.
+ */
+function canDiscoverAlternative(error: unknown): boolean {
+  if (isNonFallbackOpenCodeError(error)) return false;
+  if (isServiceUnavailableFailure(error)) return true;
+  if (isTimeoutCause(error)) return true;
+  if (!(error instanceof ClientError) || error.reason !== "Transport") return false;
+  return isConnectionFailureCause(error.cause);
 }
 
 function finalizeFsEntries(
@@ -192,7 +264,9 @@ export class OpenCodeV2Engine implements CodingExecutor {
    * Resolves the OpenCode client. An explicitly configured `OPENCODE_SERVER_URL`
    * always wins when reachable, so local OpenCode delegations and native calls
    * cannot silently attach to an unrelated auto-discovered OpenCode instance.
-   * `Service.discover()` is only a fallback when the configured server is unavailable.
+   * `Service.discover()` is only a fallback for an explicit connection failure,
+   * service unavailable, or the expected probe timeout; authentication and
+   * other errors from the configured server must surface unchanged.
    */
   private async resolveClient(): Promise<OpenCodeClient> {
     if (this.deps.config.OPENCODE_ENABLED === false) throw new Error("OpenCode disabled");
@@ -203,7 +277,8 @@ export class OpenCodeV2Engine implements CodingExecutor {
         this.discoveredUrl = this.configuredUrl;
       }
       return this.opencodeClient;
-    } catch {
+    } catch (error) {
+      if (!canDiscoverAlternative(error)) throw error;
       // Fall through to service discovery
     }
 
