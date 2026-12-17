@@ -28,7 +28,10 @@ class FakeEventStream {
   private closed = false;
   activeConsumers = 0;
 
-  constructor(private readonly connectError?: Error) {}
+  constructor(
+    private readonly connectError?: Error,
+    private readonly firstEvent: EventPayload = { type: "connected" },
+  ) {}
 
   push(event: EventPayload) {
     if (this.closed) return;
@@ -50,7 +53,7 @@ class FakeEventStream {
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       if (this.connectError) throw this.connectError;
-      yield { type: "connected" };
+      yield this.firstEvent;
       while (true) {
         if (this.queue.length > 0) {
           yield this.queue.shift()!;
@@ -81,6 +84,7 @@ interface FakeClientOptions {
   onDiff?: (signal?: AbortSignal) => void | Promise<void>;
   diffResult?: FileDiffInfo[];
   connectError?: Error;
+  firstEvent?: EventPayload;
   contextMessages?: unknown[];
   createSessionId?: () => string;
 }
@@ -102,7 +106,10 @@ class FakeOpenCodeClient {
 
   event = {
     subscribe: ({ signal }: { signal?: AbortSignal } = {}) => {
-      const stream = new FakeEventStream(this.options.connectError);
+      const stream = new FakeEventStream(
+        this.options.connectError,
+        this.options.firstEvent ?? { type: "connected" },
+      );
       this.streams.push(stream);
       this.currentStream = stream;
       return {
@@ -975,6 +982,286 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
     expect(client.diffSignals[0]!.aborted).toBe(false);
     await Bun.sleep(0);
     expect(client.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
+  });
+
+  test("persistent skill handles tools, permissions, duplicates, and foreign-session events", async () => {
+    let approvals = 0;
+    const client = new FakeOpenCodeClient({
+      createSessionId: () => "ses_persist",
+      onPrompt: async ({ stream, method }) => {
+        expect(method).toBe("skill");
+        const own = { sessionID: "ses_persist", assistantMessageID: "asst-skill", ordinal: 0 };
+        stream.push({
+          type: "session.text.delta",
+          data: { ...own, sessionID: "ses_other", delta: "FOREIGN" },
+        });
+        stream.push({ type: "session.text.started", data: own });
+        stream.push({ type: "session.text.started", data: own });
+        stream.push({ type: "session.text.delta", data: { ...own, delta: "A" } });
+        stream.push({ type: "session.text.delta", data: { ...own, delta: "B" } });
+        stream.push({ type: "session.text.ended", data: { ...own, text: "AB" } });
+        stream.push({ type: "session.text.ended", data: { ...own, text: "AB" } });
+        stream.push({ type: "session.text.delta", data: { ...own, delta: "LATE" } });
+        stream.push({ type: "session.reasoning.started", data: own });
+        stream.push({ type: "session.reasoning.delta", data: { ...own, delta: "think" } });
+        stream.push({ type: "session.reasoning.ended", data: { ...own, text: "think" } });
+        stream.push({
+          type: "session.tool.input.started",
+          data: { sessionID: "ses_persist", id: "tool-1", name: "shell" },
+        });
+        stream.push({
+          type: "session.tool.called",
+          data: { sessionID: "ses_persist", id: "tool-1", input: { command: "echo ok" } },
+        });
+        stream.push({
+          type: "permission.asked",
+          data: {
+            sessionID: "ses_persist",
+            id: "perm-1",
+            action: "shell",
+            resources: ["echo ok"],
+            message: "Allow command?",
+          },
+        });
+        stream.push({
+          type: "permission.asked",
+          data: {
+            sessionID: "ses_persist",
+            id: "perm-1",
+            action: "shell",
+            resources: ["echo ok"],
+            message: "Allow command?",
+          },
+        });
+        await Bun.sleep(5);
+        stream.push({
+          type: "session.tool.success",
+          data: {
+            sessionID: "ses_persist",
+            id: "tool-1",
+            content: [{ type: "text", text: "ok" }],
+          },
+        });
+        stream.push({
+          type: "session.tool.success",
+          data: {
+            sessionID: "ses_persist",
+            id: "tool-1",
+            content: [{ type: "text", text: "ok" }],
+          },
+        });
+        stream.push({
+          type: "session.usage.updated",
+          data: { sessionID: "ses_persist", tokens: { input: 10, output: 5, reasoning: 2 } },
+        });
+        stream.push({ type: "session.execution.succeeded", data: { sessionID: "ses_persist" } });
+        stream.push({ type: "session.idle", data: { sessionID: "ses_persist" } });
+        stream.close();
+      },
+    });
+    const { bus, events } = createBus();
+    const ctx = {
+      config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+      bus,
+      approvalGate: {
+        requireApproval: async () => {
+          approvals += 1;
+          return { approved: true };
+        },
+      } as unknown as ApprovalGate,
+      resolveClient: async () => client.asClient(),
+      store: { updateOpenCodeSessionId: async () => {} } as unknown as MatrixPostgresStore,
+      ensuredSessions: new Map<string, { workspacePath: string; modelKey?: string }>(),
+    };
+    const result = await runPersistentOpenCodeTurn(
+      ctx,
+      { ...session, opencodeSessionId: "ses_persist" },
+      "/tmp/workspace",
+      { kind: "skill", id: "tdd", resume: true },
+      "assistant-skill",
+      model,
+      undefined,
+    );
+
+    expect(result.text).toBe("AB");
+    expect(result.reasoning).toBe("think");
+    expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 7 });
+    expect(result.authoritative).toBe(false);
+    expect(client.promptInputs.some((entry) => entry.method === "skill")).toBe(true);
+    expect(approvals).toBe(1);
+    expect(client.calls.filter((call) => call === "permission.reply:once")).toHaveLength(1);
+
+    const deltas = events.filter((event) => event.event === "message.part.delta");
+    expect(deltas.some((event) => event.sessionId !== session.id)).toBe(false);
+    expect(deltas.some((event) => event.payload.delta === "FOREIGN")).toBe(false);
+    expect(
+      deltas.filter((event) => event.payload.kind === "text").map((event) => event.payload.delta),
+    ).toEqual(["A", "B"]);
+    expect(
+      events.filter(
+        (event) =>
+          event.event === "message.part.started" &&
+          event.payload.part &&
+          (event.payload.part as { partId?: string }).partId === "asst-skill:0" &&
+          (event.payload.part as { kind?: string }).kind === "text",
+      ),
+    ).toHaveLength(1);
+    const toolUpdates = events.filter(
+      (event) =>
+        event.event === "message.part.updated" &&
+        (event.payload.part as { kind?: string } | undefined)?.kind === "tool" &&
+        (event.payload.part as { status?: string }).status === "success",
+    );
+    expect(toolUpdates).toHaveLength(1);
+    expect((toolUpdates[0]!.payload.part as { result?: unknown }).result).toBe("ok");
+    await Bun.sleep(0);
+    expect(client.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
+  });
+
+  test("fast first token event is preserved when it arrives during SSE priming", async () => {
+    const client = new FakeOpenCodeClient({
+      firstEvent: {
+        type: "session.text.delta",
+        data: {
+          sessionID: "ses_1",
+          assistantMessageID: "asst-fast",
+          ordinal: 0,
+          delta: "fast",
+        },
+      },
+      onPrompt: async ({ stream }) => {
+        stream.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
+        stream.push({ type: "session.idle", data: { sessionID: "ses_1" } });
+        stream.close();
+      },
+    });
+    const { bus } = createBus();
+    const result = await runEphemeralOpenCodeDispatch(
+      {
+        config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+        bus,
+        approvalGate: {
+          requireApproval: async () => ({ approved: true }),
+        } as unknown as ApprovalGate,
+        resolveClient: async () => client.asClient(),
+      },
+      session,
+      "/tmp/workspace",
+      { kind: "prompt", text: "fast" },
+      "assistant-fast",
+      model,
+      undefined,
+    );
+    expect(result.text).toBe("fast");
+    expect(result.authoritative).toBe(false);
+  });
+
+  test("remote execution failure rejects but still syncs workspace diffs", async () => {
+    const client = new FakeOpenCodeClient({
+      onPrompt: async ({ stream }) => {
+        stream.push({
+          type: "session.execution.failed",
+          data: { sessionID: "ses_1", message: "remote execution failed" },
+        });
+      },
+      diffResult: [
+        {
+          file: "src/failed.ts",
+          patch: "@@ -1 +1 @@",
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ],
+    });
+    const { bus, events } = createBus();
+    await expect(
+      runEphemeralOpenCodeDispatch(
+        {
+          config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+          bus,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
+          resolveClient: async () => client.asClient(),
+        },
+        session,
+        "/tmp/workspace",
+        { kind: "prompt", text: "fail" },
+        "assistant-failed",
+        model,
+        undefined,
+      ),
+    ).rejects.toThrow("remote execution failed");
+    expect(client.calls).toContain("session.diff");
+    expect(
+      events.some(
+        (event) => event.event === "code.diff" && event.payload.filePath === "src/failed.ts",
+      ),
+    ).toBe(true);
+    await Bun.sleep(0);
+    expect(client.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
+  });
+
+  test("concurrent persistent sessions do not cross-stream events", async () => {
+    const makePersistentClient = (remoteId: string, text: string) =>
+      new FakeOpenCodeClient({
+        onPrompt: async ({ stream }) => {
+          const data = {
+            sessionID: remoteId,
+            assistantMessageID: `asst-${remoteId}`,
+            ordinal: 0,
+          };
+          await Bun.sleep(5);
+          stream.push({ type: "session.text.started", data });
+          stream.push({ type: "session.text.delta", data: { ...data, delta: text } });
+          stream.push({ type: "session.text.ended", data: { ...data, text } });
+          stream.push({ type: "session.execution.succeeded", data: { sessionID: remoteId } });
+          stream.push({ type: "session.idle", data: { sessionID: remoteId } });
+          stream.close();
+        },
+      });
+    const clientA = makePersistentClient("ses_A", "alpha");
+    const clientB = makePersistentClient("ses_B", "beta");
+    const { bus, events } = createBus();
+    const makeCtx = (client: FakeOpenCodeClient) => ({
+      config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+      bus,
+      approvalGate: {
+        requireApproval: async () => ({ approved: true }),
+      } as unknown as ApprovalGate,
+      resolveClient: async () => client.asClient(),
+      store: { updateOpenCodeSessionId: async () => {} } as unknown as MatrixPostgresStore,
+      ensuredSessions: new Map<string, { workspacePath: string; modelKey?: string }>(),
+    });
+    const [resultA, resultB] = await Promise.all([
+      runPersistentOpenCodeTurn(
+        makeCtx(clientA),
+        { ...session, id: "matrix-A", opencodeSessionId: "ses_A" },
+        "/tmp/workspace",
+        { kind: "prompt", text: "A" },
+        "assistant-A",
+        model,
+        undefined,
+      ),
+      runPersistentOpenCodeTurn(
+        makeCtx(clientB),
+        { ...session, id: "matrix-B", opencodeSessionId: "ses_B" },
+        "/tmp/workspace",
+        { kind: "prompt", text: "B" },
+        "assistant-B",
+        model,
+        undefined,
+      ),
+    ]);
+    expect(resultA.text).toBe("alpha");
+    expect(resultB.text).toBe("beta");
+    const deltasFor = (sessionId: string) =>
+      events
+        .filter((event) => event.event === "message.part.delta" && event.sessionId === sessionId)
+        .map((event) => event.payload.delta);
+    expect(deltasFor("matrix-A")).toEqual(["alpha"]);
+    expect(deltasFor("matrix-B")).toEqual(["beta"]);
   });
 
   test("local model turns use the shared hardware guard for ephemeral and persistent paths", async () => {

@@ -233,16 +233,11 @@ async function runOpenCodeTurnInternal(
   // longer than five minutes as long as OpenCode keeps reporting progress.
   const deadline = new TurnDeadline(timeoutMs, signal);
   const combinedSignal = deadline.signal;
-  let timedOut = false;
-  const onTimeout = () => {
-    timedOut =
-      combinedSignal.reason instanceof DOMException &&
-      combinedSignal.reason.name === "TimeoutError";
-  };
-  combinedSignal.addEventListener("abort", onTimeout, { once: true });
+  const isTimedOut = () =>
+    combinedSignal.reason instanceof DOMException &&
+    combinedSignal.reason.name === "TimeoutError";
 
   if (combinedSignal.aborted) {
-    combinedSignal.removeEventListener("abort", onTimeout);
     deadline.dispose();
     throw new Error("OpenCode turn aborted before start");
   }
@@ -254,7 +249,6 @@ async function runOpenCodeTurnInternal(
     combinedSignal.throwIfAborted();
     opencodeSessionId = await mode.acquireSession(client);
   } catch (error) {
-    combinedSignal.removeEventListener("abort", onTimeout);
     deadline.dispose();
     throw error;
   }
@@ -265,68 +259,53 @@ async function runOpenCodeTurnInternal(
   const promptController = new AbortController();
   const promptSignal = AbortSignal.any([combinedSignal, promptController.signal]);
 
-  type StreamCloseReason =
-    | "none"
-    | "drain"
-    | "execution-failed"
-    | "degeneration"
-    | "prompt-rejected"
-    | "user-cancel"
-    | "timeout"
-    | "cleanup";
-
   // Track these lifecycle facts independently. In particular, an HTTP prompt
   // request settling only describes the request transport; it does NOT prove
   // the remote agent finished (or failed). A disconnect after the HTTP request
   // returns is still a disconnect until an agent terminal event is observed.
-  /** 1. HTTP prompt request transport state. */
-  const promptRequest = {
-    state: "pending" as "pending" | "fulfilled" | "rejected",
-  };
-  /** 2. Terminal agent lifecycle event received over SSE. */
-  let agentCompletion: "succeeded" | "failed" | "interrupted" | null = null;
-  /** 3. Remote session reported idle over SSE. */
+  const promptRequest: { state: "pending" | "fulfilled" | "rejected" } = { state: "pending" };
+  let promptError: unknown;
+  /** A terminal execution event was received over SSE. */
+  let terminalEventObserved = false;
+  /** Remote session reported idle over SSE. */
   let sseSessionIdleObserved = false;
-  /** 4. Whether the SSE subscription ended on its own (not closed locally). */
+  /** Whether the SSE subscription ended while not locally aborted. */
   let sseStreamEnded = false;
-  let streamCloseReason: StreamCloseReason = "none";
-  /** 5. User-initiated cancellation (distinct from an idle timeout). */
-  let userCancelled = false;
 
   let executionError: Error | null = null;
-  let promptError: unknown = null;
   let interrupted = false;
   let endTimer: ReturnType<typeof setTimeout> | undefined;
   let usage: { promptTokens: number; completionTokens: number } | undefined;
   const assistantMessageIds = new Set<string>();
   let turnStartedAt = Date.now();
   let turnUserMessageId: string | undefined;
+  const handledPermissionIds = new Set<string>();
+  let remoteInterrupted = false;
 
   const interruptRemoteSession = () => {
+    if (remoteInterrupted) return;
+    remoteInterrupted = true;
     void client.session
       .interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) })
       .catch(() => {});
   };
 
-  const closeEventStream = (reason: StreamCloseReason) => {
-    if (streamCloseReason === "none") streamCloseReason = reason;
+  const closeEventStream = () => {
     if (!streamController.signal.aborted) streamController.abort();
   };
 
   const onParentAbort = () => {
-    userCancelled = !timedOut && Boolean(signal?.aborted);
     interruptRemoteSession();
-    closeEventStream(timedOut ? "timeout" : userCancelled ? "user-cancel" : "cleanup");
+    closeEventStream();
   };
   combinedSignal.addEventListener("abort", onParentAbort, { once: true });
 
   if (combinedSignal.aborted) {
     onParentAbort();
     combinedSignal.removeEventListener("abort", onParentAbort);
-    combinedSignal.removeEventListener("abort", onTimeout);
     deadline.dispose();
     throw new Error(
-      timedOut
+      isTimedOut()
         ? `OpenCode turn timed out after ${timeoutMs}ms`
         : "OpenCode turn aborted before start",
     );
@@ -336,22 +315,28 @@ async function runOpenCodeTurnInternal(
   // arrive before closing the subscription.
   const scheduleEnd = (delayMs: number) => {
     if (endTimer) clearTimeout(endTimer);
-    endTimer = setTimeout(() => closeEventStream("drain"), delayMs);
+    endTimer = setTimeout(closeEventStream, delayMs);
   };
   const toolNames = new Map<string, string>();
-  const textStream = new StreamPartAccumulator();
-  const reasoningStream = new StreamPartAccumulator();
-  const textGuards = new Map<string, RepetitionGuard>();
-  const reasoningGuards = new Map<string, RepetitionGuard>();
-  const startedTextParts = new Set<string>();
-  const startedReasoningParts = new Set<string>();
-  const endedTextParts = new Set<string>();
-  const endedReasoningParts = new Set<string>();
-  const liveToolParts = new Map<
-    string,
-    Extract<TranscriptPart, { kind: "tool" }>
-  >();
+  type StreamChannel = {
+    kind: "text" | "reasoning";
+    stream: StreamPartAccumulator;
+    guards: Map<string, RepetitionGuard>;
+    started: Set<string>;
+    ended: Set<string>;
+  };
+  const createChannel = (kind: StreamChannel["kind"]): StreamChannel => ({
+    kind,
+    stream: new StreamPartAccumulator(),
+    guards: new Map(),
+    started: new Set(),
+    ended: new Set(),
+  });
+  const textChannel = createChannel("text");
+  const reasoningChannel = createChannel("reasoning");
+  const liveToolParts = new Map<string, Extract<TranscriptPart, { kind: "tool" }>>();
   const runningToolIds = new Set<string>();
+  const completedToolIds = new Set<string>();
 
   const emitPartStarted = (part: TranscriptPart) => {
     if (!mode.emitTranscriptParts) return;
@@ -380,37 +365,70 @@ async function runOpenCodeTurnInternal(
     });
   };
 
+  const partKey = (data: Record<string, unknown>): string =>
+    `${String(data.assistantMessageID ?? data.messageID ?? "message")}:${Number(
+      data.ordinal ?? 0,
+    )}`;
+
   /**
    * Abort the turn when a model degenerates into a repetition loop: replace
    * the live garbage with the clean prefix snapshot, surface an explicit
    * error, and stop both the SSE subscription and the remote session.
    */
   const abortForDegeneration = (
-    kind: "text" | "reasoning",
+    channel: StreamChannel,
     key: string,
-    accumulated: string,
     verdict: { cleanLength: number; preview: string },
   ) => {
-    const cleanText = accumulated.slice(0, verdict.cleanLength);
-    if (kind === "text") {
-      endedTextParts.add(key);
-      if (cleanText) textStream.end(key, cleanText);
-    } else {
-      endedReasoningParts.add(key);
-      if (cleanText) reasoningStream.end(key, cleanText);
-    }
-    emitPartUpdated({ kind, partId: key, text: cleanText });
+    const cleanText = channel.stream.partText(key).slice(0, verdict.cleanLength);
+    channel.ended.add(key);
+    if (cleanText) channel.stream.end(key, cleanText);
+    emitPartUpdated({ kind: channel.kind, partId: key, text: cleanText });
     if (!executionError) {
       executionError = new ModelDegenerationError(verdict.preview);
     }
     interruptRemoteSession();
-    closeEventStream("degeneration");
+    closeEventStream();
   };
 
-  const partKey = (data: Record<string, unknown>): string =>
-    `${String(data.assistantMessageID ?? data.messageID ?? "message")}:${Number(
-      data.ordinal ?? 0,
-    )}`;
+  const handleStreamStarted = (channel: StreamChannel, data: Record<string, unknown>) => {
+    const key = partKey(data);
+    if (channel.ended.has(key)) return;
+    channel.stream.start(key);
+    if (!channel.started.has(key)) {
+      channel.started.add(key);
+      emitPartStarted({ kind: channel.kind, partId: key, text: "" });
+    }
+  };
+
+  const handleStreamDelta = (channel: StreamChannel, data: Record<string, unknown>) => {
+    const key = partKey(data);
+    if (channel.ended.has(key)) return;
+    const delta = typeof data.delta === "string" ? data.delta : "";
+    channel.stream.delta(key, delta);
+    let guard = channel.guards.get(key);
+    if (!guard) {
+      guard = new RepetitionGuard();
+      channel.guards.set(key, guard);
+    }
+    const verdict = guard.observe(delta);
+    if (verdict.tripped) {
+      abortForDegeneration(channel, key, verdict);
+      return;
+    }
+    emitPartDelta(key, channel.kind, delta);
+  };
+
+  const handleStreamEnded = (channel: StreamChannel, data: Record<string, unknown>) => {
+    const key = partKey(data);
+    if (channel.ended.has(key)) return;
+    const finalText = typeof data.text === "string" ? data.text : "";
+    channel.stream.end(key, finalText);
+    channel.ended.add(key);
+    if (finalText) {
+      emitPartUpdated({ kind: channel.kind, partId: key, text: finalText });
+    }
+  };
 
   const resolveToolName = (data: Record<string, unknown>): string => {
     const id = String(data.id ?? "");
@@ -440,8 +458,8 @@ async function runOpenCodeTurnInternal(
       };
     }
     return {
-      text: textStream.finalText(),
-      reasoning: reasoningStream.finalText(),
+      text: textChannel.stream.finalText(),
+      reasoning: reasoningChannel.stream.finalText(),
       usage,
       interrupted: resolvedInterrupted,
       parts: [],
@@ -463,77 +481,29 @@ async function runOpenCodeTurnInternal(
     if (assistantMessageID) assistantMessageIds.add(assistantMessageID);
 
     switch (evt.type) {
-      case "session.text.started": {
-        const key = partKey(data);
-        textStream.start(key);
-        if (!startedTextParts.has(key)) {
-          startedTextParts.add(key);
-          emitPartStarted({ kind: "text", partId: key, text: "" });
-        }
+      case "session.text.started":
+      case "session.reasoning.started":
+        handleStreamStarted(
+          evt.type === "session.reasoning.started" ? reasoningChannel : textChannel,
+          data,
+        );
         break;
-      }
 
-      case "session.text.delta": {
-        const key = partKey(data);
-        const delta = typeof data.delta === "string" ? data.delta : "";
-        textStream.delta(key, delta);
-        const guard = textGuards.get(key) ?? new RepetitionGuard();
-        if (!textGuards.has(key)) textGuards.set(key, guard);
-        const verdict = guard.observe(delta);
-        if (verdict.tripped) {
-          abortForDegeneration("text", key, textStream.partText(key), verdict);
-          break;
-        }
-        if (!endedTextParts.has(key)) emitPartDelta(key, "text", delta);
+      case "session.text.delta":
+      case "session.reasoning.delta":
+        handleStreamDelta(
+          evt.type === "session.reasoning.delta" ? reasoningChannel : textChannel,
+          data,
+        );
         break;
-      }
 
-      case "session.text.ended": {
-        const key = partKey(data);
-        const finalText = typeof data.text === "string" ? data.text : "";
-        textStream.end(key, finalText);
-        endedTextParts.add(key);
-        if (finalText) {
-          emitPartUpdated({ kind: "text", partId: key, text: finalText });
-        }
+      case "session.text.ended":
+      case "session.reasoning.ended":
+        handleStreamEnded(
+          evt.type === "session.reasoning.ended" ? reasoningChannel : textChannel,
+          data,
+        );
         break;
-      }
-
-      case "session.reasoning.started": {
-        const key = partKey(data);
-        reasoningStream.start(key);
-        if (!startedReasoningParts.has(key)) {
-          startedReasoningParts.add(key);
-          emitPartStarted({ kind: "reasoning", partId: key, text: "" });
-        }
-        break;
-      }
-
-      case "session.reasoning.delta": {
-        const key = partKey(data);
-        const delta = typeof data.delta === "string" ? data.delta : "";
-        reasoningStream.delta(key, delta);
-        const guard = reasoningGuards.get(key) ?? new RepetitionGuard();
-        if (!reasoningGuards.has(key)) reasoningGuards.set(key, guard);
-        const verdict = guard.observe(delta);
-        if (verdict.tripped) {
-          abortForDegeneration("reasoning", key, reasoningStream.partText(key), verdict);
-          break;
-        }
-        if (!endedReasoningParts.has(key)) emitPartDelta(key, "reasoning", delta);
-        break;
-      }
-
-      case "session.reasoning.ended": {
-        const key = partKey(data);
-        const finalText = typeof data.text === "string" ? data.text : "";
-        reasoningStream.end(key, finalText);
-        endedReasoningParts.add(key);
-        if (finalText) {
-          emitPartUpdated({ kind: "reasoning", partId: key, text: finalText });
-        }
-        break;
-      }
 
       case "session.tool.input.started": {
         const id = String(data.id ?? "");
@@ -557,6 +527,7 @@ async function runOpenCodeTurnInternal(
 
       case "session.tool.called": {
         const callId = String(data.id ?? crypto.randomUUID());
+        if (completedToolIds.has(callId)) break;
         if (!runningToolIds.has(callId)) {
           runningToolIds.add(callId);
           deadline.suspend();
@@ -580,6 +551,8 @@ async function runOpenCodeTurnInternal(
       case "session.tool.failed":
       case "session.tool.error": {
         const callId = String(data.id ?? "");
+        if (callId && completedToolIds.has(callId)) break;
+        if (callId) completedToolIds.add(callId);
         if (runningToolIds.delete(callId)) deadline.resume();
         const previous = liveToolParts.get(callId);
         const result = extractOpenCodeToolResult({
@@ -642,7 +615,7 @@ async function runOpenCodeTurnInternal(
       }
 
       case "session.execution.succeeded": {
-        agentCompletion = "succeeded";
+        terminalEventObserved = true;
         // Do not abort immediately: durable text.ended/tool.success events
         // may still be in flight. `session.idle` normally shortens this.
         scheduleEnd(1_500);
@@ -650,7 +623,7 @@ async function runOpenCodeTurnInternal(
       }
 
       case "session.execution.interrupted": {
-        agentCompletion = "interrupted";
+        terminalEventObserved = true;
         interrupted = true;
         scheduleEnd(500);
         break;
@@ -659,7 +632,8 @@ async function runOpenCodeTurnInternal(
       case "permission.asked":
       case "permission.requested": {
         const requestID = String(data.id ?? "");
-        if (requestID) {
+        if (requestID && !handledPermissionIds.has(requestID)) {
+          handledPermissionIds.add(requestID);
           const action = String(data.action ?? "opencode.permission");
           const resources = Array.isArray(data.resources)
             ? data.resources.map(String)
@@ -723,9 +697,9 @@ async function runOpenCodeTurnInternal(
               : typeof errObj?.message === "string"
                 ? errObj.message
                 : "OpenCode V2 execution failed";
-        agentCompletion = "failed";
+        terminalEventObserved = true;
         executionError = new Error(errMsg);
-        closeEventStream("execution-failed");
+        closeEventStream();
         break;
       }
 
@@ -788,15 +762,27 @@ async function runOpenCodeTurnInternal(
     }
 
     turnStartedAt = Date.now();
+    // SDK SharedEvents normally yields a connection handshake first; if a real
+    // event arrives first (fast local provider), preserve it instead of dropping it.
+    if (prime.value.type !== "server.connected" && prime.value.type !== "connected") {
+      handleEvent(prime.value);
+    }
+
+    const dispatchTextFields =
+      dispatch.kind === "skill"
+        ? {}
+        : {
+            ...(dispatch.files?.length ? { files: dispatch.files } : {}),
+            ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
+            ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
+          };
     let promptPromise: Promise<unknown>;
     if (dispatch.kind === "command") {
       promptPromise = client.session.command({
         sessionID: opencodeSessionId,
         name: dispatch.name,
         text: dispatch.text,
-        ...(dispatch.files?.length ? { files: dispatch.files } : {}),
-        ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
-        ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
+        ...dispatchTextFields,
         ...(dispatch.delivery ? { delivery: dispatch.delivery } : {}),
       }, { signal: promptSignal });
     } else if (dispatch.kind === "skill") {
@@ -809,9 +795,7 @@ async function runOpenCodeTurnInternal(
       promptPromise = client.session.prompt({
         sessionID: opencodeSessionId,
         text: dispatch.text,
-        ...(dispatch.files?.length ? { files: dispatch.files } : {}),
-        ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
-        ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
+        ...dispatchTextFields,
       }, { signal: promptSignal });
     }
     void promptPromise.then(
@@ -823,8 +807,8 @@ async function runOpenCodeTurnInternal(
         promptError = err;
         // A transport failure only aborts the turn while no agent terminal
         // signal has been observed; a completed agent may still be reconciled.
-        if (agentCompletion === null && !sseSessionIdleObserved) {
-          closeEventStream("prompt-rejected");
+        if (!terminalEventObserved && !sseSessionIdleObserved) {
+          closeEventStream();
         }
       },
     );
@@ -853,19 +837,20 @@ async function runOpenCodeTurnInternal(
       handleEvent(next.value);
     }
 
+    const timedOut = isTimedOut();
     if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
-    if (userCancelled || signal?.aborted) {
+    if (signal?.aborted) {
       throw new DOMException("OpenCode turn aborted by caller", "AbortError");
     }
 
     const terminalSignalReceived =
-      agentCompletion !== null || sseSessionIdleObserved || executionError !== null;
+      terminalEventObserved || sseSessionIdleObserved || executionError !== null;
 
     // The SSE connection ended on its own before any terminal signal. This is
     // a disconnect even when the HTTP prompt request already returned: HTTP
     // completion alone does not prove the remote agent stopped. Interrupt the
     // remote session so it cannot keep running unobserved.
-    if (sseStreamEnded && streamCloseReason === "none" && !terminalSignalReceived) {
+    if (sseStreamEnded && !streamController.signal.aborted && !terminalSignalReceived) {
       interruptRemoteSession();
       throw new Error(
         "OpenCode event stream disconnected before the turn completed",
@@ -906,14 +891,14 @@ async function runOpenCodeTurnInternal(
       // unobserved while the turn is finalized from SSE/reconciliation.
       interruptRemoteSession();
     }
-    if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
+    if (isTimedOut()) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
     if (executionError) throw executionError;
 
     const reconciled = await reconcile();
     return buildTurnResult(reconciled);
   } catch (err) {
     if (executionError) throw executionError;
-    if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
+    if (isTimedOut()) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
     if (promptError && !signal?.aborted) throw promptError;
     if (signal?.aborted) {
       return buildTurnResult(await reconcile(), true);
@@ -950,9 +935,13 @@ async function runOpenCodeTurnInternal(
 
     if (endTimer) clearTimeout(endTimer);
     combinedSignal.removeEventListener("abort", onParentAbort);
-    combinedSignal.removeEventListener("abort", onTimeout);
     deadline.dispose();
-    streamController.abort();
+    closeEventStream();
+    try {
+      await iterator.return?.();
+    } catch {
+      // Subscription is already aborted; cleanup is best-effort.
+    }
     promptController.abort();
   }
 }
