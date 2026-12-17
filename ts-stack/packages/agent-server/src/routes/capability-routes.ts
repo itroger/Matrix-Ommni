@@ -65,6 +65,8 @@ export function registerCapabilityRoutes(
             })
           : await opencodeEngine.listFiles({
               ...(rawPath ? { path: rawPath } : {}),
+              ...(type ? { type: type as "file" | "directory" } : {}),
+              limit,
               workspacePath: root,
             })
         : await fileSuggestions(root, {

@@ -242,7 +242,12 @@ export class OmniClient {
   }
 
   listProjectFiles(
-    options: { workspacePath?: string },
+    options: {
+      workspacePath?: string;
+      path?: string;
+      type?: "file" | "directory";
+      limit?: number;
+    },
     signal?: AbortSignal,
   ): Promise<OpenCodeFsEntry[]> {
     return workspaceApi.listProjectFiles(this.http, options, signal);

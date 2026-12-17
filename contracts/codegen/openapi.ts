@@ -513,7 +513,12 @@ const operations: OperationSpec[] = [
     operationId: "listProjectFiles",
     method: "get",
     path: "/api/mastra/matrix/capabilities/fs/list",
-    parameters: [queryParam("path"), queryParam("workspace")],
+    parameters: [
+      queryParam("path"),
+      queryParam("type"),
+      queryParam("limit", int()),
+      queryParam("workspace"),
+    ],
     responses: { "200": jsonResponse("FsEntriesResponse") },
   },
   {

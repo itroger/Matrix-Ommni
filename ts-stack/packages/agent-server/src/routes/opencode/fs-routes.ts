@@ -73,6 +73,22 @@ export function registerOpenCodeFsRoutes(
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
     }
     const workspace = ws.workspace ?? defaultWorkspace;
+    const rawType = c.req.query("type")?.trim();
+    if (rawType && rawType !== "file" && rawType !== "directory") {
+      return c.json({ error: 'type must be "file" or "directory"' }, 400);
+    }
+    const rawLimit = c.req.query("limit")?.trim();
+    let limit: number | undefined;
+    if (rawLimit) {
+      const parsedLimit = Number(rawLimit);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > MAX_FS_FIND_LIMIT) {
+        return c.json(
+          { error: `limit must be an integer between 1 and ${MAX_FS_FIND_LIMIT}` },
+          400,
+        );
+      }
+      limit = parsedLimit;
+    }
     const rawPath = c.req.query("path")?.trim();
     if (rawPath) {
       try {
@@ -84,6 +100,8 @@ export function registerOpenCodeFsRoutes(
     try {
       const entries = await opencodeEngine.listFiles({
         ...(rawPath ? { path: rawPath } : {}),
+        ...(rawType ? { type: rawType as "file" | "directory" } : {}),
+        ...(limit !== undefined ? { limit } : {}),
         workspacePath: workspace,
       });
       return c.json({ entries });

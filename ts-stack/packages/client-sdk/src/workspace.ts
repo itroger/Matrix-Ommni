@@ -178,15 +178,24 @@ export async function findProjectFiles(
 
 export async function listProjectFiles(
   ctx: OmniHttpContext,
-  options: { workspacePath?: string },
+  options: {
+    workspacePath?: string;
+    path?: string;
+    type?: "file" | "directory";
+    limit?: number;
+  },
   signal?: AbortSignal,
 ): Promise<OpenCodeFsEntry[]> {
   if (!options.workspacePath) return [];
+  const params = new URLSearchParams();
+  if (options.path) params.set("path", options.path);
+  if (options.type) params.set("type", options.type);
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
   const data = await fetchCapability<{ entries: OpenCodeFsEntry[] }>(
     ctx,
     "fs/list",
     options.workspacePath,
-    new URLSearchParams(),
+    params,
     signal,
   );
   return data.entries;

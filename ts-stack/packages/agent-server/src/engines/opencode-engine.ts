@@ -120,6 +120,23 @@ function canFallbackToLocalFiles(error: unknown): boolean {
   );
 }
 
+function finalizeFsEntries(
+  entries: OpenCodeFsEntry[],
+  options: {
+    type?: OpenCodeFsEntry["type"];
+    limit?: number;
+    workspacePath?: string;
+  },
+): OpenCodeFsEntry[] {
+  const scoped = options.workspacePath
+    ? filterWorkspaceEntries(options.workspacePath, entries)
+    : entries;
+  const typed = options.type
+    ? scoped.filter((entry) => entry.type === options.type)
+    : scoped;
+  return options.limit !== undefined ? typed.slice(0, options.limit) : typed;
+}
+
 export class OpenCodeV2Engine implements CodingExecutor {
   readonly id = "opencode";
   private readonly deps: OpenCodeEngineDeps;
@@ -703,30 +720,40 @@ export class OpenCodeV2Engine implements CodingExecutor {
     }
     try {
       const entries = await findOpencodeFiles(await this.resolveClient(), options);
-      return options.workspacePath
-        ? filterWorkspaceEntries(options.workspacePath, entries)
-        : entries;
+      return finalizeFsEntries(entries, options);
     } catch (error) {
       if (options.workspacePath && canFallbackToLocalFiles(error)) {
-        return fileSuggestions(options.workspacePath, options);
+        return finalizeFsEntries(
+          await fileSuggestions(options.workspacePath, options),
+          options,
+        );
       }
       throw error;
     }
   }
 
   /** Lists entries in a workspace directory via OpenCode's `fs.list` API. */
-  async listFiles(options?: { path?: string; workspacePath?: string }): Promise<OpenCodeFsEntry[]> {
+  async listFiles(options?: {
+    path?: string;
+    type?: OpenCodeFsEntry["type"];
+    limit?: number;
+    workspacePath?: string;
+  }): Promise<OpenCodeFsEntry[]> {
     if (this.deps.config.OPENCODE_ENABLED === false && options?.workspacePath) {
-      return fileSuggestions(options.workspacePath, options);
+      return finalizeFsEntries(
+        await fileSuggestions(options.workspacePath, options),
+        options,
+      );
     }
     try {
       const entries = await listOpencodeFiles(await this.resolveClient(), options);
-      return options?.workspacePath
-        ? filterWorkspaceEntries(options.workspacePath, entries)
-        : entries;
+      return finalizeFsEntries(entries, options ?? {});
     } catch (error) {
       if (options?.workspacePath && canFallbackToLocalFiles(error)) {
-        return fileSuggestions(options.workspacePath, options);
+        return finalizeFsEntries(
+          await fileSuggestions(options.workspacePath, options),
+          options,
+        );
       }
       throw error;
     }
