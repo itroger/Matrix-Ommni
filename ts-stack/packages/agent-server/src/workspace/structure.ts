@@ -11,8 +11,11 @@ const languages = new Map([
 ]);
 /**
  * Hard scope cap for Matrix's lightweight single-file `project_structure` tool.
- * Kept strictly for fast read-only symbol/call listing without OpenCode;
- * repo-wide code exploration belongs in OpenCode (`delegate_opencode`).
+ * This is already the single native ast-grep AST implementation: Mastra 1.89.0
+ * Workspace exposes no AST symbol/call query tool, and `@opencode/client` 2.5.1
+ * exposes no public LSP/AST API. Kept strictly for fast read-only symbol/call
+ * listing without OpenCode; repo-wide code exploration belongs in OpenCode
+ * (`delegate_opencode`), and no custom parser/indexer should be added here.
  */
 export const STRUCTURE_SCOPE_LIMITS = {
   supportedQueries: ["symbols", "calls"] as const,

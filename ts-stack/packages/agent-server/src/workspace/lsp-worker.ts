@@ -2,13 +2,35 @@
  * Minimal ephemeral TypeScript LanguageService worker for `project_lsp`.
  * Intentionally capped to `definition` and `references` on explicitly supplied
  * JS/TS snapshots (`noLib: true`, no filesystem traversal, no diagnostics/rename).
- * Repo-wide semantic analysis and multi-language LSP belong in OpenCode.
+ * Uses a fixed internal message payload instead of an LSP protocol layer;
+ * repo-wide semantic analysis and multi-language LSP belong in OpenCode.
  */
 import ts from "typescript";
-import * as lsp from "vscode-languageserver-protocol/browser";
 
-const port = self as unknown as Worker;
-const rpc = lsp.createProtocolConnection(new lsp.BrowserMessageReader(port), new lsp.BrowserMessageWriter(port));
+interface WorkerFile {
+  path: string;
+  text: string;
+}
+
+interface WorkerRequest {
+  files: WorkerFile[];
+  path: string;
+  line: number;
+  column: number;
+  query: "definition" | "references";
+}
+
+interface WorkerMatch {
+  path: string;
+  line: number;
+  column: number;
+}
+
+const port = self as unknown as {
+  onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
+  postMessage(message: { ok: true; matches: WorkerMatch[] } | { ok: false; error: string }): void;
+};
+
 const files = new Map<string, string>();
 const service = ts.createLanguageService({
   getCompilationSettings: () => ({
@@ -25,34 +47,39 @@ const service = ts.createLanguageService({
   readFile: path => files.get(path),
 });
 
-rpc.onRequest(lsp.InitializeRequest.type, (): lsp.InitializeResult => ({
-  capabilities: { definitionProvider: true, referencesProvider: true, textDocumentSync: lsp.TextDocumentSyncKind.Full },
-}));
-rpc.onNotification(lsp.DidOpenTextDocumentNotification.type, ({ textDocument }) => {
-  files.set(decodeURIComponent(new URL(textDocument.uri).pathname), textDocument.text);
-});
-
-function lookup(params: lsp.TextDocumentPositionParams, references: boolean) {
-  const path = decodeURIComponent(new URL(params.textDocument.uri).pathname);
-  const program = service.getProgram()!;
-  const source = program.getSourceFile(path)!;
-  const { line, character } = params.position;
-  const start = source.getLineStarts()[line];
-  if (start === undefined || character > source.getLineEndOfPosition(start) - start) {
+function lookup(request: WorkerRequest): WorkerMatch[] {
+  files.clear();
+  for (const file of request.files) files.set("/" + file.path, file.text);
+  const path = "/" + request.path;
+  const program = service.getProgram();
+  const source = program?.getSourceFile(path);
+  if (!program || !source) throw new Error("Invalid source position");
+  const start = source.getLineStarts()[request.line];
+  if (start === undefined || request.column > source.getLineEndOfPosition(start) - start) {
     throw new Error("Invalid source position");
   }
-  const offset = start + character;
-  const matches = references ? service.getReferencesAtPosition(path, offset) : service.getDefinitionAtPosition(path, offset);
-  return (matches ?? []).slice(0, 81).map(({ fileName, textSpan }) => {
-    const file = program.getSourceFile(fileName)!;
-    const uri = "file://" + fileName.split("/").map(encodeURIComponent).join("/");
-    return lsp.Location.create(uri, {
-      start: file.getLineAndCharacterOfPosition(textSpan.start),
-      end: file.getLineAndCharacterOfPosition(textSpan.start + textSpan.length),
+  const offset = start + request.column;
+  const matches = request.query === "references"
+    ? service.getReferencesAtPosition(path, offset)
+    : service.getDefinitionAtPosition(path, offset);
+  const result: WorkerMatch[] = [];
+  for (const { fileName, textSpan } of (matches ?? []).slice(0, 81)) {
+    const target = program.getSourceFile(fileName);
+    if (!target) continue;
+    const position = target.getLineAndCharacterOfPosition(textSpan.start);
+    result.push({
+      path: fileName.startsWith("/") ? fileName.slice(1) : fileName,
+      line: position.line + 1,
+      column: position.character + 1,
     });
-  });
+  }
+  return result;
 }
 
-rpc.onRequest(lsp.DefinitionRequest.type, params => lookup(params, false));
-rpc.onRequest(lsp.ReferencesRequest.type, params => lookup(params, true));
-rpc.listen();
+port.onmessage = event => {
+  try {
+    port.postMessage({ ok: true, matches: lookup(event.data) });
+  } catch (error) {
+    port.postMessage({ ok: false, error: error instanceof Error ? error.message : String(error) });
+  }
+};
