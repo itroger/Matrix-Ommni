@@ -299,10 +299,19 @@ export class ModelRouter {
   }
 
   /**
-   * Lists configured local MLX models (primary + fast).
+   * FLUX image / prompt-upsampler models are internal image-mode backends
+   * (`MLX_VLM_MODEL`, `MLX_IMAGE_MODEL`), not selectable chat models.
+   */
+  private isSelectableLocalModel(modelId: string): boolean {
+    return !/flux/i.test(modelId);
+  }
+
+  /**
+   * Lists configured local MLX models (primary + fast), excluding FLUX
+   * image-mode backends so clients never offer them as chat models.
    */
   listLocalModels(): Array<{ id: string; role: "primary" | "fast" }> {
-    const models = this.config.MLX_MODELS;
+    const models = this.config.MLX_MODELS.filter((id) => this.isSelectableLocalModel(id));
     return models.map((id) => ({
       id,
       role: id === this.config.MLX_FAST_MODEL ? "fast" : "primary",
@@ -312,10 +321,11 @@ export class ModelRouter {
   /**
    * Lists explicitly selectable models across local MLX and the direct DeepSeek API.
    *
-   * All configured MLX models are exposed (not just the mode's default) so
-   * the UI can offer 12B / 26B / E4B in the same picker; `default` marks the one
-   * the mode boots with when the user has not chosen explicitly (both chat and
-   * code boot with MLX_DEFAULT_MODEL).
+   * All selectable configured MLX models are exposed (not just the mode's
+   * default) so the UI can offer 12B / 26B / E4B in the same picker; `default`
+   * marks the one the mode boots with when the user has not chosen explicitly
+   * (both chat and code boot with MLX_DEFAULT_MODEL). FLUX image models are
+   * filtered out because image mode resolves its VLM backend separately.
    */
   listSelectableModels(mode: InteractionMode): Array<{
     tier: "local" | "cloud-fast";
@@ -328,7 +338,7 @@ export class ModelRouter {
   }> {
     const defaultLocalModelId = this.config.MLX_DEFAULT_MODEL;
     return [
-      ...this.config.MLX_MODELS.map((modelId) => ({
+      ...this.config.MLX_MODELS.filter((id) => this.isSelectableLocalModel(id)).map((modelId) => ({
         tier: "local" as const,
         provider: "mlx" as const,
         source: "MLX" as const,
@@ -373,7 +383,11 @@ export class ModelRouter {
     options?: ResolveModelOptions,
   ): ResolvedModel {
     const priority = options?.priority ?? this.priorityForMode(mode);
-    if (overrideModelId && this.config.MLX_MODELS.includes(overrideModelId)) {
+    if (
+      overrideModelId &&
+      (this.config.MLX_MODELS.includes(overrideModelId) ||
+        overrideModelId === this.config.MLX_VLM_MODEL)
+    ) {
       return overrideModelId === this.config.MLX_VLM_MODEL
         ? this.vlmModel(overrideModelId, priority)
         : this.localModel(overrideModelId, priority);
@@ -420,11 +434,11 @@ export class ModelRouter {
 
   /**
    * Resolves a model served by the local vision-language channel
-   * (MLX Swift VLM server, :8083). Two callers:
-   * - `resolve()` when the user explicitly selects `MLX_VLM_MODEL` (the
-   *   FLUX 3 Klein PUP) in the picker.
-   * - local text-model turns that carry image/audio attachments: pure-text
-   *   turns stay on the text server, multimodal turns are rerouted here.
+   * (MLX Swift VLM server, :8083). Callers:
+   * - Image mode and local text-model turns that carry image/audio
+   *   attachments (`resolveVision()`); pure-text turns stay on the text server.
+   * - `resolve()` when a client explicitly passes `MLX_VLM_MODEL` (the
+   *   FLUX 3 Klein PUP), even though it is hidden from the model picker.
    */
   private vlmModel(modelId: string, priority: QueuePriority = "interactive-chat"): ResolvedModel {
     return {

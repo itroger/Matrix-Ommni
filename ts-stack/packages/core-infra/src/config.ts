@@ -35,10 +35,13 @@ const EnvSchema = z.object({
   MLX_BASE_URL: z.string().url().default("http://127.0.0.1:8080/v1"),
   MLX_DEFAULT_MODEL: z.string().default(DEFAULT_MLX_MODEL),
   MLX_FAST_MODEL: z.string().default("mlx-community/gemma-4-e4b-it-OptiQ-4bit"),
+  // Selectable text/chat models only. FLUX image/prompt-upsampler models are
+  // intentionally excluded from the picker; image mode resolves the VLM
+  // channel directly through MLX_VLM_MODEL below.
   MLX_MODELS: z
     .string()
     .default(
-      `${DEFAULT_MLX_MODEL},mlx-community/gemma-4-26b-a4b-it-4bit,mlx-community/gemma-4-e4b-it-OptiQ-4bit,mlx-community/flux-3-image-klein-pup-4bit`,
+      `${DEFAULT_MLX_MODEL},mlx-community/gemma-4-26b-a4b-it-4bit,mlx-community/gemma-4-e4b-it-OptiQ-4bit`,
     )
     .transform((v) =>
       v
@@ -48,18 +51,19 @@ const EnvSchema = z.object({
     ),
   // Local vision-language channel served by the MLX Swift VLM server (:8083,
   // started by start-all.sh). `MLX_VLM_MODEL` (the FLUX 3 Klein PUP, a
-  // Qwen3.5-9B VLM fine-tune) always runs here when selected in the picker.
-  // Other MLX models stay on the text-only MLX Swift server for pure-text
-  // turns, but their turns with image/audio attachments are rerouted to
-  // this channel instead of degrading media to placeholders.
+  // Qwen3.5-9B VLM fine-tune) backs image mode and media turns, and stays
+  // hidden from the model picker. Other MLX models stay on the text-only MLX
+  // Swift server for pure-text turns, but their turns with image/audio
+  // attachments are rerouted to this channel instead of degrading media to
+  // placeholders.
   MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
   MLX_VLM_MODEL: z.string().default("mlx-community/flux-3-image-klein-pup-4bit"),
-  // When the user explicitly selects MLX_VLM_MODEL (the FLUX 3 Klein PUP) in
-  // the model picker, the chat turn runs as a prompt-upsampling session:
-  // PUP's reply — the expanded scene caption — is fed straight into the
-  // local image-generation service (image.generate with upsample=false,
-  // since the caption is already expanded) and the PNG lands inline in the
-  // transcript. Set false/0 to chat with PUP without auto-generating.
+  // Image-mode chat turns run through MLX_VLM_MODEL (the FLUX 3 Klein PUP) as
+  // a prompt-upsampling session: PUP's reply — the expanded scene caption —
+  // is fed straight into the local image-generation service (image.generate
+  // with upsample=false, since the caption is already expanded) and the PNG
+  // lands inline in the transcript. Set false/0 to have image-mode turns chat
+  // with PUP without auto-generating.
   MLX_VLM_AUTO_IMAGE: z
     .enum(["true", "false", "1", "0"])
     .default("true")

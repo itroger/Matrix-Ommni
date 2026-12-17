@@ -31,7 +31,6 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
       "local",
       "local",
       "local",
-      "local",
       "cloud-fast",
     ]);
     const localChatModels = chatModels.filter((m) => m.tier === "local");
@@ -105,14 +104,35 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(vision.modelId).toBe(config.MLX_VLM_MODEL);
   });
 
-  test("selecting the VLM channel model in the picker routes turns through mlx-vlm", () => {
-    const config = loadCoreConfig({});
+  test("FLUX image models stay out of the model picker without affecting image mode", () => {
+    const config = loadCoreConfig({
+      MLX_MODELS: [
+        "mlx-community/gemma-4-12B-it-8bit",
+        "mlx-community/flux-3-image-klein-pup-4bit",
+        "mlx-community/flux-3-image-klein-bf16",
+      ].join(","),
+    });
     const router = new ModelRouter(config);
 
-    // MLX_VLM_MODEL stays listed in MLX_MODELS so the web picker can offer it,
-    // but turns must reach `mlx_vlm.server` (:8083), not the text-only :8080.
+    // Even if FLUX entries remain in MLX_MODELS (e.g. an older .env), the
+    // local model list and selectable picker entries must exclude them.
     expect(config.MLX_MODELS).toContain(config.MLX_VLM_MODEL);
+    const localIds = router.listLocalModels().map((m) => m.id);
+    expect(localIds).not.toContain(config.MLX_VLM_MODEL);
+    expect(localIds.some((id) => /flux/i.test(id))).toBe(false);
+    const selectable = router
+      .listSelectableModels("chat")
+      .filter((m) => m.tier === "local")
+      .map((m) => m.modelId);
+    expect(selectable).toEqual(["mlx-community/gemma-4-12B-it-8bit"]);
 
+    // Image mode resolves the VLM channel directly, independent of the picker.
+    const vision = router.resolveVision();
+    expect(vision.isLocal).toBe(true);
+    expect(vision.provider).toBe("mlx-vlm");
+    expect(vision.modelId).toBe(config.MLX_VLM_MODEL);
+
+    // Explicitly passing the VLM model still routes through mlx-vlm (:8083).
     const resolved = router.resolve("local", "chat", config.MLX_VLM_MODEL);
     expect(resolved.isLocal).toBe(true);
     expect(resolved.provider).toBe("mlx-vlm");
@@ -122,6 +142,11 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const text = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);
     expect(text.provider).toBe("mlx");
     expect(text.modelId).toBe(config.MLX_DEFAULT_MODEL);
+
+    // Default config no longer lists FLUX in MLX_MODELS at all.
+    const defaults = loadCoreConfig({});
+    expect(defaults.MLX_MODELS.some((id) => /flux/i.test(id))).toBe(false);
+    expect(defaults.MLX_VLM_MODEL).toContain("flux");
   });
 
   test("MLXSerialQueue executes concurrent local jobs strictly one at a time", async () => {
