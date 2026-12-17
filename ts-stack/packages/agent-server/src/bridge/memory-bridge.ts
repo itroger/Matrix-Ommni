@@ -399,6 +399,34 @@ export class MemoryBridge {
     return written;
   }
 
+  /**
+   * Removes bridge notes whose source OpenCode transcript messages were deleted
+   * by a truncation/rewind. Bridge note IDs are recomputed deterministically
+   * from the removed source message IDs, so only those notes are passed to
+   * Mastra's native delete interface; user-saved facts and long-term notes keep
+   * their own IDs and remain intact.
+   */
+  async removeBridgedOpenCodeMemories(
+    sessionId: string,
+    removedMessages: readonly Pick<Message, "id" | "role" | "metadata">[],
+  ): Promise<number> {
+    if (!this.memoryEngine) return 0;
+    const sourceMessageIds = [
+      ...new Set(
+        removedMessages
+          .filter((message) => isNativeOpenCodeMessage(message))
+          .map((message) => message.id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0),
+      ),
+    ];
+    if (sourceMessageIds.length === 0) return 0;
+    const threadId = await this.resolveThreadId(sessionId);
+    const bridgeIds = sourceMessageIds.map((sourceMessageId) =>
+      bridgeMessageId(threadId, sessionId, sourceMessageId),
+    );
+    return this.memoryEngine.deleteContextNotes(bridgeIds);
+  }
+
   async getPromptContext(sessionId: string, targetMode: InteractionMode): Promise<string> {
     if (!this.memoryEngine) return "";
     const threadId = await this.resolveThreadId(sessionId);

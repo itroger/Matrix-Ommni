@@ -1,6 +1,7 @@
 import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { SendMessageRequestSchema, TruncateSessionRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
+import type { MemoryBridge } from "../../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import { planTranscriptTruncationSync } from "../../engines/opencode-session-sync.ts";
@@ -18,6 +19,7 @@ export interface MessageRoutesDeps {
   config: CoreConfig;
   store: MatrixPostgresStore;
   memoryEngine?: MatrixMemoryEngine;
+  memoryBridge?: MemoryBridge;
   bus: SSEEventBus;
   opencodeEngine: OpenCodeV2Engine;
   turns: SessionTurnQueue;
@@ -36,7 +38,8 @@ class TranscriptSyncError extends Error {
 
 /** Unified message dispatch, abort, and transcript truncation endpoints. */
 export function registerMessageRoutes(app: Hono, basePath: string, deps: MessageRoutesDeps): void {
-  const { config, store, memoryEngine, opencodeEngine, turns, discardPartialOnStop } = deps;
+  const { config, store, memoryEngine, memoryBridge, opencodeEngine, turns, discardPartialOnStop } =
+    deps;
   const openCodeEnabled = config.OPENCODE_ENABLED !== false;
 
   app.post(`${basePath}/sessions/:id/messages`, async (c) => {
@@ -233,6 +236,7 @@ export function registerMessageRoutes(app: Hono, basePath: string, deps: Message
 
         // Compute converged Mastra Memory + persistent OpenCode revert plan.
         const history = removedCount ? await store.listMessages(sessionId, total) : [];
+        const removedMessages = removedCount ? history.slice(keepCount) : [];
         const syncPlan = planTranscriptTruncationSync({
           sessionMode: session.mode,
           opencodeSessionId: session.opencodeSessionId,
@@ -268,6 +272,21 @@ export function registerMessageRoutes(app: Hono, basePath: string, deps: Message
               session.mastraThreadId || sessionId,
               syncPlan.mastraKeepCount,
             );
+          } catch (err) {
+            throw new TranscriptSyncError(
+              "mastra",
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }
+
+        // Native OpenCode turns live outside Mastra's conversation history, but
+        // their bridged context notes still sit in the Mastra thread. Remove
+        // exactly the notes sourced from deleted messages before touching the
+        // Matrix transcript so memory cleanup stays consistent with the rewind.
+        if (memoryEngine && memoryBridge) {
+          try {
+            await memoryBridge.removeBridgedOpenCodeMemories(sessionId, removedMessages);
           } catch (err) {
             throw new TranscriptSyncError(
               "mastra",

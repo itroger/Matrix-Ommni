@@ -342,6 +342,21 @@ export class MatrixMemoryEngine {
   }
 
   /**
+   * Deletes explicit context notes by stored message ID through Mastra's
+   * native `Memory.deleteMessages()` so both storage rows and semantic-recall
+   * vector entries are removed. User-saved facts and long-term notes use
+   * unrelated IDs and are never targeted by this path.
+   */
+  async deleteContextNotes(ids: readonly string[]): Promise<number> {
+    const unique = [
+      ...new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0)),
+    ];
+    if (unique.length === 0) return 0;
+    await this.memory.deleteMessages(unique);
+    return unique.length;
+  }
+
+  /**
    * Returns the ordered messages stored in a Mastra thread (read-only).
    * Used by consistency checks/tests between `@mastra/memory` history and the
    * product `messages` transcript owned by Matrix.

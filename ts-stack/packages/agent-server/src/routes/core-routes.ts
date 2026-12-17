@@ -60,6 +60,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     config,
     store,
     memoryEngine: deps.memoryEngine,
+    memoryBridge: deps.memoryBridge,
     bus,
     opencodeEngine,
     turns: deps.turns,

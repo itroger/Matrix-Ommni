@@ -393,6 +393,56 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(hits.some((h) => h.content.includes("halfvec"))).toBe(true);
   });
 
+  test("deleteContextNotes removes native messages and semantic-recall vectors while preserving user notes", async () => {
+    const { engine } = createTestEngine();
+    const bridgeId = crypto.randomUUID();
+    await engine.saveContextNote({
+      id: bridgeId,
+      sessionId: "session-rewind",
+      kind: "code_context",
+      sourceMode: "code",
+      content: "Removed OpenCode bridge context about obsolete pgvector migration.",
+      metadata: {
+        matrixBridge: "opencode",
+        sourceMessageId: "source-removed",
+      },
+    });
+    await engine.saveContextNote({
+      id: "user-saved-fact",
+      sessionId: "session-rewind",
+      kind: "fact",
+      sourceMode: "chat",
+      content: "User-saved long-term fact about PostgreSQL halfvec embeddings.",
+    });
+
+    const before = await engine.recallSemantic("obsolete pgvector migration", {
+      threadId: "session-rewind",
+      topK: 5,
+      threshold: 0.01,
+    });
+    expect(before.some((hit) => hit.id === bridgeId)).toBe(true);
+
+    expect(await engine.deleteContextNotes([bridgeId])).toBe(1);
+    await engine.memory.settled();
+
+    const afterRemoved = await engine.recallSemantic("obsolete pgvector migration", {
+      threadId: "session-rewind",
+      topK: 5,
+      threshold: 0.01,
+    });
+    expect(afterRemoved.some((hit) => hit.id === bridgeId)).toBe(false);
+
+    const preserved = await engine.recallSemantic("PostgreSQL halfvec embeddings", {
+      threadId: "session-rewind",
+      topK: 5,
+      threshold: 0.01,
+    });
+    expect(preserved.some((hit) => hit.id === "user-saved-fact")).toBe(true);
+    const rows = await engine.listThreadMessages("session-rewind");
+    expect(rows.some((row) => row.id === bridgeId)).toBe(false);
+    expect(rows.some((row) => row.id === "user-saved-fact")).toBe(true);
+  });
+
   test("buildInputProcessors wires ToolCallFilter and TokenLimiterProcessor correctly", async () => {
     const { engine } = createTestEngine();
     const processors = engine.buildInputProcessors({

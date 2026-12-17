@@ -47,6 +47,21 @@ function buildApp(options?: {
       return 4 - keepCount;
     },
   };
+  const removedSources: string[][] = [];
+  const memoryBridge = {
+    removeBridgedOpenCodeMemories: async (
+      _sessionId: string,
+      removedMessages: Array<{ id: string; metadata?: Record<string, unknown> }>,
+    ) => {
+      const sourceIds = removedMessages
+        .filter((message) => message.metadata?.engine === "opencode")
+        .map((message) => message.id);
+      if (sourceIds.length === 0) return 0;
+      calls.push("bridge-prune");
+      removedSources.push(sourceIds);
+      return sourceIds.length;
+    },
+  };
   const opencodeEngine = {
     revertRemoteToUserTurnCount: async () => {
       calls.push("opencode-revert");
@@ -68,12 +83,13 @@ function buildApp(options?: {
       }),
       store,
       memoryEngine,
+      memoryBridge,
       opencodeEngine,
       turns,
       discardPartialOnStop: new Set<string>(),
     } as never,
   );
-  return { app, calls, messages };
+  return { app, calls, messages, removedSources };
 }
 
 describe("session truncate synchronization", () => {
@@ -128,6 +144,21 @@ describe("session truncate synchronization", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ deletedCount: 2, remainingCount: 2 });
     expect(calls).toEqual(["opencode-revert", "matrix-truncate"]);
+    expect(messages).toHaveLength(2);
+  });
+
+  test("prunes bridging memories for removed native OpenCode sources even without Mastra turns", async () => {
+    const { app, calls, messages, removedSources } = buildApp({ mode: "code" });
+    for (const message of messages.slice(-2)) Object.assign(message, { metadata: { engine: "opencode" } });
+    const response = await app.request("/api/mastra/matrix/sessions/sess-1/truncate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deleteCount: 2 }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(calls).toEqual(["opencode-revert", "bridge-prune", "matrix-truncate"]);
+    expect(removedSources).toEqual([["3", "4"]]);
     expect(messages).toHaveLength(2);
   });
 

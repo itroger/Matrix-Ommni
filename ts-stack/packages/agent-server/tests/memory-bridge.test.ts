@@ -33,6 +33,7 @@ class FakeMemoryEngine {
   failThreadReads = false;
   resourceReadCalls = 0;
   threadReadCalls: string[] = [];
+  deleteCalls: string[][] = [];
   workingMemory: string | null = "# User Profile";
   private noteClock = 0;
   readonly threads = new Map<
@@ -129,6 +130,15 @@ class FakeMemoryEngine {
       createdAt: new Date(1_700_000_000_000 + this.noteClock * 1000).toISOString(),
     });
     return { id, threadId };
+  }
+
+  async deleteContextNotes(ids: readonly string[]) {
+    this.deleteCalls.push([...ids]);
+    let deleted = 0;
+    for (const id of ids) {
+      if (this.notes.delete(id)) deleted += 1;
+    }
+    return deleted;
   }
 
   private mapNote(note: StoredEngineNote) {
@@ -609,23 +619,36 @@ describe("MemoryBridge OpenCode incremental sync (P0-01)", () => {
     expect(memory.notes.size).toBe(1);
   });
 
-  test("transcript rewind and resend neither duplicates kept sources nor drops the new one", async () => {
+  test("transcript rewind and resend drops rewound bridge notes while preserving user facts", async () => {
     const { store, session, memory, bridge } = createBridgeFixture();
+    await memory.saveContextNote({
+      threadId: "thread-bridge-1",
+      id: "user-long-term-fact",
+      content: "User prefers concise Chinese answers",
+      kind: "fact",
+      sourceMode: "chat",
+    });
     store.append(session.id, {
       id: "msg-kept",
       content: "kept source",
       metadata: opencodeMessage("user"),
     });
-    store.append(session.id, {
+    const rewound = store.append(session.id, {
       id: "msg-rewound",
       content: "rewound source",
       metadata: opencodeMessage("assistant"),
     });
     await bridge.syncOnModeSwitch(session.id, "code", "chat");
-    expect(memory.notes.size).toBe(2);
+    expect(memory.notes.size).toBe(3);
 
-    // Truncate removes the second transcript row, then the user resends new content.
+    // Truncate removes the second transcript row and prunes its bridge note,
+    // then the user resends new content with a new source ID.
     store.truncate(session.id, 1);
+    const pruned = await bridge.removeBridgedOpenCodeMemories(session.id, [rewound]);
+    expect(pruned).toBe(1);
+    expect(memory.deleteCalls).toEqual([
+      [bridgeMessageId("thread-bridge-1", session.id, "msg-rewound")],
+    ]);
     store.append(session.id, {
       id: "msg-resent",
       content: "rewound source",
@@ -634,11 +657,12 @@ describe("MemoryBridge OpenCode incremental sync (P0-01)", () => {
     const result = await bridge.syncOnModeSwitch(session.id, "code", "chat");
     expect(result.writtenEntries).toBe(1);
     expect(memory.notes.size).toBe(3);
-    expect([...memory.notes.values()].map((n) => n.metadata.sourceMessageId).sort()).toEqual([
-      "msg-kept",
-      "msg-resent",
-      "msg-rewound",
-    ]);
+    expect(memory.notes.has("user-long-term-fact")).toBe(true);
+    const bridgeSourceIds = [...memory.notes.values()]
+      .filter((note) => note.metadata.matrixBridge === "opencode")
+      .map((note) => note.metadata.sourceMessageId)
+      .sort();
+    expect(bridgeSourceIds).toEqual(["msg-kept", "msg-resent"]);
   });
 
   test("sessions without mastraThreadId bridge into session.id and core route syncMemory=false skips writes", async () => {
