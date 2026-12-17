@@ -38,23 +38,6 @@ export const LIGHTWEIGHT_CODING_LIMITS = {
   maxStderrTailChars: 4_000,
 } as const;
 
-/**
- * Count every occurrence including overlapping ones. Mastra's native
- * `editFileTool` uses non-overlapping counting, so an overlapping match such as
- * `"aa"` in `"aaa"` can look unique to it. Validate before delegating to the
- * native editor and keep the native tool for the actual write.
- */
-export function countOccurrences(source: string, needle: string): number {
-  if (needle.length === 0) return 0;
-  let count = 0;
-  let index = source.indexOf(needle);
-  while (index !== -1) {
-    count += 1;
-    index = source.indexOf(needle, index + 1);
-  }
-  return count;
-}
-
 export type LightweightCodingTools = {
   project_structure: ReturnType<typeof structureTool>;
   project_lsp: ReturnType<typeof lspTool>;
@@ -135,10 +118,10 @@ export function codingTools(
             }
             const before = await filesystem.readFile(args.path, { encoding: "utf-8" });
             source = typeof before === "string" ? before : before.toString("utf8");
-            if (countOccurrences(source, args.original) !== 1) {
+            const matchIndex = source.indexOf(args.original);
+            if (matchIndex < 0 || matchIndex !== source.lastIndexOf(args.original)) {
               throw new Error("Expected exactly one match");
             }
-            const matchIndex = source.indexOf(args.original);
             expectedContent =
               source.slice(0, matchIndex) +
               args.replacement +
