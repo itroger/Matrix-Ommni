@@ -5,7 +5,7 @@ import type { RagSearchResult } from "@matrix-agent/core-infra";
  * for Matrix-AI's local knowledge base.
  *
  * Why this exists alongside `@mastra/rag` (AGENTS.md Rule 15):
- * `@mastra/rag@2.8.3` provides semantic vector search (`MastraVector`),
+ * `@mastra/rag@2.8.4` provides semantic vector search (`MastraVector`),
  * `GraphRAG`, and LLM-based `rerank()`, but has no built-in lexical / code-symbol
  * / file-path / CJK hybrid fusion (RRF). Code identifiers (`MatrixPgVector`,
  * `enqueueDurable`), file paths (`src/rag/mastra-rag.ts`), error codes

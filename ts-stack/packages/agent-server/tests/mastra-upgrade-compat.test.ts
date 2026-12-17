@@ -77,7 +77,9 @@ describe("Mastra upgrade compatibility baseline", () => {
     });
     expect(drifted.ok).toBe(false);
     expect(drifted.failures.join("\n")).toContain("@mastra/core");
-    expect(drifted.failures.join("\n")).toContain("verified=1.89.0");
+    expect(drifted.failures.join("\n")).toContain(
+      `verified=${VERIFIED_MASTRA_VERSIONS["@mastra/core"]}`,
+    );
     expect(drifted.failures.join("\n")).toContain("installed=99.0.0");
     expect(drifted.failures.join("\n")).toContain("Re-audit compat modules");
 

@@ -5,7 +5,7 @@ import { scoreTracesWorkflow } from "@mastra/core/evals/scoreTraces";
  * Registers Mastra internal workflows that have no public registry API in the
  * installed version.
  *
- * Maintenance note (verified against `@mastra/core@1.89.0`):
+ * Maintenance note (verified against `@mastra/core@1.90.0`):
  * - Native gap: `scoreTraces({ scorerId, targets, mastra })` resolves
  *   `__batch-scoring-traces` exclusively through `__getInternalWorkflow()`;
  *   the package exports the workflow subpath but exposes no public internal

@@ -8,7 +8,7 @@ type ToolResult = Extract<PromptPart, { type: "tool-result" }>;
  * Wraps raw/legacy tool outputs into the `{ type, value }` envelope expected by
  * Mastra's prompt types and token counting.
  *
- * Maintenance note (verified against @mastra/core@1.89.0):
+ * Maintenance note (verified against @mastra/core@1.90.0):
  * - Native gap: toModelOutput/prompt typing requires a ToolResultOutput envelope,
  *   while historical @mastra/mcp rows can contain unwrapped raw results.
  * - Matrix scenario: MCP tools and historical tool messages must pass native
@@ -56,7 +56,7 @@ function countablePromptPart<Part extends PromptPart>(part: Part): Part | ToolRe
 /**
  * Compatibility subclass of `@mastra/core/processors` `TokenLimiterProcessor`.
  *
- * Maintenance note (verified against @mastra/core@1.89.0):
+ * Maintenance note (verified against @mastra/core@1.90.0):
  * - Native gap: `countPromptMessageTokens()` handles native `text`,
  *   `error-text`, `json`, `error-json`, and `content` outputs, then assumes
  *   `part.output.value` is iterable. V3 `{ type: "execution-denied", reason? }`

@@ -25,19 +25,19 @@
 
 | 依赖 | 声明范围（主要位置） | 实际安装版本 | 结论 |
 |---|---|---|---|
-| `@mastra/core` | agent-server `^1.89.0`，root override `1.89.0` | `1.89.0` | 使用 |
-| `@mastra/memory` | `^1.43.0` | `1.43.0` | 使用 |
-| `@mastra/pg` | `^1.40.0` | `1.40.0` | 使用 |
-| `@mastra/rag` | `^2.8.3` | `2.8.3` | 使用 |
-| `@mastra/hono` | `^1.7.31` | `1.7.31` | 使用 |
-| `@mastra/client-js` | client-sdk `^1.65.0` | `1.65.0` | 使用 |
-| `@mastra/mcp` | `^2.13.0` | `2.13.0` | 使用 |
-| `@mastra/evals` | `^1.10.13` | `1.10.13` | 使用 |
-| `@mastra/observability` | `^1.25.1` | `1.25.1` | 使用 |
+| `@mastra/core` | agent-server `^1.90.0`，root override `1.90.0` | `1.90.0` | 使用 |
+| `@mastra/memory` | `^1.45.0` | `1.45.0` | 使用 |
+| `@mastra/pg` | `^1.41.0` | `1.41.0` | 使用 |
+| `@mastra/rag` | `^2.8.4` | `2.8.4` | 使用 |
+| `@mastra/hono` | `^1.7.32` | `1.7.32` | 使用 |
+| `@mastra/client-js` | client-sdk `^1.66.0` | `1.66.0` | 使用 |
+| `@mastra/mcp` | `^2.13.1` | `2.13.1` | 使用 |
+| `@mastra/evals` | `^1.10.15` | `1.10.15` | 使用 |
+| `@mastra/observability` | `^1.25.2` | `1.25.2` | 使用 |
 | `@mastra/loggers` | `^1.3.12` | `1.3.12` | 使用 |
-| `@mastra/otel-exporter` | `^1.6.5` | `1.6.5` | 条件使用 |
-| `@mastra/voice-openai` | `^0.13.5` | `0.13.5` | 使用 |
-| `@mastra/voice-openai-realtime` | `^0.14.12` | `0.14.12` | 使用 |
+| `@mastra/otel-exporter` | `^1.7.0` | `1.7.0` | 条件使用 |
+| `@mastra/voice-openai` | `^0.13.6` | `0.13.6` | 使用 |
+| `@mastra/voice-openai-realtime` | `^0.14.13` | `0.14.13` | 使用 |
 | `@opencode/client` | `2.5.1` | `2.5.1` | 使用 |
 | `ai` | agent-server/core-infra `^5.0.297` | `5.0.297` | 使用 |
 | `zod` | 多处 `^4.6.7`，root override `4.6.7` | `4.6.7` | 使用 |
@@ -50,13 +50,13 @@
 | `typescript` | agent-server `5.9.3`，root/webview dev | `5.9.3` / `7.0.2` | 使用（agent-server 运行时 Worker + 构建检查） |
 | `@ast-grep/napi` | agent-server `0.40.5` | `0.40.5` | 使用 |
 | `@ast-grep/lang-swift` | agent-server `0.0.9` | `0.0.9` | 使用 |
-| `hono` | agent-server `^4.7.10` | `4.13.23` | 使用 |
+| `hono` | agent-server `^4.13.27` | `4.13.27` | 使用 |
 | `pg` | core-infra `^8.16.0`；agent-server 仅测试使用 | `8.23.1` | 使用（agent-server 移至 dev） |
-| `@mastra/deployer-cloudflare` | agent-server optional `^1.3.3` | `1.3.3` | 可选部署使用 |
-| `@mastra/deployer-netlify` | agent-server optional `^1.2.48` | `1.2.48` | 可选部署使用 |
-| `@mastra/deployer-vercel` | agent-server optional `^1.2.48` | `1.2.48` | 可选部署使用 |
+| `@mastra/deployer-cloudflare` | agent-server optional `^1.3.4` | `1.3.4` | 可选部署使用 |
+| `@mastra/deployer-netlify` | agent-server optional `^1.2.49` | `1.2.49` | 可选部署使用 |
+| `@mastra/deployer-vercel` | agent-server optional `^1.2.49` | `1.2.49` | 可选部署使用 |
 
-固定版本说明：root `overrides` 将 `@mastra/core` 固定为 `1.89.0`、`zod` 固定为 `4.6.7`，与实际安装一致。
+固定版本说明：root `overrides` 将 `@mastra/core` 固定为 `1.90.0`、`zod` 固定为 `4.6.7`，与实际安装一致。
 
 ## 3. 原生能力使用情况
 
@@ -107,7 +107,7 @@
 - **重复文件系统与编码工具**：无重复文件搜索实现。Code/workspace 文件搜索统一经 Mastra `LocalFilesystem` fallback 或 OpenCode SDK；编码/解码单点位于 `workspace/file-encoding.ts`。`capabilities.ts` 的 `.matrix/.opencode` 发现和 `rag-files.ts` 的受控文档遍历保留为不同业务语义（前者需支持项目命令/技能发现顺序，后者需扩展名白名单、大小限制与敏感文件过滤），不是重复 SDK 能力。
 - **重复缓存、重试、请求管理**：已消除 `streamWorkflowRun` 重复 create-run、client HTTP helper 重复、turn profile 网络查询重复；`ModelRouter` profile TTL cache、`OpenCodeEngine` 5 秒 availability cache、MCP agent tool cache、`SSEEventBus` duplicate event id 去重均属于具体生命周期需求，未发现第二套通用缓存/重试引擎。
 - **无价值 SDK 包装**：`embedding-model.ts` 已在任务 08 删除；`rag/mastra-rag.ts` 的 query embedding helper 现在直接委托 `EmbeddingProvider.asEmbeddingModel("query")`。`mastra/client.ts` 的 `OmniClient` 是 Matrix 业务 API 聚合器，不是 Mastra SDK 的有效包装。
-- **SDK 私有 API/深层导入**：生产代码中未发现 `@mastra/*/dist/*` 或未经 package `exports` 暴露的路径。使用的 `@mastra/core/*` 子路径均存在于 `@mastra/core@1.89.0` 的 `exports` 中；`@opencode/client/service` 也是公开 export。唯一内部 API 依赖为 compat 中的 `Mastra.__hasInternalWorkflow/__registerInternalWorkflow`，有明确 1.89.0 缺口和删除条件。
+- **SDK 私有 API/深层导入**：生产代码中未发现 `@mastra/*/dist/*` 或未经 package `exports` 暴露的路径。使用的 `@mastra/core/*` 子路径均存在于 `@mastra/core@1.90.0` 的 `exports` 中；`@opencode/client/service` 也是公开 export。唯一内部 API 依赖为 compat 中的 `Mastra.__hasInternalWorkflow/__registerInternalWorkflow`，有明确 1.90.0 缺口和删除条件。
 - **测试替身混入生产 `src/`**：未发现。测试向量/Mock LLM 都位于 `tests/`；`src/` 中 `InMemory` 仅指 `ApprovalGate.listInMemoryPending()` 对内存中待审批门的查询，不是测试替身。
 
 ## 5. 已完成替换
@@ -137,7 +137,7 @@
 |---|---|---|---|
 | `memory/mastra-memory.ts` | `@mastra/memory` `Memory` | Matrix recall DTO、context note 元数据、thread 标题同步、按 UI transcript 截断、状态面板 | 若 Matrix 产品 DTO 消失或直接由 Mastra API 承担 UI 契约 |
 | `memory/memory-config.ts` | `Memory` + `ToolCallFilter` + `TokenLimiterProcessor` | Matrix Working Memory 模板、工具过滤策略、默认 token 预算与配置映射 | 若配置/产品默认值迁移到统一配置中心 |
-| `mastra/context/context-budget.ts` | Mastra token limiter + Matrix ModelCapabilityProfile | 当前 `@mastra/core@1.89.0` 无公开可复用的文本/工具 schema token 估算 API；预算策略属于 Matrix 模型能力配置 | Mastra 公开等价的 `estimateTokenCount`/schema estimator 后 |
+| `mastra/context/context-budget.ts` | Mastra token limiter + Matrix ModelCapabilityProfile | 当前 `@mastra/core@1.90.0` 无公开可复用的文本/工具 schema token 估算 API；预算策略属于 Matrix 模型能力配置 | Mastra 公开等价的 `estimateTokenCount`/schema estimator 后 |
 | `mastra/adapters/message-adapter.ts` | `@mastra/core/agent/message-list` `convertMessages` | Matrix 产品 transcript 持久化/SSE 契约、附件编码、历史 formatless 消息兼容 | 产品数据格式统一为 Mastra V2 且原生解析覆盖历史格式后 |
 | `workspace/mastra-workspace.ts` + `coding-tools.ts` | Mastra Workspace / `LocalSandbox` / native edit/write/execute tools | 保留既有工具 ID/schema、审批门、写锁、Diff 事件、Code 模式只读工具边界 | 若客户端契约允许直接使用原生 Mastra workspace tool id/schema |
 | `workspace/file-suggestions.ts` | `LocalFilesystem` | 前端文件名子串搜索/受限 BFS 预算/隐藏目录过滤是 Matrix UI 行为，原生 recursive listing 无此预算与语义 | Mastra 提供相同受限 search 参数后 |
@@ -158,9 +158,9 @@
 
 | 兼容模块 | 已验证版本 | 当前缺口 | 处理 | 删除条件 | 回归测试 |
 |---|---|---|---|---|---|
-| `compat/pg-vector.ts` | `@mastra/pg@1.40.0`, `@mastra/core@1.89.0`, `@mastra/memory@1.43.0` | `PgVector.createIndex()` 默认 `vector`；`VectorIndexConfig` 无 `vectorType`，内部 semantic recall/OM/knowledge 索引创建不传 `vectorType`；2304 维需要 `halfvec`（pgvector HNSW `vector` 上限 2000） | 保留最小 `>2000` 自动选择，显式参数优先；不迁移/重建现有索引 | 原生自动选择或公开配置透传 `vectorType` | `tests/mastra-memory.test.ts`, `tests/rag-comparison.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
-| `compat/token-limiter.ts` | `@mastra/core@1.89.0` | 原生 `TokenLimiterProcessor` 不处理 `execution-denied` 与历史未包裹 MCP tool result，可能抛出 `part.output.value is not iterable` | 保留 extends 原生类的最小输入规范化；仍由原生完成 token 计数和裁剪 | 原生支持上述输入格式 | `tests/mastra-memory.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
-| `compat/internal-workflow.ts` | `@mastra/core@1.89.0` | `scoreTraces()` 只通过 `__getInternalWorkflow("__batch-scoring-traces")` 查找；无公开注册 API | 保留最小幂等注册函数 | Mastra 自动注册或提供公开注册 API | `tests/mastra-upgrade-compat.test.ts`, `tests/mastra-observability.test.ts` |
+| `compat/pg-vector.ts` | `@mastra/pg@1.41.0`, `@mastra/core@1.90.0`, `@mastra/memory@1.45.0` | `PgVector.createIndex()` 默认 `vector`；`VectorIndexConfig` 无 `vectorType`，内部 semantic recall/OM/knowledge 索引创建不传 `vectorType`；2304 维需要 `halfvec`（pgvector HNSW `vector` 上限 2000） | 保留最小 `>2000` 自动选择，显式参数优先；不迁移/重建现有索引 | 原生自动选择或公开配置透传 `vectorType` | `tests/mastra-memory.test.ts`, `tests/rag-comparison.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
+| `compat/token-limiter.ts` | `@mastra/core@1.90.0` | 原生 `TokenLimiterProcessor` 不处理 `execution-denied` 与历史未包裹 MCP tool result，可能抛出 `part.output.value is not iterable` | 保留 extends 原生类的最小输入规范化；仍由原生完成 token 计数和裁剪 | 原生支持上述输入格式 | `tests/mastra-memory.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
+| `compat/internal-workflow.ts` | `@mastra/core@1.90.0` | `scoreTraces()` 只通过 `__getInternalWorkflow("__batch-scoring-traces")` 查找；无公开注册 API | 保留最小幂等注册函数 | Mastra 自动注册或提供公开注册 API | `tests/mastra-upgrade-compat.test.ts`, `tests/mastra-observability.test.ts` |
 
 其他兼容补丁：
 
@@ -187,7 +187,7 @@
 | 规则 | 状态 | 证据/说明 |
 |---|---|---|
 | 1. 优先 Mastra 原生能力 | 合规 | 统一 `Mastra` runtime，原生 Agent/Memory/Workflow/RAG/MCP/Evals/Observability/Auth/Workspace/Voice 均直接使用 |
-| 2. 新功能前检查官方 API | 合规 | 本次审计核对 `@mastra/core@1.89.0`、`@mastra/client-js@1.65.0` exports/类型和源码 |
+| 2. 新功能前检查官方 API | 合规 | 本次审计核对 `@mastra/core@1.90.0`、`@mastra/client-js@1.66.0` exports/类型和源码 |
 | 3. 已提供能力禁止重复实现 | 合规 | 无重复 Agent Loop/Workflow Engine；本次修复重复 run 创建、HTTP helper、profile 查询 |
 | 4. 禁止仅转发 Mastra 的 Engine/Manager/Service | 基本合规 | `embedding-model` 已删除；保留的 `Matrix*Engine` 均有 Matrix DTO/权限/路由/预算等业务语义，非纯转发 |
 | 5. 优先直接使用 Mastra/OpenCode 原语 | 合规 | Agent/Workflow/处理器/工具/SDK 直接调用；没有通用 SDK wrapper 层 |
@@ -225,7 +225,7 @@
 
 1. **真实数据库集成验证尚未在本机执行**：`tests/pgvector-integration.test.ts`、`tests/rag-comparison.test.ts`、`tests/memory-bridge.test.ts` 的 PostgreSQL 用例需要 `OMNI_PG_INTEGRATION_URL`。建议在 CI 使用独立数据库或隔离测试 schema 运行，避免触碰用户数据；现有测试已使用独立 run prefix/回滚清理。
 2. **Mastra 兼容层需要随升级重新审计**：`MatrixPgVector`（内部 `createIndex` 无 `vectorType` 透传）、`MatrixTokenLimiter`（`execution-denied`/历史 MCP 输出）、内部 `scoreTraces` workflow 注册。升级时先跑 `bun run mastra:compat` 和 compat 回归测试。
-3. **动态上下文预算仍为离线估算**：`@mastra/core@1.89.0` 未公开可复用文本 token 估算入口；当前估算用于请求前预算策略而非消息裁剪，实际裁剪由原生 `TokenLimiterProcessor` 执行。若未来 Mastra 公开稳定估算 API，可删除手写估算器并保留模型能力策略。
+3. **动态上下文预算仍为离线估算**：`@mastra/core@1.90.0` 未公开可复用文本 token 估算入口；当前估算用于请求前预算策略而非消息裁剪，实际裁剪由原生 `TokenLimiterProcessor` 执行。若未来 Mastra 公开稳定估算 API，可删除手写估算器并保留模型能力策略。
 4. **离线代码智能保留 Worker**：零外部 language server/无 OpenCode 场景下 `project_lsp` 仍依赖 `typescript` LanguageService Worker；范围被限制在显式文件快照 definition/references。若未来启用 Mastra Workspace LSP，应避免与 `project_lsp` 同时暴露等价工具。
 5. **自定义 RAG 双路检索**：lexical/code-symbol/path/CJK RRF 是当前 `@mastra/rag` 未覆盖的 Matrix 业务需求，后续若上游提供等价 hybrid retrieval，可移除 `hybrid-retrieval.ts` 的自定义打分逻辑。
 6. **Lint 基线噪音**：全仓已有 71 个 warning 和 41 个 info，主要是 React hook 依赖提示、未使用测试参数和格式建议，未在本审计中批量修复以避免无关格式改动；建议单独做一次低风险 lint 清理。
