@@ -358,6 +358,35 @@ describe("Mastra Guardrails (@mastra/core/processors Input & Output Processors)"
     expect(guardrailsEngine.getStatus().stats.tripwires).toBeGreaterThanOrEqual(1);
   });
 
+  test("guardrail LLM processors default to local even when cloud is configured", () => {
+    const resolvedTiers: string[] = [];
+    const model = createMockLanguageModel("local-fast", () => "safe", []);
+    const modelRouter = {
+      getCloudStatus: () => ({
+        configured: true,
+        provider: "deepseek",
+        model: "deepseek-flash",
+        baseUrl: "https://api.deepseek.com/v1",
+      }),
+      listLocalModels: () => [{ id: "local-fast", role: "fast" }],
+      resolve: (tier: string, _mode: string, modelId?: string) => {
+        resolvedTiers.push(`${tier}:${modelId ?? "default"}`);
+        return { model, modelId: "local-fast", provider: "mlx", isLocal: true };
+      },
+    };
+    const guardrails = new MatrixGuardrailsEngine({
+      config: {
+        GUARDRAILS_ENABLED: true,
+        GUARDRAILS_PROMPT_INJECTION_STRATEGY: "warn",
+      },
+      modelRouter: modelRouter as any,
+    });
+
+    guardrails.buildInputProcessors();
+
+    expect(resolvedTiers).toEqual(["local:local-fast"]);
+  });
+
   test("MatrixGuardrailsEngine reports active processors and redacts PII via checkText", async () => {
     const { guardrailsEngine } = createHarness({
       env: {

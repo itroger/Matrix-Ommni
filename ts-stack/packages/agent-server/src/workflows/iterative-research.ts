@@ -1,5 +1,5 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
-import type { ModelTier } from "@matrix-agent/shared-types";
+import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { MemoryArchiveSubWorkflow } from "./memory-archive.ts";
 import {
@@ -20,7 +20,7 @@ export function createIterativeResearchWorkflow(
   const researchInputSchema = z.object({
     topic: z.string().min(1).default("Matrix-AI 架构与近期工作进展"),
     queries: z.array(z.string().min(1)).max(6).optional(),
-    modelTier: z.enum(["local", "cloud-fast"]).default("cloud-fast"),
+    modelTier: z.enum(["local", "cloud-fast"]).default(DEFAULT_MODEL_TIER),
     maxIterations: z.number().int().min(1).max(4).default(2),
     saveToMemory: z.boolean().default(true),
   });
@@ -168,7 +168,7 @@ export function createIterativeResearchWorkflow(
 
       return {
         topic: init?.topic ?? "Matrix-AI 架构与近期工作进展",
-        modelTier: init?.modelTier ?? "cloud-fast",
+        modelTier: init?.modelTier ?? DEFAULT_MODEL_TIER,
         evidenceMarkdown,
         findingsCount,
         reportMarkdown: "",

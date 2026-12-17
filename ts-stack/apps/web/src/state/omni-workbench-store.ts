@@ -7,6 +7,7 @@ import type {
   Session,
   TurnMode,
 } from "@matrix-agent/shared-types";
+import { DEFAULT_MODEL_TIER_BY_MODE } from "@matrix-agent/shared-types";
 import { create } from "zustand";
 
 export type OmniToastTone = "info" | "success" | "warn" | "error";
@@ -122,7 +123,7 @@ export const useOmniWorkbenchStore = create<OmniWorkbenchState>((set) => ({
   turnMode: "chat",
   setTurnMode: (turnMode) => set({ turnMode }),
   workspacePath: "",
-  modelTierByMode: { chat: "local", code: "cloud-fast" },
+  modelTierByMode: { ...DEFAULT_MODEL_TIER_BY_MODE },
   localModelByMode: { chat: undefined, code: undefined },
   transcript: [],
   sessionDiffs: [],

@@ -13,7 +13,11 @@ import {
   type RagSearchResult,
   type RagStats,
 } from "@matrix-agent/core-infra";
-import type { ModelTier, RagRerankWeights } from "@matrix-agent/shared-types";
+import {
+  DEFAULT_MODEL_TIER,
+  type ModelTier,
+  type RagRerankWeights,
+} from "@matrix-agent/shared-types";
 import { createMastraEmbeddingModel } from "../mastra/compat/embedding-model.ts";
 import { fuseVectorAndLexicalRRF } from "./hybrid-retrieval.ts";
 import { embedRagQuery } from "./rag-embeddings.ts";
@@ -167,7 +171,7 @@ export class MatrixRagEngine {
   ): Promise<MastraLanguageModel | null> {
     if (override) return override;
     if (!this.modelRouter) return null;
-    const tier: ModelTier = preferredTier ?? "cloud-fast";
+    const tier: ModelTier = preferredTier ?? DEFAULT_MODEL_TIER;
     const candidates: ModelTier[] = tier === "local" ? ["local"] : [tier, "local"];
     for (const candidate of candidates) {
       try {

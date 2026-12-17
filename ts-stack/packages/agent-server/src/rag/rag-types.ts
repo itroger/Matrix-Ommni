@@ -104,7 +104,7 @@ export interface RagQueryOptions {
   graphThreshold?: number;
   /** Optional metadata filter for GraphRAG traversal. */
   filter?: Record<string, unknown>;
-  /** Model tier used for LLM reranking (defaults to `"cloud-fast"` with local fallback). */
+  /** Model tier used for LLM reranking (defaults to local; cloud requires explicit selection). */
   modelTier?: ModelTier;
 }
 

@@ -47,7 +47,7 @@ export type TurnMode = z.infer<typeof TurnModeSchema>;
 export const InteractionModeSchema = z.enum(["chat", "code"]);
 export type InteractionMode = z.infer<typeof InteractionModeSchema>;
 
-/** Explicit model routing tier (local MLX or DeepSeek cloud). */
+/** Explicit model routing tier (local MLX or DeepSeek cloud). Defaults to local everywhere; cloud-fast is only used when explicitly selected. */
 export const ModelTierSchema = z.enum(["local", "cloud-fast"]);
 export type ModelTier = z.infer<typeof ModelTierSchema>;
 

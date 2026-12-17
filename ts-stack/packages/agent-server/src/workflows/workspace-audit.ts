@@ -6,7 +6,7 @@ import {
   getAllowedWorkspaceRoots,
   isSensitiveFilePath,
 } from "@matrix-agent/core-infra";
-import type { ModelTier } from "@matrix-agent/shared-types";
+import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { MemoryArchiveSubWorkflow } from "./memory-archive.ts";
 import type { WorkflowRuntimeHelpers } from "./shared.ts";
@@ -21,7 +21,7 @@ export function createWorkspaceAuditWorkflow(
 ) {
   const auditInputSchema = z.object({
     workspacePath: z.string().optional(),
-    modelTier: z.enum(["local", "cloud-fast"]).default("cloud-fast"),
+    modelTier: z.enum(["local", "cloud-fast"]).default(DEFAULT_MODEL_TIER),
     auditMode: z.enum(["auto", "quick", "deep"]).optional(),
     maxModules: z.number().int().min(1).max(16).optional(),
   });
@@ -273,7 +273,7 @@ export function createWorkspaceAuditWorkflow(
 
       return {
         workspacePath: structure.workspacePath,
-        modelTier: init?.modelTier ?? "cloud-fast",
+        modelTier: init?.modelTier ?? DEFAULT_MODEL_TIER,
         auditMode: resolvedMode,
         topLevelEntries: structure.topLevelEntries,
         gitStatus: git.gitStatus,

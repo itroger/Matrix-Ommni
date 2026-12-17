@@ -1,5 +1,5 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
-import type { ModelTier } from "@matrix-agent/shared-types";
+import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { ContextCollectorSubWorkflow } from "./context-collector.ts";
 import type { MemoryArchiveSubWorkflow } from "./memory-archive.ts";
@@ -160,7 +160,7 @@ export function createDailyBriefingWorkflow(
     description:
       "Generate a daily briefing via nested parallel context collection, dountil quality loop, human approval gate, and conditional archive branch",
     inputSchema: z.object({
-      modelTier: z.enum(["local", "cloud-fast"]).default("local"),
+      modelTier: z.enum(["local", "cloud-fast"]).default(DEFAULT_MODEL_TIER),
       workspacePath: z.string().optional(),
       maxIterations: z.number().int().min(1).max(4).optional(),
     }),

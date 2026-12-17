@@ -9,6 +9,7 @@ import {
   ProcessorRunner,
 } from "@mastra/core/processors";
 import type { ModelRouter } from "@matrix-agent/core-infra";
+import { DEFAULT_MODEL_TIER } from "@matrix-agent/shared-types";
 import {
   buildGuardrailInputProcessors,
   buildGuardrailOutputProcessors,
@@ -80,12 +81,10 @@ export class MatrixGuardrailsEngine {
     if (this.explicitGuardrailModel) return this.explicitGuardrailModel;
     if (!this.modelRouter) return undefined;
 
-    const cloud = this.modelRouter.getCloudStatus();
-    if (cloud.configured) {
-      return this.modelRouter.resolve("cloud-fast", "chat").model;
-    }
+    // Guardrail inference is implicit background work: always stay local
+    // unless the caller injected an explicit guardrail model.
     const fastLocal = this.modelRouter.listLocalModels().find((m) => m.role === "fast");
-    return this.modelRouter.resolve("local", "chat", fastLocal?.id).model;
+    return this.modelRouter.resolve(DEFAULT_MODEL_TIER, "chat", fastLocal?.id).model;
   }
 
   buildInputProcessors(options: GuardrailBuildOptions = {}): InputProcessorOrWorkflow[] {

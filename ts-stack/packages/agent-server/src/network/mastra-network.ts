@@ -1,5 +1,5 @@
 import type { Agent } from "@mastra/core/agent";
-import type { ModelTier } from "@matrix-agent/shared-types";
+import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import {
   resolveNetworkTraceId,
   streamNetworkTask,
@@ -61,7 +61,7 @@ export class MatrixAgentNetworkEngine {
    * unified `Mastra` instance so Studio, A2A, and runtime executions share the
    * exact same agent instances.
    */
-  getStudioAgents(_tier: ModelTier = "local"): Record<string, Agent> {
+  getStudioAgents(_tier: ModelTier = DEFAULT_MODEL_TIER): Record<string, Agent> {
     const { researchAgent, workspaceAgent, writerAgent, supervisor } = this.getOrCreateAgentSuite();
     return {
       researchAgent: researchAgent as unknown as Agent,
@@ -82,7 +82,7 @@ export class MatrixAgentNetworkEngine {
     threadId?: string;
     resourceId?: string;
   }) {
-    const tier: ModelTier = params.modelTier ?? "cloud-fast";
+    const tier: ModelTier = params.modelTier ?? DEFAULT_MODEL_TIER;
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
     const requestContext = createNetworkRequestContext(resolved, tier);
     const { supervisor } = this.getOrCreateAgentSuite();
@@ -104,7 +104,7 @@ export class MatrixAgentNetworkEngine {
   }
 
   async runTask(params: { task: string; modelTier?: ModelTier }): Promise<AgentNetworkRunResult> {
-    const tier: ModelTier = params.modelTier ?? "cloud-fast";
+    const tier: ModelTier = params.modelTier ?? DEFAULT_MODEL_TIER;
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
     const requestContext = createNetworkRequestContext(resolved, tier);
     const { supervisor } = this.getOrCreateAgentSuite();

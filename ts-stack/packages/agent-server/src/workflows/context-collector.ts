@@ -1,4 +1,5 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { DEFAULT_MODEL_TIER } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { WorkflowRuntimeHelpers } from "./shared.ts";
 
@@ -7,7 +8,7 @@ import type { WorkflowRuntimeHelpers } from "./shared.ts";
  */
 export function createContextCollectorSubWorkflow(runtime: WorkflowRuntimeHelpers) {
   const collectorInputSchema = z.object({
-    modelTier: z.enum(["local", "cloud-fast"]).default("local"),
+    modelTier: z.enum(["local", "cloud-fast"]).default(DEFAULT_MODEL_TIER),
     workspacePath: z.string().optional(),
     maxIterations: z.number().int().min(1).max(4).optional(),
   });
@@ -85,7 +86,7 @@ export function createContextCollectorSubWorkflow(runtime: WorkflowRuntimeHelper
     .map(async ({ inputData, getInitData }) => {
       const init = getInitData<z.infer<typeof collectorInputSchema>>();
       return {
-        modelTier: init?.modelTier ?? "local",
+        modelTier: init?.modelTier ?? DEFAULT_MODEL_TIER,
         workspacePath: inputData["collect-git-status"].workspacePath,
         maxIterations: init?.maxIterations ?? 2,
         calendarSummary: inputData["collect-calendar"].calendarSummary,

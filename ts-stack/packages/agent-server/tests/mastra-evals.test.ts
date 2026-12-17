@@ -356,6 +356,34 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
     expect(failedBatch.thresholdResults?.[0]?.polarity).toBe("lower-is-better");
   });
 
+  test("judge defaults to local even when cloud is configured", async () => {
+    const judge = createMockJudgeModel();
+    const resolvedTiers: string[] = [];
+    const modelRouter = {
+      getCloudStatus: () => ({
+        configured: true,
+        provider: "deepseek",
+        model: "deepseek-flash",
+        baseUrl: "https://api.deepseek.com/v1",
+      }),
+      listLocalModels: () => [{ id: "local-fast", role: "fast" }],
+      resolve: (tier: string, _mode: string, modelId?: string, options?: { priority?: string }) => {
+        resolvedTiers.push(`${tier}:${modelId ?? "default"}:${options?.priority ?? "default"}`);
+        return { model: judge, modelId: "local-fast", provider: "mlx", isLocal: true };
+      },
+    };
+    const engine = new MatrixEvalsEngine({ modelRouter: modelRouter as any });
+    const record = await engine.evaluateTurn({
+      source: "manual",
+      input: "What runtime does Matrix Agent use?",
+      output: "Matrix Agent runs on Bun and Hono.",
+      metrics: ["relevancy"],
+    });
+
+    expect(record.scores.relevancy).toBe(1);
+    expect(resolvedTiers).toEqual(["local:local-fast:background-evals"]);
+  });
+
   test("REST route exposes GET /api/mastra/matrix/evals summary alongside engine metrics and batch evals", async () => {
     const app = new Hono();
     const evalsEngine = new MatrixEvalsEngine({

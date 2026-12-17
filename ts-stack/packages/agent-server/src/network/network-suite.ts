@@ -2,7 +2,7 @@ import { Agent } from "@mastra/core/agent";
 import type { RequestContext } from "@mastra/core/request-context";
 import { createTool } from "@mastra/core/tools";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
-import type { ModelTier } from "@matrix-agent/shared-types";
+import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
 import type { AgentNetworkDeps } from "./network-types.ts";
@@ -39,7 +39,7 @@ export function resolveNetworkModelFromContext(
   // `@mastra/client-js` with a JSON `requestContext` (for example
   // `{ modelTier }`), so resolve the tier through the Matrix ModelRouter.
   const requestedTier = requestContext?.get("modelTier" as never) as unknown;
-  const tier: ModelTier = requestedTier === "cloud-fast" ? "cloud-fast" : "local";
+  const tier: ModelTier = requestedTier === "cloud-fast" ? "cloud-fast" : DEFAULT_MODEL_TIER;
   return deps.modelRouter.resolve(tier, "chat").model;
 }
 

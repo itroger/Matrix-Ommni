@@ -109,7 +109,7 @@ public enum ClientPlatform: String, Codable, Hashable, Sendable, CaseIterable {
     case ios
 }
 
-/// Explicit model routing tier (local MLX or DeepSeek cloud).
+/// Explicit model routing tier (local MLX or DeepSeek cloud). Defaults to local everywhere; cloud-fast is only used when explicitly selected.
 public enum ModelTier: String, Codable, Hashable, Sendable, CaseIterable {
     case local
     case cloudFast = "cloud-fast"

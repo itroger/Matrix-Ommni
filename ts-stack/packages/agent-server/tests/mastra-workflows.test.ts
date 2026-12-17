@@ -56,6 +56,7 @@ function createHarness(options?: {
 
   const savedMemories: Array<Record<string, unknown>> = [];
   const createdNotes: Array<Record<string, unknown>> = [];
+  const resolvedTiers: string[] = [];
 
   // Memory persistence goes through @mastra/memory (MatrixMemoryEngine);
   // the legacy MatrixPostgresStore memory track no longer exists.
@@ -92,12 +93,15 @@ function createHarness(options?: {
   };
 
   const modelRouter = {
-    resolve: () => ({
-      tier: "local",
-      provider: "mock",
-      modelId: "mock-model",
-      model: mockModel,
-    }),
+    resolve: (tier: string) => {
+      resolvedTiers.push(tier);
+      return {
+        tier,
+        provider: "mock",
+        modelId: "mock-model",
+        model: mockModel,
+      };
+    },
     executeWithGuard: async (_resolved: unknown, _op: string, fn: () => Promise<string>) => fn(),
   };
 
@@ -129,6 +133,7 @@ function createHarness(options?: {
     ws,
     savedMemories,
     createdNotes,
+    resolvedTiers,
     getLlmCallCount: () => callIndex,
   };
 }
@@ -231,7 +236,7 @@ describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & strea
   });
 
   test("workspace-audit runs parallel scanners, foreach module inspection, deep/quick branch, and nested archive", async () => {
-    const { engine, ws, savedMemories } = createHarness({
+    const { engine, ws, savedMemories, resolvedTiers } = createHarness({
       gitDirty: true,
       llmResponses: [
         "# 深度架构巡检报告\n\n- packages (package.json)\n- apple (Package.swift)\n- infra (Dockerfile)",
@@ -239,10 +244,10 @@ describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & strea
       ],
     });
 
-    // Auto mode with dirty git + 3 modules selects "deep" branch
+    // Auto mode with dirty git + 3 modules selects "deep" branch;
+    // omitting modelTier must default to local.
     const deepOutcome = await engine.startWorkflow("workspace-audit", {
       workspacePath: ws,
-      modelTier: "cloud-fast",
       auditMode: "auto",
     });
 
@@ -257,7 +262,6 @@ describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & strea
     // Explicit quick mode selects "quick" branch
     const quickOutcome = await engine.startWorkflow("workspace-audit", {
       workspacePath: ws,
-      modelTier: "cloud-fast",
       auditMode: "quick",
     });
 
@@ -267,10 +271,11 @@ describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & strea
       auditMode: "quick",
       savedToMemory: true,
     });
+    expect(resolvedTiers).toEqual(["local", "local"]);
   });
 
   test("iterative-research runs foreach evidence retrieval, dowhile refinement loop, and conditional archive branch", async () => {
-    const { engine, savedMemories, getLlmCallCount } = createHarness({
+    const { engine, savedMemories, resolvedTiers, getLlmCallCount } = createHarness({
       llmResponses: [
         "草稿过短", // iteration 1: needsRefinement = true -> .dowhile() continues
         "# Mastra 迭代研究报告\n\n## 核心结论\n- 通过 foreach 并发收集了多条记忆证据，并经 dowhile 循环优化了研报结构、风险分析与下一步可执行行动建议。",
@@ -303,6 +308,9 @@ describe("MatrixWorkflowEngine — native Mastra Workflows, control flow & strea
     expect(noSave.status).toBe("success");
     expect(noSave.result).toMatchObject({ savedToMemory: false });
     expect(savedMemories).toHaveLength(1);
+    // Omitting modelTier must default to local, never implicit cloud inference.
+    expect(resolvedTiers.length).toBeGreaterThan(0);
+    expect(resolvedTiers.every((tier) => tier === "local")).toBe(true);
   });
 
   test("native Mastra run.stream(), run.resumeStream(), and workflow.listWorkflowRuns() work end-to-end", async () => {

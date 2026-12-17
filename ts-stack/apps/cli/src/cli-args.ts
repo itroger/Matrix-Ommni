@@ -1,7 +1,11 @@
-import { readLocalAuthToken } from "@matrix-agent/shared-types/local-auth";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
+import {
+  DEFAULT_MODEL_TIER,
+  type InteractionMode,
+  type ModelTier,
+} from "@matrix-agent/shared-types";
+import { readLocalAuthToken } from "@matrix-agent/shared-types/local-auth";
 
 export interface CliOptions {
   /** Matrix Agent Hono gateway URL (default: http://127.0.0.1:3000) */
@@ -39,7 +43,7 @@ function parseTier(val?: string): ModelTier {
   if (v === "local" || v === "cloud-fast") {
     return v;
   }
-  return "local";
+  return DEFAULT_MODEL_TIER;
 }
 
 /**
@@ -57,7 +61,7 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions
     url: process.env.OMNI_SERVER_URL || "http://127.0.0.1:3000",
     authToken: resolveLocalAuthToken(),
     mode: "chat",
-    modelTier: "local",
+    modelTier: DEFAULT_MODEL_TIER,
     directory: process.cwd(),
     theme: process.env.OMNI_THEME || undefined,
     pipe: false,

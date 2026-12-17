@@ -145,7 +145,7 @@ public final class OmniSessionStore {
 
     public var mode: InteractionMode = .chat
     public var turnMode: TurnMode = .chat
-    public var modelTierByMode: [InteractionMode: ModelTier] = [.chat: .local, .code: .cloudFast]
+    public var modelTierByMode: [InteractionMode: ModelTier] = ModelDefaults.modelTierByMode
     public var localModelByMode: [InteractionMode: String] = [:]
     public var workspacePath: String = ""
 
@@ -210,7 +210,7 @@ public final class OmniSessionStore {
     }
 
     public var currentModelTier: ModelTier {
-        get { modelTierByMode[mode] ?? (mode == .code ? .cloudFast : .local) }
+        get { modelTierByMode[mode] ?? ModelDefaults.modelTier }
         set { modelTierByMode[mode] = newValue }
     }
 

@@ -136,9 +136,11 @@ function createDelegationMockModel(options?: { failStream?: boolean }) {
 
 function createHarness(options?: { failStream?: boolean }) {
   const mockModel = createDelegationMockModel(options);
+  const resolvedTiers: ModelTier[] = [];
 
   const modelRouter = {
     resolve(tier: ModelTier) {
+      resolvedTiers.push(tier);
       return {
         tier,
         provider: "mock-network",
@@ -198,7 +200,7 @@ function createHarness(options?: { failStream?: boolean }) {
     evalsEngine,
   });
 
-  return { networkEngine, app };
+  return { networkEngine, app, resolvedTiers };
 }
 
 describe("MatrixAgentNetworkEngine task execution (native network stream)", () => {
@@ -214,6 +216,14 @@ describe("MatrixAgentNetworkEngine task execution (native network stream)", () =
     expect(result.delegatedAgents).toEqual(["researchAgent"]);
     expect(result.interactionHistory.researchAgent?.length).toBe(1);
     expect(result.evaluation.verdict).toBe("pass");
+  });
+
+  test("runTask defaults to local tier when modelTier is omitted", async () => {
+    const { networkEngine, resolvedTiers } = createHarness();
+    const result = await networkEngine.runTask({ task: "默认模型策略检查" });
+
+    expect(result.networkName).toBe("matrix-collaborative-network");
+    expect(resolvedTiers).toEqual(["local"]);
   });
 
   test("runTask rejects on model failure", async () => {

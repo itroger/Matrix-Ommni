@@ -87,7 +87,7 @@ export {
  * manual eval requests, and batch evaluation datasets.
  *
  * Retained over direct `@mastra/evals` calls for Matrix-specific judge routing
- * (cloud-first; local MLX queued with `priority: "background-evals"` so
+ * (local-only by default, queued with `priority: "background-evals"` so
  * background evals never stall interactive chat), composite safety/overall
  * aggregation, and
  * Mastra `scores` storage persistence.
@@ -117,8 +117,10 @@ export class MatrixEvalsEngine {
   /**
    * Resolves the LLM judge model:
    * 1. Explicit `judgeModel` (e.g. injected model or test mock)
-   * 2. Cloud DeepSeek when configured (does not contend with local MLX GPU)
-   * 3. Local MLX fast/default model (guarded per inference call with `priority: "background-evals"`)
+   * 2. Local MLX fast/default model (guarded per inference call with `priority: "background-evals"`)
+   *
+   * Evaluation is implicit background work, so it never auto-selects cloud
+   * inference just because DEEPSEEK_API_KEY is configured.
    */
   private resolveJudge(): {
     model: MastraModelConfig;
@@ -134,12 +136,6 @@ export class MatrixEvalsEngine {
     }
 
     if (!this.modelRouter) return null;
-
-    const cloud = this.modelRouter.getCloudStatus();
-    if (cloud.configured) {
-      const resolved = this.modelRouter.resolve("cloud-fast", "chat");
-      return { model: resolved.model, resolved, modelId: resolved.modelId };
-    }
 
     const fastLocal = this.modelRouter.listLocalModels().find((m) => m.role === "fast");
     const resolved = this.modelRouter.resolve("local", "chat", fastLocal?.id, {

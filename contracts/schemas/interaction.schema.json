@@ -17,7 +17,7 @@
     "ModelTier": {
       "type": "string",
       "enum": ["local", "cloud-fast"],
-      "description": "Explicit model routing tier (local MLX or DeepSeek cloud)."
+      "description": "Explicit model routing tier (local MLX or DeepSeek cloud). Defaults to local everywhere; cloud-fast is only used when explicitly selected."
     },
     "MessageRole": {
       "type": "string",
