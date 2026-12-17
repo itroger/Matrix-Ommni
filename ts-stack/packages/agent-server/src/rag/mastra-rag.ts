@@ -579,9 +579,9 @@ export class MatrixRagEngine {
     }
 
     const indexName = this.getIndexName();
-    const indexStats = await this.vectorStore
-      .describeIndex({ indexName })
-      .catch(() => ({ dimension: probe.vector.length, count: 0 }));
+    // Surface index read failures instead of treating them as an empty index,
+    // which would make the reindex endpoint report a successful 0-chunk update.
+    const indexStats = await this.vectorStore.describeIndex({ indexName });
     const count = indexStats.count ?? 0;
     if (count === 0) {
       this.invalidateGraph();

@@ -164,6 +164,51 @@ describe("reindexAllEmbeddings — vector-space safety guard", () => {
     ).toBe(true);
   });
 
+  test("surfaces index read errors instead of reporting a successful empty reindex", async () => {
+    const fakeProvider = {
+      getInfo: () => ({
+        mode: "neural" as const,
+        provider: "fake-embeddings",
+        model: "fake-v2",
+        dimensions: 2,
+        endpoint: "http://127.0.0.1:9/v1/embeddings",
+      }),
+      embed: async () => ({
+        vector: [1, 0],
+        provider: "fake-embeddings",
+        model: "fake-v2",
+      }),
+      embedBatch: async () => ({
+        vectors: [],
+        provider: "fake-embeddings",
+        model: "fake-v2",
+      }),
+      asEmbeddingModel: () => ({
+        specificationVersion: "v2" as const,
+        provider: "fake-embeddings",
+        modelId: "fake-v2",
+        maxEmbeddingsPerCall: 32,
+        supportsParallelCalls: true,
+        doEmbed: async ({ values }: { values: string[] }) => ({
+          embeddings: values.map(() => [1, 0]),
+          usage: { tokens: values.length },
+        }),
+      }),
+    } as unknown as EmbeddingProvider;
+    const vectorStore = new InMemoryRagVectorStore(2);
+    vectorStore.describeIndex = async () => {
+      throw new Error("pgvector index read failed");
+    };
+
+    const engine = new MatrixRagEngine({} as unknown as MatrixPostgresStore, {
+      embedder: fakeProvider,
+      vectorStore,
+      dimension: 2,
+    });
+
+    await expect(engine.reindexAllEmbeddings()).rejects.toThrow(/pgvector index read failed/);
+  });
+
   test("refuses to reindex while the neural endpoint is down and writes nothing", async () => {
     const fakeStore = {
       embedder: unreachableProvider,
