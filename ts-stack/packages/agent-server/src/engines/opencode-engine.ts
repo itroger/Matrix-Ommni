@@ -21,13 +21,19 @@ import type {
   SessionCommandRequest,
   SessionSkillRequest,
 } from "@matrix-agent/shared-types";
-import { OpenCode, type OpenCodeClient } from "@opencode/client";
+import {
+  ClientError,
+  isServiceUnavailableError,
+  OpenCode,
+  type OpenCodeClient,
+} from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { persistAndCompleteOpenCodeMessage } from "../mastra/adapters/message-adapter.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
+import { filterWorkspaceEntries } from "../workspace/coding-policy.ts";
 import { fileSuggestions } from "../workspace/file-suggestions.ts";
 import type {
   CodingCommandTask,
@@ -100,6 +106,19 @@ export interface OpenCodeEngineDeps {
  */
 /** Max remote OpenCode sessions tracked in the engine's ensured-session cache. */
 const ENSURED_SESSIONS_LIMIT = 256;
+
+/**
+ * Only transport/offline failures may degrade file suggestions to the local
+ * workspace. Permission, validation and not-found errors must surface intact.
+ */
+function canFallbackToLocalFiles(error: unknown): boolean {
+  if (error instanceof ClientError && error.reason === "Transport") return true;
+  if (isServiceUnavailableError(error)) return true;
+  if (!(error instanceof Error)) return false;
+  return /OpenCode disabled|ECONNREFUSED|fetch failed|socket|unavailable|timed? ?out/i.test(
+    error.message,
+  );
+}
 
 export class OpenCodeV2Engine implements CodingExecutor {
   readonly id = "opencode";
@@ -679,18 +698,38 @@ export class OpenCodeV2Engine implements CodingExecutor {
     limit?: number;
     workspacePath?: string;
   }): Promise<OpenCodeFsEntry[]> {
-    if (options.workspacePath && !(await this.checkHealth()).ok) {
+    if (this.deps.config.OPENCODE_ENABLED === false && options.workspacePath) {
       return fileSuggestions(options.workspacePath, options);
     }
-    return findOpencodeFiles(await this.resolveClient(), options);
+    try {
+      const entries = await findOpencodeFiles(await this.resolveClient(), options);
+      return options.workspacePath
+        ? filterWorkspaceEntries(options.workspacePath, entries)
+        : entries;
+    } catch (error) {
+      if (options.workspacePath && canFallbackToLocalFiles(error)) {
+        return fileSuggestions(options.workspacePath, options);
+      }
+      throw error;
+    }
   }
 
   /** Lists entries in a workspace directory via OpenCode's `fs.list` API. */
   async listFiles(options?: { path?: string; workspacePath?: string }): Promise<OpenCodeFsEntry[]> {
-    if (options?.workspacePath && !(await this.checkHealth()).ok) {
+    if (this.deps.config.OPENCODE_ENABLED === false && options?.workspacePath) {
       return fileSuggestions(options.workspacePath, options);
     }
-    return listOpencodeFiles(await this.resolveClient(), options);
+    try {
+      const entries = await listOpencodeFiles(await this.resolveClient(), options);
+      return options?.workspacePath
+        ? filterWorkspaceEntries(options.workspacePath, entries)
+        : entries;
+    } catch (error) {
+      if (options?.workspacePath && canFallbackToLocalFiles(error)) {
+        return fileSuggestions(options.workspacePath, options);
+      }
+      throw error;
+    }
   }
 
   /** Reads a workspace file via OpenCode's `fs.read` API. */

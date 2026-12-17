@@ -4,7 +4,6 @@ import {
   approveProjectAction,
   checkedDirectory,
   checkedFile,
-  filterWorkspaceEntries,
   withProjectWrite,
 } from "../../workspace/coding-policy.ts";
 import { readJsonBody } from "../request-validation.ts";
@@ -58,7 +57,7 @@ export function registerOpenCodeFsRoutes(
         ...(limit !== undefined ? { limit } : {}),
         workspacePath: workspace,
       });
-      return c.json({ entries: filterWorkspaceEntries(workspace, entries) });
+      return c.json({ entries });
     } catch (err) {
       const status = classifyOpenCodeErrorStatus(err);
       return c.json(
@@ -87,7 +86,7 @@ export function registerOpenCodeFsRoutes(
         ...(rawPath ? { path: rawPath } : {}),
         workspacePath: workspace,
       });
-      return c.json({ entries: filterWorkspaceEntries(workspace, entries) });
+      return c.json({ entries });
     } catch (err) {
       const status = classifyOpenCodeErrorStatus(err);
       return c.json(

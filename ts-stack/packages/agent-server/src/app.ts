@@ -398,7 +398,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     turns,
     discardPartialOnStop,
   });
-  registerCapabilityRoutes(app, matrixApiBase, config);
+  registerCapabilityRoutes(app, matrixApiBase, config, opencodeEngine);
   registerOpenCodeRoutes(app, matrixApiBase, {
     config,
     store,
