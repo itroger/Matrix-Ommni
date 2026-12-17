@@ -155,16 +155,12 @@ export class MastraChatEngine {
     return profile ? resolveMaxOutputTokens(profile, configured) : configured;
   }
 
-  private async resolveCapabilityProfile(
-    resolved: ResolvedModel,
-  ): Promise<ModelCapabilityProfile> {
+  private resolveCapabilityProfile(resolved: ResolvedModel): ModelCapabilityProfile {
     if (resolved.profile) return resolved.profile;
-    if (typeof this.deps.modelRouter.getModelProfile === "function") {
-      try {
-        return await this.deps.modelRouter.getModelProfile(resolved.provider, resolved.modelId);
-      } catch {
-        // Fall through to conservative built-in/config fallback profile.
-      }
+    // Read the same profile cache warmed by createMatrixRuntime(); never block a
+    // turn on an ad-hoc `/models` network fetch just to build the prompt budget.
+    if (typeof this.deps.modelRouter.getConfiguredModelProfile === "function") {
+      return this.deps.modelRouter.getConfiguredModelProfile(resolved.provider, resolved.modelId);
     }
     return buildModelProfile({
       modelId: resolved.modelId,
@@ -286,7 +282,7 @@ export class MastraChatEngine {
           : "OpenCode 委派未启用，未执行任务。请检查 OPENCODE_ENABLED 和 OPENCODE_DELEGATION。",
       );
     }
-    const profile = await this.resolveCapabilityProfile(resolved);
+    const profile = this.resolveCapabilityProfile(resolved);
     const explicitSkillPrompt =
       !pupAutoImage && !codeWorkspace
         ? await this.resolveExplicitChatSkillPrompt(input.content, {

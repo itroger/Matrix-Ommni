@@ -45,12 +45,12 @@ export interface RequestOptions {
   includeErrorBody?: boolean;
 }
 
-export async function requestJson<T>(
+async function requestResponse(
   ctx: OmniHttpContext,
   operation: string,
   path: string,
   options: RequestOptions = {},
-): Promise<T> {
+): Promise<Response> {
   const res = await ctx.fetchImpl(`${ctx.baseUrl}${path}`, {
     ...(options.method ? { method: options.method } : {}),
     headers: ctx.headers(options.headers),
@@ -61,6 +61,16 @@ export async function requestJson<T>(
     const errBody = options.includeErrorBody ? await res.text().catch(() => "") : undefined;
     throw new MatrixClientError(operation, res.status, errBody || undefined);
   }
+  return res;
+}
+
+export async function requestJson<T>(
+  ctx: OmniHttpContext,
+  operation: string,
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  const res = await requestResponse(ctx, operation, path, options);
   return (await res.json()) as T;
 }
 
@@ -70,14 +80,5 @@ export async function requestVoid(
   path: string,
   options: RequestOptions = {},
 ): Promise<void> {
-  const res = await ctx.fetchImpl(`${ctx.baseUrl}${path}`, {
-    ...(options.method ? { method: options.method } : {}),
-    headers: ctx.headers(options.headers),
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
-  if (!res.ok) {
-    const errBody = options.includeErrorBody ? await res.text().catch(() => "") : undefined;
-    throw new MatrixClientError(operation, res.status, errBody || undefined);
-  }
+  await requestResponse(ctx, operation, path, options);
 }

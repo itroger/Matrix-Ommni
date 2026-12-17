@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV2 } from "@ai-sdk/provider";
-import type { InteractionMode, Message, ModelTier } from "@matrix-agent/shared-types";
+import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
 import { createMlxGuardedLanguageModel } from "./mlx-guarded-model.ts";
 import { type MLXEnqueueOptions, MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
@@ -53,37 +53,6 @@ async function readMlxLmProcessInfo(): Promise<{
   } catch {
     return null;
   }
-}
-
-/**
- * Prepares multi-turn history for strict chat templates (e.g. Gemma 4):
- * - Drops empty messages left by failed/aborted turns
- * - Merges consecutive same-role messages so roles strictly alternate user / assistant
- * - Ensures the conversation starts with a user message
- */
-export function sanitizeConversationHistory(
-  history: Message[],
-): Array<{ role: "user" | "assistant"; content: string }> {
-  const cleaned: Array<{ role: "user" | "assistant"; content: string }> = [];
-
-  for (const msg of history) {
-    if (msg.role === "system") continue;
-    const text = msg.content.trim();
-    if (!text) continue;
-    const role: "user" | "assistant" = msg.role === "user" ? "user" : "assistant";
-
-    const prev = cleaned[cleaned.length - 1];
-    if (!prev) {
-      if (role === "assistant") continue;
-      cleaned.push({ role, content: text });
-    } else if (prev.role === role) {
-      prev.content = `${prev.content}\n\n${text}`;
-    } else {
-      cleaned.push({ role, content: text });
-    }
-  }
-
-  return cleaned;
 }
 
 export interface ResolvedModel {

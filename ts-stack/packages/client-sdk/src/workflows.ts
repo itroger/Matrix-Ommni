@@ -96,6 +96,8 @@ async function executeWorkflowStream(
   opts: {
     mode: "start" | "resume";
     runId: string;
+    /** Pre-created run handle so start does not create the same run twice. */
+    run?: Awaited<ReturnType<ReturnType<MastraClient["getWorkflow"]>["createRun"]>>;
     input?: Record<string, unknown>;
     stepId?: string;
     resumeData?: Record<string, unknown>;
@@ -104,8 +106,9 @@ async function executeWorkflowStream(
   },
 ): Promise<WorkflowRunResult> {
   opts.signal?.throwIfAborted();
-  const workflow = mastraClient.getWorkflow(workflowId);
-  const run = await workflow.createRun({ runId: opts.runId });
+  const run =
+    opts.run ??
+    (await mastraClient.getWorkflow(workflowId).createRun({ runId: opts.runId }));
   const stream =
     opts.mode === "start"
       ? await run.stream({ inputData: opts.input ?? {}, closeOnSuspend: false })
@@ -130,10 +133,12 @@ export async function streamWorkflowRun(
   signal?: AbortSignal,
 ): Promise<WorkflowRunResult> {
   signal?.throwIfAborted();
-  const { runId } = await mastraClient.getWorkflow(workflowId).createRun();
+  const workflow = mastraClient.getWorkflow(workflowId);
+  const run = await workflow.createRun();
   return executeWorkflowStream(mastraClient, workflowId, {
     mode: "start",
-    runId,
+    runId: run.runId,
+    run,
     input,
     onEvent,
     signal,

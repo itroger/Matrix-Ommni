@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { OmniClient, listWorkflowSummaries } from "../src/index.ts";
+import type { MastraClient } from "@mastra/client-js";
+import { OmniClient, listWorkflowSummaries, streamWorkflowRun } from "../src/index.ts";
 
 describe("direct @mastra/client-js usage", () => {
   test("OmniClient.getMastraClient() points official Memory/Workflow calls at native MastraServer routes", async () => {
@@ -74,5 +75,53 @@ describe("direct @mastra/client-js usage", () => {
         auth: "Bearer secret-token",
       },
     ]);
+  });
+
+  test("streamWorkflowRun creates one native run handle and streams its events", async () => {
+    let createRunCalls = 0;
+    let streamCalls = 0;
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue({
+          type: "workflow-step-start",
+          payload: { stepId: "step-1", status: "running" },
+          runId: "run-1",
+        });
+        controller.close();
+      },
+    });
+    const run = {
+      runId: "run-1",
+      stream: async (params: { inputData: Record<string, unknown> }) => {
+        streamCalls += 1;
+        expect(params.inputData).toEqual({ topic: "audit" });
+        return stream;
+      },
+      resumeStream: async () => stream,
+    };
+    const workflow = {
+      createRun: async (params?: unknown) => {
+        createRunCalls += 1;
+        expect(params).toBeUndefined();
+        return run;
+      },
+      runById: async (runId: string) => ({ runId, status: "success" }),
+    };
+    const mastra = {
+      getWorkflow: () => workflow,
+    } as unknown as MastraClient;
+    const events: Array<{ workflowId: string; type: string }> = [];
+
+    const result = await streamWorkflowRun(
+      mastra,
+      "daily-briefing",
+      { topic: "audit" },
+      (event) => events.push({ workflowId: event.workflowId, type: event.type }),
+    );
+
+    expect(createRunCalls).toBe(1);
+    expect(streamCalls).toBe(1);
+    expect(result).toMatchObject({ runId: "run-1", workflowId: "daily-briefing", status: "success" });
+    expect(events).toEqual([{ workflowId: "daily-briefing", type: "workflow-step-start" }]);
   });
 });
