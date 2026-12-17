@@ -37,10 +37,11 @@ done
 
 # 2.5 Ensure pgvector extension is built for PostgreSQL 16 (Homebrew bottle may only bundle newer PG versions)
 PG16_EXT_DIR="/opt/homebrew/opt/postgresql@16/share/postgresql@16/extension"
-if [ ! -f "$PG16_EXT_DIR/vector.control" ]; then
-  echo "[2.5/4] Building pgvector v0.8.0 from source for PostgreSQL 16..."
+PGVECTOR_VERSION="1.0.0"
+if [ ! -f "$PG16_EXT_DIR/vector.control" ] || ! grep -q "default_version = '$PGVECTOR_VERSION'" "$PG16_EXT_DIR/vector.control"; then
+  echo "[2.5/4] Building pgvector v$PGVECTOR_VERSION from source for PostgreSQL 16..."
   rm -rf /tmp/pgvector-build
-  git clone --depth 1 --branch v0.8.0 https://github.com/pgvector/pgvector.git /tmp/pgvector-build
+  git clone --depth 1 --branch "v$PGVECTOR_VERSION" https://github.com/pgvector/pgvector.git /tmp/pgvector-build
   make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@16/bin/pg_config
   make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@16/bin/pg_config install
   rm -rf /tmp/pgvector-build
