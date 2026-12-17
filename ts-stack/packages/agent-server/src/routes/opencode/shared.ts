@@ -7,6 +7,7 @@ import {
   type MatrixPostgresStore,
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
+import type { ApprovalGate } from "../../approval/gate.ts";
 import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import type { SessionTurnQueue } from "../../turns/turn-queue.ts";
 
@@ -15,6 +16,8 @@ export interface OpenCodeRoutesDeps {
   store: MatrixPostgresStore;
   opencodeEngine: OpenCodeV2Engine;
   turns: SessionTurnQueue;
+  /** Required for controlled workspace writes (`opencode/fs/write`). */
+  approvalGate?: ApprovalGate;
 }
 
 export interface OpenCodeRouteContext {
@@ -22,6 +25,7 @@ export interface OpenCodeRouteContext {
   store: MatrixPostgresStore;
   opencodeEngine: OpenCodeV2Engine;
   turns: SessionTurnQueue;
+  approvalGate?: ApprovalGate;
   defaultWorkspace: string;
   resolveWorkspace: (rawWorkspace?: string) => { ok: true; workspace?: string } | { ok: false };
 }
@@ -50,6 +54,7 @@ export function createOpenCodeRouteContext(deps: OpenCodeRoutesDeps): OpenCodeRo
     store: deps.store,
     opencodeEngine: deps.opencodeEngine,
     turns: deps.turns,
+    approvalGate: deps.approvalGate,
     defaultWorkspace,
     resolveWorkspace,
   };

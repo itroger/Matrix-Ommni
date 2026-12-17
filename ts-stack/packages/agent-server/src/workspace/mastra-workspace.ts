@@ -8,7 +8,7 @@ import {
   Workspace,
   type WorkspaceStatus,
 } from "@mastra/core/workspace";
-import { createSkill, type Skill } from "@mastra/core/skills";
+import { createSkill, type InlineSkill, type Skill } from "@mastra/core/skills";
 import {
   assertPathInsideRoots,
   getAllowedWorkspaceRoots,
@@ -36,7 +36,7 @@ export interface MatrixChatWorkspaceDeps {
   enableSandbox?: boolean;
   coding?: boolean;
   /** Extra inline skills created via `@mastra/core/skills` `createSkill()`. */
-  inlineSkills?: Skill[];
+  inlineSkills?: InlineSkill[];
 }
 
 function resolveSafeBasePath(
@@ -72,7 +72,7 @@ function resolveSafeBasePath(
  * Default inline skills for Chat Mode (`@mastra/core/skills`).
  * Chat uses a shared workspace; Code uses a read-only workspace per turn.
  */
-function buildDefaultChatSkills(): Skill[] {
+function buildDefaultChatSkills(): InlineSkill[] {
   return [
     createSkill({
       name: "matrix-chat-workspace-assistant",
@@ -117,7 +117,7 @@ export class MatrixChatWorkspaceEngine {
   private readonly skillPaths: string[];
   private readonly enableSandbox: boolean;
   private readonly workspace: Workspace;
-  private readonly inlineSkills: Map<string, Skill>;
+  private readonly inlineSkills: Map<string, InlineSkill>;
   private initPromise?: Promise<void>;
 
   constructor(deps: MatrixChatWorkspaceDeps = {}) {
@@ -168,7 +168,7 @@ export class MatrixChatWorkspaceEngine {
       autoSync: false,
     });
 
-    this.inlineSkills = new Map<string, Skill>();
+    this.inlineSkills = new Map<string, InlineSkill>();
     for (const skill of [...buildDefaultChatSkills(), ...(deps.inlineSkills ?? [])]) {
       this.inlineSkills.set(skill.name, skill);
     }
@@ -195,106 +195,12 @@ export class MatrixChatWorkspaceEngine {
     await this.initPromise;
   }
 
-  registerInlineSkill(skill: Skill): void {
+  registerInlineSkill(skill: InlineSkill): void {
     this.inlineSkills.set(skill.name, skill);
   }
 
-  getInlineSkills(): Skill[] {
+  getInlineSkills(): InlineSkill[] {
     return Array.from(this.inlineSkills.values());
-  }
-
-  /**
-   * Lists both built-in `@mastra/core/skills` inline skills and any filesystem
-   * `SKILL.md` entries discovered by `Workspace.skills`.
-   */
-  async listSkills(): Promise<ChatWorkspaceSkillSummary[]> {
-    const results: ChatWorkspaceSkillSummary[] = Array.from(this.inlineSkills.values()).map(
-      (s) => ({
-        name: s.name,
-        description: s.description,
-        source: "inline" as const,
-      }),
-    );
-
-    try {
-      await this.ensureInitialized();
-      const wsSkills = (await this.workspace.skills?.list()) ?? [];
-      for (const s of wsSkills) {
-        if (!this.inlineSkills.has(s.name)) {
-          results.push({
-            name: s.name,
-            description: s.description,
-            source: "workspace" as const,
-            ...(s.path ? { path: s.path } : {}),
-          });
-        }
-      }
-    } catch {
-      // Optional skill directories may not exist yet inside basePath.
-    }
-
-    return results;
-  }
-
-  /**
-   * Builds a prompt addendum listing active Chat-mode inline skills along with
-   * their full `instructions` body so `matrixChat` actually follows them.
-   */
-  buildInlineSkillsPrompt(): string {
-    const skills = this.getInlineSkills();
-    if (skills.length === 0) return "";
-    return [
-      "Active Chat Mode Skills (@mastra/core/skills):",
-      ...skills.map((s) => {
-        const body = s.instructions?.trim();
-        return body
-          ? `- **${s.name}**: ${s.description}\n  ${body.replace(/\n/g, "\n  ")}`
-          : `- **${s.name}**: ${s.description}`;
-      }),
-    ].join("\n");
-  }
-
-  /**
-   * If a Chat Mode message starts with `/skill <name>` (produced by the Chat
-   * `/skill` quick menu or typed directly), resolves the referenced inline or
-   * workspace `SKILL.md` skill and returns a turn-scoped prompt addendum so
-   * `matrixChat` explicitly follows that skill's instructions.
-   */
-  async resolveSkillDirectivePrompt(content: string): Promise<string | null> {
-    const match = content.trim().match(/^\/skill\s+([^\s]+)/i);
-    if (!match) return null;
-    const requestedName = match[1]!;
-
-    const inline =
-      this.inlineSkills.get(requestedName) ??
-      Array.from(this.inlineSkills.values()).find(
-        (s) => s.name.toLowerCase() === requestedName.toLowerCase(),
-      );
-    if (inline) {
-      const body = inline.instructions?.trim();
-      return [
-        `Explicitly Activated Chat Skill (\`${inline.name}\`):`,
-        `Description: ${inline.description}`,
-        ...(body ? ["Follow these skill instructions for this turn:", body] : []),
-      ].join("\n");
-    }
-
-    try {
-      await this.ensureInitialized();
-      const wsSkill = await this.workspace.skills?.get(requestedName);
-      if (wsSkill) {
-        const body = wsSkill.instructions?.trim();
-        return [
-          `Explicitly Activated Chat Skill (\`${wsSkill.name}\`):`,
-          `Description: ${wsSkill.description}`,
-          ...(body ? ["Follow these skill instructions for this turn:", body] : []),
-        ].join("\n");
-      }
-    } catch {
-      // Workspace skill directory may be absent or unreadable.
-    }
-
-    return null;
   }
 
   async destroy(): Promise<void> {

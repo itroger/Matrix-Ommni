@@ -15,9 +15,9 @@
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
-  MASTRA_COMPAT_MODULES,
-  type MastraCompatPackage,
+  evaluateMastraCompatAudit,
   probeMastraCompat,
+  type MastraCompatPackage,
   VERIFIED_MASTRA_VERSIONS,
 } from "../packages/agent-server/src/mastra/compat/registry.ts";
 
@@ -33,52 +33,19 @@ const installed = Object.fromEntries(
   ]),
 ) as Record<MastraCompatPackage, string>;
 
-const versionDrift = Object.entries(VERIFIED_MASTRA_VERSIONS)
-  .filter(([pkg, verified]) => installed[pkg as MastraCompatPackage] !== verified)
-  .map(([pkg, verified]) => ({
-    package: pkg,
-    verified,
-    installed: installed[pkg as MastraCompatPackage],
-  }));
-
 const probes = await probeMastraCompat();
-const probeById = new Map(probes.map((probe) => [probe.id, probe]));
-const modules = MASTRA_COMPAT_MODULES.map((module) => ({
-  ...module,
-  probe: probeById.get(module.id) ?? {
-    id: module.id,
-    status: "broken" as const,
-    detail: "No probe registered for this compatibility module",
-  },
-}));
-
-const failures = [
-  ...versionDrift.map(
-    (drift) =>
-      `Version drift: ${drift.package} verified=${drift.verified} installed=${drift.installed}. Re-audit compat modules and update the registry baseline.`,
-  ),
-  ...modules
-    .filter((module) => module.probe.status !== "needed")
-    .map(
-      (module) =>
-        `${module.probe.status.toUpperCase()}: ${module.id} (${module.file}) — ${module.probe.detail}. ${
-          module.probe.status === "obsolete"
-            ? `Cleanup candidate: ${module.obsoleteWhen}`
-            : "Update or remove the compatibility workaround."
-        }`,
-    ),
-];
+const audit = evaluateMastraCompatAudit({ installed, probes });
 
 if (json) {
   console.log(
     JSON.stringify(
       {
-        ok: failures.length === 0,
+        ok: audit.ok,
         verified: VERIFIED_MASTRA_VERSIONS,
         installed,
-        versionDrift,
-        modules,
-        failures,
+        versionDrift: audit.versionDrift,
+        modules: audit.modules,
+        failures: audit.failures,
       },
       null,
       2,
@@ -87,15 +54,15 @@ if (json) {
 } else {
   console.log("Mastra compatibility audit");
   console.log("  installed:", installed);
-  for (const module of modules) {
+  for (const module of audit.modules) {
     console.log(`  [${module.probe.status}] ${module.id}: ${module.probe.detail}`);
   }
-  if (failures.length > 0) {
+  if (audit.failures.length > 0) {
     console.error("\nCompatibility audit failed:");
-    for (const failure of failures) console.error(`- ${failure}`);
+    for (const failure of audit.failures) console.error(`- ${failure}`);
   } else {
     console.log("\nAll compatibility workarounds are still required.");
   }
 }
 
-if (failures.length > 0) process.exit(1);
+if (!audit.ok) process.exit(1);

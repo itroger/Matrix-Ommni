@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,8 +13,10 @@ import { LSP_SCOPE_LIMITS } from "../src/workspace/lsp.ts";
 import { STRUCTURE_SCOPE_LIMITS } from "../src/workspace/structure.ts";
 import { fileSuggestions } from "../src/workspace/file-suggestions.ts";
 import { createEphemeralTaskSession } from "../src/engines/opencode-session-lifecycle.ts";
+import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 import type { ApprovalGate } from "../src/approval/gate.ts";
 import type { Session } from "@matrix-agent/shared-types";
+import { loadCoreConfig } from "@matrix-agent/core-infra";
 
 test("native project edits require approval, reject unsafe targets and stale matches", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-coding-")));
@@ -41,6 +43,29 @@ test("native project edits require approval, reject unsafe targets and stale mat
     }
   } finally {
     await workspace.destroy();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("offline OpenCode completion falls back locally while remote writes never write locally", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-offline-fs-")));
+  try {
+    writeFileSync(join(root, "main.ts"), "export {}");
+    const engine = new OpenCodeV2Engine({
+      config: loadCoreConfig({ OPENCODE_ENABLED: "false" }),
+    } as never);
+    engine.checkHealth = async () => ({ ok: false });
+    expect(await engine.findFiles({ query: "main", workspacePath: root })).toEqual([
+      { path: "main.ts", type: "file" },
+    ]);
+    expect(await engine.listFiles({ workspacePath: root })).toEqual([
+      { path: "main.ts", type: "file" },
+    ]);
+    await expect(
+      engine.writeFile("created-by-remote.txt", "remote payload", "utf8", root),
+    ).rejects.toThrow();
+    expect(existsSync(join(root, "created-by-remote.txt"))).toBe(false);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

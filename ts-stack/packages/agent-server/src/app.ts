@@ -382,7 +382,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     evalsEngine: runtime.evalsEngine,
     voiceEngine,
   });
-  registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub, chatWorkspaceEngine });
+  registerWorkspaceRoutes(app, matrixApiBase, { config, mcpHub, chatWorkspaceEngine, mastra });
   registerCoreRoutes(app, matrixApiBase, {
     config,
     embedder: runtime.embedder,
@@ -404,6 +404,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     store,
     opencodeEngine,
     turns,
+    approvalGate,
   });
   registerPushRoutes(app, matrixApiBase, { store });
   registerAssetRoutes(app, matrixApiBase);

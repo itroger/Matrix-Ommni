@@ -70,6 +70,61 @@ export interface CompatProbeResult {
   detail: string;
 }
 
+export interface MastraCompatAuditResult {
+  ok: boolean;
+  versionDrift: Array<{ package: MastraCompatPackage; verified: string; installed: string }>;
+  modules: Array<MastraCompatModule & { probe: CompatProbeResult }>;
+  failures: string[];
+}
+
+/**
+ * Pure evaluation used by both the CLI audit script and upgrade regression
+ * tests. Injecting `installed` and `probes` lets tests simulate dependency
+ * drift and obsolete/broken compatibility patches without modifying the repo.
+ */
+export function evaluateMastraCompatAudit(input: {
+  installed: Record<MastraCompatPackage, string>;
+  probes: readonly CompatProbeResult[];
+  verified?: typeof VERIFIED_MASTRA_VERSIONS;
+  modules?: readonly MastraCompatModule[];
+}): MastraCompatAuditResult {
+  const verified = input.verified ?? VERIFIED_MASTRA_VERSIONS;
+  const registeredModules = input.modules ?? MASTRA_COMPAT_MODULES;
+  const versionDrift = (Object.keys(verified) as MastraCompatPackage[])
+    .filter((pkg) => input.installed[pkg] !== verified[pkg])
+    .map((pkg) => ({
+      package: pkg,
+      verified: verified[pkg],
+      installed: input.installed[pkg] ?? "missing",
+    }));
+  const probeById = new Map(input.probes.map((probe) => [probe.id, probe]));
+  const modules = registeredModules.map((module) => ({
+    ...module,
+    probe: probeById.get(module.id) ?? {
+      id: module.id,
+      status: "broken" as const,
+      detail: "No probe registered for this compatibility module",
+    },
+  }));
+  const failures = [
+    ...versionDrift.map(
+      (drift) =>
+        `Version drift: ${drift.package} verified=${drift.verified} installed=${drift.installed}. Re-audit compat modules and update the registry baseline.`,
+    ),
+    ...modules
+      .filter((module) => module.probe.status !== "needed")
+      .map(
+        (module) =>
+          `${module.probe.status.toUpperCase()}: ${module.id} (${module.file}) — ${module.probe.detail}. ${
+            module.probe.status === "obsolete"
+              ? `Cleanup candidate: ${module.obsoleteWhen}`
+              : "Update or remove the compatibility workaround."
+          }`,
+      ),
+  ];
+  return { ok: failures.length === 0, versionDrift, modules, failures };
+}
+
 /**
  * Probes installed Mastra behavior to decide whether each compatibility module
  * is still required. Kept free of DB connections and network I/O so it can run

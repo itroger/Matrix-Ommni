@@ -233,7 +233,9 @@ export function registerSessionRoutes(app: Hono, basePath: string, deps: Session
             existing.mode,
             parsed.data.mode,
           );
-          bridgedMemoryCount = syncResult.entriesSynced;
+          // `bridgedMemoryCount` reports actual bridge writes for this switch;
+          // `memory.synced.entriesSynced` remains the cross-mode context read count.
+          bridgedMemoryCount = syncResult.writtenEntries;
         }
 
         const updated = await store.updateSessionMode(

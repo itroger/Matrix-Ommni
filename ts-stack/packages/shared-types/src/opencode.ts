@@ -66,6 +66,7 @@ export type OpenCodeFileReadResult = z.infer<typeof OpenCodeFileReadResultSchema
 export const OpenCodeFsWriteRequestSchema = z
   .object({
     workspace: z.string().trim().min(1).optional(),
+    sessionId: z.string().trim().min(1).optional(),
     path: z.string().trim().min(1).max(4096),
     content: z.string(),
     encoding: z.enum(["utf8", "base64"]).default("utf8"),

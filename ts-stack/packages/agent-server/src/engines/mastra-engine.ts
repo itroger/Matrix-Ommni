@@ -1,5 +1,6 @@
 import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
+import type { RequestContext } from "@mastra/core/request-context";
 import {
   type CoreConfig,
   type MatrixPostgresStore,
@@ -33,7 +34,9 @@ import {
   buildTurnInstructions,
   type ChatRequestContextValues,
   createTurnRequestContext,
+  DEFAULT_CHAT_INSTRUCTIONS,
   normalizeUsage,
+  parseSkillDirectiveName,
   type StructuredOutputUsage,
 } from "../mastra/context/turn-context.ts";
 import { buildMastraChatTools, condenseToolResultForModel } from "../mastra/tools/chat-tools.ts";
@@ -197,6 +200,54 @@ export class MastraChatEngine {
     }
   }
 
+  /**
+   * Resolves an explicit `/skill <name>` directive through the singleton Chat
+   * Agent's native skills (listSkills/getSkill) so Agent-level inline skills and
+   * Workspace SKILL.md skills share one resolution path. Only this explicit
+   * turn-scoped path injects the skill body; normal turns receive only the
+   * native catalog metadata.
+   */
+  private async resolveExplicitChatSkillPrompt(
+    content: string,
+    contextValues: {
+      sessionId: string;
+      modelTier: ChatRequestContextValues["modelTier"];
+      resolved: ChatRequestContextValues["resolved"];
+      pupAutoImage: boolean;
+      enableTools: boolean;
+      codeWorkspace?: MatrixChatWorkspaceEngine;
+    },
+  ): Promise<string | null> {
+    const requestedName = parseSkillDirectiveName(content);
+    if (!requestedName) return null;
+    const requestContext = createTurnRequestContext({
+      ...contextValues,
+      instructions: DEFAULT_CHAT_INSTRUCTIONS,
+    });
+    // Agent skill APIs type RequestContext as unknown-keyed; runtime entries
+    // still match ChatRequestContextValues.
+    const agentContext = requestContext as unknown as RequestContext;
+    let skill = await this.chatAgent.getSkill(requestedName, { requestContext: agentContext });
+    if (!skill) {
+      const listed = await this.chatAgent.listSkills({ requestContext: agentContext });
+      const match = listed.find(
+        (entry) => entry.name.toLowerCase() === requestedName.toLowerCase(),
+      );
+      if (match) {
+        skill = await this.chatAgent.getSkill(match.name, { requestContext: agentContext });
+      }
+    }
+    if (!skill) return null;
+    return [
+      `Explicitly Activated Chat Skill (\`${skill.name}\`):`,
+      `Description: ${skill.description}`,
+      "Follow these skill instructions for this turn:",
+      skill.instructions?.trim() ?? "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
   private async streamMessage(
     session: Session,
     input: SendMessageRequest,
@@ -206,7 +257,6 @@ export class MastraChatEngine {
     codeWorkspace?: MatrixChatWorkspaceEngine,
   ): Promise<void> {
     const task = parseExplicitOpenCodeTask(session.mode, input.content);
-    const workspace = codeWorkspace ?? this.deps.chatWorkspaceEngine;
     const eligible = canDelegateToOpenCode({
       policy: this.deps.config.OPENCODE_DELEGATION,
       hasExecutor: Boolean(executor) && this.deps.config.OPENCODE_ENABLED !== false,
@@ -235,9 +285,17 @@ export class MastraChatEngine {
           : "OpenCode 委派未启用，未执行任务。请检查 OPENCODE_ENABLED 和 OPENCODE_DELEGATION。",
       );
     }
+    const profile = await this.resolveCapabilityProfile(resolved);
     const explicitSkillPrompt =
-      !pupAutoImage && workspace
-        ? await workspace.resolveSkillDirectivePrompt(input.content).catch(() => null)
+      !pupAutoImage && !codeWorkspace
+        ? await this.resolveExplicitChatSkillPrompt(input.content, {
+            sessionId: session.id,
+            modelTier: tier,
+            resolved: { ...resolved, profile },
+            pupAutoImage,
+            enableTools: !pupAutoImage,
+            codeWorkspace,
+          }).catch(() => null)
         : null;
 
     const instructions = buildTurnInstructions({
@@ -271,7 +329,6 @@ export class MastraChatEngine {
       const currentTurnInput: string | Array<{ role: "user"; content: UserContent }> =
         attachmentContent ? [{ role: "user", content: attachmentContent }] : content;
 
-      const profile = await this.resolveCapabilityProfile(resolved);
       const maxOutputTokens = this.maxOutputTokensFor(resolved, profile);
       const toolsets = await buildTurnToolsets({
         deps: {

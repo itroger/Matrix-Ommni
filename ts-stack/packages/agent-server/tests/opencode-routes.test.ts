@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -28,7 +28,10 @@ describe("OpenCode HTTP routes", () => {
     rmSync(rootDir, { recursive: true, force: true });
   });
 
-  function buildTestApp(overrides?: Record<string, string>) {
+  function buildTestApp(
+    overrides?: Record<string, string>,
+    options?: { approved?: boolean; writeError?: Error },
+  ) {
     const now = new Date().toISOString();
     const sessions = new Map<string, Session>([
       [
@@ -62,6 +65,7 @@ describe("OpenCode HTTP routes", () => {
     ]);
 
     const appendedMessages: Array<Record<string, unknown>> = [];
+    const writtenPaths: string[] = [];
     const commandCalls: Array<{ sessionId: string; input: SessionCommandRequest }> = [];
     const skillActivateCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
     const skillResumeCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
@@ -118,7 +122,11 @@ describe("OpenCode HTTP routes", () => {
         encoding: "utf8" as const,
         sizeBytes: 7,
       }),
-      writeFile: async (path: string) => ({ path: join(workspaceDir, path) }),
+      writeFile: async (path: string) => {
+        if (options?.writeError) throw options.writeError;
+        writtenPaths.push(path);
+        return { path: join(workspaceDir, path) };
+      },
       handleCommand: async (session: Session, input: SessionCommandRequest) => {
         commandCalls.push({ sessionId: session.id, input });
       },
@@ -147,7 +155,16 @@ describe("OpenCode HTTP routes", () => {
     });
 
     const app = new Hono();
-    registerOpenCodeRoutes(app, "/api/mastra/matrix", { config, store, opencodeEngine, turns });
+    const approvalGate = {
+      requireApproval: async () => ({ approved: options?.approved ?? true }),
+    };
+    registerOpenCodeRoutes(app, "/api/mastra/matrix", {
+      config,
+      store,
+      opencodeEngine,
+      turns,
+      approvalGate: approvalGate as never,
+    });
 
     const requestJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
       const res = await app.request(`/api/mastra/matrix/${path}`, init);
@@ -159,6 +176,7 @@ describe("OpenCode HTTP routes", () => {
       app,
       requestJson,
       appendedMessages,
+      writtenPaths,
       commandCalls,
       skillActivateCalls,
       skillResumeCalls,
@@ -225,6 +243,7 @@ describe("OpenCode HTTP routes", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         workspace: workspaceDir,
+        sessionId: "code-sess",
         path: "notes.txt",
         content: "hello",
         encoding: "utf8",
@@ -259,7 +278,7 @@ describe("OpenCode HTTP routes", () => {
         await app.request("/api/mastra/matrix/opencode/fs/write", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path: ".env", content: "HACK=1" }),
+          body: JSON.stringify({ sessionId: "code-sess", path: ".env", content: "HACK=1" }),
         })
       ).status,
     ).toBe(403);
@@ -273,6 +292,68 @@ describe("OpenCode HTTP routes", () => {
     expect((await app.request("/api/mastra/matrix/opencode/fs/find")).status).toBe(400);
     expect((await app.request("/api/mastra/matrix/opencode/fs/find?query=a&limit=999")).status).toBe(400);
     expect((await app.request("/api/mastra/matrix/opencode/fs/read")).status).toBe(400);
+  });
+
+  test("unified file policy rejects symlinks/sensitive paths and denied or failed writes leave files intact", async () => {
+    writeFileSync(join(workspaceDir, "keep.txt"), "original");
+    symlinkSync(join(workspaceDir, "README.md"), join(workspaceDir, "readme-link.md"));
+    symlinkSync(join(workspaceDir, ".env"), join(workspaceDir, "env-link.md"));
+
+    const {
+      app,
+      writtenPaths,
+      skillActivateCalls: _unused,
+      skillResumeCalls: _unused2,
+    } = buildTestApp();
+    for (const path of ["readme-link.md", "env-link.md", ".env", "../outside/a.txt"]) {
+      const read = await app.request(
+        `/api/mastra/matrix/opencode/fs/read?workspace=${encodeURIComponent(workspaceDir)}&path=${encodeURIComponent(path)}`,
+      );
+      expect(read.status).toBe(403);
+    }
+    const listLink = await app.request(
+      `/api/mastra/matrix/opencode/fs/list?workspace=${encodeURIComponent(workspaceDir)}&path=readme-link.md`,
+    );
+    expect(listLink.status).toBe(403);
+
+    const readme = await app.request(
+      `/api/mastra/matrix/opencode/fs/read?workspace=${encodeURIComponent(workspaceDir)}&path=README.md`,
+    );
+    expect(readme.status).toBe(200);
+
+    const writeBody = {
+      workspace: workspaceDir,
+      sessionId: "code-sess",
+      path: "keep.txt",
+      content: "changed",
+      encoding: "utf8",
+    };
+    const denied = buildTestApp(undefined, { approved: false });
+    const deniedRes = await denied.app.request("/api/mastra/matrix/opencode/fs/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(writeBody),
+    });
+    expect(deniedRes.status).toBe(403);
+    expect(readFileSync(join(workspaceDir, "keep.txt"), "utf8")).toBe("original");
+    expect(denied.writtenPaths).toEqual([]);
+
+    const missingSession = await app.request("/api/mastra/matrix/opencode/fs/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...writeBody, sessionId: undefined }),
+    });
+    expect(missingSession.status).toBe(400);
+
+    const failed = buildTestApp(undefined, { writeError: new Error("OpenCode remote write failed") });
+    const failedRes = await failed.app.request("/api/mastra/matrix/opencode/fs/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(writeBody),
+    });
+    expect(failedRes.status).toBe(502);
+    expect(readFileSync(join(workspaceDir, "keep.txt"), "utf8")).toBe("original");
+    expect(writtenPaths).toEqual([]);
   });
 
   test("dispatches session.command and session.skill (immediate & resume) on Code sessions", async () => {

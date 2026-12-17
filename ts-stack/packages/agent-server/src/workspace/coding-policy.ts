@@ -56,11 +56,44 @@ export function checkedFile(root: string, path: string) {
   return target;
 }
 
+/**
+ * Validates a directory path for listing. The workspace root itself (`.` or
+ * empty) is allowed; any nested path uses the same protected-path and symlink
+ * checks as `checkedFile`.
+ */
+export function checkedDirectory(root: string, path = ".") {
+  const trimmed = path.trim();
+  if (!trimmed || trimmed === ".") return resolveInsideRoot(root, ".");
+  return checkedFile(root, trimmed);
+}
+
+/** Shared allowlist for native and offline workspace search results. */
+export function filterWorkspaceEntries<T extends { path: string }>(
+  root: string,
+  entries: readonly T[],
+): T[] {
+  return entries.filter((entry) => {
+    const path = entry.path;
+    if (!path || isAbsolute(path)) return false;
+    const parts = path.split(/[\\/]/);
+    if (parts.some(part => !part || part === "." || part === ".." || part.startsWith(".") || part === "node_modules")) {
+      return false;
+    }
+    try {
+      checkedFile(root, path);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export async function approveProjectAction(gate: ApprovalGate, sessionId: string, root: string,
-  toolName: string, args: Record<string, unknown>, signal: AbortSignal) {
+  toolName: string, args: Record<string, unknown>, signal: AbortSignal,
+  engine: "mastra" | "opencode" = "mastra") {
   const payload = { root, ...args };
   const { approved } = await gate.requireApproval({
-    sessionId, engine: "mastra", toolName, riskLevel: "high", payload, signal,
+    sessionId, engine, toolName, riskLevel: "high", payload, signal,
     summary: toolName + " " + JSON.stringify(payload).slice(0, 400),
     scope: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
   });

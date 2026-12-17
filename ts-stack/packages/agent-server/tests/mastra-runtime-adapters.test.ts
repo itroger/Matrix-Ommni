@@ -174,16 +174,20 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     const memoryEngine = {
       saveContextNote: async (note: any) => {
         savedNotes.push(note);
-        return { id: "note-1" };
+        return { id: note.id ?? "note-1" };
       },
+      listThreadMessages: async () => [],
+      listThreadRecentMessages: async () => [],
       listRecentMessages: async () => [],
+      memory: { getWorkingMemory: async () => null },
+      resourceId: "test-resource",
     } as any;
 
     // Case 1: Only Mastra-managed code messages -> should NOT duplicate into @mastra/memory
     const storeMastraOnly = {
       listMessages: async () => [
-        { role: "user", mode: "code", content: "fix bug", metadata: { engine: "mastra" } },
-        { role: "assistant", mode: "code", content: "fixed", metadata: { engine: "mastra" } },
+        { id: "m1", role: "user", mode: "code", content: "fix bug", metadata: { engine: "mastra" } },
+        { id: "m2", role: "assistant", mode: "code", content: "fixed", metadata: { engine: "mastra" } },
       ],
     } as any;
     const bridge1 = new MemoryBridge(storeMastraOnly, bus, memoryEngine);
@@ -193,19 +197,21 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     // Case 2: External OpenCode native command message -> should distill into @mastra/memory
     const storeWithOpenCode = {
       listMessages: async () => [
-        { role: "user", mode: "code", content: "/review src", metadata: { opencodeCommand: { name: "review" } } },
-        { role: "user", mode: "code", content: "/skill check", metadata: { opencodeSkill: { id: "check" } } },
-        { role: "assistant", mode: "code", content: "ran /review", metadata: { engine: "opencode" } },
-        { role: "assistant", mode: "code", content: "mastra reply", metadata: { engine: "mastra" } },
+        { id: "oc1", role: "user", mode: "code", content: "/review src", metadata: { opencodeCommand: { name: "review" } } },
+        { id: "oc2", role: "user", mode: "code", content: "/skill check", metadata: { opencodeSkill: { id: "check" } } },
+        { id: "oc3", role: "assistant", mode: "code", content: "ran /review", metadata: { engine: "opencode" } },
+        { id: "oc4", role: "assistant", mode: "code", content: "mastra reply", metadata: { engine: "mastra" } },
       ],
     } as any;
     const bridge2 = new MemoryBridge(storeWithOpenCode, bus, memoryEngine);
-    await bridge2.syncOnModeSwitch("sess-oc", "code", "chat");
-    expect(savedNotes).toHaveLength(1);
-    expect(savedNotes[0].content).toContain("[user] /review src");
-    expect(savedNotes[0].content).toContain("[user] /skill check");
-    expect(savedNotes[0].content).toContain("ran /review");
-    expect(savedNotes[0].content).not.toContain("mastra reply");
+    const result = await bridge2.syncOnModeSwitch("sess-oc", "code", "chat");
+    expect(result.writtenEntries).toBe(3);
+    expect(savedNotes).toHaveLength(3);
+    const combined = savedNotes.map((note) => note.content).join("\n");
+    expect(combined).toContain("/review src");
+    expect(combined).toContain("/skill check");
+    expect(combined).toContain("ran /review");
+    expect(combined).not.toContain("mastra reply");
   });
 
   it("persistAndCompleteOpenCodeMessage persists and broadcasts via the unified finalizer", async () => {

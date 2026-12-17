@@ -7,7 +7,7 @@ import { PgVector, PostgresStore } from "@mastra/pg";
 import type { CoreConfig, EmbeddingProvider, ModelRouter } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
 import { createMatrixPgVector } from "../mastra/compat/pg-vector.ts";
-import { MatrixOmEventTracker, type OmEvent } from "./mastra-om-events.ts";
+import { MatrixOmEventTracker } from "./mastra-om-events.ts";
 import {
   buildMatrixMemoryInputProcessors,
   buildMatrixMemoryStatus,
@@ -202,7 +202,7 @@ export class MatrixMemoryEngine {
       .filter((hit) => hit.content.length > 0);
   }
 
-  /** Lists recent messages across the resource from `@mastra/memory`. */
+  /** Lists recent messages across the resource from `@mastra/memory` (global memory panel). */
   async listRecentMessages(options?: {
     resourceId?: string;
     limit?: number;
@@ -220,6 +220,28 @@ export class MatrixMemoryEngine {
   }
 
   /**
+   * Lists recent messages scoped to one Mastra thread using native
+   * `Memory.recall({ threadId })`. Used by per-session context bridges so a
+   * shared resource cannot leak another session's transcript into a prompt.
+   */
+  async listThreadRecentMessages(options: {
+    threadId: string;
+    resourceId?: string;
+    limit?: number;
+  }): Promise<MemoryRecallHit[]> {
+    const out = await this.memory.recall({
+      threadId: options.threadId,
+      resourceId: options.resourceId ?? this.resourceId,
+      perPage: options.limit ?? 20,
+      orderBy: { field: "createdAt", direction: "DESC" },
+      threadConfig: { lastMessages: false },
+    });
+    return out.messages
+      .map((msg) => mapMastraMessageToRecallHit(msg))
+      .filter((hit) => hit.content.length > 0);
+  }
+
+  /**
    * Saves an explicit fact, decision, or cross-mode digest into `@mastra/memory`
    * so it is persisted and indexed into semantic recall embeddings.
    */
@@ -227,6 +249,8 @@ export class MatrixMemoryEngine {
     sessionId?: string | null;
     /** Explicit Mastra thread id; takes precedence over `sessionId`. */
     threadId?: string | null;
+    /** Deterministic id used by idempotent bridge writers; user notes keep random UUIDs. */
+    id?: string;
     content: string;
     kind?: MemoryRecallHit["kind"];
     sourceMode?: MemoryRecallHit["sourceMode"];
@@ -236,7 +260,7 @@ export class MatrixMemoryEngine {
     const threadId =
       input.threadId ?? input.sessionId ?? DEFAULT_WORKING_MEMORY_THREAD_ID;
     await this.ensureThread(threadId, this.resourceId);
-    const id = crypto.randomUUID();
+    const id = input.id ?? crypto.randomUUID();
     const kind = input.kind ?? "fact";
     const sourceMode = input.sourceMode ?? "chat";
 
@@ -329,6 +353,7 @@ export class MatrixMemoryEngine {
       content: string;
       createdAt: string;
       contextNote: boolean;
+      metadata: Record<string, unknown>;
     }>
   > {
     const existing = await this.memory
@@ -341,16 +366,27 @@ export class MatrixMemoryEngine {
       perPage: false,
       orderBy: { field: "createdAt", direction: "ASC" },
     });
-    return messages.map((message) => ({
-      id: message.id,
-      role: message.role,
-      content: extractMastraMessageText(message),
-      createdAt:
-        message.createdAt instanceof Date
-          ? message.createdAt.toISOString()
-          : String(message.createdAt),
-      contextNote: isMemoryContextNote(message),
-    }));
+    return messages.map((message) => {
+      const rawMeta =
+        message.content &&
+        typeof message.content === "object" &&
+        "metadata" in message.content &&
+        message.content.metadata &&
+        typeof message.content.metadata === "object"
+          ? (message.content.metadata as Record<string, unknown>)
+          : {};
+      return {
+        id: message.id,
+        role: message.role,
+        content: extractMastraMessageText(message),
+        createdAt:
+          message.createdAt instanceof Date
+            ? message.createdAt.toISOString()
+            : String(message.createdAt),
+        contextNote: isMemoryContextNote(message),
+        metadata: rawMeta,
+      };
+    });
   }
 
   /**
@@ -400,11 +436,4 @@ export class MatrixMemoryEngine {
     });
   }
 
-  /**
-   * Translates and records any `data-om-*` Observational Memory stream chunk
-   * via `@mastra/core/memory/om-events` (`omEventFromChunk`).
-   */
-  processOmStreamChunk(chunk: unknown, fallbackThreadId?: string): OmEvent | undefined {
-    return this.omEvents.processChunk(chunk, fallbackThreadId);
-  }
 }

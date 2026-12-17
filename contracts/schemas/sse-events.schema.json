@@ -247,7 +247,12 @@
       "properties": {
         "fromMode": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
         "toMode": { "$ref": "interaction.schema.json#/$defs/InteractionMode" },
-        "entriesSynced": { "type": "integer", "minimum": 0 }
+        "entriesSynced": { "type": "integer", "minimum": 0 },
+        "writtenEntries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of OpenCode bridge notes written by this sync. Older servers omit this field; entriesSynced remains the cross-mode context read count."
+        }
       }
     },
     "HeartbeatPayload": {

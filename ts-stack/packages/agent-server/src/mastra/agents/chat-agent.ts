@@ -1,4 +1,5 @@
 import { Agent } from "@mastra/core/agent";
+import type { RequestContext } from "@mastra/core/request-context";
 import type { Tool } from "@mastra/core/tools";
 import type { CoreConfig, ModelRouter } from "@matrix-agent/core-infra";
 import { buildMatrixBackgroundTasksPrompt } from "../../background-tasks/mastra-background-tasks.ts";
@@ -35,6 +36,15 @@ export type MatrixChatAgent = Agent<
   ChatRequestContextValues
 >;
 
+function requestAllowsTools(
+  requestContext: RequestContext<ChatRequestContextValues> | undefined,
+): boolean {
+  if (!requestContext) return false;
+  if (requestContext.get("pupAutoImage") || !requestContext.get("enableTools")) return false;
+  const resolved = requestContext.get("resolved");
+  return resolved?.profile?.supportsTools !== false;
+}
+
 /**
  * Creates the singleton Mastra Chat Agent. Per-turn state (model, instructions,
  * workspace, tools, processors) is resolved dynamically from `RequestContext`
@@ -55,12 +65,6 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
         return base;
       }
       const parts = [base];
-      const skillsAddendum = requestContext?.get("codeWorkspace")
-        ? undefined
-        : deps.chatWorkspaceEngine?.buildInlineSkillsPrompt();
-      if (skillsAddendum) {
-        parts.push(skillsAddendum);
-      }
       const bgPrompt = deps.backgroundTaskTools
         ? buildMatrixBackgroundTasksPrompt(deps.backgroundTaskTools)
         : "";
@@ -69,12 +73,22 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       }
       return parts.join("\n\n");
     },
+    // Native Agent dynamic skills supply Matrix's runtime-registered inline
+    // skills; Mastra merges them with Workspace SKILL.md discovery (agent-level
+    // wins on conflicts) and injects only catalog metadata unless a skill is
+    // explicitly activated. The resolver is needed because registration is
+    // mutable at runtime and Chat skills must not leak into Code/image/no-tool turns.
+    skills: ({ requestContext }) => {
+      if (!requestContext || !requestAllowsTools(requestContext)) return [];
+      if (requestContext.get("codeWorkspace")) return [];
+      return deps.chatWorkspaceEngine?.getInlineSkills() ?? [];
+    },
     model: ({ requestContext }) =>
       requestContext?.get("resolved")?.model ??
       deps.modelRouter.resolve("local", "chat").model,
     tools: ({ requestContext }) => {
       if (!requestContext) return {};
-      if (requestContext.get("pupAutoImage") || !requestContext.get("enableTools")) {
+      if (!requestAllowsTools(requestContext)) {
         return {};
       }
       const resolved =
@@ -149,8 +163,10 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
     ...(deps.voiceEngine ? { voice: deps.voiceEngine.getVoice() } : {}),
     ...(deps.chatWorkspaceEngine
       ? {
-          workspace: ({ requestContext }) =>
-            (requestContext?.get("codeWorkspace") ?? deps.chatWorkspaceEngine)?.getWorkspace(),
+          workspace: ({ requestContext }) => {
+            if (requestContext && !requestAllowsTools(requestContext)) return undefined;
+            return (requestContext?.get("codeWorkspace") ?? deps.chatWorkspaceEngine)?.getWorkspace();
+          },
         }
       : {}),
   });

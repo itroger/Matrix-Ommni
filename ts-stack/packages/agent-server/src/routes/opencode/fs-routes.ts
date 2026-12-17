@@ -1,7 +1,12 @@
-import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
 import { OpenCodeFsWriteRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
-import { checkedFile, withProjectWrite } from "../../workspace/coding-policy.ts";
+import {
+  approveProjectAction,
+  checkedDirectory,
+  checkedFile,
+  filterWorkspaceEntries,
+  withProjectWrite,
+} from "../../workspace/coding-policy.ts";
 import { readJsonBody } from "../request-validation.ts";
 import { classifyOpenCodeErrorStatus, type OpenCodeRouteContext } from "./shared.ts";
 
@@ -15,7 +20,7 @@ export function registerOpenCodeFsRoutes(
   basePath: string,
   ctx: OpenCodeRouteContext,
 ): void {
-  const { opencodeEngine, resolveWorkspace, defaultWorkspace } = ctx;
+  const { store, opencodeEngine, resolveWorkspace, defaultWorkspace } = ctx;
 
   app.get(`${basePath}/opencode/fs/find`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
@@ -45,14 +50,15 @@ export function registerOpenCodeFsRoutes(
       }
       limit = parsedLimit;
     }
+    const workspace = ws.workspace ?? defaultWorkspace;
     try {
       const entries = await opencodeEngine.findFiles({
         query,
         ...(rawType ? { type: rawType as "file" | "directory" } : {}),
         ...(limit !== undefined ? { limit } : {}),
-        workspacePath: ws.workspace ?? defaultWorkspace,
+        workspacePath: workspace,
       });
-      return c.json({ entries });
+      return c.json({ entries: filterWorkspaceEntries(workspace, entries) });
     } catch (err) {
       const status = classifyOpenCodeErrorStatus(err);
       return c.json(
@@ -71,9 +77,9 @@ export function registerOpenCodeFsRoutes(
     const rawPath = c.req.query("path")?.trim();
     if (rawPath) {
       try {
-        resolveInsideRoot(workspace, rawPath);
+        checkedDirectory(workspace, rawPath);
       } catch {
-        return c.json({ error: "Path escapes the active workspace" }, 403);
+        return c.json({ error: "Path is protected or escapes the active workspace" }, 403);
       }
     }
     try {
@@ -81,7 +87,7 @@ export function registerOpenCodeFsRoutes(
         ...(rawPath ? { path: rawPath } : {}),
         workspacePath: workspace,
       });
-      return c.json({ entries });
+      return c.json({ entries: filterWorkspaceEntries(workspace, entries) });
     } catch (err) {
       const status = classifyOpenCodeErrorStatus(err);
       return c.json(
@@ -101,14 +107,10 @@ export function registerOpenCodeFsRoutes(
     if (!rawPath) {
       return c.json({ error: "path query parameter is required" }, 400);
     }
-    let resolvedPath: string;
     try {
-      resolvedPath = resolveInsideRoot(workspace, rawPath);
+      checkedFile(workspace, rawPath);
     } catch {
-      return c.json({ error: "Path escapes the active workspace" }, 403);
-    }
-    if (isSensitiveFilePath(rawPath) || isSensitiveFilePath(resolvedPath)) {
-      return c.json({ error: "Access to sensitive files is not permitted" }, 403);
+      return c.json({ error: "Path is protected or escapes the active workspace" }, 403);
     }
     try {
       const file = await opencodeEngine.readFile(rawPath, workspace);
@@ -134,14 +136,10 @@ export function registerOpenCodeFsRoutes(
       return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
     }
     const workspace = ws.workspace ?? defaultWorkspace;
-    let resolvedPath: string;
     try {
-      resolvedPath = resolveInsideRoot(workspace, parsed.data.path);
+      checkedFile(workspace, parsed.data.path);
     } catch {
-      return c.json({ error: "Path escapes the active workspace" }, 403);
-    }
-    if (isSensitiveFilePath(parsed.data.path) || isSensitiveFilePath(resolvedPath)) {
-      return c.json({ error: "Writing sensitive files is not permitted" }, 403);
+      return c.json({ error: "Path is protected or escapes the active workspace" }, 403);
     }
     const byteLength = Buffer.byteLength(
       parsed.data.content,
@@ -151,6 +149,29 @@ export function registerOpenCodeFsRoutes(
       return c.json(
         { error: `File payload exceeds maximum allowed size of ${MAX_FS_WRITE_BYTES} bytes` },
         400,
+      );
+    }
+    const sessionId = parsed.data.sessionId ?? c.req.query("sessionId")?.trim();
+    if (!sessionId) {
+      return c.json({ error: "sessionId is required for approved workspace writes" }, 400);
+    }
+    if (!ctx.approvalGate || !(await store.getSession(sessionId))) {
+      return c.json({ error: "Approval gate or session unavailable" }, 403);
+    }
+    try {
+      await approveProjectAction(
+        ctx.approvalGate,
+        sessionId,
+        workspace,
+        "opencode_fs_write",
+        { path: parsed.data.path, encoding: parsed.data.encoding, byteLength },
+        c.req.raw.signal,
+        "opencode",
+      );
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Workspace write declined" },
+        403,
       );
     }
     try {

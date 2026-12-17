@@ -513,13 +513,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
     });
     const client = await this.resolveClient();
     const opencodeSessionId = await ensurePersistentRemoteSession(
-      {
-        store: this.deps.store,
-        ensuredSessions: {
-          get: (remoteId) => this.ensuredSessions.get(remoteId),
-          set: (remoteId, state) => this.touchEnsuredSession(remoteId, state),
-        },
-      },
+      this.persistentTurnContext(),
       client,
       session,
       workspacePath,

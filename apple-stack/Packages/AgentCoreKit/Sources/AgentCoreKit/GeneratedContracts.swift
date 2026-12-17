@@ -2275,15 +2275,20 @@ public struct MemorySyncedPayload: Codable, Hashable, Sendable, Equatable {
     public let fromMode: InteractionMode
     public let toMode: InteractionMode
     public let entriesSynced: Int
+    /// Number of OpenCode bridge notes written by this sync. Older servers omit this field; entriesSynced remains the cross-mode context read count.
+
+    public let writtenEntries: Int?
 
     public init(
         fromMode: InteractionMode,
         toMode: InteractionMode,
-        entriesSynced: Int
+        entriesSynced: Int,
+        writtenEntries: Int? = nil
     ) {
         self.fromMode = fromMode
         self.toMode = toMode
         self.entriesSynced = entriesSynced
+        self.writtenEntries = writtenEntries
     }
 }
 

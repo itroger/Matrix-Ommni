@@ -1,5 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { Mastra } from "@mastra/core";
+import type { RequestContext } from "@mastra/core/request-context";
 import type { Hono } from "hono";
 import {
   expandUserPath,
@@ -7,6 +9,7 @@ import {
   isInsideAllowedRoots,
   type CoreConfig,
 } from "@matrix-agent/core-infra";
+import { createTurnRequestContext } from "../mastra/context/turn-context.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 
@@ -14,6 +17,8 @@ export interface WorkspaceRoutesDeps {
   config: CoreConfig;
   mcpHub: MatrixMCPHub;
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
+  /** Unified Mastra runtime; the `matrixChat` Agent owns native skill discovery. */
+  mastra?: Mastra;
 }
 
 /**
@@ -24,7 +29,7 @@ export interface WorkspaceRoutesDeps {
  * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`).
  */
 export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: WorkspaceRoutesDeps): void {
-  const { config, mcpHub, chatWorkspaceEngine } = deps;
+  const { config, mcpHub, chatWorkspaceEngine, mastra } = deps;
 
   // The browser may only traverse $HOME by default. Deployments that keep
   // projects elsewhere can add roots through OMNI_WORKSPACE_ROOTS.
@@ -160,9 +165,36 @@ export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: Works
     return c.json({ servers: mcpHub.listServers() });
   });
 
-  if (chatWorkspaceEngine) {
+  if (chatWorkspaceEngine || mastra) {
     app.get(`${basePath}/chat/workspace/skills`, async (c) => {
-      const skills = await chatWorkspaceEngine.listSkills();
+      const agent = mastra?.getAgent("matrixChat");
+      if (!agent) return c.json({ mode: "chat-only", skills: [] });
+      await chatWorkspaceEngine?.ensureInitialized().catch(() => {});
+      const requestContext = createTurnRequestContext({
+        sessionId: "workspace-skills",
+        modelTier: "local",
+        resolved: {
+          provider: "mlx",
+          modelId: "workspace-skills",
+          isLocal: true,
+          model: {} as never,
+        },
+        instructions: "",
+        pupAutoImage: false,
+        enableTools: true,
+      });
+      const listed = await agent.listSkills({
+        requestContext: requestContext as unknown as RequestContext,
+      });
+      const skills = listed.map((skill) => {
+        const inline = skill.path.startsWith("inline/");
+        return {
+          name: skill.name,
+          description: skill.description,
+          source: inline ? ("inline" as const) : ("workspace" as const),
+          ...(inline ? {} : { path: skill.path }),
+        };
+      });
       return c.json({ mode: "chat-only", skills });
     });
   }

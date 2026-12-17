@@ -178,7 +178,7 @@ export class MastraTurnStreamAdapter {
         if (signal?.aborted) break;
 
         // Translate & record Observational Memory `data-om-*` chunks via @mastra/core/memory/om-events
-        memoryEngine.processOmStreamChunk?.(part, sessionId);
+        memoryEngine.omEvents?.processChunk(part, sessionId);
 
         const event = normalizeMastraStreamChunk(part);
         if (!event) continue;

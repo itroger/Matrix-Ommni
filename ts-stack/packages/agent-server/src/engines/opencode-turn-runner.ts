@@ -283,6 +283,7 @@ async function runOpenCodeTurnInternal(
 
   let executionError: Error | null = null;
   let promptError: unknown = null;
+  let promptSettled = false;
   let interrupted = false;
   let endTimer: ReturnType<typeof setTimeout> | undefined;
   let usage: { promptTokens: number; completionTokens: number } | undefined;
@@ -762,15 +763,32 @@ async function runOpenCodeTurnInternal(
         ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
       }, { signal: combinedSignal });
     }
-    void promptPromise.catch((err) => {
-      promptError = err;
-      streamController.abort();
-    });
+    void promptPromise.then(
+      () => {
+        promptSettled = true;
+      },
+      (err) => {
+        promptSettled = true;
+        promptError = err;
+        streamController.abort();
+      },
+    );
 
     while (!streamController.signal.aborted) {
       const next = await iterator.next();
       if (next.done) break;
       handleEvent(next.value as { type?: string; data?: Record<string, unknown> });
+    }
+
+    // The SSE stream closed without an idle/completion signal while the
+    // submitted prompt is still pending: treat it as a disconnect instead of
+    // waiting forever, and interrupt the remote session so it cannot keep
+    // running unobserved.
+    if (!streamController.signal.aborted && !promptSettled) {
+      void client.session
+        .interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) })
+        .catch(() => {});
+      throw new Error("OpenCode event stream disconnected before the turn completed");
     }
 
     await promptPromise;

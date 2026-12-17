@@ -9,7 +9,7 @@ import { loadCoreConfig, ModelRouter } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
-import { MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
+import { createSkill, MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type { CodingExecutor } from "../src/engines/coding-executor.ts";
@@ -351,6 +351,89 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
       }
     }, 160000);
   }
+
+  test("native skills inject catalog metadata only, explicit /skill loads target body once, and mode gates stay intact", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-skills-"));
+    const workspace = new MatrixChatWorkspaceEngine({
+      basePath: root,
+      allowedRoots: [root],
+      enableSandbox: false,
+      inlineSkills: [
+        createSkill({
+          name: "alpha-skill",
+          description: "Alpha discovery description",
+          instructions: "SKILL_BODY_ALPHA_MARKER should only appear when explicitly selected.",
+        }),
+        createSkill({
+          name: "beta-skill",
+          description: "Beta discovery description",
+          instructions: "SKILL_BODY_BETA_MARKER follow the beta checklist.",
+        }),
+      ],
+    });
+    try {
+      const { engine, records } = createTestHarness({ delegation: "off", workspace });
+      const session = makeSession("session-skills", "local");
+
+      await engine.handleMessage(session, { platform: "cli", content: "hello" }, "skills-normal");
+      const normalPrompt = records[0]!.promptText;
+      expect(normalPrompt).toContain("alpha-skill");
+      expect(normalPrompt).toContain("Beta discovery description");
+      expect(normalPrompt).not.toContain("SKILL_BODY_ALPHA_MARKER");
+      expect(normalPrompt).not.toContain("SKILL_BODY_BETA_MARKER");
+      expect(records[0]!.toolNames).toContain("skill");
+
+      // Explicit directive is case-insensitive and activates only the target body once.
+      await engine.handleMessage(
+        session,
+        { platform: "cli", content: "/skill BETA-skill summarize" },
+        "skills-explicit",
+      );
+      const explicitPrompt = records[1]!.promptText;
+      expect(explicitPrompt).toContain("Explicitly Activated Chat Skill (`beta-skill`)");
+      expect(explicitPrompt.split("SKILL_BODY_BETA_MARKER").length - 1).toBe(1);
+      expect(explicitPrompt).not.toContain("SKILL_BODY_ALPHA_MARKER");
+
+      // Next ordinary turn does not force the previous skill body again.
+      await engine.handleMessage(session, { platform: "cli", content: "follow up" }, "skills-next");
+      const nextPrompt = records[2]!.promptText;
+      expect(nextPrompt).not.toContain("SKILL_BODY_BETA_MARKER");
+      expect(nextPrompt).not.toContain("Explicitly Activated Chat Skill");
+
+      // Unknown skill directive is a no-op and does not throw.
+      await engine.handleMessage(
+        session,
+        { platform: "cli", content: "/skill missing-skill hi" },
+        "skills-unknown",
+      );
+      expect(records[3]!.promptText).not.toContain("Explicitly Activated Chat Skill");
+
+      // Image mode exposes no skill tools and no skill bodies/catalog.
+      await engine.handleMessage(
+        session,
+        { platform: "cli", content: "draw a lake", turnMode: "image" },
+        "skills-image",
+      );
+      expect(records[4]!.toolNames).toHaveLength(0);
+      expect(records[4]!.promptText).not.toContain("SKILL_BODY_ALPHA_MARKER");
+      expect(records[4]!.promptText).not.toContain("SKILL_BODY_BETA_MARKER");
+      expect(records[4]!.promptText).not.toContain("alpha-skill");
+
+      // Code mode uses its own workspace and does not expose Chat inline skills.
+      await engine.handleMessage(
+        { ...session, mode: "code", workspacePath: root },
+        { platform: "cli", content: "inspect the repo" },
+        "skills-code",
+      );
+      const codeRecord = records[5]!;
+      expect(codeRecord.promptText).not.toContain("SKILL_BODY_BETA_MARKER");
+      expect(codeRecord.promptText).not.toContain("Alpha discovery description");
+      expect(codeRecord.toolNames).not.toContain("skill");
+    } finally {
+      await workspace.destroy();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   test.skipIf(process.env.MATRIX_LIVE_MLX !== "1")("live MLX resolves a definition through Mastra and LSP", async () => {
     const root = mkdtempSync(join(tmpdir(), "matrix-live-"));

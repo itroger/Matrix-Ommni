@@ -931,7 +931,8 @@ export type ApprovalResolvedPayload = z.infer<typeof ApprovalResolvedPayloadSche
 export const MemorySyncedPayloadSchema = z.object({
   "fromMode": InteractionModeSchema,
   "toMode": InteractionModeSchema,
-  "entriesSynced": z.number().int().min(0)
+  "entriesSynced": z.number().int().min(0),
+  "writtenEntries": z.number().int().min(0).optional()
 });
 export type MemorySyncedPayload = z.infer<typeof MemorySyncedPayloadSchema>;
 
