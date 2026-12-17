@@ -41,11 +41,11 @@ opencode_ready() {
 
 echo "◈ Matrix Agent — One-Click Stack Startup (CLI + Web + macOS)"
 
-# 1. PostgreSQL 16
+# 1. PostgreSQL 19
 if command -v pg_isready >/dev/null 2>&1; then
   if ! pg_isready -q 2>/dev/null; then
-    echo "  [0/6] Starting PostgreSQL 16..."
-    brew services start postgresql@16 >/dev/null 2>&1 || true
+    echo "  [0/6] Starting PostgreSQL 19..."
+    brew services start postgresql@19 >/dev/null 2>&1 || true
     for _ in $(seq 1 15); do
       pg_isready -q 2>/dev/null && break
       sleep 1

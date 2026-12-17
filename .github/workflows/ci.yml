@@ -118,13 +118,13 @@ jobs:
         run: bun run build
 
   postgres-integration:
-    name: PostgreSQL 16 + pgvector integration tests
+    name: PostgreSQL 19 + pgvector integration tests
     runs-on: macos-15
     defaults:
       run:
         working-directory: ts-stack
     env:
-      PG_BIN_DIR: /opt/homebrew/opt/postgresql@16/bin
+      PG_BIN_DIR: /opt/homebrew/opt/postgresql@19/bin
       PG_DATABASE: omni_agent_ci
     steps:
       - uses: actions/checkout@v4
@@ -133,25 +133,25 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Install PostgreSQL 16 + pgvector
-        run: brew install postgresql@16 pgvector
+      - name: Install PostgreSQL 19 + pgvector
+        run: brew install postgresql@19 pgvector
 
       # The Homebrew pgvector bottle may target a newer PostgreSQL than 16.
-      # Build it from source against postgresql@16 when the control file is
+      # Build it from source against postgresql@19 when the control file is
       # missing (mirrors infra/scripts/bootstrap-macos.sh).
-      - name: Build pgvector for PostgreSQL 16 (fallback)
+      - name: Build pgvector for PostgreSQL 19 (fallback)
         run: |
-          EXT_DIR="/opt/homebrew/opt/postgresql@16/share/postgresql@16/extension"
+          EXT_DIR="$(/opt/homebrew/opt/postgresql@19/bin/pg_config --sharedir)/extension"
           if [ ! -f "$EXT_DIR/vector.control" ]; then
-            git clone --depth 1 --branch v0.8.0 https://github.com/pgvector/pgvector.git /tmp/pgvector-build
-            make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@16/bin/pg_config
-            make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@16/bin/pg_config install
+            git clone --depth 1 --branch v1.0.0 https://github.com/pgvector/pgvector.git /tmp/pgvector-build
+            make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@19/bin/pg_config
+            make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@19/bin/pg_config install
           fi
 
       - name: Start PostgreSQL
         run: |
           export PATH="$PG_BIN_DIR:$PATH"
-          brew services start postgresql@16
+          brew services start postgresql@19
           for i in $(seq 1 30); do
             pg_isready -q && break
             sleep 1

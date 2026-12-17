@@ -23,7 +23,7 @@
   - **执行状态**：四端区分排队、审批、问答、代码分析、编辑、命令执行与委派；原生编辑的有界统一补丁通过 `code.diff` 推送并随回复保存。
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
   - **Chat 内核（Mastra 全栈能力）**：
-    - **Native Runtime + Memory**：真实 `Mastra` + `Agent.stream()` 运行时，内置持久化 `Working Memory`（用户画像）与 PostgreSQL 16 `pgvector`（2304 维本地嵌入）跨会话语义召回，提供 `memory_update_working_memory` / `memory_save_fact` / `memory_recall` 原生工具。
+    - **Native Runtime + Memory**：真实 `Mastra` + `Agent.stream()` 运行时，内置持久化 `Working Memory`（用户画像）与 PostgreSQL 19 `pgvector`（2304 维本地嵌入）跨会话语义召回，提供 `memory_update_working_memory` / `memory_save_fact` / `memory_recall` 原生工具。
     - **vNext Workflows（`suspend/resume`）**：基于 `createWorkflow` / `createStep` 实现 `daily-briefing`（并行采集日历/Notes/记忆/Git → 生成晨报 → 挂起等待人工确认写入 Apple Notes）与 `workspace-audit`（项目架构与健康度巡检）。
     - **本地知识库 RAG（`@mastra/rag`）**：使用 `MDocument` 切片 + SHA-256 增量去重 + `pgvector` 混合语义/关键词检索，支持单文件、目录递归与纯文本入库。
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
@@ -69,7 +69,7 @@
 │   ├── macOS-App/                  # 主窗口 + NSPanel 悬浮窗 + .app 产物 (dist/Matrix Agent.app)
 │   └── iOS-App/                    # 语音输入、锁屏审批通知、ActivityKit 灵动岛
 └── infra/
-    ├── postgres/001_init.sql       # PostgreSQL 16 + pgvector 初始化脚本
+    ├── postgres/001_init.sql       # PostgreSQL 19 + pgvector 初始化脚本
     ├── launchd/                    # macOS launchd 后台守护配置
     └── scripts/                    # 环境引导、全栈启停、服务端重启、macOS .app 打包脚本
 ```
@@ -81,7 +81,7 @@
 ### 1. 初始化环境与数据库
 
 ```bash
-# 安装基础依赖（Homebrew、Bun、PostgreSQL 16 + pgvector、构建 MLX Swift 服务；FLUX 3 图片服务可选安装 mlx-vlm）
+# 安装基础依赖（Homebrew、Bun、PostgreSQL 19 + pgvector、构建 MLX Swift 服务；FLUX 3 图片服务可选安装 mlx-vlm）
 ./infra/scripts/bootstrap-macos.sh
 
 # 单独构建 / 更新原生 MLX Swift 推理服务（文本 :8080 / VLM :8083 / 嵌入 :8081）
@@ -90,7 +90,7 @@
 # 配置环境变量（填写 DATABASE_URL、DEEPSEEK_API_KEY 等）
 cp .env.example .env
 
-# 初始化 PostgreSQL 16 + pgvector 表结构
+# 初始化 PostgreSQL 19 + pgvector 表结构
 psql "$DATABASE_URL" -f infra/postgres/001_init.sql
 
 # 安装 TypeScript Monorepo 依赖

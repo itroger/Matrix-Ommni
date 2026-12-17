@@ -270,7 +270,7 @@ function StatusDialog() {
           Gateway: <Tone fg={t().primary}>{app.client.baseUrl}</Tone> ({app.connectionState()})
         </text>
         <text fg={t().textMuted}>
-          PostgreSQL 16 + pgvector:{" "}
+          PostgreSQL 19 + pgvector:{" "}
           <Tone fg={h()?.services.postgres.ok ? t().success : t().error}>
             {h()?.services.postgres.ok ? "● Connected" : "● Offline"}
           </Tone>

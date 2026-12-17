@@ -1,5 +1,5 @@
 -- ============================================================================
--- Matrix Agent PostgreSQL 16 + pgvector Initialization Schema
+-- Matrix Agent PostgreSQL 19 + pgvector Initialization Schema
 -- Cross-device session mapping + unified timeline + approval audit log
 --
 -- NOTE: Long-term memory / workflow snapshots / eval runs / telemetry spans are

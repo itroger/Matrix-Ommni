@@ -25,7 +25,7 @@ flowchart LR
     OpenCode["OpenCodeV2Engine (optional)"]
   end
 
-  subgraph Storage["PostgreSQL 16 + pgvector"]
+  subgraph Storage["PostgreSQL 19 + pgvector"]
     MatrixDB["Matrix Tables (sessions, messages, approval_requests, rag_documents, push_devices)"]
     MastraDB["Mastra @mastra/pg (threads, memory, workflows, scores, datasets, schedules, traces)"]
   end

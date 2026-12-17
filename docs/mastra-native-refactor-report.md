@@ -22,7 +22,7 @@ flowchart TD
     Wrappers --> MastraCore["Mastra Core Runtime (@mastra/core@1.89.0)"]
     CustomStream --> MastraCore
     MastraServer --> MastraCore
-    MastraCore --> PG["PostgreSQL 16 + pgvector"]
+    MastraCore --> PG["PostgreSQL 19 + pgvector"]
 ```
 
 ### 重构后（Mastra First 原生架构）

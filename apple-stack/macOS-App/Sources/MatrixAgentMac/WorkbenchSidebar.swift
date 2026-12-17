@@ -222,9 +222,9 @@ extension MainWorkbenchView {
                     color: store.health?.services.mlxLocal.ok == true ? palette.sage : palette.inkDim,
                     text: store.health?.services.mlxLocal.ok == true ? "online" : "standby"
                 )
-                // Web parity: PG16 shows crimson when the database is down.
+                // Web parity: PG19 shows crimson when the database is down.
                 statusRow(
-                    label: "PG16",
+                    label: "PG19",
                     color: store.health?.services.postgres.ok == true ? palette.sage : palette.crimson,
                     text: store.health?.services.postgres.ok == true ? "online" : "offline"
                 )

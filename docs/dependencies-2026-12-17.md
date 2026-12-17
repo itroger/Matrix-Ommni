@@ -4,7 +4,7 @@
 
 ## 升级顺序
 
-1. **优先修复 pgvector**。本地 matrix 和 omni_agent 的 installed_version 均为 0.8.0。Homebrew 安装的 0.8.7_1 没有反映在 PostgreSQL 16 的扩展目录。按 [官方安全公告](https://www.postgresql.org/about/news/pgvector-082-released-3245/)，0.8.2 修复并行构建 HNSW 索引的缓冲区溢出。建议先在备份副本用 PG16 对应的 0.8.7 测试升级，核验扩展版本、向量检索和索引，再更新两库与 infra/scripts/bootstrap-macos.sh 第 43 行的回退版本。1.0 单独评估。
+1. **优先修复 pgvector**。本地 matrix 和 omni_agent 的 installed_version 均为 0.8.0。Homebrew 安装的 0.8.7_1 没有反映在 PostgreSQL 19 的扩展目录。按 [官方安全公告](https://www.postgresql.org/about/news/pgvector-082-released-3245/)，0.8.2 修复并行构建 HNSW 索引的缓冲区溢出。建议先在备份副本用 PG19 对应的 0.8.7 测试升级，核验扩展版本、向量检索和索引，再更新两库与 infra/scripts/bootstrap-macos.sh 第 43 行的回退版本。1.0 单独评估。
 2. **近期维护**。Python 先在隔离环境验证 3.13.18 并锁定依赖。Mastra 先测 pg 和 evals 补丁，再测 memory 1.44.0。保留 core 和 zod 的 overrides，执行 mastra:compat，验证历史会话、向量写入与召回、评分，并复查 MatrixPgVector、MatrixTokenLimiter 是否仍需保留。更新 Vite、Turbo、Node 和 React 类型补丁，跑 typecheck、测试和双端构建。
 3. **成组验证**。OpenCode CLI 与客户端同步到 2.6.0，测试服务发现、流式事件、审批和取消。OpenTUI 两包同步升级，测试键盘和终端布局。Streamdown 与数学、图表插件一起测 Web 和 WebView。先单测 mlx-vlm 的 FLUX 3 出图，再升级 FastAPI、Pydantic 和 Uvicorn，验证接口和错误响应。
 4. **暂缓跨代升级**。当前 @mastra/hono 要求 hono ^4.13.5，@opentui/solid 要求 solid-js ^1.9.12。AI SDK 三包跨两个主版本，需联测本地模型与工具调用。TypeScript 先用 6.0.3 验证 Node、Bun 类型、语音发送和 LSP Worker，再评估 7。swift-huggingface 1.x 超出现有 SwiftPM 范围。其余小版更新按功能需要排期，传递依赖优先由上游包带动。
@@ -20,7 +20,7 @@ npm 直接版本来自 9 份清单对应的本机安装并与 bun.lock 核对。
 |依赖与来源|当前|上游最新|声明或来源|
 |---|---|---|---|
 |[pgvector](https://github.com/pgvector/pgvector/tags)|0.8.0|**1.0.0**|两个数据库均为 0.8.0，Homebrew 另装 0.8.7_1|
-|[PostgreSQL](https://formulae.brew.sh/formula/postgresql@19)|16.16|**19.0**|16 分支已最新|
+|[PostgreSQL](https://formulae.brew.sh/formula/postgresql@19)|19.0|19.0|19 分支已最新|
 |[OpenCode v2](https://www.npmjs.com/package/@opencode/cli)|2.5.1|**2.6.0**|对照 @opencode/cli|
 |[Python](https://formulae.brew.sh/formula/python@3.13)|3.13.5|**3.15.3**|项目 ≥3.11 且 <3.14，建议 3.13.18|
 |[uv](https://pypi.org/project/uv/)|未找到|**0.13.17**|可选|

@@ -80,4 +80,4 @@ Script: `bun run ts-stack/scripts/benchmark-mlx.ts --json`
      - `idx_messages_pending_turns` (tiny partial index on `turnState IN ('queued', 'running')`) — instant startup crash recovery without full table scan.
      - `idx_rag_documents_updated_at (updated_at DESC)` — RAG catalog listing.
    - Enabled native `@mastra/pg` `PgVector` `metadataIndexes: ["documentId", "source", "ingestVersion"]` in `MatrixRagEngine.ensureVectorIndex()`.
-5. **Live `EXPLAIN ANALYZE`**: **Unmeasured** (PostgreSQL :5432 offline in sandbox); apply `002_phase3_perf_indexes.sql` against local PostgreSQL 16 and inspect query plans with `EXPLAIN (ANALYZE, BUFFERS)`.
+5. **Live `EXPLAIN ANALYZE`**: **Unmeasured** (PostgreSQL :5432 offline in sandbox); apply `002_phase3_perf_indexes.sql` against local PostgreSQL 19 and inspect query plans with `EXPLAIN (ANALYZE, BUFFERS)`.

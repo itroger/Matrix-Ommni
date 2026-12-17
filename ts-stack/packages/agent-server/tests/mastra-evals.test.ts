@@ -93,7 +93,7 @@ function createMockJudgeModel(overrides?: {
     } else if (hasField("claims") && !hasField("verdicts")) {
       // Faithfulness / Hallucination preprocess step
       payload = {
-        claims: ["PostgreSQL 16 uses pgvector HNSW for 2304-dim embeddings."],
+        claims: ["PostgreSQL 19 uses pgvector HNSW for 2304-dim embeddings."],
       };
     } else if (hasField("results")) {
       // AnswerRelevancy OR Bias analyze step
@@ -129,7 +129,7 @@ function createMockJudgeModel(overrides?: {
         payload = {
           verdicts: [
             {
-              statement: "PostgreSQL 16 uses pgvector HNSW for 2304-dim embeddings.",
+              statement: "PostgreSQL 19 uses pgvector HNSW for 2304-dim embeddings.",
               verdict: opts.hallucinated ? "yes" : "no",
               reason: opts.hallucinated
                 ? "Unsupported claim contradicting context."
@@ -216,7 +216,7 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
     ]);
 
     const fullSet = createMatrixScorerSet(judge, {
-      context: "PostgreSQL 16 + pgvector",
+      context: "PostgreSQL 19 + pgvector",
       sourceText: "Matrix Agent runs on Bun and Hono.",
     });
     expect(fullSet.length).toBe(8);
@@ -236,10 +236,10 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
 
     const record = await engine.evaluateTurn({
       source: "manual",
-      input: "What vector index does Matrix Agent use in PostgreSQL 16?",
-      output: "Matrix Agent uses PostgreSQL 16 with a pgvector HNSW index for 2304-dimensional vectors.",
-      context: "PostgreSQL 16 + pgvector HNSW index supports 2304-dimensional vectors.",
-      sourceText: "Matrix Agent runs on Bun and Hono with PostgreSQL 16 and pgvector HNSW.",
+      input: "What vector index does Matrix Agent use in PostgreSQL 19?",
+      output: "Matrix Agent uses PostgreSQL 19 with a pgvector HNSW index for 2304-dimensional vectors.",
+      context: "PostgreSQL 19 + pgvector HNSW index supports 2304-dimensional vectors.",
+      sourceText: "Matrix Agent runs on Bun and Hono with PostgreSQL 19 and pgvector HNSW.",
     });
 
     expect(record.scores.relevancy).toBe(1);

@@ -427,7 +427,7 @@ export function Sidebar({
                       health?.services.postgres.ok ? "bg-sage" : "bg-crimson",
                     )}
                   />
-                  PG16
+                  PG19
                 </span>
                 <span className="text-ink-dim">{health?.services.postgres.ok ? "online" : "offline"}</span>
               </div>

@@ -3,7 +3,7 @@ import { Pool } from "pg";
 import { MatrixPostgresStore } from "@matrix-agent/core-infra";
 
 // ---------------------------------------------------------------------------
-// Real-PostgreSQL integration tests (PostgreSQL 16 + pgvector).
+// Real-PostgreSQL integration tests (PostgreSQL 19 + pgvector).
 //
 // Skipped unless OMNI_PG_INTEGRATION_URL points at a live database, e.g.:
 //
@@ -12,7 +12,7 @@ import { MatrixPostgresStore } from "@matrix-agent/core-infra";
 //   bun test packages/agent-server/tests/pgvector-integration.test.ts
 //
 // CI provisions the database and runs this file on every push/PR. Locally,
-// `bun run up` (start-all.sh) brings up the same PostgreSQL 16 + pgvector
+// `bun run up` (start-all.sh) brings up the same PostgreSQL 19 + pgvector
 // instance the dev server uses.
 // ---------------------------------------------------------------------------
 

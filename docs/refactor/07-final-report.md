@@ -87,7 +87,7 @@
 | 服务启动时间 / 运行内存占用 | 未测量 | 未测量（沙盒无法启动常驻监听服务） | 需在宿主机本地实测 |
 | 首 Token 延迟（TTFT）/ 推理速度（TPS）/ 模型加载时间 | 未测量 | 未测量（沙盒无法访问 `:8080`–`:8083` 本地 MLX 服务） | 已提供 `bun run scripts/benchmark-mlx.ts --live` |
 | SSE 单帧消息体积（文本增量） | 未测量 | 与原协议持平（图片帧启用资产引用后缩减 >5000×） | 协议兼容无膨胀 |
-| PostgreSQL 真实查询耗时（`EXPLAIN ANALYZE`） | 未测量 | 未测量（沙盒无法连接 `:5432` PostgreSQL 16） | 已补充 5 个业务表索引与游标分页，CI 自动验证迁移与集成测试 |
+| PostgreSQL 真实查询耗时（`EXPLAIN ANALYZE`） | 未测量 | 未测量（沙盒无法连接 `:5432` PostgreSQL 19） | 已补充 5 个业务表索引与游标分页，CI 自动验证迁移与集成测试 |
 
 ---
 
@@ -104,7 +104,7 @@
 | Python 语法、`pyproject.toml` 校验与单测 | 2 | 2 | 0 | — |
 | Shell 脚本逐文件 `bash -n` 检查 | 全量脚本 | 全部 | 0 | 含 `infra/scripts/*.sh` 与 `build-webview-bundle.sh` |
 | Swift `AgentCoreKit` 测试（Swift 6 Strict Concurrency） | 41 | 41 | 0 | 含 `CrossPlatformSSEFixtureTests` |
-| PostgreSQL 16 真实库集成测试 | — | — | — | 沙盒无网络/无 `:5432` 数据库；CI `postgres-integration` 任务覆盖 |
+| PostgreSQL 19 真实库集成测试 | — | — | — | 沙盒无网络/无 `:5432` 数据库；CI `postgres-integration` 任务覆盖 |
 | macOS `.app` & iOS Simulator `xcodebuild` | — | — | — | 需非沙盒 macOS 宿主机 / Xcode；CI `macos-app` & `ios-simulator` 任务覆盖 |
 
 ---
@@ -148,7 +148,7 @@ flowchart TB
   end
 
   subgraph LocalInfra["本地基础设施 (Apple Silicon 24GB)"]
-    PG[("PostgreSQL 16 + pgvector (halfvec)")]
+    PG[("PostgreSQL 19 + pgvector (halfvec)")]
     LM["mlx-lm (:8080)"]
     EMB["mlx-embeddings (:8081)"]
     IMG["mlx-imagegen (:8082)"]
@@ -286,7 +286,7 @@ sequenceDiagram
 ## 9. 剩余风险与后续推荐方向
 
 1. **当前沙盒无法验证的功能**：
-   - 本地 PostgreSQL 16 实库集成测试与 `EXPLAIN ANALYZE` 实测（需在宿主机启动 PostgreSQL 16 并执行 `002_phase3_perf_indexes.sql`）。
+   - 本地 PostgreSQL 19 实库集成测试与 `EXPLAIN ANALYZE` 实测（需在宿主机启动 PostgreSQL 19 并执行 `002_phase3_perf_indexes.sql`）。
    - 3 项 `@mastra/core/workspace` 测试（沙盒限制 `realpath '/private'`，在宿主机或 CI 正常执行）。
 2. **需要真实设备验证的内容**：
    - macOS `.app` 与 iOS Simulator / 真机 Xcode 完整构建、APNs 推送、语音实时交互及资产 URL 图片展示。

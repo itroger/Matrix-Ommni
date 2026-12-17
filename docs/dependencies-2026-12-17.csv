@@ -1217,7 +1217,7 @@ Python 直接,uvicorn,0.35.0,0.58.0,≥0.32.0,https://pypi.org/project/uvicorn/
 Python 传递,websockets,15.0.1,17.4,当前解释器依赖树,https://pypi.org/project/websockets/
 Python 传递,xxhash,4.1.0,4.1.0,当前解释器依赖树,https://pypi.org/project/xxhash/
 配套工具,pgvector,0.8.0,1.0.0,两个数据库均为 0.8.0，Homebrew 另装 0.8.7_1,https://github.com/pgvector/pgvector/tags
-配套工具,PostgreSQL,16.16,19.0,16 分支已最新,https://formulae.brew.sh/formula/postgresql@19
+配套工具,PostgreSQL,19.0,19.0,已升级到 19,https://formulae.brew.sh/formula/postgresql@19
 配套工具,Bun,1.4.5,1.4.5,packageManager,https://www.npmjs.com/package/bun
 配套工具,OpenCode v2,2.5.1,2.6.0,对照 @opencode/cli,https://www.npmjs.com/package/@opencode/cli
 配套工具,Python,3.13.5,3.15.3,项目 ≥3.11 且 <3.14，建议 3.13.18,https://formulae.brew.sh/formula/python@3.13

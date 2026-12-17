@@ -38,7 +38,7 @@ Last updated: 2026-12-17
   - **实际改动**: 启动时执行 `recoverPendingTurns()`：未执行的 `queued` 消息按原 FIFO 顺序恢复入队；崩溃时处于 `running` 的轮次标记为 `interrupted` 并生成可重新生成的 assistant 中断记录，绝不盲目重试可能带副作用的工具调用。
   - **验证命令**: `bun test packages/agent-server/tests/turn-queue-durable.test.ts`
   - **验证结果**: 通过。
-  - **已知风险**: 真实 PostgreSQL 集成测试需在本地启动 PostgreSQL 16 后进一步回归验证。
+  - **已知风险**: 真实 PostgreSQL 集成测试需在本地启动 PostgreSQL 19 后进一步回归验证。
 - [x] SSE 重连与恢复
   - **修改文件**: `contracts/schemas/sse-events.schema.json`, `ts-stack/packages/agent-server/src/bus/sse-bus.ts`, `src/routes/core-routes.ts`, `packages/client-sdk/src/index.ts`, `tests/sse-reconnect.test.ts`
   - **实际改动**: 引入 `serverInstanceId`、`X-Matrix-Server-Instance`、重放窗口过期与服务重启检测（`resyncRequired` / `resyncReason`）、`activeStreams` TTL 与订阅者上限保护、失效订阅者自动清理，以及 `client-sdk` 事件去重与 `onResyncRequired` 回调。
@@ -130,7 +130,7 @@ Last updated: 2026-12-17
   - **修改文件**: `ts-stack/packages/core-infra/src/memory/postgres-store.ts`, `pgvector-sessions.ts`, `db/schema.ts`, `ts-stack/packages/agent-server/src/memory/mastra-memory.ts`, `src/routes/core-routes.ts`, `infra/postgres/002_phase3_perf_indexes.sql`, `infra/postgres/002_phase3_perf_indexes.down.sql`
   - **实际改动**: 限制 `MatrixPgVector` 独立连接池上限并在 `MatrixMemoryEngine.close()` 正确释放连接；为长会话 `listMessages` 与 `GET /sessions/:id` 增加游标分页；确认 SSE 不占用数据库连接；新增 5 个业务表精准索引（含幂等与崩溃恢复部分索引）及完整回滚 SQL，不修改任何 Mastra 内部表。
   - **验证命令**: 全量 8 包 `tsc --noEmit`、`bun run lint`、`contracts:check`、`agent-server` 全量测试（303 pass / 9 skip / 3 已知沙盒 `realpath '/private'` EPERM）与 `git diff --check`
-  - **验证结果**: 通过；真实 PostgreSQL 16 `EXPLAIN ANALYZE` 需在本地启动数据库后执行。
+  - **验证结果**: 通过；真实 PostgreSQL 19 `EXPLAIN ANALYZE` 需在本地启动数据库后执行。
 
 ## Phase 4 - 客户端
 

@@ -5,7 +5,7 @@
 # and use its `stop_port_listeners`, `wait_port_free`, `force_stop_port` and
 # `stop_pid_file` helpers instead of re-implementing lsof/kill loops.
 
-export PATH="$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/opt/postgresql@19/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 _COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT_DIR="${SCRIPT_DIR:-$_COMMON_DIR}"
