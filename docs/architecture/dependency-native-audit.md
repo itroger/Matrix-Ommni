@@ -38,7 +38,7 @@
 | `@mastra/otel-exporter` | `^1.7.0` | `1.7.0` | 条件使用 |
 | `@mastra/voice-openai` | `^0.13.6` | `0.13.6` | 使用 |
 | `@mastra/voice-openai-realtime` | `^0.14.13` | `0.14.13` | 使用 |
-| `@opencode/client` | `2.5.1` | `2.5.1` | 使用 |
+| `@opencode/client` | `2.6.1` | `2.6.1` | 使用 |
 | `ai` | agent-server/core-infra `^5.0.297` | `5.0.297` | 使用 |
 | `zod` | 多处 `^4.6.7`，root override `4.6.7` | `4.6.7` | 使用 |
 | `drizzle-orm` | core-infra `^0.45.4` | `0.45.4` | 使用 |
