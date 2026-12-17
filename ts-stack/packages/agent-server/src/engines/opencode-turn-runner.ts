@@ -263,9 +263,63 @@ async function runOpenCodeTurnInternal(
   }
 
   const streamController = new AbortController();
+  // Separate controller so a pending prompt HTTP request can be cancelled when
+  // the turn returns without accidentally aborting it on a normal stream drain.
+  const promptController = new AbortController();
+  const promptSignal = AbortSignal.any([combinedSignal, promptController.signal]);
+
+  type StreamCloseReason =
+    | "none"
+    | "drain"
+    | "execution-failed"
+    | "degeneration"
+    | "prompt-rejected"
+    | "user-cancel"
+    | "timeout"
+    | "cleanup";
+
+  // Track these lifecycle facts independently. In particular, an HTTP prompt
+  // request settling only describes the request transport; it does NOT prove
+  // the remote agent finished (or failed). A disconnect after the HTTP request
+  // returns is still a disconnect until an agent terminal event is observed.
+  /** 1. HTTP prompt request transport state. */
+  const promptRequest = {
+    state: "pending" as "pending" | "fulfilled" | "rejected",
+  };
+  /** 2. Terminal agent lifecycle event received over SSE. */
+  let agentCompletion: "succeeded" | "failed" | "interrupted" | null = null;
+  /** 3. Remote session reported idle over SSE. */
+  let sseSessionIdleObserved = false;
+  /** 4. Whether the SSE subscription ended on its own (not closed locally). */
+  let sseStreamEnded = false;
+  let streamCloseReason: StreamCloseReason = "none";
+  /** 5. User-initiated cancellation (distinct from an idle timeout). */
+  let userCancelled = false;
+
+  let executionError: Error | null = null;
+  let promptError: unknown = null;
+  let interrupted = false;
+  let endTimer: ReturnType<typeof setTimeout> | undefined;
+  let usage: { promptTokens: number; completionTokens: number } | undefined;
+  const assistantMessageIds = new Set<string>();
+  let turnStartedAt = Date.now();
+  let turnUserMessageId: string | undefined;
+
+  const interruptRemoteSession = () => {
+    void client.session
+      .interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) })
+      .catch(() => {});
+  };
+
+  const closeEventStream = (reason: StreamCloseReason) => {
+    if (streamCloseReason === "none") streamCloseReason = reason;
+    if (!streamController.signal.aborted) streamController.abort();
+  };
+
   const onParentAbort = () => {
-    void client.session.interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) }).catch(() => {});
-    streamController.abort();
+    userCancelled = !timedOut && Boolean(signal?.aborted);
+    interruptRemoteSession();
+    closeEventStream(timedOut ? "timeout" : userCancelled ? "user-cancel" : "cleanup");
   };
   combinedSignal.addEventListener("abort", onParentAbort, { once: true });
 
@@ -281,21 +335,11 @@ async function runOpenCodeTurnInternal(
     );
   }
 
-  let executionError: Error | null = null;
-  let promptError: unknown = null;
-  let promptSettled = false;
-  let interrupted = false;
-  let endTimer: ReturnType<typeof setTimeout> | undefined;
-  let usage: { promptTokens: number; completionTokens: number } | undefined;
-  const assistantMessageIds = new Set<string>();
-  let turnStartedAt = Date.now();
-  let turnUserMessageId: string | undefined;
-
   // Give trailing durable events (text/tool .ended/.success) a moment to
   // arrive before closing the subscription.
   const scheduleEnd = (delayMs: number) => {
     if (endTimer) clearTimeout(endTimer);
-    endTimer = setTimeout(() => streamController.abort(), delayMs);
+    endTimer = setTimeout(() => closeEventStream("drain"), delayMs);
   };
   const toolNames = new Map<string, string>();
   const textStream = new StreamPartAccumulator();
@@ -362,10 +406,8 @@ async function runOpenCodeTurnInternal(
     if (!executionError) {
       executionError = new ModelDegenerationError(verdict.preview);
     }
-    void client.session
-      .interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) })
-      .catch(() => {});
-    streamController.abort();
+    interruptRemoteSession();
+    closeEventStream("degeneration");
   };
 
   const partKey = (data: Record<string, unknown>): string =>
@@ -603,6 +645,7 @@ async function runOpenCodeTurnInternal(
       }
 
       case "session.execution.succeeded": {
+        agentCompletion = "succeeded";
         // Do not abort immediately: durable text.ended/tool.success events
         // may still be in flight. `session.idle` normally shortens this.
         scheduleEnd(1_500);
@@ -610,6 +653,7 @@ async function runOpenCodeTurnInternal(
       }
 
       case "session.execution.interrupted": {
+        agentCompletion = "interrupted";
         interrupted = true;
         scheduleEnd(500);
         break;
@@ -665,6 +709,7 @@ async function runOpenCodeTurnInternal(
       }
 
       case "session.idle": {
+        sseSessionIdleObserved = true;
         // Idle is the normal end signal; keep a short drain window for any
         // trailing durable events that arrive just after it.
         scheduleEnd(250);
@@ -681,8 +726,9 @@ async function runOpenCodeTurnInternal(
               : typeof errObj?.message === "string"
                 ? errObj.message
                 : "OpenCode V2 execution failed";
+        agentCompletion = "failed";
         executionError = new Error(errMsg);
-        streamController.abort();
+        closeEventStream("execution-failed");
         break;
       }
 
@@ -747,13 +793,13 @@ async function runOpenCodeTurnInternal(
         ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
         ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
         ...(dispatch.delivery ? { delivery: dispatch.delivery } : {}),
-      }, { signal: combinedSignal });
+      }, { signal: promptSignal });
     } else if (dispatch.kind === "skill") {
       promptPromise = client.experimental.session.skill({
         sessionID: opencodeSessionId,
         id: dispatch.id,
         resume: dispatch.resume,
-      }, { signal: combinedSignal });
+      }, { signal: promptSignal });
     } else {
       promptPromise = client.session.prompt({
         sessionID: opencodeSessionId,
@@ -761,50 +807,99 @@ async function runOpenCodeTurnInternal(
         ...(dispatch.files?.length ? { files: dispatch.files } : {}),
         ...(dispatch.agents?.length ? { agents: dispatch.agents } : {}),
         ...(dispatch.skills?.length ? { skills: dispatch.skills } : {}),
-      }, { signal: combinedSignal });
+      }, { signal: promptSignal });
     }
     void promptPromise.then(
       () => {
-        promptSettled = true;
+        promptRequest.state = "fulfilled";
       },
       (err) => {
-        promptSettled = true;
+        promptRequest.state = "rejected";
         promptError = err;
-        streamController.abort();
+        // A transport failure only aborts the turn while no agent terminal
+        // signal has been observed; a completed agent may still be reconciled.
+        if (agentCompletion === null && !sseSessionIdleObserved) {
+          closeEventStream("prompt-rejected");
+        }
       },
     );
 
+    let streamError: unknown = null;
     while (!streamController.signal.aborted) {
-      const next = await iterator.next();
-      if (next.done) break;
-      handleEvent(next.value as { type?: string; data?: Record<string, unknown> });
+      let next: IteratorResult<{ type?: string; data?: Record<string, unknown> }>;
+      try {
+        next = (await iterator.next()) as IteratorResult<{
+          type?: string;
+          data?: Record<string, unknown>;
+        }>;
+      } catch (err) {
+        // A local close (drain/cancel) is expected; otherwise the transport
+        // dropped, which is classified below independently of the prompt HTTP
+        // request's state.
+        if (streamController.signal.aborted) break;
+        sseStreamEnded = true;
+        streamError = err;
+        break;
+      }
+      if (next.done) {
+        sseStreamEnded = true;
+        break;
+      }
+      handleEvent(next.value);
     }
 
-    // The SSE stream closed without an idle/completion signal while the
-    // submitted prompt is still pending: treat it as a disconnect instead of
-    // waiting forever, and interrupt the remote session so it cannot keep
-    // running unobserved.
-    if (!streamController.signal.aborted && !promptSettled) {
-      void client.session
-        .interrupt({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) })
-        .catch(() => {});
-      throw new Error("OpenCode event stream disconnected before the turn completed");
+    if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
+    if (userCancelled || signal?.aborted) {
+      throw new DOMException("OpenCode turn aborted by caller", "AbortError");
     }
 
-    await promptPromise;
-    // Wait for OpenCode's agent loop to become idle before reading the final
-    // messages; skip when already timed out or aborted, and guard with a short
-    // timeout so a wedged server cannot stall turn completion forever.
+    const terminalSignalReceived =
+      agentCompletion !== null || sseSessionIdleObserved || executionError !== null;
+
+    // The SSE connection ended on its own before any terminal signal. This is
+    // a disconnect even when the HTTP prompt request already returned: HTTP
+    // completion alone does not prove the remote agent stopped. Interrupt the
+    // remote session so it cannot keep running unobserved.
+    if (sseStreamEnded && streamCloseReason === "none" && !terminalSignalReceived) {
+      interruptRemoteSession();
+      throw new Error(
+        "OpenCode event stream disconnected before the turn completed",
+        streamError !== null ? { cause: streamError } : undefined,
+      );
+    }
+
+    if (executionError) throw executionError;
+
+    if (promptRequest.state === "rejected" && !terminalSignalReceived) {
+      throw promptError ?? new Error("OpenCode prompt request failed");
+    }
+
+    // Agent completion and remote idle are separate facts. Even after a
+    // terminal SSE event, confirm the remote session is idle before reading
+    // the final messages, with a short timeout so a wedged server cannot stall
+    // turn completion forever.
+    let remoteSessionIdleConfirmed = sseSessionIdleObserved;
     if (!timedOut && !signal?.aborted) {
       let waitTimer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
-        client.session.wait({ sessionID: opencodeSessionId }).catch(() => {}),
+        client.session
+          .wait({ sessionID: opencodeSessionId })
+          .then(() => {
+            remoteSessionIdleConfirmed = true;
+          })
+          .catch(() => {}),
         new Promise<void>((resolveWait) => {
           waitTimer = setTimeout(resolveWait, 5_000);
         }),
       ]).finally(() => {
         if (waitTimer !== undefined) clearTimeout(waitTimer);
       });
+    }
+    if (!remoteSessionIdleConfirmed && !timedOut && !signal?.aborted) {
+      // A terminal SSE event arrived but the remote session did not confirm
+      // idle within the wait budget; stop it so it cannot keep running
+      // unobserved while the turn is finalized from SSE/reconciliation.
+      interruptRemoteSession();
     }
     if (timedOut) throw new Error(`OpenCode turn timed out after ${timeoutMs}ms`);
     if (executionError) throw executionError;
@@ -856,5 +951,6 @@ async function runOpenCodeTurnInternal(
     combinedSignal.removeEventListener("abort", onTimeout);
     deadline.dispose();
     streamController.abort();
+    promptController.abort();
   }
 }

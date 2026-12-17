@@ -131,7 +131,9 @@ class FakeOpenCodeClient {
     command: async (input: Record<string, unknown>, opts?: { signal?: AbortSignal }) => {
       await this.dispatch("command", input, opts);
     },
-    wait: async () => {},
+    wait: async () => {
+      this.calls.push("session.wait");
+    },
     diff: async () => [],
     context: async () => this.contextMessages,
     switchModel: async () => {
@@ -477,6 +479,38 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
     await Bun.sleep(0);
     expect(disconnectClient.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
 
+    // Stream disconnect after the prompt HTTP request already returned: HTTP
+    // settlement alone must not be mistaken for remote agent completion.
+    const resolvedThenDisconnectClient = new FakeOpenCodeClient({
+      onPrompt: ({ stream }) => {
+        // Return immediately (HTTP request fulfilled), then drop SSE without
+        // ever emitting a terminal agent event.
+        setTimeout(() => stream.close(), 10);
+      },
+    });
+    const { bus: resolvedDisconnectBus } = createBus();
+    await expect(
+      runEphemeralOpenCodeDispatch(
+        {
+          config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+          bus: resolvedDisconnectBus,
+          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          resolveClient: async () => resolvedThenDisconnectClient.asClient(),
+        },
+        session,
+        "/tmp/workspace",
+        { kind: "prompt", text: "disconnect after http resolve" },
+        "assistant-disconnect-after-http",
+        model,
+        undefined,
+      ),
+    ).rejects.toThrow(/stream disconnected/);
+    expect(resolvedThenDisconnectClient.calls).toContain("session.interrupt");
+    await Bun.sleep(0);
+    expect(
+      resolvedThenDisconnectClient.streams.every((stream) => stream.activeConsumers === 0),
+    ).toBe(true);
+
     // Offline: client resolution failure never subscribes or submits.
     const { bus: offlineBus } = createBus();
     await expect(
@@ -497,6 +531,50 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         undefined,
       ),
     ).rejects.toThrow("connection refused");
+  });
+
+  test("SSE closing naturally after agent completion or idle is not a disconnect", async () => {
+    for (const terminalEvents of [
+      [
+        { type: "session.text.started", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0 } },
+        { type: "session.text.ended", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0, text: "done" } },
+        { type: "session.execution.succeeded", data: { sessionID: "ses_1" } },
+      ],
+      [
+        { type: "session.text.started", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0 } },
+        { type: "session.text.ended", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0, text: "done" } },
+        { type: "session.idle", data: { sessionID: "ses_1" } },
+      ],
+    ]) {
+      const client = new FakeOpenCodeClient({
+        contextMessages: authoritativeContext("authoritative after close", "asst-close"),
+        onPrompt: async ({ stream }) => {
+          for (const event of terminalEvents) stream.push(event as EventPayload);
+          stream.close();
+        },
+      });
+      const { bus } = createBus();
+      const result = await runEphemeralOpenCodeDispatch(
+        {
+          config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+          bus,
+          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          resolveClient: async () => client.asClient(),
+        },
+        session,
+        "/tmp/workspace",
+        { kind: "prompt", text: "completed then close" },
+        "assistant-close",
+        model,
+        undefined,
+      );
+      expect(result.text).toBe("authoritative after close");
+      expect(result.authoritative).toBe(true);
+      expect(result.interrupted).toBe(false);
+      expect(client.calls).toContain("session.wait");
+      expect(client.calls).not.toContain("session.interrupt");
+      expect(client.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
+    }
   });
 
   test("ephemeral dispatch never touches persistent session state and persistent lifecycle operations use native SDK", async () => {
