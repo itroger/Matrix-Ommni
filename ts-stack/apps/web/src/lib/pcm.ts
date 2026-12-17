@@ -31,7 +31,7 @@ export function downsampleToPcm16(
   input: Float32Array,
   inputRate: number,
   targetRate: number,
-): Int16Array {
+): Int16Array<ArrayBuffer> {
   if (inputRate === targetRate) {
     const out = new Int16Array(input.length);
     for (let i = 0; i < input.length; i += 1) {
