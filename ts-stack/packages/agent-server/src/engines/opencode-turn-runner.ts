@@ -737,6 +737,8 @@ async function runOpenCodeTurnInternal(
     }
   };
 
+  // Public `OpenCode.make` wraps `event.subscribe` as a single options object
+  // with a native `signal`; SharedEvents forwards it to the raw SSE fetch.
   const events = client.event.subscribe({ signal: streamController.signal });
   const iterator = events[Symbol.asyncIterator]();
 
@@ -761,6 +763,12 @@ async function runOpenCodeTurnInternal(
     // The shared event subscription is lazy: it only connects on the first
     // next(). Wait for the connection before submitting the prompt, otherwise
     // the fastest cloud tokens/tool events are emitted before we are listening.
+    //
+    // Keep this Promise.race instead of an SDK timeout signal: RequestOptions
+    // .signal governs the entire SSE subscription, and the SDK exposes no
+    // per-next() connect timeout. Applying AbortSignal.timeout to subscribe()
+    // would kill a healthy long-lived stream after 10s. On timeout the outer
+    // finally aborts streamController, which cancels the pending fetch.
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
     const readyTimeout = new Promise<never>((_, reject) => {
       readyTimer = setTimeout(
@@ -880,20 +888,20 @@ async function runOpenCodeTurnInternal(
     // turn completion forever.
     let remoteSessionIdleConfirmed = sseSessionIdleObserved;
     if (!timedOut && !signal?.aborted) {
-      let waitTimer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        client.session
-          .wait({ sessionID: opencodeSessionId })
-          .then(() => {
-            remoteSessionIdleConfirmed = true;
-          })
-          .catch(() => {}),
-        new Promise<void>((resolveWait) => {
-          waitTimer = setTimeout(resolveWait, 5_000);
-        }),
-      ]).finally(() => {
-        if (waitTimer !== undefined) clearTimeout(waitTimer);
-      });
+      try {
+        // Honor both cancellation/idle deadline and the bounded wait budget;
+        // aborting the signal cancels the underlying HTTP request via the SDK.
+        await client.session.wait(
+          { sessionID: opencodeSessionId },
+          { signal: AbortSignal.any([combinedSignal, AbortSignal.timeout(5_000)]) },
+        );
+        remoteSessionIdleConfirmed = true;
+      } catch {
+        // Best-effort idle confirmation; timeout/cancel falls through to interrupt.
+      }
+    }
+    if (signal?.aborted) {
+      throw new DOMException("OpenCode turn aborted by caller", "AbortError");
     }
     if (!remoteSessionIdleConfirmed && !timedOut && !signal?.aborted) {
       // A terminal SSE event arrived but the remote session did not confirm
@@ -917,21 +925,18 @@ async function runOpenCodeTurnInternal(
     return buildTurnResult(await reconcile(), true);
   } finally {
     // Sync workspace file diffs even when the turn was aborted or failed:
-    // OpenCode may already have written files before the interruption.
-    let diffTimer: ReturnType<typeof setTimeout> | undefined;
-    const diffs = await Promise.race([
-      client.session
-        .diff({
+    // OpenCode may already have written files before the interruption. This
+    // cleanup request must NOT inherit the already-aborted turn signal, so it
+    // gets its own bounded timeout that cancels only the diff fetch.
+    const diffs = await client.session
+      .diff(
+        {
           sessionID: opencodeSessionId,
           ...(turnUserMessageId ? { from: turnUserMessageId } : {}),
-        })
-        .catch(() => []),
-      new Promise<Awaited<ReturnType<typeof client.session.diff>>>((resolveDiff) => {
-        diffTimer = setTimeout(() => resolveDiff([]), 5_000);
-      }),
-    ]).finally(() => {
-      if (diffTimer !== undefined) clearTimeout(diffTimer);
-    });
+        },
+        { signal: AbortSignal.timeout(5_000) },
+      )
+      .catch(() => []);
     for (const fileDiff of diffs) {
       if (!fileDiff.patch) continue;
       ctx.bus.emit(session.id, "code.diff", {

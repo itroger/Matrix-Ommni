@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import type { OpenCodeClient } from "@opencode/client";
+import { describe, expect, jest, test } from "bun:test";
+import { OpenCode, type FileDiffInfo, type OpenCodeClient } from "@opencode/client";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../src/approval/gate.ts";
@@ -28,6 +28,8 @@ class FakeEventStream {
   private closed = false;
   activeConsumers = 0;
 
+  constructor(private readonly connectError?: Error) {}
+
   push(event: EventPayload) {
     if (this.closed) return;
     const waiter = this.waiters.shift();
@@ -47,6 +49,7 @@ class FakeEventStream {
     const onAbort = () => this.close();
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
+      if (this.connectError) throw this.connectError;
       yield { type: "connected" };
       while (true) {
         if (this.queue.length > 0) {
@@ -74,6 +77,10 @@ interface FakeClientOptions {
     method: "prompt" | "command" | "skill";
     input: Record<string, unknown>;
   }) => void | Promise<void>;
+  onWait?: (signal?: AbortSignal) => void | Promise<void>;
+  onDiff?: (signal?: AbortSignal) => void | Promise<void>;
+  diffResult?: FileDiffInfo[];
+  connectError?: Error;
   contextMessages?: unknown[];
   createSessionId?: () => string;
 }
@@ -82,6 +89,8 @@ class FakeOpenCodeClient {
   readonly calls: string[] = [];
   readonly promptInputs: Array<{ method: string; input: Record<string, unknown> }> = [];
   readonly streams: FakeEventStream[] = [];
+  readonly waitSignals: Array<AbortSignal | undefined> = [];
+  readonly diffSignals: Array<AbortSignal | undefined> = [];
   currentStream?: FakeEventStream;
   contextMessages: unknown[];
   cancelHook?: () => void;
@@ -93,7 +102,7 @@ class FakeOpenCodeClient {
 
   event = {
     subscribe: ({ signal }: { signal?: AbortSignal } = {}) => {
-      const stream = new FakeEventStream();
+      const stream = new FakeEventStream(this.options.connectError);
       this.streams.push(stream);
       this.currentStream = stream;
       return {
@@ -131,10 +140,21 @@ class FakeOpenCodeClient {
     command: async (input: Record<string, unknown>, opts?: { signal?: AbortSignal }) => {
       await this.dispatch("command", input, opts);
     },
-    wait: async () => {
+    wait: async (_input: Record<string, unknown>, opts?: { signal?: AbortSignal }) => {
       this.calls.push("session.wait");
+      this.waitSignals.push(opts?.signal);
+      if (opts?.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
+      await this.options.onWait?.(opts?.signal);
+      if (opts?.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
     },
-    diff: async () => [],
+    diff: async (_input: Record<string, unknown>, opts?: { signal?: AbortSignal }) => {
+      this.calls.push("session.diff");
+      this.diffSignals.push(opts?.signal);
+      if (opts?.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
+      await this.options.onDiff?.(opts?.signal);
+      if (opts?.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
+      return this.options.diffResult ?? [];
+    },
     context: async () => this.contextMessages,
     switchModel: async () => {
       this.calls.push("session.switchModel");
@@ -633,6 +653,323 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
     );
     await removeRemoteSession(client.asClient(), created);
     expect(client.calls).toContain("session.remove");
+  });
+
+  test("SDK forwards RequestOptions.signal to underlying fetch for cancelable requests", async () => {
+    const seenSignals: Array<AbortSignal | undefined> = [];
+    const sdkClient = OpenCode.make({
+      baseUrl: "http://opencode.test",
+      fetch: async (_input, init) => {
+        const signal = init?.signal ?? undefined;
+        seenSignals.push(signal);
+        if (signal?.aborted) throw signal.reason ?? new Error("aborted");
+        return await new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(signal.reason ?? new Error("aborted")),
+            { once: true },
+          );
+        });
+      },
+    });
+
+    const calls: Array<(signal: AbortSignal) => Promise<unknown>> = [
+      (signal) => sdkClient.server.info({ signal }),
+      (signal) => sdkClient.session.wait({ sessionID: "ses_1" }, { signal }),
+      (signal) => sdkClient.session.diff({ sessionID: "ses_1" }, { signal }),
+      (signal) => sdkClient.session.interrupt({ sessionID: "ses_1" }, { signal }),
+    ];
+    for (const call of calls) {
+      const controller = new AbortController();
+      const pending = call(controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toBeDefined();
+      expect(seenSignals.at(-1)).toBe(controller.signal);
+    }
+
+    // SharedEvents forwards its per-connection signal to the raw SSE fetch.
+    const seenBeforeSubscribe = seenSignals.length;
+    const subscribeController = new AbortController();
+    const subscription = sdkClient.event
+      .subscribe({ signal: subscribeController.signal })
+      [Symbol.asyncIterator]();
+    const pendingNext = subscription.next();
+    for (let i = 0; i < 20 && seenSignals.length === seenBeforeSubscribe; i++) {
+      await Promise.resolve();
+    }
+    expect(seenSignals.length).toBeGreaterThan(seenBeforeSubscribe);
+    const sseSignal = seenSignals.at(-1)!;
+    expect(sseSignal.aborted).toBe(false);
+    subscribeController.abort();
+    await expect(pendingNext).resolves.toEqual({ done: true, value: undefined });
+    expect(sseSignal.aborted).toBe(true);
+  });
+
+  test("session.wait timeout aborts the SDK request signal, interrupts remote, and clears timers", async () => {
+    jest.useFakeTimers();
+    try {
+      const waitStarted = Promise.withResolvers<void>();
+      let waitSignal: AbortSignal | undefined;
+      const client = new FakeOpenCodeClient({
+        contextMessages: authoritativeContext("after wait timeout", "asst-wait"),
+        onPrompt: async ({ stream }) => {
+          for (const event of successEvents("asst-wait")) {
+            if (event.type === "session.idle") continue;
+            stream.push(event as EventPayload);
+          }
+          stream.close();
+        },
+        onWait: (signal) => {
+          waitSignal = signal;
+          waitStarted.resolve();
+          return new Promise<void>((_, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => reject(signal.reason ?? new Error("aborted")),
+              { once: true },
+            );
+          });
+        },
+      });
+      const { bus } = createBus();
+      const pending = runEphemeralOpenCodeDispatch(
+        {
+          config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "60000" }),
+          bus,
+          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          resolveClient: async () => client.asClient(),
+        },
+        session,
+        "/tmp/workspace",
+        { kind: "prompt", text: "wait timeout" },
+        "assistant-wait",
+        model,
+        undefined,
+      );
+      await waitStarted.promise;
+      expect(client.calls).toContain("session.wait");
+      expect(waitSignal).toBeInstanceOf(AbortSignal);
+      expect(waitSignal!.aborted).toBe(false);
+
+      jest.advanceTimersByTime(5_000);
+      const result = await pending;
+
+      expect(waitSignal!.aborted).toBe(true);
+      expect(result.text).toBe("after wait timeout");
+      expect(client.calls).toContain("session.interrupt");
+      expect(client.diffSignals).toHaveLength(1);
+      expect(client.diffSignals[0]!.aborted).toBe(false);
+      await Promise.resolve();
+      expect(client.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
+      // Remaining timers belong to the follow-up interrupt/diff requests; once
+      // their native AbortSignal.timeout windows elapse, none are left.
+      jest.advanceTimersByTime(5_000);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("session.diff timeout aborts its own signal and falls back to an empty diff", async () => {
+    jest.useFakeTimers();
+    try {
+      const diffStarted = Promise.withResolvers<void>();
+      let diffSignal: AbortSignal | undefined;
+      const client = new FakeOpenCodeClient({
+        contextMessages: authoritativeContext("diff timeout", "asst-diff"),
+        onPrompt: async ({ stream }) => {
+          for (const event of successEvents("asst-diff")) stream.push(event as EventPayload);
+          stream.close();
+        },
+        onDiff: (signal) => {
+          diffSignal = signal;
+          diffStarted.resolve();
+          return new Promise<void>((_, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => reject(signal.reason ?? new Error("aborted")),
+              { once: true },
+            );
+          });
+        },
+      });
+      const { bus, events } = createBus();
+      const pending = runEphemeralOpenCodeDispatch(
+        {
+          config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "60000" }),
+          bus,
+          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          resolveClient: async () => client.asClient(),
+        },
+        session,
+        "/tmp/workspace",
+        { kind: "prompt", text: "diff timeout" },
+        "assistant-diff",
+        model,
+        undefined,
+      );
+      await diffStarted.promise;
+      expect(diffSignal).toBeInstanceOf(AbortSignal);
+      expect(diffSignal!.aborted).toBe(false);
+
+      jest.advanceTimersByTime(5_000);
+      const result = await pending;
+
+      expect(diffSignal!.aborted).toBe(true);
+      expect(result.text).toBe("diff timeout");
+      expect(events.filter((event) => event.event === "code.diff")).toHaveLength(0);
+      expect(client.diffSignals).toHaveLength(1);
+      await Promise.resolve();
+      expect(client.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("user cancellation interrupts remote but still syncs diffs with an un-aborted cleanup signal", async () => {
+    const controller = new AbortController();
+    let diffSignal: AbortSignal | undefined;
+    const client = new FakeOpenCodeClient({
+      onPrompt: async ({ client: fake }) => {
+        await new Promise<void>((_, reject) => {
+          fake.cancelHook = () => reject(new Error("interrupted"));
+        });
+      },
+      onDiff: (signal) => {
+        diffSignal = signal;
+      },
+      diffResult: [
+        {
+          file: "src/a.ts",
+          patch: "@@ -1 +1 @@",
+          additions: 1,
+          deletions: 0,
+          status: "modified",
+        },
+      ],
+    });
+    const { bus, events } = createBus();
+    const pending = runEphemeralOpenCodeDispatch(
+      {
+        config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+        bus,
+        approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+        resolveClient: async () => client.asClient(),
+      },
+      session,
+      "/tmp/workspace",
+      { kind: "prompt", text: "cancel then diff" },
+      "assistant-cancel-diff",
+      model,
+      controller.signal,
+    );
+    await Bun.sleep(10);
+    controller.abort();
+    const result = await pending;
+
+    expect(result.interrupted).toBe(true);
+    expect(client.calls).toContain("session.interrupt");
+    expect(diffSignal).toBeInstanceOf(AbortSignal);
+    expect(diffSignal!.aborted).toBe(false);
+    expect(
+      events.some(
+        (event) => event.event === "code.diff" && event.payload.filePath === "src/a.ts",
+      ),
+    ).toBe(true);
+  });
+
+  test("pre-aborted execution signal rejects before resolving the client or starting requests", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const client = new FakeOpenCodeClient();
+    const { bus } = createBus();
+    let resolvedClient = false;
+    await expect(
+      runEphemeralOpenCodeDispatch(
+        {
+          config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+          bus,
+          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          resolveClient: async () => {
+            resolvedClient = true;
+            return client.asClient();
+          },
+        },
+        session,
+        "/tmp/workspace",
+        { kind: "prompt", text: "already aborted" },
+        "assistant-preabort",
+        model,
+        controller.signal,
+      ),
+    ).rejects.toThrow(/aborted before start/i);
+    expect(resolvedClient).toBe(false);
+    expect(client.calls).toEqual([]);
+  });
+
+  test("wait and diff request failures degrade without failing the turn", async () => {
+    const client = new FakeOpenCodeClient({
+      contextMessages: authoritativeContext("degraded ok", "asst-request-errors"),
+      onPrompt: async ({ stream }) => {
+        for (const event of successEvents("asst-request-errors")) {
+          stream.push(event as EventPayload);
+        }
+        stream.close();
+      },
+      onWait: () => {
+        throw new Error("wait failed");
+      },
+      onDiff: () => {
+        throw new Error("diff failed");
+      },
+    });
+    const { bus } = createBus();
+    const result = await runEphemeralOpenCodeDispatch(
+      {
+        config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+        bus,
+        approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+        resolveClient: async () => client.asClient(),
+      },
+      session,
+      "/tmp/workspace",
+      { kind: "prompt", text: "request errors" },
+      "assistant-request-errors",
+      model,
+      undefined,
+    );
+    expect(result.text).toBe("degraded ok");
+    expect(result.interrupted).toBe(false);
+    expect(client.waitSignals).toHaveLength(1);
+    expect(client.diffSignals).toHaveLength(1);
+  });
+
+  test("SSE connection failure rejects, closes the subscription, and still runs diff cleanup", async () => {
+    const client = new FakeOpenCodeClient({ connectError: new Error("connect refused") });
+    const { bus } = createBus();
+    await expect(
+      runEphemeralOpenCodeDispatch(
+        {
+          config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
+          bus,
+          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          resolveClient: async () => client.asClient(),
+        },
+        session,
+        "/tmp/workspace",
+        { kind: "prompt", text: "connect failure" },
+        "assistant-connect",
+        model,
+        undefined,
+      ),
+    ).rejects.toThrow(/connect refused/);
+    expect(client.calls).not.toContain("session.prompt");
+    expect(client.waitSignals).toHaveLength(0);
+    expect(client.diffSignals).toHaveLength(1);
+    expect(client.diffSignals[0]!.aborted).toBe(false);
+    await Bun.sleep(0);
+    expect(client.streams.every((stream) => stream.activeConsumers === 0)).toBe(true);
   });
 
   test("local model turns use the shared hardware guard for ephemeral and persistent paths", async () => {
