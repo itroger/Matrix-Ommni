@@ -87,6 +87,83 @@ describe("reindexAllEmbeddings — vector-space safety guard", () => {
     EMBEDDING_TIMEOUT_MS: 200,
   });
 
+  test("reindexes every chunk beyond the legacy 10,000 cap without truncation", async () => {
+    const totalChunks = 10_005;
+    const vectorStore = new InMemoryRagVectorStore(2);
+    const ids = Array.from({ length: totalChunks }, (_, idx) => `doc-1:chunk:${idx}`);
+    await vectorStore.upsert({
+      indexName: MATRIX_RAG_INDEX_NAME,
+      ids,
+      vectors: ids.map(() => [0, 1]),
+      metadata: ids.map((id, idx) => ({
+        documentId: "doc-1",
+        chunkIndex: idx,
+        text: `chunk ${idx}`,
+        embeddingProvider: "legacy",
+        embeddingModel: "legacy-v1",
+      })),
+    });
+
+    let embeddedCount = 0;
+    const fakeProvider = {
+      getInfo: () => ({
+        mode: "neural" as const,
+        provider: "fake-embeddings",
+        model: "fake-v2",
+        dimensions: 2,
+        endpoint: "http://127.0.0.1:9/v1/embeddings",
+      }),
+      embed: async () => ({
+        vector: [1, 0],
+        provider: "fake-embeddings",
+        model: "fake-v2",
+      }),
+      embedBatch: async (texts: string[]) => {
+        embeddedCount += texts.length;
+        return {
+          vectors: texts.map(() => [1, 0]),
+          provider: "fake-embeddings",
+          model: "fake-v2",
+        };
+      },
+      asEmbeddingModel: () => ({
+        specificationVersion: "v2" as const,
+        provider: "fake-embeddings",
+        modelId: "fake-v2",
+        maxEmbeddingsPerCall: 32,
+        supportsParallelCalls: true,
+        doEmbed: async ({ values }: { values: string[] }) => ({
+          embeddings: values.map(() => [1, 0]),
+          usage: { tokens: values.length },
+        }),
+      }),
+    } as unknown as EmbeddingProvider;
+
+    const engine = new MatrixRagEngine({} as unknown as MatrixPostgresStore, {
+      embedder: fakeProvider,
+      vectorStore,
+      dimension: 2,
+    });
+
+    const result = await engine.reindexAllEmbeddings();
+    expect(result.ragChunksUpdated).toBe(totalChunks);
+    expect(embeddedCount).toBe(totalChunks);
+
+    const updated = await vectorStore.query({
+      indexName: MATRIX_RAG_INDEX_NAME,
+      filter: { documentId: "doc-1" },
+      topK: totalChunks,
+    });
+    expect(updated).toHaveLength(totalChunks);
+    expect(
+      updated.every(
+        (hit) =>
+          hit.metadata?.embeddingProvider === "fake-embeddings" &&
+          hit.metadata?.embeddingModel === "fake-v2",
+      ),
+    ).toBe(true);
+  });
+
   test("refuses to reindex while the neural endpoint is down and writes nothing", async () => {
     const fakeStore = {
       embedder: unreachableProvider,

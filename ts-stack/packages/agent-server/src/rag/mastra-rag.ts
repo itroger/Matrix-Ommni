@@ -591,10 +591,12 @@ export class MatrixRagEngine {
     const dim = indexStats.dimension || probe.vector.length || EMBEDDING_DIM;
     // Metadata-only query (no query vector): fetches every indexed chunk
     // instead of relying on an approximate HNSW nearest-neighbour probe.
+    // Do not cap topK: capping would silently leave chunks past the cap in the
+    // old vector space, breaking knowledge-base completeness after a model switch.
     const existing = await this.vectorStore.query({
       indexName,
       filter: { documentId: { $ne: null } },
-      topK: Math.min(Math.max(count, 1), 10_000),
+      topK: Math.max(count, 1),
     });
 
     const texts = existing.map((hit) => String(hit.metadata?.text ?? ""));
