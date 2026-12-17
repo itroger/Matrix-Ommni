@@ -276,6 +276,46 @@ describe("Datasets & Experiments (@mastra/core/datasets)", () => {
     expect(comparison.baselineId).toBe(exp1.experimentId);
     expect(comparison.items.length).toBe(2);
   });
+
+  test("snapshot export paginates through every dataset item", async () => {
+    const { mastra } = createTestHarness();
+
+    const handle = await mastra.datasets.create({
+      name: "large-dataset",
+      description: "Exceeds a single snapshot page",
+    });
+    const dataset = await handle.getDetails();
+    const itemCount = 1005;
+    await handle.addItems({
+      items: Array.from({ length: itemCount }, (_, index) => ({
+        input: `question-${index}`,
+        groundTruth: `answer-${index}`,
+        ...(index === 0
+          ? {
+              externalId: "q-0",
+              expectedTrajectory: [{ role: "assistant", content: "answer-0" }],
+              requestContext: { locale: "en" },
+              metadata: { source: "seed" },
+            }
+          : {}),
+      })),
+    });
+
+    const snapshot = await createMatrixDatasetSnapshot(mastra, dataset.id);
+    expect(snapshot.items.length).toBe(itemCount);
+    const first = snapshot.items.find(
+      (item) => (item.payload.input as string) === "question-0",
+    );
+    expect(first?.payload.externalId).toBe("q-0");
+    expect(first?.payload.expectedTrajectory).toEqual([
+      { role: "assistant", content: "answer-0" },
+    ]);
+    expect(first?.payload.requestContext).toEqual({ locale: "en" });
+    expect(first?.payload.metadata).toEqual({ source: "seed" });
+    expect(parseDatasetSnapshot(JSON.stringify(snapshot)).digest).toBe(
+      snapshot.digest,
+    );
+  });
 });
 
 describe("Schedules, Background Tasks, Evented Workflows & Channels", () => {
