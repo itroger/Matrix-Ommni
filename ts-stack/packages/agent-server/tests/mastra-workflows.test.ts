@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
-import { MockLanguageModelV2 } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { registerMatrixWorkflows } from "../src/workflows/register.ts";
 import { resumeMastraWorkflow, startMastraWorkflow } from "../src/workflows/shared.ts";
 
@@ -42,14 +42,17 @@ function createHarness(options?: {
   ];
   let callIndex = 0;
 
-  const mockModel = new MockLanguageModelV2({
+  const mockModel = new MockLanguageModelV4({
     doGenerate: async () => {
       const text = responses[Math.min(callIndex, responses.length - 1)]!;
       callIndex += 1;
       return {
         content: [{ type: "text", text }],
-        finishReason: "stop",
-        usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 20, text: 20, reasoning: 0 },
+        },
         warnings: [],
       };
     },

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type {
-  LanguageModelV2,
-  LanguageModelV2CallOptions,
-  LanguageModelV2StreamPart,
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+  LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import {
   createMlxGuardedLanguageModel,
@@ -13,11 +13,11 @@ import {
 
 function fakeModel(
   doStreamImpl: (
-    options: LanguageModelV2CallOptions,
-  ) => Promise<{ stream: ReadableStream<LanguageModelV2StreamPart> }>,
-): LanguageModelV2 {
+    options: LanguageModelV4CallOptions,
+  ) => Promise<{ stream: ReadableStream<LanguageModelV4StreamPart> }>,
+): LanguageModelV4 {
   return {
-    specificationVersion: "v2",
+    specificationVersion: "v4",
     provider: "test-mlx",
     modelId: "test-mlx-model",
     supportedUrls: {},
@@ -25,11 +25,11 @@ function fakeModel(
       throw new Error("doGenerate not used in this test");
     },
     doStream: doStreamImpl,
-  } as unknown as LanguageModelV2;
+  } as unknown as LanguageModelV4;
 }
 
-function closedStream(): ReadableStream<LanguageModelV2StreamPart> {
-  return new ReadableStream<LanguageModelV2StreamPart>({
+function closedStream(): ReadableStream<LanguageModelV4StreamPart> {
+  return new ReadableStream<LanguageModelV4StreamPart>({
     start(controller) {
       controller.enqueue({ type: "stream-start", warnings: [] });
       controller.enqueue({ type: "text-start", id: "t1" });
@@ -37,8 +37,11 @@ function closedStream(): ReadableStream<LanguageModelV2StreamPart> {
       controller.enqueue({ type: "text-end", id: "t1" });
       controller.enqueue({
         type: "finish",
-        finishReason: "stop",
-        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
       });
       controller.close();
     },
@@ -60,8 +63,8 @@ async function consume(stream: ReadableStream<unknown>): Promise<void> {
 describe("MLX guarded language model (inference-scoped scheduling)", () => {
   test("holds the hardware lock only while a model stream is actually being consumed", async () => {
     const queue = new MLXSerialQueue({ defaultQueueTimeoutMs: 5_000 });
-    let streamController!: ReadableStreamDefaultController<LanguageModelV2StreamPart>;
-    const openStream = new ReadableStream<LanguageModelV2StreamPart>({
+    let streamController!: ReadableStreamDefaultController<LanguageModelV4StreamPart>;
+    const openStream = new ReadableStream<LanguageModelV4StreamPart>({
       start(controller) {
         streamController = controller;
       },
@@ -105,8 +108,11 @@ describe("MLX guarded language model (inference-scoped scheduling)", () => {
     streamController.enqueue({ type: "text-end", id: "t1" });
     streamController.enqueue({
       type: "finish",
-      finishReason: "stop",
-      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      finishReason: { unified: "stop", raw: "stop" },
+      usage: {
+        inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 1, text: 1, reasoning: 0 },
+      },
     });
     streamController.close();
     await consume(first.stream);
@@ -154,7 +160,7 @@ describe("MLX guarded language model (inference-scoped scheduling)", () => {
   test("aborting an active stream cancels it and releases the queue for the next task", async () => {
     const queue = new MLXSerialQueue({ defaultQueueTimeoutMs: 5_000 });
     const ac = new AbortController();
-    let activeStreamController!: ReadableStreamDefaultController<LanguageModelV2StreamPart>;
+    let activeStreamController!: ReadableStreamDefaultController<LanguageModelV4StreamPart>;
     let starts = 0;
 
     const model = createMlxGuardedLanguageModel({
@@ -163,7 +169,7 @@ describe("MLX guarded language model (inference-scoped scheduling)", () => {
         starts += 1;
         if (starts === 1) {
           return {
-            stream: new ReadableStream<LanguageModelV2StreamPart>({
+            stream: new ReadableStream<LanguageModelV4StreamPart>({
               start(controller) {
                 activeStreamController = controller;
               },
@@ -207,7 +213,7 @@ describe("MLX guarded language model (inference-scoped scheduling)", () => {
     const holder = createMlxGuardedLanguageModel({
       queue,
       model: fakeModel(async () => ({
-        stream: new ReadableStream<LanguageModelV2StreamPart>({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
           async start(controller) {
             await firstGate;
             controller.enqueue({ type: "stream-start", warnings: [] });

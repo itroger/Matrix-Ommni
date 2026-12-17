@@ -1,5 +1,5 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { EmbeddingModelV2 } from "@ai-sdk/provider";
+import type { EmbeddingModelV4 } from "@ai-sdk/provider";
 import { embedMany } from "ai";
 import type { CoreConfig } from "../config.ts";
 import type { MLXSerialQueue, QueuePriority } from "../llm/mlx-queue.ts";
@@ -119,7 +119,7 @@ export class EmbeddingProvider {
   private readonly providerName: string;
   private readonly dimensions: number;
   private readonly timeoutMs: number;
-  private readonly remoteModel: EmbeddingModelV2<string> | null;
+  private readonly remoteModel: EmbeddingModelV4 | null;
   private readonly mlxQueue?: MLXSerialQueue;
 
   constructor(config?: Partial<CoreConfig>, mlxQueue?: MLXSerialQueue) {
@@ -180,15 +180,15 @@ export class EmbeddingProvider {
   }
 
   /**
-   * Exposes this provider as an AI SDK `EmbeddingModelV2<string>` so Mastra
+   * Exposes this provider as an AI SDK `EmbeddingModelV4` so Mastra
    * (`@mastra/memory`, `@mastra/rag`) can consume it directly. When a neural
    * endpoint is configured, fallback to local-hash is disabled so persistent
    * neural vector indexes are never polluted.
    */
-  asEmbeddingModel(input: EmbeddingInputKind = "passage"): EmbeddingModelV2<string> {
+  asEmbeddingModel(input: EmbeddingInputKind = "passage"): EmbeddingModelV4 {
     const info = this.getInfo();
     return {
-      specificationVersion: "v2",
+      specificationVersion: "v4",
       provider: info.provider,
       modelId: info.model,
       maxEmbeddingsPerCall: 32,
@@ -204,7 +204,7 @@ export class EmbeddingProvider {
           (sum, value) => sum + Math.max(1, Math.ceil(value.length / 4)),
           0,
         );
-        return { embeddings: batch.vectors, usage: { tokens } };
+        return { embeddings: batch.vectors, usage: { tokens }, warnings: [] };
       },
     };
   }

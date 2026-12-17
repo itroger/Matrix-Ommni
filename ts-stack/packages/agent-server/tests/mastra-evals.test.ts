@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MockLanguageModelV2, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Hono } from "hono";
 import {
   createMatrixScorerSet,
@@ -10,7 +10,7 @@ import {
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 /**
- * Deterministic AI SDK v2 mock judge model that satisfies the exact JSON schemas
+ * Deterministic AI SDK v4 mock judge model that satisfies the exact JSON schemas
  * requested by `@mastra/evals` LLM-as-a-judge prebuilt scorers:
  * - AnswerRelevancy (`statements` -> `results`)
  * - Faithfulness (`claims` -> `verdicts`)
@@ -39,7 +39,7 @@ function createMockJudgeModel(overrides?: {
     ...overrides,
   };
 
-  const buildResponseText = (callOptions: Parameters<NonNullable<ConstructorParameters<typeof MockLanguageModelV2>[0]["doGenerate"]>>[0]) => {
+  const buildResponseText = (callOptions: Parameters<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]["doGenerate"]>>[0]) => {
     const schema =
       callOptions.responseFormat?.type === "json"
         ? (callOptions.responseFormat.schema as { properties?: Record<string, unknown> } | undefined)
@@ -167,11 +167,14 @@ function createMockJudgeModel(overrides?: {
     return JSON.stringify(payload);
   };
 
-  return new MockLanguageModelV2({
+  return new MockLanguageModelV4({
     doGenerate: async (callOptions) => ({
       content: [{ type: "text", text: buildResponseText(callOptions) }],
-      finishReason: "stop",
-      usage: { inputTokens: 40, outputTokens: 25, totalTokens: 65 },
+      finishReason: { unified: "stop", raw: "stop" },
+      usage: {
+        inputTokens: { total: 40, noCache: 40, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 25, text: 25, reasoning: 0 },
+      },
       warnings: [],
     }),
     doStream: async (callOptions) => {
@@ -179,13 +182,17 @@ function createMockJudgeModel(overrides?: {
       return {
         stream: simulateReadableStream({
           chunks: [
+            { type: "stream-start", warnings: [] },
             { type: "text-start", id: "t1" },
             { type: "text-delta", id: "t1", delta: text },
             { type: "text-end", id: "t1" },
             {
               type: "finish",
-              finishReason: "stop",
-              usage: { inputTokens: 40, outputTokens: 25, totalTokens: 65 },
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: {
+                inputTokens: { total: 40, noCache: 40, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 25, text: 25, reasoning: 0 },
+              },
             },
           ],
         }),

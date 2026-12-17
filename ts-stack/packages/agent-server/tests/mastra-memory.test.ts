@@ -618,10 +618,10 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(captured[3]?.vectorType).toBe("vector");
   });
 
-  test("EmbeddingProvider exposes the native AI SDK V2 embedding model contract", async () => {
+  test("EmbeddingProvider exposes the native AI SDK V4 embedding model contract", async () => {
     const embedder = new EmbeddingProvider({ EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "" });
     const model = embedder.asEmbeddingModel();
-    expect(model.specificationVersion).toBe("v2");
+    expect(model.specificationVersion).toBe("v4");
     const res = await model.doEmbed({ values: ["hello mastra memory", "pgvector recall"] });
     expect(res.embeddings.length).toBe(2);
     expect(res.embeddings[0]?.length).toBe(2304);

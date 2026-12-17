@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { LanguageModelV2 } from "@ai-sdk/provider";
+import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
 import { createMlxGuardedLanguageModel } from "./mlx-guarded-model.ts";
@@ -59,7 +59,7 @@ export interface ResolvedModel {
   provider: "mlx" | "mlx-vlm" | "deepseek";
   modelId: string;
   isLocal: boolean;
-  model: LanguageModelV2;
+  model: LanguageModelV4;
   /** Hardware scheduling tier applied when this model runs on local MLX. */
   priority?: QueuePriority;
   /** Conservative capability profile used for context budgeting/tool loading. */
@@ -338,7 +338,7 @@ export class ModelRouter {
   }
 
   /**
-   * Resolves a Vercel AI SDK LanguageModelV2 for the requested tier and interaction mode.
+   * Resolves a Vercel AI SDK LanguageModelV4 for the requested tier and interaction mode.
    * When `overrideModelId` matches a configured MLX model, routes directly to it under the MLX serial queue.
    * A model that also backs the VLM channel (`MLX_VLM_MODEL`, e.g. the FLUX 3
    * Klein PUP) is served by the MLX Swift VLM server, not the text-only server.

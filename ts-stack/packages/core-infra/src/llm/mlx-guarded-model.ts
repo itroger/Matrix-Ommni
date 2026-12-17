@@ -1,14 +1,14 @@
 import type {
-  LanguageModelV2,
-  LanguageModelV2CallOptions,
-  LanguageModelV2StreamPart,
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+  LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import { wrapLanguageModel } from "ai";
 import type { MLXEnqueueOptions, MLXSerialQueue, QueuePriority } from "./mlx-queue.ts";
 
 export interface MlxGuardedModelOptions {
   queue: MLXSerialQueue;
-  model: LanguageModelV2;
+  model: LanguageModelV4;
   /** Label prefix used in queue snapshots/logs, e.g. `mlx:<modelId>`. */
   label: string;
   priority: QueuePriority;
@@ -20,10 +20,10 @@ export interface MlxGuardedModelOptions {
   prepare?: (signal?: AbortSignal) => Promise<void>;
 }
 
-type StreamResult = Awaited<ReturnType<LanguageModelV2["doStream"]>>;
+type StreamResult = Awaited<ReturnType<LanguageModelV4["doStream"]>>;
 
 /**
- * Wraps a local MLX `LanguageModelV2` with the shared `MLXSerialQueue` at the
+ * Wraps a local MLX `LanguageModelV4` with the shared `MLXSerialQueue` at the
  * actual inference boundary (one `doGenerate` / streamed completion), instead
  * of holding the lock for a whole Mastra turn.
  *
@@ -34,7 +34,7 @@ type StreamResult = Awaited<ReturnType<LanguageModelV2["doStream"]>>;
  * before inference, keep it until the generation stream finishes, and release
  * it during tool execution and user-approval waits.
  */
-export function createMlxGuardedLanguageModel(options: MlxGuardedModelOptions): LanguageModelV2 {
+export function createMlxGuardedLanguageModel(options: MlxGuardedModelOptions): LanguageModelV4 {
   const { queue, model, label, priority, workload, prepare } = options;
   let sequence = 0;
 
@@ -63,16 +63,16 @@ export function createMlxGuardedLanguageModel(options: MlxGuardedModelOptions): 
         doGenerate,
         params,
       }: {
-        doGenerate: () => ReturnType<LanguageModelV2["doGenerate"]>;
-        params: LanguageModelV2CallOptions;
+        doGenerate: () => ReturnType<LanguageModelV4["doGenerate"]>;
+        params: LanguageModelV4CallOptions;
       }) => runInsideLock("generate", params.abortSignal, () => doGenerate()),
 
       wrapStream: async ({
         doStream,
         params,
       }: {
-        doStream: () => ReturnType<LanguageModelV2["doStream"]>;
-        params: LanguageModelV2CallOptions;
+        doStream: () => ReturnType<LanguageModelV4["doStream"]>;
+        params: LanguageModelV4CallOptions;
       }): Promise<StreamResult> => {
         const signal = params.abortSignal;
         if (signal?.aborted) {
@@ -156,7 +156,7 @@ export function createMlxGuardedLanguageModel(options: MlxGuardedModelOptions): 
           signal?.addEventListener("abort", onAbort, { once: true });
         }
 
-        const stream = new ReadableStream<LanguageModelV2StreamPart>({
+        const stream = new ReadableStream<LanguageModelV4StreamPart>({
           async pull(controller) {
             try {
               const { done, value } = await reader.read();
