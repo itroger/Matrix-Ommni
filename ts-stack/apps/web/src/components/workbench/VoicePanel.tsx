@@ -272,11 +272,12 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
               <span className="font-mono">OPENAI_API_KEY</span>）
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
               size="sm"
               variant={sttRecording ? "danger" : "secondary"}
               disabled={sttBusy || !voiceStatus?.stt.enabled}
+              className="shrink-0 whitespace-nowrap"
               onClick={() => void handleToggleSttRecord()}
             >
               {sttRecording ? (
@@ -293,7 +294,7 @@ export function VoicePanel({ client, modelTier }: VoicePanelProps) {
             </Button>
             <label
               className={cn(
-                "inline-flex h-7 items-center rounded-lg border border-border bg-canvas px-2.5 text-[11px] font-medium text-ink transition-colors",
+                "inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg border border-border bg-canvas px-2.5 text-[11px] font-medium text-ink transition-colors",
                 voiceStatus?.stt.enabled && !sttBusy
                   ? "cursor-pointer hover:bg-surface-hover"
                   : "cursor-not-allowed opacity-50",
