@@ -138,6 +138,13 @@ describe("native Mastra Workspace coding tool adapters", () => {
       edit({ path: "multi.txt", original: "same", replacement: "changed" }),
     ).rejects.toThrow("Expected exactly one match");
     expect(readFileSync(join(ctx.root, "multi.txt"), "utf8")).toBe("same\nsame\n");
+
+    // Overlapping matches must be rejected before Mastra's non-overlapping count can edit.
+    writeFileSync(join(ctx.root, "overlap.txt"), "aaa");
+    await expect(
+      edit({ path: "overlap.txt", original: "aa", replacement: "b" }),
+    ).rejects.toThrow("Expected exactly one match");
+    expect(readFileSync(join(ctx.root, "overlap.txt"), "utf8")).toBe("aaa");
   });
 
   test("applies large-file edits without emitting oversized diffs", async () => {
