@@ -106,7 +106,7 @@ elif "$MATRIX_PYTHON_BIN" -c "import mlx_vlm.models.flux3.pipeline" >/dev/null 2
     echo "        ⚠ mlx-imagegen did not respond on :${MLX_IMAGE_PORT:-8082} ($LOG_DIR/mlx-imagegen.log)"
   fi
 else
-  echo "        ⚠ mlx-imagegen not installed; image tools disabled (pip3 install -r $ROOT_DIR/infra/mlx-imagegen/requirements.txt)"
+  echo "        ⚠ mlx-imagegen not installed; image tools disabled (uv sync --project $ROOT_DIR/infra --extra imagegen)"
 fi
 
 # 2.7 Local MLX Swift Vision Server (:8083, VLM)

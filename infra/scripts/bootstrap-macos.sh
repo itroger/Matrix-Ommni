@@ -75,16 +75,16 @@ fi
 
 # 4.5 Python / uv environment for the remaining FLUX 3 image-generation service
 INFRA_DIR="$SCRIPT_DIR/.."
-if command -v uv >/dev/null 2>&1; then
-  echo "[4.5/4] uv detected: $(uv --version)"
-  if [ "${MATRIX_BOOTSTRAP_UV_SYNC:-0}" = "1" ]; then
-    echo "      Syncing imagegen virtualenv at $INFRA_DIR/.venv..."
-    uv sync --project "$INFRA_DIR" --extra imagegen
-  else
-    echo "      Run 'uv sync --project infra --extra imagegen' to provision the FLUX 3 imagegen environment."
-  fi
+if ! command -v uv >/dev/null 2>&1; then
+  echo "[4.5/4] Installing uv via Homebrew..."
+  brew install uv
+fi
+echo "[4.5/4] uv detected: $(uv --version)"
+if [ "${MATRIX_BOOTSTRAP_UV_SYNC:-0}" = "1" ]; then
+  echo "      Syncing locked imagegen virtualenv at $INFRA_DIR/.venv..."
+  uv sync --project "$INFRA_DIR" --extra imagegen
 else
-  echo "[4.5/4] uv not found; install uv or pip3 install -r infra/mlx-imagegen/requirements.txt for FLUX 3 images."
+  echo "      Run 'uv sync --project infra --extra imagegen' to provision the locked FLUX 3 imagegen environment."
 fi
 
 echo "=== Bootstrap complete ==="

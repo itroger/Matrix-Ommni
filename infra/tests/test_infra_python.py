@@ -24,7 +24,7 @@ class InfraPythonTests(unittest.TestCase):
         data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
         project = data.get("project", {})
         self.assertEqual(project.get("name"), "matrix-agent-infra")
-        self.assertIn(">=3.11", project.get("requires-python", ""))
+        self.assertIn(">=3.15", project.get("requires-python", ""))
         extras = project.get("optional-dependencies", {})
         self.assertIn("imagegen", extras)
         self.assertIn("all", extras)

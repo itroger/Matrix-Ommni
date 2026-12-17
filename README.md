@@ -157,7 +157,7 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 - `MATRIX_MACOS_REBUILD=1 ./infra/scripts/start-all.sh`：强制重新构建 macOS App。
 - 自定义端口：`WEB_PORT=3005 ./infra/scripts/start-all.sh`（需同步把该来源加入 `OMNI_ALLOWED_ORIGINS`）。
 - 停止后台服务（含 Web 端与 macOS App）：`./infra/scripts/stop-all.sh`。
-- 单独重启本地图像生成服务（`mlx-vlm` Flux3 Pipeline / FLUX 3 Image Klein + PUP 提示词扩写，:8082）：`./infra/scripts/restart-imagegen.sh`（依赖 `pip3 install -r infra/mlx-imagegen/requirements.txt`，未装 `mlx-vlm` 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby）。这是目前唯一仍使用 Python 的 MLX 服务，因为 MLX Swift 尚无 FLUX 3 扩散管线原生实现。
+- 单独重启本地图像生成服务（`mlx-vlm` Flux3 Pipeline / FLUX 3 Image Klein + PUP 提示词扩写，:8082）：`./infra/scripts/restart-imagegen.sh`（推荐先执行 `uv sync --project infra --extra imagegen` 使用锁定在 `infra/uv.lock` 的隔离环境 `infra/.venv`；旧版 `pip3 install -r infra/mlx-imagegen/requirements.txt` 仅作回退。未装 `mlx-vlm` 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby）。这是目前唯一仍使用 Python 的 MLX 服务，因为 MLX Swift 尚无 FLUX 3 扩散管线原生实现。
 - 单独重启本地嵌入服务（MLX Swift，:8081）：`./infra/scripts/restart-embeddings.sh`。
 
 #### 分端启动与常用命令

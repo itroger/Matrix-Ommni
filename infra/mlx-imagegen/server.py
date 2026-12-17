@@ -163,7 +163,7 @@ def _ensure_pup():
             except ImportError as exc:
                 raise PromptUpsamplerUnavailable(
                     f"mlx-vlm is required for prompt upsampling: {exc}. "
-                    "Install with: pip3 install -r infra/mlx-imagegen/requirements.txt"
+                    "Install with: uv sync --project infra --extra imagegen"
                 ) from exc
             print(f"[mlx-imagegen] loading PUP {PUP_MODEL_ID}...", flush=True)
             started = time.monotonic()

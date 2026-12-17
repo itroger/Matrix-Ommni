@@ -11,9 +11,10 @@ build/
 out/
 *.tsbuildinfo
 
-# Python bytecode
+# Python bytecode / uv virtual environments
 __pycache__/
 *.pyc
+.venv/
 
 # Environment & Secrets
 .env
