@@ -158,22 +158,6 @@ export class MemoryBridge {
     return session?.mastraThreadId || sessionId;
   }
 
-  private async listBridgedSourceMessageIds(threadId: string): Promise<Set<string>> {
-    if (!this.memoryEngine) return new Set();
-    const messages = await this.memoryEngine.listThreadMessages(threadId);
-    const ids = new Set<string>();
-    for (const message of messages) {
-      if (
-        message.metadata.matrixBridge === BRIDGE_METADATA_MARKER &&
-        typeof message.metadata.sourceMessageId === "string" &&
-        message.metadata.sourceMessageId.length > 0
-      ) {
-        ids.add(message.metadata.sourceMessageId);
-      }
-    }
-    return ids;
-  }
-
   /**
    * Reads the sync boundary from Mastra's persisted thread metadata. Thread
    * metadata lives in `@mastra/pg` alongside the thread, so first-failure
@@ -268,46 +252,71 @@ export class MemoryBridge {
    * `INITIAL_SYNC_WINDOW` transcript rows are inspected and their oldest row is
    * returned as a persisted boundary; later syncs paginate back until either
    * the first already-bridged source message or that boundary.
+   *
+   * Bridge notes use deterministic IDs (`bridgeMessageId`), so whether a source
+   * message is already bridged is probed with one native batch lookup by
+   * message ID per transcript page. This avoids loading the whole Mastra thread
+   * (and avoids `filter.metadata`, which `@mastra/pg` evaluates in memory after
+   * reading all thread rows).
    */
   private async collectPendingOpenCodeMessages(
     sessionId: string,
-    bridgedSourceIds: Set<string>,
+    threadId: string,
     options: { firstSync: boolean; boundary: BridgeSyncBoundary | null },
   ): Promise<{ pending: Message[]; boundary: BridgeSyncBoundary | null }> {
     const { firstSync, boundary } = options;
     const newestFirst: Message[] = [];
     let cursor: { beforeCreatedAt?: string; beforeId?: string } | undefined;
-    let scanned = 0;
+    let inspected = 0;
     let oldestInspected: BridgeSyncBoundary | null = null;
 
     for (let pageIndex = 0; pageIndex < MAX_HISTORY_PAGES; pageIndex++) {
-      if (firstSync && scanned >= INITIAL_SYNC_WINDOW) break;
+      if (firstSync && inspected >= INITIAL_SYNC_WINDOW) break;
       const pageLimit = firstSync ? INITIAL_SYNC_WINDOW : HISTORY_PAGE_SIZE;
       const page = await this.store.listMessages(sessionId, pageLimit, cursor);
       if (page.length === 0) break;
 
-      let stop = false;
+      // Gather the inspectable rows for this page first so already-bridged
+      // detection can use one batch message-ID query for the page.
+      const rows: Array<{ message: Message; boundaryOrder: number }> = [];
       for (let i = page.length - 1; i >= 0; i--) {
-        if (firstSync && scanned >= INITIAL_SYNC_WINDOW) {
-          stop = true;
-          break;
-        }
+        if (firstSync && inspected + rows.length >= INITIAL_SYNC_WINDOW) break;
         const message = page[i]!;
         const boundaryOrder = boundary ? compareMessageOrder(message, boundary) : 1;
-        if (boundary && boundaryOrder < 0) {
-          stop = true;
-          break;
-        }
-        scanned += 1;
+        if (boundary && boundaryOrder < 0) break;
+        rows.push({ message, boundaryOrder });
+      }
+
+      const candidates = rows
+        .map((row) => row.message)
+        .filter((message) => isNativeOpenCodeMessage(message));
+      const existingIds =
+        candidates.length > 0 && this.memoryEngine
+          ? await this.memoryEngine.findThreadMessageIds(
+              threadId,
+              candidates.map((message) => bridgeMessageId(threadId, sessionId, message.id)),
+            )
+          : new Set<string>();
+
+      let stop = false;
+      for (const { message, boundaryOrder } of rows) {
+        inspected += 1;
         if (firstSync) {
           oldestInspected = { createdAt: message.createdAt, id: message.id };
         }
-        if (bridgedSourceIds.has(message.id)) {
+        if (
+          isNativeOpenCodeMessage(message) &&
+          existingIds.has(bridgeMessageId(threadId, sessionId, message.id))
+        ) {
           stop = true;
           break;
         }
         if (isNativeOpenCodeMessage(message)) {
           newestFirst.push(message);
+        }
+        if (firstSync && inspected >= INITIAL_SYNC_WINDOW) {
+          stop = true;
+          break;
         }
         if (boundary && boundaryOrder === 0) {
           stop = true;
@@ -334,12 +343,11 @@ export class MemoryBridge {
     toMode: InteractionMode,
   ): Promise<number> {
     if (!this.memoryEngine) return 0;
-    const bridgedSourceIds = await this.listBridgedSourceMessageIds(threadId);
     const syncState = await this.readBridgeSyncState(threadId);
-    const firstSync = syncState === null && bridgedSourceIds.size === 0;
+    const firstSync = syncState === null;
     const { pending, boundary } = await this.collectPendingOpenCodeMessages(
       sessionId,
-      bridgedSourceIds,
+      threadId,
       { firstSync, boundary: syncState?.boundary ?? null },
     );
 

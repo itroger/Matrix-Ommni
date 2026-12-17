@@ -177,6 +177,7 @@ describe("Mastra runtime adapters (Phase 2)", () => {
         return { id: note.id ?? "note-1" };
       },
       listThreadMessages: async () => [],
+      findThreadMessageIds: async () => new Set<string>(),
       listThreadRecentMessages: async () => [],
       listRecentMessages: async () => [],
       memory: { getWorkingMemory: async () => null },

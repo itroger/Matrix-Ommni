@@ -357,6 +357,42 @@ export class MatrixMemoryEngine {
   }
 
   /**
+   * Batch-checks which message IDs already exist in a Mastra thread using
+   * Mastra's native `MemoryStorage.listMessagesById()` (SQL `WHERE id IN (...)`).
+   * MemoryBridge uses this with deterministic bridge message IDs so incremental
+   * sync never has to load the entire thread history.
+   */
+  async findThreadMessageIds(
+    threadId: string,
+    messageIds: readonly string[],
+  ): Promise<Set<string>> {
+    const unique = [
+      ...new Set(messageIds.filter((id): id is string => typeof id === "string" && id.length > 0)),
+    ];
+    if (unique.length === 0) return new Set();
+    const memoryStore = await this.memory.storage.getStore("memory");
+    if (!memoryStore) {
+      throw new Error("Mastra memory storage domain is unavailable");
+    }
+    const found = new Set<string>();
+    const batchSize = 200;
+    for (let i = 0; i < unique.length; i += batchSize) {
+      const batch = unique.slice(i, i + batchSize);
+      const { messages } = await memoryStore.listMessagesById({ messageIds: batch });
+      for (const message of messages) {
+        if (
+          typeof message.id === "string" &&
+          message.id.length > 0 &&
+          (!message.threadId || message.threadId === threadId)
+        ) {
+          found.add(message.id);
+        }
+      }
+    }
+    return found;
+  }
+
+  /**
    * Returns the ordered messages stored in a Mastra thread (read-only).
    * Used by consistency checks/tests between `@mastra/memory` history and the
    * product `messages` transcript owned by Matrix.

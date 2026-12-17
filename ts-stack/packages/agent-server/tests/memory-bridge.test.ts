@@ -33,6 +33,8 @@ class FakeMemoryEngine {
   failThreadReads = false;
   resourceReadCalls = 0;
   threadReadCalls: string[] = [];
+  listThreadMessagesCalls = 0;
+  findThreadMessageIdsCalls: string[][] = [];
   deleteCalls: string[][] = [];
   workingMemory: string | null = "# User Profile";
   private noteClock = 0;
@@ -86,7 +88,18 @@ class FakeMemoryEngine {
     },
   };
 
+  async findThreadMessageIds(threadId: string, messageIds: readonly string[]) {
+    this.findThreadMessageIdsCalls.push([...messageIds]);
+    return new Set(
+      messageIds.filter((id) => {
+        const note = this.notes.get(id);
+        return note !== undefined && note.threadId === threadId;
+      }),
+    );
+  }
+
   async listThreadMessages(threadId: string) {
+    this.listThreadMessagesCalls += 1;
     return [...this.notes.values()]
       .filter((note) => note.threadId === threadId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -310,6 +323,10 @@ describe("MemoryBridge OpenCode incremental sync (P0-01)", () => {
     expect(fourth.writtenEntries).toBe(0);
 
     expect(memory.notes.size).toBe(1);
+    // Incremental sync must probe deterministic bridge IDs instead of loading
+    // the whole Mastra thread on every mode switch.
+    expect(memory.listThreadMessagesCalls).toBe(0);
+    expect(memory.findThreadMessageIdsCalls.length).toBeGreaterThan(0);
     const stored = [...memory.notes.values()][0]!;
     expect(stored.id).toBe(bridgeMessageId("thread-bridge-1", session.id, "msg-opencode-1"));
     expect(stored.metadata).toMatchObject({
