@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { checkedFile } from "./coding-policy.ts";
+import { codeWorkspaceToolHooks } from "./coding-tools.ts";
 import { resolve as resolvePath } from "node:path";
 import {
   LocalFilesystem,
@@ -8,7 +8,7 @@ import {
   Workspace,
   type WorkspaceStatus,
 } from "@mastra/core/workspace";
-import { createSkill, type InlineSkill, type Skill } from "@mastra/core/skills";
+import { createSkill, type InlineSkill } from "@mastra/core/skills";
 import {
   assertPathInsideRoots,
   getAllowedWorkspaceRoots,
@@ -108,8 +108,10 @@ function buildDefaultChatSkills(): InlineSkill[] {
  *   that exposes only Matrix-checked read-only Mastra Workspace tools
  *   (`mastra_workspace_list_files`, `mastra_workspace_read_file`,
  *   `mastra_workspace_file_stat`) while disabling unrestricted write/shell tools.
- *   Controlled edits (`project_edit`) and sandboxed checks (`project_test`) reuse this
- *   workspace's `LocalFilesystem` and `LocalSandbox` behind Matrix approval & write locks.
+ *   Controlled edits (`project_edit`) and sandboxed checks (`project_test`) stay as
+ *   minimal Matrix-compatible adapters over native `editFileTool`, `writeFileTool`,
+ *   and `executeCommandTool` behind Matrix approval & write locks; this preserves
+ *   legacy tool ids/schemas without exposing duplicate native write/exec tools.
  */
 export class MatrixChatWorkspaceEngine {
   readonly mode = "chat-only" as const;
@@ -152,13 +154,7 @@ export class MatrixChatWorkspaceEngine {
           mastra_workspace_list_files: { enabled: true },
           mastra_workspace_read_file: { enabled: true },
           mastra_workspace_file_stat: { enabled: true },
-          hooks: {
-            beforeToolCall: ({ input }) => {
-              const args = input as Record<string, unknown>;
-              const path = args.path ?? args.filePath;
-              if (typeof path === "string" && path !== ".") checkedFile(this.basePath, path);
-            },
-          },
+          hooks: codeWorkspaceToolHooks(this.basePath),
         },
       } : {}),
       name: deps.coding ? "Matrix Code Workspace" : "Matrix Chat Workspace",
@@ -237,7 +233,8 @@ export class MatrixChatWorkspaceEngine {
 /**
  * Mastra Workspace built-in read-only tools enabled for Code Mode.
  * All unrestricted write/delete/shell tools remain disabled; controlled mutations
- * go through Matrix's `project_edit` and `project_test` tools.
+ * go through Matrix's `project_edit` and `project_test` adapters over the native
+ * Workspace edit/write/execute tools (no duplicate equivalent tools exposed).
  */
 export const CODE_WORKSPACE_READONLY_TOOLS = [
   "mastra_workspace_list_files",
