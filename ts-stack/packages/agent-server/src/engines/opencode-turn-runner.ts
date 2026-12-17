@@ -1,4 +1,4 @@
-import type { OpenCodeClient } from "@opencode/client";
+import type { ModelRef, OpenCodeClient } from "@opencode/client";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import type {
@@ -26,7 +26,6 @@ import {
   createEphemeralTaskSession,
   ensurePersistentRemoteSession,
   type EnsuredSessionCache,
-  type OpenCodeModelSelection,
 } from "./opencode-session-lifecycle.ts";
 
 /**
@@ -50,13 +49,11 @@ export interface OpenCodePersistentTurnContext extends OpenCodeBaseTurnContext {
   ensuredSessions: EnsuredSessionCache;
 }
 
-export type OpenCodePromptFile = OpenCodeFileReference;
-
 export type OpenCodeTurnDispatch =
   | {
       kind: "prompt";
       text: string;
-      files?: OpenCodePromptFile[];
+      files?: OpenCodeFileReference[];
       agents?: OpenCodeAgentMention[];
       skills?: OpenCodeSkillMention[];
     }
@@ -64,7 +61,7 @@ export type OpenCodeTurnDispatch =
       kind: "command";
       name: string;
       text: string;
-      files?: OpenCodePromptFile[];
+      files?: OpenCodeFileReference[];
       agents?: OpenCodeAgentMention[];
       skills?: OpenCodeSkillMention[];
       delivery?: "steer" | "queue";
@@ -155,7 +152,7 @@ export async function runEphemeralOpenCodeDispatch(
   workspacePath: string,
   dispatch: OpenCodeTurnDispatch,
   assistantMessageId: string,
-  model: OpenCodeModelSelection,
+  model: ModelRef,
   signal: AbortSignal | undefined,
   onSessionCreated?: (remoteId: string, client: OpenCodeClient) => void,
 ): Promise<OpenCodeTurnResult> {
@@ -188,7 +185,7 @@ export async function runPersistentOpenCodeTurn(
   workspacePath: string,
   dispatch: OpenCodeTurnDispatch,
   assistantMessageId: string,
-  model: OpenCodeModelSelection,
+  model: ModelRef,
   signal?: AbortSignal,
 ): Promise<OpenCodeTurnResult> {
   return runOpenCodeTurnInternal(
@@ -224,7 +221,7 @@ async function runOpenCodeTurnInternal(
   workspacePath: string,
   dispatch: OpenCodeTurnDispatch,
   assistantMessageId: string,
-  model: OpenCodeModelSelection,
+  model: ModelRef,
   signal: AbortSignal | undefined,
   mode: {
     emitTranscriptParts: boolean;

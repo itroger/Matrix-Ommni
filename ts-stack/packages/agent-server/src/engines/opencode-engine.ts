@@ -11,6 +11,7 @@ import type {
   ModelTier,
   OpenCodeCommandInfo,
   OpenCodeFileReadResult,
+  OpenCodeFileReference,
   OpenCodeFsEntry,
   OpenCodeFsWriteResult,
   OpenCodeReferenceInfo,
@@ -52,18 +53,15 @@ import {
   runOpenCodeWithModel,
   toOpenCodeModelSelection,
 } from "./opencode-execution.ts";
-import { cancelOpencodeForm, listOpencodeForms, replyOpencodeForm } from "./opencode-forms.ts";
+import { mapOpencodeForm } from "./opencode-forms.ts";
 import {
-  cleanupEphemeralTaskSession,
   ensurePersistentRemoteSession,
   removeRemoteSession as removeOpencodeRemoteSession,
   revertRemoteToUserTurnCount as revertOpencodeRemoteSession,
-  syncSessionTitle as syncOpencodeSessionTitle,
 } from "./opencode-session-lifecycle.ts";
 import {
   type OpenCodeBaseTurnContext,
   type OpenCodePersistentTurnContext,
-  type OpenCodePromptFile,
   type OpenCodeTurnDispatch,
   runEphemeralOpenCodeDispatch,
   runPersistentOpenCodeTurn,
@@ -115,18 +113,6 @@ export class OpenCodeV2Engine implements CodingExecutor {
     string,
     { workspacePath: string; modelKey?: string }
   >(ENSURED_SESSIONS_LIMIT);
-
-  /**
-   * LRU touch for the remote-session cache: re-insertion moves the key to the
-   * back, and the oldest entry is evicted at the cap so a long-running server
-   * cannot accumulate one entry per remote session ever created.
-   */
-  private touchEnsuredSession(
-    remoteId: string,
-    state: { workspacePath: string; modelKey?: string },
-  ): void {
-    this.ensuredSessions.set(remoteId, state);
-  }
 
   constructor(deps: OpenCodeEngineDeps) {
     this.deps = deps;
@@ -236,7 +222,8 @@ export class OpenCodeV2Engine implements CodingExecutor {
       store: this.deps.store,
       ensuredSessions: {
         get: (remoteId) => this.ensuredSessions.get(remoteId),
-        set: (remoteId, state) => this.touchEnsuredSession(remoteId, state),
+        // BoundedMap re-inserts on set to maintain LRU eviction order.
+        set: (remoteId, state) => this.ensuredSessions.set(remoteId, state),
       },
     };
   }
@@ -274,7 +261,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
     session: Session,
     context?: SendMessageRequest["context"],
     attachments?: SendMessageRequest["attachments"],
-  ): Promise<OpenCodePromptFile[]> {
+  ): Promise<OpenCodeFileReference[]> {
     const memoryContext = await this.deps.memoryBridge.getPromptContext(session.id, "code");
     const editorContext = context?.activeFilePath
       ? `[Editor Context] File: ${context.activeFilePath}${
@@ -429,7 +416,9 @@ export class OpenCodeV2Engine implements CodingExecutor {
     } finally {
       const remote = this.activeTasks.get(task.id)?.remote;
       this.activeTasks.delete(task.id);
-      if (remote) await cleanupEphemeralTaskSession(remote.client, remote.remoteId);
+      if (remote) {
+        await removeOpencodeRemoteSession(remote.client, remote.remoteId).catch(() => {});
+      }
     }
   }
 
@@ -482,7 +471,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
       input.context,
       input.attachments,
     );
-    const mergedFiles: OpenCodePromptFile[] = [...contextFiles, ...(input.files ?? [])];
+    const mergedFiles: OpenCodeFileReference[] = [...contextFiles, ...(input.files ?? [])];
     await this.executeOpenCodeTurn(session, {
       platform: input.platform,
       modelTier: input.modelTier,
@@ -585,8 +574,8 @@ export class OpenCodeV2Engine implements CodingExecutor {
     try {
       const remote = await this.formSession(session);
       if (!remote) return [];
-      const forms = await listOpencodeForms(remote.client, remote.remoteId);
-      return forms.map((form) => ({ ...form, sessionId: session.id }));
+      const forms = await remote.client.session.form.list({ sessionID: remote.remoteId });
+      return forms.map((form) => ({ ...mapOpencodeForm(form), sessionId: session.id }));
     } catch {
       return [];
     }
@@ -607,13 +596,21 @@ export class OpenCodeV2Engine implements CodingExecutor {
   ): Promise<void> {
     const remote = await this.formSession(session);
     if (!remote) return;
-    await replyOpencodeForm(remote.client, remote.remoteId, formId, answer);
+    await remote.client.session.form.reply({
+      sessionID: remote.remoteId,
+      formID: formId,
+      answer,
+    });
   }
 
   async cancelForm(session: Session, formId: string, message?: string): Promise<void> {
     const remote = await this.formSession(session);
     if (!remote) return;
-    await cancelOpencodeForm(remote.client, remote.remoteId, formId, message);
+    await remote.client.session.form.cancel({
+      sessionID: remote.remoteId,
+      formID: formId,
+      ...(message ? { message } : {}),
+    });
   }
 
   /** Lists MCP servers registered inside OpenCode. */
@@ -718,7 +715,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
     if (!session.opencodeSessionId) return;
     try {
       const client = await this.resolveClient();
-      await syncOpencodeSessionTitle(client, session.opencodeSessionId, title);
+      await client.session.update({ sessionID: session.opencodeSessionId, title });
     } catch {
       // Non-fatal: Matrix remains the source of truth for its own history.
     }

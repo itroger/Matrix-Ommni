@@ -1,11 +1,6 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
-import type { OpenCodeClient } from "@opencode/client";
-
-export interface OpenCodeModelSelection {
-  providerID: string;
-  id: string;
-}
+import type { ModelRef, OpenCodeClient } from "@opencode/client";
 
 export interface EnsuredSessionCache {
   get(remoteId: string): { workspacePath: string; modelKey?: string } | undefined;
@@ -44,7 +39,7 @@ export const OPENCODE_SESSION_LIFECYCLE_POLICY = {
 export async function createEphemeralTaskSession(
   client: OpenCodeClient,
   workspacePath: string,
-  model?: OpenCodeModelSelection,
+  model?: ModelRef,
 ): Promise<string> {
   const created = await client.session.create({
     title: "Matrix task " + crypto.randomUUID(),
@@ -54,26 +49,9 @@ export async function createEphemeralTaskSession(
   return created.id;
 }
 
-/** Best-effort deletion of an ephemeral OpenCode task session after completion. */
-export async function cleanupEphemeralTaskSession(
-  client: OpenCodeClient,
-  remoteId: string,
-): Promise<void> {
-  await removeRemoteSession(client, remoteId).catch(() => {});
-}
-
 // ---------------------------------------------------------------------------
 // Remote session state synchronization (all mutations live in this module)
 // ---------------------------------------------------------------------------
-
-/** Best-effort title sync so OpenCode TUI/history matches Matrix. */
-export async function syncSessionTitle(
-  client: OpenCodeClient,
-  opencodeSessionId: string,
-  title: string,
-): Promise<void> {
-  await client.session.update({ sessionID: opencodeSessionId, title });
-}
 
 /** Best-effort removal of the matching OpenCode session when Matrix deletes one. */
 export async function removeRemoteSession(
@@ -131,7 +109,7 @@ export async function ensurePersistentRemoteSession(
   client: OpenCodeClient,
   session: Session,
   workspacePath: string,
-  model?: OpenCodeModelSelection,
+  model?: ModelRef,
 ): Promise<string> {
   const modelKey = model ? `${model.providerID}/${model.id}` : undefined;
   let remoteId =

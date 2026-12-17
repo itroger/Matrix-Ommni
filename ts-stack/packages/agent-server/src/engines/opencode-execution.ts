@@ -6,13 +6,13 @@ import {
   type ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
+import type { ModelRef } from "@opencode/client";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import {
   ensureDirectCloudProviderConfig,
   ensureLocalMLXProviderConfig,
   ensureLocalVlmProviderConfig,
 } from "./opencode-provider-config.ts";
-import type { OpenCodeModelSelection } from "./opencode-session-lifecycle.ts";
 
 /**
  * Single owner of OpenCode provider-config synchronization state. Replaces the
@@ -51,7 +51,7 @@ export function resolveOpenCodeWorkspace(session: Session, config: CoreConfig): 
 }
 
 /** Maps a Matrix resolved model onto OpenCode's provider/model reference. */
-export function toOpenCodeModelSelection(resolved: ResolvedModel): OpenCodeModelSelection {
+export function toOpenCodeModelSelection(resolved: ResolvedModel): ModelRef {
   if (!resolved.isLocal) return { providerID: "deepseek-direct", id: resolved.modelId };
   return resolved.provider === "mlx-vlm"
     ? { providerID: "mlx-vlm-local", id: resolved.modelId }

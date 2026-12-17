@@ -7,6 +7,16 @@ import {
   type MatrixPostgresStore,
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
+import {
+  isCommandNotFoundError,
+  isConflictError,
+  isFileNotFoundError,
+  isFormNotFoundError,
+  isLocationNotFoundError,
+  isServiceUnavailableError,
+  isSessionNotFoundError,
+  isSkillNotFoundError,
+} from "@opencode/client";
 import type { ApprovalGate } from "../../approval/gate.ts";
 import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import type { SessionTurnQueue } from "../../turns/turn-queue.ts";
@@ -75,6 +85,20 @@ export function classifyOpenCodeErrorStatus(err: unknown): 404 | 409 | 502 | 503
     if (status === 404) return 404;
     if (status === 409) return 409;
     if (status === 503) return 503;
+  }
+  if (
+    isCommandNotFoundError(err) ||
+    isFileNotFoundError(err) ||
+    isFormNotFoundError(err) ||
+    isLocationNotFoundError(err) ||
+    isSessionNotFoundError(err) ||
+    isSkillNotFoundError(err)
+  ) {
+    return 404;
+  }
+  if (isConflictError(err)) return 409;
+  if (isServiceUnavailableError(err)) return 503;
+  if (err && typeof err === "object") {
     const tag = String(
       (err as { _tag?: unknown; name?: unknown })._tag ??
         (err as { _tag?: unknown; name?: unknown }).name ??

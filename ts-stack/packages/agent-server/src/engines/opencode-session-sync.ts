@@ -1,12 +1,7 @@
 import type { Session } from "@matrix-agent/shared-types";
 
-// Remote session mutations (title/remove/revert) are owned by
-// `opencode-session-lifecycle.ts`; re-exported here for existing importers.
-export {
-  removeRemoteSession,
-  revertRemoteToUserTurnCount,
-  syncSessionTitle,
-} from "./opencode-session-lifecycle.ts";
+// Remote session mutations live in `opencode-session-lifecycle.ts`; this module
+// owns only transcript synchronization planning.
 
 export interface SyncableTranscriptMessage {
   role: string;

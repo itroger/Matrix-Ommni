@@ -15,7 +15,7 @@ import { Service } from "@opencode/client/service";
 import type { CodingExecutor } from "../src/engines/coding-executor.ts";
 import { runEphemeralOpenCodeDispatch, type OpenCodeTurnDispatch } from "../src/engines/opencode-turn-runner.ts";
 import { listOpencodeSkills } from "../src/engines/opencode-capabilities.ts";
-import { removeRemoteSession } from "../src/engines/opencode-session-sync.ts";
+import { removeRemoteSession } from "../src/engines/opencode-session-lifecycle.ts";
 
 interface MockCallRecord {
   modelId: string;

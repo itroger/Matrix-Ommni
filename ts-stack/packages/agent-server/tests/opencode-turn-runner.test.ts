@@ -4,11 +4,11 @@ import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-inf
 import type { Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../src/approval/gate.ts";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
+import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 import {
   ensurePersistentRemoteSession,
   removeRemoteSession,
   revertRemoteToUserTurnCount,
-  syncSessionTitle,
 } from "../src/engines/opencode-session-lifecycle.ts";
 import {
   runEphemeralOpenCodeDispatch,
@@ -630,7 +630,8 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
     expect(client.calls).not.toContain("session.remove");
     expect(client.calls).not.toContain("session.switchModel");
 
-    // Persistent lifecycle mutations stay in the single session-lifecycle module.
+    // Persistent lifecycle mutations use the native SDK directly or stay in
+    // the single session-lifecycle module.
     const created = await ensurePersistentRemoteSession(
       {
         store: {
@@ -644,7 +645,11 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
       model,
     );
     expect(created).toMatch(/^ses_/);
-    await syncSessionTitle(client.asClient(), created, "New title");
+    const engine = new OpenCodeV2Engine({
+      config: loadCoreConfig({}),
+    } as never);
+    Object.assign(engine, { resolveClient: async () => client.asClient() });
+    await engine.syncSessionTitle({ ...session, opencodeSessionId: created }, "New title");
     expect(client.calls).toContain("session.update");
     const reverted = await revertRemoteToUserTurnCount(client.asClient(), created, 1, false);
     expect(reverted.reverted).toBe(true);

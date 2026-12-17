@@ -39,3 +39,5 @@ Matrix-AI is a local-first AI Agent application built on Mastra.
 
 16. Mastra 升级后重新检查自定义兼容逻辑（如 `MatrixPgVector`、`MatrixTokenLimiter`），
     对已被原生能力覆盖的实现进行清理。
+
+最终目标是让 Mastra 负责 Agent 基础设施，OpenCode 负责专业编码执行，Matrix 专注于产品业务、权限、本地模型和多端体验。
