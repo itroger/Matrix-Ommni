@@ -82,6 +82,34 @@ describe("extractImageResult (asset references & legacy base64)", () => {
     expect(res?.fullUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
   });
 
+  test("prefers inline base64 over authenticated/host-relative asset URLs", () => {
+    const res = extractImageResult({
+      kind: "image",
+      assetId: "20261217_121438_07e7ea92_img.png",
+      mimeType: "image/png",
+      data: "iVBORw0KGgo=",
+      url: "/api/mastra/matrix/assets/20261217_121438_07e7ea92_img.png",
+      thumbnailUrl: "/api/mastra/matrix/assets/20261217_121438_07e7ea92_img.png/thumb",
+      width: 1024,
+      height: 1024,
+    });
+    expect(res?.dataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(res?.fullUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+  });
+
+  test("uses inline base64 for legacy results carrying a dead /images service URL", () => {
+    const res = extractImageResult({
+      kind: "image",
+      mimeType: "image/png",
+      data: "iVBORw0KGgo=",
+      url: "/images/20261214_171146_ed411c2c_img.png",
+      width: 1024,
+      height: 1024,
+    });
+    expect(res?.dataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(res?.fullUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+  });
+
   test("rejects SVG mime types and external/traversal asset URLs", () => {
     expect(
       extractImageResult({ kind: "image", mimeType: "image/svg+xml", data: "PHN2Zz4=" }),

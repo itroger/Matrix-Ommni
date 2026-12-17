@@ -125,8 +125,12 @@ export function extractImageResult(result: unknown): ImageToolResult | null {
   const safeThumb = rawThumb && isSafeRelativeAssetUrl(rawThumb) ? rawThumb : "";
   const inlineDataUrl = rawData ? `data:${mime};base64,${rawData}` : "";
 
-  const fullUrl = safeUrl || inlineDataUrl;
-  const displayUrl = safeThumb || fullUrl;
+  // Prefer embedded PNG bytes when present. Asset URLs point at the agent
+  // server and require its Bearer token + origin, which plain <img> tags in the
+  // Web workbench / app:// WKWebView cannot supply; inline data works in every
+  // host (including historical sessions and the separate image service port).
+  const fullUrl = inlineDataUrl || safeUrl;
+  const displayUrl = inlineDataUrl || safeThumb || fullUrl;
   if (!displayUrl || !fullUrl) return null;
 
   const width = Number(rec.width) || 0;
