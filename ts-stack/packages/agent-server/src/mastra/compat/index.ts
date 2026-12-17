@@ -11,4 +11,5 @@
 export * from "./embedding-model.ts";
 export * from "./internal-workflow.ts";
 export * from "./pg-vector.ts";
+export * from "./registry.ts";
 export * from "./token-limiter.ts";

@@ -1,5 +1,12 @@
-import type { OpenCodeClient } from "@opencode/client";
 import type { Session } from "@matrix-agent/shared-types";
+
+// Remote session mutations (title/remove/revert) are owned by
+// `opencode-session-lifecycle.ts`; re-exported here for existing importers.
+export {
+  removeRemoteSession,
+  revertRemoteToUserTurnCount,
+  syncSessionTitle,
+} from "./opencode-session-lifecycle.ts";
 
 export interface SyncableTranscriptMessage {
   role: string;
@@ -23,7 +30,12 @@ export function isMastraOwnedMessage(
   sessionMode: Session["mode"],
 ): boolean {
   const meta = message.metadata;
-  if (meta?.memoryExcluded === true || meta?.turnMode === "image" || isNativeOpenCodeMessage(message)) return false;
+  if (
+    meta?.memoryExcluded === true ||
+    meta?.turnMode === "image" ||
+    isNativeOpenCodeMessage(message)
+  )
+    return false;
   return meta?.engine === "mastra" || (message.mode ?? sessionMode) === "chat";
 }
 
@@ -47,10 +59,18 @@ export function isPersistentOpenCodeTurn(
   message: SyncableTranscriptMessage,
   sessionMode: Session["mode"],
 ): boolean {
-  if (message.role !== "user" || message.metadata?.turnMode === "image" ||
-      message.metadata?.engine === "mastra" || message.metadata?.delegationScope === "task") return false;
-  return isNativeOpenCodeMessage(message) || message.metadata?.delegatedTo === "opencode" ||
-    (message.mode ?? sessionMode) === "code";
+  if (
+    message.role !== "user" ||
+    message.metadata?.turnMode === "image" ||
+    message.metadata?.engine === "mastra" ||
+    message.metadata?.delegationScope === "task"
+  )
+    return false;
+  return (
+    isNativeOpenCodeMessage(message) ||
+    message.metadata?.delegatedTo === "opencode" ||
+    (message.mode ?? sessionMode) === "code"
+  );
 }
 
 /**
@@ -71,8 +91,10 @@ export function planTranscriptTruncationSync(options: {
   // is already in the transcript when its pre-dispatch error is recorded.
   const excludedTurns = new Set<string>();
   for (const { metadata } of history) {
-    if (typeof metadata?.turnId === "string" &&
-        (metadata.turnMode === "image" || metadata.memoryExcluded === true)) {
+    if (
+      typeof metadata?.turnId === "string" &&
+      (metadata.turnMode === "image" || metadata.memoryExcluded === true)
+    ) {
       excludedTurns.add(metadata.turnId);
     }
   }
@@ -85,9 +107,7 @@ export function planTranscriptTruncationSync(options: {
   const shouldRevertOpenCode = Boolean(
     opencodeSessionId && removed.some((m) => isPersistentOpenCodeTurn(m, sessionMode)),
   );
-  const openCodeKeepUserTurns = kept.filter((m) =>
-    isPersistentOpenCodeTurn(m, sessionMode),
-  ).length;
+  const openCodeKeepUserTurns = kept.filter((m) => isPersistentOpenCodeTurn(m, sessionMode)).length;
 
   return {
     shouldSyncMastra,
@@ -95,52 +115,4 @@ export function planTranscriptTruncationSync(options: {
     shouldRevertOpenCode,
     openCodeKeepUserTurns,
   };
-}
-
-/**
- * Mirrors a Matrix truncate/recall/regenerate onto the OpenCode session.
- *
- * `keepUserTurns` is the number of user turns that remain after truncation.
- * The first removed user message is staged+committed via OpenCode's revert
- * API, so the model no longer sees messages the UI has withdrawn.
- *
- * Errors propagate to the caller so it can decide between hard failures and
- * best-effort `{ reverted: false }` results.
- */
-export async function revertRemoteToUserTurnCount(
-  client: OpenCodeClient,
-  sessionID: string,
-  keepUserTurns: number,
-  restoreFiles: boolean,
-): Promise<{ reverted: boolean }> {
-  const messages = await client.session.context({ sessionID });
-  const userMessages = messages.filter((message) => message.type === "user");
-  const keep = Math.max(0, Math.trunc(keepUserTurns));
-  const firstRemoved = userMessages[keep];
-  if (!firstRemoved) return { reverted: false };
-
-  await client.session.revert.stage({
-    sessionID,
-    messageID: firstRemoved.id,
-    files: restoreFiles,
-  });
-  await client.session.revert.commit({ sessionID });
-  return { reverted: true };
-}
-
-/** Best-effort title sync so OpenCode TUI/history matches Matrix. */
-export async function syncSessionTitle(
-  client: OpenCodeClient,
-  opencodeSessionId: string,
-  title: string,
-): Promise<void> {
-  await client.session.update({ sessionID: opencodeSessionId, title });
-}
-
-/** Best-effort removal of the matching OpenCode session when Matrix deletes one. */
-export async function removeRemoteSession(
-  client: OpenCodeClient,
-  opencodeSessionId: string,
-): Promise<void> {
-  await client.session.remove({ sessionID: opencodeSessionId }, { signal: AbortSignal.timeout(5000) });
 }

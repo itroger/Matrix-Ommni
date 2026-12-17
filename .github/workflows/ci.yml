@@ -101,6 +101,9 @@ jobs:
       - name: Run tests
         run: bun run test
 
+      - name: Mastra compatibility audit
+        run: bun run mastra:compat
+
       - name: Local Agent quality suite validation (offline)
         run: |
           bun run scripts/evaluate-local-models.ts --json > /dev/null

@@ -1,8 +1,6 @@
-import { resolve } from "node:path";
 import {
   BoundedMap,
   type CoreConfig,
-  expandUserPath,
   type MatrixPostgresStore,
   type ModelRouter,
   type ResolvedModel,
@@ -48,21 +46,20 @@ import {
   readOpencodeSkillFile,
   writeOpencodeFile,
 } from "./opencode-capabilities.ts";
-import { cancelOpencodeForm, listOpencodeForms, replyOpencodeForm } from "./opencode-forms.ts";
 import {
-  ensureDirectCloudProviderConfig as ensureDirectDeepSeekProvider,
-  ensureLocalMLXProviderConfig as ensureLocalMlxProvider,
-  ensureLocalVlmProviderConfig as ensureLocalVlmProvider,
-} from "./opencode-provider-config.ts";
+  OpenCodeProviderSync,
+  resolveOpenCodeWorkspace,
+  runOpenCodeWithModel,
+  toOpenCodeModelSelection,
+} from "./opencode-execution.ts";
+import { cancelOpencodeForm, listOpencodeForms, replyOpencodeForm } from "./opencode-forms.ts";
 import {
   cleanupEphemeralTaskSession,
   ensurePersistentRemoteSession,
-} from "./opencode-session-lifecycle.ts";
-import {
   removeRemoteSession as removeOpencodeRemoteSession,
   revertRemoteToUserTurnCount as revertOpencodeRemoteSession,
   syncSessionTitle as syncOpencodeSessionTitle,
-} from "./opencode-session-sync.ts";
+} from "./opencode-session-lifecycle.ts";
 import {
   type OpenCodeBaseTurnContext,
   type OpenCodePersistentTurnContext,
@@ -113,9 +110,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
   private readonly configuredUrl: string;
   private opencodeClient: OpenCodeClient;
   private discoveredUrl: string | null = null;
-  private cloudProviderSynced = false;
-  private mlxProviderSynced = false;
-  private vlmProviderSynced = false;
+  private readonly providerSync: OpenCodeProviderSync;
   private readonly ensuredSessions = new BoundedMap<
     string,
     { workspacePath: string; modelKey?: string }
@@ -148,6 +143,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
       ...(configuredHeaders ? { headers: configuredHeaders } : {}),
     });
     this.opencodeClient = this.configuredClient;
+    this.providerSync = new OpenCodeProviderSync(deps.config);
   }
 
   /**
@@ -185,39 +181,6 @@ export class OpenCodeV2Engine implements CodingExecutor {
       // Fall back to configured OPENCODE_SERVER_URL
     }
     return this.opencodeClient;
-  }
-
-  /**
-   * Ensures the local MLX provider entry is registered in OpenCode's config.
-   * Cached after the first successful write.
-   */
-  private async ensureLocalMLXProviderConfig(): Promise<boolean> {
-    if (this.mlxProviderSynced) return true;
-    const ok = await ensureLocalMlxProvider(this.deps.config);
-    if (ok) this.mlxProviderSynced = true;
-    return ok;
-  }
-
-  /**
-   * Ensures the local VLM provider entry (`mlx-vlm-local`, :8083) is
-   * registered in OpenCode's config. Cached after the first successful write.
-   */
-  private async ensureLocalVlmProviderConfig(): Promise<boolean> {
-    if (this.vlmProviderSynced) return true;
-    const ok = await ensureLocalVlmProvider(this.deps.config);
-    if (ok) this.vlmProviderSynced = true;
-    return ok;
-  }
-
-  /**
-   * Ensures the direct DeepSeek cloud provider entry is registered in
-   * OpenCode's config. Cached after the first successful write.
-   */
-  private async ensureDirectCloudProviderConfig(): Promise<boolean> {
-    if (this.cloudProviderSynced) return true;
-    const ok = await ensureDirectDeepSeekProvider(this.deps.config);
-    if (ok) this.cloudProviderSynced = true;
-    return ok;
   }
 
   async checkHealth(): Promise<{ ok: boolean; version?: string; url?: string; error?: string }> {
@@ -286,8 +249,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
     },
     parentModel?: ResolvedModel,
   ) {
-    const workspacePath =
-      session.workspacePath ?? resolve(expandUserPath(this.deps.config.OPENCODE_DEFAULT_WORKSPACE));
+    const workspacePath = resolveOpenCodeWorkspace(session, this.deps.config);
     const tier = options.modelTier ?? session.modelTier;
     const resolved =
       parentModel ?? this.deps.modelRouter.resolve(tier, "code", options.localModelId);
@@ -302,21 +264,8 @@ export class OpenCodeV2Engine implements CodingExecutor {
       );
     }
 
-    if (resolved.isLocal) {
-      if (resolved.provider === "mlx-vlm") {
-        await this.ensureLocalVlmProviderConfig();
-      } else {
-        await this.ensureLocalMLXProviderConfig();
-      }
-    } else {
-      await this.ensureDirectCloudProviderConfig();
-    }
-
-    const openCodeModel = resolved.isLocal
-      ? resolved.provider === "mlx-vlm"
-        ? { providerID: "mlx-vlm-local", id: resolved.modelId }
-        : { providerID: "mlx-local", id: resolved.modelId }
-      : { providerID: "deepseek-direct", id: resolved.modelId };
+    await this.providerSync.ensureFor(resolved);
+    const openCodeModel = toOpenCodeModelSelection(resolved);
 
     return { workspacePath, resolved, opencodeHealth, openCodeModel };
   }
@@ -379,40 +328,23 @@ export class OpenCodeV2Engine implements CodingExecutor {
       modelId: resolved.modelId,
     });
 
-    const runOpenCode = async () => {
-      if (resolved.isLocal) {
-        if (resolved.provider === "mlx-vlm") {
-          await this.deps.vlmModels.ensureLoaded(resolved.modelId, {
-            signal: options.signal,
-          });
-        } else {
-          await this.deps.localModels.ensureLoaded(resolved.modelId, {
-            signal: options.signal,
-          });
-        }
-      }
-      return runPersistentOpenCodeTurn(
-        this.persistentTurnContext(),
-        session,
-        workspacePath,
-        options.dispatch,
-        options.assistantMessageId,
-        openCodeModel,
-        options.signal,
-      );
-    };
-
-    const result = resolved.isLocal
-      ? await this.deps.modelRouter.executeWithGuard(
-          resolved,
-          `opencode:mlx:${session.id}`,
-          runOpenCode,
-          {
-            priority: session.mode === "code" ? "interactive-code" : "interactive-chat",
-            signal: options.signal,
-          },
-        )
-      : await runOpenCode();
+    const result = await runOpenCodeWithModel({
+      deps: this.deps,
+      resolved,
+      session,
+      modelTier: options.modelTier,
+      signal: options.signal,
+      run: () =>
+        runPersistentOpenCodeTurn(
+          this.persistentTurnContext(),
+          session,
+          workspacePath,
+          options.dispatch,
+          options.assistantMessageId,
+          openCodeModel,
+          options.signal,
+        ),
+    });
 
     await persistAndCompleteOpenCodeMessage({
       store: this.deps.store,
@@ -458,26 +390,34 @@ export class OpenCodeV2Engine implements CodingExecutor {
     const signal = AbortSignal.any([context.signal, controller.signal]);
     this.activeTasks.set(task.id, { sessionId: context.session.id, controller });
     try {
-      const { workspacePath, openCodeModel } = await this.prepareExecution(
+      const { workspacePath, resolved, openCodeModel } = await this.prepareExecution(
         { ...context.session, workspacePath: task.workspacePath },
         { modelTier: task.modelTier, localModelId: task.localModelId },
         context.parentModel,
       );
       signal.throwIfAborted();
-      const result = await runEphemeralOpenCodeDispatch(
-        this.ephemeralTurnContext(),
-        context.session,
-        workspacePath,
-        dispatch,
-        context.assistantMessageId,
-        openCodeModel,
+      const result = await runOpenCodeWithModel({
+        deps: this.deps,
+        resolved,
+        session: { ...context.session, workspacePath: task.workspacePath },
+        modelTier: task.modelTier,
         signal,
-        (remoteId, client) => {
-          // Discovery may change while a task runs. Forms and cleanup must
-          // use the same server that created this isolated session.
-          this.activeTasks.get(task.id)!.remote = { remoteId, client };
-        },
-      );
+        run: () =>
+          runEphemeralOpenCodeDispatch(
+            this.ephemeralTurnContext(),
+            context.session,
+            workspacePath,
+            dispatch,
+            context.assistantMessageId,
+            openCodeModel,
+            signal,
+            (remoteId, client) => {
+              // Discovery may change while a task runs. Forms and cleanup must
+              // use the same server that created this isolated session.
+              this.activeTasks.get(task.id)!.remote = { remoteId, client };
+            },
+          ),
+      });
       signal.throwIfAborted();
       return {
         ok: !result.error && !result.interrupted,

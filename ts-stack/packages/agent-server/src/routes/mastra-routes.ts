@@ -1,19 +1,19 @@
-import type { Hono } from "hono";
 import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
-import {
-  NetworkRunRequestSchema,
-  RagIngestRequestSchema,
-  RagQueryRequestSchema,
-} from "@matrix-agent/shared-types";
+import type { Hono } from "hono";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
-import { listNetworkSpecialists } from "../network/network-types.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
+import { registerNetworkRoutes } from "./mastra/network-routes.ts";
+import { registerObservabilityRoutes } from "./mastra/observability-routes.ts";
+import { registerRagRoutes } from "./mastra/rag-routes.ts";
 
 export interface MastraRoutesDeps {
   store: MatrixPostgresStore;
-  config?: Pick<CoreConfig, "OBSERVABILITY_ENABLED" | "OBSERVABILITY_OTLP_ENDPOINT" | "OBSERVABILITY_SERVICE_NAME">;
+  config?: Pick<
+    CoreConfig,
+    "OBSERVABILITY_ENABLED" | "OBSERVABILITY_OTLP_ENDPOINT" | "OBSERVABILITY_SERVICE_NAME"
+  >;
   ragEngine: MatrixRagEngine;
   networkEngine: MatrixAgentNetworkEngine;
   evalsEngine: MatrixEvalsEngine;
@@ -27,205 +27,19 @@ export interface MastraRoutesDeps {
  * Capabilities covered by the native `@mastra/hono` `MastraServer` surface
  * (agents, memory, workflows, scores, datasets, schedules, voice speakers/stt/tts,
  * logs, observability traces) are served natively at `{MASTRA_API_PREFIX}/*`.
- * Only Matrix-specific business endpoints consumed by clients remain here:
- * - Observability config summary (`{basePath}/observability/summary`)
+ * Only Matrix-specific business endpoints consumed by clients remain here,
+ * split by domain into `./mastra/*-routes.ts`:
+ * - Observability config summary / Evals summary / Voice engine status
  * - Local RAG Knowledge Base (`{basePath}/rag/*`)
  * - Agent Network Matrix orchestration (`{basePath}/network/agents|run`; live streaming uses the
  *   native Mastra `POST {MASTRA_API_PREFIX}/agents/networkSupervisor/network` stream)
- * - Evals summary (`{basePath}/evals`)
- * - Voice engine status (`{basePath}/voice/status`)
  */
-export function registerMastraRoutes(
-  app: Hono,
-  basePath: string,
-  deps: MastraRoutesDeps,
-): void {
-  const {
-    ragEngine,
-    networkEngine,
-    evalsEngine,
-    voiceEngine,
-  } = deps;
-
-  app.get(`${basePath}/observability/summary`, (c) => {
-    const config = deps.config;
-    return c.json({
-      serviceName: config?.OBSERVABILITY_SERVICE_NAME ?? "matrix-agent",
-      otelEnabled: config?.OBSERVABILITY_ENABLED ?? false,
-      otlpEndpoint: config?.OBSERVABILITY_OTLP_ENDPOINT ?? null,
-    });
+export function registerMastraRoutes(app: Hono, basePath: string, deps: MastraRoutesDeps): void {
+  registerObservabilityRoutes(app, basePath, {
+    config: deps.config,
+    evalsEngine: deps.evalsEngine,
+    voiceEngine: deps.voiceEngine,
   });
-
-  // ---------------------------------------------------------------------------
-  // Mastra RAG Local Knowledge Base (@mastra/rag + pgvector HNSW)
-  // ---------------------------------------------------------------------------
-  app.get(`${basePath}/rag/documents`, async (c) => {
-    const limitParam = Number(c.req.query("limit") ?? "100");
-    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 100;
-    const [stats, documents] = await Promise.all([
-      ragEngine.getStats(),
-      ragEngine.listDocuments(limit),
-    ]);
-    return c.json({ stats, documents });
-  });
-
-  app.post(`${basePath}/rag/ingest`, async (c) => {
-    const parsed = RagIngestRequestSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid ingest request", details: parsed.error.flatten() }, 400);
-    }
-    const body = parsed.data;
-
-    try {
-      if (body.path) {
-        const result = await ragEngine.ingestPath({
-          targetPath: body.path,
-          recursive: body.recursive,
-          maxFiles: body.maxFiles,
-          chunkSize: body.chunkSize,
-          overlap: body.overlap,
-          extract: body.extract,
-          force: body.force,
-        });
-        return c.json(result);
-      }
-
-      const title = body.title || "Untitled Note";
-      const result = await ragEngine.ingestText({
-        title,
-        content: body.content!,
-        source: body.source,
-        docType: body.docType,
-        chunkSize: body.chunkSize,
-        overlap: body.overlap,
-        metadata: body.metadata,
-        extract: body.extract,
-        force: body.force,
-      });
-      return c.json(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const status =
-        message.includes("outside allowed roots") || message.includes("sensitive file")
-          ? 403
-          : 500;
-      return c.json({ error: message }, status);
-    }
-  });
-
-  app.post(`${basePath}/rag/query`, async (c) => {
-    const parsed = RagQueryRequestSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
-    }
-
-    try {
-      const mode = parsed.data.mode ?? "hybrid";
-      const rerankEnabled = Boolean(parsed.data.rerank);
-      const results = await ragEngine.query({
-        query: parsed.data.query,
-        topK: parsed.data.topK,
-        minSimilarity: parsed.data.minSimilarity,
-        sourcePrefix: parsed.data.sourcePrefix,
-        mode,
-        rerank: rerankEnabled,
-        rerankWeights: parsed.data.rerankWeights,
-        randomWalkSteps: parsed.data.randomWalkSteps,
-        restartProb: parsed.data.restartProb,
-        graphThreshold: parsed.data.graphThreshold,
-        modelTier: parsed.data.modelTier,
-      });
-      return c.json({
-        query: parsed.data.query,
-        mode,
-        reranked: rerankEnabled,
-        count: results.length,
-        results,
-      });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
-  });
-
-  app.delete(`${basePath}/rag/documents/:id`, async (c) => {
-    const idOrSource = decodeURIComponent(c.req.param("id"));
-    const deleted = await ragEngine.deleteDocument(idOrSource);
-    if (!deleted) {
-      return c.json({ error: "Document not found" }, 404);
-    }
-    return c.json({ deleted: true, id: idOrSource });
-  });
-
-  app.post(`${basePath}/rag/reindex`, async (c) => {
-    try {
-      const result = await ragEngine.reindexAllEmbeddings();
-      return c.json(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      // The store refuses to reindex while the embedding endpoint is down;
-      // surface that as 503 instead of a generic 500.
-      const status = message.includes("Refusing to reindex") ? 503 : 500;
-      return c.json({ error: message }, status);
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra Agent Network (Multi-Agent Collaboration)
-  // ---------------------------------------------------------------------------
-  app.get(`${basePath}/network/agents`, (c) => {
-    return c.json({
-      networkName: "matrix-collaborative-network",
-      agents: listNetworkSpecialists(),
-    });
-  });
-
-  app.post(`${basePath}/network/run`, async (c) => {
-    const parsed = NetworkRunRequestSchema.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
-    }
-
-    try {
-      const result = await networkEngine.runTask({
-        task: parsed.data.task,
-        modelTier: parsed.data.modelTier,
-      });
-      return c.json(result);
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        500,
-      );
-    }
-  });
-
-  // Native `POST {MASTRA_API_PREFIX}/agents/networkSupervisor/network` serves
-  // the raw Mastra `supervisor.network()` routing loop for clients
-  // (`@mastra/client-js` `agent.network()`).
-
-  // ---------------------------------------------------------------------------
-  // Mastra Evals (@mastra/evals summary)
-  // ---------------------------------------------------------------------------
-  app.get(`${basePath}/evals`, async (c) => {
-    const limitParam = Number(c.req.query("limit") ?? "30");
-    const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 100) : 30;
-    return c.json(await evalsEngine.getSummary(limit));
-  });
-
-  // ---------------------------------------------------------------------------
-  // Mastra Voice (@mastra/core/voice — engine status; realtime WS lives at
-  // `{MASTRA_API_PREFIX}/matrix/voice/realtime`)
-  //
-  // Speaker listing, STT (`/agents/:agentId/voice/listen`), and TTS
-  // (`/agents/:agentId/voice/speak`) are served natively for the `matrixChat`
-  // agent at `{MASTRA_API_PREFIX}/agents/matrixChat/voice/*`.
-  // ---------------------------------------------------------------------------
-  if (voiceEngine) {
-    app.get(`${basePath}/voice/status`, async (c) => {
-      return c.json(await voiceEngine.getStatus());
-    });
-  }
+  registerRagRoutes(app, basePath, { ragEngine: deps.ragEngine });
+  registerNetworkRoutes(app, basePath, { networkEngine: deps.networkEngine });
 }
