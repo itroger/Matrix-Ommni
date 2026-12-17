@@ -1,32 +1,13 @@
 import type { MastraDBMessage } from "@mastra/core/agent";
 import type { StorageThreadType } from "@mastra/core/memory";
+import { extractMastraMessageText } from "../mastra/adapters/message-adapter.ts";
 import {
   DEFAULT_WORKING_MEMORY_THREAD_ID,
   type MemoryRecallHit,
   type MemoryThreadSummary,
 } from "./memory-types.ts";
 
-/** Extracts plain text from a `MastraDBMessage`'s v2 content payload. */
-export function extractMastraMessageText(message: MastraDBMessage): string {
-  const content = message.content;
-  if (!content) return "";
-  if (typeof content === "string") return content;
-  if (typeof content.content === "string" && content.content.trim().length > 0) {
-    return content.content;
-  }
-  if (Array.isArray(content.parts)) {
-    const pieces: string[] = [];
-    for (const part of content.parts) {
-      if (part && typeof part === "object" && "type" in part) {
-        if (part.type === "text" && "text" in part && typeof part.text === "string") {
-          pieces.push(part.text);
-        }
-      }
-    }
-    return pieces.join("\n").trim();
-  }
-  return "";
-}
+export { extractMastraMessageText } from "../mastra/adapters/message-adapter.ts";
 
 /**
  * True when a Mastra message is a Matrix context note saved via

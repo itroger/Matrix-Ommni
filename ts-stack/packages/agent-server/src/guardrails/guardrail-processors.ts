@@ -1,4 +1,3 @@
-import type { MastraDBMessage } from "@mastra/core/agent/message-list";
 import type { MastraModelConfig } from "@mastra/core/llm";
 import {
   BatchPartsProcessor,
@@ -37,24 +36,7 @@ const DEFAULT_SECRET_RULES: RegexRule[] = [
   },
 ];
 
-export function extractGuardrailMessageText(message: MastraDBMessage | undefined): string {
-  if (!message) return "";
-  const content = message.content;
-  if (typeof content === "string") return content;
-  if (content && typeof content === "object") {
-    if (typeof content.content === "string") return content.content;
-    if (Array.isArray(content.parts)) {
-      return content.parts
-        .filter(
-          (p): p is { type: "text"; text: string } =>
-            p.type === "text" && typeof p.text === "string",
-        )
-        .map((p) => p.text)
-        .join("");
-    }
-  }
-  return "";
-}
+export { extractGuardrailMessageText } from "../mastra/adapters/message-adapter.ts";
 
 function resolveRegexRules(args: {
   settings: ResolvedGuardrailSettings;

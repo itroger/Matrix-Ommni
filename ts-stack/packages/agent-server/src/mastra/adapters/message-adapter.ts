@@ -1,20 +1,111 @@
 import { createHash } from "node:crypto";
-import type { UserContent } from "ai";
+import {
+  convertMessages,
+  type MastraDBMessage,
+  type MastraMessageV1,
+} from "@mastra/core/agent/message-list";
+import type { MatrixPostgresStore, ResolvedModel } from "@matrix-agent/core-infra";
 import type {
   ClientPlatform,
   SendMessageRequest,
   Session,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
-import type { MatrixPostgresStore, ResolvedModel } from "@matrix-agent/core-infra";
+import type { UserContent } from "ai";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
-import type { GuardrailTripwireInfo } from "../../guardrails/mastra-guardrails.ts";
 import { ensureAssistantParts } from "../../engines/assistant-parts.ts";
+import type { GuardrailTripwireInfo } from "../../guardrails/mastra-guardrails.ts";
 import type { StructuredOutputUsage } from "../context/turn-context.ts";
 import type { CollectedFile, CollectedSource } from "./stream-adapter.ts";
 
 /** Hard cap on decoded textual attachment content injected into a prompt. */
 const ATTACHMENT_TEXT_LIMIT = 48_000;
+
+export type MastraMessageTextMode = "memory" | "guardrail";
+
+type MastraTextMessage = MastraDBMessage | MastraMessageV1;
+
+/**
+ * Normalizes legacy Mastra content objects that predate the `format: 2`
+ * marker so the public `convertMessages` API can still parse them.
+ */
+function toConvertibleMessage(message: MastraTextMessage): MastraTextMessage {
+  const content = message.content;
+  if (
+    !content ||
+    typeof content !== "object" ||
+    Array.isArray(content) ||
+    !Array.isArray(content.parts) ||
+    ("format" in content && content.format === 2)
+  ) {
+    return message;
+  }
+  return {
+    ...(message as MastraDBMessage),
+    content: {
+      ...(content as MastraDBMessage["content"]),
+      format: 2,
+      parts: content.parts,
+    },
+  };
+}
+
+/**
+ * Single extraction point for user-visible Mastra message text.
+ *
+ * Native `convertMessages(...).to("AIV5.UI")` handles v2 parts, legacy string /
+ * CoreMessage content, content.content fallbacks, and keeps reasoning, tool,
+ * file/image, signal, and system messages out of the text projection.
+ *
+ * Matrix keeps two consumer-specific whitespace contracts:
+ * - memory: text parts are newline-joined and outer whitespace trimmed;
+ * - guardrail: text parts are concatenated without separators or trimming so
+ *   whitespace-only input and redaction boundaries are preserved.
+ */
+export function extractMastraMessageText(
+  message: MastraTextMessage | undefined,
+  mode: MastraMessageTextMode = "memory",
+): string {
+  if (!message) return "";
+  if (message.role === "system" || message.role === "signal" || message.role === "tool") {
+    return "";
+  }
+
+  const content = message.content;
+  if (!content) return "";
+  if (typeof content === "string") return content;
+
+  if (typeof content === "object" && !Array.isArray(content)) {
+    const legacyContent = (content as { content?: unknown }).content;
+    if (typeof legacyContent === "string") {
+      if (mode === "guardrail" || legacyContent.trim().length > 0) {
+        return legacyContent;
+      }
+    }
+  }
+
+  const pieces: string[] = [];
+  try {
+    const converted = convertMessages([toConvertibleMessage(message)]).to("AIV5.UI");
+    for (const uiMessage of converted) {
+      for (const part of uiMessage.parts ?? []) {
+        if (part.type === "text" && typeof part.text === "string") {
+          pieces.push(part.text);
+        }
+      }
+    }
+  } catch {
+    // Historical/incomplete messages outside Mastra's conversion schemas have
+    // no user-visible text projection.
+    return "";
+  }
+  return mode === "guardrail" ? pieces.join("") : pieces.join("\n").trim();
+}
+
+/** Guardrail compatibility entry point sharing the single extraction above. */
+export function extractGuardrailMessageText(message: MastraTextMessage | undefined): string {
+  return extractMastraMessageText(message, "guardrail");
+}
 
 /**
  * OpenAI-compatible providers routed by ModelRouter that cannot accept image parts.
