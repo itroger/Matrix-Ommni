@@ -114,6 +114,7 @@ export function codingTools(
           let source = "";
           let content = args.replacement;
           const isCreate = args.original === undefined;
+          let expectedContent = args.replacement;
 
           if (args.original === undefined) {
             try {
@@ -137,7 +138,17 @@ export function codingTools(
             if (countOccurrences(source, args.original) !== 1) {
               throw new Error("Expected exactly one match");
             }
+            const matchIndex = source.indexOf(args.original);
+            expectedContent =
+              source.slice(0, matchIndex) +
+              args.replacement +
+              source.slice(matchIndex + args.original.length);
             signal.throwIfAborted();
+            // Mastra's native editFileTool only returns a human-readable string
+            // (success message with the path plus appended LSP diagnostics).
+            // Never classify success from that text: paths/diagnostics can
+            // contain words like "was not found" or "appears". Validate the
+            // actual file content after the write instead.
             const output = await editFileTool.execute?.(
               {
                 path: args.path,
@@ -148,18 +159,17 @@ export function codingTools(
               toolContext,
             );
             if (typeof output !== "string") throw new Error("Edit failed");
-            if (output.startsWith("Cannot edit binary files")) throw new Error(output);
-            if (
-              output.includes("was not found") ||
-              output.includes("appears ") ||
-              !output.startsWith("Replaced 1 occurrence")
-            ) {
-              throw new Error("Expected exactly one match");
-            }
           }
 
           const after = await filesystem.readFile(args.path, { encoding: "utf-8" });
           content = typeof after === "string" ? after : after.toString("utf8");
+          if (content !== expectedContent) {
+            throw new Error(
+              isCreate
+                ? "File write did not persist expected content"
+                : "Edit did not persist expected file content",
+            );
+          }
           if (
             onDiff &&
             source.length <= LIGHTWEIGHT_CODING_LIMITS.maxDiffSourceChars &&

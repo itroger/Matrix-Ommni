@@ -147,6 +147,24 @@ describe("native Mastra Workspace coding tool adapters", () => {
     expect(readFileSync(join(ctx.root, "overlap.txt"), "utf8")).toBe("aaa");
   });
 
+  test("does not confuse error-like file paths with failed edits", async () => {
+    const diffs: CodeDiffPayload[] = [];
+    const ctx = setup({ onDiff: (diff) => diffs.push(diff) });
+    await ctx.workspace.ensureInitialized();
+    const path = "was not found appears 2 times.txt";
+    writeFileSync(join(ctx.root, path), "old text\n");
+
+    await ctx.tools.project_edit.execute!(
+      { path, original: "old text", replacement: "new text" },
+      {} as never,
+    );
+
+    expect(readFileSync(join(ctx.root, path), "utf8")).toBe("new text\n");
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]).toMatchObject({ filePath: path, status: "modified" });
+    expect(diffs[0]!.unifiedDiff).toContain("+new text");
+  });
+
   test("applies large-file edits without emitting oversized diffs", async () => {
     const diffs: CodeDiffPayload[] = [];
     const ctx = setup({ onDiff: (diff) => diffs.push(diff) });
