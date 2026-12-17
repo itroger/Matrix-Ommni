@@ -23,7 +23,12 @@ import type {
 } from "@matrix-agent/shared-types";
 import {
   ClientError,
+  isFileNotFoundError,
+  isForbiddenError,
+  isInvalidRequestError,
+  isLocationNotFoundError,
   isServiceUnavailableError,
+  isUnauthorizedError,
   OpenCode,
   type OpenCodeClient,
 } from "@opencode/client";
@@ -108,16 +113,31 @@ export interface OpenCodeEngineDeps {
 const ENSURED_SESSIONS_LIMIT = 256;
 
 /**
- * Only transport/offline failures may degrade file suggestions to the local
- * workspace. Permission, validation and not-found errors must surface intact.
+ * Only structured transport/offline failures may degrade file suggestions to
+ * the local workspace. Permission, authentication, validation and not-found
+ * errors must surface intact. Classify by SDK error shape instead of matching
+ * natural-language error messages, which can mention "unavailable" or "socket"
+ * while still being an authorization failure.
  */
 function canFallbackToLocalFiles(error: unknown): boolean {
+  // 1. Permission errors must never fall back.
+  if (isForbiddenError(error)) return false;
+  // 2. Authentication errors must never fall back.
+  if (isUnauthorizedError(error)) return false;
+  // 3. Invalid requests and missing resources must never fall back.
+  if (
+    isInvalidRequestError(error) ||
+    isFileNotFoundError(error) ||
+    isLocationNotFoundError(error)
+  ) {
+    return false;
+  }
+  // 4. Prefer the SDK's structured transport failure.
   if (error instanceof ClientError && error.reason === "Transport") return true;
+  // 5. Explicit service-unavailable errors may degrade to local search.
   if (isServiceUnavailableError(error)) return true;
-  if (!(error instanceof Error)) return false;
-  return /OpenCode disabled|ECONNREFUSED|fetch failed|socket|unavailable|timed? ?out/i.test(
-    error.message,
-  );
+  // 6. Unknown errors are rethrown unchanged.
+  return false;
 }
 
 function finalizeFsEntries(

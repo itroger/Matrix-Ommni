@@ -252,17 +252,28 @@ describe("unified OpenCode / Mastra workspace file search", () => {
     const cases = [
       {
         tag: "ForbiddenError",
-        message: "Forbidden",
+        // Natural-language transport tokens must not override a permission error.
+        message: "Forbidden: workspace socket unavailable",
         status: 403,
       },
       {
+        tag: "UnauthorizedError",
+        message: "Unauthorized: service unavailable",
+        status: 401,
+      },
+      {
         tag: "InvalidRequestError",
-        message: "Invalid request",
+        message: "Invalid request: socket unavailable",
         status: 400,
       },
       {
         tag: "FileNotFoundError",
-        message: "not found",
+        message: "not found: unavailable",
+        status: 404,
+      },
+      {
+        tag: "LocationNotFoundError",
+        message: "location not found: socket unavailable",
         status: 404,
       },
       {
@@ -292,6 +303,34 @@ describe("unified OpenCode / Mastra workspace file search", () => {
         });
       }
       expect(calls).toBe(1);
+    }
+  });
+
+  test("unknown and structured non-transport errors never fall back despite transport-like text", async () => {
+    const root = makeFixture();
+    const errors = [
+      Object.assign(new Error("socket unavailable ECONNREFUSED fetch failed timed out"), {
+        _tag: "UnknownError",
+      }),
+      new ClientError("UnexpectedStatus", { cause: new Error("socket unavailable") }),
+    ];
+    for (const error of errors) {
+      let calls = 0;
+      const engine = makeEngine({
+        client: makeClient({
+          find: async () => {
+            calls += 1;
+            throw error;
+          },
+          list: async () => {
+            calls += 1;
+            throw error;
+          },
+        }),
+      });
+      await expect(engine.findFiles({ query: "ok", workspacePath: root })).rejects.toBe(error);
+      await expect(engine.listFiles({ workspacePath: root })).rejects.toBe(error);
+      expect(calls).toBe(2);
     }
   });
 
