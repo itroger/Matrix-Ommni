@@ -30,6 +30,7 @@ import type { CodingExecutor } from "../src/opencode/execution/coding-executor.t
 import { resolveOpenCodeWorkspace } from "../src/opencode/execution/execution.ts";
 import { createDelegateOpenCodeTool } from "../src/opencode/tools/delegate.ts";
 import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
+import type { EnqueueIntentOptions } from "../src/turns/turn-queue-types.ts";
 
 const roots: string[] = [];
 const engines: MatrixChatWorkspaceEngine[] = [];
@@ -428,9 +429,9 @@ describe("OpenCode command/skill and file API routes", () => {
         _session: Session,
         intent: unknown,
         _assistantMessageId?: string,
-        enqueueOptions?: { beforeAccept?: () => void | Promise<void> },
+        enqueueOptions?: EnqueueIntentOptions,
       ) => {
-        await enqueueOptions?.beforeAccept?.();
+        await enqueueOptions?.beforeAccept?.(new AbortController().signal);
         enqueued.push(intent);
         return { accepted: true, messageId: "msg-1" };
       },
