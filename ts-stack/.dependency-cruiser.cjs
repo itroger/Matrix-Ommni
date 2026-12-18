@@ -32,7 +32,7 @@ module.exports = {
       path: "node_modules",
     },
     exclude: {
-      path: "(^|/)(dist|coverage|\\.turbo)(/|$)|(^|/)(tests?|scripts|evals)(/|$)|\\.d\\.ts$",
+      path: "(^|/)(dist|coverage|\\.turbo)(/|$)|^(tests?|scripts|evals)/|^(packages|apps)/[^/]+/(tests?|scripts)(/|$)|\\.d\\.ts$",
     },
     tsConfig: {
       fileName: "tsconfig.base.json",

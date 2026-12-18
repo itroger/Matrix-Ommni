@@ -140,6 +140,82 @@ describe("architecture tooling configurations", () => {
     });
   });
 
+  test("dependency-cruiser includes production evals modules and excludes only test/script/build dirs", () => {
+    withTempDir((root) => {
+      copyFileSync(DEPCRUISE_CONFIG, join(root, ".dependency-cruiser.cjs"));
+      write(
+        join(root, "tsconfig.base.json"),
+        `{"compilerOptions":{"target":"ES2023","module":"ESNext","moduleResolution":"bundler","noEmit":true}}\n`,
+      );
+      write(
+        join(root, "package.json"),
+        `{"name":"fixture","private":true,"workspaces":["packages/*"]}\n`,
+      );
+      write(
+        join(root, "packages/example/package.json"),
+        `{"name":"@fixture/example","version":"0.1.0","type":"module","dependencies":{},"devDependencies":{"dev-only-pkg":"1.0.0"}}\n`,
+      );
+      write(
+        join(root, "node_modules/dev-only-pkg/package.json"),
+        `{"name":"dev-only-pkg","version":"1.0.0","main":"index.js"}\n`,
+      );
+      write(join(root, "node_modules/dev-only-pkg/index.js"), `export const value = 1;\n`);
+
+      write(
+        join(root, "packages/example/tests/helper.ts"),
+        `import { x } from "../src/x.ts";\nexport const testHelper = x;\n`,
+      );
+      write(
+        join(root, "packages/example/scripts/task.ts"),
+        `import { x } from "../src/x.ts";\nexport const task = x;\n`,
+      );
+      write(
+        join(root, "packages/example/src/x.ts"),
+        `import { testHelper } from "../tests/helper.ts";\nimport { task } from "../scripts/task.ts";\nexport const x = [testHelper, task];\n`,
+      );
+
+      const excluded = runTool(
+        "depcruise",
+        ["packages", "--config", ".dependency-cruiser.cjs", "-T", "err", "--progress", "none"],
+        root,
+      );
+      expect(excluded.status).toBe(0);
+
+      write(join(root, "packages/example/src/x.ts"), `export const x = 1;\n`);
+      write(
+        join(root, "packages/example/src/mastra/evals/a.ts"),
+        `import { b } from "./b.ts";\nexport const a = b;\n`,
+      );
+      write(
+        join(root, "packages/example/src/mastra/evals/b.ts"),
+        `import { a } from "./a.ts";\nexport const b = a;\n`,
+      );
+
+      const evalCycle = runTool(
+        "depcruise",
+        ["packages", "--config", ".dependency-cruiser.cjs", "-T", "err", "--progress", "none"],
+        root,
+      );
+      expect(evalCycle.status).not.toBe(0);
+      expect(`${evalCycle.stdout}\n${evalCycle.stderr}`).toContain("no-circular-runtime");
+
+      write(
+        join(root, "packages/example/src/mastra/evals/a.ts"),
+        `import { value } from "dev-only-pkg";\nexport const a = value;\n`,
+      );
+      rmSync(join(root, "packages/example/src/mastra/evals/b.ts"));
+      const evalDevOnly = runTool(
+        "depcruise",
+        ["packages", "--config", ".dependency-cruiser.cjs", "-T", "err", "--progress", "none"],
+        root,
+      );
+      expect(evalDevOnly.status).not.toBe(0);
+      expect(`${evalDevOnly.stdout}\n${evalDevOnly.stderr}`).toContain(
+        "no-dev-dependency-in-production",
+      );
+    });
+  });
+
   test("Knip detects unused dependencies and unused production files", () => {
     withTempDir((root) => {
       copyFileSync(KNIP_CONFIG, join(root, ".knip.json"));
