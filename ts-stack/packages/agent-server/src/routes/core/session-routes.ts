@@ -54,7 +54,7 @@ export function registerSessionRoutes(app: Hono, basePath: string, deps: Session
       return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
     }
 
-    const normalizedTier = modelRouter.normalizeTier(parsed.data.modelTier, parsed.data.mode);
+    const normalizedTier = modelRouter.normalizeTier(parsed.data.modelTier);
 
     let workspacePath: string | null = null;
     if (typeof parsed.data.workspacePath === "string" && parsed.data.workspacePath.trim()) {

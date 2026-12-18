@@ -5,7 +5,7 @@ export function localModelLabel(modelId?: string): string {
   return displayModelLabel(modelId) || "Local MLX";
 }
 
-export type CloudSourceLabel = "MLX" | "DeepSeek";
+type CloudSourceLabel = "MLX" | "DeepSeek";
 
 export function resolveModelDisplay(
   tier: ModelTier,

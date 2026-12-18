@@ -130,15 +130,6 @@ export class OpenCodeV2Engine implements CodingExecutor {
     this.providerSync = new OpenCodeProviderSync(deps.config);
   }
 
-  // Test seam kept compatible with existing service-discovery fixtures.
-  private get configuredClient(): OpenCodeClient {
-    return this.connection.configuredClient;
-  }
-
-  private set configuredClient(client: OpenCodeClient) {
-    this.connection.configuredClient = client;
-  }
-
   private async resolveClient(): Promise<OpenCodeClient> {
     return resolveOpenCodeClient(this.connection, this.deps.config);
   }

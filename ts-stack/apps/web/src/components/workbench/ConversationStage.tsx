@@ -21,7 +21,6 @@ import { TranscriptView } from "./TranscriptView.tsx";
  * rows inside TranscriptView, to the single streaming message).
  */
 export interface ConversationStageProps {
-  mode: InteractionMode;
   /** Composer configuration; variant/isRunning/disabled are derived locally. */
   composerProps: Omit<ComposerProps, "variant" | "isRunning" | "liveTps" | "disabled">;
   onReplyForm: (
@@ -43,7 +42,6 @@ export interface ConversationStageProps {
 }
 
 export function ConversationStage({
-  mode,
   composerProps,
   onReplyForm,
   onCancelForm,
@@ -72,7 +70,6 @@ export function ConversationStage({
       {/* Streaming Transcript (with centered Hero Composer when empty) */}
       <TranscriptView
         entries={transcript}
-        mode={mode}
         isRunning={isRunning}
         heroComposer={
           isEmpty ? <Composer {...composerProps} variant="hero" isRunning={false} /> : undefined

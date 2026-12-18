@@ -1,5 +1,5 @@
 import type { ClientPlatform } from "@matrix-agent/shared-types";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { MatrixDb } from "./client.ts";
 import { type PushDeviceRow, pushDevices } from "./schema.ts";
 
@@ -53,10 +53,6 @@ export async function upsertPushDevice(
 export async function listPushDevices(db: MatrixDb): Promise<PushDevice[]> {
   const rows = await db.select().from(pushDevices);
   return rows.map((row) => mapPushDeviceRow(row));
-}
-
-export async function deletePushDevice(db: MatrixDb, deviceToken: string): Promise<void> {
-  await db.delete(pushDevices).where(eq(pushDevices.deviceToken, deviceToken));
 }
 
 function mapPushDeviceRow(row: PushDeviceRow): PushDevice {

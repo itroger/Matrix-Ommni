@@ -1,7 +1,7 @@
 import type { ModelCapabilityProfile } from "@matrix-agent/core-infra";
 
 /**
- * Dynamic context budget (Phase 5).
+ * Dynamic context budget.
  *
  * Static local/cloud token limits either waste large cloud windows or overflow
  * smaller local models once tool schemas and output reserves are counted. This

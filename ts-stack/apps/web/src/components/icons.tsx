@@ -1,11 +1,9 @@
 import {
   ArrowUp,
   AudioWaveform,
-  Cpu,
   Ellipsis,
   FileDiff,
   Folder,
-  Globe,
   Lock,
   type LucideProps,
   Mic,
@@ -36,15 +34,12 @@ export const PlusIcon = lucide(Plus);
 export const SearchIcon = lucide(Search);
 export const SidebarIcon = lucide(PanelLeft, 1.6);
 export const PanelRightIcon = lucide(PanelRight, 1.6);
-export const SendIcon = lucide(ArrowUp, 2);
 export const DiffIcon = lucide(FileDiff, 1.6);
 export const LockIcon = lucide(Lock);
 export const TrashIcon = lucide(Trash2, 1.65);
 export const MoreHorizontalIcon = lucide(Ellipsis);
 export const FolderIcon = lucide(Folder, 1.65);
 export const ArrowUpIcon = lucide(ArrowUp);
-export const CpuIcon = lucide(Cpu, 1.6);
-export const GlobeIcon = lucide(Globe, 1.6);
 
 export function StopIcon(props: IconProps) {
   return <Square size={24} fill="currentColor" strokeWidth={0} {...props} />;

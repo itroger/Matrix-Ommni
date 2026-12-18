@@ -45,6 +45,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@ai-sdk/provider": "^4.0.43",
     "mastra": "^1.44.0",
     "pg": "^8.16.0"
   }

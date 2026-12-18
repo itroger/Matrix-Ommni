@@ -98,7 +98,6 @@ export async function runEphemeralOpenCodeDispatch(
     workspacePath,
     dispatch,
     assistantMessageId,
-    model,
     signal,
     {
       emitTranscriptParts: false,
@@ -130,7 +129,6 @@ export async function runPersistentOpenCodeTurn(
     workspacePath,
     dispatch,
     assistantMessageId,
-    model,
     signal,
     {
       emitTranscriptParts: true,
@@ -157,7 +155,6 @@ async function runOpenCodeTurnInternal(
   workspacePath: string,
   dispatch: OpenCodeTurnDispatch,
   assistantMessageId: string,
-  model: ModelRef,
   signal: AbortSignal | undefined,
   mode: {
     emitTranscriptParts: boolean;

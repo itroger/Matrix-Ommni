@@ -1,11 +1,5 @@
 import type { ConnectionState } from "@matrix-agent/client-sdk";
-import {
-  ChatIcon,
-  MatrixLogoIcon,
-  PencilIcon,
-  TerminalIcon,
-  XIcon,
-} from "@matrix-agent/markdown-renderer";
+import { MatrixLogoIcon, PencilIcon, XIcon } from "@matrix-agent/markdown-renderer";
 import type { OmniHealthStatus, Session } from "@matrix-agent/shared-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";

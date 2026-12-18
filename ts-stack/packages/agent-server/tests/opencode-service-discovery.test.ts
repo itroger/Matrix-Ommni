@@ -48,6 +48,17 @@ async function closedPortUrl(): Promise<string> {
   return url;
 }
 
+function configureServerInfoError(engine: OpenCodeV2Engine, error: unknown): void {
+  const connection = (engine as unknown as { connection: { configuredClient: unknown } }).connection;
+  connection.configuredClient = {
+    server: {
+      info: async () => {
+        throw error;
+      },
+    },
+  };
+}
+
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -109,15 +120,7 @@ describe("OpenCode service discovery error classification", () => {
     for (const error of cases) {
       discover.mockClear();
       const engine = makeEngine({ url: "http://127.0.0.1:9" });
-      Object.assign(engine, {
-        configuredClient: {
-          server: {
-            info: async () => {
-              throw error;
-            },
-          },
-        },
-      });
+      configureServerInfoError(engine, error);
       const resolve = (engine as unknown as { resolveClient: () => Promise<unknown> })
         .resolveClient;
       await expect(resolve.call(engine)).rejects.toBe(error);
@@ -146,15 +149,7 @@ describe("OpenCode service discovery error classification", () => {
     for (const error of cases) {
       discover.mockClear();
       const engine = makeEngine({ url: "http://127.0.0.1:9" });
-      Object.assign(engine, {
-        configuredClient: {
-          server: {
-            info: async () => {
-              throw error;
-            },
-          },
-        },
-      });
+      configureServerInfoError(engine, error);
       const resolve = (engine as unknown as { resolveClient: () => Promise<unknown> })
         .resolveClient;
       await expect(resolve.call(engine)).resolves.toBeDefined();

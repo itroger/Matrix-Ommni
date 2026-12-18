@@ -296,7 +296,7 @@ export class ModelRouter {
    * (both chat and code boot with MLX_DEFAULT_MODEL). FLUX image models are
    * filtered out because image mode resolves its VLM backend separately.
    */
-  listSelectableModels(mode: InteractionMode): Array<{
+  listSelectableModels(): Array<{
     tier: "local" | "cloud-fast";
     provider: "mlx" | "deepseek";
     source: "MLX" | "DeepSeek";
@@ -327,7 +327,7 @@ export class ModelRouter {
   }
 
   /** Resolves a contract model tier into the concrete `"local"` or `"cloud-fast"` route. */
-  normalizeTier(tier: ModelTier, _mode?: InteractionMode): "local" | "cloud-fast" {
+  normalizeTier(tier: ModelTier): "local" | "cloud-fast" {
     if (tier === "local") {
       return "local";
     }

@@ -16,17 +16,6 @@ export function upsertCachedSession(
   });
 }
 
-export function updateCachedSession(
-  queryClient: QueryClient,
-  baseUrl: string,
-  sessionId: string,
-  updater: (session: Session) => Session,
-): void {
-  queryClient.setQueryData<Session[]>(queryKeys.sessions(baseUrl), (current) =>
-    current?.map((item) => (item.id === sessionId ? updater(item) : item)),
-  );
-}
-
 export function removeCachedSession(
   queryClient: QueryClient,
   baseUrl: string,
@@ -37,14 +26,6 @@ export function removeCachedSession(
   );
   queryClient.removeQueries({ queryKey: queryKeys.session(baseUrl, sessionId) });
   queryClient.removeQueries({ queryKey: queryKeys.forms(baseUrl, sessionId) });
-}
-
-export function setCachedApprovals(
-  queryClient: QueryClient,
-  baseUrl: string,
-  approvals: ApprovalRequest[],
-): void {
-  queryClient.setQueryData(queryKeys.approvals(baseUrl), approvals);
 }
 
 export function removeCachedApproval(

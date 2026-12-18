@@ -1,5 +1,5 @@
 /**
- * Local model capability profiles (Phase 5).
+ * Local model capability profiles.
  *
  * Mastra/AI SDK expose model capabilities through provider metadata, but local
  * MLX Swift servers may be offline, still loading, or report only a subset of
@@ -325,22 +325,4 @@ export function resolveModelProfile(input: {
           ? "builtin"
           : "fallback",
   };
-}
-
-export function summarizeModelProfile(profile: ModelCapabilityProfile): string {
-  const modalities = ["text"];
-  if (profile.supportsVision) modalities.push("image");
-  if (profile.supportsAudio) modalities.push("audio");
-  return [
-    `${profile.id} (${profile.provider})`,
-    `context=${profile.contextWindow}`,
-    `maxOutput=${profile.maxOutputTokens}`,
-    `tools=${profile.supportsTools ? profile.toolCallFormat : "none"}`,
-    `maxTools=${profile.maxTools}`,
-    `input=${modalities.join("+")}`,
-    `reasoning=${profile.supportsReasoning}`,
-    `structured=${profile.supportsStructuredOutput}`,
-    `temperature=${profile.supportsTemperature}`,
-    `source=${profile.source}`,
-  ].join(" ");
 }

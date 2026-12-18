@@ -161,15 +161,10 @@ export const pushDevices = pgTable(
 );
 
 export type SessionRow = typeof sessions.$inferSelect;
-export type NewSessionRow = typeof sessions.$inferInsert;
 export type MessageRow = typeof messages.$inferSelect;
-export type NewMessageRow = typeof messages.$inferInsert;
 export type ApprovalRequestRow = typeof approvalRequests.$inferSelect;
-export type NewApprovalRequestRow = typeof approvalRequests.$inferInsert;
 export type RagDocumentRow = typeof ragDocuments.$inferSelect;
-export type NewRagDocumentRow = typeof ragDocuments.$inferInsert;
 export type PushDeviceRow = typeof pushDevices.$inferSelect;
-export type NewPushDeviceRow = typeof pushDevices.$inferInsert;
 
 export const schema = {
   sessions,

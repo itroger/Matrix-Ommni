@@ -31,7 +31,7 @@ SKIP_MACOS="${MATRIX_SKIP_MACOS:-0}"
 OPEN_WEB="${MATRIX_OPEN_WEB:-1}"
 MACOS_REBUILD="${MATRIX_MACOS_REBUILD:-0}"
 
-# OpenCode 2.6.1 requires auth, so a running server may answer 401 instead of 200.
+# OpenCode 2.x requires auth, so a running server may answer 401 instead of 200.
 opencode_ready() {
   local status
   status="$(curl -s -o /dev/null -w '%{http_code}' \
@@ -54,9 +54,9 @@ if command -v pg_isready >/dev/null 2>&1; then
 fi
 
 # 2. Local MLX Swift Server (:8080) — native Apple Silicon inference.
-# `GET /v1/models` answers 200 while weights are loading (and an old Python
-# mlx_lm.server has no /health engine marker), so verify both the Swift engine
-# marker and a real one-token generation before reusing an existing server.
+# `GET /v1/models` answers 200 while weights are loading, so verify both the
+# Swift engine marker and a real one-token generation before reusing an
+# existing server.
 mlx_alive() {
   curl -sf "http://127.0.0.1:${MLX_PORT}/health" 2>/dev/null | grep -q '"engine":"mlx-swift"'
 }
@@ -123,7 +123,7 @@ else
 fi
 
 # 3. Local OpenCode 2.x Serve (:4096) for Code Mode
-# OpenCode 2.5+ enforces HTTP Basic Auth on every API call. Launching with
+# OpenCode 2.x enforces HTTP Basic Auth on every API call. Launching with
 # `--service` writes `$XDG_STATE_HOME/opencode/service.json` (default
 # `~/.local/state/opencode/service.json`) so `@opencode/client` `Service.discover()`
 # can automatically read the Basic Auth password. If an existing `:4096` process

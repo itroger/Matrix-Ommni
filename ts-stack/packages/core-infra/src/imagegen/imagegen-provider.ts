@@ -80,8 +80,8 @@ function isLoopbackUrl(urlStr: string): boolean {
  * When a shared `MLXSerialQueue` is supplied and the service is loopback-local,
  * generation / edit / upsample calls coordinate through the unified Apple
  * Silicon memory queue (`workload: "imagegen"`, `priority: "interactive-image"`)
- * so FLUX 3 Klein (~16-20 GB) never contends concurrently with `mlx-lm` or
- * background evals. Re-entrant calls from inside an active Chat turn proceed
+ * so FLUX 3 Klein (~16-20 GB) never contends concurrently with the MLX Swift
+ * text/VLM servers or background evals. Re-entrant calls from inside an active Chat turn proceed
  * without deadlocking thanks to `MLXSerialQueue`'s AsyncLocalStorage guard.
  */
 export class ImageGenProvider {

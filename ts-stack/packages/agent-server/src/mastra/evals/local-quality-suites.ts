@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 
 /**
- * Phase 5 local Agent quality evaluation suites.
+ * Local Agent quality evaluation suites.
  *
  * These are deterministic, offline-testable datasets and evaluators for:
  * - Local model specialized cases (Chinese/English/code/JSON/long context/memory/safety).

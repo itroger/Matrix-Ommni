@@ -163,13 +163,7 @@ jobs:
           export PATH="$PG_BIN_DIR:$PATH"
           createdb "$PG_DATABASE"
           psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/001_init.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_phase3_perf_indexes.sql
-          # Verify rollback and clean re-apply of Phase 3 indexes
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_phase3_perf_indexes.down.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/002_phase3_perf_indexes.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/003_message_client_request_id_unique.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/003_message_client_request_id_unique.down.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/003_message_client_request_id_unique.sql
+          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f packages/core-infra/drizzle/0000_matrix_business_baseline.sql
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4

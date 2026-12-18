@@ -1,6 +1,3 @@
-export type MemorySourceMode = "chat" | "code" | "system";
-export type MemoryKind = "fact" | "preference" | "decision" | "code_context" | "summary";
-
 export interface RagDocument {
   id: string;
   source: string;

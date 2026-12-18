@@ -1,10 +1,8 @@
 import type { MastraDBMessage } from "@mastra/core/agent";
-import type { StorageThreadType } from "@mastra/core/memory";
 import { extractMastraMessageText } from "../adapters/message-adapter.ts";
 import {
   DEFAULT_WORKING_MEMORY_THREAD_ID,
   type MemoryRecallHit,
-  type MemoryThreadSummary,
 } from "./memory-types.ts";
 
 export { extractMastraMessageText } from "../adapters/message-adapter.ts";
@@ -22,19 +20,6 @@ export function isMemoryContextNote(message: MastraDBMessage): boolean {
       ? (content.metadata as Record<string, unknown>)
       : undefined;
   return typeof metadata?.matrixKind === "string" && metadata.matrixKind.length > 0;
-}
-
-export function mapThreadToSummary(thread: StorageThreadType): MemoryThreadSummary {
-  return {
-    id: thread.id,
-    resourceId: thread.resourceId,
-    title: thread.title,
-    createdAt:
-      thread.createdAt instanceof Date ? thread.createdAt.toISOString() : String(thread.createdAt),
-    updatedAt:
-      thread.updatedAt instanceof Date ? thread.updatedAt.toISOString() : String(thread.updatedAt),
-    metadata: thread.metadata,
-  };
 }
 
 export function mapMastraMessageToRecallHit(msg: MastraDBMessage): MemoryRecallHit {

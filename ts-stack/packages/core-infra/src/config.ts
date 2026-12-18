@@ -114,7 +114,7 @@ const EnvSchema = z.object({
   EMBEDDING_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
 
   // Local image generation served by `infra/mlx-imagegen/server.py`
-  // (`start-all.sh` launches it on :8082). Backed by mflux / FLUX 3 Image
+  // (`start-all.sh` launches it on :8082). Backed by mlx-vlm / FLUX 3 Image
   // Klein; a full 1024² generation takes 1–3 minutes on Apple Silicon, so the
   // timeout is far larger than the chat/embedding budgets.
   IMAGEGEN_BASE_URL: z.string().url().default("http://127.0.0.1:8082"),
@@ -288,7 +288,7 @@ const EnvSchema = z.object({
   EVAL_JUDGE_MAX_INPUT_CHARS: z.coerce.number().int().min(500).max(64_000).default(6_000),
   EVAL_BACKGROUND_MAX_LLM_METRICS: z.coerce.number().int().min(0).max(8).default(4),
 
-  // Mastra VNext Streaming (@mastra/core/stream): smoothStream & replay caching
+  // Mastra Streaming (@mastra/core/stream): smoothStream & replay caching
   MASTRA_STREAM_SMOOTHING: z
     .enum(["true", "false", "1", "0"])
     .default("false")

@@ -79,7 +79,7 @@ export function registerHealthRoutes(app: Hono, basePath: string, deps: HealthRo
   app.get(`${basePath}/models`, async (c) => {
     const rawMode = c.req.query("mode");
     const mode = rawMode === "code" ? "code" : "chat";
-    const models = modelRouter.listSelectableModels(mode);
+    const models = modelRouter.listSelectableModels();
     const profiles = Object.fromEntries(
       models.map((model) => [
         model.modelId,

@@ -85,13 +85,6 @@ export interface TranscriptEntry {
 }
 
 /**
- * Blank tokens must never reach the Authorization header.
- */
-export function normalizeAuthToken(raw?: string): string | undefined {
-  return raw?.trim() || undefined;
-}
-
-/**
  * Keeps only the newest diff per file path, preserving input order.
  */
 export function dedupeDiffs(diffs: CodeDiffPayload[]): CodeDiffPayload[] {

@@ -77,7 +77,6 @@ export function seedDemoStream(bridge: NativeBridgeHandle): void {
   const streamPart = (kind: "content" | "reasoning", text: string, delay = 14): Promise<void> =>
     new Promise((resolve) => {
       let i = 0;
-      const partId = kind === "content" ? "p-content" : "p-reasoning";
       const timer = setInterval(() => {
         i += 2;
         const nextText = text.slice(0, i);

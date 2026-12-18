@@ -11,7 +11,6 @@ import {
   type OmniStreamMetrics,
   queuedTurnsToTranscriptEntries,
   reduceOmniEvent,
-  type ToolCallItem,
   type TranscriptEntry,
 } from "@matrix-agent/client-sdk";
 import type {
@@ -31,7 +30,6 @@ import type {
   PromptContext,
   Session,
 } from "@matrix-agent/shared-types";
-import type { SyntaxStyle } from "@opentui/core";
 import { useRenderer } from "@opentui/solid";
 import {
   createContext,
@@ -50,7 +48,6 @@ import {
   DEFAULT_THEME_ID,
   resolveModeColor,
   THEMES,
-  type ThemePalette,
 } from "../theme.ts";
 
 import type {

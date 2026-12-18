@@ -9,7 +9,7 @@
 - **本地 + 云端混合推理路由**
   - **本地推理（MLX Swift 原生）**：`apple-stack/MLXSwiftServer` 使用 `mlx-swift-lm` 在进程内原生运行 Apple Silicon MLX 推理，统一提供文本（`:8080`）、VLM（`:8083`）与嵌入（`:8081`）OpenAI 兼容服务，上述三个服务不再依赖 Python `mlx-lm` / `mlx-embeddings` / `mlx-vlm`。文本默认 `mlx-community/gemma-4-12B-it-8bit`，另支持 `gemma-4-26b-a4b-it-4bit` 与 `gemma-4-e4b-it-OptiQ-4bit`；所有已配置模型都会出现在模型选择器中，切换模型时按需重启 Swift 进程加载权重，内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。直接复用 `~/.cache/huggingface/hub` 中已有快照，不会重复下载权重。
   - **本地嵌入（MLX Swift）**：MLX Swift 嵌入服务在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/embeddinggemma-2-8bit`（原生 2304 维，与 pgvector `vector(2304)` 一致）；模型不可用时自动回落本地哈希。
-  - **本地文生图 / 图片编辑（mlx-imagegen，唯一保留的 Python MLX 服务）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 `mlx-vlm` Flux3 Pipeline 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License；`MLX_IMAGE_QUANTIZE` 可选 4/6/8bit 省内存）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
+  - **本地文生图 / 图片编辑（mlx-imagegen，唯一保留的 Python MLX 服务）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 `mlx-vlm` Flux3 Pipeline 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/mastra/matrix/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
   - **默认模型策略统一为本地**：Chat / Code 四端、所有工作流、RAG 重排与抽取、Agent Network、护栏与评估裁判均默认 `local`，仅使用显式选择的本地/云端模型；即使配置了 `DEEPSEEK_API_KEY`，也不会在后台自动触发云端推理，只有用户显式选择 `cloud-fast`（或通过接口传入 `modelTier: "cloud-fast"`）才会外发。
@@ -169,7 +169,7 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 # 重启本地 MLX Swift 文本服务（Metal OOM / 长时间未响应时使用）
 ./infra/scripts/restart-mlx.sh
 # 也可临时指定启动模型：./infra/scripts/restart-mlx.sh <mlx-model-id>
-# 单独重启 VLM 服务（:8083）：./infra/scripts/restart-vlm.sh <mlx-vlm-model-id>
+# 单独重启 VLM 服务（:8083）：./infra/scripts/restart-vlm.sh <mlx-model-id>
 
 # 启动 Web 工作台 (http://localhost:3001)
 cd ts-stack && bun run --cwd apps/web dev -- --port 3001

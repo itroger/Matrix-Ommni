@@ -75,7 +75,7 @@ PUP_MODEL_ID = os.environ.get("MLX_IMAGE_PUP_MODEL", "mlx-community/flux-3-image
 UPSAMPLE_DEFAULT = os.environ.get("MLX_IMAGE_UPSAMPLE", "1") == "1"
 PUP_KEEP = os.environ.get("MLX_IMAGE_PUP_KEEP", "0") == "1"
 # 1 unloads the transformer after each generation so peak memory fits next to
-# mlx_lm (reload cost per request); 0 keeps it resident.
+# the MLX Swift text/VLM servers (reload cost per request); 0 keeps it resident.
 EVICT_TRANSFORMER = os.environ.get("MLX_IMAGE_EVICT_TRANSFORMER", "0") == "1"
 HOST = os.environ.get("MLX_IMAGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MLX_IMAGE_PORT", "8082"))
@@ -455,7 +455,7 @@ class GenerationRequest(BaseModel):
     width: int = 1024
     height: int = 1024
     steps: Optional[int] = None
-    # None means "pick a fresh random seed per request" (mflux uses a time-based
+    # None means "pick a fresh random seed per request" (the service uses a time-based
     # seed when none is given, so each call varies).
     seed: Optional[int] = None
     # None falls back to MLX_IMAGE_UPSAMPLE (default on): expand the prompt

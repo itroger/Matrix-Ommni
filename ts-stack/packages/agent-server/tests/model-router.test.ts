@@ -17,7 +17,7 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
 
   test("ModelRouter rejects the removed auto tier instead of normalizing it", () => {
     const router = new ModelRouter(loadCoreConfig({}));
-    expect(() => router.normalizeTier("auto" as never, "code")).toThrow("Unsupported model tier");
+    expect(() => router.normalizeTier("auto" as never)).toThrow("Unsupported model tier");
   });
 
   test("ModelRouter lists only explicit MLX and cloud models", () => {
@@ -26,14 +26,14 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     });
     const router = new ModelRouter(config);
 
-    const chatModels = router.listSelectableModels("chat");
+    const chatModels = router.listSelectableModels();
     expect(chatModels.map((m) => m.tier)).toEqual(["local", "local", "local", "cloud-fast"]);
     const localChatModels = chatModels.filter((m) => m.tier === "local");
     expect(localChatModels.map((m) => m.modelId)).toEqual(config.MLX_MODELS);
     expect(localChatModels.find((m) => m.default)?.modelId).toBe(config.MLX_DEFAULT_MODEL);
-    expect(router.listSelectableModels("code").find((m) => m.default)?.modelId).toBe(
+    expect(router.listSelectableModels().filter((m) => m.default).map((m) => m.modelId)).toEqual([
       config.MLX_DEFAULT_MODEL,
-    );
+    ]);
 
     const localChat = router.resolve("local", "chat");
     expect(localChat.isLocal).toBe(true);
@@ -71,7 +71,7 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(cloud.provider).toBe("deepseek");
     expect(cloud.modelId).toBe("deepseek-flash");
 
-    const selectable = router.listSelectableModels("code");
+    const selectable = router.listSelectableModels();
     const cloudEntry = selectable.find((m) => m.tier === "cloud-fast");
     expect(cloudEntry?.source).toBe("DeepSeek");
     expect(cloudEntry?.configured).toBe(true);
@@ -116,7 +116,7 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(localIds).not.toContain(config.MLX_VLM_MODEL);
     expect(localIds.some((id) => /flux/i.test(id))).toBe(false);
     const selectable = router
-      .listSelectableModels("chat")
+      .listSelectableModels()
       .filter((m) => m.tier === "local")
       .map((m) => m.modelId);
     expect(selectable).toEqual(["mlx-community/gemma-4-12B-it-8bit"]);

@@ -3,7 +3,7 @@ import type { InteractionMode } from "@matrix-agent/shared-types";
 import { estimateToolSchemaTokens } from "../context/context-budget.ts";
 
 /**
- * Dynamic tool loading (Phase 5).
+ * Dynamic tool loading.
  *
  * Mastra already resolves `tools` per step from `RequestContext`; Matrix uses
  * that native dynamic hook to avoid paying the prompt-token and local-model

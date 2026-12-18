@@ -4,6 +4,7 @@
 - 审计范围：`ts-stack` 下全部 workspace `package.json`、`packages/*/src`、`apps/*/src` 及当前已安装依赖
 - 审计方法：以实际源码、实际安装版本、类型检查、测试、构建和运行时探测为依据，不依赖历史完成报告
 - 审计基线：8 项重构完成后（任务 01–08），并包含本次审计中证据明确的安全修复
+- 目录说明：文中源码路径已按后续 `src/mastra/`、`src/opencode/` 与 `core-infra/src/db|embedding|imagegen|llm|security|util` 重组更新；历史任务报告中的旧路径仅保留在 `docs/refactor/` 归档中
 
 ## 1. 结论摘要
 
@@ -38,17 +39,17 @@
 | `@mastra/otel-exporter` | `^1.7.0` | `1.7.0` | 条件使用 |
 | `@mastra/voice-openai` | `^0.13.6` | `0.13.6` | 使用 |
 | `@mastra/voice-openai-realtime` | `^0.14.13` | `0.14.13` | 使用 |
-| `@opencode/client` | `2.6.1` | `2.6.1` | 使用 |
-| `ai` | agent-server/core-infra `^5.0.297` | `5.0.297` | 使用 |
+| `@opencode/client` | `2.6.3` | `2.6.3` | 使用 |
+| `ai` | agent-server/core-infra `^7.1.10` | `7.1.10` | 使用 |
 | `zod` | 多处 `^4.6.7`，root override `4.6.7` | `4.6.7` | 使用 |
 | `drizzle-orm` | core-infra `^0.45.4` | `0.45.4` | 使用 |
 | `eventsource-parser` | client-sdk `^4.1.3` | `4.1.3` | 使用 |
 | `diff` | agent-server `9.0.0` | `9.0.0` | 使用 |
 | `@tanstack/react-query` | web `^5.108.7` | `5.108.7` | 使用 |
 | `zustand` | web `^5.1.0` | `5.1.0` | 使用 |
-| `streamdown` | markdown-renderer/web/webview `2.8.1` | `2.8.1` | 使用 |
-| `typescript` | agent-server `5.9.3`，root/webview dev | `5.9.3` / `7.0.2` | 使用（agent-server 运行时 Worker + 构建检查） |
-| `@ast-grep/napi` | agent-server `0.40.5` | `0.40.5` | 使用 |
+| `streamdown` | markdown-renderer/web/webview `2.8.3` | `2.8.3` | 使用 |
+| `typescript` | agent-server/root/webview `6.0.3` | `6.0.3` | 使用（agent-server 运行时 Worker + 构建检查） |
+| `@ast-grep/napi` | agent-server `0.51.4` | `0.51.4` | 使用 |
 | `@ast-grep/lang-swift` | agent-server `0.0.9` | `0.0.9` | 使用 |
 | `hono` | agent-server `^4.13.27` | `4.13.27` | 使用 |
 | `pg` | core-infra `^8.16.0`；agent-server 仅测试使用 | `8.23.1` | 使用（agent-server 移至 dev） |
@@ -62,26 +63,26 @@
 
 | 依赖 | 项目实际使用 | 主要源码位置 |
 |---|---|---|
-| `@mastra/core` | `Mastra` 统一运行时、`Agent`、`createCodingAgent`、`createWorkflow`/`createStep`、stream smoothing、processors、tools、request-context、Workspace/Skills、schedules、datasets、background tasks、auth、logger、observability span 类型、scoreTraces 内部 workflow | `mastra/hub.ts`, `mastra/agents/*`, `workflows/*`, `engines/*`, `memory/*`, `workspace/*`, `mcp/*` |
-| `@mastra/memory` | 原生 `Memory`、thread/message 持久化、Working Memory、Semantic Recall、Observational Memory、`summarizeThread()` | `memory/memory-config.ts`, `memory/mastra-memory.ts` |
-| `@mastra/pg` | 统一 `PostgresStore`（Mastra storage 域）与 `PgVector`（语义回忆/向量存储/RAG）；仅保留最小 `MatrixPgVector` halfvec 自动选择兼容层 | `memory/memory-config.ts`, `memory/mastra-memory.ts`, `mastra/compat/pg-vector.ts` |
-| `@mastra/rag` | `MDocument` 分块与 LLM metadata extraction、`GraphRAG`、`rerank()`/`rerankWithScorer()`、`createVectorQueryTool()`、`createGraphRAGTool()` | `rag/rag-chunking.ts`, `rag/mastra-rag.ts`, `rag/rag-rerank.ts`, `rag/rag-graph-index.ts` |
+| `@mastra/core` | `Mastra` 统一运行时、`Agent`、`createCodingAgent`、`createWorkflow`/`createStep`、stream smoothing、processors、tools、request-context、Workspace/Skills、schedules、datasets、background tasks、auth、logger、observability span 类型、scoreTraces 内部 workflow | `mastra/hub.ts`, `mastra/agents/*`, `mastra/workflows/*`, `engines/*`, `mastra/memory/*`, `mastra/workspace/*`, `mastra/mcp/*` |
+| `@mastra/memory` | 原生 `Memory`、thread/message 持久化、Working Memory、Semantic Recall、Observational Memory、`summarizeThread()` | `mastra/memory/memory-config.ts`, `mastra/memory/mastra-memory.ts` |
+| `@mastra/pg` | 统一 `PostgresStore`（Mastra storage 域）与 `PgVector`（语义回忆/向量存储/RAG）；仅保留最小 `MatrixPgVector` halfvec 自动选择兼容层 | `mastra/memory/memory-config.ts`, `mastra/memory/mastra-memory.ts`, `mastra/compat/pg-vector.ts` |
+| `@mastra/rag` | `MDocument` 分块与 LLM metadata extraction、`GraphRAG`、`rerank()`/`rerankWithScorer()`、`createVectorQueryTool()`、`createGraphRAGTool()` | `mastra/rag/rag-chunking.ts`, `mastra/rag/mastra-rag.ts`, `mastra/rag/rag-rerank.ts`, `mastra/rag/rag-graph-index.ts` |
 | `@mastra/hono` | 原生 `MastraServer` 挂载到 `/api/mastra` 子应用，提供 agents/memory/workflows/scores/datasets/schedules/observability 等原生路由 | `mastra/studio.ts`, `routes/mastra-routes.ts` |
 | `@mastra/client-js` | 官方 `MastraClient`、`MastraClientError`、`RequestContext`、`createTool`，用于 Memory/Workflow/Network/Voice 原生调用 | `client-sdk/src/mastra-client.ts`, `client-sdk/src/client.ts`, `streaming.ts`, `workflows.ts`, `voice.ts` |
-| `@mastra/mcp` | 原生 `MCPServer` 托管 Matrix 内置工具、`MCPClient` 管理外部 stdio/HTTP MCP servers、代理挂载到 `new Mastra({ mcpServers })` | `mcp/mastra-mcp.ts` |
-| `@mastra/evals` | prebuilt scorer、`createAgentTestRun`/`createTestMessage`、`runEvals()`（来自 `@mastra/core/evals`）及 Mastra scores 持久化 | `evals/mastra-evals.ts`, `evals/scorers.ts`, `evals/eval-records.ts` |
+| `@mastra/mcp` | 原生 `MCPServer` 托管 Matrix 内置工具、`MCPClient` 管理外部 stdio/HTTP MCP servers、代理挂载到 `new Mastra({ mcpServers })` | `mastra/mcp/mastra-mcp.ts` |
+| `@mastra/evals` | prebuilt scorer、`createAgentTestRun`/`createTestMessage`、`runEvals()`（来自 `@mastra/core/evals`）及 Mastra scores 持久化 | `mastra/evals/mastra-evals.ts`, `mastra/scorers/scorers.ts`, `mastra/evals/eval-records.ts` |
 | `@mastra/observability` | 原生 `Observability`、`MastraStorageExporter`、`SamplingStrategyType`、`SpanType`，可选 `OtelExporter` | `observability/mastra-observability.ts` |
-| `@opencode/client` | `OpenCode.make`、`Service.discover`、session/command/skill/event/fs/form/capability 原生 API，`ClientError`/`isServiceUnavailableError` | `engines/opencode-engine.ts`, `opencode-capabilities.ts`, `opencode-session-lifecycle.ts`, `opencode-turn-runner.ts`, `opencode-forms.ts` |
-| `ai` | `wrapLanguageModel` 包装 MLX 守护模型、`embedMany` 远程 embedding、`UserContent` 类型 | `core-infra/src/llm/mlx-guarded-model.ts`, `memory/embedding-provider.ts`, `mastra/adapters/message-adapter.ts` |
+| `@opencode/client` | `OpenCode.make`、`Service.discover`、session/command/skill/event/fs/form/capability 原生 API，`ClientError`/`isServiceUnavailableError` | `opencode/execution/engine.ts`, `opencode/client/capabilities.ts`, `opencode/session/lifecycle.ts`, `opencode/execution/turn-runner.ts`, `opencode/session/forms.ts` |
+| `ai` | `wrapLanguageModel` 包装 MLX 守护模型、`embedMany` 远程 embedding、`UserContent` 类型 | `core-infra/src/llm/mlx-guarded-model.ts`, `embedding/embedding-provider.ts`, `mastra/adapters/message-adapter.ts` |
 | `zod` | 请求/配置/schema/contracts 校验（包括生成 contract） | `shared-types/src/generated/contracts.ts`, routes, evals, etc. |
-| `drizzle-orm` | Matrix 业务表 `sessions/messages/approval_requests/rag_documents/push_devices` 的类型化查询；共享 `pg.Pool` 避免重复连接 | `core-infra/src/db/*`, `memory/pgvector-*.ts` |
+| `drizzle-orm` | Matrix 业务表 `sessions/messages/approval_requests/rag_documents/push_devices` 的类型化查询；共享 `pg.Pool` 避免重复连接 | `core-infra/src/db/*`, `db/*` |
 | `eventsource-parser` | Spec-compliant SSE frame 解析（CRLF、multi-line data、注释、id） | `client-sdk/src/sse.ts` |
-| `diff` | `createTwoFilesPatch()` 生成 Matrix `code.diff` 事件 | `workspace/coding-tools.ts` |
+| `diff` | `createTwoFilesPatch()` 生成 Matrix `code.diff` 事件 | `mastra/workspace/coding-tools.ts` |
 | `@tanstack/react-query` | Web 只读面板/列表请求缓存与 mutation 同步 | `apps/web/src/queries/*`, `hooks/*`, panels |
 | `zustand` | Web workbench 本地 UI store | `apps/web/src/state/omni-workbench-store.ts` |
 | `streamdown` | Markdown/代码/数学/Mermaid 渲染（含 web/webview CSS import） | `packages/markdown-renderer/src/streamdown.tsx`, `apps/web/src/styles.css`, `apps/webview/src/styles.css` |
-| `typescript` | 离线 LSP Worker 的 TypeScript LanguageService；其余用于 tsc 类型检查 | `workspace/lsp-worker.ts` |
-| `@ast-grep/napi` / `@ast-grep/lang-swift` | 单文件符号/调用与 Swift 结构分析 | `workspace/structure.ts` |
+| `typescript` | 离线 LSP Worker 的 TypeScript LanguageService；其余用于 tsc 类型检查 | `mastra/workspace/lsp-worker.ts` |
+| `@ast-grep/napi` / `@ast-grep/lang-swift` | 单文件符号/调用与 Swift 结构分析 | `mastra/workspace/structure.ts` |
 
 ## 4. 重复实现清单与分类
 
@@ -94,7 +95,7 @@
 | P2 依赖归属 | `agent-server` 的 `pg` 仅被测试直接导入 | `src/` 无 `pg` import；测试 `Pool` import；生产通过 `core-infra` 的 `pg` 使用 | 已移动到 `devDependencies` |
 | P3 保留兼容 | `MatrixPgVector`、`MatrixTokenLimiter`、内部 workflow 注册、formatless 消息补齐、context budget 估算 | 当前 `@mastra` 版本原生能力存在明确缺口，见第 7 节 | 保留并记录删除条件 |
 | P3 保留业务适配 | `MatrixMemoryEngine`、`MatrixEvalsEngine`、`MatrixGuardrailsEngine`、`MatrixMCPHub`、`MatrixRagEngine`、`MatrixAgentNetworkEngine`、`MatrixVoiceEngine`、`MatrixChatWorkspaceEngine` | 均包含 Matrix 产品语义、DTO 映射、路由/权限/预算或本地模型业务策略，不是纯转发 Mastra SDK | 保留 |
-| P3 跨包小工具重复 | `serializePayload()` 在 `client-sdk/src/streaming.ts` 与 `agent-server/src/network/network-runner.ts` 各有一份 | 一个是浏览器端网络流 reducer，一个是服务端 Agent Network runner；包边界不同 | 保留并记为后续可选共享工具，不影响功能正确性 |
+| P3 跨包小工具重复 | `serializePayload()` 在 `client-sdk/src/streaming.ts` 与 `agent-server/src/mastra/network/network-runner.ts` 各有一份 | 一个是浏览器端网络流 reducer，一个是服务端 Agent Network runner；包边界不同 | 保留并记为后续可选共享工具，不影响功能正确性 |
 | P3 保留兼容数据 | Matrix `sessions/messages` 与 Mastra `mastra_threads/mastra_messages` 并存，`MemoryBridge` 将 OpenCode 消息镜像为 context note | AGENTS.md 第 14 条明确区分产品表与 Agent Memory 数据所有权；OpenCode 外部消息需进入语义回忆索引 | 保留，属于产品同步边界而非重复持久化 |
 
 ### 针对禁止重复实现的逐项确认
@@ -104,9 +105,9 @@
 - **重复 Workflow Engine**：无。所有 workflow 使用 `createWorkflow`/`createStep` 并通过 `mastra.addWorkflow` 注册；`startMastraWorkflow`/`resumeMastraWorkflow` 只是调用原生 Mastra API 的业务入口。
 - **重复 HTTP Client**：无重复运行时客户端。Matrix 业务路由使用轻量 `fetch` helper；原生 Mastra APIs 统一走官方 `@mastra/client-js` `MastraClient`。
 - **重复 SSE Parser**：无。客户端仅使用 `eventsource-parser`；服务端仅使用 Hono `streamSSE` 发送，Matrix `SSEEventBus` 负责业务事件 ring buffer、副作用与回放，不解析 SSE 帧。
-- **重复文件系统与编码工具**：无重复文件搜索实现。Code/workspace 文件搜索统一经 Mastra `LocalFilesystem` fallback 或 OpenCode SDK；编码/解码单点位于 `workspace/file-encoding.ts`。`capabilities.ts` 的 `.matrix/.opencode` 发现和 `rag-files.ts` 的受控文档遍历保留为不同业务语义（前者需支持项目命令/技能发现顺序，后者需扩展名白名单、大小限制与敏感文件过滤），不是重复 SDK 能力。
+- **重复文件系统与编码工具**：无重复文件搜索实现。Code/workspace 文件搜索统一经 Mastra `LocalFilesystem` fallback 或 OpenCode SDK；编码/解码单点位于 `mastra/workspace/file-encoding.ts`。`mastra/workspace/capabilities.ts` 的 `.matrix/.opencode` 发现和 `rag-files.ts` 的受控文档遍历保留为不同业务语义（前者需支持项目命令/技能发现顺序，后者需扩展名白名单、大小限制与敏感文件过滤），不是重复 SDK 能力。
 - **重复缓存、重试、请求管理**：已消除 `streamWorkflowRun` 重复 create-run、client HTTP helper 重复、turn profile 网络查询重复；`ModelRouter` profile TTL cache、`OpenCodeEngine` 5 秒 availability cache、MCP agent tool cache、`SSEEventBus` duplicate event id 去重均属于具体生命周期需求，未发现第二套通用缓存/重试引擎。
-- **无价值 SDK 包装**：`embedding-model.ts` 已在任务 08 删除；`rag/mastra-rag.ts` 的 query embedding helper 现在直接委托 `EmbeddingProvider.asEmbeddingModel("query")`。`mastra/client.ts` 的 `OmniClient` 是 Matrix 业务 API 聚合器，不是 Mastra SDK 的有效包装。
+- **无价值 SDK 包装**：`embedding-model.ts` 已在任务 08 删除；`mastra/rag/mastra-rag.ts` 的 query embedding helper 现在直接委托 `EmbeddingProvider.asEmbeddingModel("query")`。`client-sdk/src/client.ts` 的 `OmniClient` 是 Matrix 业务 API 聚合器，不是 Mastra SDK 的有效包装。
 - **SDK 私有 API/深层导入**：生产代码中未发现 `@mastra/*/dist/*` 或未经 package `exports` 暴露的路径。使用的 `@mastra/core/*` 子路径均存在于 `@mastra/core@1.90.0` 的 `exports` 中；`@opencode/client/service` 也是公开 export。唯一内部 API 依赖为 compat 中的 `Mastra.__hasInternalWorkflow/__registerInternalWorkflow`，有明确 1.90.0 缺口和删除条件。
 - **测试替身混入生产 `src/`**：未发现。测试向量/Mock LLM 都位于 `tests/`；`src/` 中 `InMemory` 仅指 `ApprovalGate.listInMemoryPending()` 对内存中待审批门的查询，不是测试替身。
 
@@ -135,21 +136,21 @@
 
 | 模块 | 基于的原生能力 | 保留原因 | 删除/简化条件 |
 |---|---|---|---|
-| `memory/mastra-memory.ts` | `@mastra/memory` `Memory` | Matrix recall DTO、context note 元数据、thread 标题同步、按 UI transcript 截断、状态面板 | 若 Matrix 产品 DTO 消失或直接由 Mastra API 承担 UI 契约 |
-| `memory/memory-config.ts` | `Memory` + `ToolCallFilter` + `TokenLimiterProcessor` | Matrix Working Memory 模板、工具过滤策略、默认 token 预算与配置映射 | 若配置/产品默认值迁移到统一配置中心 |
+| `mastra/memory/mastra-memory.ts` | `@mastra/memory` `Memory` | Matrix recall DTO、context note 元数据、thread 标题同步、按 UI transcript 截断、状态面板 | 若 Matrix 产品 DTO 消失或直接由 Mastra API 承担 UI 契约 |
+| `mastra/memory/memory-config.ts` | `Memory` + `ToolCallFilter` + `TokenLimiterProcessor` | Matrix Working Memory 模板、工具过滤策略、默认 token 预算与配置映射 | 若配置/产品默认值迁移到统一配置中心 |
 | `mastra/context/context-budget.ts` | Mastra token limiter + Matrix ModelCapabilityProfile | 当前 `@mastra/core@1.90.0` 无公开可复用的文本/工具 schema token 估算 API；预算策略属于 Matrix 模型能力配置 | Mastra 公开等价的 `estimateTokenCount`/schema estimator 后 |
 | `mastra/adapters/message-adapter.ts` | `@mastra/core/agent/message-list` `convertMessages` | Matrix 产品 transcript 持久化/SSE 契约、附件编码、历史 formatless 消息兼容 | 产品数据格式统一为 Mastra V2 且原生解析覆盖历史格式后 |
-| `workspace/mastra-workspace.ts` + `coding-tools.ts` | Mastra Workspace / `LocalSandbox` / native edit/write/execute tools | 保留既有工具 ID/schema、审批门、写锁、Diff 事件、Code 模式只读工具边界 | 若客户端契约允许直接使用原生 Mastra workspace tool id/schema |
-| `workspace/file-suggestions.ts` | `LocalFilesystem` | 前端文件名子串搜索/受限 BFS 预算/隐藏目录过滤是 Matrix UI 行为，原生 recursive listing 无此预算与语义 | Mastra 提供相同受限 search 参数后 |
-| `workspace/lsp.ts` + `lsp-worker.ts` | TypeScript LanguageService + Mastra/OpenCode 边界 | 离线 JS/TS definition/references，不依赖外部 language server 或 OpenCode | OpenCode 或 Mastra 提供等价离线 references API 后 |
-| `rag/mastra-rag.ts` + `hybrid-retrieval.ts` | `@mastra/rag` `MDocument`/`GraphRAG`/`rerank`/vector tools | RAG 产品目录、版本化写入回滚、双路 RRF（代码符号/路径/CJK lexical）是 `@mastra/rag` 当前未覆盖的检索语义 | `@mastra/rag` 提供等价 lexical/code hybrid 后 |
-| `mcp/mastra-mcp.ts` | `@mastra/mcp` `MCPServer`/`MCPClient` | Matrix 内置 macOS/Git/ImageGen 工具、审批风险级别、工具名安全映射、外部服务器允许列表 | 无，属于产品内建工具 |
-| `evals/mastra-evals.ts` + `scorers.ts` | `@mastra/evals` prebuilt scorers + `@mastra/core/evals` | Matrix judge 本地优先路由、背景并发/节流、汇总评分、产品 API 映射 | 若产品评估策略迁出 |
-| `guardrails/*` | `@mastra/core/processors` | Matrix 配置持久化、工具安全规则、dry-run API、事件环 | 若产品 guardrail 配置/事件面板移除 |
-| `auth/mastra-auth.ts` | `@mastra/core/auth` `MastraAuthProvider` | Matrix 本地 bearer/Keychain、extra tokens、WebSocket 同步认证、iframe/Host 安全边界 | 无，属于安全业务边界 |
-| `network/mastra-network.ts` + `network-suite.ts` | Mastra `Agent.network()` | Matrix 任务结果汇总、specialist 配置、评分与 `/network/run` 兼容路由 | 若客户端完全改用原生 `agent.network()` 且不再需要返回结构 |
-| `voice/mastra-voice.ts` | `@mastra/voice-openai`, `@mastra/voice-openai-realtime`, `CompositeVoice` | macOS `say` 离线 fallback、Matrix 音频格式/状态/WebSocket 协议 | 若无 macOS 本地语音回退需求 |
-| `logger/mastra-logger.ts` | `@mastra/core/logger`, `@mastra/loggers` `PinoLogger` | `MatrixRingBufferLogTransport` 供 Matrix logs 面板按 runId/level 查询，Mastra 原生 logger 无此 UI 需求 | 若 logs 面板改读外部日志系统 |
+| `mastra/workspace/mastra-workspace.ts` + `coding-tools.ts` | Mastra Workspace / `LocalSandbox` / native edit/write/execute tools | 保留既有工具 ID/schema、审批门、写锁、Diff 事件、Code 模式只读工具边界 | 若客户端契约允许直接使用原生 Mastra workspace tool id/schema |
+| `mastra/workspace/file-suggestions.ts` | `LocalFilesystem` | 前端文件名子串搜索/受限 BFS 预算/隐藏目录过滤是 Matrix UI 行为，原生 recursive listing 无此预算与语义 | Mastra 提供相同受限 search 参数后 |
+| `mastra/workspace/lsp.ts` + `lsp-worker.ts` | TypeScript LanguageService + Mastra/OpenCode 边界 | 离线 JS/TS definition/references，不依赖外部 language server 或 OpenCode | OpenCode 或 Mastra 提供等价离线 references API 后 |
+| `mastra/rag/mastra-rag.ts` + `hybrid-retrieval.ts` | `@mastra/rag` `MDocument`/`GraphRAG`/`rerank`/vector tools | RAG 产品目录、版本化写入回滚、双路 RRF（代码符号/路径/CJK lexical）是 `@mastra/rag` 当前未覆盖的检索语义 | `@mastra/rag` 提供等价 lexical/code hybrid 后 |
+| `mastra/mcp/mastra-mcp.ts` | `@mastra/mcp` `MCPServer`/`MCPClient` | Matrix 内置 macOS/Git/ImageGen 工具、审批风险级别、工具名安全映射、外部服务器允许列表 | 无，属于产品内建工具 |
+| `mastra/evals/mastra-evals.ts` + `scorers.ts` | `@mastra/evals` prebuilt scorers + `@mastra/core/evals` | Matrix judge 本地优先路由、背景并发/节流、汇总评分、产品 API 映射 | 若产品评估策略迁出 |
+| `mastra/processors/*` | `@mastra/core/processors` | Matrix 配置持久化、工具安全规则、dry-run API、事件环 | 若产品 guardrail 配置/事件面板移除 |
+| `mastra/auth/mastra-auth.ts` | `@mastra/core/auth` `MastraAuthProvider` | Matrix 本地 bearer/Keychain、extra tokens、WebSocket 同步认证、iframe/Host 安全边界 | 无，属于安全业务边界 |
+| `mastra/network/mastra-network.ts` + `network-suite.ts` | Mastra `Agent.network()` | Matrix 任务结果汇总、specialist 配置、评分与 `/network/run` 兼容路由 | 若客户端完全改用原生 `agent.network()` 且不再需要返回结构 |
+| `mastra/voice/mastra-voice.ts` | `@mastra/voice-openai`, `@mastra/voice-openai-realtime`, `CompositeVoice` | macOS `say` 离线 fallback、Matrix 音频格式/状态/WebSocket 协议 | 若无 macOS 本地语音回退需求 |
+| `mastra/logger/mastra-logger.ts` | `@mastra/core/logger`, `@mastra/loggers` `PinoLogger` | `MatrixRingBufferLogTransport` 供 Matrix logs 面板按 runId/level 查询，Mastra 原生 logger 无此 UI 需求 | 若 logs 面板改读外部日志系统 |
 | `client-sdk` 的 Matrix API helpers | `@mastra/client-js` + `eventsource-parser` | `/api/mastra/matrix/*` 是 Matrix 产品路由，MastraClient 不覆盖；必须保留缓存/重连/幂等事件语义 | 若 Matrix 产品 API 迁移为 Mastra 原生 endpoint |
 
 ## 7. 兼容层及未来删除条件
@@ -168,7 +169,7 @@
 |---|---|---|---|
 | `mastra/adapters/message-adapter.ts` `toConvertibleMessage` | `convertMessages` 对无 `format: 2` 的历史 `content.parts` 返回空 parts | 原生支持 formatless 历史消息 | `tests/mastra-message-text.test.ts` |
 | `mastra/context/context-budget.ts` 估算器 | 无公开等价文本/工具 schema token 估算 API | Mastra 公开可复用的估算器 | `tests/model-profile.test.ts` |
-| `engines/opencode-session-sync.ts` | 识别历史 OpenCode 消息标记以保持 transcript 同步 | 历史数据全部带新 `engine` 字段后 | `tests/memory-bridge.test.ts` 等 |
+| `opencode/session/sync.ts` | 识别历史 OpenCode 消息标记以保持 transcript 同步 | 历史数据全部带新 `engine` 字段后 | `tests/memory-bridge.test.ts` 等 |
 | `bus/sse-bus.ts` legacy event id parsing | 兼容旧 `${timestamp}-${sequence}` replay id | 客户端与服务端全部升级后 | `tests/sse-*.test.ts` |
 
 升级 Mastra 后运行 `bun run mastra:compat`；`compat/registry.ts` 会在版本漂移或有模块被原生覆盖时使审计失败，提示删除对应兼容层。
@@ -179,7 +180,7 @@
 - **处理项**：
   - `pg`（`@matrix-agent/agent-server`）：生产 `src/` 无直接 import，仅测试使用；由 `dependencies` 移至 `devDependencies`。生产通过 workspace 依赖 `@matrix-agent/core-infra` 的 `pg` 使用，不影响运行时和测试。
   - `@mastra/deployer-cloudflare`、`@mastra/deployer-netlify`、`@mastra/deployer-vercel`：`optionalDependencies`，仅在 `MASTRA_DEPLOYER` 显式配置时动态加载，属于按需可选部署能力，保留。
-  - `typescript`：虽然表面上是工具链包，但 `src/workspace/lsp-worker.ts` 在运行时导入 LanguageService，因此保留在 `agent-server` 的 `dependencies`，不能移到 devDependencies。
+  - `typescript`：虽然表面上是工具链包，但 `src/mastra/workspace/lsp-worker.ts` 在运行时导入 LanguageService，因此保留在 `agent-server` 的 `dependencies`，不能移到 devDependencies。
 - 已删除：任务 07 的 `vscode-languageserver-protocol`；任务 08 的 `compat/embedding-model.ts` 纯转发文件；本次审计删除死函数 `sanitizeConversationHistory()`。
 
 ## 9. AGENTS.md 合规情况
@@ -230,3 +231,36 @@
 5. **自定义 RAG 双路检索**：lexical/code-symbol/path/CJK RRF 是当前 `@mastra/rag` 未覆盖的 Matrix 业务需求，后续若上游提供等价 hybrid retrieval，可移除 `hybrid-retrieval.ts` 的自定义打分逻辑。
 6. **Lint 基线噪音**：全仓已有 71 个 warning 和 41 个 info，主要是 React hook 依赖提示、未使用测试参数和格式建议，未在本审计中批量修复以避免无关格式改动；建议单独做一次低风险 lint 清理。
 7. **可选云端 deployer 与实时集成**：`@mastra/deployer-*` 仅在配置后加载，真实部署、实时 OpenCode/MLX 路径需在具备对应环境时继续作为发布前集成验证。
+
+## 12. 后续历史代码清理（2026-12-18）
+
+在不改变现有功能、HTTP/SSE 契约和数据结构的前提下，对全仓执行了第二轮历史代码清理：
+
+### 删除的死文件与死代码
+
+- 删除 Web 未引用的兼容 barrel `ts-stack/apps/web/src/components/workbench/MastraPanels.tsx`（各面板已由 `SettingsDialog` 直接从 `panels/*` 懒加载）。
+- 删除 macOS 未引用的 `WorkbenchIndicators.swift`（历史遗留 `PulsingDots`，主工作台/悬浮窗已使用共享组件）。
+- 删除明确无调用方的内部函数/常量/测试接缝：
+  - `core-infra`：`summarizeModelProfile()`、`deletePushDevice()`、未使用的 `MemorySourceMode` / `MemoryKind` 类型及未使用的 Drizzle `New*Row` 插入类型。
+  - `agent-server`：`mapThreadToSummary()`、`READONLY_WORKSPACE_TOOL_NAMES`、`OpenCodeV2Engine.configuredClient` 私有访问器，以及 OpenCode turn runner 内部未使用的 `model` 参数。
+  - `client-sdk`：未使用的 `normalizeAuthToken()`。
+  - Web：`updateCachedSession()`、`setCachedApprovals()`、未引用的 `SendIcon` / `CpuIcon` / `GlobeIcon` 图标导出，以及各组件中未使用的导入/参数。
+  - CLI / WebView：未使用的类型导入、`SyntaxStyle` / `ThemePalette` 导入与 demo 中未使用的局部变量。
+- 移除未使用的 `InteractionMode` 参数：`ModelRouter.listSelectableModels()` 不再接收无行为的 `mode`，`ModelRouter.normalizeTier()` 仅保留必需的 `tier`；对应路由与测试已同步。
+- 移除 `@matrix-agent/markdown-renderer` 中未使用的 `react-dom` peer/dev 依赖与 `@types/react-dom`。
+
+### 保留的公开兼容接口
+
+- `@matrix-agent/shared-types`、`@matrix-agent/client-sdk`、`@matrix-agent/core-infra` 的既有包入口与契约生成类型保持兼容；`contracts/schemas/*.json` 仍是唯一真源。
+- 所有带 Matrix 业务语义的 `Matrix*Engine`、`MatrixMCPHub`、`OpenCodeV2Engine`、`MlxServerModelManager` 与 `ApnsPushService` 保留；没有新增或恢复纯转发 SDK 的 Engine / Manager / Service。
+- AgentCoreKit 的公开 Swift API（含 `refreshProjectCatalog` / `activateSkill` / `displayTitle` 等）保持不变，避免破坏外部客户端或后续复用；仅删除 macOS 应用内未引用的私有视图。
+
+### 配置、脚本与文档同步
+
+- `.env.example`：删除已失效的 `MLX_IMAGE_QUANTIZE`，补齐 `OMNI_ALLOWED_HOSTS`、`MLX_REPETITION_PENALTY`、`MLX_REPETITION_CONTEXT_SIZE`、`EMBEDDING_TIMEOUT_MS`、`IMAGEGEN_MODEL`、`OPENCODE_SERVER_USERNAME`、`OPENCODE_SERVER_PASSWORD`、`MCP_SERVERS_JSON`、`MEMORY_RESOURCE_ID`、`MEMORY_LAST_MESSAGES`、`MEMORY_MAX_HISTORY_TOKENS`、`MEMORY_SUMMARIZE_THRESHOLD_TOKENS`、`MEMORY_FILTER_TOOL_STEPS` 等 `CoreConfig` 实际读取项。
+- `.github/workflows/ci.yml`：移除引用已删除 `infra/postgres/002_phase3_perf_indexes.sql`、`003_message_client_request_id_unique.sql` 的 PostgreSQL 初始化步骤，改为应用 `core-infra/drizzle/0000_matrix_business_baseline.sql` 版本化基线迁移。
+- `infra/mlx-imagegen/server.py`、`restart-imagegen.sh`、`start-all.sh`、`core-infra/config.ts`、`imagegen-provider.ts`：清理残留的 `mlx_lm.server` / `mflux` 等旧 Python 服务描述，统一为 MLX Swift 文本/VLM 服务与 `mlx-vlm` Flux3 Pipeline 的当前架构。
+- `contracts/schemas/server.schema.json`：修正健康检查 MlxFlag 字段描述中的 `mlx_lm.server` 旧名称并通过 `bun contracts/codegen/generate.ts` 重新生成 TS/Swift/OpenAPI 产物。
+- `apple-stack/macOS-App/README.md`：从 Phase 4 计划稿更新为当前主窗口 + 悬浮窗、共享组件、Settings/Inspector、WebAssets 构建与 `.app` 打包说明。
+- 根 `README.md`：移除失效的 `MLX_IMAGE_QUANTIZE` 配置说明，修正 VLM 重启参数说明。
+- 源码注释：清除过时的 Phase 编号与 `mlx_lm` / mflux 描述。

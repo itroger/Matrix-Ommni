@@ -97,8 +97,8 @@
         "latencyMs": { "type": "integer", "minimum": 0 },
         "version": { "type": "string" },
         "error": { "type": "string" },
-        "model": { "type": "string", "description": "Model id the mlx_lm.server was booted with (--model), null-safe: omitted when undetectable." },
-        "memoryMb": { "type": "integer", "minimum": 0, "description": "Resident memory (RSS) of the mlx_lm.server process in MB." }
+        "model": { "type": "string", "description": "Model id the MLX Swift text server was booted with (--model), null-safe: omitted when undetectable." },
+        "memoryMb": { "type": "integer", "minimum": 0, "description": "Resident memory (RSS) of the MLX Swift text server process in MB." }
       }
     },
     "OmniHealthCloudFlag": {

@@ -5,7 +5,6 @@ import {
   mapPersistedMessages,
   queuedTurnsToTranscriptEntries,
 } from "@matrix-agent/client-sdk";
-import type { Session } from "@matrix-agent/shared-types";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { readSessionIdFromUrl, writeSessionUrl } from "../lib/session-url.ts";

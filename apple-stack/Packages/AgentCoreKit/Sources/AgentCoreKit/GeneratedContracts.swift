@@ -2417,10 +2417,10 @@ public struct OmniHealthStatus: Codable, Hashable, Sendable, Equatable {
         public let latencyMs: Int?
         public let version: String?
         public let error: String?
-        /// Model id the mlx_lm.server was booted with (--model), null-safe: omitted when undetectable.
+        /// Model id the MLX Swift text server was booted with (--model), null-safe: omitted when undetectable.
 
         public let model: String?
-        /// Resident memory (RSS) of the mlx_lm.server process in MB.
+        /// Resident memory (RSS) of the MLX Swift text server process in MB.
 
         public let memoryMb: Int?
 

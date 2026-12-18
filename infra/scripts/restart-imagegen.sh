@@ -2,10 +2,10 @@
 # Restart the local image-generation service (infra/mlx-imagegen/server.py,
 # mlx-vlm / FLUX 3 Image Klein) on :8082.
 #
-# Companion to restart-mlx.sh: lets the operator restart the image service in
-# isolation (e.g. after a Metal OOM or a model/quantization change) without
-# touching mlx_lm.server or the rest of the stack. The model loads lazily on
-# the first request unless MLX_IMAGE_PRELOAD=1 is set.
+# Lets the operator restart the image service in isolation (e.g. after a Metal
+# OOM or a model change) without touching the MLX Swift text/VLM servers or the
+# rest of the stack. The model loads lazily on the first request unless
+# MLX_IMAGE_PRELOAD=1 is set.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

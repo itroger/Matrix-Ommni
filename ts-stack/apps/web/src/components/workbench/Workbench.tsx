@@ -4,7 +4,6 @@ import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
 import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
-import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -327,7 +326,6 @@ export function Workbench() {
         {/* Conversation column: the only subtree subscribing to per-token
             stream state (transcript / isRunning / approvals / forms). */}
         <ConversationStage
-          mode={wb.mode}
           composerProps={composerProps}
           onReplyForm={handleReplyForm}
           onCancelForm={handleCancelForm}

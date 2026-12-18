@@ -201,7 +201,6 @@ const AssistantRow = memo(function AssistantRow({
 
 export interface TranscriptViewProps {
   entries: TranscriptEntry[];
-  mode: InteractionMode;
   isRunning?: boolean;
   heroComposer?: ReactNode;
   /** Pending OpenCode question, rendered inline as the latest transcript card. */
@@ -251,7 +250,6 @@ const QUICK_STARTS: Array<{
 
 export function TranscriptView({
   entries,
-  mode,
   isRunning = false,
   heroComposer,
   pendingForm,

@@ -50,16 +50,6 @@ export type LightweightCodingTools = {
   project_test?: ReturnType<typeof createTool>;
 };
 
-/**
- * Native Workspace hooks configured on the Code workspace stay Matrix-owned so
- * every auto-injected native file tool passes the same path boundary check.
- */
-export const READONLY_WORKSPACE_TOOL_NAMES = [
-  "mastra_workspace_list_files",
-  "mastra_workspace_read_file",
-  "mastra_workspace_file_stat",
-] as const;
-
 export function codeWorkspaceToolHooks(root: string): WorkspaceToolHooks {
   return {
     beforeToolCall: ({ input, toolName, workspaceToolName }) => {
