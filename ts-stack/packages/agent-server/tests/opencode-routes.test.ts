@@ -12,16 +12,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type {
+  ApprovalRequest,
+  ApprovalStatus,
   Session,
   SessionCommandRequest,
   SessionSkillRequest,
 } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
+import { ApprovalGate } from "../src/approval/gate.ts";
+import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
 import type { TurnIntent } from "../src/turns/intent.ts";
 import { buildUserMessageMetadata } from "../src/turns/message-metadata.ts";
-import { SessionTurnQueue } from "../src/turns/turn-queue.ts";
+import { SessionTurnQueue, type SessionTurnQueueOptions } from "../src/turns/turn-queue.ts";
 import { recoverTurnIntent } from "../src/turns/turn-queue-durable.ts";
 
 describe("OpenCode HTTP routes", () => {
@@ -45,7 +49,13 @@ describe("OpenCode HTTP routes", () => {
 
   function buildTestApp(
     overrides?: Record<string, string>,
-    options?: { approved?: boolean; writeError?: Error; deferApproval?: boolean },
+    options?: {
+      approved?: boolean;
+      writeError?: Error;
+      deferApproval?: boolean;
+      useRealApprovalGate?: boolean;
+      queueOptions?: SessionTurnQueueOptions;
+    },
   ) {
     const now = new Date().toISOString();
     const sessions = new Map<string, Session>([
@@ -82,6 +92,7 @@ describe("OpenCode HTTP routes", () => {
     const appendedMessages: Array<Record<string, unknown>> = [];
     const approvalCalls: Array<Record<string, unknown>> = [];
     const approvalResolvers: Array<() => void> = [];
+    const approvalRequests: ApprovalRequest[] = [];
     const writtenPaths: string[] = [];
     const commandCalls: Array<{ sessionId: string; input: SessionCommandRequest }> = [];
     const skillActivateCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
@@ -112,6 +123,47 @@ describe("OpenCode HTTP routes", () => {
           }
         }
         return ids.length;
+      },
+      createApprovalRequest: async (input: {
+        sessionId: string;
+        engine: "mastra" | "opencode";
+        toolName: string;
+        riskLevel: ApprovalRequest["riskLevel"];
+        summary: string;
+        payload: Record<string, unknown>;
+        expiresAt?: Date | null;
+      }) => {
+        const request: ApprovalRequest = {
+          id: crypto.randomUUID(),
+          sessionId: input.sessionId,
+          engine: input.engine,
+          toolName: input.toolName,
+          riskLevel: input.riskLevel,
+          summary: input.summary,
+          payload: input.payload,
+          status: "pending",
+          decidedByPlatform: null,
+          reason: null,
+          expiresAt: input.expiresAt ? input.expiresAt.toISOString() : null,
+          createdAt: new Date().toISOString(),
+          decidedAt: null,
+        };
+        approvalRequests.push(request);
+        return request;
+      },
+      resolveApprovalRequest: async (input: {
+        id: string;
+        status: Exclude<ApprovalStatus, "pending">;
+        reason?: string | null;
+        decidedByPlatform?: ApprovalRequest["decidedByPlatform"];
+      }) => {
+        const request = approvalRequests.find((item) => item.id === input.id);
+        if (!request || request.status !== "pending") return null;
+        request.status = input.status;
+        request.reason = input.reason ?? null;
+        request.decidedByPlatform = input.decidedByPlatform ?? request.decidedByPlatform;
+        request.decidedAt = new Date().toISOString();
+        return { ...request };
       },
     } as unknown as MatrixPostgresStore;
 
@@ -199,56 +251,64 @@ describe("OpenCode HTTP routes", () => {
       return stored?.id;
     };
 
-    const turns = new SessionTurnQueue({
-      getSession: (id) => store.getSession(id),
-      appendUserMessage: async (session, intent, turnId) => {
-        await persistIntentMessage(session, intent, turnId, "running");
+    const turns = new SessionTurnQueue(
+      {
+        getSession: (id) => store.getSession(id),
+        appendUserMessage: async (session, intent, turnId) => {
+          await persistIntentMessage(session, intent, turnId, "running");
+        },
+        persistQueuedMessage: async (session, intent, turnId, clientRequestId, options) => ({
+          id: await persistIntentMessage(
+            session,
+            intent,
+            turnId,
+            "queued",
+            options?.enqueuedAt,
+            clientRequestId,
+          ),
+        }),
+        findByClientRequestId: async (sessionId, clientRequestId) => {
+          const found = appendedMessages.find(
+            (msg) =>
+              msg.sessionId === sessionId &&
+              msg.role === "user" &&
+              (msg.metadata as Record<string, unknown> | undefined)?.clientRequestId ===
+                clientRequestId,
+          );
+          if (!found) return null;
+          const meta = (found.metadata ?? {}) as Record<string, unknown>;
+          return {
+            turnId: typeof meta.turnId === "string" && meta.turnId ? meta.turnId : String(found.id),
+            messageId: String(found.id),
+            intent: recoverTurnIntent(found as never),
+          };
+        },
+        markTurnState: async (messageId, state, extraMetadata) => {
+          await store.updateMessageMetadata(messageId, {
+            turnState: state,
+            ...(extraMetadata ?? {}),
+          });
+        },
+        dropQueuedMessages: async (sessionId, messageIds) => {
+          await store.deleteMessagesByIds(sessionId, messageIds);
+        },
+        runTurn: async (session, intent, assistantMessageId, signal) => {
+          if (intent.kind === "opencode.command") {
+            await opencodeEngine.handleCommand(session, intent.command, assistantMessageId, signal);
+          } else if (intent.kind === "opencode.skill") {
+            await opencodeEngine.handleSkillResume(
+              session,
+              intent.skill,
+              assistantMessageId,
+              signal,
+            );
+          }
+        },
+        onTurnError: () => {},
+        onSessionIdle: () => {},
       },
-      persistQueuedMessage: async (session, intent, turnId, clientRequestId, options) => ({
-        id: await persistIntentMessage(
-          session,
-          intent,
-          turnId,
-          "queued",
-          options?.enqueuedAt,
-          clientRequestId,
-        ),
-      }),
-      findByClientRequestId: async (sessionId, clientRequestId) => {
-        const found = appendedMessages.find(
-          (msg) =>
-            msg.sessionId === sessionId &&
-            msg.role === "user" &&
-            (msg.metadata as Record<string, unknown> | undefined)?.clientRequestId ===
-              clientRequestId,
-        );
-        if (!found) return null;
-        const meta = (found.metadata ?? {}) as Record<string, unknown>;
-        return {
-          turnId: typeof meta.turnId === "string" && meta.turnId ? meta.turnId : String(found.id),
-          messageId: String(found.id),
-          intent: recoverTurnIntent(found as never),
-        };
-      },
-      markTurnState: async (messageId, state, extraMetadata) => {
-        await store.updateMessageMetadata(messageId, {
-          turnState: state,
-          ...(extraMetadata ?? {}),
-        });
-      },
-      dropQueuedMessages: async (sessionId, messageIds) => {
-        await store.deleteMessagesByIds(sessionId, messageIds);
-      },
-      runTurn: async (session, intent, assistantMessageId, signal) => {
-        if (intent.kind === "opencode.command") {
-          await opencodeEngine.handleCommand(session, intent.command, assistantMessageId, signal);
-        } else if (intent.kind === "opencode.skill") {
-          await opencodeEngine.handleSkillResume(session, intent.skill, assistantMessageId, signal);
-        }
-      },
-      onTurnError: () => {},
-      onSessionIdle: () => {},
-    });
+      options?.queueOptions,
+    );
 
     const config = loadCoreConfig({
       ...process.env,
@@ -258,7 +318,10 @@ describe("OpenCode HTTP routes", () => {
     });
 
     const app = new Hono();
-    const approvalGate = {
+    const realApprovalGate = options?.useRealApprovalGate
+      ? new ApprovalGate(store, new SSEEventBus())
+      : null;
+    const approvalGate = realApprovalGate ?? {
       requireApproval: async (input: Record<string, unknown>) => {
         approvalCalls.push(input);
         if (options?.deferApproval) {
@@ -288,6 +351,9 @@ describe("OpenCode HTTP routes", () => {
       requestJson,
       appendedMessages,
       approvalCalls,
+      approvalRequests,
+      approvalGate: realApprovalGate,
+      turns,
       releaseApproval: () => {
         while (approvalResolvers.length > 0) approvalResolvers.shift()!();
       },
@@ -830,6 +896,92 @@ describe("OpenCode HTTP routes", () => {
       expect(secondJson).toMatchObject({ messageId: firstJson.messageId, deduplicated: true });
       expect(appendedMessages).toHaveLength(1);
       expect(approvalCalls).toHaveLength(1);
+    }
+  });
+
+  test("stopping during approval immediately cancels it, cleans pending state, and unblocks the session", async () => {
+    const { app, appendedMessages, approvalRequests, approvalGate, turns, commandCalls } =
+      buildTestApp(undefined, {
+        useRealApprovalGate: true,
+        queueOptions: { abortGraceMs: 2_000, stopSettlePollMs: 5 },
+      });
+    const headers = { "Content-Type": "application/json" };
+    const body = JSON.stringify({ name: "review", text: "src/app.ts", platform: "web" });
+
+    const firstPromise = app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers,
+      body,
+    });
+    for (let i = 0; i < 100 && approvalRequests.length === 0; i += 1) {
+      await Bun.sleep(2);
+    }
+    expect(approvalRequests).toHaveLength(1);
+    expect(approvalGate!.listInMemoryPending()).toHaveLength(1);
+
+    const startedAt = Date.now();
+    await expect(turns.abort("code-sess")).resolves.toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+
+    const first = await firstPromise;
+    expect(first.status).toBe(409);
+    expect(await first.json()).toMatchObject({ code: "SESSION_BUSY" });
+    expect(approvalRequests[0]!.status).toBe("denied");
+    expect(approvalGate!.listInMemoryPending()).toEqual([]);
+    expect(commandCalls).toHaveLength(0);
+    expect(appendedMessages).toHaveLength(0);
+
+    // The same session must accept and complete a new task after the stop.
+    const secondPromise = app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers,
+      body,
+    });
+    for (let i = 0; i < 100 && approvalRequests.length < 2; i += 1) {
+      await Bun.sleep(2);
+    }
+    expect(approvalRequests).toHaveLength(2);
+    await approvalGate!.submitDecision(approvalRequests[1]!.id, "approve_once", "web");
+    const second = await secondPromise;
+    expect(second.status).toBe(202);
+    await Bun.sleep(20);
+    expect(commandCalls).toHaveLength(1);
+    expect(appendedMessages).toHaveLength(1);
+  });
+
+  test("HTTP disconnect cancels a pending OpenCode approval", async () => {
+    const { app, appendedMessages, approvalRequests, approvalGate, commandCalls } = buildTestApp(
+      undefined,
+      { useRealApprovalGate: true },
+    );
+    const controller = new AbortController();
+    const requestPromise = app
+      .request("/api/mastra/matrix/sessions/code-sess/command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "review", text: "src/app.ts", platform: "web" }),
+        signal: controller.signal,
+      })
+      .catch((err: unknown) => err);
+
+    for (let i = 0; i < 100 && approvalRequests.length === 0; i += 1) {
+      await Bun.sleep(2);
+    }
+    expect(approvalRequests).toHaveLength(1);
+    expect(approvalGate!.listInMemoryPending()).toHaveLength(1);
+
+    controller.abort();
+    const outcome = await requestPromise;
+    for (let i = 0; i < 100 && approvalGate!.listInMemoryPending().length > 0; i += 1) {
+      await Bun.sleep(2);
+    }
+
+    expect(approvalRequests[0]!.status).toBe("denied");
+    expect(approvalGate!.listInMemoryPending()).toEqual([]);
+    expect(commandCalls).toHaveLength(0);
+    expect(appendedMessages).toHaveLength(0);
+    if (outcome instanceof Response) {
+      expect(outcome.status).not.toBe(202);
     }
   });
 

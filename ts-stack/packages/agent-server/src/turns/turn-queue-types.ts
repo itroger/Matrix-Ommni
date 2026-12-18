@@ -43,9 +43,11 @@ export interface EnqueueIntentOptions {
   /**
    * Runs only for a non-duplicate request after the accepted/in-flight lookup
    * and before durable persistence. OpenCode action routes use this to initiate
-   * user approval, so retries never trigger a second approval prompt.
+   * user approval, so retries never trigger a second approval prompt. The
+   * signal is the task's own cancellation signal, aborted when the turn is
+   * stopped or removed from the queue, so approval waits end immediately.
    */
-  beforeAccept?: () => void | Promise<void>;
+  beforeAccept?: (signal: AbortSignal) => void | Promise<void>;
 }
 
 /**

@@ -126,6 +126,9 @@ export class TurnQueueState {
 
   removeQueuedTurn(sessionId: string, turn: QueuedTurn): void {
     turn.resolveQueuedEvent?.(false);
+    // Removing a queued turn must also release any in-flight pre-accept wait
+    // (e.g. user approval) bound to this turn's cancellation signal.
+    turn.abortController.abort();
     const queue = this.queued.get(sessionId);
     if (!queue) return;
     const index = queue.indexOf(turn);

@@ -1917,6 +1917,111 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await tick();
   });
 
+  test("beforeAccept receives the task signal and stopping ends the wait immediately", async () => {
+    const h = createDurableHarness();
+    const s1 = h.sessions.get("sess-1")!;
+    const queue = new SessionTurnQueue(h.makeDeps(), { abortGraceMs: 1_000 });
+    const intent = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+    let taskSignal: AbortSignal | undefined;
+
+    const pending = queue.enqueueIntent(s1, intent, "t-approval", {
+      beforeAccept: (signal) => {
+        taskSignal = signal;
+        return new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+    await tick();
+    expect(taskSignal).toBeDefined();
+    expect(taskSignal!.aborted).toBe(false);
+
+    const startedAt = Date.now();
+    await expect(queue.abort("sess-1")).resolves.toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(500);
+    await expect(pending).resolves.toEqual({ accepted: false, messageId: "t-approval" });
+    expect(h.dbMessages).toHaveLength(0);
+    expect(h.executed).toEqual([]);
+  });
+
+  test("removing a queued turn cancels its beforeAccept wait", async () => {
+    const h = createDurableHarness();
+    const s1 = h.sessions.get("sess-1")!;
+    const queue = new SessionTurnQueue(h.makeDeps());
+    await expect(
+      queue.enqueueDurable(s1, { content: "first", platform: "web" }, "t-first"),
+    ).resolves.toEqual({ accepted: true, messageId: "t-first" });
+    await tick();
+    expect(h.executed).toEqual(["sess-1:first"]);
+
+    const intent = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+    let queuedSignal: AbortSignal | undefined;
+    const queued = queue.enqueueIntent(s1, intent, "t-queued-approval", {
+      beforeAccept: (signal) => {
+        queuedSignal = signal;
+        return new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+    await tick();
+    expect(queuedSignal).toBeDefined();
+    expect(queuedSignal!.aborted).toBe(false);
+
+    const startedAt = Date.now();
+    await expect(queue.cancelTurn("sess-1", "t-queued-approval")).resolves.toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(queuedSignal!.aborted).toBe(true);
+    await expect(queued).resolves.toEqual({
+      accepted: false,
+      messageId: "t-queued-approval",
+    });
+    expect(h.dbMessages.filter((m) => m.metadata?.turnId === "t-queued-approval")).toHaveLength(0);
+
+    h.gates.get("sess-1:first")?.resolve();
+    await tick();
+  });
+
+  test("a late approval after task abort cannot persist or execute", async () => {
+    const h = createDurableHarness();
+    const s1 = h.sessions.get("sess-1")!;
+    const queue = new SessionTurnQueue(h.makeDeps());
+    const intent = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+    const approval = deferred<void>();
+    let taskSignal: AbortSignal | undefined;
+
+    const pending = queue.enqueueIntent(s1, intent, "t-late-approval", {
+      beforeAccept: async (signal) => {
+        taskSignal = signal;
+        await approval.promise;
+      },
+    });
+    await tick();
+    expect(taskSignal).toBeDefined();
+
+    const stop = queue.abort("sess-1");
+    await tick();
+    expect(taskSignal!.aborted).toBe(true);
+    // Simulate an approval decision that resolves successfully after the stop.
+    approval.resolve();
+
+    await expect(stop).resolves.toBe(true);
+    await expect(pending).resolves.toEqual({ accepted: false, messageId: "t-late-approval" });
+    expect(h.dbMessages).toHaveLength(0);
+    expect(h.executed).toEqual([]);
+  });
+
   test("rejects reusing an Idempotency-Key for different task type or content before approval", async () => {
     const h = createDurableHarness();
     const s1 = h.sessions.get("sess-1")!;

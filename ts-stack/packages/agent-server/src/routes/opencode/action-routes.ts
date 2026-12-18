@@ -77,13 +77,14 @@ export function registerOpenCodeActionRoutes(
         enqueued = await turns.enqueueIntent(session, intent, assistantMessageId, {
           clientRequestId: idempotencyKey,
           admission,
-          beforeAccept: async () => {
+          beforeAccept: async (taskSignal) => {
+            const signal = AbortSignal.any([c.req.raw.signal, taskSignal]);
             try {
               await turns.waitForStopToSettle(session.id);
             } catch {
               // Fall through so the queue's own stop check rejects with 409.
             }
-            if (admission.cancelled) throw new SessionBusyError(session.id);
+            if (admission.cancelled || taskSignal.aborted) throw new SessionBusyError(session.id);
             try {
               await approveProjectAction(
                 ctx.approvalGate!,
@@ -91,13 +92,16 @@ export function registerOpenCodeActionRoutes(
                 root,
                 "opencode_command",
                 { name: commandName, text: parsed.data.text ?? "", workspace: root },
-                c.req.raw.signal,
+                signal,
                 "opencode",
               );
             } catch (err) {
+              if (admission.cancelled || taskSignal.aborted) {
+                throw new SessionBusyError(session.id);
+              }
               throw new OpenCodeApprovalError(err);
             }
-            if (admission.cancelled) throw new SessionBusyError(session.id);
+            if (admission.cancelled || taskSignal.aborted) throw new SessionBusyError(session.id);
           },
         });
       } catch (err) {
@@ -220,13 +224,14 @@ export function registerOpenCodeActionRoutes(
         enqueued = await turns.enqueueIntent(session, intent, assistantMessageId, {
           clientRequestId: idempotencyKey,
           admission,
-          beforeAccept: async () => {
+          beforeAccept: async (taskSignal) => {
+            const signal = AbortSignal.any([c.req.raw.signal, taskSignal]);
             try {
               await turns.waitForStopToSettle(session.id);
             } catch {
               // Fall through so the queue's own stop check rejects with 409.
             }
-            if (admission.cancelled) throw new SessionBusyError(session.id);
+            if (admission.cancelled || taskSignal.aborted) throw new SessionBusyError(session.id);
             try {
               await approveProjectAction(
                 ctx.approvalGate!,
@@ -234,13 +239,16 @@ export function registerOpenCodeActionRoutes(
                 root,
                 "opencode_skill",
                 { id: parsed.data.id, resume: true, workspace: root },
-                c.req.raw.signal,
+                signal,
                 "opencode",
               );
             } catch (err) {
+              if (admission.cancelled || taskSignal.aborted) {
+                throw new SessionBusyError(session.id);
+              }
               throw new OpenCodeApprovalError(err);
             }
-            if (admission.cancelled) throw new SessionBusyError(session.id);
+            if (admission.cancelled || taskSignal.aborted) throw new SessionBusyError(session.id);
           },
         });
       } catch (err) {

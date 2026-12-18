@@ -175,7 +175,7 @@ export async function enqueueDurableTurn(
       }
 
       if (options?.beforeAccept) {
-        await options.beforeAccept();
+        await options.beforeAccept(turn.abortController.signal);
         if (
           admission?.cancelled ||
           turn.dropped ||
