@@ -1,6 +1,8 @@
 import { RequestContext } from "@mastra/core/request-context";
+import type { Tool } from "@mastra/core/tools";
 import type { CoreConfig, ResolvedModel } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type { CodingExecutor } from "../../engines/coding-executor.ts";
 import { buildDelegationInstruction } from "../../engines/delegate-opencode-tool.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
 import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
@@ -60,6 +62,15 @@ export interface ChatRequestContextValues {
   userText?: string;
   /** Per-turn context budget derived from the active model capability profile. */
   contextBudget?: ContextBudget;
+  /** Product session/request data used by Agent defaultOptions and tools. */
+  session?: Session;
+  input?: SendMessageRequest;
+  assistantMessageId?: string;
+  task?: string;
+  canDelegate?: boolean;
+  executor?: CodingExecutor;
+  /** Per-turn tools assembled into the Agent's native dynamic `tools` hook. */
+  preparedTools?: Record<string, Tool<any, any, any, any>>;
 }
 
 export interface StructuredOutputUsage {

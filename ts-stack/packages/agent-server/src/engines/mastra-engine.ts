@@ -1,24 +1,13 @@
 import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
-import type { RequestContext } from "@mastra/core/request-context";
-import {
-  resolveModelProfile as buildModelProfile,
-  type CoreConfig,
-  type MatrixPostgresStore,
-  type ModelCapabilityProfile,
-  type ModelRouter,
-  type ResolvedModel,
-} from "@matrix-agent/core-infra";
+import type { CoreConfig, MatrixPostgresStore, ModelRouter } from "@matrix-agent/core-infra";
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import type { UserContent } from "ai";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
-import {
-  buildUserContentWithAttachments,
-  persistAndCompleteAssistantMessage,
-} from "../mastra/adapters/message-adapter.ts";
+import { persistAndCompleteAssistantMessage } from "../mastra/adapters/message-adapter.ts";
+import { generatePupAutoImage } from "../mastra/adapters/pup-auto-image.ts";
 import {
   MastraTurnStreamAdapter,
   MatrixToolPartEmitter,
@@ -26,20 +15,13 @@ import {
 import { createMatrixChatAgent, type MatrixChatAgent } from "../mastra/agents/chat-agent.ts";
 import { createMatrixCodingAgent } from "../mastra/agents/code-agent.ts";
 import {
-  computeContextBudget,
-  resolveMaxOutputTokens,
-  toolSchemaTokenBudget,
-} from "../mastra/context/context-budget.ts";
-import {
-  buildTurnInstructions,
   type ChatRequestContextValues,
-  createTurnRequestContext,
-  DEFAULT_CHAT_INSTRUCTIONS,
   normalizeUsage,
-  parseSkillDirectiveName,
   type StructuredOutputUsage,
 } from "../mastra/context/turn-context.ts";
-import { buildMastraChatTools, condenseToolResultForModel } from "../mastra/tools/chat-tools.ts";
+import { prepareMastraTurn } from "../mastra/context/turn-preparation.ts";
+import { condenseToolResultForModel } from "../mastra/tools/chat-tools.ts";
+import type { TurnToolBuildDeps } from "../mastra/tools/turn-tools.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
@@ -48,7 +30,6 @@ import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import { resolveTurnModel } from "../turns/gateway.ts";
 import { TurnNotDispatchedError } from "../turns/intent.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
-import { expandCapabilities } from "../workspace/capabilities.ts";
 import { projectRoot } from "../workspace/coding-policy.ts";
 import {
   createCodeWorkspace,
@@ -58,7 +39,6 @@ import type { CodingExecutor } from "./coding-executor.ts";
 import { canDelegateToOpenCode, parseExplicitOpenCodeTask } from "./delegate-opencode-tool.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 import { consumeStreamWithApprovals } from "./turn-stream.ts";
-import { buildTurnToolsets } from "./turn-toolsets.ts";
 
 export { type ChatRequestContextValues, condenseToolResultForModel, type StructuredOutputUsage };
 
@@ -89,11 +69,15 @@ export interface MastraEngineDeps {
 /**
  * Thin Mastra runtime adapter for Matrix Agent.
  *
- * Delegates Agent construction (`mastra/agents/*`), per-turn `RequestContext`
- * (`mastra/context/turn-context.ts`), built-in tools (`mastra/tools/chat-tools.ts`),
- * stream-to-SSE translation (`mastra/adapters/stream-adapter.ts`), and product
- * message persistence (`mastra/adapters/message-adapter.ts`) to focused modules,
- * while retaining model-guard scheduling, local MLX weight swaps, and turn orchestration.
+ * Model/tool/context assembly lives in Mastra extension points:
+ * - Agent definitions: `mastra/agents/*` (dynamic model, tools, skills, processors,
+ *   defaultOptions, workspace, memory)
+ * - Per-turn RequestContext preparation: `mastra/context/*`
+ * - Tool assembly: `mastra/tools/*`
+ * - Stream-to-SSE translation & product persistence: `mastra/adapters/*`
+ *
+ * This class only coordinates Matrix product messages, workspace lifecycle,
+ * approval-stream handling, and business result persistence.
  */
 export class MastraChatEngine {
   private readonly deps: MastraEngineDeps;
@@ -115,27 +99,17 @@ export class MastraChatEngine {
       voiceEngine: deps.voiceEngine,
       chatWorkspaceEngine: deps.chatWorkspaceEngine,
       backgroundTaskTools: deps.backgroundTaskTools,
-      buildTurnTools: (ctx) =>
-        buildMastraChatTools(
-          {
-            memoryEngine: this.deps.memoryEngine,
-            mastra: this.deps.mastra,
-            ragEngine: this.deps.ragEngine,
-            networkEngine: this.deps.networkEngine,
-            toolEmitter: this.toolEmitter,
-          },
-          {
-            sessionId: ctx.sessionId,
-            modelTier: ctx.modelTier,
-            deadline: ctx.deadline,
-          },
-        ),
+      mastra: deps.mastra,
+      ragEngine: deps.ragEngine,
+      networkEngine: deps.networkEngine,
+      toolEmitter: this.toolEmitter,
     });
 
     this.mastra = deps.mastra;
     this.mastra.addAgent(this.chatAgent, "matrixChat");
 
     this.codingAgent = createMatrixCodingAgent({
+      config: deps.config,
       modelRouter: deps.modelRouter,
       memoryEngine: deps.memoryEngine,
       guardrailsEngine: deps.guardrailsEngine,
@@ -144,31 +118,19 @@ export class MastraChatEngine {
     this.mastra.addAgent(this.codingAgent, "matrixCoding");
   }
 
-  /** Cloud turns keep the larger floor; local MLX uses the configured cap. */
-  private maxOutputTokensFor(resolved: ResolvedModel, profile?: ModelCapabilityProfile): number {
-    const configured = resolved.isLocal
-      ? this.deps.config.MLX_MAX_TOKENS
-      : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);
-    return profile ? resolveMaxOutputTokens(profile, configured) : configured;
-  }
-
-  private resolveCapabilityProfile(resolved: ResolvedModel): ModelCapabilityProfile {
-    if (resolved.profile) return resolved.profile;
-    // Read the same profile cache warmed by createMatrixRuntime(); never block a
-    // turn on an ad-hoc `/models` network fetch just to build the prompt budget.
-    if (typeof this.deps.modelRouter.getConfiguredModelProfile === "function") {
-      return this.deps.modelRouter.getConfiguredModelProfile(resolved.provider, resolved.modelId);
-    }
-    return buildModelProfile({
-      modelId: resolved.modelId,
-      provider: resolved.provider,
-      fallbackContextWindow: resolved.isLocal
-        ? this.deps.config.MLX_CONTEXT_WINDOW
-        : this.deps.config.DEEPSEEK_CONTEXT_WINDOW,
-      fallbackMaxOutputTokens: resolved.isLocal
-        ? this.deps.config.MLX_MAX_TOKENS
-        : this.deps.config.DEEPSEEK_MAX_OUTPUT_TOKENS,
-    });
+  private turnToolDeps(): TurnToolBuildDeps {
+    return {
+      config: this.deps.config,
+      approvalGate: this.deps.approvalGate,
+      bus: this.deps.bus,
+      mcpHub: this.deps.mcpHub,
+      memoryEngine: this.deps.memoryEngine,
+      mastra: this.deps.mastra,
+      ragEngine: this.deps.ragEngine,
+      networkEngine: this.deps.networkEngine,
+      toolEmitter: this.toolEmitter,
+      chatWorkspaceEngine: this.deps.chatWorkspaceEngine,
+    };
   }
 
   async handleMessage(
@@ -191,55 +153,6 @@ export class MastraChatEngine {
     } finally {
       await codeWorkspace?.destroy();
     }
-  }
-
-  /**
-   * Resolves an explicit `/skill <name>` directive through the singleton Chat
-   * Agent's native skills (listSkills/getSkill) so Agent-level inline skills and
-   * Workspace SKILL.md skills share one resolution path. Only this explicit
-   * turn-scoped path injects the skill body; normal turns receive only the
-   * native catalog metadata.
-   */
-  private async resolveExplicitChatSkillPrompt(
-    content: string,
-    contextValues: {
-      sessionId: string;
-      modelTier: ChatRequestContextValues["modelTier"];
-      resolved: ChatRequestContextValues["resolved"];
-      pupAutoImage: boolean;
-      enableTools: boolean;
-      codeWorkspace?: MatrixChatWorkspaceEngine;
-    },
-  ): Promise<string | null> {
-    const requestedName = parseSkillDirectiveName(content);
-    if (!requestedName) return null;
-    const requestContext = createTurnRequestContext({
-      ...contextValues,
-      instructions: DEFAULT_CHAT_INSTRUCTIONS,
-      explicitSkillResolution: true,
-    });
-    // Agent skill APIs type RequestContext as unknown-keyed; runtime entries
-    // still match ChatRequestContextValues.
-    const agentContext = requestContext as unknown as RequestContext;
-    let skill = await this.chatAgent.getSkill(requestedName, { requestContext: agentContext });
-    if (!skill) {
-      const listed = await this.chatAgent.listSkills({ requestContext: agentContext });
-      const match = listed.find(
-        (entry) => entry.name.toLowerCase() === requestedName.toLowerCase(),
-      );
-      if (match) {
-        skill = await this.chatAgent.getSkill(match.name, { requestContext: agentContext });
-      }
-    }
-    if (!skill) return null;
-    return [
-      `Explicitly Activated Chat Skill (\`${skill.name}\`):`,
-      `Description: ${skill.description}`,
-      "Follow these skill instructions for this turn:",
-      skill.instructions?.trim() ?? "",
-    ]
-      .filter(Boolean)
-      .join("\n");
   }
 
   private async streamMessage(
@@ -282,116 +195,38 @@ export class MastraChatEngine {
           : "OpenCode 委派未启用，未执行任务。请检查 OPENCODE_ENABLED 和 OPENCODE_DELEGATION。",
       );
     }
-    const profile = this.resolveCapabilityProfile(resolved);
-    const explicitSkillPrompt =
-      !pupAutoImage && !codeWorkspace
-        ? await this.resolveExplicitChatSkillPrompt(input.content, {
-            sessionId: session.id,
-            modelTier: tier,
-            resolved: { ...resolved, profile },
-            pupAutoImage,
-            enableTools: !pupAutoImage,
-            codeWorkspace,
-          }).catch(() => null)
-        : null;
-
-    const instructions = buildTurnInstructions({
-      session,
-      input,
-      pupAutoImage,
-      hasCodeWorkspace: Boolean(codeWorkspace),
-      canDelegate,
-      explicitTask: task,
-      explicitSkillPrompt,
-      delegationPolicy: this.deps.config.OPENCODE_DELEGATION,
-      executorAvailable,
-    });
-
-    const managedAgent = codeWorkspace ? this.codingAgent : this.mastra.getAgent("matrixChat");
 
     const deadline = new TurnDeadline(this.deps.config.MLX_TIMEOUT_MS, signal);
-
     let delegatedTo: string | undefined;
 
     try {
-      // MLX scheduling is applied per model inference call by the guarded
-      // language model, so approvals and tool execution do not hold the lock.
-      const combinedSignal = deadline.signal;
-      const content =
-        codeWorkspace && !task
-          ? await expandCapabilities(codeWorkspace.getBasePath(), input.content)
-          : input.content;
-      const attachmentContent = buildUserContentWithAttachments(
-        { ...input, content },
-        resolved.provider,
-      );
-      const currentTurnInput: string | Array<{ role: "user"; content: UserContent }> =
-        attachmentContent ? [{ role: "user", content: attachmentContent }] : content;
-
-      const maxOutputTokens = this.maxOutputTokensFor(resolved, profile);
-      const toolsets = await buildTurnToolsets({
-        deps: {
-          config: this.deps.config,
-          approvalGate: this.deps.approvalGate,
-          bus: this.deps.bus,
-          mcpHub: this.deps.mcpHub,
-        },
+      const prepared = await prepareMastraTurn({
+        config: this.deps.config,
+        modelRouter: this.deps.modelRouter,
+        chatAgent: this.chatAgent,
+        toolDeps: this.turnToolDeps(),
         session,
         input,
         assistantMessageId,
         tier,
         resolved,
-        resolvedSignal: combinedSignal,
-        signal,
         pupAutoImage,
-        deadline,
-        codeWorkspace,
-        chatWorkspaceEngine: this.deps.chatWorkspaceEngine,
         task,
         canDelegate,
         executor,
-        maxTools: profile.supportsTools ? profile.maxTools : 0,
-        supportsTools: profile.supportsTools,
-        maxToolSchemaTokens: toolSchemaTokenBudget(profile),
+        executorAvailable,
+        codeWorkspace,
+        signal,
+        deadline,
         onDelegated: (executorId) => {
           delegatedTo = executorId;
         },
       });
-
-      const toolPromptShapes: Record<string, { name: string; description?: string }> = {};
-      for (const [toolsetName, tools] of Object.entries(toolsets)) {
-        for (const [name, tool] of Object.entries(tools ?? {})) {
-          toolPromptShapes[`${toolsetName}.${name}`] = {
-            name,
-            description: String((tool as { description?: unknown })?.description ?? ""),
-          };
-        }
-      }
-      const contextBudget = computeContextBudget({
-        profile,
-        instructions,
-        tools: toolPromptShapes,
-        requestedMaxOutputTokens: maxOutputTokens,
-      });
-      const requestContext = createTurnRequestContext({
-        sessionId: session.id,
-        modelTier: tier,
-        resolved: { ...resolved, profile },
-        instructions,
-        pupAutoImage,
-        enableTools: !pupAutoImage,
-        disableMemoryProcessors: pupAutoImage,
-        codeWorkspace,
-        signal,
-        deadline,
-        userText: content,
-        contextBudget,
-      });
-
+      const managedAgent = codeWorkspace ? this.codingAgent : this.mastra.getAgent("matrixChat");
       const streamAdapter = new MastraTurnStreamAdapter({
         sessionId: session.id,
         assistantMessageId,
-        pupAutoImage,
+        pupAutoImage: prepared.pupAutoImage,
         bus: this.deps.bus,
         toolEmitter: this.toolEmitter,
         mcpHub: this.deps.mcpHub,
@@ -402,15 +237,8 @@ export class MastraChatEngine {
       });
 
       const baseStreamOptions = {
-        requestContext,
-        toolsets,
-        maxSteps: codeWorkspace ? 24 : 6,
-        ...(!pupAutoImage ? { memory: this.deps.memoryEngine.getMemoryCallOptions(session) } : {}),
-        modelSettings: {
-          maxOutputTokens,
-          maxRetries: resolved.isLocal ? 0 : 2,
-        },
-        abortSignal: combinedSignal,
+        requestContext: prepared.requestContext,
+        abortSignal: deadline.signal,
         onError({ error }: { error: unknown }) {
           if (!signal?.aborted) {
             streamAdapter.streamError = error;
@@ -418,7 +246,7 @@ export class MastraChatEngine {
         },
       };
 
-      const initialResult = await managedAgent.stream(currentTurnInput, baseStreamOptions);
+      const initialResult = await managedAgent.stream(prepared.currentTurnInput, baseStreamOptions);
       const result = await consumeStreamWithApprovals({
         agent: managedAgent,
         initialResult,
@@ -429,7 +257,7 @@ export class MastraChatEngine {
         sessionId: session.id,
         signal,
         smoothing:
-          this.deps.config.MASTRA_STREAM_SMOOTHING && !pupAutoImage
+          this.deps.config.MASTRA_STREAM_SMOOTHING && !prepared.pupAutoImage
             ? {
                 delayInMs: this.deps.config.MASTRA_STREAM_SMOOTH_DELAY_MS,
                 chunking: this.deps.config.MASTRA_STREAM_SMOOTH_CHUNKING,
@@ -445,9 +273,15 @@ export class MastraChatEngine {
           : new Error(String(streamAdapter.streamError));
       }
 
-      const autoImageCaption = pupAutoImage ? streamAdapter.autoImageCaption : "";
+      const autoImageCaption = prepared.pupAutoImage ? streamAdapter.autoImageCaption : "";
       if (!signal?.aborted && autoImageCaption.length > 0) {
-        await this.generatePupAutoImage(session.id, autoImageCaption, deadline);
+        await generatePupAutoImage({
+          sessionId: session.id,
+          prompt: autoImageCaption,
+          deadline,
+          toolEmitter: this.toolEmitter,
+          mcpHub: this.deps.mcpHub,
+        });
       }
 
       const rawUsage = signal?.aborted
@@ -471,8 +305,8 @@ export class MastraChatEngine {
         session,
         input,
         assistantMessageId,
-        resolved,
-        pupAutoImage,
+        resolved: prepared.resolved,
+        pupAutoImage: prepared.pupAutoImage,
         fullText: streamAdapter.fullText,
         fullReasoning: streamAdapter.fullReasoning,
         delegatedTo,
@@ -487,32 +321,6 @@ export class MastraChatEngine {
     } finally {
       this.toolEmitter.clearSession(session.id);
       deadline.dispose();
-    }
-  }
-
-  /**
-   * Runs the PUP auto-image turn's single `image.generate` call outside the
-   * agent loop, suspending the idle deadline for the image model's own budget.
-   */
-  private async generatePupAutoImage(
-    sessionId: string,
-    prompt: string,
-    deadline?: TurnDeadline,
-  ): Promise<void> {
-    const callId = crypto.randomUUID();
-    const toolName = "image.generate";
-    const args = { prompt, upsample: false };
-    this.toolEmitter.emitToolStarted(sessionId, callId, toolName, args);
-    deadline?.suspend();
-    try {
-      const result = await this.deps.mcpHub.invokeTool(toolName, args);
-      this.toolEmitter.emitToolResult(sessionId, callId, toolName, true, result);
-    } catch (err) {
-      const errorPayload = { error: err instanceof Error ? err.message : String(err) };
-      this.toolEmitter.emitToolResult(sessionId, callId, toolName, false, errorPayload);
-    } finally {
-      this.toolEmitter.deleteToolPart(sessionId, callId);
-      deadline?.resume();
     }
   }
 }

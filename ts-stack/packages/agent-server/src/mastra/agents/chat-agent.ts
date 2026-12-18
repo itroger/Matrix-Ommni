@@ -1,3 +1,4 @@
+import type { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import type { RequestContext } from "@mastra/core/request-context";
 import type { Tool } from "@mastra/core/tools";
@@ -6,13 +7,17 @@ import { buildMatrixBackgroundTasksPrompt } from "../../background-tasks/mastra-
 import type { MatrixEvalsEngine } from "../../evals/mastra-evals.ts";
 import type { MatrixGuardrailsEngine } from "../../guardrails/mastra-guardrails.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
+import type { MatrixAgentNetworkEngine } from "../../network/mastra-network.ts";
+import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
 import type { MatrixVoiceEngine } from "../../voice/mastra-voice.ts";
 import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
 import { toolSchemaTokenBudget } from "../context/context-budget.ts";
+import { resolveTurnCapabilityProfile, resolveTurnModelSettings } from "../context/model-config.ts";
 import {
   type ChatRequestContextValues,
   DEFAULT_CHAT_INSTRUCTIONS,
 } from "../context/turn-context.ts";
+import { buildMastraChatTools, type ToolPartEmitter } from "../tools/chat-tools.ts";
 import { selectToolsForTurn } from "../tools/tool-loader.ts";
 
 export interface MatrixChatAgentDeps {
@@ -24,7 +29,10 @@ export interface MatrixChatAgentDeps {
   voiceEngine?: MatrixVoiceEngine;
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
   backgroundTaskTools?: readonly string[];
-  buildTurnTools: (ctx: ChatRequestContextValues) => Record<string, Tool<any, any, any, any>>;
+  mastra: Mastra;
+  ragEngine?: MatrixRagEngine;
+  networkEngine?: MatrixAgentNetworkEngine;
+  toolEmitter: ToolPartEmitter;
 }
 
 export type MatrixChatAgent = Agent<
@@ -59,8 +67,9 @@ function requestAllowsSkills(
 
 /**
  * Creates the singleton Mastra Chat Agent. Per-turn state (model, instructions,
- * workspace, tools, processors) is resolved dynamically from `RequestContext`
- * so one `Agent` instance serves all conversations and structured calls.
+ * workspace, tools, processors, memory/model settings) is resolved dynamically
+ * from `RequestContext` so one `Agent` instance serves all conversations and
+ * structured calls.
  */
 export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgent {
   return new Agent<
@@ -98,23 +107,28 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
     model: ({ requestContext }) =>
       requestContext?.get("resolved")?.model ?? deps.modelRouter.resolve("local", "chat").model,
     tools: ({ requestContext }) => {
-      if (!requestContext) return {};
-      if (!requestAllowsTools(requestContext)) {
+      if (!requestContext || !requestAllowsTools(requestContext)) {
         return {};
       }
+      const prepared = requestContext.get("preparedTools");
+      if (prepared) {
+        return prepared;
+      }
       const resolved = requestContext.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
-      const built = deps.buildTurnTools({
-        sessionId: requestContext.get("sessionId"),
-        modelTier: requestContext.get("modelTier"),
-        resolved,
-        instructions: requestContext.get("instructions") ?? DEFAULT_CHAT_INSTRUCTIONS,
-        pupAutoImage: Boolean(requestContext.get("pupAutoImage")),
-        enableTools: Boolean(requestContext.get("enableTools")),
-        signal: requestContext.get("signal"),
-        deadline: requestContext.get("deadline"),
-        userText: requestContext.get("userText"),
-        contextBudget: requestContext.get("contextBudget"),
-      });
+      const built = buildMastraChatTools(
+        {
+          memoryEngine: deps.memoryEngine,
+          mastra: deps.mastra,
+          ragEngine: deps.ragEngine,
+          networkEngine: deps.networkEngine,
+          toolEmitter: deps.toolEmitter,
+        },
+        {
+          sessionId: requestContext.get("sessionId"),
+          modelTier: requestContext.get("modelTier"),
+          deadline: requestContext.get("deadline"),
+        },
+      );
       const profile = resolved.profile;
       const maxTools = profile ? profile.maxTools : Object.keys(built).length;
       return selectToolsForTurn({
@@ -125,6 +139,20 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
         supportsTools: profile?.supportsTools ?? true,
         ...(profile ? { maxToolSchemaTokens: toolSchemaTokenBudget(profile) } : {}),
       }).tools;
+    },
+    defaultOptions: ({ requestContext }) => {
+      const resolved = requestContext?.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
+      const profile =
+        resolved.profile ?? resolveTurnCapabilityProfile(deps.config, deps.modelRouter, resolved);
+      const session = requestContext?.get("session");
+      const pupAutoImage = Boolean(requestContext?.get("pupAutoImage"));
+      return {
+        maxSteps: 6,
+        modelSettings: resolveTurnModelSettings(deps.config, resolved, profile),
+        ...(!pupAutoImage && session
+          ? { memory: deps.memoryEngine.getMemoryCallOptions(session) }
+          : {}),
+      };
     },
     memory: deps.memoryEngine.memory,
     inputProcessors: ({ requestContext }) => {

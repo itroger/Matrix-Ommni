@@ -1,16 +1,16 @@
 import type { ToolsetsInput } from "@mastra/core/agent";
 import type { CoreConfig, ResolvedModel } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import type { ApprovalGate } from "../approval/gate.ts";
-import type { SSEEventBus } from "../bus/sse-bus.ts";
-import { getMCPCoreTools } from "../mastra/tools/chat-tools.ts";
-import { selectToolsetsForTurn } from "../mastra/tools/tool-loader.ts";
-import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import { codingTools } from "../workspace/coding-tools.ts";
-import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
-import type { CodingExecutor } from "./coding-executor.ts";
-import { createOpenCodeTools } from "./delegate-opencode-tool.ts";
-import type { TurnDeadline } from "./turn-deadline.ts";
+import type { ApprovalGate } from "../../approval/gate.ts";
+import type { SSEEventBus } from "../../bus/sse-bus.ts";
+import type { CodingExecutor } from "../../engines/coding-executor.ts";
+import { createOpenCodeTools } from "../../engines/delegate-opencode-tool.ts";
+import type { TurnDeadline } from "../../engines/turn-deadline.ts";
+import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
+import { codingTools } from "../../workspace/coding-tools.ts";
+import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
+import { getMCPCoreTools } from "./chat-tools.ts";
+import { selectToolsetsForTurn } from "./tool-loader.ts";
 
 export interface TurnToolsetDeps {
   config: CoreConfig;
@@ -108,7 +108,7 @@ export async function buildTurnToolsets(args: {
   }) as ToolsetsInput;
 }
 
-function filteredMCPTools(mcpHub: MatrixMCPHub) {
+export function filteredMCPTools(mcpHub: MatrixMCPHub) {
   return Object.fromEntries(
     Object.entries(getMCPCoreTools(mcpHub)).filter(
       ([name]) => name !== "image_generate" && name !== "image_edit",
