@@ -23,6 +23,7 @@
     "build:webview": "bun run --cwd apps/webview build",
     "build": "turbo run build",
     "test": "turbo run test",
+    "test:pg": "../infra/scripts/with-ephemeral-postgres.sh bash -ec 'bun test packages/agent-server/tests/postgres-migration.test.ts && bun test packages/agent-server/tests/pgvector-integration.test.ts'",
     "typecheck": "turbo run typecheck",
     "lint": "biome lint .",
     "format": "biome format --write .",

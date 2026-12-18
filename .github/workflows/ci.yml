@@ -121,14 +121,13 @@ jobs:
         run: bun run build
 
   postgres-integration:
-    name: PostgreSQL 19 + pgvector integration tests
+    name: Isolated PostgreSQL 19 migration & integration tests
     runs-on: macos-15
     defaults:
       run:
         working-directory: ts-stack
     env:
       PG_BIN_DIR: /opt/homebrew/opt/postgresql@19/bin
-      PG_DATABASE: omni_agent_ci
     steps:
       - uses: actions/checkout@v4
 
@@ -151,23 +150,6 @@ jobs:
             make -C /tmp/pgvector-build PG_CONFIG=/opt/homebrew/opt/postgresql@19/bin/pg_config install
           fi
 
-      - name: Start PostgreSQL
-        run: |
-          export PATH="$PG_BIN_DIR:$PATH"
-          brew services start postgresql@19
-          for i in $(seq 1 30); do
-            pg_isready -q && break
-            sleep 1
-          done
-          pg_isready
-
-      - name: Create database and apply schema
-        run: |
-          export PATH="$PG_BIN_DIR:$PATH"
-          createdb "$PG_DATABASE"
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f ../infra/postgres/001_init.sql
-          psql -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -f packages/core-infra/drizzle/0000_matrix_business_baseline.sql
-
       - name: Cache Bun dependencies
         uses: actions/cache@v4
         with:
@@ -179,10 +161,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Run live-database integration tests
-        run: |
-          export OMNI_PG_INTEGRATION_URL="postgres://127.0.0.1:5432/$PG_DATABASE"
-          bun test packages/agent-server/tests/pgvector-integration.test.ts
+      # Starts a throwaway initdb/pg_ctl cluster in a temp directory on an
+      # ephemeral port (never the runner's or user's existing PostgreSQL).
+      # Business tables are never pre-applied with psql: the tests exercise the
+      # real Drizzle Migrator (migrateMatrixDatabase / MatrixPostgresStore.migrate).
+      - name: Run isolated PostgreSQL migration & integration tests
+        run: bun run test:pg
 
   swift-mlx-server:
     name: MLX Swift server tests
