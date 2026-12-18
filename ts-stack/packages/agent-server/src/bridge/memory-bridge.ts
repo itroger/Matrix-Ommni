@@ -4,6 +4,7 @@ import type { InteractionMode, Message } from "@matrix-agent/shared-types";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { isNativeOpenCodeMessage } from "../engines/opencode-session-sync.ts";
 import type { MatrixMemoryEngine, MemoryRecallHit } from "../memory/mastra-memory.ts";
+import { buildMatrixThreadRecord, resolveMastraThreadId } from "../memory/memory-thread.ts";
 
 /** First sync only inspects the most recent transcript window so old sessions
  * do not backfill their entire history. Later syncs paginate back to the last
@@ -114,7 +115,7 @@ export class MemoryBridge {
     const threadId = await this.resolveThreadId(sessionId);
     let writtenEntries = 0;
     if (fromMode === "code" && this.memoryEngine) {
-      writtenEntries = await this.syncOpenCodeMessages(sessionId, threadId, fromMode, toMode);
+      writtenEntries = await this.syncOpenCodeMessages(sessionId, threadId);
     }
 
     const crossModeMemories = await this.listCrossModeMemories(fromMode, 6, threadId);
@@ -137,7 +138,7 @@ export class MemoryBridge {
     const session = await (this.store.getSession?.(sessionId) ?? Promise.resolve(null)).catch(
       () => null,
     );
-    return session?.mastraThreadId || sessionId;
+    return session ? resolveMastraThreadId(session) : sessionId;
   }
 
   /**
@@ -175,14 +176,11 @@ export class MemoryBridge {
       if (updated) return;
       try {
         await memory.saveThread({
-          thread: {
-            id: threadId,
+          thread: buildMatrixThreadRecord({
+            threadId,
             resourceId,
-            title: "Matrix Session",
-            createdAt: new Date(),
-            updatedAt: new Date(),
-            metadata: { source: "matrix-agent", ...patch },
-          },
+            metadata: patch,
+          }),
         });
         return;
       } catch (error) {
@@ -201,14 +199,7 @@ export class MemoryBridge {
     const existing = await memory.getThreadById({ threadId, resourceId });
     if (!existing) {
       await memory.saveThread({
-        thread: {
-          id: threadId,
-          resourceId,
-          title: "Matrix Session",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          metadata: { source: "matrix-agent", ...patch },
-        },
+        thread: buildMatrixThreadRecord({ threadId, resourceId, metadata: patch }),
       });
       return;
     }
@@ -315,12 +306,7 @@ export class MemoryBridge {
     };
   }
 
-  private async syncOpenCodeMessages(
-    sessionId: string,
-    threadId: string,
-    fromMode: InteractionMode,
-    toMode: InteractionMode,
-  ): Promise<number> {
+  private async syncOpenCodeMessages(sessionId: string, threadId: string): Promise<number> {
     if (!this.memoryEngine) return 0;
     const syncState = await this.readBridgeSyncState(threadId);
     const firstSync = syncState === null;
@@ -420,8 +406,7 @@ export class MemoryBridge {
     // working memory, and semantic recall — only surface Code-mode notes here.
     if (targetMode === "chat") {
       const codeMemories = await this.listCrossModeMemories("code", 6, threadId);
-      if (codeMemories.length === 0) return "";
-      return `[Shared Code-Mode Context]\n${this.formatMemoriesForPrompt(codeMemories)}`;
+      return this.formatContextSection("Shared Code-Mode Context", codeMemories);
     }
 
     // For Code mode (OpenCode), surface Mastra's native Working Memory plus
@@ -442,31 +427,22 @@ export class MemoryBridge {
     if (workingMemory?.trim()) {
       sections.push(`[Mastra Working Memory]\n${workingMemory.trim()}`);
     }
-    if (chatMemories.length > 0) {
-      sections.push(`[Recent Chat-Mode Context]\n${this.formatMemoriesForPrompt(chatMemories)}`);
-    }
+    const chatSection = this.formatContextSection("Recent Chat-Mode Context", chatMemories);
+    if (chatSection) sections.push(chatSection);
     return sections.join("\n\n");
   }
 
   /**
-   * Reads recent cross-mode memories from `@mastra/memory` (`@mastra/pg` backed).
-   * When a threadId is supplied, the read is constrained at query time with
-   * native per-thread history (`Memory.recall({ threadId })`); resource-level
-   * reads remain available only for the global memory panel. A failed or
-   * missing-thread read fails closed instead of falling back to global history.
+   * Reads recent cross-mode memories from `@mastra/memory` (`@mastra/pg` backed)
+   * constrained at query time to one native Mastra thread. A failed or
+   * missing-thread read fails closed instead of falling back to resource history.
    */
   private async listCrossModeMemories(
     sourceMode: InteractionMode | undefined,
-    limit = 8,
-    threadId?: string,
+    limit: number,
+    threadId: string,
   ): Promise<MemoryRecallHit[]> {
     if (!this.memoryEngine) return [];
-    if (!threadId) {
-      const recent = await this.memoryEngine
-        .listRecentMessages({ limit: limit * 4 })
-        .catch(() => []);
-      return this.filterCrossModeMemories(recent, sourceMode, limit);
-    }
     try {
       const recent = await this.memoryEngine.listThreadRecentMessages({
         threadId,
@@ -494,5 +470,10 @@ export class MemoryBridge {
     return memories
       .map((entry) => `- (${entry.sourceMode}/${entry.kind}) ${entry.content}`)
       .join("\n");
+  }
+
+  private formatContextSection(title: string, memories: MemoryRecallHit[]): string {
+    if (memories.length === 0) return "";
+    return `[${title}]\n${this.formatMemoriesForPrompt(memories)}`;
   }
 }

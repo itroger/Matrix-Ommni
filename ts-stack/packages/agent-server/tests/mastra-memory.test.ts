@@ -27,6 +27,7 @@ import {
   MatrixMemoryEngine,
   MatrixPgVector,
   MatrixTokenLimiter,
+  resolveMastraThreadId,
 } from "../src/memory/mastra-memory.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
@@ -939,6 +940,35 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       type: "json",
       value: { type: "content", content: [{ type: "text", text: "old mcp" }] },
     });
+  });
+
+  test("resolves one shared Mastra thread for both Chat and Code and deletes it cleanly", async () => {
+    const { engine } = createTestEngine();
+    const session = {
+      id: "session-shared-thread",
+      title: "Shared Thread",
+      mode: "code" as const,
+      workspacePath: "/tmp/project",
+      mastraThreadId: "mastra-shared-thread",
+    };
+    expect(resolveMastraThreadId(session)).toBe("mastra-shared-thread");
+    expect(resolveMastraThreadId({ ...session, mastraThreadId: null })).toBe(session.id);
+
+    const chatOptions = engine.getMemoryCallOptions({ ...session, mode: "chat" });
+    const codeOptions = engine.getMemoryCallOptions({ ...session, mode: "code" });
+    expect(chatOptions.thread.id).toBe("mastra-shared-thread");
+    expect(codeOptions.thread.id).toBe(chatOptions.thread.id);
+    expect(chatOptions.resource).toBe(codeOptions.resource);
+
+    await engine.saveContextNote({
+      threadId: chatOptions.thread.id,
+      content: "Shared thread note",
+    });
+    expect(await engine.listThreadMessages(chatOptions.thread.id)).toHaveLength(1);
+
+    await engine.deleteThread(chatOptions.thread.id);
+    expect(await engine.listThreadMessages(chatOptions.thread.id)).toHaveLength(0);
+    await expect(engine.deleteThread("missing-thread")).resolves.toBeUndefined();
   });
 
   test("keeps native Observational Memory configuration active when enabled", () => {

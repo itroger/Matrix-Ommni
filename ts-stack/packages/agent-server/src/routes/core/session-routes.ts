@@ -10,6 +10,7 @@ import type { MemoryBridge } from "../../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
+import { resolveMastraThreadId } from "../../memory/memory-thread.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../../turns/turn-queue.ts";
 import { readJsonBody } from "../request-validation.ts";
 import { directoryExists, type SessionWorkspaceBoundary } from "./session-helpers.ts";
@@ -116,9 +117,7 @@ export function registerSessionRoutes(app: Hono, basePath: string, deps: Session
       updated = await store.renameSession(sessionId, title);
       if (updated) {
         if (openCodeEnabled) await opencodeEngine.syncSessionTitle(updated, title);
-        await memoryEngine
-          ?.syncThreadTitle(updated.mastraThreadId || sessionId, title)
-          .catch(() => {});
+        await memoryEngine?.syncThreadTitle(resolveMastraThreadId(updated), title).catch(() => {});
       }
     }
 
@@ -154,15 +153,16 @@ export function registerSessionRoutes(app: Hono, basePath: string, deps: Session
           await opencodeEngine.removeRemoteSession(session);
         }
         if (removed && memoryEngine) {
-          const threadId = session?.mastraThreadId || sessionId;
-          const existing = await memoryEngine.memory
-            .getThreadById({
-              threadId,
-              resourceId: memoryEngine.resourceId,
-            })
-            .catch(() => null);
-          if (existing) {
-            await memoryEngine.memory.deleteThread(threadId).catch(() => {});
+          const threadId = session ? resolveMastraThreadId(session) : sessionId;
+          if (typeof memoryEngine.deleteThread === "function") {
+            await memoryEngine.deleteThread(threadId);
+          } else {
+            const existing = await memoryEngine.memory
+              .getThreadById({ threadId, resourceId: memoryEngine.resourceId })
+              .catch(() => null);
+            if (existing) {
+              await memoryEngine.memory.deleteThread(threadId).catch(() => {});
+            }
           }
         }
         return removed;

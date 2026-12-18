@@ -6,6 +6,7 @@ import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import { planTranscriptTruncationSync } from "../../engines/opencode-session-sync.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
+import { resolveMastraThreadId } from "../../memory/memory-thread.ts";
 import { routeTurn } from "../../turns/intent.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../../turns/turn-queue.ts";
 import { projectRoot, withProjectWrite } from "../../workspace/coding-policy.ts";
@@ -269,7 +270,7 @@ export function registerMessageRoutes(app: Hono, basePath: string, deps: Message
         if (memoryEngine && syncPlan.shouldSyncMastra) {
           try {
             await memoryEngine.truncateThreadMessages(
-              session.mastraThreadId || sessionId,
+              resolveMastraThreadId(session),
               syncPlan.mastraKeepCount,
             );
           } catch (err) {

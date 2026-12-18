@@ -19,6 +19,7 @@ import {
   isMemoryContextNote,
   mapMastraMessageToRecallHit,
 } from "./memory-mappers.ts";
+import { buildMatrixThreadRecord, resolveMastraThreadId } from "./memory-thread.ts";
 import {
   DEFAULT_WORKING_MEMORY_THREAD_ID,
   type MatrixMemoryEngineDeps,
@@ -30,6 +31,7 @@ export { createMatrixPgVector, MatrixPgVector } from "../mastra/compat/pg-vector
 export { MatrixTokenLimiter, wrapToolModelOutput } from "../mastra/compat/token-limiter.ts";
 export { createMatrixMastraStorage } from "./memory-config.ts";
 export { extractMastraMessageText, isMemoryContextNote } from "./memory-mappers.ts";
+export { resolveMastraThreadId } from "./memory-thread.ts";
 export {
   DEFAULT_FILTERED_TOOLS,
   DEFAULT_WORKING_MEMORY_THREAD_ID,
@@ -120,7 +122,7 @@ export class MatrixMemoryEngine {
   } {
     return {
       thread: {
-        id: session.mastraThreadId || session.id,
+        id: resolveMastraThreadId(session),
         title: session.title,
         metadata: {
           mode: session.mode,
@@ -146,17 +148,7 @@ export class MatrixMemoryEngine {
     const existing = await this.memory.getThreadById({ threadId, resourceId }).catch(() => null);
     if (!existing) {
       await this.memory.saveThread({
-        thread: {
-          id: threadId,
-          resourceId,
-          title:
-            threadId === DEFAULT_WORKING_MEMORY_THREAD_ID
-              ? "Working Memory Profile"
-              : "Matrix Session",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          metadata: { source: "matrix-agent" },
-        },
+        thread: buildMatrixThreadRecord({ threadId, resourceId }),
       });
     }
   }
@@ -296,6 +288,15 @@ export class MatrixMemoryEngine {
       title,
       metadata: { ...(existing.metadata ?? {}), titlePinned: true },
     });
+  }
+
+  /** Best-effort native thread deletion when a Matrix session is removed. */
+  async deleteThread(threadId: string): Promise<void> {
+    const existing = await this.memory
+      .getThreadById({ threadId, resourceId: this.resourceId })
+      .catch(() => null);
+    if (!existing) return;
+    await this.memory.deleteThread(threadId).catch(() => {});
   }
 
   /**
