@@ -2,6 +2,10 @@
 
 本目录是四端（CLI / Web / macOS / iPhone）与双核后端（Hono + Mastra + OpenCode V2）的**唯一契约真源**（Single Source of Truth）。
 
+## 兼容性检查
+
+修改请求字段时同时核对路由校验。以 OpenCode 文件写入为例，正文中的 `sessionId` 可由查询参数补充，但两处都缺失会返回 400。分页、消息重试、SSE 恢复与图片引用的升级要求见[客户端迁移指南](../docs/migration.md)。
+
 ## 生成流程
 
 ```

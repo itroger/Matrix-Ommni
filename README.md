@@ -4,12 +4,17 @@
 
 ---
 
+## 文档导航
+
+- 开发与设计：[协作规范](AGENTS.md) · [Mastra First 架构](docs/architecture/mastra-first.md) · [跨语言契约](contracts/README.md)
+- 安装与维护：[本地模型](docs/local-models.md) · [依赖升级](docs/dependencies.md) · [数据与客户端迁移](docs/migration.md) · [已知问题](docs/known-issues.md)
+- Apple 客户端：[macOS](apple-stack/macOS-App/README.md) · [iOS](apple-stack/iOS-App/README.md)
+
 ## 核心特性
 
 - **本地 + 云端混合推理路由**
-  - **本地推理（MLX Swift 原生）**：`apple-stack/MLXSwiftServer` 使用 `mlx-swift-lm` 在进程内原生运行 Apple Silicon MLX 推理，统一提供文本（`:8080`）、VLM（`:8083`）与嵌入（`:8081`）OpenAI 兼容服务，上述三个服务不再依赖 Python `mlx-lm` / `mlx-embeddings` / `mlx-vlm`。文本默认 `mlx-community/gemma-4-12B-it-8bit`，另支持 `gemma-4-26b-a4b-it-4bit` 与 `gemma-4-e4b-it-OptiQ-4bit`；所有已配置模型都会出现在模型选择器中，切换模型时按需重启 Swift 进程加载权重，内置 `MLXSerialQueue` 串行队列锁防止统一内存 OOM。直接复用 `~/.cache/huggingface/hub` 中已有快照，不会重复下载权重。
-  - **本地嵌入（MLX Swift）**：MLX Swift 嵌入服务在 `:8081` 暴露 OpenAI 兼容 `/v1/embeddings`，默认模型 `mlx-community/embeddinggemma-2-8bit`（原生 2304 维，与 pgvector `vector(2304)` 一致）；模型不可用时自动回落本地哈希。
-  - **本地文生图 / 图片编辑（mlx-imagegen，唯一保留的 Python MLX 服务）**：`infra/mlx-imagegen/server.py` 在 `:8082` 暴露 `/v1/images/generations`、`/v1/images/edits` 与 `/v1/images/upsample`，基于 `mlx-vlm` Flux3 Pipeline 运行 `mlx-community/flux-3-image-klein-bf16`（FLUX 3 Image Klein，约 20 GB 权重、首次使用需在 Hugging Face 接受 FLUX Kommunity License）。生成/编辑默认先经 **FLUX 3 Klein Prompt Upsampler（PUP，`mlx-community/flux-3-image-klein-pup-4bit`，Qwen3.5-9B VLM 微调，Apache-2.0、约 5.6 GB）** 把简短请求扩写成 Klein 最佳的完整场景描述（mlx-vlm 内置官方 system prompts、贪心解码、t2i 1.5 / i2i 0 presence penalty、bbox 规划与参考图预处理；编辑请求会把参考图一并交给 PUP 生成有依据的编辑指令）；4-bit PUP 每次扩写后自动卸载（`MLX_IMAGE_PUP_KEEP=1` 可驻留），`MLX_IMAGE_UPSAMPLE=0` 或请求级 `upsample: false` 可关闭，响应会同时返回原始 `prompt`、实际送入模型的 `final_prompt` 与 `upsampled` 标志。Agent 通过 `image.generate` / `image.edit` MCP 工具调用（短小生动的请求即可，1024² 约 1–3 分钟），结果 PNG 落盘 `~/Library/Application Support/matrix-agent/images` 并以 base64 内联到工具结果，Web / macOS 端 Transcript 直接渲染图片。
+  - **本地模型**：MLX Swift 提供文本、视觉和嵌入服务。图片生成与编辑使用 Python FLUX 3 服务。端口、模型选择与资源调度见[本地模型](docs/local-models.md)。
+  - **嵌入降级**：一般请求可回落到本地哈希。已配置神经嵌入但服务不可用时，RAG 拒绝用哈希向量重建神经索引。
   - **云端直连（DeepSeek）**：DeepSeek 官方直连 `https://api.deepseek.com/v1`（`DEEPSEEK_API_KEY`，`DEEPSEEK_MODEL=deepseek-flash`），不再经过任何 AI Gateway 中转。
   - **云端模型固定为默认配置**：云端推理始终使用 `.env` 配置的默认模型（DeepSeek `DEEPSEEK_MODEL`）、`/api/mastra/matrix/models` 不返回 `cloudModels` 列表、`SendMessageRequest.cloudModelId` 已废弃（服务端忽略），Code 模式的 `deepseek-direct` provider 也只注册默认模型。模型选择器仅保留本地 MLX 型号与「云端」档位的选择。
   - **默认模型策略统一为本地**：Chat / Code 四端、所有工作流、RAG 重排与抽取、Agent Network、护栏与评估裁判均默认 `local`，仅使用显式选择的本地/云端模型；即使配置了 `DEEPSEEK_API_KEY`，也不会在后台自动触发云端推理，只有用户显式选择 `cloud-fast`（或通过接口传入 `modelTier: "cloud-fast"`）才会外发。
@@ -51,6 +56,7 @@
 
 ```text
 .
+├── docs/                           # 架构、模型、升级与迁移指南
 ├── contracts/                      # 跨语言契约中心 (JSON Schema)
 ├── ts-stack/                       # Bun Workspaces Monorepo
 │   ├── packages/
@@ -80,22 +86,18 @@
 
 ### 1. 初始化环境与数据库
 
+以下命令从仓库根目录运行。首次搭建本机环境时，先检查 [bootstrap 脚本](infra/scripts/bootstrap-macos.sh)。它会创建本机 `omni_agent` 数据库，安装扩展，直接执行 Drizzle 目录下的 SQL，并构建 MLX Swift。已有环境或使用其他数据库时，请先看[迁移说明](docs/migration.md)。
+
 ```bash
-# 安装基础依赖（Homebrew、Bun、PostgreSQL 19 + pgvector、构建 MLX Swift 服务；FLUX 3 图片服务可选安装 mlx-vlm）
 ./infra/scripts/bootstrap-macos.sh
+cp -n .env.example .env
+(cd ts-stack && bun install)
+```
 
-# 单独构建 / 更新原生 MLX Swift 推理服务（文本 :8080 / VLM :8083 / 嵌入 :8081）
-./infra/scripts/build-mlx-swift.sh
+编辑根目录 `.env`，将 `DATABASE_URL` 指向已初始化的数据库并核对用户名与密码。仅使用本地模型时可留空 `DEEPSEEK_API_KEY`。确认连接目标后，用 Drizzle 登记幂等基线并执行待应用的迁移。
 
-# 配置环境变量（填写 DATABASE_URL、DEEPSEEK_API_KEY 等）
-cp .env.example .env
-
-# 安装 TypeScript Monorepo 依赖
-cd ts-stack && bun install
-
-# 初始化 PostgreSQL 19 + pgvector 扩展，并应用 Matrix 业务表版本化 migration
-psql "$DATABASE_URL" -f ../infra/postgres/001_init.sql
-bun run --cwd packages/core-infra db:migrate
+```bash
+(cd ts-stack && bun run db:migrate)
 ```
 
 ### 安全默认值
@@ -107,7 +109,7 @@ bun run --cwd packages/core-infra db:migrate
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
 - RAG 入库与工作区浏览器共用同一套允许目录（`OMNI_WORKSPACE_ROOTS`，默认 `$HOME`），没有独立的 RAG 白名单；`.env*`、`*.pem`、`id_*` 等敏感文件会被拒绝入库，防止私密内容经检索泄露。
 - Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/mastra/matrix/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
-- 切换嵌入模型（例如从本地哈希切到 MLX Swift 嵌入服务）后需重建索引：`POST /api/mastra/matrix/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `matrix_rag_chunks` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。新库的向量索引由 `@mastra/pg` 在首次使用时创建（2304 维 halfvec HNSW），Matrix 业务表由 Drizzle Schema 与 `packages/core-infra/drizzle/` 版本化 migration 管理。
+- 同一索引内切换嵌入模型后，使用 `POST /api/mastra/matrix/rag/reindex` 重新计算已有分块的向量。已配置的神经端点不可用时，服务拒绝用哈希向量覆盖神经索引并返回 503。显式哈希模式与神经嵌入使用独立索引，切换模式时请按[迁移指南](docs/migration.md)核对目标索引。新库向量索引由 `@mastra/pg` 创建，Matrix 业务表由 Drizzle 迁移管理。
 - 长期记忆、工作流快照、eval 运行与遥测数据统一由 `@mastra/pg` `PostgresStore`（经 `MatrixMemoryEngine`）持久化；自建的 `memory_entries` / `eval_runs` 双轨表已删除。
 - `OPENCODE_ENABLED=true` 为默认值。设为 `false` 后，一键启动会跳过 OpenCode，Agent Server 会停止服务探测和远端同步，原生接口返回 503。需要撤回既有 OpenCode 原生回合时，请先重新启用服务。删除本地会话不会清理已禁用服务中的远端记录。
 - Code 模式默认由 Mastra 完成意图理解、规划、上下文读取和有界轻量编辑/验证；超出单轮文件数、累计修改量或命令次数限制时明确拒绝，并提示使用 OpenCode。`OPENCODE_DELEGATION=auto` 允许模型为复杂工程任务提出一次委派；`manual` 仅接受 `@opencode 进行跨模块重构` 形式的显式请求；`off` 不提供委派工具，不影响独立的 OpenCode 原生接口。
@@ -172,18 +174,18 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 # 单独重启 VLM 服务（:8083）：./infra/scripts/restart-vlm.sh <mlx-model-id>
 
 # 启动 Web 工作台 (http://localhost:3001)
-cd ts-stack && bun run --cwd apps/web dev -- --port 3001
+(cd ts-stack && bun run --cwd apps/web dev -- --port 3001)
 
 # 浏览器预览 WKWebView 渲染包（非原生宿主时自动播放演示流）
-cd ts-stack && bun run dev:webview
+(cd ts-stack && bun run dev:webview)
 
 # 构建 WKWebView 渲染包并同步到 macOS-App 资源目录（.app 打包脚本会自动调用）
-cd ts-stack && bun run build:webview
+(cd ts-stack && bun run build:webview)
 ./infra/scripts/build-webview-bundle.sh
 
 # 启动或编译 CLI 独立二进制
-cd ts-stack && bun run dev:cli
-cd ts-stack && bun run build:cli
+(cd ts-stack && bun run dev:cli)
+(cd ts-stack && bun run build:cli)
 ./ts-stack/apps/cli/dist/matrix-agent
 
 # 打包并安装 macOS 原生桌面端 (Matrix Agent.app)
@@ -242,25 +244,31 @@ open "apple-stack/macOS-App/dist/Matrix Agent.app"
 ## 校验与构建
 
 ```bash
+# 契约、SDK 兼容性、架构与隔离数据库测试
+(cd ts-stack && bun run contracts:check)
+(cd ts-stack && bun run mastra:compat)
+(cd ts-stack && bun run arch:check)
+(cd ts-stack && bun run test:pg)
+
 # Biome 静态检查与代码格式化
-cd ts-stack && bun run lint
-cd ts-stack && bun run format       # 写入格式化（format:check 仅检查，check:fix 格式化+自动修复）
+(cd ts-stack && bun run lint)
+(cd ts-stack && bun run format)       # 写入格式化（format:check 仅检查，check:fix 格式化+自动修复）
 
 # 全仓 TypeScript 类型检查（Turborepo 并行 + 本地缓存）
-cd ts-stack && bun run typecheck
+(cd ts-stack && bun run typecheck)
 
 # 全仓测试（Turborepo 并行 + 本地缓存）
-cd ts-stack && bun run test
+(cd ts-stack && bun run test)
 
 # 全仓构建（CLI + Web + WebView，Turborepo 本地缓存）
-cd ts-stack && bun run build
+(cd ts-stack && bun run build)
 
 # Swift 单元测试（AgentCoreKit）
-cd ts-stack && bun run test:swift
+(cd ts-stack && bun run test:swift)
 
 # 按需单独构建 Web / WKWebView 渲染包
-cd ts-stack && bun run build:web
-cd ts-stack && bun run build:webview
+(cd ts-stack && bun run build:web)
+(cd ts-stack && bun run build:webview)
 
 # Swift 6 严格并发构建（AgentCoreKit + macOS App）
 # 先独立构建并打包 WebView 资源（SPM 不再内嵌构建插件）
