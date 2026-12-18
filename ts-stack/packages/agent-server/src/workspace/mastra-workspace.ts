@@ -150,19 +150,19 @@ export class MatrixChatWorkspaceEngine {
         })
       : undefined;
 
+    // Both Chat and Code Mastra Workspaces expose only Matrix-checked read-only
+    // native tools. Unrestricted write/edit/delete/apply_patch/execute_command
+    // tools stay disabled so the agent cannot bypass ApprovalGate, path guards,
+    // or the project write lock through auto-injected Workspace tools.
     this.workspace = new Workspace({
       id: deps.coding ? "matrix-code-" + crypto.randomUUID() : "matrix-chat-workspace",
-      ...(deps.coding
-        ? {
-            tools: {
-              enabled: false,
-              mastra_workspace_list_files: { enabled: true },
-              mastra_workspace_read_file: { enabled: true },
-              mastra_workspace_file_stat: { enabled: true },
-              hooks: codeWorkspaceToolHooks(this.basePath),
-            },
-          }
-        : {}),
+      tools: {
+        enabled: false,
+        mastra_workspace_list_files: { enabled: true },
+        mastra_workspace_read_file: { enabled: true },
+        mastra_workspace_file_stat: { enabled: true },
+        hooks: codeWorkspaceToolHooks(this.basePath),
+      },
       name: deps.coding ? "Matrix Code Workspace" : "Matrix Chat Workspace",
       filesystem,
       ...(sandbox ? { sandbox } : {}),

@@ -254,12 +254,24 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
         );
       }
       if (intent.kind === "opencode.command") {
-        return withProjectWrite(projectRoot(config, session), signal, () =>
-          opencodeEngine.handleCommand(session, intent.command, assistantMessageId, signal),
+        const root = projectRoot(config, session);
+        return withProjectWrite(root, signal, () =>
+          opencodeEngine.handleCommand(
+            { ...session, workspacePath: root },
+            intent.command,
+            assistantMessageId,
+            signal,
+          ),
         );
       }
-      return withProjectWrite(projectRoot(config, session), signal, () =>
-        opencodeEngine.handleSkillResume(session, intent.skill, assistantMessageId, signal),
+      const root = projectRoot(config, session);
+      return withProjectWrite(root, signal, () =>
+        opencodeEngine.handleSkillResume(
+          { ...session, workspacePath: root },
+          intent.skill,
+          assistantMessageId,
+          signal,
+        ),
       );
     },
     onTurnError: async (sessionId, err) => {

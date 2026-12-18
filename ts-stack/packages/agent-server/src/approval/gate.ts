@@ -92,17 +92,18 @@ export class ApprovalGate {
     request?: ApprovalRequest;
     decision?: ApprovalDecision;
   }> {
+    // Never approve or queue an approval for a turn that was already aborted,
+    // even when a low-risk classification or session grant would otherwise pass.
+    if (input.signal?.aborted) {
+      return { approved: false };
+    }
+
     if (input.riskLevel === "low") {
       return { approved: true };
     }
 
     if (this.hasSessionGrant(this.allowlistKey(input.sessionId, input.toolName, input.scope))) {
       return { approved: true, decision: "approve_session" };
-    }
-
-    // Never queue an approval for a turn that was already aborted.
-    if (input.signal?.aborted) {
-      return { approved: false };
     }
 
     const timeoutMs = input.timeoutMs ?? 5 * 60_000;

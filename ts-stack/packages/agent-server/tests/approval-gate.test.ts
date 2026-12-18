@@ -195,6 +195,81 @@ describe("ApprovalGate abort handling", () => {
     await expect(pending).resolves.toMatchObject({ approved: false });
   });
 
+  test("pending approvals time out as expired and reject late client decisions", async () => {
+    const { store, requests, resolveCalls } = createFakeStore();
+    const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, new SSEEventBus());
+
+    const pending = gate.requireApproval({
+      sessionId: SESSION_ID,
+      engine: "opencode",
+      toolName: "project_edit",
+      riskLevel: "high",
+      summary: "edit file",
+      payload: { path: "a.ts" },
+      timeoutMs: 10,
+    });
+    await tick();
+    expect(requests).toHaveLength(1);
+    const outcome = await pending;
+    expect(outcome.approved).toBe(false);
+    expect(resolveCalls).toEqual([
+      {
+        id: requests[0]!.id,
+        status: "expired",
+        reason: "Approval request timed out",
+      },
+    ]);
+    expect(gate.listInMemoryPending()).toEqual([]);
+
+    const late = await gate.submitDecision(requests[0]!.id, "approve_once", "cli");
+    expect(late).toBeNull();
+  });
+
+  test("already-aborted signals never auto-approve even low-risk actions or session grants", async () => {
+    const { store, requests } = createFakeStore();
+    const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, new SSEEventBus());
+    const controller = new AbortController();
+    controller.abort(new Error("cancelled"));
+
+    await expect(
+      gate.requireApproval({
+        sessionId: SESSION_ID,
+        engine: "mastra",
+        toolName: "read_file",
+        riskLevel: "low",
+        summary: "read",
+        payload: {},
+        signal: controller.signal,
+      }),
+    ).resolves.toEqual({ approved: false });
+
+    const pending = gate.requireApproval({
+      sessionId: SESSION_ID,
+      engine: "opencode",
+      toolName: "write_file",
+      riskLevel: "high",
+      summary: "write",
+      payload: {},
+      scope: "path",
+    });
+    await tick();
+    await gate.submitDecision(requests[0]!.id, "approve_session", "web");
+    await expect(pending).resolves.toMatchObject({ approved: true });
+
+    await expect(
+      gate.requireApproval({
+        sessionId: SESSION_ID,
+        engine: "opencode",
+        toolName: "write_file",
+        riskLevel: "high",
+        summary: "write again",
+        payload: {},
+        scope: "path",
+        signal: controller.signal,
+      }),
+    ).resolves.toEqual({ approved: false });
+  });
+
   test("approve_session is pinned to the resource scope, not the bare action", async () => {
     const { store, requests } = createFakeStore();
     const gate = new ApprovalGate(store as unknown as MatrixPostgresStore, new SSEEventBus());

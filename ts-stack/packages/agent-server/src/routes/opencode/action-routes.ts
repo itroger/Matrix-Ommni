@@ -1,7 +1,11 @@
 import { SessionCommandRequestSchema, SessionSkillRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
 import { openCodeCommandTurnIntent, openCodeSkillResumeTurnIntent } from "../../turns/intent.ts";
-import { projectRoot, withProjectWrite } from "../../workspace/coding-policy.ts";
+import {
+  approveProjectAction,
+  projectRoot,
+  withApprovedProjectWrite,
+} from "../../workspace/coding-policy.ts";
 import { readJsonBody, validateAttachments } from "../request-validation.ts";
 import { classifyOpenCodeErrorStatus, type OpenCodeRouteContext } from "./shared.ts";
 
@@ -38,6 +42,16 @@ export function registerOpenCodeActionRoutes(
         return c.json({ error: attachmentError }, 400);
       }
 
+      let root: string;
+      try {
+        root = projectRoot(config, session);
+      } catch {
+        return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
+      }
+      if (!ctx.approvalGate) {
+        return c.json({ error: "Approval gate unavailable" }, 403);
+      }
+
       if (admission.cancelled) {
         return c.json(
           { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
@@ -53,6 +67,25 @@ export function registerOpenCodeActionRoutes(
         await turns.waitForStopToSettle(session.id);
       } catch {
         // Fall through so enqueueIntent's own check rejects with 409.
+      }
+      if (admission.cancelled) {
+        return c.json(
+          { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+      try {
+        await approveProjectAction(
+          ctx.approvalGate,
+          session.id,
+          root,
+          "opencode_command",
+          { name: commandName, text: parsed.data.text ?? "", workspace: root },
+          c.req.raw.signal,
+          "opencode",
+        );
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : "Command declined" }, 403);
       }
       if (admission.cancelled) {
         return c.json(
@@ -102,11 +135,34 @@ export function registerOpenCodeActionRoutes(
         return c.json({ error: "Invalid request", details: parsed.error.flatten() }, 400);
       }
 
+      let root: string;
+      try {
+        root = projectRoot(config, session);
+      } catch {
+        return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
+      }
+      if (!ctx.approvalGate) {
+        return c.json({ error: "Approval gate unavailable" }, 403);
+      }
+
       if (!parsed.data.resume) {
+        if (admission.cancelled) {
+          return c.json(
+            { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+            409,
+          );
+        }
         try {
-          const { opencodeSessionId } = await withProjectWrite(
-            projectRoot(config, session),
-            c.req.raw.signal,
+          const { opencodeSessionId } = await withApprovedProjectWrite(
+            {
+              gate: ctx.approvalGate,
+              sessionId: session.id,
+              root,
+              toolName: "opencode_skill",
+              args: { id: parsed.data.id, resume: false, workspace: root },
+              signal: c.req.raw.signal,
+              engine: "opencode",
+            },
             () => opencodeEngine.activateSkill(session, parsed.data),
           );
           return c.json({
@@ -116,6 +172,13 @@ export function registerOpenCodeActionRoutes(
             opencodeSessionId,
           });
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (
+            err instanceof DOMException ||
+            /declined|aborted|invalid project workspace/i.test(message)
+          ) {
+            return c.json({ error: message || "Skill activation declined" }, 403);
+          }
           const status = classifyOpenCodeErrorStatus(err);
           return c.json(
             { error: err instanceof Error ? err.message : "Failed to activate skill" },
@@ -139,6 +202,25 @@ export function registerOpenCodeActionRoutes(
         await turns.waitForStopToSettle(session.id);
       } catch {
         // Fall through so enqueueIntent's own check rejects with 409.
+      }
+      if (admission.cancelled) {
+        return c.json(
+          { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },
+          409,
+        );
+      }
+      try {
+        await approveProjectAction(
+          ctx.approvalGate,
+          session.id,
+          root,
+          "opencode_skill",
+          { id: parsed.data.id, resume: true, workspace: root },
+          c.req.raw.signal,
+          "opencode",
+        );
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : "Skill declined" }, 403);
       }
       if (admission.cancelled) {
         return c.json(

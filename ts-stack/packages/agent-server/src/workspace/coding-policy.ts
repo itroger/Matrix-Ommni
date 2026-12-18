@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import {
   type CoreConfig,
@@ -13,13 +13,53 @@ import type { ApprovalGate } from "../approval/gate.ts";
 
 const writers = new Map<string, Promise<void>>();
 
-export function projectRoot(config: CoreConfig, session: Session) {
+/**
+ * Resolves and canonicalizes a project workspace root through the same
+ * allowlist and symlink checks used by session creation, file APIs and tools.
+ */
+export function assertProjectWorkspace(config: CoreConfig, rawPath?: string): string {
   const root = resolveWorkspacePathInsideRoots(
     getAllowedWorkspaceRoots(config),
-    session.workspacePath || config.OPENCODE_DEFAULT_WORKSPACE || process.cwd(),
+    rawPath?.trim() || config.OPENCODE_DEFAULT_WORKSPACE || process.cwd(),
   );
   if (!root) throw new Error("Invalid project workspace");
-  return realpathSync(root);
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(root);
+  } catch {
+    throw new Error("Invalid project workspace");
+  }
+  if (!statSync(realRoot).isDirectory()) {
+    throw new Error("Invalid project workspace");
+  }
+  return realRoot;
+}
+
+export function projectRoot(config: CoreConfig, session: Session) {
+  return assertProjectWorkspace(config, session.workspacePath || undefined);
+}
+
+function waitForWriter(promise: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return promise;
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      () => {
+        cleanup();
+        resolve();
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 export async function withProjectWrite<Result>(
@@ -34,16 +74,7 @@ export async function withProjectWrite<Result>(
       ([other]) => (root + sep).startsWith(other + sep) || (other + sep).startsWith(root + sep),
     );
     if (!conflict) break;
-    if (!signal) await conflict[1];
-    else
-      await new Promise<void>((resolve, reject) => {
-        const abort = () => reject(signal.reason);
-        signal.addEventListener("abort", abort, { once: true });
-        void conflict[1].then(() => {
-          signal.removeEventListener("abort", abort);
-          resolve();
-        });
-      });
+    await waitForWriter(conflict[1], signal);
   }
   let release!: () => void;
   writers.set(
@@ -53,6 +84,7 @@ export async function withProjectWrite<Result>(
     }),
   );
   try {
+    signal?.throwIfAborted();
     return await run();
   } finally {
     writers.delete(root);
@@ -141,4 +173,48 @@ export async function approveProjectAction(
   });
   signal.throwIfAborted();
   if (!approved) throw new Error("Project operation declined");
+}
+
+export interface ApprovedProjectWriteOptions {
+  gate: ApprovalGate | undefined;
+  sessionId: string | undefined;
+  root: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  signal: AbortSignal;
+  engine?: "mastra" | "opencode";
+  /** Re-validated before approval and again after acquiring the project write lock. */
+  validate?: () => void;
+}
+
+/**
+ * Single Matrix guard for project mutations and command execution:
+ * workspace root canonicalization, path validation, ApprovalGate, and the
+ * per-project write lock. Callers must not wrap the result in a second
+ * approval or lock.
+ */
+export async function withApprovedProjectWrite<Result>(
+  options: ApprovedProjectWriteOptions,
+  run: () => Promise<Result>,
+): Promise<Result> {
+  options.signal.throwIfAborted();
+  if (!options.gate) throw new Error("Approval gate unavailable");
+  if (!options.sessionId) throw new Error("Session is required for project operations");
+  const root = realpathSync(options.root);
+  if (!statSync(root).isDirectory()) throw new Error("Invalid project workspace");
+  options.validate?.();
+  await approveProjectAction(
+    options.gate,
+    options.sessionId,
+    root,
+    options.toolName,
+    options.args,
+    options.signal,
+    options.engine,
+  );
+  return withProjectWrite(root, options.signal, async () => {
+    options.signal.throwIfAborted();
+    options.validate?.();
+    return run();
+  });
 }

@@ -365,7 +365,6 @@ export class OpenCodeV2Engine implements CodingExecutor {
     },
     parentModel?: ResolvedModel,
   ) {
-    const workspacePath = resolveOpenCodeWorkspace(session, this.deps.config);
     const tier = options.modelTier ?? session.modelTier;
     const resolved =
       parentModel ?? this.deps.modelRouter.resolve(tier, "code", options.localModelId);
@@ -380,6 +379,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
       );
     }
 
+    const workspacePath = resolveOpenCodeWorkspace(session, this.deps.config);
     await this.providerSync.ensureFor(resolved);
     const openCodeModel = toOpenCodeModelSelection(resolved);
 

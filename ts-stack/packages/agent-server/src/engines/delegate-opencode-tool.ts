@@ -4,7 +4,7 @@ import type { CoreConfig, ResolvedModel } from "@matrix-agent/core-infra";
 import type { ClientPlatform, ModelTier, Session } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { ApprovalGate } from "../approval/gate.ts";
-import { approveProjectAction, withProjectWrite } from "../workspace/coding-policy.ts";
+import { withApprovedProjectWrite } from "../workspace/coding-policy.ts";
 import { LIGHTWEIGHT_CODING_LIMITS } from "../workspace/coding-tools.ts";
 import type { CodingExecutor } from "./coding-executor.ts";
 import type { TurnDeadline } from "./turn-deadline.ts";
@@ -116,18 +116,20 @@ async function runGuardedOpenCodeTool<TResult>(
   guard.requested = true;
   options.deadline.suspend();
   try {
-    await approveProjectAction(
-      options.approvalGate,
-      options.session.id,
-      options.workspaceRoot,
-      toolId,
-      approvalArgs,
-      options.signal,
+    return await withApprovedProjectWrite(
+      {
+        gate: options.approvalGate,
+        sessionId: options.session.id,
+        root: options.workspaceRoot,
+        toolName: toolId,
+        args: approvalArgs,
+        signal: options.signal,
+      },
+      () => {
+        options.onDelegated?.(options.executor.id);
+        return executeTask();
+      },
     );
-    return await withProjectWrite(options.workspaceRoot, options.signal, () => {
-      options.onDelegated?.(options.executor.id);
-      return executeTask();
-    });
   } catch (error) {
     options.signal.throwIfAborted();
     return { ok: false, error: String(error) };

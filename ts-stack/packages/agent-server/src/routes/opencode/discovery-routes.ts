@@ -1,5 +1,7 @@
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isSensitiveFilePath } from "@matrix-agent/core-infra";
 import type { Hono } from "hono";
+import { checkedFile } from "../../workspace/coding-policy.ts";
 import {
   classifyOpenCodeErrorStatus,
   isSafeRelativeSkillPath,
@@ -12,7 +14,7 @@ export function registerOpenCodeDiscoveryRoutes(
   basePath: string,
   ctx: OpenCodeRouteContext,
 ): void {
-  const { opencodeEngine, resolveWorkspace } = ctx;
+  const { opencodeEngine, resolveWorkspace, defaultWorkspace } = ctx;
 
   app.get(`${basePath}/opencode/commands`, async (c) => {
     const ws = resolveWorkspace(c.req.query("workspace"));
@@ -50,6 +52,23 @@ export function registerOpenCodeDiscoveryRoutes(
     }
     if (isSensitiveFilePath(rawPath)) {
       return c.json({ error: "Access to sensitive files is not permitted" }, 403);
+    }
+    const workspaceRoot = ws.workspace ?? defaultWorkspace;
+    try {
+      const skills = await opencodeEngine.listSkills(ws.workspace);
+      const skill = skills.find((item) => item.id === skillId);
+      if (skill?.path) {
+        const relativeDir = relative(workspaceRoot, dirname(skill.path));
+        if (
+          relativeDir !== ".." &&
+          !relativeDir.startsWith(`..${sep}`) &&
+          !isAbsolute(relativeDir)
+        ) {
+          checkedFile(workspaceRoot, join(relativeDir, rawPath));
+        }
+      }
+    } catch {
+      return c.json({ error: "Skill file path is protected or escapes the workspace" }, 403);
     }
     try {
       const file = await opencodeEngine.readSkillFile(skillId, rawPath, ws.workspace);

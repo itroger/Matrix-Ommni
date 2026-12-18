@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { OpenCodeFsWriteRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
 import {
-  approveProjectAction,
+  assertProjectWorkspace,
   checkedDirectory,
   checkedFile,
-  withProjectWrite,
+  projectRoot,
+  withApprovedProjectWrite,
 } from "../../workspace/coding-policy.ts";
 import { readJsonBody } from "../request-validation.ts";
 import { classifyOpenCodeErrorStatus, type OpenCodeRouteContext } from "./shared.ts";
@@ -172,41 +174,60 @@ export function registerOpenCodeFsRoutes(
     if (!sessionId) {
       return c.json({ error: "sessionId is required for approved workspace writes" }, 400);
     }
-    if (!ctx.approvalGate || !(await store.getSession(sessionId))) {
+    const session = await store.getSession(sessionId);
+    if (!ctx.approvalGate || !session?.workspacePath) {
       return c.json({ error: "Approval gate or session unavailable" }, 403);
     }
+    let root: string;
+    let sessionRoot: string;
     try {
-      await approveProjectAction(
-        ctx.approvalGate,
-        sessionId,
-        workspace,
-        "opencode_fs_write",
-        { path: parsed.data.path, encoding: parsed.data.encoding, byteLength },
-        c.req.raw.signal,
-        "opencode",
-      );
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Workspace write declined" },
-        403,
-      );
+      root = assertProjectWorkspace(ctx.config, workspace);
+      sessionRoot = projectRoot(ctx.config, session);
+    } catch {
+      return c.json({ error: "Workspace path is outside allowed workspace roots" }, 403);
+    }
+    if (root !== sessionRoot) {
+      return c.json({ error: "Workspace does not match the active session" }, 403);
     }
     try {
-      const result = await withProjectWrite(workspace, c.req.raw.signal, async () => {
-        checkedFile(workspace, parsed.data.path);
-        return opencodeEngine.writeFile(
-          parsed.data.path,
-          parsed.data.content,
-          parsed.data.encoding,
-          workspace,
-        );
-      });
+      const result = await withApprovedProjectWrite(
+        {
+          gate: ctx.approvalGate,
+          sessionId,
+          root,
+          toolName: "opencode_fs_write",
+          args: {
+            path: parsed.data.path,
+            encoding: parsed.data.encoding,
+            byteLength,
+            contentSha256: createHash("sha256").update(parsed.data.content).digest("hex"),
+          },
+          signal: c.req.raw.signal,
+          engine: "opencode",
+          validate: () => {
+            checkedFile(root, parsed.data.path);
+          },
+        },
+        () =>
+          opencodeEngine.writeFile(
+            parsed.data.path,
+            parsed.data.content,
+            parsed.data.encoding,
+            root,
+          ),
+      );
       return c.json(result);
     } catch (err) {
-      const status = classifyOpenCodeErrorStatus(err);
+      const message = err instanceof Error ? err.message : String(err);
+      const policyRejected =
+        c.req.raw.signal.aborted ||
+        err instanceof DOMException ||
+        /declined|protected project path|linked project path|escapes the active workspace|abort|cancel/i.test(
+          message,
+        );
       return c.json(
         { error: err instanceof Error ? err.message : "Failed to write workspace file" },
-        status,
+        policyRejected ? 403 : classifyOpenCodeErrorStatus(err),
       );
     }
   });

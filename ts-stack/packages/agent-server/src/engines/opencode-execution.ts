@@ -1,13 +1,8 @@
-import { resolve } from "node:path";
-import {
-  type CoreConfig,
-  expandUserPath,
-  type ModelRouter,
-  type ResolvedModel,
-} from "@matrix-agent/core-infra";
+import type { CoreConfig, ModelRouter, ResolvedModel } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
 import type { ModelRef } from "@opencode/client";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
+import { assertProjectWorkspace } from "../workspace/coding-policy.ts";
 import {
   ensureDirectCloudProviderConfig,
   ensureLocalMLXProviderConfig,
@@ -45,9 +40,15 @@ export class OpenCodeProviderSync {
   }
 }
 
-/** Resolves the workspace a delegated or persistent OpenCode turn runs in. */
+/**
+ * Resolves the canonical workspace a delegated or persistent OpenCode turn runs
+ * in, reusing Matrix's root allowlist + symlink boundary.
+ */
 export function resolveOpenCodeWorkspace(session: Session, config: CoreConfig): string {
-  return session.workspacePath ?? resolve(expandUserPath(config.OPENCODE_DEFAULT_WORKSPACE));
+  return assertProjectWorkspace(
+    config,
+    session.workspacePath || config.OPENCODE_DEFAULT_WORKSPACE || undefined,
+  );
 }
 
 /** Maps a Matrix resolved model onto OpenCode's provider/model reference. */
