@@ -1,5 +1,5 @@
 import type { FormRequest } from "@matrix-agent/shared-types";
-import type { FormInfo, OpenCodeClient } from "@opencode/client";
+import type { FormInfo, OpenCodeClient } from "../client/sdk.ts";
 
 /**
  * Normalizes an OpenCode form payload into Matrix's `FormRequest` shape.

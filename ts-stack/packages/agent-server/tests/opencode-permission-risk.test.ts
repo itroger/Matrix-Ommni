@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { classifyOpencodePermissionRisk } from "../src/engines/opencode-turn-runner.ts";
+import { classifyOpencodePermissionRisk } from "../src/opencode/permissions/approval.ts";
 
 const WORKSPACE = "/Users/dev/projects/Matrix-AI";
 

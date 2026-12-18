@@ -5,7 +5,7 @@ import type {
   SessionMessageAssistantTool,
   SessionMessageInfo,
   SessionMessageUser,
-} from "@opencode/client";
+} from "../client/sdk.ts";
 
 export interface ReconciledTurn {
   /** Ordered parts from OpenCode's authoritative assistant messages. */

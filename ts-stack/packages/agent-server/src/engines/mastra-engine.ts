@@ -34,9 +34,9 @@ import {
   type MatrixChatWorkspaceEngine,
 } from "../mastra/workspace/mastra-workspace.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
+import type { CodingExecutor } from "../opencode/execution/coding-executor.ts";
+import { canDelegateToOpenCode, parseExplicitOpenCodeTask } from "../opencode/tools/delegate.ts";
 import { TurnNotDispatchedError } from "../turns/intent.ts";
-import type { CodingExecutor } from "./coding-executor.ts";
-import { canDelegateToOpenCode, parseExplicitOpenCodeTask } from "./delegate-opencode-tool.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 import { consumeStreamWithApprovals } from "./turn-stream.ts";
 

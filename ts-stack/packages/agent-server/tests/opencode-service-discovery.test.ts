@@ -4,9 +4,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
-import { ClientError } from "@opencode/client";
-import { Service } from "@opencode/client/service";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import { ClientError, Service } from "../src/opencode/client/sdk.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 
 const cleanup: Array<() => Promise<void> | void> = [];
 

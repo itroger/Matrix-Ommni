@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../src/approval/gate.ts";
+import { TurnDeadline } from "../src/engines/turn-deadline.ts";
 import type {
   CodingCommandTask,
   CodingExecutor,
   CodingSkillTask,
   CodingTask,
-} from "../src/engines/coding-executor.ts";
+} from "../src/opencode/execution/coding-executor.ts";
+import { OPENCODE_SESSION_LIFECYCLE_POLICY } from "../src/opencode/session/lifecycle.ts";
 import {
   buildDelegationInstruction,
   canDelegateToOpenCode,
@@ -18,9 +20,7 @@ import {
   OPENCODE_COMMAND_TOOL_ID,
   OPENCODE_SKILL_TOOL_ID,
   parseExplicitOpenCodeTask,
-} from "../src/engines/delegate-opencode-tool.ts";
-import { OPENCODE_SESSION_LIFECYCLE_POLICY } from "../src/engines/opencode-session-lifecycle.ts";
-import { TurnDeadline } from "../src/engines/turn-deadline.ts";
+} from "../src/opencode/tools/delegate.ts";
 
 const NOW = new Date().toISOString();
 

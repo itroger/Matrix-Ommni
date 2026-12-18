@@ -9,7 +9,7 @@ import type {
   SessionSkillRequest,
 } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
-import type { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import type { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
 import type { TurnIntent } from "../src/turns/intent.ts";
 import { SessionTurnQueue } from "../src/turns/turn-queue.ts";

@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { OpenCodeClient } from "@opencode/client";
+import { encodeBytesForJson } from "../src/mastra/workspace/file-encoding.ts";
 import {
   decodeFileWritePayload,
-  encodeBytesForJson,
   findOpencodeFiles,
   listOpencodeCommands,
   listOpencodeFiles,
@@ -11,7 +10,8 @@ import {
   readOpencodeFile,
   readOpencodeSkillFile,
   writeOpencodeFile,
-} from "../src/engines/opencode-capabilities.ts";
+} from "../src/opencode/client/capabilities.ts";
+import type { OpenCodeClient } from "../src/opencode/client/sdk.ts";
 
 describe("opencode-capabilities", () => {
   test("rechecks an empty project skill list during cold discovery", async () => {

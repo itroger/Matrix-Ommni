@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { MemoryBridge } from "../src/bridge/memory-bridge.ts";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { TurnDeadline } from "../src/engines/turn-deadline.ts";
-import { persistAndCompleteOpenCodeMessage } from "../src/mastra/adapters/message-adapter.ts";
 import {
   MastraTurnStreamAdapter,
   MatrixToolPartEmitter,
@@ -11,6 +9,8 @@ import {
   createTurnRequestContext,
   createTypedRequestContext,
 } from "../src/mastra/context/turn-context.ts";
+import { persistAndCompleteOpenCodeMessage } from "../src/opencode/execution/persist-turn.ts";
+import { MemoryBridge } from "../src/opencode/session/memory-bridge.ts";
 
 describe("Mastra runtime adapters (Phase 2)", () => {
   it("createTypedRequestContext populates only defined keys", () => {

@@ -19,20 +19,10 @@ import type {
   SessionCommandRequest,
   SessionSkillRequest,
 } from "@matrix-agent/shared-types";
-import type { OpenCodeClient } from "@opencode/client";
-import type { ApprovalGate } from "../approval/gate.ts";
-import type { MemoryBridge } from "../bridge/memory-bridge.ts";
-import type { SSEEventBus } from "../bus/sse-bus.ts";
-import { fileSuggestions } from "../mastra/workspace/file-suggestions.ts";
-import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
-import type {
-  CodingCommandTask,
-  CodingExecutionContext,
-  CodingExecutor,
-  CodingResult,
-  CodingSkillTask,
-  CodingTask,
-} from "./coding-executor.ts";
+import type { ApprovalGate } from "../../approval/gate.ts";
+import type { SSEEventBus } from "../../bus/sse-bus.ts";
+import { fileSuggestions } from "../../mastra/workspace/file-suggestions.ts";
+import type { LocalMlxModelManager, LocalMlxVlmManager } from "../../mlx/model-manager.ts";
 import {
   finalizeOpencodeFsEntries,
   findOpencodeFiles,
@@ -44,7 +34,7 @@ import {
   readOpencodeFile,
   readOpencodeSkillFile,
   writeOpencodeFile,
-} from "./opencode-capabilities.ts";
+} from "../client/capabilities.ts";
 import {
   canFallbackToLocalFiles,
   checkOpenCodeHealth,
@@ -53,7 +43,24 @@ import {
   type OpenCodeHealth,
   probeOpenCodeAvailability,
   resolveOpenCodeClient,
-} from "./opencode-connection.ts";
+} from "../client/connection.ts";
+import type { OpenCodeClient } from "../client/sdk.ts";
+import { cancelOpenCodeForm, listOpenCodeForms, replyOpenCodeForm } from "../session/forms.ts";
+import {
+  activatePersistentRemoteSkill,
+  removeRemoteSession as removeOpencodeRemoteSession,
+  revertRemoteToUserTurnCount as revertOpencodeRemoteSession,
+  updateRemoteSessionTitle,
+} from "../session/lifecycle.ts";
+import type { MemoryBridge } from "../session/memory-bridge.ts";
+import type {
+  CodingCommandTask,
+  CodingExecutionContext,
+  CodingExecutor,
+  CodingResult,
+  CodingSkillTask,
+  CodingTask,
+} from "./coding-executor.ts";
 import {
   buildOpenCodeContextFiles,
   executeOpenCodeEphemeralTask,
@@ -61,18 +68,8 @@ import {
   type OpenCodeExecutionPreparation,
   OpenCodeProviderSync,
   prepareOpenCodeExecution,
-} from "./opencode-execution.ts";
-import { cancelOpenCodeForm, listOpenCodeForms, replyOpenCodeForm } from "./opencode-forms.ts";
-import {
-  activatePersistentRemoteSkill,
-  removeRemoteSession as removeOpencodeRemoteSession,
-  revertRemoteToUserTurnCount as revertOpencodeRemoteSession,
-  updateRemoteSessionTitle,
-} from "./opencode-session-lifecycle.ts";
-import type {
-  OpenCodePersistentTurnContext,
-  OpenCodeTurnDispatch,
-} from "./opencode-turn-runner.ts";
+} from "./execution.ts";
+import type { OpenCodePersistentTurnContext, OpenCodeTurnDispatch } from "./turn-runner.ts";
 
 export interface OpenCodeEngineDeps {
   config: CoreConfig;
@@ -104,14 +101,14 @@ interface FormSession {
  * Optional specialist coding executor and OpenCode 2.x native façade
  * (`@opencode/client`).
  *
- * Responsibilities are split across focused modules:
- * - client connection/health/discovery/fallback: `opencode-connection.ts`
- * - workspace/model/provider preparation & turn execution: `opencode-execution.ts`
- * - event stream conversion: `opencode-turn-runner.ts` + `opencode-parts.ts`
- * - permission risk classification & ApprovalGate input: `opencode-approval.ts`
- * - session lifecycle/sync/revert: `opencode-session-lifecycle.ts`, `opencode-session-sync.ts`
- * - forms: `opencode-forms.ts`
- * - capability & filesystem mapping: `opencode-capabilities.ts`
+ * Responsibilities are split across focused modules under `src/opencode/`:
+ * - client connection/health/discovery/fallback: `client/connection.ts`
+ * - workspace/model/provider preparation & turn execution: `execution/execution.ts`
+ * - event stream conversion: `execution/turn-runner.ts` + `events/parts.ts`
+ * - permission risk classification & ApprovalGate input: `permissions/approval.ts`
+ * - session lifecycle/sync/revert: `session/lifecycle.ts`, `session/sync.ts`
+ * - forms: `session/forms.ts`
+ * - capability & filesystem mapping: `client/capabilities.ts`
  *
  * This class only wires dependencies, implements the `CodingExecutor` contract,
  * and exposes the narrow operations required by Matrix's HTTP routes.

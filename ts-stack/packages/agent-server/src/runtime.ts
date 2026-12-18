@@ -12,10 +12,8 @@ import {
   type RagSearchResult,
 } from "@matrix-agent/core-infra";
 import { ApprovalGate } from "./approval/gate.ts";
-import { MemoryBridge } from "./bridge/memory-bridge.ts";
 import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
-import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
 import {
   createMatrixMastraAuth,
   type MatrixMastraAuthProvider,
@@ -48,6 +46,8 @@ import { MatrixVoiceEngine } from "./mastra/voice/mastra-voice.ts";
 import { registerMatrixWorkflows } from "./mastra/workflows/register.ts";
 import { MatrixChatWorkspaceEngine } from "./mastra/workspace/mastra-workspace.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
+import { OpenCodeV2Engine } from "./opencode/execution/engine.ts";
+import { MemoryBridge } from "./opencode/session/memory-bridge.ts";
 import { type LocalAuthResolution, resolveLocalAuthToken } from "./security/local-access.ts";
 
 /**

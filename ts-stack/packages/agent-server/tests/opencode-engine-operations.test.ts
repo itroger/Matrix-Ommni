@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
-import type { OpenCodeClient } from "@opencode/client";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
-import { classifyOpenCodeErrorStatus } from "../src/routes/opencode/shared.ts";
+import { classifyOpenCodeErrorStatus } from "../src/opencode/client/error-status.ts";
+import type { OpenCodeClient } from "../src/opencode/client/sdk.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 
 const NOW = new Date("2024-01-01T00:00:00.000Z").toISOString();
 

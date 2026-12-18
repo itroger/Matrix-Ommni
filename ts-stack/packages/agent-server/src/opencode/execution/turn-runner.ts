@@ -6,20 +6,20 @@ import type {
   Session,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
-import type { ModelRef, OpenCodeClient } from "@opencode/client";
-import type { ApprovalGate } from "../approval/gate.ts";
-import type { SSEEventBus } from "../bus/sse-bus.ts";
-import { ModelDegenerationError, RepetitionGuard } from "../streaming/degeneration-guard.ts";
-import { parseOpencodePermissionApproval } from "./opencode-approval.ts";
-import { mapOpencodeForm } from "./opencode-forms.ts";
-import { extractOpenCodeToolResult, type ReconciledTurn, reconcileTurn } from "./opencode-parts.ts";
+import type { ApprovalGate } from "../../approval/gate.ts";
+import type { SSEEventBus } from "../../bus/sse-bus.ts";
+import { TurnDeadline } from "../../engines/turn-deadline.ts";
+import { ModelDegenerationError, RepetitionGuard } from "../../streaming/degeneration-guard.ts";
+import type { ModelRef, OpenCodeClient } from "../client/sdk.ts";
+import { extractOpenCodeToolResult, type ReconciledTurn, reconcileTurn } from "../events/parts.ts";
+import { StreamPartAccumulator } from "../events/stream-part-accumulator.ts";
+import { parseOpencodePermissionApproval } from "../permissions/approval.ts";
+import { mapOpencodeForm } from "../session/forms.ts";
 import {
   createEphemeralTaskSession,
   type EnsuredSessionCache,
   ensurePersistentRemoteSession,
-} from "./opencode-session-lifecycle.ts";
-import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
-import { TurnDeadline } from "./turn-deadline.ts";
+} from "../session/lifecycle.ts";
 
 /**
  * Shared engine context for OpenCode turns (both ephemeral delegated tasks and
@@ -64,8 +64,6 @@ export type OpenCodeTurnDispatch =
       id: string;
       resume: boolean;
     };
-
-export { classifyOpencodePermissionRisk } from "./opencode-approval.ts";
 
 export interface OpenCodeTurnResult {
   text: string;

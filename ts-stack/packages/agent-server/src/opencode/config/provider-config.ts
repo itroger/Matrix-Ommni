@@ -1,8 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { CoreConfig } from "@matrix-agent/core-infra";
-import { extractModelMetadata, toOpencodeCapabilities } from "./model-metadata.ts";
+import { type CoreConfig, extractModelMetadata } from "@matrix-agent/core-infra";
+import { toOpencodeCapabilities } from "./model-metadata.ts";
 
 /**
  * Merges a provider entry into `~/.config/opencode/opencode.json` so OpenCode

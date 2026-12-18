@@ -6,11 +6,11 @@ import type {
   ModelRouter,
 } from "@matrix-agent/core-infra";
 import type { ApprovalGate } from "../../approval/gate.ts";
-import type { MemoryBridge } from "../../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
-import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import type { MatrixMCPHub } from "../../mastra/mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../../mastra/memory/mastra-memory.ts";
+import type { OpenCodeV2Engine } from "../../opencode/execution/engine.ts";
+import type { MemoryBridge } from "../../opencode/session/memory-bridge.ts";
 import type { SessionTurnQueue } from "../../turns/turn-queue.ts";
 
 export interface CoreRoutesDeps {

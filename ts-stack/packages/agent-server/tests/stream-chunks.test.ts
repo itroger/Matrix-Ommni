@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { extractOpenCodeToolResult } from "../src/engines/opencode-parts.ts";
 import { normalizeMastraStreamChunk } from "../src/mastra/adapters/stream-chunks.ts";
+import { extractOpenCodeToolResult } from "../src/opencode/events/parts.ts";
 
 describe("normalizeMastraStreamChunk", () => {
   test("normalizes text, reasoning, tool lifecycle, sources, files, and errors", () => {

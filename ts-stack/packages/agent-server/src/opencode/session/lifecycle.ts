@@ -1,6 +1,6 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
-import type { ModelRef, OpenCodeClient } from "@opencode/client";
+import type { ModelRef, OpenCodeClient } from "../client/sdk.ts";
 
 export interface EnsuredSessionCache {
   get(remoteId: string): { workspacePath: string; modelKey?: string } | undefined;

@@ -15,9 +15,6 @@ import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
 import type { ApprovalGate } from "../src/approval/gate.ts";
-import type { CodingExecutor } from "../src/engines/coding-executor.ts";
-import { createDelegateOpenCodeTool } from "../src/engines/delegate-opencode-tool.ts";
-import { resolveOpenCodeWorkspace } from "../src/engines/opencode-execution.ts";
 import { TurnDeadline } from "../src/engines/turn-deadline.ts";
 import {
   checkedFile,
@@ -29,6 +26,9 @@ import {
   createCodeWorkspace,
   MatrixChatWorkspaceEngine,
 } from "../src/mastra/workspace/mastra-workspace.ts";
+import type { CodingExecutor } from "../src/opencode/execution/coding-executor.ts";
+import { resolveOpenCodeWorkspace } from "../src/opencode/execution/execution.ts";
+import { createDelegateOpenCodeTool } from "../src/opencode/tools/delegate.ts";
 import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
 
 const roots: string[] = [];

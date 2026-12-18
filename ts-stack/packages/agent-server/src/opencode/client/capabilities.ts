@@ -6,12 +6,9 @@ import type {
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
 } from "@matrix-agent/shared-types";
-import type { OpenCodeClient } from "@opencode/client";
-
-import { filterWorkspaceEntries } from "../mastra/workspace/coding-policy.ts";
-import { encodeBytesForJson } from "../mastra/workspace/file-encoding.ts";
-
-export { encodeBytesForJson };
+import { filterWorkspaceEntries } from "../../mastra/workspace/coding-policy.ts";
+import { encodeBytesForJson } from "../../mastra/workspace/file-encoding.ts";
+import type { OpenCodeClient } from "./sdk.ts";
 
 /** Applies Matrix's path/sensitive-file policy and API limit to fs results. */
 export function finalizeOpencodeFsEntries(

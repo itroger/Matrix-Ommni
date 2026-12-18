@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { loadCoreConfig, type ResolvedModel } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
-import type { CodingTask } from "../src/engines/coding-executor.ts";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import type { CodingTask } from "../src/opencode/execution/coding-executor.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 
 const NOW = new Date().toISOString();
 

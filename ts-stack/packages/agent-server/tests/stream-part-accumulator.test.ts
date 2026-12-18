@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { StreamPartAccumulator } from "../src/engines/stream-part-accumulator.ts";
+import { StreamPartAccumulator } from "../src/opencode/events/stream-part-accumulator.ts";
 
 describe("StreamPartAccumulator", () => {
   test("streams deltas and assembles text", () => {

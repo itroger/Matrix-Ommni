@@ -9,8 +9,8 @@ import {
   isUnauthorizedError,
   OpenCode,
   type OpenCodeClient,
-} from "@opencode/client";
-import { Service } from "@opencode/client/service";
+  Service,
+} from "./sdk.ts";
 
 const CONNECTION_FAILURE_CODES = new Set([
   "ECONNREFUSED",

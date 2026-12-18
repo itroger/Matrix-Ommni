@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { InteractionMode, Message } from "@matrix-agent/shared-types";
-import type { SSEEventBus } from "../bus/sse-bus.ts";
-import { isNativeOpenCodeMessage } from "../engines/opencode-session-sync.ts";
-import type { MatrixMemoryEngine, MemoryRecallHit } from "../mastra/memory/mastra-memory.ts";
-import { buildMatrixThreadRecord, resolveMastraThreadId } from "../mastra/memory/memory-thread.ts";
+import type { SSEEventBus } from "../../bus/sse-bus.ts";
+import type { MatrixMemoryEngine, MemoryRecallHit } from "../../mastra/memory/mastra-memory.ts";
+import {
+  buildMatrixThreadRecord,
+  resolveMastraThreadId,
+} from "../../mastra/memory/memory-thread.ts";
+import { isNativeOpenCodeMessage } from "./sync.ts";
 
 /** First sync only inspects the most recent transcript window so old sessions
  * do not backfill their entire history. Later syncs paginate back to the last

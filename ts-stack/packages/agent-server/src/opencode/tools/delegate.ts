@@ -3,11 +3,11 @@ import { createTool } from "@mastra/core/tools";
 import type { CoreConfig, ResolvedModel } from "@matrix-agent/core-infra";
 import type { ClientPlatform, ModelTier, Session } from "@matrix-agent/shared-types";
 import { z } from "zod";
-import type { ApprovalGate } from "../approval/gate.ts";
-import { withApprovedProjectWrite } from "../mastra/workspace/coding-policy.ts";
-import { LIGHTWEIGHT_CODING_LIMITS } from "../mastra/workspace/coding-tools.ts";
-import type { CodingExecutor } from "./coding-executor.ts";
-import type { TurnDeadline } from "./turn-deadline.ts";
+import type { ApprovalGate } from "../../approval/gate.ts";
+import type { TurnDeadline } from "../../engines/turn-deadline.ts";
+import { withApprovedProjectWrite } from "../../mastra/workspace/coding-policy.ts";
+import { LIGHTWEIGHT_CODING_LIMITS } from "../../mastra/workspace/coding-tools.ts";
+import type { CodingExecutor } from "../execution/coding-executor.ts";
 
 export const DELEGATE_OPENCODE_TOOL_ID = "delegate_opencode";
 export const OPENCODE_COMMAND_TOOL_ID = "opencode_command";

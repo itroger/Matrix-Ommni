@@ -1,24 +1,24 @@
 import { describe, expect, jest, test } from "bun:test";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
-import { type FileDiffInfo, OpenCode, type OpenCodeClient } from "@opencode/client";
 import type { ApprovalGate } from "../src/approval/gate.ts";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import { type FileDiffInfo, OpenCode, type OpenCodeClient } from "../src/opencode/client/sdk.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 import {
   type OpenCodeModelGuardDeps,
   runOpenCodeWithModel,
-} from "../src/engines/opencode-execution.ts";
-import {
-  ensurePersistentRemoteSession,
-  removeRemoteSession,
-  revertRemoteToUserTurnCount,
-} from "../src/engines/opencode-session-lifecycle.ts";
+} from "../src/opencode/execution/execution.ts";
 import {
   type OpenCodeTurnDispatch,
   runEphemeralOpenCodeDispatch,
   runPersistentOpenCodeTurn,
-} from "../src/engines/opencode-turn-runner.ts";
+} from "../src/opencode/execution/turn-runner.ts";
+import {
+  ensurePersistentRemoteSession,
+  removeRemoteSession,
+  revertRemoteToUserTurnCount,
+} from "../src/opencode/session/lifecycle.ts";
 
 type EventPayload = { type?: string; data?: Record<string, unknown> };
 

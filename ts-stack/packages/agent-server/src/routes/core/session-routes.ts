@@ -6,11 +6,11 @@ import {
 } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
 import type { ApprovalGate } from "../../approval/gate.ts";
-import type { MemoryBridge } from "../../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
-import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import type { MatrixMemoryEngine } from "../../mastra/memory/mastra-memory.ts";
 import { resolveMastraThreadId } from "../../mastra/memory/memory-thread.ts";
+import type { OpenCodeV2Engine } from "../../opencode/execution/engine.ts";
+import type { MemoryBridge } from "../../opencode/session/memory-bridge.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../../turns/turn-queue.ts";
 import { readJsonBody } from "../request-validation.ts";
 import { directoryExists, type SessionWorkspaceBoundary } from "./session-helpers.ts";

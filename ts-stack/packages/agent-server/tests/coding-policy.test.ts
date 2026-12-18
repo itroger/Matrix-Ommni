@@ -14,8 +14,6 @@ import { join } from "node:path";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../src/approval/gate.ts";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
-import { createEphemeralTaskSession } from "../src/engines/opencode-session-lifecycle.ts";
 import { checkedFile, withProjectWrite } from "../src/mastra/workspace/coding-policy.ts";
 import { codingTools, LIGHTWEIGHT_CODING_LIMITS } from "../src/mastra/workspace/coding-tools.ts";
 import { fileSuggestions } from "../src/mastra/workspace/file-suggestions.ts";
@@ -26,6 +24,8 @@ import {
   MatrixChatWorkspaceEngine,
 } from "../src/mastra/workspace/mastra-workspace.ts";
 import { STRUCTURE_SCOPE_LIMITS } from "../src/mastra/workspace/structure.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
+import { createEphemeralTaskSession } from "../src/opencode/session/lifecycle.ts";
 
 test("native project edits require approval, reject unsafe targets and stale matches", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-coding-")));

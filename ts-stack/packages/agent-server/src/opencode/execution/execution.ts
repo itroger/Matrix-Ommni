@@ -11,27 +11,27 @@ import type {
   SendMessageRequest,
   Session,
 } from "@matrix-agent/shared-types";
-import type { ModelRef, OpenCodeClient } from "@opencode/client";
-import type { ApprovalGate } from "../approval/gate.ts";
-import type { MemoryBridge } from "../bridge/memory-bridge.ts";
-import type { SSEEventBus } from "../bus/sse-bus.ts";
-import { persistAndCompleteOpenCodeMessage } from "../mastra/adapters/message-adapter.ts";
-import { assertProjectWorkspace } from "../mastra/workspace/coding-policy.ts";
-import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
-import type { CodingExecutionContext, CodingResult } from "./coding-executor.ts";
-import type { OpenCodeHealth } from "./opencode-connection.ts";
+import type { ApprovalGate } from "../../approval/gate.ts";
+import type { SSEEventBus } from "../../bus/sse-bus.ts";
+import { assertProjectWorkspace } from "../../mastra/workspace/coding-policy.ts";
+import type { LocalMlxModelManager, LocalMlxVlmManager } from "../../mlx/model-manager.ts";
+import type { OpenCodeHealth } from "../client/connection.ts";
+import type { ModelRef, OpenCodeClient } from "../client/sdk.ts";
 import {
   ensureDirectCloudProviderConfig,
   ensureLocalMLXProviderConfig,
   ensureLocalVlmProviderConfig,
-} from "./opencode-provider-config.ts";
+} from "../config/provider-config.ts";
+import type { MemoryBridge } from "../session/memory-bridge.ts";
+import type { CodingExecutionContext, CodingResult } from "./coding-executor.ts";
+import { persistAndCompleteOpenCodeMessage } from "./persist-turn.ts";
 import {
   type OpenCodeBaseTurnContext,
   type OpenCodePersistentTurnContext,
   type OpenCodeTurnDispatch,
   runEphemeralOpenCodeDispatch,
   runPersistentOpenCodeTurn,
-} from "./opencode-turn-runner.ts";
+} from "./turn-runner.ts";
 
 /**
  * Single owner of OpenCode provider-config synchronization state. Replaces the

@@ -4,8 +4,8 @@ import type {
   SessionMessageAssistant,
   SessionMessageInfo,
   SessionMessageUser,
-} from "@opencode/client";
-import { assistantToParts, reconcileTurn } from "../src/engines/opencode-parts.ts";
+} from "../src/opencode/client/sdk.ts";
+import { assistantToParts, reconcileTurn } from "../src/opencode/events/parts.ts";
 
 function assistant(
   id: string,

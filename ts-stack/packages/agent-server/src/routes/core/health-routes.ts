@@ -7,8 +7,8 @@ import type {
 } from "@matrix-agent/core-infra";
 import type { Hono } from "hono";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
-import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import type { MatrixMCPHub } from "../../mastra/mcp/mastra-mcp.ts";
+import type { OpenCodeV2Engine } from "../../opencode/execution/engine.ts";
 
 export interface HealthRoutesDeps {
   config: CoreConfig;

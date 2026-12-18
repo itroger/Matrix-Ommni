@@ -11,10 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
-import { ClientError, type OpenCodeClient } from "@opencode/client";
 import { Hono } from "hono";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 import { fileSuggestions } from "../src/mastra/workspace/file-suggestions.ts";
+import { ClientError, type OpenCodeClient } from "../src/opencode/client/sdk.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 import { registerCapabilityRoutes } from "../src/routes/capability-routes.ts";
 
 const roots: string[] = [];

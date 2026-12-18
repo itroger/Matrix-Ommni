@@ -8,8 +8,9 @@ import {
   projectRoot,
   withApprovedProjectWrite,
 } from "../../mastra/workspace/coding-policy.ts";
+import { classifyOpenCodeErrorStatus } from "../../opencode/client/error-status.ts";
 import { readJsonBody } from "../request-validation.ts";
-import { classifyOpenCodeErrorStatus, type OpenCodeRouteContext } from "./shared.ts";
+import type { OpenCodeRouteContext } from "./shared.ts";
 
 const MAX_FS_WRITE_BYTES = 10 * 1024 * 1024;
 const MAX_FS_FIND_LIMIT = 200;

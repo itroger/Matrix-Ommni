@@ -1,7 +1,7 @@
 import type { Session } from "@matrix-agent/shared-types";
 
-// Remote session mutations live in `opencode-session-lifecycle.ts`; this module
-// owns only transcript synchronization planning.
+// Remote session mutations live in `session/lifecycle.ts`; this module owns
+// only transcript synchronization planning.
 
 export interface SyncableTranscriptMessage {
   role: string;

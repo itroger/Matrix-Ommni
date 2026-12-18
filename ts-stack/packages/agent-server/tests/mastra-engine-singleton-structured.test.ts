@@ -7,21 +7,20 @@ import { InMemoryStore } from "@mastra/core/storage";
 import { Memory } from "@mastra/memory";
 import { loadCoreConfig, ModelRouter, resolveModelProfile } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import { OpenCode } from "@opencode/client";
-import { Service } from "@opencode/client/service";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
-import type { CodingExecutor } from "../src/engines/coding-executor.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
-import { listOpencodeSkills } from "../src/engines/opencode-capabilities.ts";
-import { removeRemoteSession } from "../src/engines/opencode-session-lifecycle.ts";
-import {
-  type OpenCodeTurnDispatch,
-  runEphemeralOpenCodeDispatch,
-} from "../src/engines/opencode-turn-runner.ts";
 import {
   createSkill,
   MatrixChatWorkspaceEngine,
 } from "../src/mastra/workspace/mastra-workspace.ts";
+import { listOpencodeSkills } from "../src/opencode/client/capabilities.ts";
+import { OpenCode, Service } from "../src/opencode/client/sdk.ts";
+import type { CodingExecutor } from "../src/opencode/execution/coding-executor.ts";
+import {
+  type OpenCodeTurnDispatch,
+  runEphemeralOpenCodeDispatch,
+} from "../src/opencode/execution/turn-runner.ts";
+import { removeRemoteSession } from "../src/opencode/session/lifecycle.ts";
 
 interface MockCallRecord {
   modelId: string;

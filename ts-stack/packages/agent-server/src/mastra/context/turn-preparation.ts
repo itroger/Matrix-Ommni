@@ -7,8 +7,8 @@ import type {
 } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import type { UserContent } from "ai";
-import type { CodingExecutor } from "../../engines/coding-executor.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
+import type { CodingExecutor } from "../../opencode/execution/coding-executor.ts";
 import { buildUserContentWithAttachments } from "../adapters/message-adapter.ts";
 import type { MatrixChatAgent } from "../agents/chat-agent.ts";
 import {

@@ -7,10 +7,10 @@ import {
 import type { Message, Session } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
 import { Pool } from "pg";
-import { bridgeMessageId, MemoryBridge } from "../src/bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../src/bus/sse-bus.ts";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 import type { MatrixMemoryEngine } from "../src/mastra/memory/mastra-memory.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
+import { bridgeMessageId, MemoryBridge } from "../src/opencode/session/memory-bridge.ts";
 import { registerSessionRoutes } from "../src/routes/core/session-routes.ts";
 
 interface StoredEngineNote {

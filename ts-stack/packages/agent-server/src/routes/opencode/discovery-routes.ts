@@ -2,11 +2,8 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isSensitiveFilePath } from "@matrix-agent/core-infra";
 import type { Hono } from "hono";
 import { checkedFile } from "../../mastra/workspace/coding-policy.ts";
-import {
-  classifyOpenCodeErrorStatus,
-  isSafeRelativeSkillPath,
-  type OpenCodeRouteContext,
-} from "./shared.ts";
+import { classifyOpenCodeErrorStatus } from "../../opencode/client/error-status.ts";
+import { isSafeRelativeSkillPath, type OpenCodeRouteContext } from "./shared.ts";
 
 /** OpenCode command, skill, and reference discovery endpoints. */
 export function registerOpenCodeDiscoveryRoutes(

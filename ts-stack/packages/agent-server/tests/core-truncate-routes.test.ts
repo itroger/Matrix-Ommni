@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
-import { planTranscriptTruncationSync } from "../src/engines/opencode-session-sync.ts";
+import { planTranscriptTruncationSync } from "../src/opencode/session/sync.ts";
 import { registerCoreRoutes } from "../src/routes/core-routes.ts";
 
 function buildApp(options?: {

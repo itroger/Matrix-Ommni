@@ -5,9 +5,10 @@ import {
   projectRoot,
   withApprovedProjectWrite,
 } from "../../mastra/workspace/coding-policy.ts";
+import { classifyOpenCodeErrorStatus } from "../../opencode/client/error-status.ts";
 import { openCodeCommandTurnIntent, openCodeSkillResumeTurnIntent } from "../../turns/intent.ts";
 import { readJsonBody, validateAttachments } from "../request-validation.ts";
-import { classifyOpenCodeErrorStatus, type OpenCodeRouteContext } from "./shared.ts";
+import type { OpenCodeRouteContext } from "./shared.ts";
 
 /** Session-scoped OpenCode native actions (`session.command`, `session.skill`). */
 export function registerOpenCodeActionRoutes(

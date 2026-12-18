@@ -1,13 +1,13 @@
 import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { SendMessageRequestSchema, TruncateSessionRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
-import type { MemoryBridge } from "../../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
-import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
-import { planTranscriptTruncationSync } from "../../engines/opencode-session-sync.ts";
 import type { MatrixMemoryEngine } from "../../mastra/memory/mastra-memory.ts";
 import { resolveMastraThreadId } from "../../mastra/memory/memory-thread.ts";
 import { projectRoot, withProjectWrite } from "../../mastra/workspace/coding-policy.ts";
+import type { OpenCodeV2Engine } from "../../opencode/execution/engine.ts";
+import type { MemoryBridge } from "../../opencode/session/memory-bridge.ts";
+import { planTranscriptTruncationSync } from "../../opencode/session/sync.ts";
 import { routeTurn } from "../../turns/intent.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../../turns/turn-queue.ts";
 import {

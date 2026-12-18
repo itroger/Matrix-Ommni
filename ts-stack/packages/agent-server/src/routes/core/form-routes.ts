@@ -1,7 +1,7 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { CancelFormRequestSchema, FormReplyRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
-import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
+import type { OpenCodeV2Engine } from "../../opencode/execution/engine.ts";
 
 export interface FormRoutesDeps {
   store: MatrixPostgresStore;

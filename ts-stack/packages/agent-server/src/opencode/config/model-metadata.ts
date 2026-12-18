@@ -1,15 +1,9 @@
-/**
- * Provider model metadata helpers. The OpenAI-compatible `/models` field
- * parsing now lives in `@matrix-agent/core-infra` so model capability profiles
- * and OpenCode registration share one implementation; this module preserves
- * the existing import path and OpenCode-specific capability mapping.
- */
-export {
-  extractModelMetadata,
-  type ProviderModelMetadata,
-} from "@matrix-agent/core-infra";
-
 import type { ProviderModelMetadata } from "@matrix-agent/core-infra";
+
+/**
+ * OpenCode-specific provider capability mapping. Shared `/models` metadata
+ * parsing lives in `@matrix-agent/core-infra` (`extractModelMetadata`).
+ */
 
 /**
  * Converts provider metadata into the shape OpenCode expects when registering a
