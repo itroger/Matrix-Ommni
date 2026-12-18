@@ -21,7 +21,7 @@ export async function resolveTurnModel(
     : router.resolve(tier, session.mode, input.localModelId);
   const media = input.attachments?.some((file) => /^(image|audio)\//i.test(file.mime));
   if (media && resolved.provider === "mlx" && (await router.checkLocalVLMHealth()).ok) {
-    resolved = router.resolveVision();
+    resolved = router.resolveVision(resolved.priority, resolved.modelId);
   }
   return { tier, resolved, pupAutoImage };
 }

@@ -6,6 +6,7 @@ import {
   ModelRouter,
 } from "@matrix-agent/core-infra";
 import { ModelTierSchema } from "@matrix-agent/shared-types";
+import { resolveTurnModel } from "../src/mastra/context/model-config.ts";
 
 describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
   test("ModelTierSchema strictly excludes legacy auto tier", () => {
@@ -31,9 +32,12 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const localChatModels = chatModels.filter((m) => m.tier === "local");
     expect(localChatModels.map((m) => m.modelId)).toEqual(config.MLX_MODELS);
     expect(localChatModels.find((m) => m.default)?.modelId).toBe(config.MLX_DEFAULT_MODEL);
-    expect(router.listSelectableModels().filter((m) => m.default).map((m) => m.modelId)).toEqual([
-      config.MLX_DEFAULT_MODEL,
-    ]);
+    expect(
+      router
+        .listSelectableModels()
+        .filter((m) => m.default)
+        .map((m) => m.modelId),
+    ).toEqual([config.MLX_DEFAULT_MODEL]);
 
     const localChat = router.resolve("local", "chat");
     expect(localChat.isLocal).toBe(true);
@@ -89,7 +93,51 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(cloud.isLocal).toBe(true);
   });
 
-  test("resolveVision routes multimodal local turns to the mlx-vlm channel", () => {
+  test("only explicit image mode switches media analysis to PUP", async () => {
+    const config = loadCoreConfig({});
+    const router = new ModelRouter(config);
+    router.checkLocalVLMHealth = async () => ({ ok: true, latencyMs: 1 });
+    const session = {
+      id: "s",
+      title: "test",
+      mode: "chat",
+      modelTier: "local",
+      workspacePath: "/tmp",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    } as const;
+    const input = {
+      platform: "cli" as const,
+      content: "分析图片",
+      attachments: [{ name: "test.png", mime: "image/png", data: "YQ==" }],
+    };
+    for (const localModelId of [undefined, ...config.MLX_MODELS, config.MLX_VLM_MODEL]) {
+      const turn = await resolveTurnModel(router, session, { ...input, localModelId });
+      expect(turn.pupAutoImage).toBe(false);
+      expect(turn.resolved.provider).toBe("mlx-vlm");
+      expect(turn.resolved.modelId).toBe(
+        localModelId && localModelId !== config.MLX_VLM_MODEL
+          ? localModelId
+          : config.MLX_DEFAULT_MODEL,
+      );
+    }
+    const image = await resolveTurnModel(router, session, { ...input, turnMode: "image" });
+    expect(image.pupAutoImage).toBe(true);
+    expect(image.resolved.modelId).toBe(config.MLX_VLM_MODEL);
+  });
+
+  test("stale FLUX defaults cannot select PUP for ordinary chat or code", () => {
+    const config = loadCoreConfig({
+      MLX_DEFAULT_MODEL: "mlx-community/flux-3-image-klein-pup-4bit",
+    });
+    const router = new ModelRouter(config);
+    expect(router.resolve("local", "chat").modelId).toBe(config.MLX_MODELS[0]);
+    expect(router.resolve("local", "code", config.MLX_VLM_MODEL).modelId).toBe(
+      config.MLX_MODELS[0],
+    );
+  });
+
+  test("resolveVision routes image mode to the mlx-vlm channel", () => {
     const config = loadCoreConfig({});
     const router = new ModelRouter(config);
 
@@ -127,11 +175,10 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(vision.provider).toBe("mlx-vlm");
     expect(vision.modelId).toBe(config.MLX_VLM_MODEL);
 
-    // Explicitly passing the VLM model still routes through mlx-vlm (:8083).
+    // Older clients may still send a hidden FLUX id as a chat override.
     const resolved = router.resolve("local", "chat", config.MLX_VLM_MODEL);
-    expect(resolved.isLocal).toBe(true);
-    expect(resolved.provider).toBe("mlx-vlm");
-    expect(resolved.modelId).toBe(config.MLX_VLM_MODEL);
+    expect(resolved.provider).toBe("mlx");
+    expect(resolved.modelId).toBe(config.MLX_DEFAULT_MODEL);
 
     // Regular MLX_MODELS keep routing through the text channel.
     const text = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);

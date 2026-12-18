@@ -47,13 +47,8 @@ const EnvSchema = z.object({
         .map((s) => s.trim())
         .filter(Boolean),
     ),
-  // Local vision-language channel served by the MLX Swift VLM server (:8083,
-  // started by start-all.sh). `MLX_VLM_MODEL` (the FLUX 3 Klein PUP, a
-  // Qwen3.5-9B VLM fine-tune) backs image mode and media turns, and stays
-  // hidden from the model picker. Other MLX models stay on the text-only MLX
-  // Swift server for pure-text turns, but their turns with image/audio
-  // attachments are rerouted to this channel instead of degrading media to
-  // placeholders.
+  // The Swift VLM server loads the selected chat model for media analysis.
+  // MLX_VLM_MODEL is the dedicated image-mode prompt upsampler.
   MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
   MLX_VLM_MODEL: z.string().default("mlx-community/flux-3-image-klein-pup-4bit"),
   // Image-mode chat turns run through MLX_VLM_MODEL (the FLUX 3 Klein PUP) as

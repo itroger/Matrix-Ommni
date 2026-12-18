@@ -19,8 +19,7 @@ export function parseSkillDirectiveName(content: string): string | null {
 }
 
 /**
- * Instructions for PUP auto-image turns (MLX_VLM_MODEL explicitly selected in
- * the picker): the model acts as the FLUX 3 Klein prompt upsampler instead of
+ * In image mode the model acts as the FLUX 3 Klein prompt upsampler instead of
  * a general chat assistant, so its reply is the finished caption the image
  * model consumes. Mirrors the role `mlx_vlm.models.flux3.upsampler
  * .Flux3PromptUpsampler` plays inside `infra/mlx-imagegen/server.py`.

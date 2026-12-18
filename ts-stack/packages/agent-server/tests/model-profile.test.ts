@@ -64,7 +64,7 @@ describe("local model capability profiles", () => {
     expect(local.profile?.id).toBe(config.MLX_DEFAULT_MODEL);
     expect(local.profile?.supportsTools).toBe(true);
 
-    const vlm = router.resolve("local", "chat", config.MLX_VLM_MODEL);
+    const vlm = router.resolveVision();
     expect(vlm.provider).toBe("mlx-vlm");
     expect(vlm.profile?.supportsTools).toBe(false);
 

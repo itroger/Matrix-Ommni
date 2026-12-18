@@ -345,8 +345,7 @@ export class ModelRouter {
   /**
    * Resolves a Vercel AI SDK LanguageModelV4 for the requested tier and interaction mode.
    * When `overrideModelId` matches a configured MLX model, routes directly to it under the MLX serial queue.
-   * A model that also backs the VLM channel (`MLX_VLM_MODEL`, e.g. the FLUX 3
-   * Klein PUP) is served by the MLX Swift VLM server, not the text-only server.
+   * Ignore stale FLUX overrides outside the dedicated image-mode route.
    * Cloud turns always use the configured default DeepSeek model
    * (`DEEPSEEK_MODEL`); per-message cloud model selection has been removed.
    */
@@ -359,6 +358,7 @@ export class ModelRouter {
     const priority = options?.priority ?? this.priorityForMode(mode);
     if (
       overrideModelId &&
+      this.isSelectableLocalModel(overrideModelId) &&
       (this.registry.textModels.includes(overrideModelId) ||
         overrideModelId === this.config.MLX_VLM_MODEL)
     ) {
@@ -380,7 +380,11 @@ export class ModelRouter {
 
     // Both chat and code default to MLX_DEFAULT_MODEL; MLX_FAST_MODEL is only
     // a lighter-weight option in the picker.
-    return this.localModel(this.config.MLX_DEFAULT_MODEL, priority);
+    const defaultId = this.config.MLX_DEFAULT_MODEL;
+    if (this.isSelectableLocalModel(defaultId)) return this.localModel(defaultId, priority);
+    const fallback = this.listLocalModels()[0];
+    if (!fallback) throw new Error("请配置非 FLUX 的本地对话模型");
+    return this.localModel(fallback.id, priority);
   }
 
   private localModel(
@@ -406,14 +410,6 @@ export class ModelRouter {
     };
   }
 
-  /**
-   * Resolves a model served by the local vision-language channel
-   * (MLX Swift VLM server, :8083). Callers:
-   * - Image mode and local text-model turns that carry image/audio
-   *   attachments (`resolveVision()`); pure-text turns stay on the text server.
-   * - `resolve()` when a client explicitly passes `MLX_VLM_MODEL` (the
-   *   FLUX 3 Klein PUP), even though it is hidden from the model picker.
-   */
   private vlmModel(modelId: string, priority: QueuePriority = "interactive-chat"): ResolvedModel {
     return {
       provider: "mlx-vlm",
@@ -434,15 +430,12 @@ export class ModelRouter {
     };
   }
 
-  /**
-   * Resolves the local vision-language model (`MLX_VLM_MODEL` via
-   * MLX Swift VLM server, :8083) for local turns that carry image/audio
-   * attachments. The text server cannot accept those parts, so multimodal
-   * local turns are routed to the VLM channel instead of degrading to text
-   * placeholders. Falls back to the text model when VLM is unavailable.
-   */
-  resolveVision(priority: QueuePriority = "interactive-chat"): ResolvedModel {
-    return this.vlmModel(this.config.MLX_VLM_MODEL, priority);
+  /** Media analysis keeps the selected model. Only image mode uses the default PUP. */
+  resolveVision(
+    priority: QueuePriority = "interactive-chat",
+    modelId = this.config.MLX_VLM_MODEL,
+  ): ResolvedModel {
+    return this.vlmModel(modelId, priority);
   }
 
   private overridesFor(modelId: string): ModelProfileOverrides | undefined {

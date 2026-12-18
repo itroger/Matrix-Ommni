@@ -9,6 +9,8 @@
 | 嵌入 | 8081 | `MLX_EMBEDDING_MODEL`、`EMBEDDING_BASE_URL` | `./infra/scripts/restart-embeddings.sh` |
 | 图片生成与编辑 | 8082 | `MLX_IMAGE_UPSAMPLE`、`MLX_IMAGE_PUP_KEEP` | `./infra/scripts/restart-imagegen.sh` |
 
+本地对话上传图片或音频时，视觉服务（8083）加载当前选择的模型，未指定时使用默认对话模型。请选择支持相应输入的模型。只有显式选择「图片」模式时，才使用 `MLX_VLM_MODEL`（默认 FLUX 3 Klein PUP）扩写提示词。
+
 ## 模型注册与统一内存
 
 调用 `GET /health` 可查看 `services.modelRegistry`。每个条目由服务类型 `kind` 和 `modelId` 标识。注册中心复用 [ModelRouter](../ts-stack/packages/core-infra/src/llm/model-router.ts) 的能力档案，列出能力、上下文窗口、端点、量化方式、估算内存和切换策略。量化方式从型号推断。内存按工作负载下限和可识别的参数量、位宽估算，实际峰值还受上下文、图像尺寸和系统负载影响。
