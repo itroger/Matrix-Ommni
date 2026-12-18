@@ -256,6 +256,16 @@ function QuestionStatusIcon({ selected, multiple }: { selected: boolean; multipl
   );
 }
 
+function keyQuestions(questions: QuestionItem[]): Array<{ key: string; item: QuestionItem }> {
+  const seen = new Map<string, number>();
+  return questions.map((item) => {
+    const base = JSON.stringify([item.header ?? "", item.question]);
+    const occurrence = (seen.get(base) ?? 0) + 1;
+    seen.set(base, occurrence);
+    return { key: JSON.stringify([item.header ?? "", item.question, occurrence]), item };
+  });
+}
+
 export function QuestionCard({ part }: { part: ToolPart }) {
   const [open, setOpen] = useState(true);
   const questions = extractQuestions(part.args);
@@ -264,6 +274,7 @@ export function QuestionCard({ part }: { part: ToolPart }) {
   const atoms = answerAtoms(part.result);
   if (questions.length === 0) return null;
 
+  const keyedQuestions = keyQuestions(questions);
   const running = part.status === "running";
   const failed = part.status === "error";
   const title = running ? "等待你的回答" : failed ? "提问已取消" : "提问与回答";
@@ -348,9 +359,9 @@ export function QuestionCard({ part }: { part: ToolPart }) {
 
       {open && (
         <div className="space-y-4 px-4 py-3.5">
-          {questions.map((q, qi) => (
+          {keyedQuestions.map(({ key, item: q }, qi) => (
             <div
-              key={`${q.header ?? ""}-${q.question}`}
+              key={key}
               className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}
             >
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">

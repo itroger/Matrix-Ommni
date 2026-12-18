@@ -67,6 +67,14 @@ export interface ComposerProps {
   onPickWorkspace?: () => Promise<{ path: string | null; cancelled: boolean }>;
 }
 
+interface ComposerAttachment extends ChatAttachment {
+  clientId: string;
+}
+
+function toChatAttachment({ name, mime, data, size }: ComposerAttachment): ChatAttachment {
+  return { name, mime, data, ...(size !== undefined ? { size } : {}) };
+}
+
 function autoResize(el: HTMLTextAreaElement, max: number) {
   el.style.height = "auto";
   el.style.height = `${Math.min(el.scrollHeight, max)}px`;
@@ -105,8 +113,9 @@ export const Composer = memo(function Composer({
   onPickWorkspace,
 }: ComposerProps) {
   const [draft, setDraft] = useState("");
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const attachmentSeqRef = useRef(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const turnMode = useOmniWorkbenchStore((s) => s.turnMode);
   const phase = useOmniWorkbenchStore((s) =>
@@ -365,7 +374,7 @@ export const Composer = memo(function Composer({
       voiceBaseRef.current = "";
       setVoicePreview(null);
     }
-    const outgoing = attachments;
+    const outgoing = attachments.map(toChatAttachment);
     setDraft("");
     setSelectedChatSkill(null);
     setSelectedCodeTags([]);
@@ -404,7 +413,7 @@ export const Composer = memo(function Composer({
     await onSend(finalText, outgoing.length > 0 ? outgoing : undefined);
   };
 
-  const readFileAsAttachment = (file: File): Promise<ChatAttachment> =>
+  const readFileAsAttachment = (file: File): Promise<ComposerAttachment> =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(reader.error ?? new Error("读取附件失败"));
@@ -415,7 +424,9 @@ export const Composer = memo(function Composer({
           reject(new Error("附件编码失败"));
           return;
         }
+        attachmentSeqRef.current += 1;
         resolve({
+          clientId: `attachment-${attachmentSeqRef.current}`,
           name: file.name,
           mime: file.type || "application/octet-stream",
           data: result.slice(comma + 1),
@@ -430,7 +441,7 @@ export const Composer = memo(function Composer({
     setAttachmentError(null);
     const existingSize = attachments.reduce((sum, item) => sum + (item.size ?? 0), 0);
     let total = existingSize;
-    const next: ChatAttachment[] = [];
+    const next: ComposerAttachment[] = [];
     for (const file of Array.from(files)) {
       if (attachments.length + next.length >= 10) {
         setAttachmentError("最多附加 10 个文件");
@@ -457,8 +468,8 @@ export const Composer = memo(function Composer({
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const removeAttachment = (index: number) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== index));
+  const removeAttachment = (clientId: string) => {
+    setAttachments((prev) => prev.filter((item) => item.clientId !== clientId));
   };
 
   const formatSize = (bytes = 0) =>
@@ -469,13 +480,12 @@ export const Composer = memo(function Composer({
   const attachmentBar =
     attachments.length > 0 || attachmentError || voice.error ? (
       <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
-        {attachments.map((attachment, index) => {
+        {attachments.map((attachment) => {
           const isImage =
             attachment.mime.startsWith("image/") && !attachment.mime.toLowerCase().includes("svg");
           return (
             <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: attachments are append-only and stateless
-              key={`${attachment.name}-${index}`}
+              key={attachment.clientId}
               className="group/att relative flex h-12 min-w-0 max-w-full items-center gap-2 rounded-xl border border-border bg-sidebar/70 pr-3 pl-1 text-ink-muted sm:max-w-[220px]"
               title={attachment.name}
             >
@@ -498,7 +508,7 @@ export const Composer = memo(function Composer({
               </span>
               <button
                 type="button"
-                onClick={() => removeAttachment(index)}
+                onClick={() => removeAttachment(attachment.clientId)}
                 className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface text-ink-dim opacity-100 shadow-sm transition-opacity md:opacity-0 md:group-hover/att:opacity-100 focus:opacity-100 hover:text-crimson cursor-pointer"
                 aria-label={`移除附件 ${attachment.name}`}
               >

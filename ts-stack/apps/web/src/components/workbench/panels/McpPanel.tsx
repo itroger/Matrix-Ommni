@@ -1,4 +1,4 @@
-import type { MCPToolSummary, OmniClient, TranscriptEntry } from "@matrix-agent/client-sdk";
+import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { toolsFromParts } from "@matrix-agent/client-sdk";
 import { RefreshIcon, TerminalIcon } from "@matrix-agent/markdown-renderer";
 import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
@@ -34,21 +34,21 @@ export function McpPanel({
   });
   const servers = serversQuery.isPending ? null : (serversQuery.data ?? []);
 
-  // Tool-call usage for the active transcript. Subscribe to a compact string
-  // key of tool names/statuses so per-token text/reasoning SSE deltas never
-  // re-render McpPanel or re-run aggregateToolUsage.
+  // Tool-call usage for the active transcript. Subscribe to a compact serialized
+  // list of tool names/statuses so per-token text/reasoning SSE deltas never
+  // re-render McpPanel or recompute aggregateToolUsage.
   const toolUsageKey = useOmniWorkbenchStore((s) => {
-    let key = "";
+    const events: ToolUsageEvent[] = [];
     for (const entry of s.transcript) {
       for (const tool of toolsFromParts(entry.parts)) {
-        key += `${tool.toolName}:${tool.status};`;
+        events.push([tool.toolName, tool.status]);
       }
     }
-    return key;
+    return JSON.stringify(events);
   });
   const toolUsage = useMemo(() => {
-    void toolUsageKey;
-    return aggregateToolUsage(useOmniWorkbenchStore.getState().transcript);
+    const events = JSON.parse(toolUsageKey) as ToolUsageEvent[];
+    return aggregateToolUsage(events);
   }, [toolUsageKey]);
   void mode;
 
@@ -225,21 +225,21 @@ interface ToolUsageSummary {
   failed: number;
 }
 
-function aggregateToolUsage(transcript: TranscriptEntry[]): ToolUsageSummary[] {
+type ToolUsageEvent = [name: string, status: "running" | "success" | "error"];
+
+function aggregateToolUsage(events: ToolUsageEvent[]): ToolUsageSummary[] {
   const map = new Map<string, ToolUsageSummary>();
-  for (const entry of transcript) {
-    for (const tool of toolsFromParts(entry.parts)) {
-      const summary = map.get(tool.toolName) ?? {
-        name: tool.toolName,
-        running: 0,
-        success: 0,
-        failed: 0,
-      };
-      if (tool.status === "running") summary.running += 1;
-      else if (tool.status === "success") summary.success += 1;
-      else summary.failed += 1;
-      map.set(tool.toolName, summary);
-    }
+  for (const [name, status] of events) {
+    const summary = map.get(name) ?? {
+      name,
+      running: 0,
+      success: 0,
+      failed: 0,
+    };
+    if (status === "running") summary.running += 1;
+    else if (status === "success") summary.success += 1;
+    else summary.failed += 1;
+    map.set(name, summary);
   }
   return [...map.values()].sort(
     (a, b) => b.running + b.success + b.failed - (a.running + a.success + a.failed),

@@ -268,6 +268,7 @@ export function TranscriptView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [showJump, setShowJump] = useState(false);
   const lastUserIdRef = useRef<string | undefined>(undefined);
+  const pendingFormId = pendingForm?.id;
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingText, setEditingText] = useState("");
 
@@ -297,7 +298,6 @@ export function TranscriptView({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    void pendingForm?.id;
     // Always jump to the bottom when the user sends a new message.
     const lastUser = [...entries].reverse().find((e) => e.role === "user");
     const userJustSent = lastUser && lastUser.id !== lastUserIdRef.current;
@@ -307,8 +307,11 @@ export function TranscriptView({
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
     if (!nearBottom && !userJustSent) return;
     const streaming = entries[entries.length - 1]?.streaming ?? false;
-    el.scrollTo({ top: el.scrollHeight, behavior: streaming ? "auto" : "smooth" });
-  }, [entries, pendingForm?.id]);
+    // An inline question form changes the transcript height below the last
+    // entry; land on it immediately rather than animating past the new card.
+    const behavior = streaming || pendingFormId !== undefined ? "auto" : "smooth";
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  }, [entries, pendingFormId]);
 
   const handleScroll = () => {
     const el = scrollRef.current;

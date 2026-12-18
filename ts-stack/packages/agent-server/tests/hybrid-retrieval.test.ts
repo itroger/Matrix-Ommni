@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { RagSearchResult } from "@matrix-agent/core-infra";
 import {
   extractQuerySignals,
+  fuseDualPathRRF,
   fuseVectorAndLexicalRRF,
   scoreLexicalCandidate,
 } from "../src/mastra/rag/hybrid-retrieval.ts";
@@ -126,5 +127,28 @@ describe("RAG hybrid retrieval (vector + lexical/code/path RRF)", () => {
     const fused = fuseVectorAndLexicalRRF([b, a], "completely different semantic concept");
     expect(fused.map((r) => r.chunkId)).toEqual(["a", "b"]);
     expect(fused[0]?.similarity).toBe(0.91);
+  });
+
+  test("maps vector and lexical ranks deterministically with similarity tie-breaks", () => {
+    const vectorSorted = makeHit("v1", "docs/a.md", "Alpha", "vector leader", 0.9);
+    const vectorTie = makeHit("v2", "docs/b.md", "Beta", "same dense score", 0.8);
+    const lexicalFirst = makeHit("l1", "src/rag/mastra-rag.ts", "mastra-rag.ts", "MLX_QUEUE_TIMEOUT", 0.7);
+    const lexicalSecond = makeHit("l2", "src/rag/other.ts", "other.ts", "MLX_QUEUE_TIMEOUT", 0.6);
+
+    const fused = fuseDualPathRRF(
+      [vectorTie, vectorSorted],
+      [lexicalSecond, lexicalFirst],
+      "src/rag/mastra-rag.ts MLX_QUEUE_TIMEOUT",
+      { minSimilarity: 0 },
+    );
+    expect(fused.length).toBe(4);
+    const meta = (id: string) =>
+      fused.find((item) => item.chunkId === id)?.metadata.hybrid as
+        | { vectorRank: number | null; lexicalRank: number | null }
+        | undefined;
+    expect(meta("v1")?.vectorRank).toBe(1);
+    expect(meta("v2")?.vectorRank).toBe(2);
+    expect(meta("l1")?.lexicalRank).toBe(1);
+    expect(meta("l2")?.lexicalRank).toBe(2);
   });
 });

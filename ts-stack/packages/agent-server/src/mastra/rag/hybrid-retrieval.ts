@@ -182,6 +182,38 @@ export interface HybridFusionOptions {
   minSimilarity?: number;
 }
 
+type RankableResult = Pick<RagSearchResult, "chunkId" | "similarity">;
+
+/** Orders candidates by descending dense-vector similarity without mutating input. */
+function sortBySimilarityDesc<T extends RankableResult>(items: T[]): T[] {
+  return [...items].sort((a, b) => b.similarity - a.similarity);
+}
+
+/** Maps each ordered candidate to its 1-based rank by stable chunk id. */
+function buildRankMap(items: RankableResult[]): Map<string, number> {
+  const ranks = new Map<string, number>();
+  items.forEach((item, index) => {
+    ranks.set(item.chunkId, index + 1);
+  });
+  return ranks;
+}
+
+/**
+ * Orders lexical candidates by lexical score (desc), breaking ties by vector
+ * similarity, and maps each chunk id to its 1-based lexical rank.
+ */
+function rankLexicalCandidates(
+  items: RagSearchResult[],
+  lexicalScores: Map<string, number>,
+): Map<string, number> {
+  const byLexical = [...items].sort((a, b) => {
+    const diff = (lexicalScores.get(b.chunkId) ?? 0) - (lexicalScores.get(a.chunkId) ?? 0);
+    if (diff !== 0) return diff;
+    return b.similarity - a.similarity;
+  });
+  return buildRankMap(byLexical);
+}
+
 /**
  * Deduplicates near-identical chunks (same document + normalized content prefix)
  * and fuses dense vector ranking with lexical/code/path ranking via Reciprocal
@@ -213,26 +245,14 @@ export function fuseVectorAndLexicalRRF(
   const lexicalWeight = options?.lexicalWeight ?? 0.45;
 
   // Vector ranking (descending by dense vector similarity)
-  const byVector = [...unique].sort((a, b) => b.similarity - a.similarity);
-  const vectorRank = new Map<string, number>();
-  byVector.forEach((item, idx) => {
-    vectorRank.set(item.chunkId, idx + 1);
-  });
+  const vectorRank = buildRankMap(sortBySimilarityDesc(unique));
 
   // Lexical + code + path ranking
   const lexicalScores = new Map<string, number>();
   for (const item of unique) {
     lexicalScores.set(item.chunkId, scoreLexicalCandidate(item, signals));
   }
-  const byLexical = [...unique].sort((a, b) => {
-    const diff = (lexicalScores.get(b.chunkId) ?? 0) - (lexicalScores.get(a.chunkId) ?? 0);
-    if (diff !== 0) return diff;
-    return b.similarity - a.similarity;
-  });
-  const lexicalRank = new Map<string, number>();
-  byLexical.forEach((item, idx) => {
-    lexicalRank.set(item.chunkId, idx + 1);
-  });
+  const lexicalRank = rankLexicalCandidates(unique, lexicalScores);
 
   // Compute RRF scores and normalize onto [0, 1] relative to theoretical max RRF
   const maxRrf = (vectorWeight + lexicalWeight) / (k + 1);
@@ -370,11 +390,7 @@ export function fuseDualPathRRF(
     }
   }
 
-  const byVector = [...uniqueVector].sort((a, b) => b.similarity - a.similarity);
-  const vectorRank = new Map<string, number>();
-  byVector.forEach((item, idx) => {
-    vectorRank.set(item.chunkId, idx + 1);
-  });
+  const vectorRank = buildRankMap(sortBySimilarityDesc(uniqueVector));
 
   const lexicalScores = new Map<string, number>();
   for (const item of uniqueLexical) {
@@ -386,15 +402,7 @@ export function fuseDualPathRRF(
       typeof metaHybrid?.lexicalScore === "number" ? metaHybrid.lexicalScore : item.similarity;
     lexicalScores.set(item.chunkId, Math.max(provided, scoreLexicalCandidate(item, signals)));
   }
-  const byLexical = [...uniqueLexical].sort((a, b) => {
-    const diff = (lexicalScores.get(b.chunkId) ?? 0) - (lexicalScores.get(a.chunkId) ?? 0);
-    if (diff !== 0) return diff;
-    return b.similarity - a.similarity;
-  });
-  const lexicalRank = new Map<string, number>();
-  byLexical.forEach((item, idx) => {
-    lexicalRank.set(item.chunkId, idx + 1);
-  });
+  const lexicalRank = rankLexicalCandidates(uniqueLexical, lexicalScores);
 
   const fused = Array.from(byId.values()).map((item): RagSearchResult => {
     const vRank = vectorRank.get(item.chunkId);

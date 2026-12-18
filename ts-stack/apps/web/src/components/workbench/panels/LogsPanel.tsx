@@ -44,6 +44,7 @@ export function LogsPanel({ client }: { client: OmniClient }) {
     refetchInterval: autoRefresh && selectedStream ? LOG_AUTO_REFRESH_MS : false,
   });
   const tail = tailQuery.data ?? null;
+  const tailContent = tail?.content;
   const loading =
     catalogQuery.isPending || (selectedStream !== null && tailQuery.isPending && !tail);
   const error = catalogQuery.error ?? tailQuery.error;
@@ -51,9 +52,9 @@ export function LogsPanel({ client }: { client: OmniClient }) {
   // Follow mode: keep the viewport pinned to the newest lines.
   useEffect(() => {
     const el = preRef.current;
-    void tail?.content;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [tail?.content]);
+    if (!el || tailContent === undefined) return;
+    el.scrollTop = el.scrollHeight;
+  }, [tailContent]);
 
   const refresh = () => {
     void catalogQuery.refetch();

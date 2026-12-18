@@ -126,19 +126,24 @@ export const UserTurnRow = memo(function UserTurnRow({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editingTextLengthRef = useRef(editingText.length);
   editingTextLengthRef.current = editingText.length;
+  const focusedEntryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!isEditing) return;
+    if (!isEditing) {
+      focusedEntryIdRef.current = null;
+      return;
+    }
     const el = textareaRef.current;
     if (!el) return;
-    void entryId;
+    // Fire when the edit card opens or switches entries — NOT on every keystroke
+    // (that would reset the caret on each keypress).
+    if (focusedEntryIdRef.current === entryId) return;
+    focusedEntryIdRef.current = entryId;
     el.focus();
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
     const cursor = editingTextLengthRef.current;
     el.setSelectionRange(cursor, cursor);
-    // Fire once when the edit card mounts — NOT on every keystroke
-    // (editingText changes would reset the caret on each keypress).
   }, [isEditing, entryId]);
 
   if (isEditing) {

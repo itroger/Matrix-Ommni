@@ -39,8 +39,11 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
   const editing = tool.toolName?.toLowerCase() === "image.edit";
   const running = tool.status === "running";
   const failed = tool.status === "error" || tool.status === "failed";
-  const [loaded, setLoaded] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const imageDataUrl = image?.dataUrl;
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const loaded = imageDataUrl !== undefined && loadedSrc === imageDataUrl;
+  const loadFailed = imageDataUrl !== undefined && failedSrc === imageDataUrl;
   const [fullscreen, setFullscreen] = useState(false);
   const argsDimensions = imageDimensions(tool);
   const width = image?.width || argsDimensions.width;
@@ -50,12 +53,6 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
     tool.startedAtMs && tool.completedAtMs
       ? formatDuration(tool.completedAtMs - tool.startedAtMs)
       : "";
-
-  useEffect(() => {
-    void image?.dataUrl;
-    setLoaded(false);
-    setLoadFailed(false);
-  }, [image?.dataUrl]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -156,8 +153,8 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
               loading="lazy"
               width={width || undefined}
               height={height || undefined}
-              onLoad={() => setLoaded(true)}
-              onError={() => setLoadFailed(true)}
+              onLoad={() => setLoadedSrc(imageDataUrl ?? null)}
+              onError={() => setFailedSrc(imageDataUrl ?? null)}
               className={cn(
                 "block h-auto w-full transition-opacity duration-500",
                 loaded ? "opacity-100" : "opacity-0",
