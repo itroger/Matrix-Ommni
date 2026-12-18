@@ -8,7 +8,7 @@ import {
   MATRIX_RAG_INDEX_NAME,
   MATRIX_RAG_LOCAL_HASH_INDEX_NAME,
   MatrixRagEngine,
-} from "../src/rag/mastra-rag.ts";
+} from "../src/mastra/rag/mastra-rag.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 describe("EmbeddingProvider — MLX Swift embeddings local endpoint", () => {

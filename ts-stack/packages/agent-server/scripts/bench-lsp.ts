@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLookup } from "../src/workspace/lsp.ts";
+import { createLookup } from "../src/mastra/workspace/lsp.ts";
 
 const root = mkdtempSync(join(tmpdir(), "matrix-bench-"));
 try {

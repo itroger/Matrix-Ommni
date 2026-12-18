@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
-import { MatrixMCPHub, parseExternalMCPServersEnv } from "../src/mcp/mastra-mcp.ts";
+import { MatrixMCPHub, parseExternalMCPServersEnv } from "../src/mastra/mcp/mastra-mcp.ts";
 import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
 
 async function run(command: string[], cwd: string): Promise<void> {

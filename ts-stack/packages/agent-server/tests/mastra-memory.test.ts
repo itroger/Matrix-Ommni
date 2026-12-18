@@ -28,7 +28,7 @@ import {
   MatrixPgVector,
   MatrixTokenLimiter,
   resolveMastraThreadId,
-} from "../src/memory/mastra-memory.ts";
+} from "../src/mastra/memory/mastra-memory.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 /**

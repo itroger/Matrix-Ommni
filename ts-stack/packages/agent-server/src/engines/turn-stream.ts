@@ -5,7 +5,7 @@ import type {
   MastraTurnStreamAdapter,
   PendingToolApproval,
 } from "../mastra/adapters/stream-adapter.ts";
-import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMCPHub } from "../mastra/mcp/mastra-mcp.ts";
 
 export interface StreamSmoothingOptions {
   delayInMs: number;

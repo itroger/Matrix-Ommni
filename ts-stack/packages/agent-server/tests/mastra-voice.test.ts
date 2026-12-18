@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { OpenAIRealtimeVoice } from "@mastra/voice-openai-realtime";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
+import { MatrixVoiceEngine, streamToBuffer } from "../src/mastra/voice/mastra-voice.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
-import { MatrixVoiceEngine, streamToBuffer } from "../src/voice/mastra-voice.ts";
 
 describe("MatrixVoiceEngine (@mastra/voice-openai + @mastra/voice-openai-realtime)", () => {
   test("transcribe() and synthesize() route through CompositeVoice and @mastra/voice-openai", async () => {

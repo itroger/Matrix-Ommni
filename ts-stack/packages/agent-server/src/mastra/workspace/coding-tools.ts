@@ -12,7 +12,7 @@ import {
 import type { CodeDiffPayload } from "@matrix-agent/shared-types";
 import { createTwoFilesPatch } from "diff";
 import { z } from "zod";
-import type { ApprovalGate } from "../approval/gate.ts";
+import type { ApprovalGate } from "../../approval/gate.ts";
 import { checkedDirectory, checkedFile, withApprovedProjectWrite } from "./coding-policy.ts";
 import { lspTool } from "./lsp.ts";
 import { structureTool } from "./structure.ts";

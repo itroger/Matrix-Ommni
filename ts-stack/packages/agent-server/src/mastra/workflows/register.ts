@@ -1,6 +1,6 @@
 import { Agent } from "@mastra/core/agent";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
-import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
+import { createTypedRequestContext } from "../context/turn-context.ts";
 import { createContextCollectorSubWorkflow } from "./context-collector.ts";
 import { createDailyBriefingWorkflow } from "./daily-briefing.ts";
 import { createIterativeResearchWorkflow } from "./iterative-research.ts";

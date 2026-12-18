@@ -14,8 +14,8 @@ import type {
 import type { UserContent } from "ai";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import { ensureAssistantParts } from "../../engines/assistant-parts.ts";
-import type { GuardrailTripwireInfo } from "../../guardrails/mastra-guardrails.ts";
 import type { StructuredOutputUsage } from "../context/turn-context.ts";
+import type { GuardrailTripwireInfo } from "../processors/mastra-guardrails.ts";
 import type { CollectedFile, CollectedSource } from "./stream-adapter.ts";
 
 /** Hard cap on decoded textual attachment content injected into a prompt. */

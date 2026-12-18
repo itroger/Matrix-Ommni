@@ -8,8 +8,8 @@ import type {
 } from "@matrix-agent/shared-types";
 import type { OpenCodeClient } from "@opencode/client";
 
-import { filterWorkspaceEntries } from "../workspace/coding-policy.ts";
-import { encodeBytesForJson } from "../workspace/file-encoding.ts";
+import { filterWorkspaceEntries } from "../mastra/workspace/coding-policy.ts";
+import { encodeBytesForJson } from "../mastra/workspace/file-encoding.ts";
 
 export { encodeBytesForJson };
 

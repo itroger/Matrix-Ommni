@@ -14,7 +14,7 @@ import { z } from "zod";
  * module contains no model calls and never writes to production databases.
  */
 
-const DATASET_DIR = resolve(import.meta.dir, "../../../../evals");
+const DATASET_DIR = resolve(import.meta.dir, "../../../../../evals");
 
 export const LocalModelExpectedSchema = z.object({
   containsAll: z.array(z.string()).optional(),

@@ -4,8 +4,8 @@ import type { CoreConfig, ResolvedModel } from "@matrix-agent/core-infra";
 import type { ClientPlatform, ModelTier, Session } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { ApprovalGate } from "../approval/gate.ts";
-import { withApprovedProjectWrite } from "../workspace/coding-policy.ts";
-import { LIGHTWEIGHT_CODING_LIMITS } from "../workspace/coding-tools.ts";
+import { withApprovedProjectWrite } from "../mastra/workspace/coding-policy.ts";
+import { LIGHTWEIGHT_CODING_LIMITS } from "../mastra/workspace/coding-tools.ts";
 import type { CodingExecutor } from "./coding-executor.ts";
 import type { TurnDeadline } from "./turn-deadline.ts";
 

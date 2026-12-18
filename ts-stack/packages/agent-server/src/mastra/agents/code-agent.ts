@@ -3,11 +3,11 @@ import { createCodingAgent } from "@mastra/core/coding-agent";
 import type { Tool } from "@mastra/core/tools";
 import type { CoreConfig, ModelRouter, ResolvedModel } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
-import type { MatrixGuardrailsEngine } from "../../guardrails/mastra-guardrails.ts";
-import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
-import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
 import type { ContextBudget } from "../context/context-budget.ts";
 import { resolveTurnCapabilityProfile, resolveTurnModelSettings } from "../context/model-config.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import type { MatrixGuardrailsEngine } from "../processors/mastra-guardrails.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 
 export interface MatrixCodingAgentDeps {
   config: CoreConfig;

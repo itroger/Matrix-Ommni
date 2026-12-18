@@ -36,7 +36,7 @@ const DEFAULT_SECRET_RULES: RegexRule[] = [
   },
 ];
 
-export { extractGuardrailMessageText } from "../mastra/adapters/message-adapter.ts";
+export { extractGuardrailMessageText } from "../adapters/message-adapter.ts";
 
 function resolveRegexRules(args: {
   settings: ResolvedGuardrailSettings;

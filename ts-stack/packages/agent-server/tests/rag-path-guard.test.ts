@@ -7,7 +7,7 @@ import {
   loadCoreConfig,
   type MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
-import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
+import { MatrixRagEngine } from "../src/mastra/rag/mastra-rag.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 describe("RAG ingest path guard", () => {

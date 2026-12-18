@@ -1,7 +1,7 @@
 import { NetworkRunRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
-import type { MatrixAgentNetworkEngine } from "../../network/mastra-network.ts";
-import { listNetworkSpecialists } from "../../network/network-types.ts";
+import type { MatrixAgentNetworkEngine } from "../../mastra/network/mastra-network.ts";
+import { listNetworkSpecialists } from "../../mastra/network/network-types.ts";
 
 export interface NetworkRoutesDeps {
   networkEngine: MatrixAgentNetworkEngine;

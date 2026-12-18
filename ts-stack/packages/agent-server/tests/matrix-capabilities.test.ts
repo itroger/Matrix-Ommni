@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
 import { OmniClient } from "../../client-sdk/src/index.ts";
+import { expandCapabilities } from "../src/mastra/workspace/capabilities.ts";
 import { registerCapabilityRoutes } from "../src/routes/capability-routes.ts";
-import { expandCapabilities } from "../src/workspace/capabilities.ts";
 
 let root: string;
 let app: Hono;

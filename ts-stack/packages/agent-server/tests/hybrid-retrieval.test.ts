@@ -4,7 +4,7 @@ import {
   extractQuerySignals,
   fuseVectorAndLexicalRRF,
   scoreLexicalCandidate,
-} from "../src/rag/hybrid-retrieval.ts";
+} from "../src/mastra/rag/hybrid-retrieval.ts";
 
 function makeHit(
   id: string,

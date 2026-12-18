@@ -8,7 +8,7 @@ import type {
 import type { Hono } from "hono";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
-import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
+import type { MatrixMCPHub } from "../../mastra/mcp/mastra-mcp.ts";
 
 export interface HealthRoutesDeps {
   config: CoreConfig;

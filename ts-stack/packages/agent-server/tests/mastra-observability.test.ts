@@ -9,11 +9,11 @@ import { SensitiveDataFilter } from "@mastra/observability";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
 import { z } from "zod";
-import { MatrixEvalsEngine } from "../src/evals/mastra-evals.ts";
+import { MatrixEvalsEngine } from "../src/mastra/evals/mastra-evals.ts";
 import { createUnifiedMastra, registerScorersOnMastra } from "../src/mastra/hub.ts";
+import { MatrixMCPHub } from "../src/mastra/mcp/mastra-mcp.ts";
+import { createMatrixObservability } from "../src/mastra/observability/mastra-observability.ts";
 import { mountMastraStudioAndAdapter } from "../src/mastra/studio.ts";
-import { MatrixMCPHub } from "../src/mcp/mastra-mcp.ts";
-import { createMatrixObservability } from "../src/observability/mastra-observability.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 /**

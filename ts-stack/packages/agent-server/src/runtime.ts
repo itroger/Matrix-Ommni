@@ -12,37 +12,43 @@ import {
   type RagSearchResult,
 } from "@matrix-agent/core-infra";
 import { ApprovalGate } from "./approval/gate.ts";
-import { createMatrixMastraAuth, type MatrixMastraAuthProvider } from "./auth/mastra-auth.ts";
-import { registerMatrixBackgroundExecutors } from "./background-tasks/mastra-background-tasks.ts";
 import { MemoryBridge } from "./bridge/memory-bridge.ts";
 import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
 import { OpenCodeV2Engine } from "./engines/opencode-engine.ts";
-import { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
-import { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
-import { createMatrixMastraLogger, type MatrixMastraLoggerBundle } from "./logger/mastra-logger.ts";
+import {
+  createMatrixMastraAuth,
+  type MatrixMastraAuthProvider,
+} from "./mastra/auth/mastra-auth.ts";
+import { registerMatrixBackgroundExecutors } from "./mastra/background-tasks/mastra-background-tasks.ts";
 import { createMastraDeployer } from "./mastra/deployer.ts";
+import { MatrixEvalsEngine } from "./mastra/evals/mastra-evals.ts";
 import {
   createUnifiedMastra,
   registerNetworkAgentsOnMastra,
   registerScorersOnMastra,
 } from "./mastra/hub.ts";
-import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mcp/mastra-mcp.ts";
+import {
+  createMatrixMastraLogger,
+  type MatrixMastraLoggerBundle,
+} from "./mastra/logger/mastra-logger.ts";
+import { MatrixMCPHub, parseExternalMCPServersEnv } from "./mastra/mcp/mastra-mcp.ts";
 import {
   createMatrixMastraStorage,
   createMatrixPgVector,
   MatrixMemoryEngine,
-} from "./memory/mastra-memory.ts";
+} from "./mastra/memory/mastra-memory.ts";
+import { MatrixAgentNetworkEngine } from "./mastra/network/mastra-network.ts";
+import { createMatrixObservability } from "./mastra/observability/mastra-observability.ts";
+import { MatrixGuardrailsEngine } from "./mastra/processors/mastra-guardrails.ts";
+import { MatrixRagEngine } from "./mastra/rag/mastra-rag.ts";
+import { searchPgVectorLexical } from "./mastra/rag/rag-lexical-pg.ts";
+import type { ScheduleLifecycleRecord } from "./mastra/schedules/mastra-schedules.ts";
+import { MatrixVoiceEngine } from "./mastra/voice/mastra-voice.ts";
+import { registerMatrixWorkflows } from "./mastra/workflows/register.ts";
+import { MatrixChatWorkspaceEngine } from "./mastra/workspace/mastra-workspace.ts";
 import { LocalMlxModelManager, LocalMlxVlmManager } from "./mlx/model-manager.ts";
-import { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
-import { createMatrixObservability } from "./observability/mastra-observability.ts";
-import { MatrixRagEngine } from "./rag/mastra-rag.ts";
-import { searchPgVectorLexical } from "./rag/rag-lexical-pg.ts";
-import type { ScheduleLifecycleRecord } from "./schedules/mastra-schedules.ts";
 import { type LocalAuthResolution, resolveLocalAuthToken } from "./security/local-access.ts";
-import { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
-import { registerMatrixWorkflows } from "./workflows/register.ts";
-import { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
 
 /**
  * Shared Mastra dependency graph used by both entry points:

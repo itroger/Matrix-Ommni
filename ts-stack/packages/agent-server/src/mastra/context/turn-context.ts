@@ -5,7 +5,7 @@ import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/share
 import type { CodingExecutor } from "../../engines/coding-executor.ts";
 import { buildDelegationInstruction } from "../../engines/delegate-opencode-tool.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
-import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import type { ContextBudget } from "./context-budget.ts";
 
 export const DEFAULT_CHAT_INSTRUCTIONS =

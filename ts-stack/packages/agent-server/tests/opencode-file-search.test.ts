@@ -14,8 +14,8 @@ import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { ClientError, type OpenCodeClient } from "@opencode/client";
 import { Hono } from "hono";
 import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import { fileSuggestions } from "../src/mastra/workspace/file-suggestions.ts";
 import { registerCapabilityRoutes } from "../src/routes/capability-routes.ts";
-import { fileSuggestions } from "../src/workspace/file-suggestions.ts";
 
 const roots: string[] = [];
 

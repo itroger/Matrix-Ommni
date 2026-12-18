@@ -6,7 +6,7 @@ import type { Memory, SummarizeConversationResult, SummarizeModel } from "@mastr
 import { PgVector, PostgresStore } from "@mastra/pg";
 import type { CoreConfig, EmbeddingProvider, ModelRouter } from "@matrix-agent/core-infra";
 import type { ModelTier, Session } from "@matrix-agent/shared-types";
-import { createMatrixPgVector } from "../mastra/compat/pg-vector.ts";
+import { createMatrixPgVector } from "../compat/pg-vector.ts";
 import { MatrixOmEventTracker } from "./mastra-om-events.ts";
 import {
   buildMatrixMemoryInputProcessors,
@@ -27,8 +27,8 @@ import {
   type MemoryRecallHit,
 } from "./memory-types.ts";
 
-export { createMatrixPgVector, MatrixPgVector } from "../mastra/compat/pg-vector.ts";
-export { MatrixTokenLimiter, wrapToolModelOutput } from "../mastra/compat/token-limiter.ts";
+export { createMatrixPgVector, MatrixPgVector } from "../compat/pg-vector.ts";
+export { MatrixTokenLimiter, wrapToolModelOutput } from "../compat/token-limiter.ts";
 export { createMatrixMastraStorage } from "./memory-config.ts";
 export { extractMastraMessageText, isMemoryContextNote } from "./memory-mappers.ts";
 export { resolveMastraThreadId } from "./memory-thread.ts";

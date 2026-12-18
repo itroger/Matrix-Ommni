@@ -1,9 +1,9 @@
 import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Hono } from "hono";
-import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
-import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
-import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
-import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
+import type { MatrixEvalsEngine } from "../mastra/evals/mastra-evals.ts";
+import type { MatrixAgentNetworkEngine } from "../mastra/network/mastra-network.ts";
+import type { MatrixRagEngine } from "../mastra/rag/mastra-rag.ts";
+import type { MatrixVoiceEngine } from "../mastra/voice/mastra-voice.ts";
 import { registerNetworkRoutes } from "./mastra/network-routes.ts";
 import { registerObservabilityRoutes } from "./mastra/observability-routes.ts";
 import { registerRagRoutes } from "./mastra/rag-routes.ts";

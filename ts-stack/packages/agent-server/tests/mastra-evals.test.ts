@@ -6,7 +6,7 @@ import {
   MATRIX_EVAL_METRICS,
   MatrixEvalsEngine,
   parseEvalDatasetJsonl,
-} from "../src/evals/mastra-evals.ts";
+} from "../src/mastra/evals/mastra-evals.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 /**

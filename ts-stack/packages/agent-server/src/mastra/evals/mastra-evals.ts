@@ -31,19 +31,6 @@ import type {
 } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import {
-  computeEvalAverages,
-  loadPersistedEvalRecords,
-  MAX_EVAL_RECORDS,
-  persistEvalRecordToMastraStore,
-} from "./eval-records.ts";
-import type {
-  EvalRunRecord,
-  EvalSummary,
-  EvaluateDatasetParams,
-  EvaluateTurnParams,
-  MatrixEvalsEngineOptions,
-} from "./eval-types.ts";
-import {
   buildMatrixScorerRegistry,
   clamp01,
   createCodeBlockValidityScorer,
@@ -59,7 +46,20 @@ import {
   parseEvalDatasetJsonl,
   type RegisteredScorerInfo,
   splitContextSnippets,
-} from "./scorers.ts";
+} from "../scorers/scorers.ts";
+import {
+  computeEvalAverages,
+  loadPersistedEvalRecords,
+  MAX_EVAL_RECORDS,
+  persistEvalRecordToMastraStore,
+} from "./eval-records.ts";
+import type {
+  EvalRunRecord,
+  EvalSummary,
+  EvaluateDatasetParams,
+  EvaluateTurnParams,
+  MatrixEvalsEngineOptions,
+} from "./eval-types.ts";
 
 export type {
   EvalRunRecord,

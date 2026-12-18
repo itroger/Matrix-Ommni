@@ -1,13 +1,13 @@
 import type { MastraDBMessage } from "@mastra/core/agent";
 import type { StorageThreadType } from "@mastra/core/memory";
-import { extractMastraMessageText } from "../mastra/adapters/message-adapter.ts";
+import { extractMastraMessageText } from "../adapters/message-adapter.ts";
 import {
   DEFAULT_WORKING_MEMORY_THREAD_ID,
   type MemoryRecallHit,
   type MemoryThreadSummary,
 } from "./memory-types.ts";
 
-export { extractMastraMessageText } from "../mastra/adapters/message-adapter.ts";
+export { extractMastraMessageText } from "../adapters/message-adapter.ts";
 
 /**
  * True when a Mastra message is a Matrix context note saved via

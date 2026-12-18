@@ -9,11 +9,11 @@ import {
   type RagSearchResult,
   resolveModelProfile,
 } from "@matrix-agent/core-infra";
-import { MatrixEvalsEngine } from "../src/evals/mastra-evals.ts";
+import { MatrixEvalsEngine } from "../src/mastra/evals/mastra-evals.ts";
+import { fuseDualPathRRF } from "../src/mastra/rag/hybrid-retrieval.ts";
+import { MatrixRagEngine } from "../src/mastra/rag/mastra-rag.ts";
+import { searchPgVectorLexical } from "../src/mastra/rag/rag-lexical-pg.ts";
 import { selectToolsetsForTurn, selectToolsForTurn } from "../src/mastra/tools/tool-loader.ts";
-import { fuseDualPathRRF } from "../src/rag/hybrid-retrieval.ts";
-import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
-import { searchPgVectorLexical } from "../src/rag/rag-lexical-pg.ts";
 
 function hit(id: string, content: string, similarity: number): RagSearchResult {
   return {

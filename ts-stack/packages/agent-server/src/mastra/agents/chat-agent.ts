@@ -3,22 +3,22 @@ import { Agent } from "@mastra/core/agent";
 import type { RequestContext } from "@mastra/core/request-context";
 import type { Tool } from "@mastra/core/tools";
 import type { CoreConfig, ModelRouter } from "@matrix-agent/core-infra";
-import { buildMatrixBackgroundTasksPrompt } from "../../background-tasks/mastra-background-tasks.ts";
-import type { MatrixEvalsEngine } from "../../evals/mastra-evals.ts";
-import type { MatrixGuardrailsEngine } from "../../guardrails/mastra-guardrails.ts";
-import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
-import type { MatrixAgentNetworkEngine } from "../../network/mastra-network.ts";
-import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
-import type { MatrixVoiceEngine } from "../../voice/mastra-voice.ts";
-import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
+import { buildMatrixBackgroundTasksPrompt } from "../background-tasks/mastra-background-tasks.ts";
 import { toolSchemaTokenBudget } from "../context/context-budget.ts";
 import { resolveTurnCapabilityProfile, resolveTurnModelSettings } from "../context/model-config.ts";
 import {
   type ChatRequestContextValues,
   DEFAULT_CHAT_INSTRUCTIONS,
 } from "../context/turn-context.ts";
+import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
+import type { MatrixGuardrailsEngine } from "../processors/mastra-guardrails.ts";
+import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import { buildMastraChatTools, type ToolPartEmitter } from "../tools/chat-tools.ts";
 import { selectToolsForTurn } from "../tools/tool-loader.ts";
+import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 
 export interface MatrixChatAgentDeps {
   config: CoreConfig;

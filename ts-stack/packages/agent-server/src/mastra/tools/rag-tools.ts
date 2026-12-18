@@ -1,5 +1,5 @@
 import type { ModelTier } from "@matrix-agent/shared-types";
-import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
+import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 
 /**
  * Builds the native `@mastra/rag` RAG tools shared by Chat Agent and Agent

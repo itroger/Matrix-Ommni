@@ -8,14 +8,17 @@ import {
 } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import type { MatrixMastraAuthProvider } from "./auth/mastra-auth.ts";
 import type { SSEEventBus } from "./bus/sse-bus.ts";
 import type { MastraChatEngine } from "./engines/mastra-engine.ts";
-import type { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
-import type { MatrixMastraLoggerBundle } from "./logger/mastra-logger.ts";
+import type { MatrixMastraAuthProvider } from "./mastra/auth/mastra-auth.ts";
+import type { MatrixMastraLoggerBundle } from "./mastra/logger/mastra-logger.ts";
+import type { MatrixMCPHub } from "./mastra/mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "./mastra/memory/mastra-memory.ts";
+import type { MatrixGuardrailsEngine } from "./mastra/processors/mastra-guardrails.ts";
 import { type MastraStudioMountResult, mountMastraStudioAndAdapter } from "./mastra/studio.ts";
-import type { MatrixMCPHub } from "./mcp/mastra-mcp.ts";
-import type { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
+import type { MatrixVoiceEngine } from "./mastra/voice/mastra-voice.ts";
+import { projectRoot, withProjectWrite } from "./mastra/workspace/coding-policy.ts";
+import type { MatrixChatWorkspaceEngine } from "./mastra/workspace/mastra-workspace.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { registerAssetRoutes } from "./routes/asset-routes.ts";
 import { registerCapabilityRoutes } from "./routes/capability-routes.ts";
@@ -36,9 +39,6 @@ import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
 import { intentToMessageRequest, type TurnIntent, turnIntentMode } from "./turns/intent.ts";
 import { SessionTurnQueue } from "./turns/turn-queue.ts";
-import type { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
-import { projectRoot, withProjectWrite } from "./workspace/coding-policy.ts";
-import type { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
 
 export interface AgentServerRuntime {
   app: Hono;

@@ -1,6 +1,6 @@
 import { RagIngestRequestSchema, RagQueryRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
-import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
+import type { MatrixRagEngine } from "../../mastra/rag/mastra-rag.ts";
 
 export interface RagRoutesDeps {
   ragEngine: MatrixRagEngine;

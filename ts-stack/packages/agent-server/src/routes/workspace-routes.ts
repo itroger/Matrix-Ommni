@@ -10,8 +10,8 @@ import {
 } from "@matrix-agent/core-infra";
 import type { Hono } from "hono";
 import { createTurnRequestContext } from "../mastra/context/turn-context.ts";
-import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
+import type { MatrixMCPHub } from "../mastra/mcp/mastra-mcp.ts";
+import type { MatrixChatWorkspaceEngine } from "../mastra/workspace/mastra-workspace.ts";
 
 export interface WorkspaceRoutesDeps {
   config: CoreConfig;

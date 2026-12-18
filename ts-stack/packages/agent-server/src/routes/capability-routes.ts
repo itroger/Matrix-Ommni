@@ -5,10 +5,10 @@ import {
 } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
 import type { OpenCodeV2Engine } from "../engines/opencode-engine.ts";
-import { discover, references, skillFile } from "../workspace/capabilities.ts";
-import { checkedDirectory } from "../workspace/coding-policy.ts";
-import { encodeBytesForJson } from "../workspace/file-encoding.ts";
-import { fileSuggestions } from "../workspace/file-suggestions.ts";
+import { discover, references, skillFile } from "../mastra/workspace/capabilities.ts";
+import { checkedDirectory } from "../mastra/workspace/coding-policy.ts";
+import { encodeBytesForJson } from "../mastra/workspace/file-encoding.ts";
+import { fileSuggestions } from "../mastra/workspace/file-suggestions.ts";
 import { classifyOpenCodeErrorStatus } from "./opencode/shared.ts";
 
 export function registerCapabilityRoutes(

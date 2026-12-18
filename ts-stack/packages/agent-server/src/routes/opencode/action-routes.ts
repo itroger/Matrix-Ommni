@@ -1,11 +1,11 @@
 import { SessionCommandRequestSchema, SessionSkillRequestSchema } from "@matrix-agent/shared-types";
 import type { Hono } from "hono";
-import { openCodeCommandTurnIntent, openCodeSkillResumeTurnIntent } from "../../turns/intent.ts";
 import {
   approveProjectAction,
   projectRoot,
   withApprovedProjectWrite,
-} from "../../workspace/coding-policy.ts";
+} from "../../mastra/workspace/coding-policy.ts";
+import { openCodeCommandTurnIntent, openCodeSkillResumeTurnIntent } from "../../turns/intent.ts";
 import { readJsonBody, validateAttachments } from "../request-validation.ts";
 import { classifyOpenCodeErrorStatus, type OpenCodeRouteContext } from "./shared.ts";
 

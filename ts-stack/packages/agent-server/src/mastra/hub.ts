@@ -4,21 +4,18 @@ import type { ObservabilityEntrypoint } from "@mastra/core/observability";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import type { PostgresStore } from "@mastra/pg";
 import type { CoreConfig } from "@matrix-agent/core-infra";
-import { createMatrixMastraAuth, type MatrixMastraAuthProvider } from "../auth/mastra-auth.ts";
-import { createMatrixBackgroundTasksConfig } from "../background-tasks/mastra-background-tasks.ts";
-import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
-import {
-  createMatrixMastraLogger,
-  type MatrixMastraLoggerBundle,
-} from "../logger/mastra-logger.ts";
-import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
-import { createMatrixObservability } from "../observability/mastra-observability.ts";
+import { createMatrixMastraAuth, type MatrixMastraAuthProvider } from "./auth/mastra-auth.ts";
+import { createMatrixBackgroundTasksConfig } from "./background-tasks/mastra-background-tasks.ts";
+import { registerMatrixInternalWorkflows } from "./compat/internal-workflow.ts";
+import type { MatrixEvalsEngine } from "./evals/mastra-evals.ts";
+import { createMatrixMastraLogger, type MatrixMastraLoggerBundle } from "./logger/mastra-logger.ts";
+import type { MatrixMCPHub } from "./mcp/mastra-mcp.ts";
+import type { MatrixAgentNetworkEngine } from "./network/mastra-network.ts";
+import { createMatrixObservability } from "./observability/mastra-observability.ts";
 import {
   createMatrixSchedulesConfig,
   type ScheduleLifecycleRecord,
-} from "../schedules/mastra-schedules.ts";
-import { registerMatrixInternalWorkflows } from "./compat/internal-workflow.ts";
+} from "./schedules/mastra-schedules.ts";
 
 export interface UnifiedMastraDeps {
   config: CoreConfig;

@@ -9,8 +9,6 @@ import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/share
 import type { UserContent } from "ai";
 import type { CodingExecutor } from "../../engines/coding-executor.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
-import { expandCapabilities } from "../../workspace/capabilities.ts";
-import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
 import { buildUserContentWithAttachments } from "../adapters/message-adapter.ts";
 import type { MatrixChatAgent } from "../agents/chat-agent.ts";
 import {
@@ -18,6 +16,8 @@ import {
   type TurnToolBuildDeps,
   type TurnTools,
 } from "../tools/turn-tools.ts";
+import { expandCapabilities } from "../workspace/capabilities.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import { type ContextBudget, computeContextBudget } from "./context-budget.ts";
 import { resolveTurnCapabilityProfile, resolveTurnMaxOutputTokens } from "./model-config.ts";
 import {

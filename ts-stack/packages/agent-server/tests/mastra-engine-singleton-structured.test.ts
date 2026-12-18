@@ -18,7 +18,10 @@ import {
   type OpenCodeTurnDispatch,
   runEphemeralOpenCodeDispatch,
 } from "../src/engines/opencode-turn-runner.ts";
-import { createSkill, MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
+import {
+  createSkill,
+  MatrixChatWorkspaceEngine,
+} from "../src/mastra/workspace/mastra-workspace.ts";
 
 interface MockCallRecord {
   modelId: string;

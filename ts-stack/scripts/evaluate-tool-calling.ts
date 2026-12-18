@@ -19,7 +19,7 @@ import {
   loadToolCallingSuite,
   summarizeToolCallingResults,
   type ToolCallTrace,
-} from "../packages/agent-server/src/evals/local-quality-suites.ts";
+} from "../packages/agent-server/src/mastra/evals/local-quality-suites.ts";
 import { selectToolsForTurn } from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
 import { loadCoreConfig } from "../packages/core-infra/src/index.ts";
 

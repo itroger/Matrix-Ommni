@@ -5,11 +5,11 @@ import type { MemoryBridge } from "../../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { OpenCodeV2Engine } from "../../engines/opencode-engine.ts";
 import { planTranscriptTruncationSync } from "../../engines/opencode-session-sync.ts";
-import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
-import { resolveMastraThreadId } from "../../memory/memory-thread.ts";
+import type { MatrixMemoryEngine } from "../../mastra/memory/mastra-memory.ts";
+import { resolveMastraThreadId } from "../../mastra/memory/memory-thread.ts";
+import { projectRoot, withProjectWrite } from "../../mastra/workspace/coding-policy.ts";
 import { routeTurn } from "../../turns/intent.ts";
 import { SessionBusyError, type SessionTurnQueue } from "../../turns/turn-queue.ts";
-import { projectRoot, withProjectWrite } from "../../workspace/coding-policy.ts";
 import {
   MAX_MESSAGE_CONTENT_LENGTH,
   readJsonBody,

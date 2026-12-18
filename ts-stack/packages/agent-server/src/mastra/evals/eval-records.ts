@@ -1,7 +1,7 @@
 import type { Mastra } from "@mastra/core";
 import type { EvalAverages } from "@matrix-agent/shared-types";
+import { clamp01 } from "../scorers/scorers.ts";
 import type { EvalRunRecord } from "./eval-types.ts";
-import { clamp01 } from "./scorers.ts";
 
 export const MAX_EVAL_RECORDS = 100;
 export const MATRIX_TURN_EVAL_SCORER_ID = "matrix-eval-turn";

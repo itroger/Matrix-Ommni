@@ -18,7 +18,7 @@ import {
   loadToolCallingSuite,
   type ModelResponseRecord,
   summarizeLocalModelResults,
-} from "../packages/agent-server/src/evals/local-quality-suites.ts";
+} from "../packages/agent-server/src/mastra/evals/local-quality-suites.ts";
 import { loadCoreConfig } from "../packages/core-infra/src/index.ts";
 
 function parseArgs(argv: string[]) {

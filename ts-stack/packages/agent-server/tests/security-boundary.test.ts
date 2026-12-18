@@ -12,7 +12,7 @@ import {
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
-import type { MatrixMCPHub } from "../src/mcp/mastra-mcp.ts";
+import type { MatrixMCPHub } from "../src/mastra/mcp/mastra-mcp.ts";
 import { registerCoreRoutes } from "../src/routes/core-routes.ts";
 import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
 import {

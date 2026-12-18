@@ -4,8 +4,6 @@ import type { CoreConfig, MatrixPostgresStore, ModelRouter } from "@matrix-agent
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
-import type { MatrixEvalsEngine } from "../evals/mastra-evals.ts";
-import type { MatrixGuardrailsEngine } from "../guardrails/mastra-guardrails.ts";
 import { persistAndCompleteAssistantMessage } from "../mastra/adapters/message-adapter.ts";
 import { generatePupAutoImage } from "../mastra/adapters/pup-auto-image.ts";
 import {
@@ -21,20 +19,22 @@ import {
   type StructuredOutputUsage,
 } from "../mastra/context/turn-context.ts";
 import { prepareMastraTurn } from "../mastra/context/turn-preparation.ts";
+import type { MatrixEvalsEngine } from "../mastra/evals/mastra-evals.ts";
+import type { MatrixMCPHub } from "../mastra/mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../mastra/memory/mastra-memory.ts";
+import type { MatrixAgentNetworkEngine } from "../mastra/network/mastra-network.ts";
+import type { MatrixGuardrailsEngine } from "../mastra/processors/mastra-guardrails.ts";
+import type { MatrixRagEngine } from "../mastra/rag/mastra-rag.ts";
 import { condenseToolResultForModel } from "../mastra/tools/chat-tools.ts";
 import type { TurnToolBuildDeps } from "../mastra/tools/turn-tools.ts";
-import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
-import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
-import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
-import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
-import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
-import { TurnNotDispatchedError } from "../turns/intent.ts";
-import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
-import { projectRoot } from "../workspace/coding-policy.ts";
+import type { MatrixVoiceEngine } from "../mastra/voice/mastra-voice.ts";
+import { projectRoot } from "../mastra/workspace/coding-policy.ts";
 import {
   createCodeWorkspace,
   type MatrixChatWorkspaceEngine,
-} from "../workspace/mastra-workspace.ts";
+} from "../mastra/workspace/mastra-workspace.ts";
+import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
+import { TurnNotDispatchedError } from "../turns/intent.ts";
 import type { CodingExecutor } from "./coding-executor.ts";
 import { canDelegateToOpenCode, parseExplicitOpenCodeTask } from "./delegate-opencode-tool.ts";
 import { TurnDeadline } from "./turn-deadline.ts";

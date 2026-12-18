@@ -10,7 +10,7 @@ import { Pool } from "pg";
 import { bridgeMessageId, MemoryBridge } from "../src/bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
-import type { MatrixMemoryEngine } from "../src/memory/mastra-memory.ts";
+import type { MatrixMemoryEngine } from "../src/mastra/memory/mastra-memory.ts";
 import { registerSessionRoutes } from "../src/routes/core/session-routes.ts";
 
 interface StoredEngineNote {
@@ -919,9 +919,9 @@ const BRIDGE_PG_URL = process.env.OMNI_PG_INTEGRATION_URL?.trim() ?? "";
 describe.skipIf(!BRIDGE_PG_URL)("MemoryBridge against isolated PostgreSQL (integration)", () => {
   test("repeated switches persist exactly one Mastra record per source message", async () => {
     const { MatrixMemoryEngine, createMatrixMastraStorage } = await import(
-      "../src/memory/mastra-memory.ts"
+      "../src/mastra/memory/mastra-memory.ts"
     );
-    const { createMatrixPgVector } = await import("../src/memory/mastra-memory.ts");
+    const { createMatrixPgVector } = await import("../src/mastra/memory/mastra-memory.ts");
     const pool = new Pool({ connectionString: BRIDGE_PG_URL, max: 4 });
     const config = loadCoreConfig({
       DATABASE_URL: BRIDGE_PG_URL,

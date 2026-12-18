@@ -3,12 +3,12 @@ import { createTool, type Tool } from "@mastra/core/tools";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
-import { wrapToolModelOutput } from "../../mastra/compat/token-limiter.ts";
-import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
-import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
-import type { MatrixAgentNetworkEngine } from "../../network/mastra-network.ts";
-import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
-import { resumeMastraWorkflow, startMastraWorkflow } from "../../workflows/shared.ts";
+import { wrapToolModelOutput } from "../compat/token-limiter.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
+import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
+import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
+import { resumeMastraWorkflow, startMastraWorkflow } from "../workflows/shared.ts";
 import { buildNativeRagTools } from "./rag-tools.ts";
 
 /**

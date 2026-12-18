@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { MastraDBMessage, MastraMessageV1 } from "@mastra/core/agent/message-list";
-import { extractGuardrailMessageText } from "../src/guardrails/guardrail-processors.ts";
-import { MatrixGuardrailsEngine } from "../src/guardrails/mastra-guardrails.ts";
 import { extractMastraMessageText } from "../src/mastra/adapters/message-adapter.ts";
 import {
   extractMastraMessageText as extractMemoryMessageText,
   mapMastraMessageToRecallHit,
-} from "../src/memory/memory-mappers.ts";
+} from "../src/mastra/memory/memory-mappers.ts";
+import { extractGuardrailMessageText } from "../src/mastra/processors/guardrail-processors.ts";
+import { MatrixGuardrailsEngine } from "../src/mastra/processors/mastra-guardrails.ts";
 
 const CREATED_AT = new Date("2024-01-01T00:00:00.000Z");
 

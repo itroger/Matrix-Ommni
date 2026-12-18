@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
 import { MockLanguageModelV4 } from "ai/test";
-import { registerMatrixWorkflows } from "../src/workflows/register.ts";
-import { resumeMastraWorkflow, startMastraWorkflow } from "../src/workflows/shared.ts";
+import { registerMatrixWorkflows } from "../src/mastra/workflows/register.ts";
+import { resumeMastraWorkflow, startMastraWorkflow } from "../src/mastra/workflows/shared.ts";
 
 const tempDirs: string[] = [];
 

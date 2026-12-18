@@ -7,7 +7,7 @@ import {
   checkedFile,
   projectRoot,
   withApprovedProjectWrite,
-} from "../../workspace/coding-policy.ts";
+} from "../../mastra/workspace/coding-policy.ts";
 import { readJsonBody } from "../request-validation.ts";
 import { classifyOpenCodeErrorStatus, type OpenCodeRouteContext } from "./shared.ts";
 

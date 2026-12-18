@@ -1,5 +1,5 @@
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
-import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { ToolPartEmitter } from "../tools/chat-tools.ts";
 
 /**

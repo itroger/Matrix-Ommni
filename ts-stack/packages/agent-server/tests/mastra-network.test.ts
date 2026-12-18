@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelTier } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
-import { MatrixAgentNetworkEngine } from "../src/network/mastra-network.ts";
+import { MatrixAgentNetworkEngine } from "../src/mastra/network/mastra-network.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 function createDelegationMockModel(options?: { failStream?: boolean }) {

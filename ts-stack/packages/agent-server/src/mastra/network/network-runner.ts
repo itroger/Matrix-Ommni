@@ -1,6 +1,6 @@
 import type { Agent } from "@mastra/core/agent";
 import { trace } from "@opentelemetry/api";
-import { normalizeMastraStreamChunk } from "../mastra/adapters/stream-chunks.ts";
+import { normalizeMastraStreamChunk } from "../adapters/stream-chunks.ts";
 
 function serializePayload(value: unknown): string {
   if (typeof value === "string") return value;

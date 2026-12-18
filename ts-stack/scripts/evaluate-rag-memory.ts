@@ -20,12 +20,12 @@ import {
   loadRagMemorySuite,
   type RankingRecord,
   resolveCurrentMemories,
-} from "../packages/agent-server/src/evals/local-quality-suites.ts";
+} from "../packages/agent-server/src/mastra/evals/local-quality-suites.ts";
 import {
   buildLexicalCandidates,
   fuseDualPathRRF,
   fuseVectorAndLexicalRRF,
-} from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
+} from "../packages/agent-server/src/mastra/rag/hybrid-retrieval.ts";
 import {
   EmbeddingProvider,
   loadCoreConfig,

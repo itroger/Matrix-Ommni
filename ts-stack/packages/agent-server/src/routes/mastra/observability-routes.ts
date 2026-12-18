@@ -1,7 +1,7 @@
 import type { CoreConfig } from "@matrix-agent/core-infra";
 import type { Hono } from "hono";
-import type { MatrixEvalsEngine } from "../../evals/mastra-evals.ts";
-import type { MatrixVoiceEngine } from "../../voice/mastra-voice.ts";
+import type { MatrixEvalsEngine } from "../../mastra/evals/mastra-evals.ts";
+import type { MatrixVoiceEngine } from "../../mastra/voice/mastra-voice.ts";
 
 export interface ObservabilityRoutesDeps {
   config?: Pick<

@@ -6,9 +6,9 @@ import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { CodingExecutor } from "../../engines/coding-executor.ts";
 import { createOpenCodeTools } from "../../engines/delegate-opencode-tool.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
-import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
-import { codingTools } from "../../workspace/coding-tools.ts";
-import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import { codingTools } from "../workspace/coding-tools.ts";
+import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import { getMCPCoreTools } from "./chat-tools.ts";
 import { selectToolsetsForTurn } from "./tool-loader.ts";
 

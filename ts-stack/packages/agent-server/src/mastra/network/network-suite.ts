@@ -4,9 +4,9 @@ import { createTool } from "@mastra/core/tools";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
 import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
-import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
-import { buildNativeRagTools } from "../mastra/tools/rag-tools.ts";
+import { createTypedRequestContext } from "../context/turn-context.ts";
 import { DEFAULT_WORKING_MEMORY_THREAD_ID } from "../memory/memory-types.ts";
+import { buildNativeRagTools } from "../tools/rag-tools.ts";
 import type { AgentNetworkDeps } from "./network-types.ts";
 
 export interface NetworkRequestContextValues {

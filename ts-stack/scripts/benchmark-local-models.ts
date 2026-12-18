@@ -35,12 +35,12 @@ import {
   summarizeLocalModelResults,
   summarizeToolCallingResults,
   type ToolCallTrace,
-} from "../packages/agent-server/src/evals/local-quality-suites.ts";
-import { selectToolsForTurn } from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
+} from "../packages/agent-server/src/mastra/evals/local-quality-suites.ts";
 import {
   buildLexicalCandidates,
   fuseDualPathRRF,
-} from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
+} from "../packages/agent-server/src/mastra/rag/hybrid-retrieval.ts";
+import { selectToolsForTurn } from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
 import {
   EmbeddingProvider,
   loadCoreConfig,

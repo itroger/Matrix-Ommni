@@ -23,8 +23,8 @@ import type { OpenCodeClient } from "@opencode/client";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import { fileSuggestions } from "../mastra/workspace/file-suggestions.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
-import { fileSuggestions } from "../workspace/file-suggestions.ts";
 import type {
   CodingCommandTask,
   CodingExecutionContext,

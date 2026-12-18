@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { analyzeStructure } from "../src/workspace/structure.ts";
+import { analyzeStructure } from "../src/mastra/workspace/structure.ts";
 
 test("ast-grep locates real declarations and calls without matching comments", async () => {
   const root = mkdtempSync(join(tmpdir(), "matrix-structure-"));

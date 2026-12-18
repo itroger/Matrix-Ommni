@@ -7,7 +7,7 @@ import type {
   EvalDatasetItem,
   EvalMetricName,
 } from "@matrix-agent/shared-types";
-import type { MetricResult } from "./scorers.ts";
+import type { MetricResult } from "../scorers/scorers.ts";
 
 export interface EvalRunRecord {
   id: string;

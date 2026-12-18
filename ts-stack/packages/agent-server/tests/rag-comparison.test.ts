@@ -12,10 +12,10 @@ import type {
 import { EmbeddingProvider } from "@matrix-agent/core-infra";
 import { Pool } from "pg";
 import { createMatrixPgVector, type MatrixPgVector } from "../src/mastra/compat/pg-vector.ts";
-import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
-import { chunkRagDocument } from "../src/rag/rag-chunking.ts";
-import { searchPgVectorLexical } from "../src/rag/rag-lexical-pg.ts";
-import { rerankMatrixResults } from "../src/rag/rag-rerank.ts";
+import { MatrixRagEngine } from "../src/mastra/rag/mastra-rag.ts";
+import { chunkRagDocument } from "../src/mastra/rag/rag-chunking.ts";
+import { searchPgVectorLexical } from "../src/mastra/rag/rag-lexical-pg.ts";
+import { rerankMatrixResults } from "../src/mastra/rag/rag-rerank.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 function createMockEmbeddingModel(options: {

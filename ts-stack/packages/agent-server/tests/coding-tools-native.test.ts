@@ -15,11 +15,11 @@ import {
   codingTools,
   LIGHTWEIGHT_CODING_LIMITS,
   type LightweightCodingTools,
-} from "../src/workspace/coding-tools.ts";
+} from "../src/mastra/workspace/coding-tools.ts";
 import {
   createCodeWorkspace,
   type MatrixChatWorkspaceEngine,
-} from "../src/workspace/mastra-workspace.ts";
+} from "../src/mastra/workspace/mastra-workspace.ts";
 
 const roots: string[] = [];
 const workspaces: MatrixChatWorkspaceEngine[] = [];

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLookup, lspTool } from "../src/workspace/lsp.ts";
+import { createLookup, lspTool } from "../src/mastra/workspace/lsp.ts";
 
 let root: string;
 const request = {

@@ -5,16 +5,19 @@ import { parseDatasetSnapshot } from "@mastra/core/datasets";
 import { createScorer } from "@mastra/core/evals";
 import { InMemoryStore } from "@mastra/core/storage";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
-import { MatrixMastraAuthProvider } from "../src/auth/mastra-auth.ts";
+import { MatrixMastraAuthProvider } from "../src/mastra/auth/mastra-auth.ts";
 import {
   buildMatrixBackgroundTasksPrompt,
   createMatrixBackgroundTasksConfig,
   registerMatrixBackgroundExecutors,
-} from "../src/background-tasks/mastra-background-tasks.ts";
-import { createMatrixDatasetSnapshot } from "../src/datasets/mastra-datasets.ts";
-import { createMatrixMastraLogger } from "../src/logger/mastra-logger.ts";
-import { createOmStreamTransform, MatrixOmEventTracker } from "../src/memory/mastra-om-events.ts";
-import { createMatrixSchedulesConfig } from "../src/schedules/mastra-schedules.ts";
+} from "../src/mastra/background-tasks/mastra-background-tasks.ts";
+import { createMatrixDatasetSnapshot } from "../src/mastra/datasets/mastra-datasets.ts";
+import { createMatrixMastraLogger } from "../src/mastra/logger/mastra-logger.ts";
+import {
+  createOmStreamTransform,
+  MatrixOmEventTracker,
+} from "../src/mastra/memory/mastra-om-events.ts";
+import { createMatrixSchedulesConfig } from "../src/mastra/schedules/mastra-schedules.ts";
 
 /**
  * Deterministic mock AI SDK v2 language model so Agent / Dataset Experiments /

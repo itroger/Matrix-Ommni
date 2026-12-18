@@ -24,7 +24,7 @@
  *   bun run ts-stack/scripts/benchmark-rag.ts --json
  */
 
-import { fuseVectorAndLexicalRRF } from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
+import { fuseVectorAndLexicalRRF } from "../packages/agent-server/src/mastra/rag/hybrid-retrieval.ts";
 import {
   EmbeddingProvider,
   loadCoreConfig,

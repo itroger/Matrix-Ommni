@@ -12,7 +12,7 @@ import type {
 } from "@matrix-agent/core-infra";
 import { RagIngestRequestSchema, RagQueryRequestSchema } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
-import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
+import { MatrixRagEngine } from "../src/mastra/rag/mastra-rag.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 

@@ -16,9 +16,9 @@ import {
   createCodeBlockValidityScorer,
   createResponseConcisenessScorer,
   MatrixEvalsEngine,
-} from "../src/evals/mastra-evals.ts";
-import { MatrixGuardrailsEngine } from "../src/guardrails/mastra-guardrails.ts";
+} from "../src/mastra/evals/mastra-evals.ts";
 import { registerScorersOnMastra } from "../src/mastra/hub.ts";
+import { MatrixGuardrailsEngine } from "../src/mastra/processors/mastra-guardrails.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 interface MockCallRecord {

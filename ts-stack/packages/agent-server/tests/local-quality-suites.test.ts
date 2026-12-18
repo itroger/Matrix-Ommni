@@ -12,7 +12,7 @@ import {
   summarizeToolCallingResults,
   type ToolCallingCase,
   type ToolDefinition,
-} from "../src/evals/local-quality-suites.ts";
+} from "../src/mastra/evals/local-quality-suites.ts";
 
 describe("local model specialized evaluation suite", () => {
   test("datasets load, validate and cover required categories", () => {

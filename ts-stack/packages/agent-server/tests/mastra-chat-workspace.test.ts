@@ -7,8 +7,11 @@ import { Agent } from "@mastra/core/agent";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
 import { createTurnRequestContext } from "../src/mastra/context/turn-context.ts";
+import {
+  createSkill,
+  MatrixChatWorkspaceEngine,
+} from "../src/mastra/workspace/mastra-workspace.ts";
 import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
-import { createSkill, MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
 
 function createSkillsAgent(engine: MatrixChatWorkspaceEngine) {
   const agent = new Agent({

@@ -16,8 +16,8 @@ import type { ApprovalGate } from "../approval/gate.ts";
 import type { MemoryBridge } from "../bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { persistAndCompleteOpenCodeMessage } from "../mastra/adapters/message-adapter.ts";
+import { assertProjectWorkspace } from "../mastra/workspace/coding-policy.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
-import { assertProjectWorkspace } from "../workspace/coding-policy.ts";
 import type { CodingExecutionContext, CodingResult } from "./coding-executor.ts";
 import type { OpenCodeHealth } from "./opencode-connection.ts";
 import {

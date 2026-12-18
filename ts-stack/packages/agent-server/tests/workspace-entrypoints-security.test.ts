@@ -19,17 +19,17 @@ import type { CodingExecutor } from "../src/engines/coding-executor.ts";
 import { createDelegateOpenCodeTool } from "../src/engines/delegate-opencode-tool.ts";
 import { resolveOpenCodeWorkspace } from "../src/engines/opencode-execution.ts";
 import { TurnDeadline } from "../src/engines/turn-deadline.ts";
-import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
 import {
   checkedFile,
   withApprovedProjectWrite,
   withProjectWrite,
-} from "../src/workspace/coding-policy.ts";
-import { codeWorkspaceToolHooks, codingTools } from "../src/workspace/coding-tools.ts";
+} from "../src/mastra/workspace/coding-policy.ts";
+import { codeWorkspaceToolHooks, codingTools } from "../src/mastra/workspace/coding-tools.ts";
 import {
   createCodeWorkspace,
   MatrixChatWorkspaceEngine,
-} from "../src/workspace/mastra-workspace.ts";
+} from "../src/mastra/workspace/mastra-workspace.ts";
+import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
 
 const roots: string[] = [];
 const engines: MatrixChatWorkspaceEngine[] = [];

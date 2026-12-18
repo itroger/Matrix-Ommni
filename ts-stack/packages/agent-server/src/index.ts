@@ -3,7 +3,7 @@ import { createAgentServer } from "./app.ts";
 import {
   createVoiceRealtimeWebSocketHandler,
   type VoiceRealtimeSocketData,
-} from "./voice/realtime-ws.ts";
+} from "./mastra/voice/realtime-ws.ts";
 
 const runtime = createAgentServer();
 await runtime.ready;

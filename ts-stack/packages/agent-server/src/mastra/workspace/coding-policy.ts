@@ -9,7 +9,7 @@ import {
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
-import type { ApprovalGate } from "../approval/gate.ts";
+import type { ApprovalGate } from "../../approval/gate.ts";
 
 const writers = new Map<string, Promise<void>>();
 

@@ -2,13 +2,13 @@ import type { ChunkType } from "@mastra/core/stream";
 import type { TranscriptPart } from "@matrix-agent/shared-types";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
+import { ModelDegenerationError, RepetitionGuard } from "../../streaming/degeneration-guard.ts";
+import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type {
   GuardrailTripwireInfo,
   MatrixGuardrailsEngine,
-} from "../../guardrails/mastra-guardrails.ts";
-import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
-import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
-import { ModelDegenerationError, RepetitionGuard } from "../../streaming/degeneration-guard.ts";
+} from "../processors/mastra-guardrails.ts";
 import type { ToolPartEmitter } from "../tools/chat-tools.ts";
 import {
   type NormalizedFile,
