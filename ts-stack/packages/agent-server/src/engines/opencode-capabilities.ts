@@ -8,9 +8,38 @@ import type {
 } from "@matrix-agent/shared-types";
 import type { OpenCodeClient } from "@opencode/client";
 
+import { filterWorkspaceEntries } from "../workspace/coding-policy.ts";
 import { encodeBytesForJson } from "../workspace/file-encoding.ts";
 
 export { encodeBytesForJson };
+
+/** Applies Matrix's path/sensitive-file policy and API limit to fs results. */
+export function finalizeOpencodeFsEntries(
+  entries: OpenCodeFsEntry[],
+  options: {
+    type?: OpenCodeFsEntry["type"];
+    limit?: number;
+    workspacePath?: string;
+  },
+): OpenCodeFsEntry[] {
+  const scoped = options.workspacePath
+    ? filterWorkspaceEntries(options.workspacePath, entries)
+    : entries;
+  const typed = options.type ? scoped.filter((entry) => entry.type === options.type) : scoped;
+  return options.limit !== undefined ? typed.slice(0, options.limit) : typed;
+}
+
+export async function listOpencodeMcpServers(
+  client: OpenCodeClient,
+  workspacePath?: string,
+): Promise<Array<{ name: string; title?: string; status: string }>> {
+  const result = await client.mcp.list(locationInput(workspacePath));
+  return result.data.map((server) => ({
+    name: server.name,
+    ...(server.title ? { title: server.title } : {}),
+    status: server.status.status,
+  }));
+}
 
 /** Decodes a JSON file write payload into raw bytes for OpenCode `fs.write`. */
 export function decodeFileWritePayload(content: string, encoding: "utf8" | "base64"): Uint8Array {

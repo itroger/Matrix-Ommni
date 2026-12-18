@@ -1,9 +1,5 @@
-import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
-import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
 import type {
-  ApprovalRiskLevel,
   OpenCodeAgentMention,
   OpenCodeFileReference,
   OpenCodeSkillMention,
@@ -14,6 +10,7 @@ import type { ModelRef, OpenCodeClient } from "@opencode/client";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { ModelDegenerationError, RepetitionGuard } from "../streaming/degeneration-guard.ts";
+import { parseOpencodePermissionApproval } from "./opencode-approval.ts";
 import { mapOpencodeForm } from "./opencode-forms.ts";
 import { extractOpenCodeToolResult, type ReconciledTurn, reconcileTurn } from "./opencode-parts.ts";
 import {
@@ -68,62 +65,7 @@ export type OpenCodeTurnDispatch =
       resume: boolean;
     };
 
-/**
- * Classifies an OpenCode `permission.asked` payload.
- *
- * OpenCode 2.x only asks for read-ish actions when they leave the Location /
- * worktree (`external_directory`) or touch protected files (`.env*`, `id_*`,
- * …). A "read" action string alone is therefore NOT evidence of a safe,
- * in-workspace read — the resources decide:
- * - mutating actions, `external_directory` and sensitive files → high;
- * - reads/greps/globs whose resources resolve outside the workspace → high;
- * - everything unrecognized → medium (still requires approval).
- */
-export function classifyOpencodePermissionRisk(
-  action: string,
-  resources: string[],
-  workspacePath: string,
-): ApprovalRiskLevel {
-  if (
-    /shell|bash|exec|execute|edit|write|patch|delete|remove|generate_|subagent|skill|external_directory/i.test(
-      action,
-    )
-  ) {
-    return "high";
-  }
-
-  if (/webfetch|websearch|mcp_/i.test(action)) {
-    return "medium";
-  }
-
-  if (/read|list|grep|glob|search/i.test(action)) {
-    const nonEmptyResources = resources.map((r) => r.trim()).filter(Boolean);
-    if (nonEmptyResources.length === 0) {
-      return "medium";
-    }
-    for (const resource of nonEmptyResources) {
-      if (isSensitiveFilePath(resource)) return "high";
-      const expanded = resource.replace(/^~\/|\$HOME\/?/i, `${homedir()}/`);
-      try {
-        const resolved = resolveInsideRoot(workspacePath, expanded);
-        let realTarget = resolved;
-        try {
-          realTarget = realpathSync(resolved);
-        } catch {
-          // Non-existent path or glob pattern; resolveInsideRoot already checked existing ancestors.
-        }
-        if (isSensitiveFilePath(resolved) || isSensitiveFilePath(realTarget)) {
-          return "high";
-        }
-      } catch {
-        return "high";
-      }
-    }
-    return "low";
-  }
-
-  return "medium";
-}
+export { classifyOpencodePermissionRisk } from "./opencode-approval.ts";
 
 export interface OpenCodeTurnResult {
   text: string;
@@ -628,30 +570,19 @@ async function runOpenCodeTurnInternal(
 
       case "permission.asked":
       case "permission.requested": {
-        const requestID = String(data.id ?? "");
-        if (requestID && !handledPermissionIds.has(requestID)) {
-          handledPermissionIds.add(requestID);
-          const action = String(data.action ?? "opencode.permission");
-          const resources = Array.isArray(data.resources) ? data.resources.map(String) : [];
-          const resourcesLabel = resources.join(", ");
-          const riskLevel = classifyOpencodePermissionRisk(action, resources, workspacePath);
-          // Session grants are pinned to the exact resource (command, URL or
-          // path), never to the bare action, so one approval cannot whitelist
-          // every later argument of the same tool.
-          const scope = JSON.stringify([workspacePath, action, resourcesLabel]);
+        const permission = parseOpencodePermissionApproval(data, workspacePath);
+        if (permission && !handledPermissionIds.has(permission.requestID)) {
+          handledPermissionIds.add(permission.requestID);
           deadline.suspend();
           void ctx.approvalGate
             .requireApproval({
               sessionId: session.id,
               engine: "opencode",
-              toolName: action,
-              riskLevel,
-              summary: String(
-                data.message ??
-                  `OpenCode permission: ${action}${resourcesLabel ? ` (${resourcesLabel})` : ""}`,
-              ),
+              toolName: permission.action,
+              riskLevel: permission.riskLevel,
+              summary: permission.summary,
               payload: data,
-              scope,
+              scope: permission.scope,
               signal: combinedSignal,
             })
             .then(({ approved }) => {
@@ -662,7 +593,7 @@ async function runOpenCodeTurnInternal(
               // already covers repeats within this session.
               return client.permission.reply({
                 sessionID: opencodeSessionId,
-                requestID,
+                requestID: permission.requestID,
                 decision: approved ? "once" : "reject",
               });
             })

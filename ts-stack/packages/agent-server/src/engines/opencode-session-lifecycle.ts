@@ -74,6 +74,14 @@ export async function removeRemoteSession(
  * Errors propagate to the caller so it can decide between hard failures and
  * best-effort `{ reverted: false }` results.
  */
+export async function updateRemoteSessionTitle(
+  client: OpenCodeClient,
+  opencodeSessionId: string,
+  title: string,
+): Promise<void> {
+  await client.session.update({ sessionID: opencodeSessionId, title });
+}
+
 export async function revertRemoteToUserTurnCount(
   client: OpenCodeClient,
   sessionID: string,
@@ -104,6 +112,29 @@ export async function revertRemoteToUserTurnCount(
  * operations (`session.command`, `session.skill`), keeps it on the requested
  * workspace, and switches it to the requested model.
  */
+export async function activatePersistentRemoteSkill(
+  deps: PersistentSessionDeps,
+  client: OpenCodeClient,
+  session: Session,
+  workspacePath: string,
+  model: ModelRef | undefined,
+  skillId: string,
+): Promise<string> {
+  const opencodeSessionId = await ensurePersistentRemoteSession(
+    deps,
+    client,
+    session,
+    workspacePath,
+    model,
+  );
+  await client.experimental.session.skill({
+    sessionID: opencodeSessionId,
+    id: skillId,
+    resume: false,
+  });
+  return opencodeSessionId;
+}
+
 export async function ensurePersistentRemoteSession(
   deps: PersistentSessionDeps,
   client: OpenCodeClient,
