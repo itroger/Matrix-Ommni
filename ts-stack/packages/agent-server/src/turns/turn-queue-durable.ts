@@ -5,9 +5,11 @@ import type {
   Session,
 } from "@matrix-agent/shared-types";
 import {
+  hydratePersistedTurnIntent,
   messageTurnIntent,
   openCodeCommandTurnIntent,
   openCodeSkillResumeTurnIntent,
+  parsePersistedTurnIntent,
   parseTurnIntent,
   type TurnIntent,
 } from "./intent.ts";
@@ -41,8 +43,16 @@ function canonicalJson(value: unknown): unknown {
   return value;
 }
 
-/** Deterministic semantic fingerprint for an idempotent TurnIntent. */
+/**
+ * Deterministic semantic fingerprint for an idempotent TurnIntent.
+ * Transport-only/defaulted message fields are normalized so retries against
+ * compactly recovered rows match the original request.
+ */
 export function turnIntentFingerprint(intent: TurnIntent): string {
+  if (intent.kind === "message") {
+    const { clientRequestId: _clientRequestId, ...rest } = intent;
+    return JSON.stringify(canonicalJson({ ...rest, turnMode: intent.turnMode ?? "chat" }));
+  }
   return JSON.stringify(canonicalJson(intent));
 }
 
@@ -439,10 +449,26 @@ export function hasExecutionSideEffectEvidence(meta: Record<string, unknown>): b
  */
 export function recoverTurnIntent(msg: Message, metadata?: Record<string, unknown>): TurnIntent {
   const meta = metadata ?? ((msg.metadata ?? {}) as Record<string, unknown>);
+  const compact = parsePersistedTurnIntent(meta.turnIntent);
+  if (compact) {
+    return hydratePersistedTurnIntent(compact, {
+      content: msg.content,
+      platform: msg.platform,
+      metadata: meta,
+    });
+  }
   const stored = parseTurnIntent(meta.turnIntent);
   if (stored) return stored;
 
   const platform: ClientPlatform = msg.platform ?? "web";
+  const legacyModelFields: Pick<SendMessageRequest, "modelTier" | "localModelId" | "cloudModelId"> =
+    {
+      ...(meta.modelTier === "local" || meta.modelTier === "cloud-fast"
+        ? { modelTier: meta.modelTier }
+        : {}),
+      ...(typeof meta.localModelId === "string" ? { localModelId: meta.localModelId } : {}),
+      ...(typeof meta.cloudModelId === "string" ? { cloudModelId: meta.cloudModelId } : {}),
+    };
   if (meta.opencodeCommand && typeof meta.opencodeCommand === "object") {
     const command = meta.opencodeCommand as { name?: unknown; text?: unknown };
     if (typeof command.name === "string" && command.name.trim()) {
@@ -450,6 +476,7 @@ export function recoverTurnIntent(msg: Message, metadata?: Record<string, unknow
         name: command.name,
         text: typeof command.text === "string" ? command.text : "",
         platform,
+        ...legacyModelFields,
         ...(meta.context && typeof meta.context === "object"
           ? { context: meta.context as SendMessageRequest["context"] }
           : {}),
@@ -462,11 +489,15 @@ export function recoverTurnIntent(msg: Message, metadata?: Record<string, unknow
   if (meta.opencodeSkill && typeof meta.opencodeSkill === "object") {
     const skill = meta.opencodeSkill as { id?: unknown };
     if (typeof skill.id === "string" && skill.id.trim()) {
-      return openCodeSkillResumeTurnIntent({
-        id: skill.id,
-        resume: true,
-        platform,
-      });
+      return openCodeSkillResumeTurnIntent(
+        {
+          id: skill.id,
+          resume: true,
+          platform,
+          ...legacyModelFields,
+        },
+        typeof meta.approvedWorkspaceRoot === "string" ? meta.approvedWorkspaceRoot : undefined,
+      );
     }
   }
 

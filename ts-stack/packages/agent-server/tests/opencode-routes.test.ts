@@ -20,7 +20,9 @@ import { Hono } from "hono";
 import type { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
 import type { TurnIntent } from "../src/turns/intent.ts";
+import { buildUserMessageMetadata } from "../src/turns/message-metadata.ts";
 import { SessionTurnQueue } from "../src/turns/turn-queue.ts";
+import { recoverTurnIntent } from "../src/turns/turn-queue-durable.ts";
 
 describe("OpenCode HTTP routes", () => {
   let rootDir: string;
@@ -183,52 +185,16 @@ describe("OpenCode HTTP routes", () => {
       enqueuedAt?: string,
       clientRequestId?: string,
     ) => {
-      const commandIntent =
-        intent.kind === "opencode.command"
-          ? intent
-          : intent.kind === "opencode.skill"
-            ? intent
-            : null;
-      const metadata = {
-        ...(commandIntent?.kind === "opencode.command"
-          ? {
-              engine: "opencode",
-              executionScope: "persistent",
-              turnId,
-              turnState,
-              ...(enqueuedAt ? { enqueuedAt } : {}),
-              opencodeCommand: {
-                name: commandIntent.command.name,
-                text: commandIntent.command.text,
-              },
-              turnIntent: commandIntent,
-            }
-          : commandIntent?.kind === "opencode.skill"
-            ? {
-                engine: "opencode",
-                executionScope: "persistent",
-                turnId,
-                turnState,
-                ...(enqueuedAt ? { enqueuedAt } : {}),
-                opencodeSkill: { id: commandIntent.skill.id, resume: true },
-                turnIntent: commandIntent,
-              }
-            : {
-                engine: "mastra",
-                turnId,
-                turnState,
-                ...(enqueuedAt ? { enqueuedAt } : {}),
-                turnIntent: intent,
-              }),
-        ...(clientRequestId ? { clientRequestId } : {}),
-      };
       const stored = await store.appendMessage({
         sessionId: session.id,
         role: "user",
-        mode: commandIntent ? "code" : "chat",
+        mode: intent.kind === "message" ? "chat" : "code",
         platform: intent.platform,
         content: intent.content,
-        metadata,
+        metadata: buildUserMessageMetadata(intent, turnId, turnState, {
+          ...(enqueuedAt ? { enqueuedAt } : {}),
+          ...(clientRequestId ? { clientRequestId } : {}),
+        }),
       });
       return stored?.id;
     };
@@ -261,7 +227,7 @@ describe("OpenCode HTTP routes", () => {
         return {
           turnId: typeof meta.turnId === "string" && meta.turnId ? meta.turnId : String(found.id),
           messageId: String(found.id),
-          intent: meta.turnIntent as TurnIntent | undefined,
+          intent: recoverTurnIntent(found as never),
         };
       },
       markTurnState: async (messageId, state, extraMetadata) => {

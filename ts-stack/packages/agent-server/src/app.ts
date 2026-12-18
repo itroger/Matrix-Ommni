@@ -40,7 +40,8 @@ import {
 } from "./security/local-access.ts";
 import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
-import { intentToMessageRequest, type TurnIntent, turnIntentMode } from "./turns/intent.ts";
+import { intentToMessageRequest, turnIntentMode } from "./turns/intent.ts";
+import { buildUserMessageMetadata } from "./turns/message-metadata.ts";
 import { SessionTurnQueue } from "./turns/turn-queue.ts";
 import { recoverTurnIntent } from "./turns/turn-queue-durable.ts";
 
@@ -117,52 +118,8 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
   // OpenCode commands, and skill resumes) share this durable FIFO queue. The
   // serializable `TurnIntent` is persisted with the user message BEFORE HTTP
   // 202 is returned, so accepted tasks survive server restarts without racing
-  // the active turn or Mastra memory updates.
-  const buildUserMessageMetadata = (
-    intent: TurnIntent,
-    turnId: string,
-    turnState: "queued" | "running",
-    options?: { enqueuedAt?: string; clientRequestId?: string },
-  ): Record<string, unknown> => {
-    const clientRequestId =
-      options?.clientRequestId ?? (intent.kind === "message" ? intent.clientRequestId : undefined);
-    const base = {
-      turnId,
-      turnState,
-      ...(options?.enqueuedAt ? { enqueuedAt: options.enqueuedAt } : {}),
-      ...(clientRequestId ? { clientRequestId } : {}),
-      turnIntent: intent,
-    };
-    if (intent.kind === "message") {
-      return {
-        engine: "mastra",
-        ...base,
-        turnMode: intent.turnMode ?? "chat",
-        ...(intent.modelTier ? { modelTier: intent.modelTier } : {}),
-        ...(intent.localModelId ? { localModelId: intent.localModelId } : {}),
-        ...(intent.cloudModelId ? { cloudModelId: intent.cloudModelId } : {}),
-        ...(intent.context ? { context: intent.context } : {}),
-        ...(intent.attachments?.length ? { attachments: intent.attachments } : {}),
-      };
-    }
-    if (intent.kind === "opencode.command") {
-      return {
-        engine: "opencode",
-        ...base,
-        executionScope: "persistent",
-        opencodeCommand: { name: intent.command.name, text: intent.command.text },
-        ...(intent.context ? { context: intent.context } : {}),
-        ...(intent.attachments?.length ? { attachments: intent.attachments } : {}),
-      };
-    }
-    return {
-      engine: "opencode",
-      ...base,
-      executionScope: "persistent",
-      opencodeSkill: { id: intent.skill.id, resume: true },
-    };
-  };
-
+  // the active turn or Mastra memory updates. Persisted metadata is built by
+  // `buildUserMessageMetadata()` using the compact intent representation.
   const turns = new SessionTurnQueue({
     getSession: (sessionId) => store.getSession(sessionId),
     validateTurnIntent: (session, intent) => {
