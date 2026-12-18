@@ -251,14 +251,17 @@ export class MastraChatEngine {
     codeWorkspace?: MatrixChatWorkspaceEngine,
   ): Promise<void> {
     const task = parseExplicitOpenCodeTask(session.mode, input.content);
+    const executorConfigured = Boolean(executor) && this.deps.config.OPENCODE_ENABLED !== false;
     const eligible = canDelegateToOpenCode({
       policy: this.deps.config.OPENCODE_DELEGATION,
-      hasExecutor: Boolean(executor) && this.deps.config.OPENCODE_ENABLED !== false,
+      hasExecutor: executorConfigured,
       hasCodeWorkspace: Boolean(codeWorkspace),
       explicitTask: task,
     });
     signal?.throwIfAborted();
-    const canDelegate = eligible && !!executor && (await executor.available().catch(() => false));
+    const executorAvailable =
+      executorConfigured && codeWorkspace ? await executor!.available().catch(() => false) : false;
+    const canDelegate = eligible && executorAvailable;
     signal?.throwIfAborted();
     const { tier, resolved, pupAutoImage } = await resolveTurnModel(
       this.deps.modelRouter,
@@ -300,6 +303,8 @@ export class MastraChatEngine {
       canDelegate,
       explicitTask: task,
       explicitSkillPrompt,
+      delegationPolicy: this.deps.config.OPENCODE_DELEGATION,
+      executorAvailable,
     });
 
     const managedAgent = codeWorkspace ? this.codingAgent : this.mastra.getAgent("matrixChat");

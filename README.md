@@ -29,8 +29,8 @@
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
     - **Evals & Observability 观测**：基于 `@mastra/evals` 预置与自定义 Scorers 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/observability`（配合 `@mastra/otel-exporter`）采集全链路 Span（支持可选 OTLP 导出）。
     - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
-  - **Code 模式**：Mastra AgentController 维护会话与模式，`createCodingAgent` 提供默认编程 Agent，沿用 Matrix 的 Agent.stream、记忆、审批和 SSE。原生工作区提供文件读取、目录浏览；`project_edit` 新建文件或精确替换唯一匹配文本；`project_test` 运行构建、测试和诊断命令。无需启动 OpenCode。
-  - **OpenCode 委派能力**：经审批的高级任务通过现有 OpenCode SDK 新建临时会话，传递任务文本或命令、技能参数、工作区及模型选择，不自动附加对话历史或附件。完成或取消后尝试删除远端会话。旧命令和技能接口仍使用原生会话。
+  - **Code 模式职责划分**：Mastra Coding Agent 负责意图理解、任务规划、上下文读取和工具调用；原生工作区提供文件读取、目录浏览、`project_structure` 与 `project_lsp`。`project_edit` 仅保留轻量单文件新建/精确替换能力，`project_test` 仅运行有界验证命令；每轮硬限制为最多修改 3 个文件、累计 400,000 字符变更、最多执行 3 条命令。
+  - **OpenCode 委派能力**：多文件重构、复杂编码、自动诊断和测试修复循环交给 OpenCode。经审批的高级任务通过现有 OpenCode SDK 新建临时会话，传递任务文本或命令、技能参数、工作区及模型选择，不自动附加对话历史或附件；完成或取消后尝试删除远端会话。旧命令和技能接口仍使用原生会话。
   - **Antigravity 风格执行折叠（四端 Code 模式）**：连续的 reasoning / tool 步骤折叠为可展开的「已工作 / Worked for …」执行组，默认收起、仅保留标题（执行中标题显示「正在执行…」，完成后显示耗时），点击即可展开；文字回答始终在折叠组外可见，避免中间步骤淹没最终答案。
   - **高危权限审批门控（`ApprovalGate`）**：支持 CLI、Web、macOS、iPhone 任意一端远程审批放行或拒绝。
 
@@ -107,11 +107,11 @@ bun run --cwd packages/core-infra db:migrate
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
 - RAG 入库与工作区浏览器共用同一套允许目录（`OMNI_WORKSPACE_ROOTS`，默认 `$HOME`），没有独立的 RAG 白名单；`.env*`、`*.pem`、`id_*` 等敏感文件会被拒绝入库，防止私密内容经检索泄露。
 - Mastra 工作流（晨报、workspace-audit）、内置 `git.status` MCP 工具与 `GET /api/mastra/matrix/opencode/mcp?workspace=...` 同样受 `OMNI_WORKSPACE_ROOTS` 约束：白名单外的目录会被 403 / 工具报错拒绝，未配置 roots 时 `git.status` 直接拒绝执行（fail closed）。
-- 切换嵌入模型（例如从本地哈希切到 MLX Swift 嵌入服务）后需重建索引：`POST /api/mastra/matrix/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `matrix_rag_chunks` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。新库的向量索引由 `@mastra/pg` 在首次使用时创建（2304 维 halfvec HNSW），`infra/postgres/001_init.sql` 只负责 `rag_documents` 目录表。
+- 切换嵌入模型（例如从本地哈希切到 MLX Swift 嵌入服务）后需重建索引：`POST /api/mastra/matrix/rag/reindex` 会用当前 `EmbeddingProvider` 重新计算 `matrix_rag_chunks` 的向量，避免新旧模型向量混用。若配置了神经嵌入端点但当前不可达（Provider 回落到本地哈希），reindex 会拒绝执行并返回 503，全部行更新在同一事务内完成，绝不会把哈希向量静默覆写进神经索引。新库的向量索引由 `@mastra/pg` 在首次使用时创建（2304 维 halfvec HNSW），Matrix 业务表由 Drizzle Schema 与 `packages/core-infra/drizzle/` 版本化 migration 管理。
 - 长期记忆、工作流快照、eval 运行与遥测数据统一由 `@mastra/pg` `PostgresStore`（经 `MatrixMemoryEngine`）持久化；自建的 `memory_entries` / `eval_runs` 双轨表已删除。
 - `OPENCODE_ENABLED=true` 为默认值。设为 `false` 后，一键启动会跳过 OpenCode，Agent Server 会停止服务探测和远端同步，原生接口返回 503。需要撤回既有 OpenCode 原生回合时，请先重新启用服务。删除本地会话不会清理已禁用服务中的远端记录。
-- Code 模式默认由 Mastra 编辑和测试。`OPENCODE_DELEGATION=auto` 允许模型为复杂工程任务提出一次委派；`manual` 仅接受 `@opencode 进行跨模块重构` 形式的显式请求；`off` 不提供委派工具，不影响独立的 OpenCode 原生接口。
-- Mastra 的 `delegate_opencode`、`opencode_command`、`opencode_skill` 共用每回合一次的审批和委派额度。显式 `@opencode` 只开放任务工具。服务可用性探测结果缓存 5 秒，执行前再次检查。探测失败时，自动模式保留本地工具，显式请求会报错并停止。旧版原生执行 API 继续使用持久会话。新版客户端的项目补全和发送走 Matrix。
+- Code 模式默认由 Mastra 完成意图理解、规划、上下文读取和有界轻量编辑/验证；超出单轮文件数、累计修改量或命令次数限制时明确拒绝，并提示使用 OpenCode。`OPENCODE_DELEGATION=auto` 允许模型为复杂工程任务提出一次委派；`manual` 仅接受 `@opencode 进行跨模块重构` 形式的显式请求；`off` 不提供委派工具，不影响独立的 OpenCode 原生接口。
+- Mastra 的 `delegate_opencode`、`opencode_command`、`opencode_skill` 共用每回合一次的审批和委派额度。显式 `@opencode` 只开放任务工具。服务可用性探测结果缓存 5 秒，执行前再次检查。OpenCode 不可用时，自动模式仅保留受限轻量工具并在提示中明确说明能力限制，显式请求会报错并停止；Matrix 禁止自行构建或模拟替代编码引擎。旧版原生执行 API 继续使用持久会话。新版客户端的项目补全和发送走 Matrix。
 - 编辑、运行命令和委派均通过 ApprovalGate。命令仅在检测到 macOS Seatbelt 或 Linux bubblewrap 时开放，禁网，不降级为宿主 shell。命令可访问项目内容，请审核命令和任务范围，不要把主目录设为项目目录。OpenCode 是独立进程，需单独配置其服务隔离和权限策略。
 - 同一服务进程内，重叠工作区的编程工具写入、命令及 OpenCode 委派互斥；不协调外部编辑器或多进程部署。撤回对话不会回滚原生文件编辑和已销毁的委派会话，请使用版本控制。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。

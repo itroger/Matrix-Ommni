@@ -376,7 +376,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
         `OpenCode Serve is unavailable at ${
           opencodeHealth.url ?? this.deps.config.OPENCODE_SERVER_URL
         }${opencodeHealth.error ? ` (${opencodeHealth.error})` : ""}. ` +
-          "This delegation requires OpenCode 2.x. Ordinary Code messages use Mastra.",
+          "This delegation requires OpenCode 2.x. Ordinary Code messages use Mastra with bounded lightweight tools only; Matrix does not fall back to a substitute coding engine.",
       );
     }
 

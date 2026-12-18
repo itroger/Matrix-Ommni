@@ -152,5 +152,13 @@ describe("OpenCode CodingExecutor has no silent fallback", () => {
         parentModel,
       }),
     ).rejects.toThrow(/OpenCode Serve is unavailable/);
+    await expect(
+      engine.execute(task, {
+        session,
+        assistantMessageId: "assistant-2",
+        signal: new AbortController().signal,
+        parentModel,
+      }),
+    ).rejects.toThrow(/does not fall back to a substitute coding engine/);
   });
 });

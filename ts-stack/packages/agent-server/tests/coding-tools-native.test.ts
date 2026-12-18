@@ -281,6 +281,57 @@ describe("native Mastra Workspace coding tool adapters", () => {
     sandbox.executeCommand = original;
   });
 
+  test("enforces per-turn modified file and cumulative edit budgets", async () => {
+    const ctx = setup();
+    await ctx.workspace.ensureInitialized();
+    const edit = (args: { path: string; original?: string; replacement: string }) =>
+      ctx.tools.project_edit.execute!(args, {} as never);
+    const maxFiles = LIGHTWEIGHT_CODING_LIMITS.maxModifiedFilesPerTurn;
+    for (let i = 0; i < maxFiles; i += 1) {
+      await edit({ path: `file-${i}.txt`, replacement: "ok" });
+    }
+    await expect(edit({ path: "over-limit.txt", replacement: "blocked" })).rejects.toThrow(
+      /at most .* files/,
+    );
+    expect(() => readFileSync(join(ctx.root, "over-limit.txt"))).toThrow();
+
+    // Editing an already-counted file does not consume another file slot.
+    await edit({ path: "file-0.txt", original: "ok", replacement: "ok2" });
+    expect(readFileSync(join(ctx.root, "file-0.txt"), "utf8")).toBe("ok2");
+
+    const cumulativeCtx = setup();
+    await cumulativeCtx.workspace.ensureInitialized();
+    const half = "a".repeat(Math.ceil(LIGHTWEIGHT_CODING_LIMITS.maxCumulativeEditCharsPerTurn / 2));
+    await cumulativeCtx.tools.project_edit.execute!(
+      { path: "half-1.txt", replacement: half },
+      {} as never,
+    );
+    writeFileSync(join(cumulativeCtx.root, "half-2.txt"), "ab");
+    await expect(
+      cumulativeCtx.tools.project_edit.execute!(
+        { path: "half-2.txt", original: "ab", replacement: "x".repeat(199_999) },
+        {} as never,
+      ),
+    ).rejects.toThrow(/cumulative change budget/);
+    expect(readFileSync(join(cumulativeCtx.root, "half-2.txt"), "utf8")).toBe("ab");
+  });
+
+  test("enforces per-turn command execution budget", async () => {
+    const ctx = setup();
+    await ctx.workspace.ensureInitialized();
+    const projectTest = ctx.tools.project_test;
+    if (!projectTest?.execute) return;
+    const maxCommands = LIGHTWEIGHT_CODING_LIMITS.maxCommandExecutionsPerTurn;
+    for (let i = 0; i < maxCommands; i += 1) {
+      await expect(
+        projectTest.execute({ command: "printf ok" }, {} as never),
+      ).resolves.toMatchObject({ exitCode: 0 });
+    }
+    await expect(projectTest.execute({ command: "printf blocked" }, {} as never)).rejects.toThrow(
+      /at most .* commands/,
+    );
+  });
+
   test("offline OpenCode does not disable lightweight native coding tools", async () => {
     const ctx = setup();
     await ctx.workspace.ensureInitialized();

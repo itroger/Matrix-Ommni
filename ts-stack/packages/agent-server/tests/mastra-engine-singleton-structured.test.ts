@@ -332,6 +332,8 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     );
     expect(records[0]!.toolNames).toContain("project_edit");
     expect(records[0]!.toolNames).not.toContain("delegate_opencode");
+    expect(records[0]!.promptText).toContain("OpenCode is unavailable");
+    expect(records[0]!.promptText).toContain("alternative coding engine");
     await expect(
       engine.handleMessage(
         session,

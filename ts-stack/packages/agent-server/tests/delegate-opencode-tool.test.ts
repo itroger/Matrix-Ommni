@@ -91,6 +91,37 @@ describe("delegate_opencode tool & policy helpers", () => {
     for (const criterion of HEAVY_CODING_DELEGATION_CRITERIA) {
       expect(autoInstruction).toContain(criterion);
     }
+    expect(autoInstruction).toContain("intent understanding");
+    expect(autoInstruction).toContain("alternative coding engine");
+    expect(autoInstruction).toContain("Lightweight per-turn limits");
+  });
+
+  test("unavailable OpenCode instructions state capability limits without building a substitute engine", () => {
+    const unavailable = buildDelegationInstruction({
+      canDelegate: false,
+      policy: "auto",
+      executorAvailable: false,
+    });
+    expect(unavailable).toContain("OpenCode is unavailable");
+    expect(unavailable).toContain("bounded lightweight single-file edits");
+    expect(unavailable).toContain("do not build or simulate an alternative coding engine");
+    expect(unavailable).toContain("3 modified files");
+
+    const disabled = buildDelegationInstruction({
+      canDelegate: false,
+      policy: "off",
+      executorAvailable: false,
+    });
+    expect(disabled).toContain("delegation is disabled");
+    expect(disabled).toContain("alternative coding engine");
+
+    const manual = buildDelegationInstruction({
+      canDelegate: false,
+      policy: "manual",
+      executorAvailable: true,
+    });
+    expect(manual).toContain("explicit @opencode");
+    expect(manual).toContain("replacement coding engine");
   });
 
   test("executes via CodingExecutor once per turn after approval", async () => {

@@ -5,6 +5,7 @@ import type { ClientPlatform, ModelTier, Session } from "@matrix-agent/shared-ty
 import { z } from "zod";
 import type { ApprovalGate } from "../approval/gate.ts";
 import { approveProjectAction, withProjectWrite } from "../workspace/coding-policy.ts";
+import { LIGHTWEIGHT_CODING_LIMITS } from "../workspace/coding-tools.ts";
 import type { CodingExecutor } from "./coding-executor.ts";
 import type { TurnDeadline } from "./turn-deadline.ts";
 
@@ -17,11 +18,16 @@ export const OPENCODE_SKILL_TOOL_ID = "opencode_skill";
  * re-implemented in Matrix's lightweight built-in coding tools.
  */
 export const HEAVY_CODING_DELEGATION_CRITERIA = [
+  "multi-file refactoring and complex cross-file coding",
+  "automatic diagnostics and iterative test-fix loops",
   "repo-wide code exploration and semantic indexing",
-  "complex cross-file edits and multi-file refactors",
   "cross-language LSP analysis and large-scale renames",
-  "long-running autonomous diagnosis and iterative test-fix loops",
 ] as const;
+
+export const LIGHTWEIGHT_CODING_LIMIT_SUMMARY =
+  `Lightweight per-turn limits: at most ${LIGHTWEIGHT_CODING_LIMITS.maxModifiedFilesPerTurn} modified files, ` +
+  `${LIGHTWEIGHT_CODING_LIMITS.maxCumulativeEditCharsPerTurn} cumulative changed characters, and ` +
+  `${LIGHTWEIGHT_CODING_LIMITS.maxCommandExecutionsPerTurn} verification commands.`;
 
 /**
  * Extracts an explicit `@opencode <task>` request in Code mode.
@@ -56,13 +62,25 @@ export function canDelegateToOpenCode(options: {
 export function buildDelegationInstruction(options: {
   canDelegate: boolean;
   explicitTask?: string;
+  policy?: CoreConfig["OPENCODE_DELEGATION"];
+  executorAvailable?: boolean;
 }): string {
   if (!options.canDelegate) {
-    return "OpenCode delegation unavailable; complete routine work within lightweight local tools and be explicit if a task exceeds their scope.";
+    if (
+      options.policy === "manual" &&
+      !options.explicitTask &&
+      options.executorAvailable !== false
+    ) {
+      return `OpenCode is available only for explicit @opencode requests. Mastra handles intent understanding, task planning, context reading, and tool calls; routine work may use bounded lightweight local tools (${LIGHTWEIGHT_CODING_LIMIT_SUMMARY}) instead of building a replacement coding engine. Ask the user to use an explicit @opencode request for multi-file refactoring, complex coding, automatic diagnostics, or iterative test-fix loops.`;
+    }
+    if (options.policy === "off") {
+      return `OpenCode delegation is disabled. Mastra handles intent understanding, task planning, context reading, and tool calls, with bounded lightweight local tools only (${LIGHTWEIGHT_CODING_LIMIT_SUMMARY}). Multi-file refactoring, complex coding, automatic diagnostics, and iterative test-fix loops are unavailable; state this limitation clearly and do not build or simulate an alternative coding engine.`;
+    }
+    return `OpenCode is unavailable. Mastra handles intent understanding, task planning, context reading, and tool calls, and can still perform bounded lightweight single-file edits and verification commands (${LIGHTWEIGHT_CODING_LIMIT_SUMMARY}). Multi-file refactoring, complex coding, automatic diagnostics, and iterative test-fix loops are unavailable; state this capability limitation clearly and do not build or simulate an alternative coding engine.`;
   }
   return options.explicitTask
-    ? "Use delegate_opencode once for this explicit request."
-    : `Propose delegate_opencode for heavy coding work (${HEAVY_CODING_DELEGATION_CRITERIA.join("; ")}), or opencode_command / opencode_skill when an OpenCode slash command or skill is requested. Supply a minimal standalone task without secrets.`;
+    ? `Mastra handles intent understanding, task planning, context reading, and tool calls. Use delegate_opencode once for this explicit request; OpenCode owns multi-file refactoring, complex coding, automatic diagnostics, and test-fix loops. Supply a minimal standalone task without secrets.`
+    : `Mastra handles intent understanding, task planning, context reading, and tool calls. Keep routine local work within bounded lightweight tools (${LIGHTWEIGHT_CODING_LIMIT_SUMMARY}); propose delegate_opencode for heavy coding work (${HEAVY_CODING_DELEGATION_CRITERIA.join("; ")}), or opencode_command / opencode_skill when an OpenCode slash command or skill is requested. Do not build or simulate an alternative coding engine. Supply a minimal standalone task without secrets.`;
 }
 
 export interface DelegateOpenCodeToolOptions {
