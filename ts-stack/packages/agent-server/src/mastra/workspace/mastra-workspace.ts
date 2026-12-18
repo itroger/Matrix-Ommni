@@ -1,5 +1,6 @@
-import { homedir } from "node:os";
-import { resolve as resolvePath } from "node:path";
+import { createHash } from "node:crypto";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import { createSkill, type InlineSkill } from "@mastra/core/skills";
 import {
   detectIsolation,
@@ -30,6 +31,29 @@ export interface MatrixChatWorkspaceDeps {
   coding?: boolean;
   /** Extra inline skills created via `@mastra/core/skills` `createSkill()`. */
   inlineSkills?: InlineSkill[];
+}
+
+/**
+ * Resolve a machine-local temp path for Mastra's generated seatbelt profile.
+ *
+ * `LocalSandbox` defaults to `<process.cwd()>/.sandbox-profiles`, which pollutes
+ * the repository (and can commit absolute developer paths) whenever the server
+ * or tests run from the project directory. Keeping the profile under the OS
+ * temp directory avoids repo writes while preserving per-workspace isolation.
+ */
+function resolveSeatbeltProfilePath(basePath: string): string {
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify({
+        basePath,
+        isolation: "seatbelt",
+        allowNetwork: false,
+        denyWritePaths: [join(basePath, ".git")],
+      }),
+    )
+    .digest("hex")
+    .slice(0, 12);
+  return join(tmpdir(), "matrix-sandbox-profiles", `seatbelt-${digest}.sb`);
 }
 
 function resolveSafeBasePath(requested: string | undefined, allowedRoots: string[]): string {
@@ -136,6 +160,9 @@ export class MatrixChatWorkspaceEngine {
                 nativeSandbox: {
                   allowNetwork: false,
                   denyWritePaths: [resolvePath(this.basePath, ".git")],
+                  ...(isolation.backend === "seatbelt"
+                    ? { seatbeltProfilePath: resolveSeatbeltProfilePath(this.basePath) }
+                    : {}),
                 },
                 timeout: 120000,
               }

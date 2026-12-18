@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -151,6 +152,22 @@ test("code workspace reuses Mastra read-only tools and caps lightweight coding s
     expect(LSP_SCOPE_LIMITS.maxRelatedFiles).toBe(31);
     expect(STRUCTURE_SCOPE_LIMITS.supportedQueries).toEqual(["symbols", "calls"]);
     expect(LIGHTWEIGHT_CODING_LIMITS.maxEditTextChars).toBe(200_000);
+  } finally {
+    await workspace.destroy();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("code workspace keeps generated sandbox profiles out of the repository cwd", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-sandbox-profile-")));
+  const cwdProfilesDir = join(process.cwd(), ".sandbox-profiles");
+  const snapshot = () =>
+    existsSync(cwdProfilesDir) ? readdirSync(cwdProfilesDir).sort() : [];
+  const before = snapshot();
+  const workspace = createCodeWorkspace({ basePath: root, allowedRoots: [root] });
+  try {
+    await workspace.ensureInitialized();
+    expect(snapshot()).toEqual(before);
   } finally {
     await workspace.destroy();
     rmSync(root, { recursive: true, force: true });

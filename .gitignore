@@ -36,6 +36,9 @@ DerivedData/
 # WKWebView render bundle (built by infra/scripts/build-webview-bundle.sh)
 apple-stack/macOS-App/Sources/MatrixAgentMac/Resources/WebAssets/
 
+# Mastra LocalSandbox runtime-generated sandbox profiles (machine-specific)
+.sandbox-profiles/
+
 # macOS & IDE
 .DS_Store
 .idea/
