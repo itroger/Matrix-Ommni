@@ -9,13 +9,13 @@ import { checkedFile } from "./coding-policy.ts";
 /**
  * Hard scope cap for Matrix's lightweight built-in `project_lsp` tool.
  *
- * Evaluated native alternatives (Mastra 1.90.0 / OpenCode SDK 2.6.1):
+ * Evaluated native alternatives (Mastra 1.90.0 / OpenCode SDK 2.6.3):
  * - Mastra Workspace LSP (`lsp: true` + `mastra_workspace_lsp_inspect`)
  *   requires a static sandbox process manager, external `vscode-jsonrpc` and
  *   an installed language-server binary, and its client exposes hover,
  *   diagnostics, definition, type-definition and implementation but not
  *   references. It also cannot run with zero external language-server installs.
- * - `@opencode/client` 2.6.1 exposes no LSP query API; complete repo-wide code
+ * - `@opencode/client` 2.6.3 exposes no LSP query API; complete repo-wide code
  *   intelligence is delegated through `delegate_opencode` instead.
  *
  * Matrix therefore keeps this bounded in-process Worker TypeScript
