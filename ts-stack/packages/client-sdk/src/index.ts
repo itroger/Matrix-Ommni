@@ -36,6 +36,7 @@ export {
 export { taskStatus } from "./task-status.ts";
 export { synthesizeSpeech, transcribeAudio } from "./voice.ts";
 export {
+  cancelWorkflowRun,
   listWorkflowSummaries,
   resumeWorkflowRun,
   streamWorkflowRun,

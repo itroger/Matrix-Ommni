@@ -22,6 +22,27 @@ import { Button } from "../../ui/button.tsx";
 // 2. Workflows Panel (Mastra vNext Workflows + Suspend/Resume Approval)
 // =============================================================================
 
+const RUN_STATUS_DISPLAY: Record<
+  string,
+  { label: string; variant: "success" | "warning" | "danger" | "muted" }
+> = {
+  running: { label: "运行中", variant: "muted" },
+  pending: { label: "等待中", variant: "muted" },
+  waiting: { label: "等待事件", variant: "muted" },
+  paused: { label: "已暂停", variant: "warning" },
+  suspended: { label: "等待人工确认", variant: "warning" },
+  success: { label: "已完成", variant: "success" },
+  failed: { label: "执行失败", variant: "danger" },
+  tripwire: { label: "已拦截", variant: "danger" },
+  bailed: { label: "已跳出", variant: "muted" },
+  skipped: { label: "已跳过", variant: "muted" },
+  canceled: { label: "已取消", variant: "muted" },
+};
+
+function runStatusDisplay(status: string) {
+  return RUN_STATUS_DISPLAY[status] ?? { label: status, variant: "muted" as const };
+}
+
 export function WorkflowsPanel({
   client,
   workspacePath,
@@ -227,20 +248,8 @@ export function WorkflowsPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs font-semibold text-ink">{lastRun.workflowId}</span>
-              <Badge
-                variant={
-                  lastRun.status === "suspended"
-                    ? "warning"
-                    : lastRun.status === "failed"
-                      ? "danger"
-                      : "success"
-                }
-              >
-                {lastRun.status === "suspended"
-                  ? "等待人工确认"
-                  : lastRun.status === "failed"
-                    ? "执行失败"
-                    : "已完成"}
+              <Badge variant={runStatusDisplay(lastRun.status).variant}>
+                {runStatusDisplay(lastRun.status).label}
               </Badge>
             </div>
             <span className="font-mono text-[10px] text-ink-dim">{lastRun.runId.slice(0, 8)}</span>

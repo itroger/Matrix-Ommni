@@ -489,6 +489,14 @@ export class OmniClient {
     );
   }
 
+  async cancelWorkflow(
+    workflowId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<{ message: string }> {
+    return workflowsApi.cancelWorkflowRun(this.getMastraClient(), workflowId, runId, signal);
+  }
+
   // ---------------------------------------------------------------------------
   // RAG Knowledge Base
   // ---------------------------------------------------------------------------
