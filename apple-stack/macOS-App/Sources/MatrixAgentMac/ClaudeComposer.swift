@@ -1414,7 +1414,7 @@ public struct ClaudeComposerCard: View {
                 .onHover { isStopHovered = $0 }
                 .animation(.easeOut(duration: 0.12), value: isStopHovered)
                 .help("中断生成 (Esc)")
-            } else if canSend {
+            } else if !speech.isRecording && canSend {
                 // Web parity:
                 // - code: `bg-amber text-terracotta-fg hover:opacity-90 shadow-xs`
                 // - chat: `bg-terracotta hover:bg-terracotta-hover shadow-xs`

@@ -36,7 +36,11 @@ import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import { queryKeys } from "../../queries/keys.ts";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
 import { ArrowUpIcon, FolderIcon, MicIcon, PlusIcon, StopIcon } from "../icons.tsx";
-import { joinVoiceText, LiveTpsText } from "./composer/composer-utils.tsx";
+import {
+  composerPrimaryAction,
+  joinVoiceText,
+  LiveTpsText,
+} from "./composer/composer-utils.tsx";
 import { ModelSelector } from "./composer/ModelSelector.tsx";
 
 export interface ComposerProps {
@@ -990,6 +994,11 @@ export const Composer = memo(function Composer({
     attachments.length > 0 ||
     selectedChatSkill !== null ||
     selectedCodeTags.length > 0;
+  const primaryAction = composerPrimaryAction({
+    isRunning,
+    listening: voice.listening,
+    hasContent,
+  });
 
   // Cloud tier always runs the provider-configured default model
   // (DeepSeek DEEPSEEK_MODEL).
@@ -1061,7 +1070,7 @@ export const Composer = memo(function Composer({
         onClose={() => setPickerOpen(false)}
       />
 
-      {isRunning ? (
+      {primaryAction === "stop" ? (
         <button
           type="button"
           onClick={() => void onAbort()}
@@ -1070,7 +1079,7 @@ export const Composer = memo(function Composer({
         >
           <StopIcon className="h-3.5 w-3.5" />
         </button>
-      ) : hasContent ? (
+      ) : primaryAction === "send" ? (
         <button
           type="button"
           disabled={disabled}

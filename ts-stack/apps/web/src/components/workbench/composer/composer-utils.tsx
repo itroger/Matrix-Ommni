@@ -14,6 +14,28 @@ import {
 
 const CJK_BOUNDARY = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
 
+export type ComposerPrimaryAction = "stop" | "mic" | "send";
+
+/**
+ * Pick the composer's primary right-hand control. While a voice session is
+ * active the slot must stay on the mic/stop control even though live
+ * transcript makes the composer look non-empty; otherwise the send button
+ * replaces the stop control mid-recording.
+ */
+export function composerPrimaryAction({
+  isRunning,
+  listening,
+  hasContent,
+}: {
+  isRunning: boolean;
+  listening: boolean;
+  hasContent: boolean;
+}): ComposerPrimaryAction {
+  if (isRunning) return "stop";
+  if (listening || !hasContent) return "mic";
+  return "send";
+}
+
 /** Merge recognized speech into the existing draft without double spacing. */
 export function joinVoiceText(base: string, spoken: string): string {
   const trimmed = cleanMandarinText(spoken.trim());
