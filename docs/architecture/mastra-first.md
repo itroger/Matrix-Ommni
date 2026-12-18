@@ -62,8 +62,8 @@
 
 | 兼容模块 | 已验证版本 | 当前缺口 | 处理 | 删除条件 | 回归测试 |
 |---|---|---|---|---|---|
-| `compat/pg-vector.ts` | `@mastra/pg@1.41.0`, `@mastra/core@1.90.0`, `@mastra/memory@1.45.0` | `PgVector.createIndex()` 默认 `vector`；`VectorIndexConfig` 无 `vectorType`，内部 semantic recall/OM/knowledge 索引创建不传 `vectorType`；2304 维需要 `halfvec`（pgvector HNSW `vector` 上限 2000） | 保留最小 `>2000` 自动选择，显式参数优先；不迁移/重建现有索引 | 原生自动选择或公开配置透传 `vectorType` | `tests/mastra-memory.test.ts`, `tests/rag-comparison.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
-| `compat/token-limiter.ts` | `@mastra/core@1.90.0` | 当前探针未触发异常，但历史 MCP 工具结果仍需转换成 `{ type, value }` 结构 | 子类只规范化输入，原生处理器负责计数和裁剪 | 原生支持上述输入格式 | `tests/mastra-memory.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
+| `compat/pg-vector.ts` | `@mastra/pg@1.41.0`, `@mastra/core@1.90.0`, `@mastra/memory@1.45.0` | `PgVector.createIndex()` 默认 `vector`；`VectorIndexConfig` 无 `vectorType`，Knowledge 已自动选择精度，semantic recall 和 OM 创建索引时仍未传入 `vectorType`；2304 维需要 `halfvec`（pgvector HNSW `vector` 上限 2000） | 显式参数优先，4000 维以内复用 `knowledgeIndexOptions()`，更高维度沿用原有 halfvec 行为；不迁移/重建现有索引 | 原生自动选择或公开配置透传 `vectorType` | `tests/mastra-memory.test.ts`, `tests/rag-comparison.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
+| `compat/token-limiter.ts` | `@mastra/core@1.90.0` | 原生计数支持 `execution-denied`，历史 MCP 工具结果仍需转换成 `{ type, value }` 结构 | 子类只规范化输入，原生处理器负责计数和裁剪 | 原生支持上述输入格式 | `tests/mastra-memory.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
 | `compat/internal-workflow.ts` | `@mastra/core@1.90.0` | `scoreTraces()` 只通过 `__getInternalWorkflow("__batch-scoring-traces")` 查找；无公开注册 API | 保留最小幂等注册函数 | Mastra 自动注册或提供公开注册 API | `tests/mastra-upgrade-compat.test.ts`, `tests/mastra-observability.test.ts` |
 
 其他兼容补丁：

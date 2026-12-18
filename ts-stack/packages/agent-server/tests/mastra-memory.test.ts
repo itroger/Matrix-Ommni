@@ -618,6 +618,9 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       await vec.createIndex({ indexName: "idx_2001", dimension: 2001 });
       await vec.createIndex({ indexName: "idx_2304", dimension: 2304 });
       await vec.createIndex({ indexName: "idx_1536", dimension: 1536 });
+      await vec.createIndex({ indexName: "idx_4000", dimension: 4000 });
+      await vec.createIndex({ indexName: "idx_unindexed", dimension: 4096, buildIndex: false });
+      await vec.createIndex({ indexName: "idx_bit", dimension: 4096, vectorType: "bit" });
       await vec.disconnect().catch(() => {});
     } finally {
       PgVector.prototype.createIndex = originalCreateIndex;
@@ -627,6 +630,9 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(captured[1]?.vectorType).toBe("halfvec");
     expect(captured[2]?.vectorType).toBe("halfvec");
     expect(captured[3]?.vectorType).toBe("vector");
+    expect(captured[4]?.vectorType).toBe("halfvec");
+    expect(captured[5]).toMatchObject({ vectorType: "halfvec", buildIndex: false });
+    expect(captured[6]?.vectorType).toBe("bit");
   });
 
   test("EmbeddingProvider exposes the native AI SDK V4 embedding model contract", async () => {
@@ -881,8 +887,8 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     expect(toolMsg.content[0].output).toEqual({ type: "json", value: { notes: ["A", "B"] } });
     // Standard V2 output untouched
     expect(toolMsg.content[1].output).toEqual({ type: "json", value: { clean: true } });
-    // V3 execution-denied restored to original shape (not replaced with error-text)
-    expect(toolMsg.content[2].output).toEqual(deniedOutput);
+    // Native counting preserves the original denial
+    expect(toolMsg.content[2].output).toBe(deniedOutput);
 
     // 2. Contiguous truncation drops oldest turns while keeping recent turns within budget
     const tightLimiter = new MatrixTokenLimiter({ limit: 90, trimMode: "contiguous" });

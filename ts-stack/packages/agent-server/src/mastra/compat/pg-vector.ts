@@ -8,9 +8,8 @@ import type { CoreConfig } from "@matrix-agent/core-infra";
  * Maintenance note (verified against `@mastra/pg@1.41.0`, `@mastra/core@1.90.0`,
  * and `@mastra/memory@1.45.0`):
  * - Native gap: `PgVector.createIndex()` accepts `vectorType` but defaults to
- *   `"vector"`; `VectorIndexConfig` has no vectorType field, and internal
- *   `createIndex()` calls (semantic recall, observational memory, knowledge
- *   indexing) omit it.
+ *   `"vector"`; `VectorIndexConfig` has no vectorType field, and semantic recall and observational memory omit it.
+ *   Knowledge already passes the native precision choice.
  * - Matrix scenario: local EmbeddingGemma-2 emits 2304-dim vectors; pgvector
  *   vector HNSW indexes cap at 2000 dimensions while halfvec supports 4000.
  *   Auto-selection preserves existing indexes without migrating user data.
@@ -21,7 +20,13 @@ import type { CoreConfig } from "@matrix-agent/core-infra";
  */
 export class MatrixPgVector extends PgVector {
   override async createIndex(params: Parameters<PgVector["createIndex"]>[0]): Promise<void> {
-    const vectorType = params.vectorType ?? (params.dimension > 2000 ? "halfvec" : "vector");
+    // Knowledge rejects >4000 before storage. Preserve existing unindexed writes
+    // and let PgVector validate explicit types and index options.
+    const vectorType =
+      params.vectorType ??
+      (params.dimension > 4000
+        ? "halfvec"
+        : this.knowledgeIndexOptions(params.dimension).vectorType);
     return super.createIndex({
       ...params,
       vectorType,

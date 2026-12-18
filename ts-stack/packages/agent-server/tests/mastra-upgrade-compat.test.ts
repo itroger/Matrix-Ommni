@@ -108,6 +108,21 @@ describe("Mastra upgrade compatibility baseline", () => {
     expect(broken.failures.join("\n")).toContain("src/mastra/compat/pg-vector.ts");
   });
 
+  test("denials without a reason follow native processing without rewriting history", async () => {
+    const output = Object.freeze({ type: "execution-denied" });
+    const message = {
+      role: "tool",
+      content: [{ type: "tool-result", toolCallId: "denied", toolName: "shell_exec", output }],
+    };
+    const args = { prompt: [message] } as unknown as Parameters<
+      TokenLimiterProcessor["processLLMRequest"]
+    >[0];
+    const native = new TokenLimiterProcessor({ limit: 400, trimMode: "contiguous" });
+    const patched = new MatrixTokenLimiter({ limit: 400, trimMode: "contiguous" });
+    expect(await patched.processLLMRequest(args)).toEqual(await native.processLLMRequest(args));
+    expect(message.content[0]?.output).toBe(output);
+  });
+
   test("compat patches and native implementations are compared on the same inputs", async () => {
     const probes = await probeMastraCompat();
     const probeStatus = (id: string) => probes.find((probe) => probe.id === id)?.status;
@@ -134,35 +149,28 @@ describe("Mastra upgrade compatibility baseline", () => {
           },
         ],
       },
-    ] as any;
+    ] as const;
 
-    // Native implementation still cannot consume the same prompt shape safely.
+    // Persisted MCP results and V3 denials fall outside the SDK's V2 prompt type.
+    const args = { prompt } as unknown as Parameters<TokenLimiterProcessor["processLLMRequest"]>[0];
     const native = new TokenLimiterProcessor({ limit: 400, trimMode: "contiguous" });
-    let nativeFailed = false;
-    let nativeLegacyNormalized = false;
-    try {
-      const result = await native.processLLMRequest({ prompt } as any);
-      nativeLegacyNormalized = (result?.prompt?.[0] as any)?.content?.[1]?.output?.type === "json";
-    } catch {
-      nativeFailed = true;
-    }
-    expect(nativeFailed || !nativeLegacyNormalized).toBe(true);
+    const result = await native.processLLMRequest(args);
+    expect(result?.prompt ?? args.prompt).toEqual(prompt);
 
-    // Matrix patch handles the exact same prompt and restores execution-denied.
     const patched = new MatrixTokenLimiter({ limit: 400, trimMode: "contiguous" });
-    const patchedResult = await patched.processLLMRequest({ prompt } as any);
-    expect((patchedResult?.prompt?.[0] as any)?.content?.[0]?.output).toEqual({
-      type: "execution-denied",
-      reason: "User rejected",
+    const patchedResult = await patched.processLLMRequest(args);
+    const message = patchedResult?.prompt?.[0];
+    if (message?.role !== "tool") throw new Error("Expected tool message");
+    expect(message.content[0]).toBe(prompt[0].content[0]);
+    expect(message.content[1]).toMatchObject({
+      output: { type: "json", value: { notes: ["A"] } },
     });
-    expect((patchedResult?.prompt?.[0] as any)?.content?.[1]?.output).toEqual({
-      type: "json",
-      value: { notes: ["A"] },
-    });
+    expect(prompt[0].content[1].output).toEqual({ notes: ["A"] });
 
     // Internal scoreTraces workflow still requires the internal registry hook.
     const mastra = new Mastra({});
     expect(mastra.__hasInternalWorkflow(scoreTracesWorkflow.id)).toBe(false);
+    registerMatrixInternalWorkflows(mastra);
     registerMatrixInternalWorkflows(mastra);
     expect(mastra.__hasInternalWorkflow(scoreTracesWorkflow.id)).toBe(true);
   });

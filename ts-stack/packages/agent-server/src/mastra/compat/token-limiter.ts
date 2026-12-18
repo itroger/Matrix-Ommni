@@ -6,7 +6,7 @@ type ToolResult = Extract<PromptPart, { type: "tool-result" }>;
 
 /**
  * Wraps raw/legacy tool outputs into the `{ type, value }` envelope expected by
- * Mastra's prompt types and token counting.
+ * Mastra's prompt types.
  *
  * Maintenance note (verified against @mastra/core@1.90.0):
  * - Native gap: toModelOutput/prompt typing requires a ToolResultOutput envelope,
@@ -40,68 +40,26 @@ function normalizeLegacyToolResult<Part extends PromptPart>(part: Part): Part | 
   return { ...part, output: wrapToolModelOutput(output) };
 }
 
-function countablePromptPart<Part extends PromptPart>(part: Part): Part | ToolResult {
-  if (part.type !== "tool-result") return part;
-  // Mastra 1.89 types this hook as V2, but it also receives V3 denial outputs.
-  const output = part.output as
-    | ToolResult["output"]
-    | { type: "execution-denied"; reason?: string };
-  if (output.type !== "execution-denied") return part;
-  return {
-    ...part,
-    output: { type: "error-text", value: output.reason ?? "Tool execution denied" },
-  };
-}
-
-/**
- * Compatibility subclass of `@mastra/core/processors` `TokenLimiterProcessor`.
- *
- * Maintenance note (verified against @mastra/core@1.90.0):
- * - Native gap: `countPromptMessageTokens()` handles native `text`,
- *   `error-text`, `json`, `error-json`, and `content` outputs, then assumes
- *   `part.output.value` is iterable. V3 `{ type: "execution-denied", reason? }`
- *   and legacy unwrapped MCP results throw `TypeError` or are not normalized.
- * - Matrix scenario: approval denials and historical MCP messages can appear in
- *   persisted prompt history; trimming must stay transient and restore original
- *   output shapes without implementing a second limiter.
- * - Delete when native `TokenLimiterProcessor` handles execution-denied and
- *   legacy results (the compat probe reports `obsolete` automatically).
- * - Regression tests: tests/mastra-memory.test.ts, tests/mastra-upgrade-compat.test.ts.
+/** Normalize historical MCP results until Mastra wraps them for providers.
+ * Core 1.90 handles V3 denials, token counting and trimming directly.
  */
 export class MatrixTokenLimiter extends TokenLimiterProcessor {
   override async processLLMRequest(args: ProcessLLMRequestArgs) {
-    const originals = new Map<PromptMessage, PromptMessage>();
-    function mapParts(
-      message: PromptMessage,
-      transform: typeof countablePromptPart,
-    ): PromptMessage {
+    const prompt = args.prompt.map((message): PromptMessage => {
       if (message.role !== "tool" && message.role !== "assistant") return message;
-      // Keep role and content correlated so TypeScript narrows tool-result arrays.
+      // Narrow each role separately to preserve its allowed content types.
       const updated: PromptMessage =
         message.role === "tool"
-          ? { ...message, content: message.content.map(transform) }
-          : { ...message, content: message.content.map(transform) };
+          ? { ...message, content: message.content.map(normalizeLegacyToolResult) }
+          : { ...message, content: message.content.map(normalizeLegacyToolResult) };
       return updated.content.every((part, index) => part === message.content[index])
         ? message
         : updated;
-    }
-
-    const normalizedPrompt = args.prompt.map((message) =>
-      mapParts(message, normalizeLegacyToolResult),
-    );
-    const prompt = normalizedPrompt.map((message) => {
-      const countableMessage = mapParts(message, countablePromptPart);
-      if (countableMessage === message) return message;
-      originals.set(countableMessage, message);
-      return countableMessage;
     });
     const result = await super.processLLMRequest({ ...args, prompt });
-    if (!result?.prompt) {
-      return normalizedPrompt.some((message, index) => message !== args.prompt[index])
-        ? { ...result, prompt: normalizedPrompt }
-        : result;
+    if (!result?.prompt && prompt.some((message, index) => message !== args.prompt[index])) {
+      return { ...result, prompt };
     }
-    if (originals.size === 0) return result;
-    return { ...result, prompt: result.prompt.map((message) => originals.get(message) ?? message) };
+    return result;
   }
 }

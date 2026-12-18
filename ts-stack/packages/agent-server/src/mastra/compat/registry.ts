@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 /**
  * Mastra compatibility registry.
  *
@@ -42,7 +44,7 @@ export const MASTRA_COMPAT_MODULES: readonly MastraCompatModule[] = [
     file: "src/mastra/compat/pg-vector.ts",
     verified: "@mastra/pg@1.41.0, @mastra/core@1.90.0, @mastra/memory@1.45.0",
     reason:
-      "PgVector.createIndex() accepts vectorType but defaults to vector; @mastra/core/@mastra/memory internal index creation (semantic recall, observational memory, knowledge) never passes vectorType. VectorIndexConfig has no vectorType field.",
+      "PgVector.createIndex() accepts vectorType but defaults to vector; Knowledge uses knowledgeIndexOptions(), but semantic recall and observational memory omit vectorType. VectorIndexConfig has no vectorType field.",
     businessScenario:
       "Local EmbeddingGemma-2 produces 2304-dim vectors; pgvector HNSW on vector caps at 2000 dimensions, so Matrix auto-selects halfvec for dimensions > 2000 without touching existing indexes.",
     obsoleteWhen:
@@ -55,11 +57,11 @@ export const MASTRA_COMPAT_MODULES: readonly MastraCompatModule[] = [
     file: "src/mastra/compat/token-limiter.ts",
     verified: "@mastra/core@1.90.0",
     reason:
-      "Native TokenLimiterProcessor.countPromptMessageTokens iterates part.output.value for content outputs; V3 execution-denied outputs (no value array) and legacy unwrapped MCP tool results throw or are not normalized.",
+      "Native TokenLimiterProcessor counts V3 denials and raw MCP results but leaves legacy results unwrapped for providers.",
     businessScenario:
       "Historical @mastra/mcp messages and approval denial results must remain loadable and token-limited without mutating stored message history.",
     obsoleteWhen:
-      "Native TokenLimiterProcessor accepts execution-denied outputs and normalizes legacy unwrapped tool results without throwing.",
+      "Native TokenLimiterProcessor normalizes legacy unwrapped tool results for providers.",
     tests:
       "tests/mastra-memory.test.ts (V2/V3 tool-result formats, execution-denied, legacy MCP outputs, contiguous trim), tests/mastra-upgrade-compat.test.ts (native vs compat probe).",
   },
@@ -150,15 +152,46 @@ export async function probeMastraCompat(): Promise<CompatProbeResult[]> {
   // 1. PgVector auto-halfvec selection.
   {
     const { PgVector } = await import("@mastra/pg");
-    const source = PgVector.prototype.createIndex.toString();
-    const autoSelectsHalfvec = /dimension\s*>\s*2_?000/.test(source) && /halfvec/.test(source);
-    results.push({
-      id: "pg-vector-halfvec",
-      status: autoSelectsHalfvec ? "obsolete" : "needed",
-      detail: autoSelectsHalfvec
-        ? "Native PgVector.createIndex appears to auto-select halfvec for >2000 dimensions"
-        : "Native PgVector.createIndex still defaults to vectorType=vector",
+    const { Memory } = await import("@mastra/memory");
+    class ProbeMemory extends Memory {
+      probeIndex() {
+        return this.createEmbeddingIndex(2304);
+      }
+    }
+    const vector = new PgVector({
+      id: "compat-probe",
+      connectionString: "postgres://localhost/probe",
     });
+    try {
+      const knowledge = vector.knowledgeIndexOptions(2304).vectorType;
+      const calls: Parameters<typeof vector.createIndex>[0][] = [];
+      vector.createIndex = async (params) => {
+        calls.push(params);
+      };
+      await new ProbeMemory({ vector }).probeIndex();
+      const memory = calls[0];
+      // The driver has no public dry-run API. Flag changes to its default for review.
+      const source = PgVector.prototype.createIndex.toString();
+      const defaultsToVector = /vectorType\s*=\s*["']vector["']/.test(source);
+      const auto = /dimension\s*>\s*(?:2_?000|2e3)\b/.test(source) && /halfvec/.test(source);
+      const status =
+        knowledge !== "halfvec" || memory?.dimension !== 2304
+          ? "broken"
+          : auto
+            ? "obsolete"
+            : !defaultsToVector || memory.vectorType !== undefined
+              ? "broken"
+              : "needed";
+      results.push({
+        id: "pg-vector-halfvec",
+        status,
+        detail: `2304 dimensions: Knowledge=${knowledge}, semantic recall=${memory?.vectorType ?? "driver default"}, driver defaults to vector=${defaultsToVector}, possible auto-selection=${auto}. Review observational memory separately if this changes.`,
+      });
+    } catch (error) {
+      results.push({ id: "pg-vector-halfvec", status: "broken", detail: String(error) });
+    } finally {
+      await vector.disconnect();
+    }
   }
 
   // 2. TokenLimiterProcessor robustness.
@@ -187,50 +220,48 @@ export async function probeMastraCompat(): Promise<CompatProbeResult[]> {
         },
       ],
     };
-    let nativeHandles = false;
-    let detail = "";
-    try {
-      const deniedResult = await native.processLLMRequest({
-        prompt: [denied],
-      } as unknown as Parameters<typeof native.processLLMRequest>[0]);
-      const legacyResult = await native.processLLMRequest({
-        prompt: [legacy],
-      } as unknown as Parameters<typeof native.processLLMRequest>[0]);
-      const legacyOut = (
-        legacyResult?.prompt?.[0] as { content?: Array<{ output?: { type?: string } }> } | undefined
-      )?.content?.[0]?.output;
-      const normalizedLegacy =
-        legacyOut?.type === "json" || legacyOut?.type === "content" || legacyOut?.type === "text";
-      nativeHandles = Boolean(deniedResult?.prompt) && normalizedLegacy;
-      detail = nativeHandles
-        ? "Native TokenLimiterProcessor handled execution-denied and normalized legacy tool outputs"
-        : "Native TokenLimiterProcessor no longer throws but did not normalize legacy tool outputs";
-    } catch (err) {
-      detail = `Native TokenLimiterProcessor still throws: ${
-        err instanceof Error ? err.message : String(err)
-      }`;
+    // The SDK signature is V2. Probe V3 and persisted raw messages at the boundary.
+    async function probeOutput(message: typeof denied | typeof legacy): Promise<unknown> {
+      const args = { prompt: [message] } as unknown as Parameters<
+        typeof native.processLLMRequest
+      >[0];
+      const result = await native.processLLMRequest(args);
+      // Within budget the processor can return void, leaving the input unchanged.
+      const first = (result?.prompt ?? args.prompt)[0];
+      const part = first?.role === "tool" ? first.content[0] : undefined;
+      return part?.type === "tool-result" ? part.output : undefined;
     }
-    results.push({
-      id: "token-limiter",
-      status: nativeHandles ? "obsolete" : "needed",
-      detail,
-    });
+    try {
+      const denial = await probeOutput(denied);
+      const output = await probeOutput(legacy);
+      const preserved = isDeepStrictEqual(denial, {
+        type: "execution-denied",
+        reason: "User rejected",
+      });
+      const raw = isDeepStrictEqual(output, { notes: ["A", "B"] });
+      const normalized = isDeepStrictEqual(output, { type: "json", value: { notes: ["A", "B"] } });
+      results.push({
+        id: "token-limiter",
+        status: !preserved ? "broken" : normalized ? "obsolete" : raw ? "needed" : "broken",
+        detail: `Native execution-denied preserved=${preserved}, legacy MCP normalized=${normalized}, raw preserved=${raw}`,
+      });
+    } catch (error) {
+      results.push({ id: "token-limiter", status: "broken", detail: String(error) });
+    }
   }
   try {
     const [{ Mastra }, { scoreTracesWorkflow }] = await Promise.all([
       import("@mastra/core"),
       import("@mastra/core/evals/scoreTraces"),
     ]);
-    const hasHas = typeof Mastra.prototype.__hasInternalWorkflow === "function";
-    const hasRegister = typeof Mastra.prototype.__registerInternalWorkflow === "function";
-    const hasWorkflow = typeof scoreTracesWorkflow?.id === "string";
-    const ok = hasHas && hasRegister && hasWorkflow;
+    const mastra = new Mastra({ logger: false });
+    const id = scoreTracesWorkflow.id;
+    const registered = mastra.__hasInternalWorkflow(id);
+    const canRegister = typeof mastra.__registerInternalWorkflow === "function";
     results.push({
       id: "internal-workflow",
-      status: ok ? "needed" : "broken",
-      detail: ok
-        ? `Internal workflow APIs present (${scoreTracesWorkflow.id})`
-        : `Missing internal workflow API (has=${hasHas}, register=${hasRegister}, workflow=${hasWorkflow})`,
+      status: registered ? "obsolete" : canRegister ? "needed" : "broken",
+      detail: `Fresh Mastra runtime: ${id} registered=${registered}, registration available=${canRegister}`,
     });
   } catch (err) {
     results.push({
