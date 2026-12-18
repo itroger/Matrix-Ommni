@@ -116,7 +116,7 @@ MLX_VLM_PORT="${MLX_VLM_PORT:-8083}"
 MLX_VLM_MODEL="${MLX_VLM_MODEL:-mlx-community/flux-3-image-klein-pup-4bit}"
 if curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/health" 2>/dev/null | grep -q '"engine":"mlx-swift"'; then
   echo "        ✓ MLX Swift VLM server already running on :${MLX_VLM_PORT}"
-elif bash "$SCRIPT_DIR/restart-vlm.sh" "$MLX_VLM_MODEL" >/dev/null 2>&1; then
+elif bash "$SCRIPT_DIR/restart-vlm.sh" "$MLX_VLM_MODEL" --lazy >/dev/null 2>&1; then
   echo "        ✓ MLX Swift VLM server ready (model: ${MLX_VLM_MODEL})"
 else
   echo "        ⚠ MLX Swift VLM server did not respond on :${MLX_VLM_PORT} ($LOG_DIR/mlx-vlm.log)"

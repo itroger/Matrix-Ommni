@@ -9,6 +9,16 @@
 | 嵌入 | 8081 | `MLX_EMBEDDING_MODEL`、`EMBEDDING_BASE_URL` | `./infra/scripts/restart-embeddings.sh` |
 | 图片生成与编辑 | 8082 | `MLX_IMAGE_UPSAMPLE`、`MLX_IMAGE_PUP_KEEP` | `./infra/scripts/restart-imagegen.sh` |
 
+## 模型注册与统一内存
+
+调用 `GET /health` 可查看 `services.modelRegistry`。每个条目由服务类型 `kind` 和 `modelId` 标识。注册中心复用 [ModelRouter](../ts-stack/packages/core-infra/src/llm/model-router.ts) 的能力档案，列出能力、上下文窗口、端点、量化方式、估算内存和切换策略。量化方式从型号推断。内存按工作负载下限和可识别的参数量、位宽估算，实际峰值还受上下文、图像尺寸和系统负载影响。
+
+- `downloadStatus` 检查本地目录与 Hugging Face 快照。发现配置和非空权重时显示 `cached`，文件不全时显示 `partial`，无法确认时显示 `unknown`。检查不校验文件哈希，也不会触发下载。
+- `runtimeStatus` 依据服务上报的型号与权重状态显示 `loaded`、`unloaded` 或 `unknown`。远程端点标记为 `external`，不参与本机卸载。
+- `switchPolicy` 为 `exclusive` 的文本、视觉、图片服务共用一个大模型位置。嵌入采用 `budget` 策略，合计估算值在队列预算（默认物理内存的 75%）内时可与一个大模型共存。预算用于决定是否保留其他权重，单个模型仍可能超过机器容量。
+
+整套启动时默认预热文本，视觉与嵌入按需加载。单独运行 `restart-vlm.sh` 仍执行生成验证，加 `--lazy` 作为型号后的第二个参数可只检查服务。Matrix 在队列内向已识别的本机服务发送 `POST /unload`，确认释放后才执行新任务。服务忙碌或明确卸载失败会中止切换。无法识别或探测的服务不会被强制停止。直接调用各模型端口、手动预加载或同时运行多个 Agent Server 会绕过同一进程的队列。
+
 ## 文本与视觉
 
 使用 `mlx-swift-lm` 加载 Apple Silicon 模型，优先复用 `~/.cache/huggingface/hub` 中的快照。模型选择器读取配置的型号，切换文本模型时按需重启进程。使用 `./infra/scripts/restart-mlx.sh <mlx-model-id>` 可临时指定型号。视觉服务使用独立端口，`MLX_VLM_AUTO_IMAGE` 控制图片输入的自动路由。

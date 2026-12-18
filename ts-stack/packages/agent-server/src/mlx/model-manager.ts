@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { localServiceRoot } from "@matrix-agent/core-infra";
 
 const execFileAsync = promisify(execFile);
 
@@ -86,6 +87,12 @@ export class MlxServerModelManager {
     };
   }
 
+  markUnloaded(): void {
+    this.activeModelId = null;
+    this.lastUsedAt = null;
+    this.lastVerified = null;
+  }
+
   /** Marks the current resident model as actively used (resets idle timer). */
   touch(modelId?: string): void {
     if (modelId) this.activeModelId = modelId;
@@ -96,6 +103,8 @@ export class MlxServerModelManager {
     if (options?.signal?.aborted) {
       throw new Error(`Model load for "${modelId}" aborted before start`);
     }
+
+    if (this.baseUrl && !localServiceRoot(this.baseUrl)) return;
 
     // Fast path: recently verified same model with no switch in flight.
     if (
@@ -370,7 +379,8 @@ export class LocalMlxVlmManager extends MlxServerModelManager {
           };
           const entry = data.data?.find((m) => m.id === modelId);
           if (entry && typeof entry.loaded === "boolean") {
-            return entry.loaded;
+            // After /unload Swift reloads lazily on the next generation.
+            return entry.loaded || this.probeGeneration(modelId);
           }
         }
       } catch {

@@ -1139,6 +1139,20 @@ export const OmniHealthMlxQueueSchema = z.object({
 });
 export type OmniHealthMlxQueue = z.infer<typeof OmniHealthMlxQueueSchema>;
 
+export const OmniModelRegistryEntrySchema = z.object({
+  "kind": z.string(),
+  "modelId": z.string(),
+  "endpoint": z.string(),
+  "downloadStatus": z.string(),
+  "runtimeStatus": z.string(),
+  "switchPolicy": z.string(),
+  "capabilities": z.array(z.string()),
+  "quantization": z.string().optional(),
+  "contextWindow": z.number().int().optional(),
+  "estimatedMemoryMb": z.number().int().optional()
+});
+export type OmniModelRegistryEntry = z.infer<typeof OmniModelRegistryEntrySchema>;
+
 export const OmniHealthServicesSchema = z.object({
   "postgres": OmniHealthServiceFlagSchema,
   "mlxLocal": OmniHealthMlxFlagSchema,
@@ -1147,6 +1161,7 @@ export const OmniHealthServicesSchema = z.object({
   "cloud": OmniHealthCloudFlagSchema.optional(),
   "imageGen": OmniHealthImageGenFlagSchema.optional(),
   "embedding": OmniHealthEmbeddingFlagSchema.optional(),
+  "modelRegistry": z.array(OmniModelRegistryEntrySchema).optional(),
   "mlxModels": z.array(OmniHealthMlxModelSchema).optional(),
   "mlxQueue": OmniHealthMlxQueueSchema,
   "sseConnections": z.number().int().min(0),

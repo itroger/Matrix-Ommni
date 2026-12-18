@@ -40,18 +40,26 @@ export function registerHealthRoutes(app: Hono, basePath: string, deps: HealthRo
   const openCodeEnabled = config.OPENCODE_ENABLED !== false;
 
   app.get("/health", async (c) => {
-    const [dbHealth, mlxHealth, vlmHealth, opencodeHealth, imageGenHealth, opencodeMcpServers] =
-      await Promise.all([
-        store.healthCheck(),
-        modelRouter.checkLocalMLXHealth(),
-        modelRouter.checkLocalVLMHealth(),
-        openCodeEnabled ? opencodeEngine.checkHealth() : { ok: false, error: "OpenCode disabled" },
-        imageGen.checkHealth(),
-        // Best-effort: listMcpServers already swallows errors and returns [].
-        // Scoped to the default workspace so the count matches what clients
-        // see on ${basePath}/opencode/mcp without a workspace param.
-        openCodeEnabled ? opencodeEngine.listMcpServers(defaultWorkspace) : [],
-      ]);
+    const [
+      dbHealth,
+      mlxHealth,
+      vlmHealth,
+      opencodeHealth,
+      imageGenHealth,
+      opencodeMcpServers,
+      modelRegistry,
+    ] = await Promise.all([
+      store.healthCheck(),
+      modelRouter.checkLocalMLXHealth(),
+      modelRouter.checkLocalVLMHealth(),
+      openCodeEnabled ? opencodeEngine.checkHealth() : { ok: false, error: "OpenCode disabled" },
+      imageGen.checkHealth(),
+      // Best-effort: listMcpServers already swallows errors and returns [].
+      // Scoped to the default workspace so the count matches what clients
+      // see on ${basePath}/opencode/mcp without a workspace param.
+      openCodeEnabled ? opencodeEngine.listMcpServers(defaultWorkspace) : [],
+      modelRouter.registry.snapshot(),
+    ]);
 
     return c.json({
       status: dbHealth.ok ? "ok" : "degraded",
@@ -65,6 +73,7 @@ export function registerHealthRoutes(app: Hono, basePath: string, deps: HealthRo
         embedding: embedder.getInfo(),
         imageGen: imageGenHealth,
         mlxModels: modelRouter.listLocalModels(),
+        modelRegistry,
         mlxQueue: modelRouter.mlxQueue.snapshot(),
         sseConnections: bus.activeConnectionCount(),
         // 口径: MCP 数 = Matrix Chat 注册表工具数 + OpenCode MCP 服务器数.

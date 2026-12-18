@@ -491,6 +491,8 @@ def health():
         "status": "ok",
         "model": MODEL_ID,
         "loaded": _flux3 is not None and _flux3.transformer is not None,
+        # Transformer eviction can leave the encoder and VAE in unified memory.
+        "resident": _flux3 is not None or _pup is not None,
         "upsample": UPSAMPLE_DEFAULT,
         "pup_model": PUP_MODEL_ID if UPSAMPLE_DEFAULT else None,
         "pup_loaded": _pup is not None and getattr(_pup, "model", None) is not None,

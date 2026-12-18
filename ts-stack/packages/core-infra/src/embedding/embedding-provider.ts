@@ -3,6 +3,7 @@ import type { EmbeddingModelV4 } from "@ai-sdk/provider";
 import { embedMany } from "ai";
 import type { CoreConfig } from "../config.ts";
 import type { MLXSerialQueue, QueuePriority } from "../llm/mlx-queue.ts";
+import { estimatedMemoryMb, localServiceRoot } from "../llm/model-registry.ts";
 import { computeLocalEmbedding, EMBEDDING_DIM } from "./local-embedder.ts";
 
 export interface EmbeddingInfo {
@@ -55,16 +56,6 @@ export interface BatchEmbeddingResult {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-function isLoopbackUrl(urlStr: string): boolean {
-  try {
-    const parsed = new URL(urlStr);
-    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
 
 function normalizeL2(vec: number[]): number[] {
   let normSq = 0;
@@ -135,7 +126,7 @@ export class EmbeddingProvider {
       const baseURL = customBase.replace(/\/+$/, "");
       const modelId = config?.EMBEDDING_MODEL?.trim() || "text-embedding-3-small";
       this.endpoint = `${baseURL}/embeddings`;
-      this.isLocalEndpoint = isLoopbackUrl(baseURL);
+      this.isLocalEndpoint = Boolean(localServiceRoot(baseURL));
       this.model = modelId;
       this.providerName = "custom-embeddings";
       this.remoteModel = createOpenAICompatible({
@@ -255,6 +246,7 @@ export class EmbeddingProvider {
           ? await this.mlxQueue.enqueue(`embedding:${kind}(${values.length})`, executeRemote, {
               priority: options?.priority ?? "interactive-embed",
               workload: "embedding",
+              estimatedMemoryMb: estimatedMemoryMb("embedding", this.model),
               queueTimeoutMs: this.timeoutMs,
               signal: options?.signal,
             })

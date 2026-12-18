@@ -2976,6 +2976,12 @@
           "embedding": {
             "$ref": "#/components/schemas/OmniHealthEmbeddingFlag"
           },
+          "modelRegistry": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OmniModelRegistryEntry"
+            }
+          },
           "mlxModels": {
             "type": "array",
             "items": {
@@ -3011,6 +3017,54 @@
           },
           "services": {
             "$ref": "#/components/schemas/OmniHealthServices"
+          }
+        }
+      },
+      "OmniModelRegistryEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "modelId",
+          "endpoint",
+          "downloadStatus",
+          "runtimeStatus",
+          "switchPolicy",
+          "capabilities"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "downloadStatus": {
+            "type": "string"
+          },
+          "runtimeStatus": {
+            "type": "string"
+          },
+          "switchPolicy": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "quantization": {
+            "type": "string"
+          },
+          "contextWindow": {
+            "type": "integer"
+          },
+          "estimatedMemoryMb": {
+            "type": "integer"
           }
         }
       },

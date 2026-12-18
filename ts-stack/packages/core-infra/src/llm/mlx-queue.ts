@@ -38,7 +38,7 @@ const PRIORITY_WEIGHT: Record<QueuePriority, number> = {
   low: 5,
 };
 
-const DEFAULT_WORKLOAD_MEMORY_MB: Record<MlxWorkloadKind, number> = {
+export const DEFAULT_WORKLOAD_MEMORY_MB: Record<MlxWorkloadKind, number> = {
   llm: 8_192,
   vlm: 6_800,
   imagegen: 16_384,
@@ -135,6 +135,7 @@ export class MLXSerialQueue {
   private activeTask: QueuedTask<unknown> | null = null;
   private activeStartedAt: number | null = null;
 
+  prepareWorkload?: (kind: MlxWorkloadKind, budgetMb: number, requestedMb: number) => Promise<void>;
   private readonly memoryBudgetMb: number;
   private readonly defaultQueueTimeoutMs: number;
   private readonly agingThresholdMs: number;
@@ -385,6 +386,10 @@ export class MLXSerialQueue {
     let failure: unknown;
     let succeeded = false;
     try {
+      if (this.prepareWorkload) {
+        await this.prepareWorkload(next.workload, this.memoryBudgetMb, next.estimatedMemoryMb);
+        next.signal?.throwIfAborted();
+      }
       result = await this.activeContext.run(next.id, () => next.fn());
       succeeded = true;
     } catch (err) {

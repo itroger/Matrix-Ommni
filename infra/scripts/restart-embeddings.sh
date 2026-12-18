@@ -2,7 +2,7 @@
 # Restart the native MLX Swift embeddings server (:8081).
 #
 # EmbeddingGemma-2 outputs 2304-dim normalized vectors, matching the pgvector
-# schema. Weights load asynchronously in the background after /health responds
+# schema. Weights load lazily on the first embedding request
 # (POST /unload releases them on demand).
 set -euo pipefail
 
@@ -30,7 +30,7 @@ if [ -n "${MLX_EMBEDDING_MAX_BODY_BYTES:-}" ]; then
 fi
 echo "Starting MLX Swift embeddings server on :${PORT} (model: ${MODEL}, dims: ${DIMENSIONS})..."
 nohup "$MLX_SWIFT_BIN" embeddings \
-  --model "$MODEL" \
+  --no-preload --model "$MODEL" \
   --host "${MLX_EMBEDDING_HOST:-127.0.0.1}" \
   --port "$PORT" \
   --max-length "${MLX_EMBEDDING_MAX_LENGTH:-512}" \

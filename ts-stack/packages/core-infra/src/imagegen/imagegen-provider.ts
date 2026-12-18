@@ -1,5 +1,6 @@
 import type { CoreConfig } from "../config.ts";
 import type { MLXSerialQueue } from "../llm/mlx-queue.ts";
+import { estimatedMemoryMb, localServiceRoot } from "../llm/model-registry.ts";
 
 export interface ImageGenInfo {
   ok: boolean;
@@ -63,15 +64,6 @@ export interface ImageGenUpsampleResult {
 }
 
 const HEALTH_TIMEOUT_MS = 2_500;
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-function isLoopbackUrl(urlStr: string): boolean {
-  try {
-    return LOOPBACK_HOSTS.has(new URL(urlStr).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Client for the local image-generation service (`infra/mlx-imagegen/server.py`
@@ -95,7 +87,7 @@ export class ImageGenProvider {
 
   constructor(config?: Partial<CoreConfig>, mlxQueue?: MLXSerialQueue) {
     this.baseUrl = (config?.IMAGEGEN_BASE_URL ?? "http://127.0.0.1:8082").replace(/\/+$/, "");
-    this.isLocalEndpoint = isLoopbackUrl(this.baseUrl);
+    this.isLocalEndpoint = Boolean(localServiceRoot(this.baseUrl));
     this.model = config?.IMAGEGEN_MODEL ?? "mlx-community/flux-3-image-klein-bf16";
     this.timeoutMs = config?.IMAGEGEN_TIMEOUT_MS ?? 600_000;
     const prefix = (config?.MASTRA_API_PREFIX ?? "/api/mastra").replace(/\/+$/, "");
@@ -238,6 +230,7 @@ export class ImageGenProvider {
     return this.mlxQueue.enqueue(label, fn, {
       priority: "interactive-image",
       workload: "imagegen",
+      estimatedMemoryMb: estimatedMemoryMb("imagegen", this.model),
       queueTimeoutMs: this.timeoutMs,
       signal,
     });

@@ -15,6 +15,7 @@ import {
   type ModelCapabilityProfile,
   type ModelProfileOverrides,
 } from "./model-profile.ts";
+import { estimatedMemoryMb, ModelRegistry } from "./model-registry.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -187,6 +188,7 @@ export class ModelRouter {
   private readonly cloudModelId: string;
   private readonly cloudBaseUrl: string;
   private readonly cloudApiKey: string;
+  readonly registry: ModelRegistry;
   private localModelLoader?: LocalModelLoader;
   private readonly profileCache = new Map<
     string,
@@ -201,12 +203,15 @@ export class ModelRouter {
     }),
   ) {
     this.config = config;
+    this.registry = new ModelRegistry(config, (provider, id) =>
+      this.getConfiguredModelProfile(provider, id),
+    );
     this.mlxQueue = mlxQueue;
     this.profileOverrides = parseModelProfileOverrides(config.MODEL_PROFILE_OVERRIDES_JSON);
 
     this.mlxProvider = createOpenAICompatible({
       name: "mlx-lm",
-      baseURL: config.MLX_BASE_URL,
+      baseURL: this.registry.endpoint("llm"),
       apiKey: "mlx-local",
       ...(config.MLX_REPETITION_PENALTY > 0 ? { fetch: injectMlxSampling(config) } : {}),
     });
@@ -215,7 +220,7 @@ export class ModelRouter {
     // through the Swift VLM server's OpenAI-compatible endpoint instead.
     this.mlxVlmProvider = createOpenAICompatible({
       name: "mlx-vlm",
-      baseURL: config.MLX_VLM_BASE_URL,
+      baseURL: this.registry.endpoint("vlm"),
       apiKey: "mlx-local",
     });
 
@@ -224,17 +229,17 @@ export class ModelRouter {
     if (deepseekKey) {
       this.cloudSource = "deepseek";
       this.cloudModelId = config.DEEPSEEK_MODEL;
-      this.cloudBaseUrl = config.DEEPSEEK_BASE_URL;
+      this.cloudBaseUrl = this.registry.endpoint("deepseek");
       this.cloudApiKey = deepseekKey;
       this.cloudProvider = createOpenAICompatible({
         name: "deepseek",
-        baseURL: config.DEEPSEEK_BASE_URL,
+        baseURL: this.registry.endpoint("deepseek"),
         apiKey: deepseekKey,
       });
     } else {
       this.cloudSource = null;
       this.cloudModelId = config.DEEPSEEK_MODEL;
-      this.cloudBaseUrl = config.DEEPSEEK_BASE_URL;
+      this.cloudBaseUrl = this.registry.endpoint("deepseek");
       this.cloudApiKey = "";
       this.cloudProvider = null;
     }
@@ -280,7 +285,7 @@ export class ModelRouter {
    * image-mode backends so clients never offer them as chat models.
    */
   listLocalModels(): Array<{ id: string; role: "primary" | "fast" }> {
-    const models = this.config.MLX_MODELS.filter((id) => this.isSelectableLocalModel(id));
+    const models = this.registry.textModels.filter((id) => this.isSelectableLocalModel(id));
     return models.map((id) => ({
       id,
       role: id === this.config.MLX_FAST_MODEL ? "fast" : "primary",
@@ -307,13 +312,13 @@ export class ModelRouter {
   }> {
     const defaultLocalModelId = this.config.MLX_DEFAULT_MODEL;
     return [
-      ...this.config.MLX_MODELS.filter((id) => this.isSelectableLocalModel(id)).map((modelId) => ({
+      ...this.listLocalModels().map(({ id: modelId, role }) => ({
         tier: "local" as const,
         provider: "mlx" as const,
         source: "MLX" as const,
         modelId,
         configured: true,
-        role: modelId === this.config.MLX_FAST_MODEL ? ("fast" as const) : ("primary" as const),
+        role,
         default: modelId === defaultLocalModelId,
       })),
       {
@@ -354,7 +359,7 @@ export class ModelRouter {
     const priority = options?.priority ?? this.priorityForMode(mode);
     if (
       overrideModelId &&
-      (this.config.MLX_MODELS.includes(overrideModelId) ||
+      (this.registry.textModels.includes(overrideModelId) ||
         overrideModelId === this.config.MLX_VLM_MODEL)
     ) {
       return overrideModelId === this.config.MLX_VLM_MODEL
@@ -514,8 +519,8 @@ export class ModelRouter {
       provider === "deepseek"
         ? this.cloudBaseUrl
         : provider === "mlx-vlm"
-          ? this.config.MLX_VLM_BASE_URL
-          : this.config.MLX_BASE_URL;
+          ? this.registry.endpoint("vlm")
+          : this.registry.endpoint("llm");
     const apiKey =
       provider === "deepseek"
         ? this.cloudApiKey
@@ -564,11 +569,23 @@ export class ModelRouter {
     }
     const enqueueOpts: MLXEnqueueOptions = {
       priority: options?.priority ?? resolved.priority ?? "interactive-chat",
+      estimatedMemoryMb: estimatedMemoryMb(
+        resolved.provider === "mlx-vlm" ? "vlm" : "llm",
+        resolved.modelId,
+      ),
       workload: resolved.provider === "mlx-vlm" ? "vlm" : "llm",
       queueTimeoutMs: options?.queueTimeoutMs,
       signal: options?.signal,
     };
-    return this.mlxQueue.enqueue(label, fn, enqueueOpts);
+    return this.mlxQueue.enqueue(
+      label,
+      async () => {
+        await this.localModelLoader?.(resolved, options?.signal);
+        options?.signal?.throwIfAborted();
+        return fn();
+      },
+      enqueueOpts,
+    );
   }
 
   /**
@@ -585,7 +602,7 @@ export class ModelRouter {
     memoryMb?: number;
   }> {
     const [probe, processInfo] = await Promise.all([
-      this.probeHealth(`${this.config.MLX_BASE_URL.replace(/\/+$/, "")}/models`),
+      this.probeHealth(`${this.registry.endpoint("llm").replace(/\/+$/, "")}/models`),
       readMlxLmProcessInfo(),
     ]);
     return {
@@ -602,7 +619,7 @@ export class ModelRouter {
    * Checks whether the local MLX Swift VLM server (:8083) is reachable.
    */
   async checkLocalVLMHealth(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
-    return this.probeHealth(`${this.config.MLX_VLM_BASE_URL.replace(/\/+$/, "")}/models`);
+    return this.probeHealth(`${this.registry.endpoint("vlm").replace(/\/+$/, "")}/models`);
   }
 
   private async probeHealth(

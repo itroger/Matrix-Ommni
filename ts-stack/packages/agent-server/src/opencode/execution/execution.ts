@@ -14,7 +14,6 @@ import type {
 import type { ApprovalGate } from "../../approval/gate.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import { assertProjectWorkspace } from "../../mastra/workspace/coding-policy.ts";
-import type { LocalMlxModelManager, LocalMlxVlmManager } from "../../mlx/model-manager.ts";
 import type { OpenCodeHealth } from "../client/connection.ts";
 import type { ModelRef, OpenCodeClient } from "../client/sdk.ts";
 import {
@@ -85,8 +84,6 @@ export function toOpenCodeModelSelection(resolved: ResolvedModel): ModelRef {
 
 export interface OpenCodeModelGuardDeps {
   modelRouter: ModelRouter;
-  localModels: LocalMlxModelManager;
-  vlmModels: LocalMlxVlmManager;
 }
 
 /**
@@ -104,25 +101,10 @@ export async function runOpenCodeWithModel<T>(options: {
   const { deps, resolved, session, signal, run } = options;
   if (!resolved?.isLocal) return run();
 
-  const ensureLoaded = async () => {
-    if (resolved.provider === "mlx-vlm") {
-      await deps.vlmModels.ensureLoaded(resolved.modelId, { signal });
-    } else {
-      await deps.localModels.ensureLoaded(resolved.modelId, { signal });
-    }
-  };
-  return deps.modelRouter.executeWithGuard(
-    resolved,
-    `opencode:mlx:${session.id}`,
-    async () => {
-      await ensureLoaded();
-      return run();
-    },
-    {
-      priority: session.mode === "code" ? "interactive-code" : "interactive-chat",
-      signal,
-    },
-  );
+  return deps.modelRouter.executeWithGuard(resolved, `opencode:mlx:${session.id}`, run, {
+    priority: session.mode === "code" ? "interactive-code" : "interactive-chat",
+    signal,
+  });
 }
 
 export interface OpenCodeExecutionPreparation {
@@ -200,8 +182,6 @@ export async function buildOpenCodeContextFiles(
 export interface OpenCodePersistentTurnDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
-  localModels: LocalMlxModelManager;
-  vlmModels: LocalMlxVlmManager;
   store: MatrixPostgresStore;
   bus: SSEEventBus;
   approvalGate: ApprovalGate;

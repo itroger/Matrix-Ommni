@@ -24,6 +24,9 @@ force_stop_port "$PORT" 15 || {
 
 MLX_SWIFT_BIN="$(resolve_mlx_swift_bin)"
 EXTRA_ARGS=()
+if [ "${2:-}" = "--lazy" ]; then
+  EXTRA_ARGS+=(--no-preload)
+fi
 if [ -n "${MLX_VLM_MAX_BODY_BYTES:-}" ]; then
   EXTRA_ARGS+=(--max-body-bytes "$MLX_VLM_MAX_BODY_BYTES")
 fi
@@ -36,6 +39,18 @@ nohup "$MLX_SWIFT_BIN" vlm \
   ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
   >>"$LOG_FILE" 2>&1 &
 echo $! >"$PID_FILE"
+
+# The full stack starts text warm. Keep vision cold until its queue slot.
+if [ "${2:-}" = "--lazy" ]; then
+  for _ in $(seq 1 60); do
+    if curl -sf --max-time 2 "http://127.0.0.1:${PORT}/health" | grep -q '"engine":"mlx-swift"'; then
+      exit 0
+    fi
+    kill -0 "$(cat "$PID_FILE")" 2>/dev/null || exit 1
+    sleep 1
+  done
+  exit 2
+fi
 
 # `GET /v1/models` answers 200 even while weights are loading, so readiness is
 # verified with a real one-token generation returning HTTP 200.

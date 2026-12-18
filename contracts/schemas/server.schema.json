@@ -165,6 +165,54 @@
         "completedCount": { "type": "integer", "minimum": 0 }
       }
     },
+    "OmniModelRegistryEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "modelId",
+        "endpoint",
+        "downloadStatus",
+        "runtimeStatus",
+        "switchPolicy",
+        "capabilities"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "downloadStatus": {
+          "type": "string"
+        },
+        "runtimeStatus": {
+          "type": "string"
+        },
+        "switchPolicy": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "quantization": {
+          "type": "string"
+        },
+        "contextWindow": {
+          "type": "integer"
+        },
+        "estimatedMemoryMb": {
+          "type": "integer"
+        }
+      }
+    },
     "OmniHealthServices": {
       "x-swift-nested-in": "OmniHealthStatus",
       "x-swift-nested-name": "Services",
@@ -179,6 +227,7 @@
         "cloud": { "$ref": "#/$defs/OmniHealthCloudFlag" },
         "imageGen": { "$ref": "#/$defs/OmniHealthImageGenFlag" },
         "embedding": { "$ref": "#/$defs/OmniHealthEmbeddingFlag" },
+        "modelRegistry": { "type": "array", "items": { "$ref": "#/$defs/OmniModelRegistryEntry" } },
         "mlxModels": { "type": "array", "items": { "$ref": "#/$defs/OmniHealthMlxModel" } },
         "mlxQueue": { "$ref": "#/$defs/OmniHealthMlxQueue" },
         "sseConnections": { "type": "integer", "minimum": 0 },

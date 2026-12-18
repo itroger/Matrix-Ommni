@@ -5,6 +5,7 @@ import type {
 } from "@ai-sdk/provider";
 import { wrapLanguageModel } from "ai";
 import type { MLXEnqueueOptions, MLXSerialQueue, QueuePriority } from "./mlx-queue.ts";
+import { estimatedMemoryMb } from "./model-registry.ts";
 
 export interface MlxGuardedModelOptions {
   queue: MLXSerialQueue;
@@ -52,7 +53,7 @@ export function createMlxGuardedLanguageModel(options: MlxGuardedModelOptions): 
         signal?.throwIfAborted();
         return await fn(signal);
       },
-      { priority, workload, signal },
+      { priority, workload, signal, estimatedMemoryMb: estimatedMemoryMb(workload, model.modelId) },
     );
   };
 
@@ -115,7 +116,12 @@ export function createMlxGuardedLanguageModel(options: MlxGuardedModelOptions): 
             await streamFinished;
             return result;
           },
-          { priority, workload, signal },
+          {
+            priority,
+            workload,
+            signal,
+            estimatedMemoryMb: estimatedMemoryMb(workload, model.modelId),
+          },
         );
         // Observe rejections so queue timeout/abort before start cannot become
         // an unhandled rejection, and propagate them to the model caller.

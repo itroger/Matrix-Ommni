@@ -109,6 +109,11 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   const store = new MatrixPostgresStore(config.DATABASE_URL, embedder);
   const localModels = new LocalMlxModelManager(config.MLX_BASE_URL);
   const vlmModels = new LocalMlxVlmManager(config.MLX_VLM_BASE_URL);
+  modelRouter.mlxQueue.prepareWorkload = (kind, budget, requestedMb) =>
+    modelRouter.registry.prepare(kind, budget, requestedMb, (released) => {
+      if (released === "llm") localModels.markUnloaded();
+      if (released === "vlm") vlmModels.markUnloaded();
+    });
   // Weight swaps happen inside the hardware queue, immediately before each
   // real local inference call (never while waiting for approval or tools).
   modelRouter.setLocalModelLoader(async (resolved, signal) => {
@@ -274,8 +279,6 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   const opencodeEngine = new OpenCodeV2Engine({
     config,
     modelRouter,
-    localModels,
-    vlmModels,
     store,
     approvalGate,
     memoryBridge,

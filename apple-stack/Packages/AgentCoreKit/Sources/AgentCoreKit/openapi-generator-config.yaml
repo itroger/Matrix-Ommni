@@ -64,6 +64,7 @@ typeOverrides:
     OmniHealthServiceFlag: AgentCoreKit.OmniHealthStatus.ServiceFlag
     OmniHealthServices: AgentCoreKit.OmniHealthStatus.Services
     OmniHealthStatus: AgentCoreKit.OmniHealthStatus
+    OmniModelRegistryEntry: AgentCoreKit.OmniModelRegistryEntry
     OpenCodeAgentMention: AgentCoreKit.OpenCodeAgentMention
     OpenCodeCommandInfo: AgentCoreKit.OpenCodeCommandInfo
     OpenCodeCommandsResponse: AgentCoreKit.OpenCodeCommandsResponse

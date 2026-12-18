@@ -2383,6 +2383,43 @@ public struct WorkspaceListResponse: Codable, Hashable, Sendable, Equatable {
     }
 }
 
+public struct OmniModelRegistryEntry: Codable, Hashable, Sendable, Equatable {
+    public let kind: String
+    public let modelId: String
+    public let endpoint: String
+    public let downloadStatus: String
+    public let runtimeStatus: String
+    public let switchPolicy: String
+    public let capabilities: [String]
+    public let quantization: String?
+    public let contextWindow: Int?
+    public let estimatedMemoryMb: Int?
+
+    public init(
+        kind: String,
+        modelId: String,
+        endpoint: String,
+        downloadStatus: String,
+        runtimeStatus: String,
+        switchPolicy: String,
+        capabilities: [String],
+        quantization: String? = nil,
+        contextWindow: Int? = nil,
+        estimatedMemoryMb: Int? = nil
+    ) {
+        self.kind = kind
+        self.modelId = modelId
+        self.endpoint = endpoint
+        self.downloadStatus = downloadStatus
+        self.runtimeStatus = runtimeStatus
+        self.switchPolicy = switchPolicy
+        self.capabilities = capabilities
+        self.quantization = quantization
+        self.contextWindow = contextWindow
+        self.estimatedMemoryMb = estimatedMemoryMb
+    }
+}
+
 public struct OmniHealthStatus: Codable, Hashable, Sendable, Equatable {
     public struct ServiceFlag: Codable, Hashable, Sendable, Equatable {
         public let ok: Bool
@@ -2535,6 +2572,7 @@ public struct OmniHealthStatus: Codable, Hashable, Sendable, Equatable {
         public let cloud: CloudFlag?
         public let imageGen: ImageGenFlag?
         public let embedding: EmbeddingFlag?
+        public let modelRegistry: [OmniModelRegistryEntry]?
         public let mlxModels: [MlxModel]?
         public let mlxQueue: MlxQueue
         public let sseConnections: Int
@@ -2548,6 +2586,7 @@ public struct OmniHealthStatus: Codable, Hashable, Sendable, Equatable {
             cloud: CloudFlag? = nil,
             imageGen: ImageGenFlag? = nil,
             embedding: EmbeddingFlag? = nil,
+            modelRegistry: [OmniModelRegistryEntry]? = nil,
             mlxModels: [MlxModel]? = nil,
             mlxQueue: MlxQueue,
             sseConnections: Int,
@@ -2560,6 +2599,7 @@ public struct OmniHealthStatus: Codable, Hashable, Sendable, Equatable {
             self.cloud = cloud
             self.imageGen = imageGen
             self.embedding = embedding
+            self.modelRegistry = modelRegistry
             self.mlxModels = mlxModels
             self.mlxQueue = mlxQueue
             self.sseConnections = sseConnections

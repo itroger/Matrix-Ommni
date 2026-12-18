@@ -7,6 +7,7 @@ export * from "./llm/mlx-guarded-model.ts";
 export * from "./llm/mlx-queue.ts";
 export * from "./llm/model-profile.ts";
 export * from "./llm/model-router.ts";
+export * from "./llm/model-registry.ts";
 export * from "./security/path-guard.ts";
 export * from "./security/workspace-roots.ts";
 export * from "./util/bounded.ts";

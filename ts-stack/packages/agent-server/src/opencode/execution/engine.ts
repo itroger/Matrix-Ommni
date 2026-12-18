@@ -22,7 +22,6 @@ import type {
 import type { ApprovalGate } from "../../approval/gate.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import { fileSuggestions } from "../../mastra/workspace/file-suggestions.ts";
-import type { LocalMlxModelManager, LocalMlxVlmManager } from "../../mlx/model-manager.ts";
 import {
   finalizeOpencodeFsEntries,
   findOpencodeFiles,
@@ -74,9 +73,6 @@ import type { OpenCodePersistentTurnContext, OpenCodeTurnDispatch } from "./turn
 export interface OpenCodeEngineDeps {
   config: CoreConfig;
   modelRouter: ModelRouter;
-  localModels: LocalMlxModelManager;
-  /** Manages the MLX Swift VLM server weights when MLX_VLM_MODEL is selected. */
-  vlmModels: LocalMlxVlmManager;
   store: MatrixPostgresStore;
   approvalGate: ApprovalGate;
   memoryBridge: MemoryBridge;
