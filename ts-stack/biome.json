@@ -75,5 +75,44 @@
         "organizeImports": "on"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["packages/*/src/**", "apps/*/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "bun:test": "Production source may not import test tooling. Move test doubles to tests/.",
+                  "vitest": "Production source may not import test tooling. Move test doubles to tests/.",
+                  "jest": "Production source may not import test tooling. Move test doubles to tests/.",
+                  "@jest/globals": "Production source may not import test tooling. Move test doubles to tests/.",
+                  "ai/test": "Production source may not import test tooling. Move test doubles to tests/.",
+                  "@ai-sdk/provider-utils/test": "Production source may not import test tooling. Move test doubles to tests/."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "test",
+                      "test/**",
+                      "tests",
+                      "tests/**",
+                      "**/test",
+                      "**/test/**",
+                      "**/tests",
+                      "**/tests/**"
+                    ],
+                    "message": "Production source may not import test helper modules. Move test doubles to tests/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

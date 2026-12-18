@@ -1,0 +1,19 @@
+{
+  "format": ["typescript", "tsx"],
+  "minTokens": 80,
+  "mode": "strict",
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/.turbo/**",
+    "**/tests/**",
+    "**/test/**",
+    "**/scripts/**",
+    "**/generated/**",
+    "**/*.d.ts"
+  ],
+  "reporters": ["console"],
+  "gitignore": true,
+  "threshold": 100
+}

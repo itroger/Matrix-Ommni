@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 /**
- * Automated architecture constraints and regression checks for Matrix-AI.
+ * Project-specific architecture constraints and regression checks for Matrix-AI.
  *
  * The checks are AST-based (TypeScript compiler API) instead of matching file
  * names or raw keywords so they stay reliable as the codebase evolves:
  *
- * 1. no-prod-test-doubles        — production `src/` may not import test tooling
- *                                  or declare Mock/Fake/Stub models/providers.
+ * 1. no-prod-test-doubles        — production `src/` may not declare
+ *                                  Mock/Fake/Stub models/providers. Test
+ *                                  framework imports are banned by Biome.
  * 2. no-direct-mastra-tables     — Matrix code/SQL may not read or write
  *                                  Mastra-owned `mastra_*` tables directly.
  * 3. no-duplicate-contract-types — generated contract names are owned by
@@ -15,18 +16,21 @@
  *                                  single SDK adapter module and manifest.
  * 5. mastra-compat-registry      — every compat workaround is registered with
  *                                  reason/scenario/delete-condition/tests.
- * 6. dependency-health           — no unused/phantom/dev-only prod imports,
- *                                  no module cycles, no exact duplicate bodies.
- * 7. no-custom-runtimes          — no independent Agent Loop / Workflow Engine
+ * 6. no-custom-runtimes          — no independent Agent Loop / Workflow Engine
  *                                  (raw LLM loops or non-native workflow builders).
+ *
+ * Generic checks are delegated to mature tools (see package.json):
+ * - unused dependencies/files: Knip (.knip.json)
+ * - runtime import cycles & dev-only production imports: dependency-cruiser
+ * - duplicate code: jscpd (.jscpd.json + baseline)
+ * - generic import restrictions: Biome (biome.json overrides)
  *
  * Usage:
  *   bun run scripts/check-architecture.ts
  *   bun run scripts/check-architecture.ts --json
  */
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, normalize, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import {
   MASTRA_COMPAT_MODULES,
@@ -44,7 +48,6 @@ export type ArchitectureRuleId =
   | "no-duplicate-contract-types"
   | "opencode-sdk-scope"
   | "mastra-compat-registry"
-  | "dependency-health"
   | "no-custom-agent-loop"
   | "no-custom-workflow-engine";
 
@@ -88,15 +91,6 @@ export const ALLOWED_WORKFLOW_PREFIXES = [
   "packages/agent-server/src/mastra/workflows/",
   "packages/agent-server/src/mastra/evals/mastra-evals.ts",
 ] as const;
-
-const TEST_FRAMEWORK_MODULES = new Set([
-  "bun:test",
-  "vitest",
-  "jest",
-  "@jest/globals",
-  "ai/test",
-  "@ai-sdk/provider-utils/test",
-]);
 
 const RAW_LLM_PRIMITIVES = new Set([
   "streamText",
@@ -355,24 +349,6 @@ export function collectTopLevelDeclarations(ast: ts.SourceFile): TopLevelDeclara
 
 export function checkProductionTestDoubles(file: SourceFileRecord): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  for (const info of collectImports(file.ast)) {
-    if (TEST_FRAMEWORK_MODULES.has(info.specifier)) {
-      violations.push({
-        rule: "no-prod-test-doubles",
-        file: file.path,
-        line: info.line,
-        message: `Production source imports test module "${info.specifier}". Move test doubles to tests/.`,
-      });
-    }
-    if (!info.specifier.startsWith(".") && /(?:^|\/)tests?(?:\/|$)/.test(info.specifier)) {
-      violations.push({
-        rule: "no-prod-test-doubles",
-        file: file.path,
-        line: info.line,
-        message: `Production source imports test helper module "${info.specifier}".`,
-      });
-    }
-  }
 
   forEachNode(file.ast, (node) => {
     if (
@@ -587,6 +563,26 @@ export interface WorkspaceManifest {
   peerDependencies?: Record<string, string>;
 }
 
+export function loadWorkspaceManifests(
+  root: string,
+): Array<{ path: string; workspace: string; manifest: WorkspaceManifest }> {
+  const manifests: Array<{ path: string; workspace: string; manifest: WorkspaceManifest }> = [];
+  for (const group of ["packages", "apps"]) {
+    const groupDir = join(root, group);
+    if (!existsSync(groupDir)) continue;
+    for (const name of readdirSync(groupDir).sort()) {
+      const manifestPath = join(groupDir, name, "package.json");
+      if (!existsSync(manifestPath)) continue;
+      manifests.push({
+        path: `${group}/${name}/package.json`,
+        workspace: `${group}/${name}`,
+        manifest: JSON.parse(readFileSync(manifestPath, "utf8")) as WorkspaceManifest,
+      });
+    }
+  }
+  return manifests;
+}
+
 export function checkCompatRegistryIntegrity(input: {
   root: string;
   modules?: readonly MastraCompatModule[];
@@ -668,339 +664,7 @@ export function checkCompatRegistryIntegrity(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Rule 6a: dependency health (unused / phantom / dev-only production imports)
-// ---------------------------------------------------------------------------
-
-function isBuiltinPackage(specifier: string): boolean {
-  return (
-    specifier.startsWith("node:") ||
-    specifier.startsWith("bun:") ||
-    specifier === "bun" ||
-    specifier.startsWith("http:") ||
-    specifier.startsWith("https:") ||
-    specifier.startsWith("data:")
-  );
-}
-
-export function packageRootName(specifier: string): string | null {
-  if (
-    !specifier ||
-    specifier.startsWith(".") ||
-    specifier.startsWith("/") ||
-    specifier.startsWith("#")
-  ) {
-    return null;
-  }
-  if (isBuiltinPackage(specifier)) return null;
-  if (specifier.startsWith("@")) {
-    const [scope, name] = specifier.split("/");
-    if (!scope || !name) return null;
-    return `${scope}/${name}`;
-  }
-  return specifier.split("/")[0] ?? null;
-}
-
-export function extractPackageImportsFromCss(text: string): string[] {
-  const roots: string[] = [];
-  for (const match of text.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']/g)) {
-    const root = packageRootName(match[1]!);
-    if (root) roots.push(root);
-  }
-  return roots;
-}
-
-export function loadWorkspaceManifests(
-  root: string,
-): Array<{ path: string; workspace: string; manifest: WorkspaceManifest }> {
-  const manifests: Array<{ path: string; workspace: string; manifest: WorkspaceManifest }> = [];
-  for (const group of ["packages", "apps"]) {
-    const groupDir = join(root, group);
-    if (!existsSync(groupDir)) continue;
-    for (const name of readdirSync(groupDir).sort()) {
-      const manifestPath = join(groupDir, name, "package.json");
-      if (!existsSync(manifestPath)) continue;
-      manifests.push({
-        path: `${group}/${name}/package.json`,
-        workspace: `${group}/${name}`,
-        manifest: JSON.parse(readFileSync(manifestPath, "utf8")) as WorkspaceManifest,
-      });
-    }
-  }
-  return manifests;
-}
-
-export function checkDependencyHealth(input: {
-  root: string;
-  files: SourceFileRecord[];
-  manifests: Array<{ path: string; manifest: WorkspaceManifest }>;
-}): ArchitectureViolation[] {
-  const violations: ArchitectureViolation[] = [];
-  const filesByWorkspace = new Map<string, SourceFileRecord[]>();
-  for (const file of input.files) {
-    const list = filesByWorkspace.get(file.workspace) ?? [];
-    list.push(file);
-    filesByWorkspace.set(file.workspace, list);
-  }
-
-  for (const { path: manifestPath, manifest } of input.manifests) {
-    const workspace = dirname(manifestPath).split(sep).join("/");
-    const files = filesByWorkspace.get(workspace) ?? [];
-    const workspaceDir = join(input.root, workspace);
-    const dependencies = manifest.dependencies ?? {};
-    const devDependencies = manifest.devDependencies ?? {};
-    const optionalDependencies = manifest.optionalDependencies ?? {};
-    const peerDependencies = manifest.peerDependencies ?? {};
-    const declared = new Set([
-      ...Object.keys(dependencies),
-      ...Object.keys(devDependencies),
-      ...Object.keys(optionalDependencies),
-      ...Object.keys(peerDependencies),
-    ]);
-
-    const usedRoots = new Set<string>();
-    const runtimeRoots = new Set<string>();
-    const runtimeRootLines = new Map<string, { line: number; specifier: string }>();
-
-    for (const file of files) {
-      for (const info of collectImports(file.ast)) {
-        const root = packageRootName(info.specifier);
-        if (!root) continue;
-        usedRoots.add(root);
-        if (!info.typeOnly) {
-          runtimeRoots.add(root);
-          if (!runtimeRootLines.has(root)) {
-            runtimeRootLines.set(root, { line: info.line, specifier: info.specifier });
-          }
-        }
-        if (!declared.has(root)) {
-          violations.push({
-            rule: "dependency-health",
-            file: file.path,
-            line: info.line,
-            message: `Production source imports undeclared package "${root}" (${info.specifier}). Add it to ${manifestPath}.`,
-          });
-        } else if (
-          runtimeRoots.has(root) &&
-          devDependencies[root] &&
-          !dependencies[root] &&
-          !optionalDependencies[root] &&
-          !peerDependencies[root]
-        ) {
-          const ref = runtimeRootLines.get(root)!;
-          violations.push({
-            rule: "dependency-health",
-            file: file.path,
-            line: ref.line,
-            message: `Production source imports "${root}" at runtime, but it is only declared in devDependencies of ${manifestPath}.`,
-          });
-        }
-      }
-    }
-
-    for (const cssFile of walkFiles(join(workspaceDir, "src"), (path) => path.endsWith(".css"))) {
-      for (const root of extractPackageImportsFromCss(readFileSync(cssFile, "utf8"))) {
-        usedRoots.add(root);
-      }
-    }
-
-    for (const dependency of Object.keys(dependencies).sort()) {
-      if (!usedRoots.has(dependency)) {
-        violations.push({
-          rule: "dependency-health",
-          file: manifestPath,
-          message: `Dependency "${dependency}" is declared in dependencies but never imported by ${workspace}/src. Remove it or move it to the consuming workspace.`,
-        });
-      }
-    }
-  }
-
-  return violations;
-}
-
-// ---------------------------------------------------------------------------
-// Rule 6b: circular imports
-// ---------------------------------------------------------------------------
-
-export function buildWorkspaceExports(
-  manifests: Array<{ workspace: string; manifest: WorkspaceManifest }>,
-): Map<string, Map<string, string>> {
-  const exports = new Map<string, Map<string, string>>();
-  for (const { workspace, manifest } of manifests) {
-    if (!manifest.name) continue;
-    const entries = new Map<string, string>();
-    if (manifest.exports && typeof manifest.exports === "object") {
-      for (const [key, target] of Object.entries(manifest.exports)) {
-        if (typeof target === "string") {
-          entries.set(key, toPosix(join(workspace, target)).replace(/^\.\//, ""));
-        }
-      }
-    } else {
-      entries.set(".", `${workspace}/src/index.ts`);
-    }
-    exports.set(manifest.name, entries);
-  }
-  return exports;
-}
-
-function resolveImportPath(
-  fromPath: string,
-  specifier: string,
-  filesByPath: ReadonlyMap<string, SourceFileRecord>,
-  workspaceExports: ReadonlyMap<string, Map<string, string>>,
-): string | null {
-  const candidates: string[] = [];
-  if (specifier.startsWith(".")) {
-    const base = toPosix(normalize(join(dirname(fromPath), specifier))).replace(/^\.\//, "");
-    candidates.push(base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`);
-  } else {
-    const root = packageRootName(specifier);
-    if (!root) return null;
-    const entryMap = workspaceExports.get(root);
-    if (!entryMap) return null;
-    const subpath = specifier === root ? "." : `./${specifier.slice(root.length + 1)}`;
-    const target = entryMap.get(subpath) ?? entryMap.get(".");
-    if (target) candidates.push(target);
-  }
-  for (const candidate of candidates) {
-    if (filesByPath.has(candidate)) return candidate;
-  }
-  return null;
-}
-
-export function checkModuleCycles(
-  files: SourceFileRecord[],
-  workspaceExports: ReadonlyMap<string, Map<string, string>> = new Map(),
-): ArchitectureViolation[] {
-  const filesByPath = new Map(files.map((file) => [file.path, file]));
-  const graph = new Map<string, string[]>();
-  for (const file of files) {
-    const edges = new Set<string>();
-    for (const info of collectImports(file.ast)) {
-      if (info.typeOnly || info.dynamic) continue;
-      const target = resolveImportPath(file.path, info.specifier, filesByPath, workspaceExports);
-      if (target && target !== file.path) edges.add(target);
-    }
-    graph.set(file.path, [...edges].sort());
-  }
-
-  const state = new Map<string, 0 | 1 | 2>();
-  const stack: string[] = [];
-  const cycles = new Map<string, string[]>();
-
-  const visit = (node: string) => {
-    state.set(node, 1);
-    stack.push(node);
-    for (const next of graph.get(node) ?? []) {
-      const nextState = state.get(next) ?? 0;
-      if (nextState === 0) {
-        visit(next);
-      } else if (nextState === 1) {
-        const cycle = stack.slice(stack.indexOf(next));
-        let minIndex = 0;
-        for (let i = 1; i < cycle.length; i++) {
-          if (cycle[i]! < cycle[minIndex]!) minIndex = i;
-        }
-        const rotated = [...cycle.slice(minIndex), ...cycle.slice(0, minIndex)];
-        cycles.set(rotated.join(" -> "), rotated);
-      }
-    }
-    stack.pop();
-    state.set(node, 2);
-  };
-
-  for (const node of [...graph.keys()].sort()) {
-    if ((state.get(node) ?? 0) === 0) visit(node);
-  }
-
-  return [...cycles.values()].map((cycle) => ({
-    rule: "dependency-health" as const,
-    file: cycle[0]!,
-    message: `Circular runtime import cycle: ${[...cycle, cycle[0]!].join(" -> ")}.`,
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// Rule 6c: exact duplicate function bodies
-// ---------------------------------------------------------------------------
-
-const DUPLICATE_BODY_MIN_TOKENS = 80;
-
-function normalizedTokenStream(node: ts.Node): string[] {
-  const text = node.getText();
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text);
-  const tokens: string[] = [];
-  while (true) {
-    const kind = scanner.scan();
-    if (kind === ts.SyntaxKind.EndOfFileToken) break;
-    if (
-      kind === ts.SyntaxKind.WhitespaceTrivia ||
-      kind === ts.SyntaxKind.NewLineTrivia ||
-      kind === ts.SyntaxKind.SingleLineCommentTrivia ||
-      kind === ts.SyntaxKind.MultiLineCommentTrivia
-    ) {
-      continue;
-    }
-    tokens.push(`${kind}:${scanner.getTokenText()}`);
-  }
-  return tokens;
-}
-
-function functionBodyNode(declaration: TopLevelDeclaration): ts.Node | null {
-  if (declaration.kind === "function" && ts.isFunctionDeclaration(declaration.node)) {
-    return declaration.node.body ?? null;
-  }
-  if (declaration.kind === "variable" && ts.isVariableDeclaration(declaration.node)) {
-    const initializer = declaration.node.initializer;
-    if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) {
-      return initializer.body;
-    }
-  }
-  return null;
-}
-
-export function checkDuplicateFunctionBodies(files: SourceFileRecord[]): ArchitectureViolation[] {
-  const groups = new Map<
-    string,
-    Array<{ file: string; line: number; name: string; tokenCount: number }>
-  >();
-
-  for (const file of files) {
-    for (const declaration of collectTopLevelDeclarations(file.ast)) {
-      if (declaration.kind !== "function" && declaration.kind !== "variable") continue;
-      const body = functionBodyNode(declaration);
-      if (!body) continue;
-      const tokens = normalizedTokenStream(body);
-      if (tokens.length < DUPLICATE_BODY_MIN_TOKENS) continue;
-      const hash = createHash("sha256").update(tokens.join("\u0000")).digest("hex");
-      const group = groups.get(hash) ?? [];
-      group.push({
-        file: file.path,
-        line: declaration.line,
-        name: declaration.name,
-        tokenCount: tokens.length,
-      });
-      groups.set(hash, group);
-    }
-  }
-
-  const violations: ArchitectureViolation[] = [];
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const first = group[0]!;
-    for (const duplicate of group.slice(1)) {
-      violations.push({
-        rule: "dependency-health",
-        file: duplicate.file,
-        line: duplicate.line,
-        message: `Function "${duplicate.name}" duplicates "${first.name}" (${first.file}:${first.line}, ${duplicate.tokenCount} normalized tokens). Extract/share one implementation.`,
-      });
-    }
-  }
-  return violations.sort((a, b) => `${a.file}:${a.line}`.localeCompare(`${b.file}:${b.line}`));
-}
-
-// ---------------------------------------------------------------------------
-// Rule 7: no independent Agent Loop / Workflow Engine
+// Rule 6: no independent Agent Loop / Workflow Engine
 // ---------------------------------------------------------------------------
 
 function isAllowedWorkflowModule(path: string): boolean {
@@ -1152,9 +816,6 @@ export function runArchitectureChecks(
       modules: options.compatModules,
       verifiedVersions: options.verifiedVersions,
     }),
-    ...checkDependencyHealth({ root, files, manifests }),
-    ...checkModuleCycles(files, buildWorkspaceExports(manifests)),
-    ...checkDuplicateFunctionBodies(files),
   );
 
   return violations;

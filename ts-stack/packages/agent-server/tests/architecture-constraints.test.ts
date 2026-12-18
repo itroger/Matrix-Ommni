@@ -5,11 +5,8 @@ import { join } from "node:path";
 import {
   checkCompatRegistryIntegrity,
   checkCustomRuntimeBoundaries,
-  checkDependencyHealth,
   checkDirectMastraTableAccess,
   checkDuplicateContractTypes,
-  checkDuplicateFunctionBodies,
-  checkModuleCycles,
   checkOpenCodeSdkImports,
   checkOpenCodeSdkManifests,
   checkProductionTestDoubles,
@@ -32,16 +29,14 @@ function withTempDir(run: (dir: string) => void): void {
 }
 
 describe("architecture constraint checks", () => {
-  test("rejects production mock models and test framework imports", () => {
+  test("rejects production mock model declarations", () => {
     const bad = record(
       "packages/agent-server/src/example.ts",
-      `import { mock } from "bun:test";
-export class FakeLanguageModel {}
-export const mockModel = { doStream: mock };
+      `export class FakeLanguageModel {}
+export const mockModel = { doStream: async () => undefined };
 `,
     );
     const rules = checkProductionTestDoubles(bad).map((v) => v.message);
-    expect(rules.some((message) => message.includes("bun:test"))).toBe(true);
     expect(rules.some((message) => message.includes("FakeLanguageModel"))).toBe(true);
     expect(rules.some((message) => message.includes("mockModel"))).toBe(true);
 
@@ -168,71 +163,6 @@ export type RagDocType = "markdown" | "text";
       });
       expect(missingFields.some((v) => v.message.includes("obsoleteWhen"))).toBe(true);
     });
-  });
-
-  test("detects unused, phantom, and dev-only production dependencies", () => {
-    withTempDir((root) => {
-      mkdirSync(join(root, "packages/example/src"), { recursive: true });
-      const files = [
-        record(
-          "packages/example/src/index.ts",
-          `import { bar } from "bar-pkg";
-import { baz } from "dev-only-pkg";
-export { bar, baz };
-`,
-        ),
-      ];
-      const violations = checkDependencyHealth({
-        root,
-        files,
-        manifests: [
-          {
-            path: "packages/example/package.json",
-            manifest: {
-              dependencies: { "bar-pkg": "1.0.0", "unused-pkg": "1.0.0" },
-              devDependencies: { "dev-only-pkg": "1.0.0" },
-            },
-          },
-        ],
-      });
-      const messages = violations.map((v) => v.message).join("\n");
-      expect(messages).toContain("unused-pkg");
-      expect(messages).toContain("dev-only-pkg");
-      expect(messages).toContain("devDependencies");
-    });
-  });
-
-  test("detects runtime import cycles but ignores type-only cycles", () => {
-    const runtimeCycle = [
-      record("packages/example/src/a.ts", `import { b } from "./b.ts";\nexport const a = b;\n`),
-      record("packages/example/src/b.ts", `import { a } from "./a.ts";\nexport const b = a;\n`),
-    ];
-    const violations = checkModuleCycles(runtimeCycle);
-    expect(violations).toHaveLength(1);
-    expect(violations[0]?.message).toContain("a.ts");
-    expect(violations[0]?.message).toContain("b.ts");
-
-    const typeCycle = [
-      record("packages/example/src/a.ts", `import type { B } from "./b.ts";\nexport type A = B;\n`),
-      record("packages/example/src/b.ts", `import type { A } from "./a.ts";\nexport type B = A;\n`),
-    ];
-    expect(checkModuleCycles(typeCycle)).toEqual([]);
-  });
-
-  test("detects exact duplicate function bodies above the size threshold", () => {
-    const body = Array.from(
-      { length: 12 },
-      (_, index) =>
-        `  value = Math.max(value, input + ${index});\n  if (value > 100) value = 100;\n`,
-    ).join("");
-    const source = (name: string) =>
-      `export function ${name}(input: number): number {\n  let value = input;\n${body}  return value;\n}\n`;
-    const violations = checkDuplicateFunctionBodies([
-      record("packages/example/src/one.ts", source("first")),
-      record("packages/example/src/two.ts", source("second")),
-    ]);
-    expect(violations).toHaveLength(1);
-    expect(violations[0]?.file).toBe("packages/example/src/two.ts");
   });
 
   test("blocks raw LLM loops, raw generation imports, and custom workflow engines", () => {

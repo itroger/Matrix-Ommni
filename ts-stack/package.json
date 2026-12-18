@@ -34,7 +34,11 @@
     "contracts:generate": "cd .. && bun contracts/codegen/generate.ts",
     "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check",
     "mastra:compat": "bun run scripts/audit-mastra-compat.ts",
-    "arch:check": "bun run scripts/check-architecture.ts",
+    "arch:check": "bun run arch:custom && bun run arch:deps && bun run arch:cycles && bun run arch:duplicates",
+    "arch:custom": "bun run scripts/check-architecture.ts",
+    "arch:deps": "knip --config .knip.json --no-progress",
+    "arch:cycles": "depcruise packages apps --config .dependency-cruiser.cjs",
+    "arch:duplicates": "jscpd packages apps --config .jscpd.json --baseline .jscpd-baseline.json --new-only --fail-on-new-clones",
     "db:generate": "bun run --cwd packages/core-infra db:generate",
     "db:push": "bun run --cwd packages/core-infra db:push",
     "db:migrate": "bun run --cwd packages/core-infra db:migrate",
@@ -48,6 +52,9 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@types/bun": "1.4.5",
+    "dependency-cruiser": "^18.9.1",
+    "jscpd": "^5.4.4",
+    "knip": "^6.56.2",
     "turbo": "^2.11.17",
     "typescript": "6.0.3"
   },
