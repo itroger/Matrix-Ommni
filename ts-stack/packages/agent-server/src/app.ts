@@ -213,10 +213,11 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
       return { turnId, messageId: found.id };
     },
     listPendingTurnMessages: () => store.listPendingTurnMessages(),
-    recordInterruptedTurn: async (sessionId, userMessage, turnId) => {
+    recordInterruptedTurn: async (sessionId, userMessage, turnId, info) => {
       const alreadyHasAssistant = await store.hasAssistantMessageForTurn(sessionId, turnId);
       if (alreadyHasAssistant) return;
       const engine = userMessage.metadata?.engine === "opencode" ? "opencode" : "mastra";
+      const interruptedAt = info?.interruptedAt ?? new Date().toISOString();
       await store.appendMessage({
         sessionId,
         role: "assistant",
@@ -227,6 +228,10 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
           ...(engine === "opencode" ? { executionScope: "persistent" } : {}),
           turnId,
           interrupted: true,
+          interruptedReason: info?.reason ?? "server_restart",
+          interruptedAt,
+          sideEffectsPossible: info?.sideEffectsPossible ?? false,
+          autoResumeBlocked: info?.autoResumeBlocked ?? true,
           recoverable: true,
           error: {
             type: "server_restart",

@@ -118,12 +118,13 @@ function createDurableHarness() {
           m.role === "user" &&
           (m.metadata?.turnState === "queued" || m.metadata?.turnState === "running"),
       ),
-    recordInterruptedTurn: async (sessionId, userMessage, turnId) => {
+    recordInterruptedTurn: async (sessionId, userMessage, turnId, info) => {
       const exists = dbMessages.some(
         (m) => m.sessionId === sessionId && m.role === "assistant" && m.metadata?.turnId === turnId,
       );
       if (exists) return;
       idSeq += 1;
+      const engine = userMessage.metadata?.engine === "opencode" ? "opencode" : "mastra";
       dbMessages.push({
         id: `msg-${idSeq}`,
         sessionId,
@@ -131,9 +132,18 @@ function createDurableHarness() {
         mode: userMessage.mode,
         content: "",
         metadata: {
-          engine: "mastra",
+          engine,
+          ...(engine === "opencode" ? { executionScope: "persistent" } : {}),
           turnId,
           interrupted: true,
+          ...(info
+            ? {
+                interruptedReason: info.reason,
+                interruptedAt: info.interruptedAt,
+                sideEffectsPossible: info.sideEffectsPossible,
+                autoResumeBlocked: info.autoResumeBlocked,
+              }
+            : {}),
           recoverable: true,
           error: { type: "server_restart", message: "Interrupted by server restart" },
         },
@@ -1362,6 +1372,190 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     expect(h.executed).toEqual(["sess-1:/review src/app.ts", "sess-1:[skill] tdd"]);
     h.gates.get("sess-1:[skill] tdd")?.resolve();
     await tick();
+  });
+
+  test("restart interrupts a running OpenCode command with file changes and recovers queued skill without replaying", async () => {
+    const h = createDurableHarness();
+    const commandIntent = openCodeCommandTurnIntent({
+      name: "review",
+      text: "src/app.ts",
+      platform: "web",
+    });
+    const skillIntent = openCodeSkillResumeTurnIntent({
+      id: "tdd",
+      resume: true,
+      platform: "web",
+    });
+    const now = Date.now();
+    h.dbMessages.push(
+      {
+        id: "msg-running-command",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: commandIntent.content,
+        metadata: {
+          engine: "opencode",
+          executionScope: "persistent",
+          turnId: "t-running-command",
+          turnState: "running",
+          startedAt: new Date(now).toISOString(),
+          enqueuedAt: new Date(now).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(commandIntent)),
+          fileModifications: ["src/app.ts"],
+        },
+        createdAt: new Date(now).toISOString(),
+      },
+      {
+        id: "msg-queued-skill",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: skillIntent.content,
+        metadata: {
+          engine: "opencode",
+          executionScope: "persistent",
+          turnId: "t-queued-skill",
+          turnState: "queued",
+          enqueuedAt: new Date(now + 1).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(skillIntent)),
+        },
+        createdAt: new Date(now + 1).toISOString(),
+      },
+    );
+
+    const restarted = new SessionTurnQueue(h.makeDeps());
+    await expect(restarted.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 1,
+      markedInterrupted: 1,
+    });
+
+    const runningUser = h.dbMessages.find(
+      (m) => m.metadata?.turnId === "t-running-command" && m.role === "user",
+    );
+    const runningAssistant = h.dbMessages.find(
+      (m) => m.metadata?.turnId === "t-running-command" && m.role === "assistant",
+    );
+    expect(runningUser?.metadata).toMatchObject({
+      turnState: "interrupted",
+      interruptedReason: "server_restart",
+      sideEffectsPossible: true,
+      autoResumeBlocked: true,
+    });
+    expect(runningAssistant?.metadata).toMatchObject({
+      engine: "opencode",
+      executionScope: "persistent",
+      interrupted: true,
+      sideEffectsPossible: true,
+      autoResumeBlocked: true,
+      recoverable: true,
+    });
+    expect(runningAssistant?.metadata?.interruptedAt).toBeTruthy();
+
+    await tick();
+    expect(h.executed).toEqual(["sess-1:[skill] tdd"]);
+    h.gates.get("sess-1:[skill] tdd")?.resolve();
+    await tick();
+  });
+
+  test("queued row with side-effect evidence is interrupted instead of blindly replayed", async () => {
+    const h = createDurableHarness();
+    const codingIntent = messageTurnIntent({
+      content: "edit src/app.ts",
+      platform: "web",
+      turnMode: "code",
+    });
+    h.dbMessages.push({
+      id: "msg-queued-side-effect",
+      sessionId: "sess-1",
+      role: "user",
+      mode: "code",
+      platform: "web",
+      content: "edit src/app.ts",
+      metadata: {
+        engine: "mastra",
+        turnMode: "code",
+        turnId: "t-side-effect",
+        turnState: "queued",
+        diffs: [{ path: "src/app.ts" }],
+        turnIntent: JSON.parse(JSON.stringify(codingIntent)),
+      },
+      createdAt: new Date().toISOString(),
+    });
+    const restarted = new SessionTurnQueue(h.makeDeps());
+    await expect(restarted.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 0,
+      markedInterrupted: 1,
+    });
+    await tick();
+    expect(h.executed).toEqual([]);
+    expect(h.dbMessages[0]!.metadata?.turnState).toBe("interrupted");
+  });
+
+  test("repeated OpenCode command submission deduplicates across server restart", async () => {
+    const h = createDurableHarness();
+    const firstQueue = new SessionTurnQueue(h.makeDeps());
+    const s1 = h.sessions.get("sess-1")!;
+    const commandIntent = openCodeCommandTurnIntent({
+      name: "review",
+      text: "src/app.ts",
+      platform: "web",
+    });
+    await expect(
+      firstQueue.enqueueIntent(s1, commandIntent, "t-command", {
+        clientRequestId: "command-request-1",
+      }),
+    ).resolves.toEqual({ accepted: true, messageId: "t-command" });
+    await tick();
+
+    // New process instance with the same persisted request id must dedupe
+    // against PostgreSQL instead of enqueueing a second command.
+    const restartedQueue = new SessionTurnQueue(h.makeDeps());
+    await expect(
+      restartedQueue.enqueueIntent(s1, commandIntent, "t-command-retry", {
+        clientRequestId: "command-request-1",
+      }),
+    ).resolves.toEqual({
+      accepted: true,
+      deduplicated: true,
+      messageId: "t-command",
+    });
+    expect(h.dbMessages.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(h.executed).toEqual(["sess-1:/review src/app.ts"]);
+    h.gates.get("sess-1:/review src/app.ts")?.resolve();
+    await tick();
+  });
+
+  test("cancelling queued OpenCode skill prevents resurrection after restart", async () => {
+    const h = createDurableHarness();
+    const queue = new SessionTurnQueue(h.makeDeps());
+    const s1 = h.sessions.get("sess-1")!;
+    await queue.enqueueIntent(
+      s1,
+      openCodeCommandTurnIntent({ name: "review", text: "", platform: "web" }),
+      "t-command",
+    );
+    await tick();
+    await queue.enqueueIntent(
+      s1,
+      openCodeSkillResumeTurnIntent({ id: "tdd", resume: true, platform: "web" }),
+      "t-skill",
+    );
+    await queue.abort("sess-1");
+    await tick();
+
+    expect(h.dbMessages.some((m) => m.metadata?.turnId === "t-skill")).toBe(false);
+    expect(h.executed).not.toContain("sess-1:[skill] tdd");
+
+    const restarted = new SessionTurnQueue(h.makeDeps());
+    await expect(restarted.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 0,
+      markedInterrupted: 0,
+    });
+    await tick();
+    expect(h.executed).not.toContain("sess-1:[skill] tdd");
   });
 
   test("TurnIntent round-trips through JSON and rejects malformed persisted values", () => {

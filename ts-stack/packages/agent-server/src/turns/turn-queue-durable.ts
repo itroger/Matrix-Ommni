@@ -14,6 +14,7 @@ import {
 import type { TurnQueueState } from "./turn-queue-state.ts";
 import {
   type EnqueueDurableResult,
+  type InterruptedTurnInfo,
   type MessageAdmission,
   type PreparedTurn,
   pendingEnqueuedAtMs,
@@ -243,11 +244,10 @@ async function recoverPendingTurnsInternal(
       typeof meta.turnId === "string" && meta.turnId.length > 0 ? meta.turnId : crypto.randomUUID();
 
     if (turnState === "running") {
-      await deps.markTurnState?.(msg.id, "interrupted", {
-        interruptedReason: "server_restart",
-        interruptedAt: new Date().toISOString(),
-      });
-      await deps.recordInterruptedTurn?.(msg.sessionId, msg, turnId);
+      // The engine already started this turn and may have modified files or
+      // called external tools. Confirm its durable terminal state as
+      // `interrupted` and NEVER blindly replay it.
+      await markTurnInterrupted(state, msg, turnId, true);
       markedInterrupted += 1;
       continue;
     }
@@ -269,6 +269,14 @@ async function recoverPendingTurnsInternal(
         continue;
       }
 
+      // Defensive guard: a row that claims to be queued but carries evidence
+      // of prior execution/file changes must not be replayed either.
+      if (hasExecutionSideEffectEvidence(meta)) {
+        await markTurnInterrupted(state, msg, turnId, true);
+        markedInterrupted += 1;
+        continue;
+      }
+
       const recoveredIntent = recoverTurnIntent(msg, meta);
 
       const enqueuedAtMs = pendingEnqueuedAtMs(msg);
@@ -282,6 +290,41 @@ async function recoverPendingTurnsInternal(
   }
 
   return { recoveredQueued, markedInterrupted };
+}
+
+async function markTurnInterrupted(
+  state: TurnQueueState,
+  msg: Message,
+  turnId: string,
+  sideEffectsPossible: boolean,
+): Promise<void> {
+  const interruptedAt = new Date().toISOString();
+  const info: InterruptedTurnInfo = {
+    reason: "server_restart",
+    interruptedAt,
+    sideEffectsPossible,
+    autoResumeBlocked: true,
+  };
+  await state.deps.markTurnState?.(msg.id, "interrupted", {
+    interruptedReason: info.reason,
+    interruptedAt,
+    sideEffectsPossible,
+    autoResumeBlocked: true,
+  });
+  await state.deps.recordInterruptedTurn?.(msg.sessionId, msg, turnId, info);
+}
+
+/**
+ * Returns true when persisted metadata proves a turn already started or may
+ * have changed files, so crash recovery must interrupt instead of replaying.
+ */
+export function hasExecutionSideEffectEvidence(meta: Record<string, unknown>): boolean {
+  if (meta.executionStarted === true || meta.autoResumeBlocked === true) return true;
+  if (typeof meta.startedAt === "string" && meta.startedAt.trim().length > 0) return true;
+  if (meta.filesModified === true) return true;
+  if (Array.isArray(meta.diffs) && meta.diffs.length > 0) return true;
+  if (Array.isArray(meta.fileModifications) && meta.fileModifications.length > 0) return true;
+  return false;
 }
 
 /**

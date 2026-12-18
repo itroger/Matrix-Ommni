@@ -122,7 +122,17 @@ export interface TurnQueueDeps {
     sessionId: string,
     userMessage: Message,
     turnId: string,
+    info?: InterruptedTurnInfo,
   ) => Promise<void>;
+}
+
+export interface InterruptedTurnInfo {
+  reason: string;
+  interruptedAt: string;
+  /** True when tools/engines may already have changed files or external state. */
+  sideEffectsPossible: boolean;
+  /** Recovery must never auto-replay a turn that may have side effects. */
+  autoResumeBlocked: boolean;
 }
 
 export interface PreparedTurn {

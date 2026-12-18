@@ -33,6 +33,7 @@ export {
   type AbortOptions,
   type DurableTurnState,
   type EnqueueDurableResult,
+  type InterruptedTurnInfo,
   type MessageAdmission,
   SessionBusyError,
   type SessionTurnQueueOptions,

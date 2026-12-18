@@ -171,6 +171,7 @@ describe("OpenCode HTTP routes", () => {
       turnId: string,
       turnState: "queued" | "running",
       enqueuedAt?: string,
+      clientRequestId?: string,
     ) => {
       const commandIntent =
         intent.kind === "opencode.command"
@@ -178,8 +179,8 @@ describe("OpenCode HTTP routes", () => {
           : intent.kind === "opencode.skill"
             ? intent
             : null;
-      const metadata =
-        commandIntent?.kind === "opencode.command"
+      const metadata = {
+        ...(commandIntent?.kind === "opencode.command"
           ? {
               engine: "opencode",
               executionScope: "persistent",
@@ -208,7 +209,9 @@ describe("OpenCode HTTP routes", () => {
                 turnState,
                 ...(enqueuedAt ? { enqueuedAt } : {}),
                 turnIntent: intent,
-              };
+              }),
+        ...(clientRequestId ? { clientRequestId } : {}),
+      };
       const stored = await store.appendMessage({
         sessionId: session.id,
         role: "user",
@@ -225,9 +228,31 @@ describe("OpenCode HTTP routes", () => {
       appendUserMessage: async (session, intent, turnId) => {
         await persistIntentMessage(session, intent, turnId, "running");
       },
-      persistQueuedMessage: async (session, intent, turnId, _clientRequestId, options) => ({
-        id: await persistIntentMessage(session, intent, turnId, "queued", options?.enqueuedAt),
+      persistQueuedMessage: async (session, intent, turnId, clientRequestId, options) => ({
+        id: await persistIntentMessage(
+          session,
+          intent,
+          turnId,
+          "queued",
+          options?.enqueuedAt,
+          clientRequestId,
+        ),
       }),
+      findByClientRequestId: async (sessionId, clientRequestId) => {
+        const found = appendedMessages.find(
+          (msg) =>
+            msg.sessionId === sessionId &&
+            msg.role === "user" &&
+            (msg.metadata as Record<string, unknown> | undefined)?.clientRequestId ===
+              clientRequestId,
+        );
+        if (!found) return null;
+        const meta = (found.metadata ?? {}) as Record<string, unknown>;
+        return {
+          turnId: typeof meta.turnId === "string" && meta.turnId ? meta.turnId : String(found.id),
+          messageId: String(found.id),
+        };
+      },
       markTurnState: async (messageId, state, extraMetadata) => {
         await store.updateMessageMetadata(messageId, {
           turnState: state,
@@ -591,6 +616,62 @@ describe("OpenCode HTTP routes", () => {
     expect(skillResumeCalls).toHaveLength(1);
     expect(skillResumeCalls[0]!.input.id).toBe("skill-1");
     expect(skillResumeCalls[0]!.input.resume).toBe(true);
+  });
+
+  test("deduplicates repeated session.command and session.skill submissions by Idempotency-Key", async () => {
+    const { app, appendedMessages, commandCalls, skillResumeCalls } = buildTestApp();
+    const headers = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "cmd-retry-1",
+    };
+    const commandBody = JSON.stringify({ name: "review", text: "src/app.ts", platform: "web" });
+    const first = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers,
+      body: commandBody,
+    });
+    expect(first.status).toBe(202);
+    const firstJson = (await first.json()) as { messageId: string; deduplicated?: boolean };
+    expect(firstJson.deduplicated).toBeUndefined();
+
+    const second = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers,
+      body: commandBody,
+    });
+    expect(second.status).toBe(202);
+    const secondJson = (await second.json()) as { messageId: string; deduplicated?: boolean };
+    expect(secondJson.messageId).toBe(firstJson.messageId);
+    expect(secondJson.deduplicated).toBe(true);
+    expect(appendedMessages).toHaveLength(1);
+    expect(commandCalls).toHaveLength(1);
+
+    const skillHeaders = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "skill-retry-1",
+    };
+    const skillBody = JSON.stringify({ id: "skill-1", resume: true, platform: "web" });
+    const firstSkill = await app.request("/api/mastra/matrix/sessions/code-sess/skill", {
+      method: "POST",
+      headers: skillHeaders,
+      body: skillBody,
+    });
+    expect(firstSkill.status).toBe(202);
+    const firstSkillJson = (await firstSkill.json()) as { messageId: string };
+    const secondSkill = await app.request("/api/mastra/matrix/sessions/code-sess/skill", {
+      method: "POST",
+      headers: skillHeaders,
+      body: skillBody,
+    });
+    expect(secondSkill.status).toBe(202);
+    const secondSkillJson = (await secondSkill.json()) as {
+      messageId: string;
+      deduplicated?: boolean;
+    };
+    expect(secondSkillJson.messageId).toBe(firstSkillJson.messageId);
+    expect(secondSkillJson.deduplicated).toBe(true);
+    expect(appendedMessages).toHaveLength(2);
+    expect(skillResumeCalls).toHaveLength(1);
   });
 
   test("OPENCODE_DELEGATION=off does not disable explicit native OpenCode routes", async () => {
