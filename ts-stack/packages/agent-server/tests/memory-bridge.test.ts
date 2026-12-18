@@ -284,7 +284,7 @@ function createBus() {
   return { bus, events };
 }
 
-function opencodeMessage(content: string, extra: Record<string, unknown> = {}) {
+function opencodeMessage(_content: string, extra: Record<string, unknown> = {}) {
   return { engine: "opencode", ...extra };
 }
 

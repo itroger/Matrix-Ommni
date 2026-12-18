@@ -391,7 +391,7 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
   test("permission requests are answered once with reject/once and never always", async () => {
     for (const approved of [true, false]) {
       const client = new FakeOpenCodeClient({
-        onPrompt: async ({ client: fake, stream }) => {
+        onPrompt: async ({ stream }) => {
           stream.push({
             type: "permission.asked",
             data: {

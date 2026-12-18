@@ -42,7 +42,7 @@ test("LSP resolves imports and tracks fresh snapshots", async () => {
 });
 
 test("LSP bounds results and rejects invalid positions", async () => {
-  writeFileSync(join(root, "main.ts"), "const a = 1;\n" + "a;\n".repeat(100));
+  writeFileSync(join(root, "main.ts"), `const a = 1;\n${"a;\n".repeat(100)}`);
   const result = await run({ query: "references" });
   expect(result.matches.length).toBe(80);
   expect(result.truncated).toBe(true);

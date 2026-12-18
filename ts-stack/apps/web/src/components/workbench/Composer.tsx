@@ -67,6 +67,11 @@ export interface ComposerProps {
   onPickWorkspace?: () => Promise<{ path: string | null; cancelled: boolean }>;
 }
 
+function autoResize(el: HTMLTextAreaElement, max: number) {
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+}
+
 /**
  * Memoized so the per-token re-renders of ConversationStage (driven by the
  * transcript subscription) skip the composer entirely: its props only change
@@ -469,6 +474,7 @@ export const Composer = memo(function Composer({
             attachment.mime.startsWith("image/") && !attachment.mime.toLowerCase().includes("svg");
           return (
             <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: attachments are append-only and stateless
               key={`${attachment.name}-${index}`}
               className="group/att relative flex h-12 min-w-0 max-w-full items-center gap-2 rounded-xl border border-border bg-sidebar/70 pr-3 pl-1 text-ink-muted sm:max-w-[220px]"
               title={attachment.name}
@@ -529,11 +535,6 @@ export const Composer = memo(function Composer({
     void handleFiles(e.clipboardData.files);
   };
 
-  const autoResize = (el: HTMLTextAreaElement, max: number) => {
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
-  };
-
   const dropOverlay = dragActive ? (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-terracotta/60 bg-surface/85 text-sm font-medium text-terracotta">
       松开以添加附件
@@ -548,14 +549,14 @@ export const Composer = memo(function Composer({
     const dismiss = (event: PointerEvent) => {
       if (!toolsRef.current?.contains(event.target as Node)) setToolsOpen(false);
     };
-    const escape = (event: globalThis.KeyboardEvent) => {
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") setToolsOpen(false);
     };
     document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", handleEscape);
     return () => {
       document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", handleEscape);
     };
   }, [toolsOpen]);
   const options = [

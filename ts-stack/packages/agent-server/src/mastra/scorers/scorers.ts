@@ -266,8 +266,7 @@ export function createCodeBlockValidityScorer() {
       const jsonBlockRegex = /```json\s*\n([\s\S]*?)```/gi;
       let jsonBlocks = 0;
       let invalidJsonBlocks = 0;
-      let match: RegExpExecArray | null;
-      while ((match = jsonBlockRegex.exec(assistantText)) !== null) {
+      for (const match of assistantText.matchAll(jsonBlockRegex)) {
         jsonBlocks++;
         try {
           JSON.parse(match[1] ?? "");

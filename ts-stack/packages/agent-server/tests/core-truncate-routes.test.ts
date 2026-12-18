@@ -177,8 +177,8 @@ describe("session truncate synchronization", () => {
   test("disabling OpenCode protects persistent history and blocks forms", async () => {
     const { app, calls } = buildApp({ mode: "code", enabled: false });
     const path = "/api/mastra/matrix/sessions/sess-1";
-    expect((await app.request(path + "/forms")).status).toBe(503);
-    const result = await app.request(path + "/truncate", {
+    expect((await app.request(`${path}/forms`)).status).toBe(503);
+    const result = await app.request(`${path}/truncate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deleteCount: 2 }),

@@ -29,9 +29,9 @@ function DiffChips({
   if (diffs.length === 0) return null;
   return (
     <div className="mb-3 flex flex-wrap gap-2">
-      {diffs.map((diff, diffIndex) => (
+      {diffs.map((diff) => (
         <button
-          key={`${entryId}-${diff.filePath}-${diffIndex}`}
+          key={`${entryId}-${diff.filePath}`}
           type="button"
           onClick={() => onInspectDiff(diff)}
           className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1 font-mono text-xs text-amber transition-colors hover:bg-amber/20 cursor-pointer"
@@ -297,6 +297,7 @@ export function TranscriptView({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    void pendingForm?.id;
     // Always jump to the bottom when the user sends a new message.
     const lastUser = [...entries].reverse().find((e) => e.role === "user");
     const userJustSent = lastUser && lastUser.id !== lastUserIdRef.current;

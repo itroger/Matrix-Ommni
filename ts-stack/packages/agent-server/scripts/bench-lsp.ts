@@ -6,7 +6,7 @@ import { createLookup } from "../src/mastra/workspace/lsp.ts";
 const root = mkdtempSync(join(tmpdir(), "matrix-bench-"));
 try {
   writeFileSync(join(root, "lib.ts"), "export const value = 1;");
-  const files = Array.from({ length: 20 }, (_, i) => "file" + i + ".ts");
+  const files = Array.from({ length: 20 }, (_, i) => `file${i}.ts`);
   for (const path of files)
     writeFileSync(join(root, path), 'import { value } from "./lib";\nvalue;');
   const input = {

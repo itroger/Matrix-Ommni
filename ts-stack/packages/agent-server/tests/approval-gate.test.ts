@@ -48,7 +48,7 @@ function createFakeStore() {
       resolveCalls.push(input);
       const request = requests.find((item) => item.id === input.id);
       // Mirrors the SQL `WHERE status = 'pending'` guard.
-      if (!request || request.status !== "pending") return null;
+      if (request?.status !== "pending") return null;
       request.status = input.status;
       request.reason = input.reason ?? null;
       request.decidedAt = new Date().toISOString();

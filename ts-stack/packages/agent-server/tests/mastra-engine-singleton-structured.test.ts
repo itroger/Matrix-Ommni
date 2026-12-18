@@ -297,14 +297,14 @@ async function liveDispatch(
   const text = "Do not use tools. Reply with only MATRIX_OK.";
   if (kind === "prompt") return { kind, text };
 
-  const name = "matrix-check-" + crypto.randomUUID().slice(0, 8);
+  const name = `matrix-check-${crypto.randomUUID().slice(0, 8)}`;
   const dir =
     kind === "command"
       ? join(root, ".opencode", "commands")
       : join(root, ".opencode", "skills", name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
-    join(dir, kind === "command" ? name + ".md" : "SKILL.md"),
+    join(dir, kind === "command" ? `${name}.md` : "SKILL.md"),
     `---\nname: ${name}\ndescription: Matrix test\n---\n${text}\n`,
   );
   if (kind === "command") return { kind, name, text: "" };
@@ -402,7 +402,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
             { ...makeSession(), mode: "code", workspacePath: root },
             root,
             dispatch,
-            "live-" + kind,
+            `live-${kind}`,
             { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL },
             AbortSignal.timeout(150000),
             (id) => {
@@ -583,11 +583,11 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     async () => {
       const root = mkdtempSync(join(tmpdir(), "matrix-live-"));
       try {
-        const target = "source-" + crypto.randomUUID() + ".ts";
+        const target = `source-${crypto.randomUUID()}.ts`;
         writeFileSync(join(root, target), "\n\nexport const answer = 42;");
         writeFileSync(
           join(root, "main.ts"),
-          'import { answer } from "./' + target.slice(0, -3) + '";\nanswer;',
+          `import { answer } from "./${target.slice(0, -3)}";\nanswer;`,
         );
         const { engine, appendedMessages } = createTestHarness({
           live: true,
@@ -614,7 +614,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
           AbortSignal.timeout(150000),
         );
         console.log("MLX + Mastra + LSP ms", Math.round(performance.now() - start));
-        expect(appendedMessages[0]?.content).toContain(target + ":3:14");
+        expect(appendedMessages[0]?.content).toContain(`${target}:3:14`);
         expect(JSON.stringify(appendedMessages[0]?.metadata)).toContain("project_lsp");
       } finally {
         rmSync(root, { recursive: true, force: true });

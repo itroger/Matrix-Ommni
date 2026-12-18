@@ -42,7 +42,7 @@ export async function createEphemeralTaskSession(
   model?: ModelRef,
 ): Promise<string> {
   const created = await client.session.create({
-    title: "Matrix task " + crypto.randomUUID(),
+    title: `Matrix task ${crypto.randomUUID()}`,
     location: { directory: workspacePath },
     model,
   });
@@ -143,10 +143,7 @@ export async function ensurePersistentRemoteSession(
   model?: ModelRef,
 ): Promise<string> {
   const modelKey = model ? `${model.providerID}/${model.id}` : undefined;
-  let remoteId =
-    session.opencodeSessionId && session.opencodeSessionId.startsWith("ses")
-      ? session.opencodeSessionId
-      : null;
+  let remoteId = session.opencodeSessionId?.startsWith("ses") ? session.opencodeSessionId : null;
 
   const cached = remoteId ? deps.ensuredSessions.get(remoteId) : undefined;
 

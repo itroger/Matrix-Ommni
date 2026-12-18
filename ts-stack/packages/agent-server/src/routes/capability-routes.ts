@@ -95,5 +95,5 @@ export function registerCapabilityRoutes(
       );
     }
   });
-  app.route(base + "/capabilities", routes);
+  app.route(`${base}/capabilities`, routes);
 }

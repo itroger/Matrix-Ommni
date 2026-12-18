@@ -16,12 +16,7 @@ import {
   type UpsertVectorParams,
 } from "@mastra/core/vector";
 import { PgVector } from "@mastra/pg";
-import {
-  EmbeddingProvider,
-  loadCoreConfig,
-  type MatrixPostgresStore,
-} from "@matrix-agent/core-infra";
-import { Hono } from "hono";
+import { EmbeddingProvider, loadCoreConfig } from "@matrix-agent/core-infra";
 import {
   MATRIX_WORKING_MEMORY_TEMPLATE,
   MatrixMemoryEngine,
@@ -29,7 +24,6 @@ import {
   MatrixTokenLimiter,
   resolveMastraThreadId,
 } from "../src/mastra/memory/mastra-memory.ts";
-import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 
 /**
  * Lightweight in-memory `MastraVector` implementation for deterministic unit

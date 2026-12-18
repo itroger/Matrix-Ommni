@@ -431,7 +431,7 @@ export function reduceOmniEvent(
       let transcript = state.transcript;
       while (toDrop > 0) {
         const last = transcript[transcript.length - 1];
-        if (!last || last.role !== "user" || !last.pending) break;
+        if (last?.role !== "user" || !last?.pending) break;
         transcript = transcript.slice(0, -1);
         toDrop -= 1;
       }

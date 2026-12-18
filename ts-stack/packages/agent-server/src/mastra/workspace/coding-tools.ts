@@ -211,8 +211,8 @@ export function codingTools(
                 const original = originals.get(args.path) ?? { text: source, added: isCreate };
                 originals.set(args.path, original);
                 const unifiedDiff = createTwoFilesPatch(
-                  "a/" + args.path,
-                  "b/" + args.path,
+                  `a/${args.path}`,
+                  `b/${args.path}`,
                   original.text,
                   content,
                   "",

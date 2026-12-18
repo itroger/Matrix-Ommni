@@ -99,7 +99,7 @@ describe("reindexAllEmbeddings — vector-space safety guard", () => {
       indexName: MATRIX_RAG_INDEX_NAME,
       ids,
       vectors: ids.map(() => [0, 1]),
-      metadata: ids.map((id, idx) => ({
+      metadata: ids.map((_id, idx) => ({
         documentId: "doc-1",
         chunkIndex: idx,
         text: `chunk ${idx}`,

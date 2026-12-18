@@ -54,8 +54,8 @@ const service = ts.createLanguageService({
 
 function lookup(request: WorkerRequest): WorkerMatch[] {
   files.clear();
-  for (const file of request.files) files.set("/" + file.path, file.text);
-  const path = "/" + request.path;
+  for (const file of request.files) files.set(`/${file.path}`, file.text);
+  const path = `/${request.path}`;
   const program = service.getProgram();
   const source = program?.getSourceFile(path);
   if (!program || !source) throw new Error("Invalid source position");

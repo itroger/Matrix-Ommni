@@ -62,7 +62,7 @@ function resolveSafeBasePath(requested: string | undefined, allowedRoots: string
     .map((r) => resolvePath(r));
 
   const fallback = normalizedRoots[0] ?? resolvePath(homedir());
-  if (!requested || !requested.trim()) {
+  if (!requested?.trim()) {
     return fallback;
   }
 
@@ -175,7 +175,7 @@ export class MatrixChatWorkspaceEngine {
     // tools stay disabled so the agent cannot bypass ApprovalGate, path guards,
     // or the project write lock through auto-injected Workspace tools.
     this.workspace = new Workspace({
-      id: deps.coding ? "matrix-code-" + crypto.randomUUID() : "matrix-chat-workspace",
+      id: deps.coding ? `matrix-code-${crypto.randomUUID()}` : "matrix-chat-workspace",
       tools: {
         enabled: false,
         mastra_workspace_list_files: { enabled: true },

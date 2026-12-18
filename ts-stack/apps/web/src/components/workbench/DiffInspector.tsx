@@ -76,6 +76,7 @@ function UnifiedPatchView({ patch, filePath }: { patch: string; filePath: string
         const header = line.startsWith("+++") || line.startsWith("---");
         return (
           <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: diff lines are positional and never reordered
             key={`${index}-${line.slice(0, 24)}`}
             className={cn(
               "whitespace-pre-wrap break-all",

@@ -590,7 +590,7 @@ export class ModelRouter {
     ]);
     return {
       ...probe,
-      ...(processInfo && processInfo.model
+      ...(processInfo?.model
         ? { model: processInfo.model, memoryMb: processInfo.memoryMb }
         : processInfo
           ? { memoryMb: processInfo.memoryMb }

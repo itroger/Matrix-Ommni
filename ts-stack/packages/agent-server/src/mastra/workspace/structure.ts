@@ -92,7 +92,7 @@ export async function analyzeStructure(
     const name = (
       query === "calls" ? (node.field("function") ?? node.children()[0]) : node.field("name")
     )?.text();
-    if (!name || !name.toLowerCase().includes(needle)) continue;
+    if (!name?.toLowerCase().includes(needle)) continue;
     if (matches.length === STRUCTURE_SCOPE_LIMITS.maxMatches)
       return { path, language, matches, truncated: true };
     const range = node.range();

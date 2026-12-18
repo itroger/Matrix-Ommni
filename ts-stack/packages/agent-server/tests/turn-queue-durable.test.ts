@@ -903,7 +903,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     let lookupCount = 0;
     const queue = new SessionTurnQueue({
       ...baseDeps,
-      findByClientRequestId: async (sessionId, clientRequestId) => {
+      findByClientRequestId: async () => {
         lookupCount += 1;
         if (lookupCount === 1) return null;
         return {

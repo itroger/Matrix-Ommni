@@ -209,7 +209,7 @@ export async function approveProjectAction(
     riskLevel: "high",
     payload,
     signal,
-    summary: toolName + " " + JSON.stringify(payload).slice(0, 400),
+    summary: `${toolName} ${JSON.stringify(payload).slice(0, 400)}`,
     scope: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
   });
   signal.throwIfAborted();

@@ -113,17 +113,16 @@ export async function expandCapabilities(root: string, text: string) {
   const ids = new Set(Array.from(text.matchAll(/(?:^|\s)\/skill\s+([^\s]+)/g), (m) => m[1]));
   if (ids.size) {
     for (const skill of await discover(root, "skills")) {
-      if (ids.has(skill.id)) context.push(skill.path + "\n" + skill.content);
+      if (ids.has(skill.id)) context.push(`${skill.path}\n${skill.content}`);
     }
   }
   if (text.includes("@")) {
     const tokens = new Set(text.split(/\s+/));
     for (const ref of await references(root)) {
-      if (!ref.hidden && tokens.has("@" + ref.name))
-        context.push("@" + ref.name + " = " + ref.path);
+      if (!ref.hidden && tokens.has(`@${ref.name}`)) context.push(`@${ref.name} = ${ref.path}`);
     }
   }
   return context.length
-    ? text + "\n\n[Matrix workspace context]\n" + context.join("\n\n").slice(0, 65536)
+    ? `${text}\n\n[Matrix workspace context]\n${context.join("\n\n").slice(0, 65536)}`
     : text;
 }

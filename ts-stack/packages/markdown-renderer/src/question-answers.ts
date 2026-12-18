@@ -46,8 +46,7 @@ export function answerAtoms(result: unknown): Set<string> {
   const trimmed = result.trim();
   if (!trimmed) return atoms;
   const pairRegex = /"([^"]*)"\s*=\s*"([^"]*)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = pairRegex.exec(trimmed)) !== null) {
+  for (const match of trimmed.matchAll(pairRegex)) {
     addLeaf(match[2]!);
   }
   addLeaf(trimmed);

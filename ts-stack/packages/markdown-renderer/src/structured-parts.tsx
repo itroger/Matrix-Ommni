@@ -349,7 +349,10 @@ export function QuestionCard({ part }: { part: ToolPart }) {
       {open && (
         <div className="space-y-4 px-4 py-3.5">
           {questions.map((q, qi) => (
-            <div key={qi} className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}>
+            <div
+              key={`${q.header ?? ""}-${q.question}`}
+              className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}
+            >
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 {q.header && (
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-terracotta">

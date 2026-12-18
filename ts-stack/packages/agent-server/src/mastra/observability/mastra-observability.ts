@@ -20,7 +20,6 @@ function resolveSamplingStrategy(config: CoreConfig): SamplingStrategy {
         type: SamplingStrategyType.RATIO,
         probability: config.OBSERVABILITY_SAMPLING_RATIO,
       };
-    case "always":
     default:
       return { type: SamplingStrategyType.ALWAYS };
   }

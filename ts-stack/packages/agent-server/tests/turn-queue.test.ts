@@ -155,7 +155,7 @@ describe("SessionTurnQueue", () => {
   });
 
   test("invalid conditional abort target never degrades to stopping the whole session", async () => {
-    const { queue, events, gates } = setup();
+    const { queue, events } = setup();
     queue.enqueue("sess-1", request("a"), "m-a");
     queue.enqueue("sess-1", request("b"), "m-b");
     await tick();

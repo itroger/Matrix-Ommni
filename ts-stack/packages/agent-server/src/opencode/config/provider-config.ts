@@ -35,7 +35,7 @@ export function writeOpencodeProvider(
     const nextConfig = { ...existing, providers };
     // The file may embed provider API keys (e.g. DEEPSEEK_API_KEY), so it is
     // written with owner-only permissions — never a default 0644.
-    writeFileSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n", {
+    writeFileSync(configPath, `${JSON.stringify(nextConfig, null, 2)}\n`, {
       encoding: "utf8",
       mode: 0o600,
     });

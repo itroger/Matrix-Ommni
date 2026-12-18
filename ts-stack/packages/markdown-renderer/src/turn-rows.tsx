@@ -37,6 +37,7 @@ export function UserAttachmentList({
       {attachments.map((attachment, index) =>
         SAFE_INLINE_IMAGE_MIME.test(attachment.mime.trim()) ? (
           <a
+            // biome-ignore lint/suspicious/noArrayIndexKey: attachments are rendered in stable order
             key={`${entryId}-att-${index}`}
             href={`data:${attachment.mime};base64,${attachment.data}`}
             target="_blank"
@@ -52,6 +53,7 @@ export function UserAttachmentList({
           </a>
         ) : (
           <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: attachments are rendered in stable order
             key={`${entryId}-att-${index}`}
             title={attachment.name}
             className="flex h-11 max-w-full items-center gap-2 rounded-xl border border-border bg-sidebar/70 px-3 py-1.5 text-ink-muted sm:max-w-[220px]"
@@ -122,18 +124,21 @@ export const UserTurnRow = memo(function UserTurnRow({
   bubbleClassName = "max-w-[92%] rounded-2xl sm:max-w-[85%]",
 }: UserTurnRowProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editingTextLengthRef = useRef(editingText.length);
+  editingTextLengthRef.current = editingText.length;
 
   useEffect(() => {
     if (!isEditing) return;
     const el = textareaRef.current;
     if (!el) return;
+    void entryId;
     el.focus();
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
-    el.setSelectionRange(editingText.length, editingText.length);
+    const cursor = editingTextLengthRef.current;
+    el.setSelectionRange(cursor, cursor);
     // Fire once when the edit card mounts — NOT on every keystroke
     // (editingText changes would reset the caret on each keypress).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, entryId]);
 
   if (isEditing) {

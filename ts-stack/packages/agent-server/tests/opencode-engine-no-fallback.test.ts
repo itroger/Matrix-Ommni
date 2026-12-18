@@ -79,10 +79,10 @@ describe("OpenCode CodingExecutor has no silent fallback", () => {
             );
           },
           interrupt: async ({ sessionID }: { sessionID: string }) => {
-            calls.push("interrupt " + sessionID);
+            calls.push(`interrupt ${sessionID}`);
           },
           remove: async ({ sessionID }: { sessionID: string }) => {
-            calls.push("remove " + sessionID);
+            calls.push(`remove ${sessionID}`);
           },
           diff: async () => [],
           context: async () => [],

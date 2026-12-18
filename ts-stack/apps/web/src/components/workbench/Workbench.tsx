@@ -266,16 +266,14 @@ export function Workbench() {
         <header className="flex min-h-13 shrink-0 items-center justify-between gap-2 px-2.5 pt-[env(safe-area-inset-top)] sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setSidebarOpen(true)}
-                  title="展开侧边栏 (⌘B)"
-                >
-                  <SidebarIcon className="h-4 w-4" />
-                </Button>
-              </>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setSidebarOpen(true)}
+                title="展开侧边栏 (⌘B)"
+              >
+                <SidebarIcon className="h-4 w-4" />
+              </Button>
             )}
 
             {wb.activeSession ? (

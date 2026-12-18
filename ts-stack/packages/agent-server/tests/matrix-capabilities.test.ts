@@ -71,7 +71,7 @@ test("Matrix discovers and resolves project items without an OpenCode engine", a
 test("Matrix rejects unbound roots, links and sensitive or escaping paths", async () => {
   const url = "/api/mastra/matrix/capabilities/commands";
   expect((await app.request(url)).status).toBe(400);
-  expect((await app.request(url + "?workspace=/")).status).toBe(403);
+  expect((await app.request(`${url}?workspace=/`)).status).toBe(403);
   symlinkSync(join(root, ".env"), join(root, ".matrix/commands/leak.md"));
   expect(await client.listProjectCommands(root)).toHaveLength(1);
   for (const path of ["../example.md", ".env", "/etc/passwd"]) {

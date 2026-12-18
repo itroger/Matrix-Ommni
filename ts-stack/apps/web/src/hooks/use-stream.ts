@@ -695,7 +695,7 @@ export function useStream(
     async (entryIndex: number): Promise<string | null> => {
       const store = useOmniWorkbenchStore.getState();
       const target = store.transcript[entryIndex];
-      if (!target || target.role !== "user") return null;
+      if (target?.role !== "user") return null;
       const targetId = target.id;
       const sid = store.activeSession?.id ?? null;
 
@@ -742,7 +742,7 @@ export function useStream(
       const store = useOmniWorkbenchStore.getState();
       const transcript = store.transcript;
       const target = transcript[entryIndex];
-      if (!target || target.role !== "assistant") return;
+      if (target?.role !== "assistant") return;
 
       // Find the preceding user message that triggered this assistant turn
       let userIndex = -1;
@@ -796,7 +796,7 @@ export function useStream(
     async (entryIndex: number): Promise<void> => {
       const store = useOmniWorkbenchStore.getState();
       const target = store.transcript[entryIndex];
-      if (!target || target.role !== "user" || !target.failed) return;
+      if (target?.role !== "user" || !target?.failed) return;
       const snapshot: FailedRequestSnapshot = target.failedRequest ?? {
         mode: target.mode,
         turnMode: store.turnMode,

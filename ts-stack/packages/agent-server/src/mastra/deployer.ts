@@ -82,7 +82,6 @@ export async function createMastraDeployer(config: CoreConfig): Promise<IDeploye
       });
     }
 
-    case "none":
     default:
       return undefined;
   }
@@ -131,7 +130,6 @@ export function describeMastraDeployer(config: CoreConfig): MastraDeployerInfo {
         },
       };
 
-    case "none":
     default:
       return {
         kind: "none",

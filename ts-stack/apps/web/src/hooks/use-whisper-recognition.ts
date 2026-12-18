@@ -132,7 +132,9 @@ export function useWhisperRecognition({
       mic.mediaSource.disconnect();
       mic.processor.disconnect();
       mic.mute.disconnect();
-      mic.stream.getTracks().forEach((track) => track.stop());
+      mic.stream.getTracks().forEach((track) => {
+        track.stop();
+      });
     } catch {
       // Nodes already torn down
     }
@@ -230,7 +232,9 @@ export function useWhisperRecognition({
       })
       .then(async (stream) => {
         if (!listeningRef.current || seq !== sessionSeqRef.current) {
-          stream.getTracks().forEach((track) => track.stop());
+          stream.getTracks().forEach((track) => {
+            track.stop();
+          });
           return;
         }
         const AudioContextCtor =
@@ -248,7 +252,9 @@ export function useWhisperRecognition({
             processor.disconnect();
             mediaSource.disconnect();
             mute.disconnect();
-            stream.getTracks().forEach((track) => track.stop());
+            stream.getTracks().forEach((track) => {
+              track.stop();
+            });
             void context.close().catch(() => undefined);
             return;
           }
@@ -275,7 +281,9 @@ export function useWhisperRecognition({
         } catch (error) {
           mediaSource.disconnect();
           mute.disconnect();
-          stream.getTracks().forEach((track) => track.stop());
+          stream.getTracks().forEach((track) => {
+            track.stop();
+          });
           void context.close().catch(() => undefined);
           throw error;
         }

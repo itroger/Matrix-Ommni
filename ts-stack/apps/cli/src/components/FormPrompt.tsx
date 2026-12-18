@@ -221,7 +221,7 @@ export function FormPrompt(props: { form: FormRequest; queueCount: number }) {
     const options = field ? fieldOptions(field) : [];
     const seed = field ? untrack(() => values()[field.key]) : undefined;
     const idx = options.findIndex((option) => option.value === seed);
-    setOptionIdx(idx >= 0 ? idx : 0);
+    setOptionIdx(Math.max(idx, 0));
   });
 
   const commitValue = (key: string, value: AnswerValue) => {

@@ -647,7 +647,7 @@ export function AppProvider(props: {
       const [directive, skill] = text.split(/\s+/);
       const projectDirective =
         text.startsWith("/") &&
-        (projectCommands().some((c) => "/" + c.name === directive) ||
+        (projectCommands().some((c) => `/${c.name}` === directive) ||
           (directive === "/skill" && projectSkills().some((s) => s.id === skill)));
       const turnMode = prefix
         ? prefix[1]!.toLowerCase() === "code"
@@ -830,7 +830,7 @@ export function AppProvider(props: {
     const target = messageId
       ? entries.find((entry) => entry.id === messageId)
       : [...entries].reverse().find((entry) => entry.role === "user" && entry.failed);
-    if (!target || target.role !== "user" || !target.failed) {
+    if (target?.role !== "user" || !target?.failed) {
       showNotice("没有可重试的失败消息", "info");
       return;
     }

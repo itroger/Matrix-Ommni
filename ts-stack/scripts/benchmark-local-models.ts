@@ -106,17 +106,17 @@ const DEFAULT_THRESHOLDS: BaselineThresholds = {
 };
 
 function parseArgs(argv: string[]) {
-  const valueOf = (flag: string): string | undefined => {
+  const readFlag = (flag: string): string | undefined => {
     const index = argv.indexOf(flag);
     return index >= 0 ? argv[index + 1] : undefined;
   };
   return {
     json: argv.includes("--json"),
     live: argv.includes("--live"),
-    outputsPath: valueOf("--outputs"),
-    tracesPath: valueOf("--traces"),
-    baselinePath: valueOf("--baseline") ?? DEFAULT_BASELINE,
-    saveBaselinePath: valueOf("--save-baseline"),
+    outputsPath: readFlag("--outputs"),
+    tracesPath: readFlag("--traces"),
+    baselinePath: readFlag("--baseline") ?? DEFAULT_BASELINE,
+    saveBaselinePath: readFlag("--save-baseline"),
   };
 }
 

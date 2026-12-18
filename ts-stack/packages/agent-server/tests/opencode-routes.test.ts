@@ -158,7 +158,7 @@ describe("OpenCode HTTP routes", () => {
         decidedByPlatform?: ApprovalRequest["decidedByPlatform"];
       }) => {
         const request = approvalRequests.find((item) => item.id === input.id);
-        if (!request || request.status !== "pending") return null;
+        if (request?.status !== "pending") return null;
         request.status = input.status;
         request.reason = input.reason ?? null;
         request.decidedByPlatform = input.decidedByPlatform ?? request.decidedByPlatform;
@@ -371,7 +371,7 @@ describe("OpenCode HTTP routes", () => {
       "sessions/code-sess/command",
       "sessions/code-sess/skill",
     ]) {
-      const result = await app.request("/api/mastra/matrix/" + path, {
+      const result = await app.request(`/api/mastra/matrix/${path}`, {
         method: path.startsWith("sessions") ? "POST" : "GET",
       });
       expect(result.status).toBe(503);

@@ -123,7 +123,7 @@ test("delegation never reuses or persists the main OpenCode session", async () =
   const client = {
     session: {
       create: async () => {
-        const id = "ses-" + sessions.length;
+        const id = `ses-${sessions.length}`;
         sessions.push(id);
         return { id };
       },

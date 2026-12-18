@@ -4,10 +4,8 @@ import type { RelevanceScoreProvider } from "@mastra/core/relevance";
 import type { MastraEmbeddingModel } from "@mastra/core/vector";
 import type {
   MatrixPostgresStore,
-  RagChunkInput,
   RagChunkWithEmbedding,
   RagDocument,
-  RagSearchResult,
   RagStats,
 } from "@matrix-agent/core-infra";
 import { RagIngestRequestSchema, RagQueryRequestSchema } from "@matrix-agent/shared-types";
@@ -74,25 +72,10 @@ function makeMockLanguageModel(handler: (promptText: string) => string): MastraL
   return model as unknown as MastraLanguageModel;
 }
 
-function cosine(a: number[], b: number[]): number {
-  let dot = 0;
-  let na = 0;
-  let nb = 0;
-  for (let i = 0; i < a.length; i++) {
-    const av = a[i] ?? 0;
-    const bv = b[i] ?? 0;
-    dot += av * bv;
-    na += av * av;
-    nb += bv * bv;
-  }
-  if (na === 0 || nb === 0) return 0;
-  return dot / (Math.sqrt(na) * Math.sqrt(nb));
-}
-
 /**
  * Lightweight in-memory fake of `MatrixPostgresStore`'s RAG methods.
  */
-function createFakeRagStore(embedder: MastraEmbeddingModel<string>) {
+function createFakeRagStore() {
   const docs = new Map<string, RagDocument>();
   const chunksByDoc = new Map<string, RagChunkWithEmbedding[]>();
   let seq = 1;
@@ -157,7 +140,7 @@ function createFakeRagStore(embedder: MastraEmbeddingModel<string>) {
 describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
   test("MDocument.chunk({ extract }) runs LLM metadata extraction (title, summary, keywords, Q&A)", async () => {
     const embedder = makeMockEmbedder([["mastra", [1, 0, 0, 0, 0, 0, 0, 0]]]);
-    const { store } = createFakeRagStore(embedder);
+    const { store } = createFakeRagStore();
 
     const extractModel = makeMockLanguageModel((prompt) => {
       const lower = prompt.toLowerCase();
@@ -216,7 +199,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
 
   test("MDocument.chunk({ extract }) falls back to plain chunking when LLM extraction fails", async () => {
     const embedder = makeMockEmbedder([]);
-    const { store } = createFakeRagStore(embedder);
+    const { store } = createFakeRagStore();
     const failingModel = {
       specificationVersion: "v2" as const,
       provider: "mock-fail",
@@ -251,7 +234,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       ["beta", [0.85, 0.52, 0, 0, 0, 0, 0, 0]],
       ["query", [1, 0, 0, 0, 0, 0, 0, 0]],
     ]);
-    const { store } = createFakeRagStore(embedder);
+    const { store } = createFakeRagStore();
 
     const scorer: RelevanceScoreProvider = {
       async getRelevanceScore(_query: string, text: string): Promise<number> {
@@ -304,7 +287,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       ["node-c", [0.7, 0.71, 0, 0, 0, 0, 0, 0]],
       ["search-a", [1, 0, 0, 0, 0, 0, 0, 0]],
     ]);
-    const { store } = createFakeRagStore(embedder);
+    const { store } = createFakeRagStore();
 
     const engine = new MatrixRagEngine(store, {
       mastraEmbedder: embedder,
@@ -356,7 +339,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       ["json-config", [0.95, 0.31, 0, 0, 0, 0, 0, 0]],
       ["lookup", [1, 0, 0, 0, 0, 0, 0, 0]],
     ]);
-    const { store } = createFakeRagStore(embedder);
+    const { store } = createFakeRagStore();
     const scorer: RelevanceScoreProvider = {
       async getRelevanceScore(_query, text) {
         return text.includes("markdown-note") ? 0.95 : 0.4;
@@ -429,7 +412,7 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
       ["graph-doc", [1, 0, 0, 0, 0, 0, 0, 0]],
       ["graph-peer", [0.95, 0.31, 0, 0, 0, 0, 0, 0]],
     ]);
-    const { store } = createFakeRagStore(embedder);
+    const { store } = createFakeRagStore();
     const scorer: RelevanceScoreProvider = {
       async getRelevanceScore() {
         return 0.9;

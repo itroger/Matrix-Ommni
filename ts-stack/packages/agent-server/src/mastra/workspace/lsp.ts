@@ -101,7 +101,7 @@ export function createLookup(root: string, signal: AbortSignal) {
     for (const doc of docs.values())
       hash
         .update(JSON.stringify(doc.path))
-        .update(String(Buffer.byteLength(doc.text)) + ":")
+        .update(`${String(Buffer.byteLength(doc.text))}:`)
         .update(doc.text);
     const key = hash.digest("hex");
     const hit = cache.get(key);
