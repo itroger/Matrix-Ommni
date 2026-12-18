@@ -212,6 +212,107 @@
         "content": { "type": "string" },
         "encoding": { "type": "string", "enum": ["utf8", "base64"], "default": "utf8" }
       }
+    },
+    "RemoteRevertResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reverted"],
+      "properties": {
+        "reverted": { "type": "boolean" },
+        "error": { "type": "string" }
+      }
+    },
+    "SessionsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessions"],
+      "properties": {
+        "sessions": { "type": "array", "items": { "$ref": "#/$defs/Session" } }
+      }
+    },
+    "SessionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session"],
+      "properties": {
+        "session": { "$ref": "#/$defs/Session" }
+      }
+    },
+    "SessionDetailResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "messages"],
+      "properties": {
+        "session": { "$ref": "#/$defs/Session" },
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/Message" } },
+        "activeStream": {
+          "oneOf": [
+            { "$ref": "server.schema.json#/$defs/ActiveStreamSnapshot" },
+            { "type": "null" }
+          ],
+          "x-swift-type": "ActiveStreamSnapshot?"
+        },
+        "queuedTurns": {
+          "type": "array",
+          "items": { "$ref": "server.schema.json#/$defs/QueuedTurnSnapshot" }
+        }
+      }
+    },
+    "SendMessageResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "messageId"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "messageId": { "type": "string" },
+        "mode": { "$ref": "#/$defs/InteractionMode" },
+        "deduplicated": { "type": "boolean" }
+      }
+    },
+    "DeleteSessionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deleted", "sessionId"],
+      "properties": {
+        "deleted": { "type": "boolean" },
+        "sessionId": { "type": "string" }
+      }
+    },
+    "AbortRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "messageId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "AbortSessionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aborted"],
+      "properties": {
+        "aborted": { "type": "boolean" }
+      }
+    },
+    "TruncateSessionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deletedCount", "remainingCount"],
+      "properties": {
+        "deletedCount": { "type": "integer", "minimum": 0 },
+        "remainingCount": { "type": "integer", "minimum": 0 },
+        "remoteRevert": { "$ref": "#/$defs/RemoteRevertResult" }
+      }
+    },
+    "FormsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["forms"],
+      "properties": {
+        "forms": {
+          "type": "array",
+          "items": { "$ref": "sse-events.schema.json#/$defs/FormRequest" }
+        }
+      }
     }
   }
 }

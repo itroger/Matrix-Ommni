@@ -40,6 +40,16 @@ export const ApprovalDecisionRequestSchema = z.object({
 });
 export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSchema>;
 
+export const PendingApprovalsResponseSchema = z.object({
+  "approvals": z.array(ApprovalRequestSchema)
+});
+export type PendingApprovalsResponse = z.infer<typeof PendingApprovalsResponseSchema>;
+
+export const ApprovalDecisionResponseSchema = z.object({
+  "approval": ApprovalRequestSchema
+});
+export type ApprovalDecisionResponse = z.infer<typeof ApprovalDecisionResponseSchema>;
+
 export const TurnModeSchema = z.enum(["chat", "code", "image"]);
 export type TurnMode = z.infer<typeof TurnModeSchema>;
 
@@ -224,6 +234,136 @@ export const OpenCodeFsWriteRequestSchema = z.object({
   "encoding": z.enum(["utf8", "base64"]).default("utf8")
 }).strict();
 export type OpenCodeFsWriteRequest = z.infer<typeof OpenCodeFsWriteRequestSchema>;
+
+export const RemoteRevertResultSchema = z.object({
+  "reverted": z.boolean(),
+  "error": z.string().optional()
+});
+export type RemoteRevertResult = z.infer<typeof RemoteRevertResultSchema>;
+
+export const SessionsResponseSchema = z.object({
+  "sessions": z.array(SessionSchema)
+});
+export type SessionsResponse = z.infer<typeof SessionsResponseSchema>;
+
+export const SessionResponseSchema = z.object({
+  "session": SessionSchema
+});
+export type SessionResponse = z.infer<typeof SessionResponseSchema>;
+
+export const ActiveStreamToolSnapshotSchema = z.object({
+  "callId": z.string(),
+  "engine": EngineKindSchema,
+  "toolName": z.string(),
+  "args": z.record(z.string(), z.unknown()),
+  "status": ToolPartStatusSchema,
+  "result": z.unknown().optional(),
+  "startedAt": z.string(),
+  "completedAt": z.string().optional()
+});
+export type ActiveStreamToolSnapshot = z.infer<typeof ActiveStreamToolSnapshotSchema>;
+
+export const ActiveStreamSnapshotSchema = z.object({
+  "sessionId": z.string(),
+  "messageId": z.string(),
+  "mode": InteractionModeSchema.optional(),
+  "engine": EngineKindSchema,
+  "modelId": z.string().optional(),
+  "content": z.string(),
+  "reasoning": z.string(),
+  "tools": z.array(ActiveStreamToolSnapshotSchema),
+  "parts": z.array(TranscriptPartSchema),
+  "diffs": z.array(CodeDiffPayloadSchema),
+  "startedAt": z.string(),
+  "updatedAt": z.string()
+});
+export type ActiveStreamSnapshot = z.infer<typeof ActiveStreamSnapshotSchema>;
+
+/** A turn accepted via HTTP 202 but still queued behind the session's active turn. Its user message is not persisted yet, so session snapshots surface these for client-side restore (refresh / SSE reconnect). */
+export const QueuedTurnSnapshotSchema = z.object({
+  "messageId": z.string(),
+  "content": z.string(),
+  "platform": ClientPlatformSchema,
+  "enqueuedAt": z.string().datetime()
+});
+export type QueuedTurnSnapshot = z.infer<typeof QueuedTurnSnapshotSchema>;
+
+export const SessionDetailResponseSchema = z.object({
+  "session": SessionSchema,
+  "messages": z.array(MessageSchema),
+  "activeStream": z.union([
+  ActiveStreamSnapshotSchema,
+  z.null()
+]).optional(),
+  "queuedTurns": z.array(QueuedTurnSnapshotSchema).optional()
+});
+export type SessionDetailResponse = z.infer<typeof SessionDetailResponseSchema>;
+
+export const SendMessageResponseSchema = z.object({
+  "accepted": z.boolean(),
+  "messageId": z.string(),
+  "mode": InteractionModeSchema.optional(),
+  "deduplicated": z.boolean().optional()
+});
+export type SendMessageResponse = z.infer<typeof SendMessageResponseSchema>;
+
+export const DeleteSessionResponseSchema = z.object({
+  "deleted": z.boolean(),
+  "sessionId": z.string()
+});
+export type DeleteSessionResponse = z.infer<typeof DeleteSessionResponseSchema>;
+
+export const AbortRequestSchema = z.object({
+  "messageId": z.string().min(1).optional()
+});
+export type AbortRequest = z.infer<typeof AbortRequestSchema>;
+
+export const AbortSessionResponseSchema = z.object({
+  "aborted": z.boolean()
+});
+export type AbortSessionResponse = z.infer<typeof AbortSessionResponseSchema>;
+
+export const TruncateSessionResponseSchema = z.object({
+  "deletedCount": z.number().int().min(0),
+  "remainingCount": z.number().int().min(0),
+  "remoteRevert": RemoteRevertResultSchema.optional()
+});
+export type TruncateSessionResponse = z.infer<typeof TruncateSessionResponseSchema>;
+
+export const FormOptionSchema = z.object({
+  "value": z.string(),
+  "label": z.string(),
+  "description": z.string().optional()
+});
+export type FormOption = z.infer<typeof FormOptionSchema>;
+
+/** Open question-form field; unknown extra keys are preserved (TS passthrough). */
+export const FormFieldSchema = z.object({
+  "key": z.string(),
+  "type": z.string(),
+  "title": z.string().optional(),
+  "description": z.string().optional(),
+  "required": z.boolean().optional(),
+  "hidden": z.boolean().optional(),
+  "placeholder": z.string().optional(),
+  "default": AnyJSONSchema.optional(),
+  "url": z.string().optional(),
+  "options": z.array(FormOptionSchema).optional()
+}).passthrough();
+export type FormField = z.infer<typeof FormFieldSchema>;
+
+export const FormRequestSchema = z.object({
+  "id": z.string(),
+  "sessionId": z.string(),
+  "title": z.string(),
+  "fields": z.array(FormFieldSchema)
+});
+export type FormRequest = z.infer<typeof FormRequestSchema>;
+
+export const FormsResponseSchema = z.object({
+  "forms": z.array(FormRequestSchema)
+});
+export type FormsResponse = z.infer<typeof FormsResponseSchema>;
 
 export const RagDocTypeSchema = z.enum(["markdown", "text", "json", "html"]);
 export type RagDocType = z.infer<typeof RagDocTypeSchema>;
@@ -681,49 +821,249 @@ export const VoiceSttResultSchema = z.object({
 });
 export type VoiceSttResult = z.infer<typeof VoiceSttResultSchema>;
 
+export const RagIngestPathRequestSchema = z.object({
+  "path": z.string().trim().min(1).max(4096),
+  "recursive": z.boolean().optional(),
+  "maxFiles": z.number().int().min(1).max(300).optional(),
+  "extract": RagExtractConfigSchema.optional(),
+  "force": z.boolean().optional()
+}).strict();
+export type RagIngestPathRequest = z.infer<typeof RagIngestPathRequestSchema>;
+
+export const RagIngestTextRequestSchema = z.object({
+  "title": z.string().trim().max(255),
+  "content": z.string().min(1).max(2000000),
+  "source": z.string().trim().min(1).max(4096).optional(),
+  "docType": RagDocTypeSchema.optional(),
+  "extract": RagExtractConfigSchema.optional(),
+  "force": z.boolean().optional()
+}).strict();
+export type RagIngestTextRequest = z.infer<typeof RagIngestTextRequestSchema>;
+
+export const RagDocumentsResponseSchema = z.object({
+  "stats": RagStatsSchema,
+  "documents": z.array(RagDocumentSummarySchema)
+});
+export type RagDocumentsResponse = z.infer<typeof RagDocumentsResponseSchema>;
+
+export const RagQueryResponseSchema = z.object({
+  "query": z.string(),
+  "mode": RagQueryModeSchema.optional(),
+  "reranked": z.boolean().optional(),
+  "count": z.number().int().min(0),
+  "results": z.array(RagSearchHitSchema)
+});
+export type RagQueryResponse = z.infer<typeof RagQueryResponseSchema>;
+
+export const DeleteRagDocumentResponseSchema = z.object({
+  "deleted": z.boolean(),
+  "id": z.string()
+});
+export type DeleteRagDocumentResponse = z.infer<typeof DeleteRagDocumentResponseSchema>;
+
+export const NetworkAgentsResponseSchema = z.object({
+  "networkName": z.string(),
+  "agents": z.array(SpecialistAgentInfoSchema)
+});
+export type NetworkAgentsResponse = z.infer<typeof NetworkAgentsResponseSchema>;
+
+export const VoiceTranscribeOptionsSchema = z.object({
+  "filename": z.string().optional(),
+  "mimeType": z.string().optional(),
+  "language": z.string().optional(),
+  "prompt": z.string().optional()
+});
+export type VoiceTranscribeOptions = z.infer<typeof VoiceTranscribeOptionsSchema>;
+
+export const VoiceRealtimeParamsSchema = z.object({
+  "sessionId": z.string().optional(),
+  "speaker": z.string().optional(),
+  "language": z.string().optional(),
+  "modelTier": ModelTierSchema.optional(),
+  "sampleRate": z.number().int().min(1).optional()
+});
+export type VoiceRealtimeParams = z.infer<typeof VoiceRealtimeParamsSchema>;
+
+export const OpenCodeCommandInfoSchema = z.object({
+  "name": z.string(),
+  "description": z.string().optional()
+});
+export type OpenCodeCommandInfo = z.infer<typeof OpenCodeCommandInfoSchema>;
+
+export const OpenCodeSkillInfoSchema = z.object({
+  "id": z.string(),
+  "name": z.string(),
+  "description": z.string().optional(),
+  "autoinvoke": z.boolean().optional(),
+  "path": z.string(),
+  "content": z.string()
+});
+export type OpenCodeSkillInfo = z.infer<typeof OpenCodeSkillInfoSchema>;
+
+export const OpenCodeMentionRangeSchema = z.object({
+  "start": z.number().int().min(0),
+  "end": z.number().int().min(0),
+  "text": z.string()
+}).strict();
+export type OpenCodeMentionRange = z.infer<typeof OpenCodeMentionRangeSchema>;
+
+/** Discriminated source descriptor for an OpenCode reference. Swift keeps a handwritten enum for source compatibility. */
+export const OpenCodeReferenceSourceSchema = z.discriminatedUnion("type", [
+  z.object({
+  "type": z.literal("local"),
+  "path": z.string()
+}).strict(),
+  z.object({
+  "type": z.literal("git"),
+  "repository": z.string(),
+  "branch": z.string().optional()
+}).strict()
+]);
+export type OpenCodeReferenceSource = z.infer<typeof OpenCodeReferenceSourceSchema>;
+
+export const OpenCodeReferenceInfoSchema = z.object({
+  "name": z.string(),
+  "path": z.string(),
+  "description": z.string().optional(),
+  "hidden": z.boolean().optional(),
+  "source": OpenCodeReferenceSourceSchema
+});
+export type OpenCodeReferenceInfo = z.infer<typeof OpenCodeReferenceInfoSchema>;
+
+export const OpenCodeFsEntrySchema = z.object({
+  "path": z.string(),
+  "type": z.enum(["file", "directory"])
+});
+export type OpenCodeFsEntry = z.infer<typeof OpenCodeFsEntrySchema>;
+
+export const OpenCodeFileReadResultSchema = z.object({
+  "path": z.string(),
+  "content": z.string(),
+  "encoding": z.enum(["utf8", "base64"]),
+  "sizeBytes": z.number().int().min(0)
+});
+export type OpenCodeFileReadResult = z.infer<typeof OpenCodeFileReadResultSchema>;
+
+export const OpenCodeFsWriteResultSchema = z.object({
+  "path": z.string()
+});
+export type OpenCodeFsWriteResult = z.infer<typeof OpenCodeFsWriteResultSchema>;
+
+/** Inline payload vs external URI source for an OpenCode file reference. */
+export const OpenCodeFileReferenceSourceSchema = z.discriminatedUnion("type", [
+  z.object({
+  "type": z.literal("inline")
+}).strict(),
+  z.object({
+  "type": z.literal("uri"),
+  "uri": z.string().min(1)
+}).strict()
+]);
+export type OpenCodeFileReferenceSource = z.infer<typeof OpenCodeFileReferenceSourceSchema>;
+
+export const OpenCodeFileReferenceSchema = z.object({
+  "uri": z.string().min(1),
+  "source": OpenCodeFileReferenceSourceSchema.optional(),
+  "name": z.string().optional(),
+  "description": z.string().optional(),
+  "mention": OpenCodeMentionRangeSchema.optional()
+}).strict();
+export type OpenCodeFileReference = z.infer<typeof OpenCodeFileReferenceSchema>;
+
+export const OpenCodeAgentMentionSchema = z.object({
+  "name": z.string().min(1),
+  "mention": OpenCodeMentionRangeSchema.optional()
+}).strict();
+export type OpenCodeAgentMention = z.infer<typeof OpenCodeAgentMentionSchema>;
+
+export const OpenCodeSkillMentionSchema = z.object({
+  "id": z.string().min(1),
+  "mention": OpenCodeMentionRangeSchema.optional()
+}).strict();
+export type OpenCodeSkillMention = z.infer<typeof OpenCodeSkillMentionSchema>;
+
+export const SessionCommandRequestSchema = z.object({
+  "name": z.string().trim().min(1).max(200),
+  "text": z.string().max(500000).default(""),
+  "platform": ClientPlatformSchema.default("cli"),
+  "modelTier": ModelTierSchema.optional(),
+  "localModelId": z.string().min(1).optional(),
+  "cloudModelId": z.string().min(1).optional(),
+  "context": PromptContextSchema.optional(),
+  "attachments": z.array(ChatAttachmentSchema).max(10).optional(),
+  "files": z.array(OpenCodeFileReferenceSchema).max(50).optional(),
+  "agents": z.array(OpenCodeAgentMentionSchema).max(20).optional(),
+  "skills": z.array(OpenCodeSkillMentionSchema).max(20).optional(),
+  "delivery": z.enum(["steer", "queue"]).optional()
+}).strict();
+export type SessionCommandRequest = z.infer<typeof SessionCommandRequestSchema>;
+
+export const SessionCommandResponseSchema = z.object({
+  "accepted": z.boolean(),
+  "messageId": z.string(),
+  "mode": InteractionModeSchema,
+  "command": z.string()
+});
+export type SessionCommandResponse = z.infer<typeof SessionCommandResponseSchema>;
+
+export const SessionSkillRequestSchema = z.object({
+  "id": z.string().trim().min(1).max(256),
+  "resume": z.boolean().default(false),
+  "platform": ClientPlatformSchema.default("cli"),
+  "modelTier": ModelTierSchema.optional(),
+  "localModelId": z.string().min(1).optional(),
+  "cloudModelId": z.string().min(1).optional()
+}).strict();
+export type SessionSkillRequest = z.infer<typeof SessionSkillRequestSchema>;
+
+export const SessionSkillResponseSchema = z.object({
+  "activated": z.boolean(),
+  "skillId": z.string(),
+  "sessionId": z.string(),
+  "accepted": z.boolean().optional(),
+  "messageId": z.string().optional(),
+  "opencodeSessionId": z.string().optional()
+});
+export type SessionSkillResponse = z.infer<typeof SessionSkillResponseSchema>;
+
+export const OpenCodeMCPServerSchema = z.object({
+  "name": z.string(),
+  "title": z.string().optional(),
+  "status": z.string()
+});
+export type OpenCodeMCPServer = z.infer<typeof OpenCodeMCPServerSchema>;
+
+export const OpenCodeMCPServersResponseSchema = z.object({
+  "servers": z.array(OpenCodeMCPServerSchema)
+});
+export type OpenCodeMCPServersResponse = z.infer<typeof OpenCodeMCPServersResponseSchema>;
+
+export const OpenCodeCommandsResponseSchema = z.object({
+  "commands": z.array(OpenCodeCommandInfoSchema)
+});
+export type OpenCodeCommandsResponse = z.infer<typeof OpenCodeCommandsResponseSchema>;
+
+export const OpenCodeSkillsResponseSchema = z.object({
+  "skills": z.array(OpenCodeSkillInfoSchema)
+});
+export type OpenCodeSkillsResponse = z.infer<typeof OpenCodeSkillsResponseSchema>;
+
+export const OpenCodeReferencesResponseSchema = z.object({
+  "references": z.array(OpenCodeReferenceInfoSchema)
+});
+export type OpenCodeReferencesResponse = z.infer<typeof OpenCodeReferencesResponseSchema>;
+
+export const OpenCodeFsEntriesResponseSchema = z.object({
+  "entries": z.array(OpenCodeFsEntrySchema)
+});
+export type OpenCodeFsEntriesResponse = z.infer<typeof OpenCodeFsEntriesResponseSchema>;
+
 export const PushDeviceTokenRequestSchema = z.object({
   "platform": ClientPlatformSchema,
   "deviceToken": z.string().min(32).max(200),
   "liveActivityToken": z.string().min(32).max(200).nullable().optional()
 });
 export type PushDeviceTokenRequest = z.infer<typeof PushDeviceTokenRequestSchema>;
-
-export const ActiveStreamToolSnapshotSchema = z.object({
-  "callId": z.string(),
-  "engine": EngineKindSchema,
-  "toolName": z.string(),
-  "args": z.record(z.string(), z.unknown()),
-  "status": ToolPartStatusSchema,
-  "result": z.unknown().optional(),
-  "startedAt": z.string(),
-  "completedAt": z.string().optional()
-});
-export type ActiveStreamToolSnapshot = z.infer<typeof ActiveStreamToolSnapshotSchema>;
-
-export const ActiveStreamSnapshotSchema = z.object({
-  "sessionId": z.string(),
-  "messageId": z.string(),
-  "mode": InteractionModeSchema.optional(),
-  "engine": EngineKindSchema,
-  "modelId": z.string().optional(),
-  "content": z.string(),
-  "reasoning": z.string(),
-  "tools": z.array(ActiveStreamToolSnapshotSchema),
-  "parts": z.array(TranscriptPartSchema),
-  "diffs": z.array(CodeDiffPayloadSchema),
-  "startedAt": z.string(),
-  "updatedAt": z.string()
-});
-export type ActiveStreamSnapshot = z.infer<typeof ActiveStreamSnapshotSchema>;
-
-/** A turn accepted via HTTP 202 but still queued behind the session's active turn. Its user message is not persisted yet, so session snapshots surface these for client-side restore (refresh / SSE reconnect). */
-export const QueuedTurnSnapshotSchema = z.object({
-  "messageId": z.string(),
-  "content": z.string(),
-  "platform": ClientPlatformSchema,
-  "enqueuedAt": z.string().datetime()
-});
-export type QueuedTurnSnapshot = z.infer<typeof QueuedTurnSnapshotSchema>;
 
 export const WorkspaceDirectoryEntrySchema = z.object({
   "name": z.string(),
@@ -821,6 +1161,65 @@ export const OmniHealthStatusSchema = z.object({
 });
 export type OmniHealthStatus = z.infer<typeof OmniHealthStatusSchema>;
 
+export const PickWorkspaceFolderResponseSchema = z.object({
+  "path": z.string().nullable(),
+  "cancelled": z.boolean(),
+  "timedOut": z.boolean().optional()
+});
+export type PickWorkspaceFolderResponse = z.infer<typeof PickWorkspaceFolderResponseSchema>;
+
+export const ChatWorkspaceSkillSummarySchema = z.object({
+  "name": z.string(),
+  "description": z.string(),
+  "source": z.enum(["inline", "workspace"]),
+  "path": z.string().optional()
+});
+export type ChatWorkspaceSkillSummary = z.infer<typeof ChatWorkspaceSkillSummarySchema>;
+
+export const ChatWorkspaceSkillsResponseSchema = z.object({
+  "mode": z.string().optional(),
+  "skills": z.array(ChatWorkspaceSkillSummarySchema)
+});
+export type ChatWorkspaceSkillsResponse = z.infer<typeof ChatWorkspaceSkillsResponseSchema>;
+
+export const MCPToolSummarySchema = z.object({
+  "name": z.string(),
+  "serverId": z.string(),
+  "description": z.string(),
+  "riskLevel": z.string(),
+  "inputSchema": z.record(z.string(), z.unknown())
+});
+export type MCPToolSummary = z.infer<typeof MCPToolSummarySchema>;
+
+export const MCPToolsResponseSchema = z.object({
+  "tools": z.array(MCPToolSummarySchema)
+});
+export type MCPToolsResponse = z.infer<typeof MCPToolsResponseSchema>;
+
+export const LogStreamSummarySchema = z.object({
+  "id": z.enum(["combined", "stdout", "stderr"]),
+  "file": z.string(),
+  "sizeBytes": z.number().int().min(0),
+  "modifiedAt": z.string()
+});
+export type LogStreamSummary = z.infer<typeof LogStreamSummarySchema>;
+
+export const LogsCatalogSchema = z.object({
+  "dir": z.string(),
+  "streams": z.array(LogStreamSummarySchema)
+});
+export type LogsCatalog = z.infer<typeof LogsCatalogSchema>;
+
+export const LogTailResponseSchema = z.object({
+  "stream": z.string(),
+  "file": z.string(),
+  "sizeBytes": z.number().int().min(0),
+  "truncated": z.boolean(),
+  "lines": z.number().int().min(0),
+  "content": z.string()
+});
+export type LogTailResponse = z.infer<typeof LogTailResponseSchema>;
+
 export const TranscriptPartKindSchema = z.enum(["text", "reasoning", "tool"]);
 export type TranscriptPartKind = z.infer<typeof TranscriptPartKindSchema>;
 
@@ -830,36 +1229,6 @@ export const TokenUsageSchema = z.object({
   "completionTokens": z.number().int().nullable().optional()
 });
 export type TokenUsage = z.infer<typeof TokenUsageSchema>;
-
-export const FormOptionSchema = z.object({
-  "value": z.string(),
-  "label": z.string(),
-  "description": z.string().optional()
-});
-export type FormOption = z.infer<typeof FormOptionSchema>;
-
-/** Open question-form field; unknown extra keys are preserved (TS passthrough). */
-export const FormFieldSchema = z.object({
-  "key": z.string(),
-  "type": z.string(),
-  "title": z.string().optional(),
-  "description": z.string().optional(),
-  "required": z.boolean().optional(),
-  "hidden": z.boolean().optional(),
-  "placeholder": z.string().optional(),
-  "default": AnyJSONSchema.optional(),
-  "url": z.string().optional(),
-  "options": z.array(FormOptionSchema).optional()
-}).passthrough();
-export type FormField = z.infer<typeof FormFieldSchema>;
-
-export const FormRequestSchema = z.object({
-  "id": z.string(),
-  "sessionId": z.string(),
-  "title": z.string(),
-  "fields": z.array(FormFieldSchema)
-});
-export type FormRequest = z.infer<typeof FormRequestSchema>;
 
 export const FormResolutionStatusSchema = z.enum(["answered", "cancelled"]);
 export type FormResolutionStatus = z.infer<typeof FormResolutionStatusSchema>;

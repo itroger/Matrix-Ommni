@@ -1,30 +1,46 @@
-import type { MastraClient } from "@mastra/client-js";
+import type { MastraClient, MemorySearchResponse } from "@mastra/client-js";
 import type {
-  ActiveStreamSnapshot,
+  AbortRequest,
+  AbortSessionResponse,
   ApprovalDecisionRequest,
   ApprovalRequest,
+  ChatWorkspaceSkillSummary,
   CreateSessionRequest,
+  DeleteRagDocumentResponse,
+  DeleteSessionResponse,
   EvalSummary,
+  FormReplyRequest,
   FormRequest,
-  MemorySearchHit,
-  Message,
-  ModelTier,
+  LogStreamSummary,
+  LogsCatalog,
+  LogTailResponse,
+  MCPToolSummary,
+  NetworkAgentsResponse,
+  NetworkRunRequest,
   OmniHealthStatus,
   OpenCodeCommandInfo,
   OpenCodeFileReadResult,
   OpenCodeFsEntry,
+  OpenCodeMCPServer,
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
-  QueuedTurnSnapshot,
-  RagDocumentSummary,
+  PickWorkspaceFolderResponse,
+  RagDocumentsResponse,
+  RagIngestPathRequest,
   RagIngestPathResult,
+  RagIngestTextRequest,
   RagIngestTextResult,
-  RagSearchHit,
-  RagStats,
+  RagQueryRequest,
+  RagQueryResponse,
   SendMessageRequest,
+  SendMessageResponse,
   Session,
-  SpecialistAgentInfo,
+  SessionDetailResponse,
+  TruncateSessionRequest,
+  TruncateSessionResponse,
+  VoiceRealtimeParams,
   VoiceStatus,
+  VoiceTranscribeOptions,
   VoiceTtsRequest,
   WorkflowRunResult,
   WorkflowStreamEventEnvelope,
@@ -55,14 +71,6 @@ import {
 } from "./streaming.ts";
 import * as voiceApi from "./voice.ts";
 import * as workflowsApi from "./workflows.ts";
-import type {
-  ChatWorkspaceSkillSummary,
-  LogStreamSummary,
-  LogsCatalog,
-  LogTailResponse,
-  MCPToolSummary,
-  OpenCodeMCPServer,
-} from "./workspace.ts";
 import * as workspaceApi from "./workspace.ts";
 
 export interface OmniClientOptions {
@@ -266,7 +274,7 @@ export class OmniClient {
     return workspaceApi.listWorkspaces(this.http, dir, signal);
   }
 
-  pickWorkspaceFolder(signal?: AbortSignal): Promise<{ path: string | null; cancelled: boolean }> {
+  pickWorkspaceFolder(signal?: AbortSignal): Promise<PickWorkspaceFolderResponse> {
     return workspaceApi.pickWorkspaceFolder(this.http, signal);
   }
 
@@ -293,7 +301,7 @@ export class OmniClient {
   replyForm(
     sessionId: string,
     formId: string,
-    answer: Record<string, string | number | boolean | string[]>,
+    answer: FormReplyRequest["answer"],
     signal?: AbortSignal,
   ): Promise<void> {
     return sessionsApi.replyForm(this.http, sessionId, formId, answer, signal);
@@ -316,15 +324,7 @@ export class OmniClient {
     return sessionsApi.listSessions(this.http, mode, signal);
   }
 
-  getSession(
-    sessionId: string,
-    signal?: AbortSignal,
-  ): Promise<{
-    session: Session;
-    messages: Message[];
-    activeStream?: ActiveStreamSnapshot | null;
-    queuedTurns?: QueuedTurnSnapshot[];
-  }> {
+  getSession(sessionId: string, signal?: AbortSignal): Promise<SessionDetailResponse> {
     return sessionsApi.getSession(this.http, sessionId, signal);
   }
 
@@ -340,10 +340,7 @@ export class OmniClient {
     return sessionsApi.updateSessionWorkspace(this.http, sessionId, workspacePath, signal);
   }
 
-  deleteSession(
-    sessionId: string,
-    signal?: AbortSignal,
-  ): Promise<{ deleted: boolean; sessionId: string }> {
+  deleteSession(sessionId: string, signal?: AbortSignal): Promise<DeleteSessionResponse> {
     return sessionsApi.deleteSession(this.http, sessionId, signal);
   }
 
@@ -351,7 +348,7 @@ export class OmniClient {
     sessionId: string,
     input: SendMessageRequest,
     signal?: AbortSignal,
-  ): Promise<{ accepted: boolean; messageId: string; deduplicated?: boolean }> {
+  ): Promise<SendMessageResponse> {
     // Generate the idempotency key once per logical send and reuse it for every
     // internal retry, even when the first attempt failed after reaching the
     // server (lost response / 5xx). Callers retrying manually can pass the same
@@ -377,20 +374,16 @@ export class OmniClient {
   abortSession(
     sessionId: string,
     signal?: AbortSignal,
-    options?: { messageId?: string },
-  ): Promise<{ aborted: boolean }> {
+    options?: AbortRequest,
+  ): Promise<AbortSessionResponse> {
     return sessionsApi.abortSession(this.http, sessionId, signal, options);
   }
 
   truncateSession(
     sessionId: string,
-    input: { deleteCount: number; restoreFiles?: boolean },
+    input: TruncateSessionRequest,
     signal?: AbortSignal,
-  ): Promise<{
-    deletedCount: number;
-    remainingCount: number;
-    remoteRevert?: { reverted: boolean; error?: string };
-  }> {
+  ): Promise<TruncateSessionResponse> {
     return sessionsApi.truncateSession(this.http, sessionId, input, signal);
   }
 
@@ -435,7 +428,7 @@ export class OmniClient {
     return { saved: true, id: MATRIX_RESOURCE_ID };
   }
 
-  async searchMemories(query: string, limit = 8): Promise<MemorySearchHit[]> {
+  async searchMemories(query: string, limit = 8): Promise<MemorySearchResponse["results"]> {
     const response = await this.getMastraClient().searchMemory({
       agentId: MATRIX_AGENT_ID,
       resourceId: MATRIX_RESOURCE_ID,
@@ -501,66 +494,23 @@ export class OmniClient {
   // RAG Knowledge Base
   // ---------------------------------------------------------------------------
 
-  listRagDocuments(
-    limit = 100,
-    signal?: AbortSignal,
-  ): Promise<{ stats: RagStats; documents: RagDocumentSummary[] }> {
+  listRagDocuments(limit = 100, signal?: AbortSignal): Promise<RagDocumentsResponse> {
     return ragApi.listRagDocuments(this.http, limit, signal);
   }
 
-  ingestRagPath(
-    input: {
-      path: string;
-      recursive?: boolean;
-      maxFiles?: number;
-      extract?: ragApi.RagExtractRequestOptions;
-      force?: boolean;
-    },
-    signal?: AbortSignal,
-  ): Promise<RagIngestPathResult> {
+  ingestRagPath(input: RagIngestPathRequest, signal?: AbortSignal): Promise<RagIngestPathResult> {
     return ragApi.ingestRagPath(this.http, input, signal);
   }
 
-  ingestRagText(
-    input: {
-      title: string;
-      content: string;
-      source?: string;
-      docType?: "markdown" | "text" | "json" | "html";
-      extract?: ragApi.RagExtractRequestOptions;
-      force?: boolean;
-    },
-    signal?: AbortSignal,
-  ): Promise<RagIngestTextResult> {
+  ingestRagText(input: RagIngestTextRequest, signal?: AbortSignal): Promise<RagIngestTextResult> {
     return ragApi.ingestRagText(this.http, input, signal);
   }
 
-  queryRag(
-    input: {
-      query: string;
-      topK?: number;
-      minSimilarity?: number;
-      sourcePrefix?: string;
-      mode?: "hybrid" | "graph";
-      rerank?: boolean;
-      rerankWeights?: { semantic?: number; vector?: number; position?: number };
-      randomWalkSteps?: number;
-      restartProb?: number;
-      graphThreshold?: number;
-      modelTier?: ModelTier;
-    },
-    signal?: AbortSignal,
-  ): Promise<{
-    query: string;
-    mode?: "hybrid" | "graph";
-    reranked?: boolean;
-    count: number;
-    results: RagSearchHit[];
-  }> {
+  queryRag(input: RagQueryRequest, signal?: AbortSignal): Promise<RagQueryResponse> {
     return ragApi.queryRag(this.http, input, signal);
   }
 
-  deleteRagDocument(id: string, signal?: AbortSignal): Promise<{ deleted: boolean; id: string }> {
+  deleteRagDocument(id: string, signal?: AbortSignal): Promise<DeleteRagDocumentResponse> {
     return ragApi.deleteRagDocument(this.http, id, signal);
   }
 
@@ -568,14 +518,12 @@ export class OmniClient {
   // Agent Network & Evals
   // ---------------------------------------------------------------------------
 
-  listNetworkAgents(
-    signal?: AbortSignal,
-  ): Promise<{ networkName: string; agents: SpecialistAgentInfo[] }> {
+  listNetworkAgents(signal?: AbortSignal): Promise<NetworkAgentsResponse> {
     return requestJson(this.http, "listNetworkAgents", `${MATRIX_API}/network/agents`, { signal });
   }
 
   streamNetworkTask(
-    input: { task: string; modelTier?: string },
+    input: NetworkRunRequest,
     onChunk?: (chunk: MastraNetworkChunk) => void,
     signal?: AbortSignal,
   ): Promise<AgentNetworkStreamResult> {
@@ -601,13 +549,8 @@ export class OmniClient {
 
   transcribeAudio(
     audio: Blob | ArrayBuffer | Uint8Array,
-    options?: {
-      filename?: string;
-      mimeType?: string;
-      language?: string;
-      prompt?: string;
-    },
-  ): Promise<{ text: string }> {
+    options?: VoiceTranscribeOptions,
+  ): ReturnType<typeof voiceApi.transcribeAudio> {
     return voiceApi.transcribeAudio(this.getMastraClient(), audio, options);
   }
 
@@ -618,13 +561,7 @@ export class OmniClient {
     return voiceApi.synthesizeSpeech(this.getMastraClient(), input, signal);
   }
 
-  getVoiceRealtimeUrl(params?: {
-    sessionId?: string;
-    speaker?: string;
-    language?: string;
-    modelTier?: "local" | "cloud-fast";
-    sampleRate?: number;
-  }): string {
+  getVoiceRealtimeUrl(params?: VoiceRealtimeParams): string {
     return voiceApi.getVoiceRealtimeUrl(this.http, params);
   }
 

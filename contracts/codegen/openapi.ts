@@ -75,23 +75,9 @@ const headerParam = (name: string, description?: string): Parameter => ({
   ...(description ? { description } : {}),
 });
 
-/** Swift types already declared in AgentCoreKit (handwritten or JSON Schema codegen). */
+/** Swift types with handwritten compatibility definitions rather than generated structs. */
 const HANDWRITTEN_SWIFT_TYPES: Record<string, string> = {
-  LogStreamSummary: "LogStreamSummary",
-  LogsCatalog: "LogsCatalog",
-  LogTailResponse: "LogTailResponse",
-  MCPToolSummary: "MCPToolSummary",
-  OpenCodeMCPServer: "OpenCodeMCPServer",
-  OpenCodeCommandInfo: "OpenCodeCommandInfo",
-  OpenCodeSkillInfo: "OpenCodeSkillInfo",
-  ChatWorkspaceSkillSummary: "ChatWorkspaceSkillSummary",
   OpenCodeReferenceSource: "OpenCodeReferenceSource",
-  OpenCodeReferenceInfo: "OpenCodeReferenceInfo",
-  OpenCodeFsEntry: "OpenCodeFsEntry",
-  OpenCodeFileReadResult: "OpenCodeFileReadResult",
-  OpenCodeFsWriteResult: "OpenCodeFsWriteResult",
-  SessionCommandResponse: "SessionCommandResponse",
-  SessionSkillResponse: "SessionSkillResponse",
 };
 
 const NESTED_SWIFT_TYPES: Record<string, string> = {
@@ -106,151 +92,8 @@ const NESTED_SWIFT_TYPES: Record<string, string> = {
   OmniHealthServices: "OmniHealthStatus.Services",
 };
 
-/** Component schemas that do not exist in the shared JSON Schema registry. */
+/** Native Mastra/Matrix response wrappers that are OpenAPI-only (not shared TS/Swift wire models). */
 const EXTRA_SCHEMAS: Record<string, Schema> = {
-  // ---- Handwritten Swift wire types (Contracts.swift) ----
-  LogStreamSummary: obj(
-    { id: str(), file: str(), sizeBytes: int(), modifiedAt: str() },
-    ["id", "file", "sizeBytes", "modifiedAt"],
-  ),
-  LogsCatalog: obj({ dir: str(), streams: arr("LogStreamSummary") }, ["dir", "streams"]),
-  LogTailResponse: obj(
-    {
-      stream: str(),
-      file: str(),
-      sizeBytes: int(),
-      truncated: bool(),
-      lines: int(),
-      content: str(),
-    },
-    ["stream", "file", "sizeBytes", "truncated", "lines", "content"],
-  ),
-  MCPToolSummary: obj(
-    { name: str(), serverId: str(), description: str(), riskLevel: str() },
-    ["name", "serverId", "description", "riskLevel"],
-  ),
-  OpenCodeMCPServer: obj({ name: str(), title: str(), status: str() }, ["name", "status"]),
-  OpenCodeCommandInfo: obj({ name: str(), description: str() }, ["name"]),
-  OpenCodeSkillInfo: obj(
-    {
-      id: str(),
-      name: str(),
-      description: str(),
-      autoinvoke: bool(),
-      path: str(),
-      content: str(),
-    },
-    ["id", "name", "path", "content"],
-  ),
-  ChatWorkspaceSkillSummary: obj(
-    { name: str(), description: str(), source: str(), path: str() },
-    ["name", "description", "source"],
-  ),
-  OpenCodeReferenceSource: {
-    oneOf: [
-      obj({ type: { const: "local" }, path: str() }, ["type", "path"]),
-      obj(
-        { type: { const: "git" }, repository: str(), branch: str() },
-        ["type", "repository"],
-      ),
-    ],
-  },
-  OpenCodeReferenceInfo: obj(
-    {
-      name: str(),
-      path: str(),
-      description: str(),
-      hidden: bool(),
-      source: ref("OpenCodeReferenceSource"),
-    },
-    ["name", "path", "source"],
-  ),
-  OpenCodeFsEntry: obj(
-    { path: str(), type: { type: "string", enum: ["file", "directory"] } },
-    ["path", "type"],
-  ),
-  OpenCodeFileReadResult: obj(
-    {
-      path: str(),
-      content: str(),
-      encoding: { type: "string", enum: ["utf8", "base64"] },
-      sizeBytes: { type: "integer", minimum: 0 },
-    },
-    ["path", "content", "encoding", "sizeBytes"],
-  ),
-  OpenCodeFsWriteResult: obj({ path: str() }, ["path"]),
-  SessionCommandRequest: obj(
-    {
-      name: str(),
-      text: str(),
-      platform: ref("ClientPlatform"),
-      modelTier: ref("ModelTier"),
-      localModelId: str(),
-    },
-    ["name", "text", "platform"],
-  ),
-  SessionCommandResponse: obj(
-    {
-      accepted: bool(),
-      messageId: str(),
-      mode: ref("InteractionMode"),
-      command: str(),
-    },
-    ["accepted", "messageId", "mode", "command"],
-  ),
-  SessionSkillRequest: obj(
-    {
-      id: str(),
-      resume: bool(),
-      platform: ref("ClientPlatform"),
-      modelTier: ref("ModelTier"),
-      localModelId: str(),
-    },
-    ["id"],
-  ),
-  SessionSkillResponse: obj(
-    {
-      activated: bool(),
-      skillId: str(),
-      sessionId: str(),
-      accepted: bool(),
-      messageId: str(),
-      opencodeSessionId: str(),
-    },
-    ["activated", "skillId", "sessionId"],
-  ),
-
-  // ---- Response/request wrappers used by the Swift HTTP client ----
-  SessionsResponse: obj({ sessions: arr("Session") }, ["sessions"]),
-  SessionResponse: obj({ session: ref("Session") }, ["session"]),
-  SessionDetailResponse: obj(
-    {
-      session: ref("Session"),
-      messages: arr("Message"),
-      activeStream: ref("ActiveStreamSnapshot"),
-      queuedTurns: arr("QueuedTurnSnapshot"),
-    },
-    ["session", "messages"],
-  ),
-  SendMessageResponse: obj(
-    { accepted: bool(), messageId: str(), deduplicated: bool() },
-    ["accepted", "messageId"],
-  ),
-  AbortRequest: obj({ messageId: str() }),
-  PendingApprovalsResponse: obj({ approvals: arr("ApprovalRequest") }, ["approvals"]),
-  ApprovalDecisionResponse: obj({ approval: ref("ApprovalRequest") }, ["approval"]),
-  MCPToolsResponse: obj({ tools: arr("MCPToolSummary") }, ["tools"]),
-  OpenCodeMCPServersResponse: obj({ servers: arr("OpenCodeMCPServer") }, ["servers"]),
-  CommandsResponse: obj({ commands: arr("OpenCodeCommandInfo") }, ["commands"]),
-  ProjectSkillsResponse: obj({ skills: arr("OpenCodeSkillInfo") }, ["skills"]),
-  ChatWorkspaceSkillsResponse: obj(
-    { skills: arr("ChatWorkspaceSkillSummary") },
-    ["skills"],
-  ),
-  ReferencesResponse: obj({ references: arr("OpenCodeReferenceInfo") }, ["references"]),
-  FsEntriesResponse: obj({ entries: arr("OpenCodeFsEntry") }, ["entries"]),
-  FormsResponse: obj({ forms: arr("FormRequest") }, ["forms"]),
-
   // ---- Mastra native memory/workflows/RAG/network/evals/telemetry ----
   WorkingMemoryResponse: obj({ workingMemory: str() }),
   UpdateWorkingMemoryRequest: obj(
@@ -276,17 +119,9 @@ const EXTRA_SCHEMAS: Record<string, Schema> = {
     payload: ref("WorkflowSuspendPayload"),
     error: str(),
   }),
-  RagDocumentsResponse: obj(
-    { stats: ref("RagStats"), documents: arr("RagDocumentSummary") },
-    ["stats", "documents"],
-  ),
-  RagQueryResponse: obj({ results: arr("RagSearchHit") }, ["results"]),
   RagIngestResponse: {
     oneOf: [ref("RagIngestPathResult"), ref("RagIngestTextResult")],
   },
-  NetworkAgentsResponse: obj({ networkName: str(), agents: arr("SpecialistAgentInfo") }, [
-    "agents",
-  ]),
   ObservabilitySummaryResponse: obj({
     serviceName: str(),
     otelEnabled: bool(),
@@ -346,7 +181,7 @@ const operations: OperationSpec[] = [
     method: "delete",
     path: "/api/mastra/matrix/sessions/{sessionId}",
     parameters: [pathParam("sessionId")],
-    responses: { "200": emptyResponse() },
+    responses: { "200": jsonResponse("DeleteSessionResponse") },
   },
   {
     operationId: "sendMessage",
@@ -368,7 +203,7 @@ const operations: OperationSpec[] = [
     path: "/api/mastra/matrix/sessions/{sessionId}/abort",
     parameters: [pathParam("sessionId")],
     requestBody: { schema: "AbortRequest", required: false },
-    responses: { "200": emptyResponse() },
+    responses: { "200": jsonResponse("AbortSessionResponse") },
   },
   {
     operationId: "truncateSession",
@@ -376,7 +211,7 @@ const operations: OperationSpec[] = [
     path: "/api/mastra/matrix/sessions/{sessionId}/truncate",
     parameters: [pathParam("sessionId")],
     requestBody: { schema: "TruncateSessionRequest", required: true },
-    responses: { "200": emptyResponse() },
+    responses: { "200": jsonResponse("TruncateSessionResponse") },
   },
   {
     operationId: "runSessionCommand",
@@ -464,14 +299,14 @@ const operations: OperationSpec[] = [
     method: "get",
     path: "/api/mastra/matrix/capabilities/commands",
     parameters: [queryParam("workspace")],
-    responses: { "200": jsonResponse("CommandsResponse") },
+    responses: { "200": jsonResponse("OpenCodeCommandsResponse") },
   },
   {
     operationId: "listProjectSkills",
     method: "get",
     path: "/api/mastra/matrix/capabilities/skills",
     parameters: [queryParam("workspace")],
-    responses: { "200": jsonResponse("ProjectSkillsResponse") },
+    responses: { "200": jsonResponse("OpenCodeSkillsResponse") },
   },
   {
     operationId: "listChatWorkspaceSkills",
@@ -495,7 +330,7 @@ const operations: OperationSpec[] = [
     method: "get",
     path: "/api/mastra/matrix/capabilities/references",
     parameters: [queryParam("workspace")],
-    responses: { "200": jsonResponse("ReferencesResponse") },
+    responses: { "200": jsonResponse("OpenCodeReferencesResponse") },
   },
   {
     operationId: "findProjectFiles",
@@ -507,7 +342,7 @@ const operations: OperationSpec[] = [
       queryParam("limit", int()),
       queryParam("workspace"),
     ],
-    responses: { "200": jsonResponse("FsEntriesResponse") },
+    responses: { "200": jsonResponse("OpenCodeFsEntriesResponse") },
   },
   {
     operationId: "listProjectFiles",
@@ -519,7 +354,7 @@ const operations: OperationSpec[] = [
       queryParam("limit", int()),
       queryParam("workspace"),
     ],
-    responses: { "200": jsonResponse("FsEntriesResponse") },
+    responses: { "200": jsonResponse("OpenCodeFsEntriesResponse") },
   },
   {
     operationId: "readOpenCodeFile",

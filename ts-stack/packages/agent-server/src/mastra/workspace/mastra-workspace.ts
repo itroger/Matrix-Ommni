@@ -17,13 +17,6 @@ import { codeWorkspaceToolHooks } from "./coding-tools.ts";
 
 export { createSkill, LocalFilesystem, LocalSandbox, Workspace };
 
-export interface ChatWorkspaceSkillSummary {
-  name: string;
-  description: string;
-  source: "inline" | "workspace";
-  path?: string;
-}
-
 export interface MatrixChatWorkspaceDeps {
   config?: CoreConfig;
   /** Optional explicit workspace root (must lie within `allowedRoots`). */

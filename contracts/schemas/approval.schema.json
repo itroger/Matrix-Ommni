@@ -45,6 +45,22 @@
         "platform": { "$ref": "interaction.schema.json#/$defs/ClientPlatform" },
         "reason": { "type": "string", "maxLength": 500 }
       }
+    },
+    "PendingApprovalsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approvals"],
+      "properties": {
+        "approvals": { "type": "array", "items": { "$ref": "#/$defs/ApprovalRequest" } }
+      }
+    },
+    "ApprovalDecisionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approval"],
+      "properties": {
+        "approval": { "$ref": "#/$defs/ApprovalRequest" }
+      }
     }
   }
 }

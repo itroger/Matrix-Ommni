@@ -1,28 +1,20 @@
 import type {
-  ModelTier,
-  RagDocumentSummary,
+  DeleteRagDocumentResponse,
+  RagDocumentsResponse,
+  RagIngestPathRequest,
   RagIngestPathResult,
+  RagIngestTextRequest,
   RagIngestTextResult,
-  RagSearchHit,
-  RagStats,
+  RagQueryRequest,
+  RagQueryResponse,
 } from "@matrix-agent/shared-types";
 import { MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
-
-export interface RagExtractRequestOptions {
-  title?: boolean;
-  summary?: boolean;
-  keywords?: boolean;
-  questions?: boolean;
-  keywordsCount?: number;
-  questionsCount?: number;
-  modelTier?: ModelTier;
-}
 
 export async function listRagDocuments(
   ctx: OmniHttpContext,
   limit = 100,
   signal?: AbortSignal,
-): Promise<{ stats: RagStats; documents: RagDocumentSummary[] }> {
+): Promise<RagDocumentsResponse> {
   return requestJson(ctx, "listRagDocuments", `${MATRIX_API}/rag/documents?limit=${limit}`, {
     signal,
   });
@@ -30,13 +22,7 @@ export async function listRagDocuments(
 
 export async function ingestRagPath(
   ctx: OmniHttpContext,
-  input: {
-    path: string;
-    recursive?: boolean;
-    maxFiles?: number;
-    extract?: RagExtractRequestOptions;
-    force?: boolean;
-  },
+  input: RagIngestPathRequest,
   signal?: AbortSignal,
 ): Promise<RagIngestPathResult> {
   return requestJson(ctx, "ingestRagPath", `${MATRIX_API}/rag/ingest`, {
@@ -49,14 +35,7 @@ export async function ingestRagPath(
 
 export async function ingestRagText(
   ctx: OmniHttpContext,
-  input: {
-    title: string;
-    content: string;
-    source?: string;
-    docType?: "markdown" | "text" | "json" | "html";
-    extract?: RagExtractRequestOptions;
-    force?: boolean;
-  },
+  input: RagIngestTextRequest,
   signal?: AbortSignal,
 ): Promise<RagIngestTextResult> {
   return requestJson(ctx, "ingestRagText", `${MATRIX_API}/rag/ingest`, {
@@ -69,27 +48,9 @@ export async function ingestRagText(
 
 export async function queryRag(
   ctx: OmniHttpContext,
-  input: {
-    query: string;
-    topK?: number;
-    minSimilarity?: number;
-    sourcePrefix?: string;
-    mode?: "hybrid" | "graph";
-    rerank?: boolean;
-    rerankWeights?: { semantic?: number; vector?: number; position?: number };
-    randomWalkSteps?: number;
-    restartProb?: number;
-    graphThreshold?: number;
-    modelTier?: ModelTier;
-  },
+  input: RagQueryRequest,
   signal?: AbortSignal,
-): Promise<{
-  query: string;
-  mode?: "hybrid" | "graph";
-  reranked?: boolean;
-  count: number;
-  results: RagSearchHit[];
-}> {
+): Promise<RagQueryResponse> {
   return requestJson(ctx, "queryRag", `${MATRIX_API}/rag/query`, {
     method: "POST",
     body: input,
@@ -102,7 +63,7 @@ export async function deleteRagDocument(
   ctx: OmniHttpContext,
   id: string,
   signal?: AbortSignal,
-): Promise<{ deleted: boolean; id: string }> {
+): Promise<DeleteRagDocumentResponse> {
   return requestJson(
     ctx,
     "deleteRagDocument",

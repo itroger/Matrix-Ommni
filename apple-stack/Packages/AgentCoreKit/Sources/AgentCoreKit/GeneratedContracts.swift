@@ -90,6 +90,26 @@ public struct ApprovalDecisionRequest: Codable, Hashable, Sendable, Equatable {
     }
 }
 
+public struct PendingApprovalsResponse: Codable, Hashable, Sendable, Equatable {
+    public let approvals: [ApprovalRequest]
+
+    public init(
+        approvals: [ApprovalRequest]
+    ) {
+        self.approvals = approvals
+    }
+}
+
+public struct ApprovalDecisionResponse: Codable, Hashable, Sendable, Equatable {
+    public let approval: ApprovalRequest
+
+    public init(
+        approval: ApprovalRequest
+    ) {
+        self.approval = approval
+    }
+}
+
 public enum TurnMode: String, Codable, Hashable, Sendable, CaseIterable {
     case chat
     case code
@@ -413,6 +433,136 @@ public struct OpenCodeFsWriteRequest: Codable, Hashable, Sendable, Equatable {
         self.path = path
         self.content = content
         self.encoding = encoding
+    }
+}
+
+public struct RemoteRevertResult: Codable, Hashable, Sendable, Equatable {
+    public let reverted: Bool
+    public let error: String?
+
+    public init(
+        reverted: Bool,
+        error: String? = nil
+    ) {
+        self.reverted = reverted
+        self.error = error
+    }
+}
+
+public struct SessionsResponse: Codable, Hashable, Sendable, Equatable {
+    public let sessions: [Session]
+
+    public init(
+        sessions: [Session]
+    ) {
+        self.sessions = sessions
+    }
+}
+
+public struct SessionResponse: Codable, Hashable, Sendable, Equatable {
+    public let session: Session
+
+    public init(
+        session: Session
+    ) {
+        self.session = session
+    }
+}
+
+public struct SessionDetailResponse: Codable, Hashable, Sendable, Equatable {
+    public let session: Session
+    public let messages: [Message]
+    public let activeStream: ActiveStreamSnapshot?
+    public let queuedTurns: [QueuedTurnSnapshot]?
+
+    public init(
+        session: Session,
+        messages: [Message],
+        activeStream: ActiveStreamSnapshot? = nil,
+        queuedTurns: [QueuedTurnSnapshot]? = nil
+    ) {
+        self.session = session
+        self.messages = messages
+        self.activeStream = activeStream
+        self.queuedTurns = queuedTurns
+    }
+}
+
+public struct SendMessageResponse: Codable, Hashable, Sendable, Equatable {
+    public let accepted: Bool
+    public let messageId: String
+    public let mode: InteractionMode?
+    public let deduplicated: Bool?
+
+    public init(
+        accepted: Bool,
+        messageId: String,
+        mode: InteractionMode? = nil,
+        deduplicated: Bool? = nil
+    ) {
+        self.accepted = accepted
+        self.messageId = messageId
+        self.mode = mode
+        self.deduplicated = deduplicated
+    }
+}
+
+public struct DeleteSessionResponse: Codable, Hashable, Sendable, Equatable {
+    public let deleted: Bool
+    public let sessionId: String
+
+    public init(
+        deleted: Bool,
+        sessionId: String
+    ) {
+        self.deleted = deleted
+        self.sessionId = sessionId
+    }
+}
+
+public struct AbortRequest: Codable, Hashable, Sendable, Equatable {
+    public let messageId: String?
+
+    public init(
+        messageId: String? = nil
+    ) {
+        self.messageId = messageId
+    }
+}
+
+public struct AbortSessionResponse: Codable, Hashable, Sendable, Equatable {
+    public let aborted: Bool
+
+    public init(
+        aborted: Bool
+    ) {
+        self.aborted = aborted
+    }
+}
+
+public struct TruncateSessionResponse: Codable, Hashable, Sendable, Equatable {
+    public let deletedCount: Int
+    public let remainingCount: Int
+    public let remoteRevert: RemoteRevertResult?
+
+    public init(
+        deletedCount: Int,
+        remainingCount: Int,
+        remoteRevert: RemoteRevertResult? = nil
+    ) {
+        self.deletedCount = deletedCount
+        self.remainingCount = remainingCount
+        self.remoteRevert = remoteRevert
+    }
+}
+
+public struct FormsResponse: Codable, Hashable, Sendable, Equatable {
+    public let forms: [FormRequest]
+
+    public init(
+        forms: [FormRequest]
+    ) {
+        self.forms = forms
     }
 }
 
@@ -1566,6 +1716,518 @@ public struct VoiceSttResult: Codable, Hashable, Sendable, Equatable {
     }
 }
 
+public struct RagIngestPathRequest: Codable, Hashable, Sendable, Equatable {
+    public let path: String
+    public let recursive: Bool?
+    public let maxFiles: Int?
+    public let extract: RagExtractConfig?
+    public let force: Bool?
+
+    public init(
+        path: String,
+        recursive: Bool? = nil,
+        maxFiles: Int? = nil,
+        extract: RagExtractConfig? = nil,
+        force: Bool? = nil
+    ) {
+        self.path = path
+        self.recursive = recursive
+        self.maxFiles = maxFiles
+        self.extract = extract
+        self.force = force
+    }
+}
+
+public struct RagIngestTextRequest: Codable, Hashable, Sendable, Equatable {
+    public let title: String
+    public let content: String
+    public let source: String?
+    public let docType: RagDocType?
+    public let extract: RagExtractConfig?
+    public let force: Bool?
+
+    public init(
+        title: String,
+        content: String,
+        source: String? = nil,
+        docType: RagDocType? = nil,
+        extract: RagExtractConfig? = nil,
+        force: Bool? = nil
+    ) {
+        self.title = title
+        self.content = content
+        self.source = source
+        self.docType = docType
+        self.extract = extract
+        self.force = force
+    }
+}
+
+public struct RagDocumentsResponse: Codable, Hashable, Sendable, Equatable {
+    public let stats: RagStats
+    public let documents: [RagDocumentSummary]
+
+    public init(
+        stats: RagStats,
+        documents: [RagDocumentSummary]
+    ) {
+        self.stats = stats
+        self.documents = documents
+    }
+}
+
+public struct RagQueryResponse: Codable, Hashable, Sendable, Equatable {
+    public let query: String
+    public let mode: RagQueryMode?
+    public let reranked: Bool?
+    public let count: Int
+    public let results: [RagSearchHit]
+
+    public init(
+        query: String,
+        mode: RagQueryMode? = nil,
+        reranked: Bool? = nil,
+        count: Int,
+        results: [RagSearchHit]
+    ) {
+        self.query = query
+        self.mode = mode
+        self.reranked = reranked
+        self.count = count
+        self.results = results
+    }
+}
+
+public struct DeleteRagDocumentResponse: Codable, Hashable, Sendable, Equatable, Identifiable {
+    public let deleted: Bool
+    public let id: String
+
+    public init(
+        deleted: Bool,
+        id: String
+    ) {
+        self.deleted = deleted
+        self.id = id
+    }
+}
+
+public struct NetworkAgentsResponse: Codable, Hashable, Sendable, Equatable {
+    public let networkName: String
+    public let agents: [SpecialistAgentInfo]
+
+    public init(
+        networkName: String,
+        agents: [SpecialistAgentInfo]
+    ) {
+        self.networkName = networkName
+        self.agents = agents
+    }
+}
+
+public struct VoiceTranscribeOptions: Codable, Hashable, Sendable, Equatable {
+    public let filename: String?
+    public let mimeType: String?
+    public let language: String?
+    public let prompt: String?
+
+    public init(
+        filename: String? = nil,
+        mimeType: String? = nil,
+        language: String? = nil,
+        prompt: String? = nil
+    ) {
+        self.filename = filename
+        self.mimeType = mimeType
+        self.language = language
+        self.prompt = prompt
+    }
+}
+
+public struct VoiceRealtimeParams: Codable, Hashable, Sendable, Equatable {
+    public let sessionId: String?
+    public let speaker: String?
+    public let language: String?
+    public let modelTier: ModelTier?
+    public let sampleRate: Int?
+
+    public init(
+        sessionId: String? = nil,
+        speaker: String? = nil,
+        language: String? = nil,
+        modelTier: ModelTier? = nil,
+        sampleRate: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.speaker = speaker
+        self.language = language
+        self.modelTier = modelTier
+        self.sampleRate = sampleRate
+    }
+}
+
+public struct OpenCodeCommandInfo: Codable, Hashable, Sendable, Equatable {
+    public let name: String
+    public let description: String?
+
+    public init(
+        name: String,
+        description: String? = nil
+    ) {
+        self.name = name
+        self.description = description
+    }
+}
+
+public struct OpenCodeSkillInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let description: String?
+    public let autoinvoke: Bool?
+    public let path: String
+    public let content: String
+
+    public init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        autoinvoke: Bool? = nil,
+        path: String,
+        content: String
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.autoinvoke = autoinvoke
+        self.path = path
+        self.content = content
+    }
+}
+
+public struct OpenCodeMentionRange: Codable, Hashable, Sendable, Equatable {
+    public let start: Int
+    public let end: Int
+    public let text: String
+
+    public init(
+        start: Int,
+        end: Int,
+        text: String
+    ) {
+        self.start = start
+        self.end = end
+        self.text = text
+    }
+}
+
+public struct OpenCodeReferenceInfo: Codable, Hashable, Sendable, Equatable {
+    public let name: String
+    public let path: String
+    public let description: String?
+    public let hidden: Bool?
+    public let source: OpenCodeReferenceSource
+
+    public init(
+        name: String,
+        path: String,
+        description: String? = nil,
+        hidden: Bool? = nil,
+        source: OpenCodeReferenceSource
+    ) {
+        self.name = name
+        self.path = path
+        self.description = description
+        self.hidden = hidden
+        self.source = source
+    }
+}
+
+public struct OpenCodeFsEntry: Codable, Hashable, Sendable, Equatable {
+    public let path: String
+    public let type: String
+
+    public init(
+        path: String,
+        type: String
+    ) {
+        self.path = path
+        self.type = type
+    }
+}
+
+public struct OpenCodeFileReadResult: Codable, Hashable, Sendable, Equatable {
+    public let path: String
+    public let content: String
+    public let encoding: String
+    public let sizeBytes: Int
+
+    public init(
+        path: String,
+        content: String,
+        encoding: String,
+        sizeBytes: Int
+    ) {
+        self.path = path
+        self.content = content
+        self.encoding = encoding
+        self.sizeBytes = sizeBytes
+    }
+}
+
+public struct OpenCodeFsWriteResult: Codable, Hashable, Sendable, Equatable {
+    public let path: String
+
+    public init(
+        path: String
+    ) {
+        self.path = path
+    }
+}
+
+/// Inline payload vs external URI source for an OpenCode file reference.
+public struct OpenCodeFileReferenceSource: Codable, Hashable, Sendable, Equatable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        case inline
+        case uri
+    }
+
+    public let kind: Kind
+    public let uri: String?
+
+    public init(
+        kind: Kind,
+        uri: String? = nil
+    ) {
+        self.kind = kind
+        self.uri = uri
+    }
+}
+
+public struct OpenCodeFileReference: Codable, Hashable, Sendable, Equatable {
+    public let uri: String
+    public let source: OpenCodeFileReferenceSource?
+    public let name: String?
+    public let description: String?
+    public let mention: OpenCodeMentionRange?
+
+    public init(
+        uri: String,
+        source: OpenCodeFileReferenceSource? = nil,
+        name: String? = nil,
+        description: String? = nil,
+        mention: OpenCodeMentionRange? = nil
+    ) {
+        self.uri = uri
+        self.source = source
+        self.name = name
+        self.description = description
+        self.mention = mention
+    }
+}
+
+public struct OpenCodeAgentMention: Codable, Hashable, Sendable, Equatable {
+    public let name: String
+    public let mention: OpenCodeMentionRange?
+
+    public init(
+        name: String,
+        mention: OpenCodeMentionRange? = nil
+    ) {
+        self.name = name
+        self.mention = mention
+    }
+}
+
+public struct OpenCodeSkillMention: Codable, Hashable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let mention: OpenCodeMentionRange?
+
+    public init(
+        id: String,
+        mention: OpenCodeMentionRange? = nil
+    ) {
+        self.id = id
+        self.mention = mention
+    }
+}
+
+public struct SessionCommandRequest: Codable, Hashable, Sendable, Equatable {
+    public let name: String
+    public let text: String
+    public let platform: ClientPlatform
+    public let modelTier: ModelTier?
+    public let localModelId: String?
+    public let cloudModelId: String?
+    public let context: PromptContext?
+    public let attachments: [ChatAttachment]?
+    public let files: [OpenCodeFileReference]?
+    public let agents: [OpenCodeAgentMention]?
+    public let skills: [OpenCodeSkillMention]?
+    public let delivery: String?
+
+    public init(
+        name: String,
+        text: String = "",
+        platform: ClientPlatform = .cli,
+        modelTier: ModelTier? = nil,
+        localModelId: String? = nil,
+        cloudModelId: String? = nil,
+        context: PromptContext? = nil,
+        attachments: [ChatAttachment]? = nil,
+        files: [OpenCodeFileReference]? = nil,
+        agents: [OpenCodeAgentMention]? = nil,
+        skills: [OpenCodeSkillMention]? = nil,
+        delivery: String? = nil
+    ) {
+        self.name = name
+        self.text = text
+        self.platform = platform
+        self.modelTier = modelTier
+        self.localModelId = localModelId
+        self.cloudModelId = cloudModelId
+        self.context = context
+        self.attachments = attachments
+        self.files = files
+        self.agents = agents
+        self.skills = skills
+        self.delivery = delivery
+    }
+}
+
+public struct SessionCommandResponse: Codable, Hashable, Sendable, Equatable {
+    public let accepted: Bool
+    public let messageId: String
+    public let mode: InteractionMode
+    public let command: String
+
+    public init(
+        accepted: Bool,
+        messageId: String,
+        mode: InteractionMode,
+        command: String
+    ) {
+        self.accepted = accepted
+        self.messageId = messageId
+        self.mode = mode
+        self.command = command
+    }
+}
+
+public struct SessionSkillRequest: Codable, Hashable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let resume: Bool
+    public let platform: ClientPlatform
+    public let modelTier: ModelTier?
+    public let localModelId: String?
+    public let cloudModelId: String?
+
+    public init(
+        id: String,
+        resume: Bool = false,
+        platform: ClientPlatform = .cli,
+        modelTier: ModelTier? = nil,
+        localModelId: String? = nil,
+        cloudModelId: String? = nil
+    ) {
+        self.id = id
+        self.resume = resume
+        self.platform = platform
+        self.modelTier = modelTier
+        self.localModelId = localModelId
+        self.cloudModelId = cloudModelId
+    }
+}
+
+public struct SessionSkillResponse: Codable, Hashable, Sendable, Equatable {
+    public let activated: Bool
+    public let skillId: String
+    public let sessionId: String
+    public let accepted: Bool?
+    public let messageId: String?
+    public let opencodeSessionId: String?
+
+    public init(
+        activated: Bool,
+        skillId: String,
+        sessionId: String,
+        accepted: Bool? = nil,
+        messageId: String? = nil,
+        opencodeSessionId: String? = nil
+    ) {
+        self.activated = activated
+        self.skillId = skillId
+        self.sessionId = sessionId
+        self.accepted = accepted
+        self.messageId = messageId
+        self.opencodeSessionId = opencodeSessionId
+    }
+}
+
+public struct OpenCodeMCPServer: Codable, Hashable, Sendable, Equatable {
+    public let name: String
+    public let title: String?
+    public let status: String
+
+    public init(
+        name: String,
+        title: String? = nil,
+        status: String
+    ) {
+        self.name = name
+        self.title = title
+        self.status = status
+    }
+}
+
+public struct OpenCodeMCPServersResponse: Codable, Hashable, Sendable, Equatable {
+    public let servers: [OpenCodeMCPServer]
+
+    public init(
+        servers: [OpenCodeMCPServer]
+    ) {
+        self.servers = servers
+    }
+}
+
+public struct OpenCodeCommandsResponse: Codable, Hashable, Sendable, Equatable {
+    public let commands: [OpenCodeCommandInfo]
+
+    public init(
+        commands: [OpenCodeCommandInfo]
+    ) {
+        self.commands = commands
+    }
+}
+
+public struct OpenCodeSkillsResponse: Codable, Hashable, Sendable, Equatable {
+    public let skills: [OpenCodeSkillInfo]
+
+    public init(
+        skills: [OpenCodeSkillInfo]
+    ) {
+        self.skills = skills
+    }
+}
+
+public struct OpenCodeReferencesResponse: Codable, Hashable, Sendable, Equatable {
+    public let references: [OpenCodeReferenceInfo]
+
+    public init(
+        references: [OpenCodeReferenceInfo]
+    ) {
+        self.references = references
+    }
+}
+
+public struct OpenCodeFsEntriesResponse: Codable, Hashable, Sendable, Equatable {
+    public let entries: [OpenCodeFsEntry]
+
+    public init(
+        entries: [OpenCodeFsEntry]
+    ) {
+        self.entries = entries
+    }
+}
+
 public struct PushDeviceTokenRequest: Codable, Hashable, Sendable, Equatable {
     public let platform: ClientPlatform
     /// APNs device token, lowercase hex.
@@ -1916,6 +2578,143 @@ public struct OmniHealthStatus: Codable, Hashable, Sendable, Equatable {
         self.status = status
         self.timestamp = timestamp
         self.services = services
+    }
+}
+
+public struct PickWorkspaceFolderResponse: Codable, Hashable, Sendable, Equatable {
+    public let path: String?
+    public let cancelled: Bool
+    public let timedOut: Bool?
+
+    public init(
+        path: String? = nil,
+        cancelled: Bool,
+        timedOut: Bool? = nil
+    ) {
+        self.path = path
+        self.cancelled = cancelled
+        self.timedOut = timedOut
+    }
+}
+
+public struct ChatWorkspaceSkillSummary: Codable, Hashable, Sendable, Equatable {
+    public let name: String
+    public let description: String
+    public let source: String
+    public let path: String?
+
+    public init(
+        name: String,
+        description: String,
+        source: String,
+        path: String? = nil
+    ) {
+        self.name = name
+        self.description = description
+        self.source = source
+        self.path = path
+    }
+}
+
+public struct ChatWorkspaceSkillsResponse: Codable, Hashable, Sendable, Equatable {
+    public let mode: String?
+    public let skills: [ChatWorkspaceSkillSummary]
+
+    public init(
+        mode: String? = nil,
+        skills: [ChatWorkspaceSkillSummary]
+    ) {
+        self.mode = mode
+        self.skills = skills
+    }
+}
+
+public struct MCPToolSummary: Codable, Hashable, Sendable, Equatable {
+    public let name: String
+    public let serverId: String
+    public let description: String
+    public let riskLevel: String
+    public let inputSchema: [String: JSONValue]
+
+    public init(
+        name: String,
+        serverId: String,
+        description: String,
+        riskLevel: String,
+        inputSchema: [String: JSONValue]
+    ) {
+        self.name = name
+        self.serverId = serverId
+        self.description = description
+        self.riskLevel = riskLevel
+        self.inputSchema = inputSchema
+    }
+}
+
+public struct MCPToolsResponse: Codable, Hashable, Sendable, Equatable {
+    public let tools: [MCPToolSummary]
+
+    public init(
+        tools: [MCPToolSummary]
+    ) {
+        self.tools = tools
+    }
+}
+
+public struct LogStreamSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let file: String
+    public let sizeBytes: Int
+    public let modifiedAt: String
+
+    public init(
+        id: String,
+        file: String,
+        sizeBytes: Int,
+        modifiedAt: String
+    ) {
+        self.id = id
+        self.file = file
+        self.sizeBytes = sizeBytes
+        self.modifiedAt = modifiedAt
+    }
+}
+
+public struct LogsCatalog: Codable, Hashable, Sendable, Equatable {
+    public let dir: String
+    public let streams: [LogStreamSummary]
+
+    public init(
+        dir: String,
+        streams: [LogStreamSummary]
+    ) {
+        self.dir = dir
+        self.streams = streams
+    }
+}
+
+public struct LogTailResponse: Codable, Hashable, Sendable, Equatable {
+    public let stream: String
+    public let file: String
+    public let sizeBytes: Int
+    public let truncated: Bool
+    public let lines: Int
+    public let content: String
+
+    public init(
+        stream: String,
+        file: String,
+        sizeBytes: Int,
+        truncated: Bool,
+        lines: Int,
+        content: String
+    ) {
+        self.stream = stream
+        self.file = file
+        self.sizeBytes = sizeBytes
+        self.truncated = truncated
+        self.lines = lines
+        self.content = content
     }
 }
 

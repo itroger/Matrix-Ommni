@@ -1,11 +1,20 @@
 import type {
-  ActiveStreamSnapshot,
+  AbortRequest,
+  AbortSessionResponse,
   CreateSessionRequest,
+  DeleteSessionResponse,
+  FormReplyRequest,
   FormRequest,
-  Message,
-  QueuedTurnSnapshot,
+  FormsResponse,
+  InteractionMode,
   SendMessageRequest,
+  SendMessageResponse,
   Session,
+  SessionDetailResponse,
+  SessionResponse,
+  SessionsResponse,
+  TruncateSessionRequest,
+  TruncateSessionResponse,
 } from "@matrix-agent/shared-types";
 import { MATRIX_API, type OmniHttpContext, requestJson, requestVoid } from "./http.ts";
 
@@ -14,22 +23,22 @@ export async function createSession(
   input: CreateSessionRequest,
   signal?: AbortSignal,
 ): Promise<Session> {
-  const data = await requestJson<{ session: Session }>(
-    ctx,
-    "createSession",
-    `${MATRIX_API}/sessions`,
-    { method: "POST", body: input, includeErrorBody: true, signal },
-  );
+  const data = await requestJson<SessionResponse>(ctx, "createSession", `${MATRIX_API}/sessions`, {
+    method: "POST",
+    body: input,
+    includeErrorBody: true,
+    signal,
+  });
   return data.session;
 }
 
 export async function listSessions(
   ctx: OmniHttpContext,
-  mode?: "chat" | "code",
+  mode?: InteractionMode,
   signal?: AbortSignal,
 ): Promise<Session[]> {
   const query = mode ? `?mode=${encodeURIComponent(mode)}` : "";
-  const data = await requestJson<{ sessions: Session[] }>(
+  const data = await requestJson<SessionsResponse>(
     ctx,
     "listSessions",
     `${MATRIX_API}/sessions${query}`,
@@ -42,12 +51,7 @@ export async function getSession(
   ctx: OmniHttpContext,
   sessionId: string,
   signal?: AbortSignal,
-): Promise<{
-  session: Session;
-  messages: Message[];
-  activeStream?: ActiveStreamSnapshot | null;
-  queuedTurns?: QueuedTurnSnapshot[];
-}> {
+): Promise<SessionDetailResponse> {
   return requestJson(ctx, "getSession", `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`, {
     signal,
   });
@@ -59,7 +63,7 @@ export async function renameSession(
   title: string,
   signal?: AbortSignal,
 ): Promise<Session> {
-  const data = await requestJson<{ session: Session }>(
+  const data = await requestJson<SessionResponse>(
     ctx,
     "renameSession",
     `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`,
@@ -74,7 +78,7 @@ export async function updateSessionWorkspace(
   workspacePath: string,
   signal?: AbortSignal,
 ): Promise<Session> {
-  const data = await requestJson<{ session: Session }>(
+  const data = await requestJson<SessionResponse>(
     ctx,
     "updateSessionWorkspace",
     `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`,
@@ -87,7 +91,7 @@ export async function deleteSession(
   ctx: OmniHttpContext,
   sessionId: string,
   signal?: AbortSignal,
-): Promise<{ deleted: boolean; sessionId: string }> {
+): Promise<DeleteSessionResponse> {
   return requestJson(
     ctx,
     "deleteSession",
@@ -101,7 +105,7 @@ export async function sendMessage(
   sessionId: string,
   input: SendMessageRequest,
   signal?: AbortSignal,
-): Promise<{ accepted: boolean; messageId: string; deduplicated?: boolean }> {
+): Promise<SendMessageResponse> {
   const extraHeaders: Record<string, string> = {};
   if (input.clientRequestId) {
     extraHeaders["Idempotency-Key"] = input.clientRequestId;
@@ -124,8 +128,8 @@ export async function abortSession(
   ctx: OmniHttpContext,
   sessionId: string,
   signal?: AbortSignal,
-  options?: { messageId?: string },
-): Promise<{ aborted: boolean }> {
+  options?: AbortRequest,
+): Promise<AbortSessionResponse> {
   // A specified conditional-cancel target must be a non-empty string. Never
   // drop an invalid/blank target and fall through to an unconditional abort,
   // which would stop whatever turn (possibly a newer one) is active.
@@ -152,13 +156,9 @@ export async function abortSession(
 export async function truncateSession(
   ctx: OmniHttpContext,
   sessionId: string,
-  input: { deleteCount: number; restoreFiles?: boolean },
+  input: TruncateSessionRequest,
   signal?: AbortSignal,
-): Promise<{
-  deletedCount: number;
-  remainingCount: number;
-  remoteRevert?: { reverted: boolean; error?: string };
-}> {
+): Promise<TruncateSessionResponse> {
   return requestJson(
     ctx,
     "truncateSession",
@@ -180,7 +180,7 @@ export async function listForms(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<FormRequest[]> {
-  const data = await requestJson<{ forms: FormRequest[] }>(
+  const data = await requestJson<FormsResponse>(
     ctx,
     "listForms",
     `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}/forms`,
@@ -193,7 +193,7 @@ export async function replyForm(
   ctx: OmniHttpContext,
   sessionId: string,
   formId: string,
-  answer: Record<string, string | number | boolean | string[]>,
+  answer: FormReplyRequest["answer"],
   signal?: AbortSignal,
 ): Promise<void> {
   await requestVoid(

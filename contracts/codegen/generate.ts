@@ -245,6 +245,8 @@ function tsBaseExpr(schema: Def, fromFile: string): string {
     }
     case "boolean":
       return "z.boolean()";
+    case "null":
+      return "z.null()";
     case "array": {
       let expr = `z.array(${tsBaseExpr(base.items, fromFile)})`;
       if (base.minItems !== undefined) expr += `.min(${base.minItems})`;
@@ -676,7 +678,6 @@ ${blocks.join("\n\n")}
 function emitOpenAPI(): { documentJSON: string; configYAML: string } {
   const contractSchemas: Record<string, any> = {};
   for (const [name, entry] of REGISTRY) {
-    if (entry.def["x-swift-ignore"]) continue;
     contractSchemas[name] = entry.def;
   }
   const { document, swiftTypeOverrides } = buildOpenAPIArtifacts(contractSchemas);

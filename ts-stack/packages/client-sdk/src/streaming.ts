@@ -1,5 +1,9 @@
 import type { MastraClient } from "@mastra/client-js";
-import type { AgentNetworkRunResult, OmniSSEEvent } from "@matrix-agent/shared-types";
+import type {
+  AgentNetworkRunResult,
+  NetworkRunRequest,
+  OmniSSEEvent,
+} from "@matrix-agent/shared-types";
 import { OmniSSEEventSchema } from "@matrix-agent/shared-types";
 import { MATRIX_API, type OmniHttpContext } from "./http.ts";
 import { MastraRequestContext } from "./mastra-client.ts";
@@ -85,7 +89,7 @@ function abortError(): Error {
  */
 export async function streamNetworkTask(
   mastraClient: MastraClient,
-  input: { task: string; modelTier?: string },
+  input: NetworkRunRequest,
   onChunk?: (chunk: MastraNetworkChunk) => void,
   signal?: AbortSignal,
 ): Promise<AgentNetworkStreamResult> {

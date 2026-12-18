@@ -1,65 +1,34 @@
 import type {
+  ChatWorkspaceSkillSummary,
+  ChatWorkspaceSkillsResponse,
+  LogStreamSummary,
+  LogsCatalog,
+  LogTailResponse,
+  MCPToolSummary,
+  MCPToolsResponse,
   OpenCodeCommandInfo,
+  OpenCodeCommandsResponse,
   OpenCodeFileReadResult,
+  OpenCodeFsEntriesResponse,
   OpenCodeFsEntry,
+  OpenCodeMCPServer,
+  OpenCodeMCPServersResponse,
   OpenCodeReferenceInfo,
+  OpenCodeReferencesResponse,
   OpenCodeSkillInfo,
+  OpenCodeSkillsResponse,
+  PickWorkspaceFolderResponse,
   WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
 import { MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
-
-export interface ChatWorkspaceSkillSummary {
-  name: string;
-  description: string;
-  source: "inline" | "workspace";
-  path?: string;
-}
-
-export interface MCPToolSummary {
-  name: string;
-  serverId: string;
-  description: string;
-  riskLevel: string;
-  inputSchema: Record<string, unknown>;
-}
-
-export interface OpenCodeMCPServer {
-  name: string;
-  title?: string;
-  status: string;
-}
-
-export interface LogStreamSummary {
-  id: "combined" | "stdout" | "stderr";
-  file: string;
-  sizeBytes: number;
-  modifiedAt: string;
-}
-
-export interface LogsCatalog {
-  dir: string;
-  streams: LogStreamSummary[];
-}
-
-export interface LogTailResponse {
-  stream: string;
-  file: string;
-  sizeBytes: number;
-  truncated: boolean;
-  lines: number;
-  content: string;
-}
 
 export async function listMCPTools(
   ctx: OmniHttpContext,
   signal?: AbortSignal,
 ): Promise<MCPToolSummary[]> {
-  const data = await requestJson<{ tools: MCPToolSummary[] }>(
-    ctx,
-    "listMCPTools",
-    `${MATRIX_API}/mcp/tools`,
-    { signal },
-  );
+  const data = await requestJson<MCPToolsResponse>(ctx, "listMCPTools", `${MATRIX_API}/mcp/tools`, {
+    signal,
+  });
   return data.tools;
 }
 
@@ -69,7 +38,7 @@ export async function listOpenCodeMCP(
   signal?: AbortSignal,
 ): Promise<OpenCodeMCPServer[]> {
   const query = workspacePath ? `?workspace=${encodeURIComponent(workspacePath)}` : "";
-  const data = await requestJson<{ servers: OpenCodeMCPServer[] }>(
+  const data = await requestJson<OpenCodeMCPServersResponse>(
     ctx,
     "listOpenCodeMCP",
     `${MATRIX_API}/opencode/mcp${query}`,
@@ -97,7 +66,7 @@ export async function listProjectCommands(
   signal?: AbortSignal,
 ): Promise<OpenCodeCommandInfo[]> {
   if (!workspace) return [];
-  const data = await fetchCapability<{ commands: OpenCodeCommandInfo[] }>(
+  const data = await fetchCapability<OpenCodeCommandsResponse>(
     ctx,
     "commands",
     workspace,
@@ -113,7 +82,7 @@ export async function listProjectSkills(
   signal?: AbortSignal,
 ): Promise<OpenCodeSkillInfo[]> {
   if (!workspace) return [];
-  const data = await fetchCapability<{ skills: OpenCodeSkillInfo[] }>(
+  const data = await fetchCapability<OpenCodeSkillsResponse>(
     ctx,
     "skills",
     workspace,
@@ -129,7 +98,7 @@ export async function listProjectReferences(
   signal?: AbortSignal,
 ): Promise<OpenCodeReferenceInfo[]> {
   if (!workspace) return [];
-  const data = await fetchCapability<{ references: OpenCodeReferenceInfo[] }>(
+  const data = await fetchCapability<OpenCodeReferencesResponse>(
     ctx,
     "references",
     workspace,
@@ -163,7 +132,7 @@ export async function findProjectFiles(
   if (!options.workspacePath) return [];
   const params = new URLSearchParams({ query: options.query });
   if (options.limit) params.set("limit", String(options.limit));
-  const data = await fetchCapability<{ entries: OpenCodeFsEntry[] }>(
+  const data = await fetchCapability<OpenCodeFsEntriesResponse>(
     ctx,
     "fs/find",
     options.workspacePath,
@@ -188,7 +157,7 @@ export async function listProjectFiles(
   if (options.path) params.set("path", options.path);
   if (options.type) params.set("type", options.type);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
-  const data = await fetchCapability<{ entries: OpenCodeFsEntry[] }>(
+  const data = await fetchCapability<OpenCodeFsEntriesResponse>(
     ctx,
     "fs/list",
     options.workspacePath,
@@ -202,7 +171,7 @@ export async function listChatWorkspaceSkills(
   ctx: OmniHttpContext,
   signal?: AbortSignal,
 ): Promise<ChatWorkspaceSkillSummary[]> {
-  const data = await requestJson<{ skills: ChatWorkspaceSkillSummary[] }>(
+  const data = await requestJson<ChatWorkspaceSkillsResponse>(
     ctx,
     "listChatWorkspaceSkills",
     `${MATRIX_API}/chat/workspace/skills`,
@@ -228,7 +197,7 @@ export async function listWorkspaces(
 export async function pickWorkspaceFolder(
   ctx: OmniHttpContext,
   signal?: AbortSignal,
-): Promise<{ path: string | null; cancelled: boolean }> {
+): Promise<PickWorkspaceFolderResponse> {
   return requestJson(ctx, "pickWorkspaceFolder", `${MATRIX_API}/workspaces/pick`, {
     method: "POST",
     includeErrorBody: true,

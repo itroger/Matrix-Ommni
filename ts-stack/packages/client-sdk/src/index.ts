@@ -1,7 +1,15 @@
 // Shared pure transcript/tool logic and the framework-agnostic SSE reducer
 // used by both the Web workbench and the CLI TUI.
 
-export type { OmniHealthStatus } from "@matrix-agent/shared-types";
+export type {
+  ChatWorkspaceSkillSummary,
+  LogStreamSummary,
+  LogsCatalog,
+  LogTailResponse,
+  MCPToolSummary,
+  OmniHealthStatus,
+  OpenCodeMCPServer,
+} from "@matrix-agent/shared-types";
 export { getAssetUrl } from "./assets.ts";
 export { OmniClient, type OmniClientOptions } from "./client.ts";
 // Matrix client & structured errors/types
@@ -41,11 +49,3 @@ export {
   resumeWorkflowRun,
   streamWorkflowRun,
 } from "./workflows.ts";
-export type {
-  ChatWorkspaceSkillSummary,
-  LogStreamSummary,
-  LogsCatalog,
-  LogTailResponse,
-  MCPToolSummary,
-  OpenCodeMCPServer,
-} from "./workspace.ts";

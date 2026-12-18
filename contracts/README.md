@@ -35,8 +35,9 @@ bun contracts/codegen/generate.ts --check
 - `schemas/interaction.schema.json`：`InteractionMode`、`ClientPlatform`、`ModelTier`、`Session`、`Message` 及全部 REST 请求体（`CreateSessionRequest`、`SendMessageRequest`、`UpdateSessionRequest`、`TruncateSessionRequest`、`FormReplyRequest` 等）
 - `schemas/approval.schema.json`：高危工具挂起审批协议（`ApprovalRequest`、`ApprovalDecision`、`ApprovalDecisionRequest`、`ApprovalRiskLevel`）
 - `schemas/sse-events.schema.json`：全局 SSE 事件总线统一信封、15 种事件载荷（`TranscriptPart`、`CodeDiffPayload`、`FormRequest`、`TokenUsage` 等）与 `OmniSSEEvent` 判别联合
-- `schemas/mastra.schema.json`：Mastra 原生能力路由（memory / workflows / RAG / agent network / evals / telemetry）的请求体与响应体
-- `schemas/server.schema.json`：agent-server 状态类 REST 响应（`WorkspaceListResponse`、`OmniHealthStatus`、`ActiveStreamSnapshot`）
+- `schemas/mastra.schema.json`：Mastra 原生能力路由（memory / workflows / RAG / agent network / evals / telemetry / voice）的请求体与响应体
+- `schemas/opencode.schema.json`：OpenCode 2.x capability/fs/MCP 与会话 command/skill 请求、响应模型
+- `schemas/server.schema.json`：agent-server 状态类 REST 响应（`WorkspaceListResponse`、`OmniHealthStatus`、`ActiveStreamSnapshot`、MCP/日志/Workspace skill 目录模型）
 - `schemas/push.schema.json`：iOS APNs 设备令牌与 Live Activity 推送注册契约（`PushDeviceTokenRequest`、`PushDeviceTokenResponse`）
 
 ## 支持的 JSON Schema 子集与自定义关键字
@@ -58,12 +59,11 @@ bun contracts/codegen/generate.ts --check
 ## 手写层（codegen 之外的例外，均有注释说明）
 
 - **TS** `packages/shared-types/src/`：
-  - `interaction.ts` / `approval.ts`：纯 re-export 门面，保持历史导入路径不变。
   - `sse.ts`：重建 `OmniSSEEventSchema`，仅替换 `message.completed.usage` 的 token 清洗 transform（transform 不是校验，JSON Schema 表达不了）。
   - `mastra.ts`：保留跨字段 refine（workflow 输入必须为对象；RAG ingest 必须 path/content 二选一；`overlap < chunkSize`）及自由 record 的 `RunWorkflowRequest` / `ResumeWorkflowRequest`。
   - `model-display.ts`、`transcript-groups.ts`、`local-auth.ts`、`local-access.ts`：纯客户端逻辑，无线缆类型。
 - **Swift** `AgentCoreKit/Sources/AgentCoreKit/Contracts.swift`：
-  - 历史类型别名（`OmniSession = Session` 等）、宽容解码助手（`JSONValue`、`FormAnswerValue`）、`ModelDisplayName`、`TranscriptGrouping`、`QuestionAnswers`、`OmniSSEEvent` 枚举（带 legacy 事件名兼容）、`ConnectionState`、计算型 `Identifiable` 扩展。
+  - 宽容解码助手（`JSONValue`、`FormAnswerValue`）、`ModelDisplayName`、`TranscriptGrouping`、`QuestionAnswers`、`OmniSSEEvent` 枚举（带 legacy 事件名兼容）、`ConnectionState`、`OpenCodeReferenceSource` 兼容枚举、计算型 `Identifiable` 扩展。
 
 ## CI 守卫
 

@@ -627,6 +627,93 @@
         "model": { "type": "string" },
         "durationMs": { "type": "integer", "minimum": 0 }
       }
+    },
+    "RagIngestPathRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096, "x-ts-trim": true },
+        "recursive": { "type": "boolean" },
+        "maxFiles": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "extract": { "$ref": "#/$defs/RagExtractConfig" },
+        "force": { "type": "boolean" }
+      }
+    },
+    "RagIngestTextRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": ["title", "content"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 255, "x-ts-trim": true },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000000 },
+        "source": { "type": "string", "minLength": 1, "maxLength": 4096, "x-ts-trim": true },
+        "docType": { "$ref": "#/$defs/RagDocType" },
+        "extract": { "$ref": "#/$defs/RagExtractConfig" },
+        "force": { "type": "boolean" }
+      }
+    },
+    "RagDocumentsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stats", "documents"],
+      "properties": {
+        "stats": { "$ref": "#/$defs/RagStats" },
+        "documents": { "type": "array", "items": { "$ref": "#/$defs/RagDocumentSummary" } }
+      }
+    },
+    "RagQueryResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "count", "results"],
+      "properties": {
+        "query": { "type": "string" },
+        "mode": { "$ref": "#/$defs/RagQueryMode" },
+        "reranked": { "type": "boolean" },
+        "count": { "type": "integer", "minimum": 0 },
+        "results": { "type": "array", "items": { "$ref": "#/$defs/RagSearchHit" } }
+      }
+    },
+    "DeleteRagDocumentResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deleted", "id"],
+      "properties": {
+        "deleted": { "type": "boolean" },
+        "id": { "type": "string" }
+      }
+    },
+    "NetworkAgentsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["networkName", "agents"],
+      "properties": {
+        "networkName": { "type": "string" },
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/SpecialistAgentInfo" } }
+      }
+    },
+    "VoiceTranscribeOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "filename": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "language": { "type": "string" },
+        "prompt": { "type": "string" }
+      }
+    },
+    "VoiceRealtimeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": { "type": "string" },
+        "speaker": { "type": "string" },
+        "language": { "type": "string" },
+        "modelTier": { "$ref": "interaction.schema.json#/$defs/ModelTier" },
+        "sampleRate": { "type": "integer", "minimum": 1 }
+      }
     }
   }
 }

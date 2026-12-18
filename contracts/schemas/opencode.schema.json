@@ -1,0 +1,562 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matrix-agent.local/contracts/opencode.schema.json",
+  "title": "OmniAgentOpenCodeCapabilities",
+  "description": "OpenCode 2.x capability discovery, filesystem, and native session command/skill wire contracts shared by TS and Swift.",
+  "$defs": {
+    "OpenCodeCommandInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "OpenCodeSkillInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "path",
+        "content"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "autoinvoke": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    },
+    "OpenCodeMentionRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": [
+        "start",
+        "end",
+        "text"
+      ],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "OpenCodeReferenceSource": {
+      "description": "Discriminated source descriptor for an OpenCode reference. Swift keeps a handwritten enum for source compatibility.",
+      "x-swift-ignore": true,
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "path"
+          ],
+          "properties": {
+            "type": {
+              "const": "local"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "x-ts-strict": true
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "repository"
+          ],
+          "properties": {
+            "type": {
+              "const": "git"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            }
+          },
+          "x-ts-strict": true
+        }
+      ]
+    },
+    "OpenCodeReferenceInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "source"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/OpenCodeReferenceSource"
+        }
+      }
+    },
+    "OpenCodeFsEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "type"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "file",
+            "directory"
+          ],
+          "x-swift-type": "String"
+        }
+      }
+    },
+    "OpenCodeFileReadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "content",
+        "encoding",
+        "sizeBytes"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ],
+          "x-swift-type": "String"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "OpenCodeFsWriteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      }
+    },
+    "OpenCodeFileReferenceSource": {
+      "description": "Inline payload vs external URI source for an OpenCode file reference.",
+      "x-swift-flat": true,
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "inline"
+            }
+          },
+          "x-ts-strict": true
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "uri"
+          ],
+          "properties": {
+            "type": {
+              "const": "uri"
+            },
+            "uri": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "x-ts-strict": true
+        }
+      ]
+    },
+    "OpenCodeFileReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": [
+        "uri"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "$ref": "#/$defs/OpenCodeFileReferenceSource"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "mention": {
+          "$ref": "#/$defs/OpenCodeMentionRange"
+        }
+      }
+    },
+    "OpenCodeAgentMention": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mention": {
+          "$ref": "#/$defs/OpenCodeMentionRange"
+        }
+      }
+    },
+    "OpenCodeSkillMention": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mention": {
+          "$ref": "#/$defs/OpenCodeMentionRange"
+        }
+      }
+    },
+    "SessionCommandRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "x-ts-trim": true
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 500000,
+          "default": ""
+        },
+        "platform": {
+          "$ref": "interaction.schema.json#/$defs/ClientPlatform",
+          "default": "cli"
+        },
+        "modelTier": {
+          "$ref": "interaction.schema.json#/$defs/ModelTier"
+        },
+        "localModelId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cloudModelId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "$ref": "interaction.schema.json#/$defs/PromptContext"
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "interaction.schema.json#/$defs/ChatAttachment"
+          }
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/OpenCodeFileReference"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/OpenCodeAgentMention"
+          }
+        },
+        "skills": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/OpenCodeSkillMention"
+          }
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "steer",
+            "queue"
+          ],
+          "x-swift-type": "String?"
+        }
+      }
+    },
+    "SessionCommandResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted",
+        "messageId",
+        "mode",
+        "command"
+      ],
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "interaction.schema.json#/$defs/InteractionMode"
+        },
+        "command": {
+          "type": "string"
+        }
+      }
+    },
+    "SessionSkillRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-ts-strict": true,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "x-ts-trim": true
+        },
+        "resume": {
+          "type": "boolean",
+          "default": false
+        },
+        "platform": {
+          "$ref": "interaction.schema.json#/$defs/ClientPlatform",
+          "default": "cli"
+        },
+        "modelTier": {
+          "$ref": "interaction.schema.json#/$defs/ModelTier"
+        },
+        "localModelId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cloudModelId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "SessionSkillResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "activated",
+        "skillId",
+        "sessionId"
+      ],
+      "properties": {
+        "activated": {
+          "type": "boolean"
+        },
+        "skillId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "opencodeSessionId": {
+          "type": "string"
+        }
+      }
+    },
+    "OpenCodeMCPServer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "status"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    },
+    "OpenCodeMCPServersResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "servers"
+      ],
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpenCodeMCPServer"
+          }
+        }
+      }
+    },
+    "OpenCodeCommandsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commands"
+      ],
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpenCodeCommandInfo"
+          }
+        }
+      }
+    },
+    "OpenCodeSkillsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "skills"
+      ],
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpenCodeSkillInfo"
+          }
+        }
+      }
+    },
+    "OpenCodeReferencesResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "references"
+      ],
+      "properties": {
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpenCodeReferenceInfo"
+          }
+        }
+      }
+    },
+    "OpenCodeFsEntriesResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries"
+      ],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpenCodeFsEntry"
+          }
+        }
+      }
+    }
+  }
+}

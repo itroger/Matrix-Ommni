@@ -150,7 +150,7 @@ extension OmniAPIClient {
         modelTier: ModelTier? = nil,
         localModelId: String? = nil
     ) async throws -> SessionCommandResponse {
-        let body = Components.Schemas.SessionCommandRequest(
+        let body = SessionCommandRequest(
             name: name,
             text: text,
             platform: platform,
@@ -181,7 +181,7 @@ extension OmniAPIClient {
         modelTier: ModelTier? = nil,
         localModelId: String? = nil
     ) async throws -> SessionSkillResponse {
-        let body = Components.Schemas.SessionSkillRequest(
+        let body = SessionSkillRequest(
             id: id,
             resume: resume,
             platform: platform,

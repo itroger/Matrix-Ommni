@@ -1,6 +1,15 @@
 import type { MastraClient } from "@mastra/client-js";
-import type { VoiceStatus, VoiceTtsRequest } from "@matrix-agent/shared-types";
+import type {
+  VoiceRealtimeParams,
+  VoiceStatus,
+  VoiceTranscribeOptions,
+  VoiceTtsRequest,
+} from "@matrix-agent/shared-types";
 import { MATRIX_AGENT_ID, MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
+
+export type VoiceTranscribeResult = Awaited<
+  ReturnType<ReturnType<MastraClient["getAgent"]>["voice"]["listen"]>
+>;
 
 export async function getVoiceStatus(
   ctx: OmniHttpContext,
@@ -17,13 +26,8 @@ export async function getVoiceStatus(
 export async function transcribeAudio(
   mastraClient: MastraClient,
   audio: Blob | ArrayBuffer | Uint8Array,
-  options?: {
-    filename?: string;
-    mimeType?: string;
-    language?: string;
-    prompt?: string;
-  },
-): Promise<{ text: string }> {
+  options?: VoiceTranscribeOptions,
+): Promise<VoiceTranscribeResult> {
   const blob =
     audio instanceof Blob
       ? audio
@@ -35,8 +39,7 @@ export async function transcribeAudio(
   if (options?.language) voiceOptions.language = options.language;
   if (options?.prompt) voiceOptions.prompt = options.prompt;
 
-  const result = await mastraClient.getAgent(MATRIX_AGENT_ID).voice.listen(blob, voiceOptions);
-  return result as { text: string };
+  return mastraClient.getAgent(MATRIX_AGENT_ID).voice.listen(blob, voiceOptions);
 }
 
 /**
@@ -69,13 +72,7 @@ export async function synthesizeSpeech(
  */
 export function getVoiceRealtimeUrl(
   ctx: Pick<OmniHttpContext, "baseUrl" | "authToken">,
-  params?: {
-    sessionId?: string;
-    speaker?: string;
-    language?: string;
-    modelTier?: "local" | "cloud-fast";
-    sampleRate?: number;
-  },
+  params?: VoiceRealtimeParams,
 ): string {
   const wsBase = ctx.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "");
   const url = new URL(`${wsBase}${MATRIX_API}/voice/realtime`);

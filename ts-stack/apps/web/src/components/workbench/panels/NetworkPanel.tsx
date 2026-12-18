@@ -4,6 +4,7 @@ import {
   type OmniClient,
   streamNetworkTask,
 } from "@matrix-agent/client-sdk";
+import type { ModelTier } from "@matrix-agent/shared-types";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../../lib/query-client.ts";
@@ -15,7 +16,7 @@ import { Button } from "../../ui/button.tsx";
 // 4. Agent Network Panel (Mastra Multi-Agent Collaboration)
 // =============================================================================
 
-export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelTier: string }) {
+export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelTier: ModelTier }) {
   const [task, setTask] = useState("");
   const [streamingText, setStreamingText] = useState("");
   const [liveDelegations, setLiveDelegations] = useState<

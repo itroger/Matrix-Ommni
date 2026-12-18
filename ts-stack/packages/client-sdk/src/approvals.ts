@@ -1,11 +1,16 @@
-import type { ApprovalDecisionRequest, ApprovalRequest } from "@matrix-agent/shared-types";
+import type {
+  ApprovalDecisionRequest,
+  ApprovalDecisionResponse,
+  ApprovalRequest,
+  PendingApprovalsResponse,
+} from "@matrix-agent/shared-types";
 import { MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
 
 export async function listPendingApprovals(
   ctx: OmniHttpContext,
   signal?: AbortSignal,
 ): Promise<ApprovalRequest[]> {
-  const data = await requestJson<{ approvals: ApprovalRequest[] }>(
+  const data = await requestJson<PendingApprovalsResponse>(
     ctx,
     "listPendingApprovals",
     `${MATRIX_API}/approvals/pending`,
@@ -20,7 +25,7 @@ export async function submitApprovalDecision(
   input: ApprovalDecisionRequest,
   signal?: AbortSignal,
 ): Promise<ApprovalRequest> {
-  const data = await requestJson<{ approval: ApprovalRequest }>(
+  const data = await requestJson<ApprovalDecisionResponse>(
     ctx,
     "submitApprovalDecision",
     `${MATRIX_API}/approvals/${encodeURIComponent(approvalId)}/decision`,

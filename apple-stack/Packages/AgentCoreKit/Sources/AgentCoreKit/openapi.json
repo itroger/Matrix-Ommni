@@ -146,7 +146,14 @@
         "operationId": "deleteSession",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -222,7 +229,14 @@
         "operationId": "abortSession",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbortSessionResponse"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -252,7 +266,14 @@
         "operationId": "truncateSession",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruncateSessionResponse"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -608,7 +629,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CommandsResponse"
+                  "$ref": "#/components/schemas/OpenCodeCommandsResponse"
                 }
               }
             }
@@ -635,7 +656,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectSkillsResponse"
+                  "$ref": "#/components/schemas/OpenCodeSkillsResponse"
                 }
               }
             }
@@ -722,7 +743,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReferencesResponse"
+                  "$ref": "#/components/schemas/OpenCodeReferencesResponse"
                 }
               }
             }
@@ -749,7 +770,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FsEntriesResponse"
+                  "$ref": "#/components/schemas/OpenCodeFsEntriesResponse"
                 }
               }
             }
@@ -800,7 +821,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FsEntriesResponse"
+                  "$ref": "#/components/schemas/OpenCodeFsEntriesResponse"
                 }
               }
             }
@@ -1506,9 +1527,23 @@
     "schemas": {
       "AbortRequest": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "messageId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "AbortSessionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "aborted"
+        ],
+        "properties": {
+          "aborted": {
+            "type": "boolean"
           }
         }
       },
@@ -1702,14 +1737,15 @@
       },
       "ApprovalDecisionResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "approval"
+        ],
         "properties": {
           "approval": {
             "$ref": "#/components/schemas/ApprovalRequest"
           }
-        },
-        "required": [
-          "approval"
-        ]
+        }
       },
       "ApprovalRequest": {
         "type": "object",
@@ -1859,6 +1895,12 @@
       },
       "ChatWorkspaceSkillSummary": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "description",
+          "source"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -1867,31 +1909,35 @@
             "type": "string"
           },
           "source": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "inline",
+              "workspace"
+            ],
+            "x-swift-type": "String"
           },
           "path": {
             "type": "string"
           }
-        },
-        "required": [
-          "name",
-          "description",
-          "source"
-        ]
+        }
       },
       "ChatWorkspaceSkillsResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "skills"
+        ],
         "properties": {
+          "mode": {
+            "type": "string"
+          },
           "skills": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ChatWorkspaceSkillSummary"
             }
           }
-        },
-        "required": [
-          "skills"
-        ]
+        }
       },
       "ClientPlatform": {
         "type": "string",
@@ -1950,20 +1996,6 @@
           }
         }
       },
-      "CommandsResponse": {
-        "type": "object",
-        "properties": {
-          "commands": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OpenCodeCommandInfo"
-            }
-          }
-        },
-        "required": [
-          "commands"
-        ]
-      },
       "CreateSessionRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -2000,6 +2032,22 @@
         "required": [
           "runId"
         ]
+      },
+      "DeleteSessionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deleted",
+          "sessionId"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "sessionId": {
+            "type": "string"
+          }
+        }
       },
       "EngineKind": {
         "type": "string",
@@ -2278,6 +2326,10 @@
       },
       "FormsResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "forms"
+        ],
         "properties": {
           "forms": {
             "type": "array",
@@ -2285,24 +2337,7 @@
               "$ref": "#/components/schemas/FormRequest"
             }
           }
-        },
-        "required": [
-          "forms"
-        ]
-      },
-      "FsEntriesResponse": {
-        "type": "object",
-        "properties": {
-          "entries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OpenCodeFsEntry"
-            }
-          }
-        },
-        "required": [
-          "entries"
-        ]
+        }
       },
       "InteractionMode": {
         "type": "string",
@@ -2314,29 +2349,46 @@
       },
       "LogStreamSummary": {
         "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "file": {
-            "type": "string"
-          },
-          "sizeBytes": {
-            "type": "integer"
-          },
-          "modifiedAt": {
-            "type": "string"
-          }
-        },
+        "additionalProperties": false,
         "required": [
           "id",
           "file",
           "sizeBytes",
           "modifiedAt"
-        ]
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "combined",
+              "stdout",
+              "stderr"
+            ],
+            "x-swift-type": "String"
+          },
+          "file": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modifiedAt": {
+            "type": "string"
+          }
+        }
       },
       "LogTailResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stream",
+          "file",
+          "sizeBytes",
+          "truncated",
+          "lines",
+          "content"
+        ],
         "properties": {
           "stream": {
             "type": "string"
@@ -2345,29 +2397,28 @@
             "type": "string"
           },
           "sizeBytes": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "truncated": {
             "type": "boolean"
           },
           "lines": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "content": {
             "type": "string"
           }
-        },
-        "required": [
-          "stream",
-          "file",
-          "sizeBytes",
-          "truncated",
-          "lines",
-          "content"
-        ]
+        }
       },
       "LogsCatalog": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dir",
+          "streams"
+        ],
         "properties": {
           "dir": {
             "type": "string"
@@ -2378,14 +2429,18 @@
               "$ref": "#/components/schemas/LogStreamSummary"
             }
           }
-        },
-        "required": [
-          "dir",
-          "streams"
-        ]
+        }
       },
       "MCPToolSummary": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "serverId",
+          "description",
+          "riskLevel",
+          "inputSchema"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -2398,17 +2453,19 @@
           },
           "riskLevel": {
             "type": "string"
+          },
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": true
           }
-        },
-        "required": [
-          "name",
-          "serverId",
-          "description",
-          "riskLevel"
-        ]
+        }
       },
       "MCPToolsResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tools"
+        ],
         "properties": {
           "tools": {
             "type": "array",
@@ -2416,10 +2473,7 @@
               "$ref": "#/components/schemas/MCPToolSummary"
             }
           }
-        },
-        "required": [
-          "tools"
-        ]
+        }
       },
       "MemorySearchContext": {
         "type": "object",
@@ -2600,6 +2654,11 @@
       },
       "NetworkAgentsResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "networkName",
+          "agents"
+        ],
         "properties": {
           "networkName": {
             "type": "string"
@@ -2610,10 +2669,7 @@
               "$ref": "#/components/schemas/SpecialistAgentInfo"
             }
           }
-        },
-        "required": [
-          "agents"
-        ]
+        }
       },
       "NetworkInteractionEntry": {
         "type": "object",
@@ -2958,8 +3014,29 @@
           }
         }
       },
+      "OpenCodeAgentMention": {
+        "type": "object",
+        "additionalProperties": false,
+        "x-ts-strict": true,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mention": {
+            "$ref": "#/components/schemas/OpenCodeMentionRange"
+          }
+        }
+      },
       "OpenCodeCommandInfo": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -2967,13 +3044,32 @@
           "description": {
             "type": "string"
           }
-        },
+        }
+      },
+      "OpenCodeCommandsResponse": {
+        "type": "object",
+        "additionalProperties": false,
         "required": [
-          "name"
-        ]
+          "commands"
+        ],
+        "properties": {
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeCommandInfo"
+            }
+          }
+        }
       },
       "OpenCodeFileReadResult": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "content",
+          "encoding",
+          "sizeBytes"
+        ],
         "properties": {
           "path": {
             "type": "string"
@@ -2986,22 +3082,100 @@
             "enum": [
               "utf8",
               "base64"
-            ]
+            ],
+            "x-swift-type": "String"
           },
           "sizeBytes": {
             "type": "integer",
             "minimum": 0
           }
-        },
+        }
+      },
+      "OpenCodeFileReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "x-ts-strict": true,
         "required": [
-          "path",
-          "content",
-          "encoding",
-          "sizeBytes"
+          "uri"
+        ],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "$ref": "#/components/schemas/OpenCodeFileReferenceSource"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mention": {
+            "$ref": "#/components/schemas/OpenCodeMentionRange"
+          }
+        }
+      },
+      "OpenCodeFileReferenceSource": {
+        "description": "Inline payload vs external URI source for an OpenCode file reference.",
+        "x-swift-flat": true,
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "inline"
+              }
+            },
+            "x-ts-strict": true
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "uri"
+            ],
+            "properties": {
+              "type": {
+                "const": "uri"
+              },
+              "uri": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "x-ts-strict": true
+          }
         ]
+      },
+      "OpenCodeFsEntriesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeFsEntry"
+            }
+          }
+        }
       },
       "OpenCodeFsEntry": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "type"
+        ],
         "properties": {
           "path": {
             "type": "string"
@@ -3011,13 +3185,10 @@
             "enum": [
               "file",
               "directory"
-            ]
+            ],
+            "x-swift-type": "String"
           }
-        },
-        "required": [
-          "path",
-          "type"
-        ]
+        }
       },
       "OpenCodeFsWriteRequest": {
         "type": "object",
@@ -3060,17 +3231,23 @@
       },
       "OpenCodeFsWriteResult": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
         "properties": {
           "path": {
             "type": "string"
           }
-        },
-        "required": [
-          "path"
-        ]
+        }
       },
       "OpenCodeMCPServer": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "status"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -3081,14 +3258,14 @@
           "status": {
             "type": "string"
           }
-        },
-        "required": [
-          "name",
-          "status"
-        ]
+        }
       },
       "OpenCodeMCPServersResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "servers"
+        ],
         "properties": {
           "servers": {
             "type": "array",
@@ -3096,13 +3273,39 @@
               "$ref": "#/components/schemas/OpenCodeMCPServer"
             }
           }
-        },
+        }
+      },
+      "OpenCodeMentionRange": {
+        "type": "object",
+        "additionalProperties": false,
+        "x-ts-strict": true,
         "required": [
-          "servers"
-        ]
+          "start",
+          "end",
+          "text"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string"
+          }
+        }
       },
       "OpenCodeReferenceInfo": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path",
+          "source"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -3119,17 +3322,19 @@
           "source": {
             "$ref": "#/components/schemas/OpenCodeReferenceSource"
           }
-        },
-        "required": [
-          "name",
-          "path",
-          "source"
-        ]
+        }
       },
       "OpenCodeReferenceSource": {
+        "description": "Discriminated source descriptor for an OpenCode reference. Swift keeps a handwritten enum for source compatibility.",
+        "x-swift-ignore": true,
         "oneOf": [
           {
             "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "path"
+            ],
             "properties": {
               "type": {
                 "const": "local"
@@ -3138,13 +3343,15 @@
                 "type": "string"
               }
             },
-            "required": [
-              "type",
-              "path"
-            ]
+            "x-ts-strict": true
           },
           {
             "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "repository"
+            ],
             "properties": {
               "type": {
                 "const": "git"
@@ -3156,15 +3363,34 @@
                 "type": "string"
               }
             },
-            "required": [
-              "type",
-              "repository"
-            ]
+            "x-ts-strict": true
           }
         ]
       },
+      "OpenCodeReferencesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "references"
+        ],
+        "properties": {
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeReferenceInfo"
+            }
+          }
+        }
+      },
       "OpenCodeSkillInfo": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "path",
+          "content"
+        ],
         "properties": {
           "id": {
             "type": "string"
@@ -3184,30 +3410,31 @@
           "content": {
             "type": "string"
           }
-        },
-        "required": [
-          "id",
-          "name",
-          "path",
-          "content"
-        ]
+        }
       },
-      "PendingApprovalsResponse": {
+      "OpenCodeSkillMention": {
         "type": "object",
+        "additionalProperties": false,
+        "x-ts-strict": true,
+        "required": [
+          "id"
+        ],
         "properties": {
-          "approvals": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ApprovalRequest"
-            }
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mention": {
+            "$ref": "#/components/schemas/OpenCodeMentionRange"
           }
-        },
-        "required": [
-          "approvals"
-        ]
+        }
       },
-      "ProjectSkillsResponse": {
+      "OpenCodeSkillsResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "skills"
+        ],
         "properties": {
           "skills": {
             "type": "array",
@@ -3215,10 +3442,22 @@
               "$ref": "#/components/schemas/OpenCodeSkillInfo"
             }
           }
-        },
+        }
+      },
+      "PendingApprovalsResponse": {
+        "type": "object",
+        "additionalProperties": false,
         "required": [
-          "skills"
-        ]
+          "approvals"
+        ],
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRequest"
+            }
+          }
+        }
       },
       "PromptContext": {
         "type": "object",
@@ -3350,6 +3589,11 @@
       },
       "RagDocumentsResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stats",
+          "documents"
+        ],
         "properties": {
           "stats": {
             "$ref": "#/components/schemas/RagStats"
@@ -3360,11 +3604,7 @@
               "$ref": "#/components/schemas/RagDocumentSummary"
             }
           }
-        },
-        "required": [
-          "stats",
-          "documents"
-        ]
+        }
       },
       "RagExtractConfig": {
         "description": "LLM-based metadata extraction options passed to @mastra/rag MDocument.chunk({ extract }).",
@@ -3629,17 +3869,33 @@
       },
       "RagQueryResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query",
+          "count",
+          "results"
+        ],
         "properties": {
+          "query": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/RagQueryMode"
+          },
+          "reranked": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
           "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RagSearchHit"
             }
           }
-        },
-        "required": [
-          "results"
-        ]
+        }
       },
       "RagRerankWeights": {
         "description": "Relative weights for @mastra/rag rerank() scoring (semantic LLM, vector similarity, original rank position).",
@@ -3726,19 +3982,20 @@
           }
         }
       },
-      "ReferencesResponse": {
+      "RemoteRevertResult": {
         "type": "object",
-        "properties": {
-          "references": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OpenCodeReferenceInfo"
-            }
-          }
-        },
+        "additionalProperties": false,
         "required": [
-          "references"
-        ]
+          "reverted"
+        ],
+        "properties": {
+          "reverted": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
       },
       "SearchMemoryResponse": {
         "type": "object",
@@ -3802,6 +4059,11 @@
       },
       "SendMessageResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accepted",
+          "messageId"
+        ],
         "properties": {
           "accepted": {
             "type": "boolean"
@@ -3809,14 +4071,13 @@
           "messageId": {
             "type": "string"
           },
+          "mode": {
+            "$ref": "#/components/schemas/InteractionMode"
+          },
           "deduplicated": {
             "type": "boolean"
           }
-        },
-        "required": [
-          "accepted",
-          "messageId"
-        ]
+        }
       },
       "Session": {
         "type": "object",
@@ -3873,31 +4134,88 @@
       },
       "SessionCommandRequest": {
         "type": "object",
+        "additionalProperties": false,
+        "x-ts-strict": true,
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-ts-trim": true
           },
           "text": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 500000,
+            "default": ""
           },
           "platform": {
-            "$ref": "#/components/schemas/ClientPlatform"
+            "$ref": "#/components/schemas/ClientPlatform",
+            "default": "cli"
           },
           "modelTier": {
             "$ref": "#/components/schemas/ModelTier"
           },
           "localModelId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
+          },
+          "cloudModelId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "context": {
+            "$ref": "#/components/schemas/PromptContext"
+          },
+          "attachments": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/ChatAttachment"
+            }
+          },
+          "files": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeFileReference"
+            }
+          },
+          "agents": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeAgentMention"
+            }
+          },
+          "skills": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/OpenCodeSkillMention"
+            }
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "steer",
+              "queue"
+            ],
+            "x-swift-type": "String?"
           }
-        },
-        "required": [
-          "name",
-          "text",
-          "platform"
-        ]
+        }
       },
       "SessionCommandResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accepted",
+          "messageId",
+          "mode",
+          "command"
+        ],
         "properties": {
           "accepted": {
             "type": "boolean"
@@ -3911,16 +4229,15 @@
           "command": {
             "type": "string"
           }
-        },
-        "required": [
-          "accepted",
-          "messageId",
-          "mode",
-          "command"
-        ]
+        }
       },
       "SessionDetailResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session",
+          "messages"
+        ],
         "properties": {
           "session": {
             "$ref": "#/components/schemas/Session"
@@ -3932,7 +4249,15 @@
             }
           },
           "activeStream": {
-            "$ref": "#/components/schemas/ActiveStreamSnapshot"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActiveStreamSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-swift-type": "ActiveStreamSnapshot?"
           },
           "queuedTurns": {
             "type": "array",
@@ -3940,48 +4265,63 @@
               "$ref": "#/components/schemas/QueuedTurnSnapshot"
             }
           }
-        },
-        "required": [
-          "session",
-          "messages"
-        ]
+        }
       },
       "SessionResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session"
+        ],
         "properties": {
           "session": {
             "$ref": "#/components/schemas/Session"
           }
-        },
-        "required": [
-          "session"
-        ]
+        }
       },
       "SessionSkillRequest": {
         "type": "object",
+        "additionalProperties": false,
+        "x-ts-strict": true,
+        "required": [
+          "id"
+        ],
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-ts-trim": true
           },
           "resume": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "platform": {
-            "$ref": "#/components/schemas/ClientPlatform"
+            "$ref": "#/components/schemas/ClientPlatform",
+            "default": "cli"
           },
           "modelTier": {
             "$ref": "#/components/schemas/ModelTier"
           },
           "localModelId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
+          },
+          "cloudModelId": {
+            "type": "string",
+            "minLength": 1
           }
-        },
-        "required": [
-          "id"
-        ]
+        }
       },
       "SessionSkillResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "activated",
+          "skillId",
+          "sessionId"
+        ],
         "properties": {
           "activated": {
             "type": "boolean"
@@ -4001,15 +4341,14 @@
           "opencodeSessionId": {
             "type": "string"
           }
-        },
-        "required": [
-          "activated",
-          "skillId",
-          "sessionId"
-        ]
+        }
       },
       "SessionsResponse": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessions"
+        ],
         "properties": {
           "sessions": {
             "type": "array",
@@ -4017,10 +4356,7 @@
               "$ref": "#/components/schemas/Session"
             }
           }
-        },
-        "required": [
-          "sessions"
-        ]
+        }
       },
       "SpecialistAgentInfo": {
         "type": "object",
@@ -4281,6 +4617,27 @@
           },
           "restoreFiles": {
             "type": "boolean"
+          }
+        }
+      },
+      "TruncateSessionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deletedCount",
+          "remainingCount"
+        ],
+        "properties": {
+          "deletedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remainingCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remoteRevert": {
+            "$ref": "#/components/schemas/RemoteRevertResult"
           }
         }
       },

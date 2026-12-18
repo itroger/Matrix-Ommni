@@ -15,157 +15,11 @@ import Foundation
 //   - pure UI enums (ConnectionState) and computed Identifiable ids.
 // ---------------------------------------------------------------------------
 
-// MARK: - Agent-server log streams
-//
-// Mirrors the handwritten TS client types in client-sdk's index.ts (the
-// logs endpoints have no contracts/schemas entry, so the Swift layer
-// defines its wire types here as well).
-
-public struct LogStreamSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let file: String
-    public let sizeBytes: Int
-    public let modifiedAt: String
-
-    public init(id: String, file: String, sizeBytes: Int, modifiedAt: String) {
-        self.id = id
-        self.file = file
-        self.sizeBytes = sizeBytes
-        self.modifiedAt = modifiedAt
-    }
-}
-
-public struct LogsCatalog: Codable, Hashable, Sendable, Equatable {
-    public let dir: String
-    public let streams: [LogStreamSummary]
-
-    public init(dir: String, streams: [LogStreamSummary]) {
-        self.dir = dir
-        self.streams = streams
-    }
-}
-
-public struct LogTailResponse: Codable, Hashable, Sendable, Equatable {
-    public let stream: String
-    public let file: String
-    public let sizeBytes: Int
-    public let truncated: Bool
-    public let lines: Int
-    public let content: String
-
-    public init(
-        stream: String,
-        file: String,
-        sizeBytes: Int,
-        truncated: Bool,
-        lines: Int,
-        content: String
-    ) {
-        self.stream = stream
-        self.file = file
-        self.sizeBytes = sizeBytes
-        self.truncated = truncated
-        self.lines = lines
-        self.content = content
-    }
-}
-
-// MARK: - MCP Catalog (Web workbench `McpPanel` parity)
-
-/// Matrix Chat MCP registry tool — mirrors client-sdk `MCPToolSummary`
-/// (`GET /api/mastra/matrix/mcp/tools`). `inputSchema` is present on the wire but not
-/// decoded: neither client renders it in the MCP panel.
-public struct MCPToolSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public let name: String
-    public let serverId: String
-    public let description: String
-    public let riskLevel: String
-
-    public var id: String { "\(serverId)/\(name)" }
-
-    public init(name: String, serverId: String, description: String, riskLevel: String) {
-        self.name = name
-        self.serverId = serverId
-        self.description = description
-        self.riskLevel = riskLevel
-    }
-}
-
-/// OpenCode-native MCP server (Code mode's tool source) — mirrors
-/// client-sdk `OpenCodeMCPServer` (`GET /api/mastra/matrix/opencode/mcp`).
-public struct OpenCodeMCPServer: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public let name: String
-    public let title: String?
-    public let status: String
-
-    public var id: String { name }
-
-    public init(name: String, title: String? = nil, status: String) {
-        self.name = name
-        self.title = title
-        self.status = status
-    }
-}
-
-/// Matrix project command — mirrors `GET /api/mastra/matrix/capabilities/commands`.
-public struct OpenCodeCommandInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public let name: String
-    public let description: String?
-
-    public var id: String { name }
-
-    public init(name: String, description: String? = nil) {
-        self.name = name
-        self.description = description
-    }
-}
-
-/// Matrix project skill — mirrors `GET /api/mastra/matrix/capabilities/skills`.
-public struct OpenCodeSkillInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let name: String
-    public let description: String?
-    public let autoinvoke: Bool?
-    public let path: String
-    public let content: String
-
-    public init(
-        id: String,
-        name: String,
-        description: String? = nil,
-        autoinvoke: Bool? = nil,
-        path: String,
-        content: String
-    ) {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.autoinvoke = autoinvoke
-        self.path = path
-        self.content = content
-    }
-}
-
-/// Chat-mode Mastra Workspace skill — mirrors `GET /api/mastra/matrix/chat/workspace/skills`.
-public struct ChatWorkspaceSkillSummary: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public var id: String { name }
-    public let name: String
-    public let description: String
-    public let source: String
-    public let path: String?
-
-    public init(
-        name: String,
-        description: String,
-        source: String,
-        path: String? = nil
-    ) {
-        self.name = name
-        self.description = description
-        self.source = source
-        self.path = path
-    }
-}
+// Wire models for OpenCode capabilities, MCP/log catalogs, and session commands
+// are generated from contracts/schemas/*.json into GeneratedContracts.swift.
+// This file only keeps the handwritten OpenCodeReferenceSource enum (whose
+// generated Swift form is ignored via x-swift-ignore) and computed Identifiable
+// conformances needed by SwiftUI lists.
 
 /// Source descriptor for an OpenCode reference.
 public enum OpenCodeReferenceSource: Codable, Hashable, Sendable, Equatable {
@@ -210,107 +64,28 @@ public enum OpenCodeReferenceSource: Codable, Hashable, Sendable, Equatable {
     }
 }
 
-/// Matrix project reference — mirrors `GET /api/mastra/matrix/capabilities/references`.
-public struct OpenCodeReferenceInfo: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public let name: String
-    public let path: String
-    public let description: String?
-    public let hidden: Bool?
-    public let source: OpenCodeReferenceSource
+extension MCPToolSummary: Identifiable {
+    public var id: String { "\(serverId)/\(name)" }
+}
 
+extension OpenCodeMCPServer: Identifiable {
     public var id: String { name }
-
-    public init(
-        name: String,
-        path: String,
-        description: String? = nil,
-        hidden: Bool? = nil,
-        source: OpenCodeReferenceSource
-    ) {
-        self.name = name
-        self.path = path
-        self.description = description
-        self.hidden = hidden
-        self.source = source
-    }
 }
 
-/// OpenCode workspace filesystem entry — mirrors `fs/find` and `fs/list`.
-public struct OpenCodeFsEntry: Codable, Hashable, Sendable, Equatable, Identifiable {
-    public let path: String
-    public let type: String
+extension OpenCodeCommandInfo: Identifiable {
+    public var id: String { name }
+}
 
+extension ChatWorkspaceSkillSummary: Identifiable {
+    public var id: String { name }
+}
+
+extension OpenCodeReferenceInfo: Identifiable {
+    public var id: String { name }
+}
+
+extension OpenCodeFsEntry: Identifiable {
     public var id: String { path }
-
-    public init(path: String, type: String) {
-        self.path = path
-        self.type = type
-    }
-}
-
-/// OpenCode file read result — mirrors `fs/read` and `skills/:skillId/file`.
-public struct OpenCodeFileReadResult: Codable, Hashable, Sendable, Equatable {
-    public let path: String
-    public let content: String
-    public let encoding: String
-    public let sizeBytes: Int
-
-    public init(path: String, content: String, encoding: String, sizeBytes: Int) {
-        self.path = path
-        self.content = content
-        self.encoding = encoding
-        self.sizeBytes = sizeBytes
-    }
-}
-
-/// OpenCode file write result — mirrors `POST /api/mastra/matrix/opencode/fs/write`.
-public struct OpenCodeFsWriteResult: Codable, Hashable, Sendable, Equatable {
-    public let path: String
-
-    public init(path: String) {
-        self.path = path
-    }
-}
-
-/// Response for `POST /api/mastra/matrix/sessions/:id/command`.
-public struct SessionCommandResponse: Codable, Hashable, Sendable, Equatable {
-    public let accepted: Bool
-    public let messageId: String
-    public let mode: InteractionMode
-    public let command: String
-
-    public init(accepted: Bool, messageId: String, mode: InteractionMode, command: String) {
-        self.accepted = accepted
-        self.messageId = messageId
-        self.mode = mode
-        self.command = command
-    }
-}
-
-/// Response for `POST /api/mastra/matrix/sessions/:id/skill`.
-public struct SessionSkillResponse: Codable, Hashable, Sendable, Equatable {
-    public let activated: Bool
-    public let skillId: String
-    public let sessionId: String
-    public let accepted: Bool?
-    public let messageId: String?
-    public let opencodeSessionId: String?
-
-    public init(
-        activated: Bool,
-        skillId: String,
-        sessionId: String,
-        accepted: Bool? = nil,
-        messageId: String? = nil,
-        opencodeSessionId: String? = nil
-    ) {
-        self.activated = activated
-        self.skillId = skillId
-        self.sessionId = sessionId
-        self.accepted = accepted
-        self.messageId = messageId
-        self.opencodeSessionId = opencodeSessionId
-    }
 }
 
 // MARK: - Display helpers

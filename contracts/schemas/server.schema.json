@@ -194,6 +194,100 @@
         "timestamp": { "type": "string" },
         "services": { "$ref": "#/$defs/OmniHealthServices" }
       }
+    },
+    "PickWorkspaceFolderResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "cancelled"],
+      "properties": {
+        "path": { "type": ["string", "null"] },
+        "cancelled": { "type": "boolean" },
+        "timedOut": { "type": "boolean" }
+      }
+    },
+    "ChatWorkspaceSkillSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "source"],
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "source": {
+          "type": "string",
+          "enum": ["inline", "workspace"],
+          "x-swift-type": "String"
+        },
+        "path": { "type": "string" }
+      }
+    },
+    "ChatWorkspaceSkillsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["skills"],
+      "properties": {
+        "mode": { "type": "string" },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatWorkspaceSkillSummary" }
+        }
+      }
+    },
+    "MCPToolSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "serverId", "description", "riskLevel", "inputSchema"],
+      "properties": {
+        "name": { "type": "string" },
+        "serverId": { "type": "string" },
+        "description": { "type": "string" },
+        "riskLevel": { "type": "string" },
+        "inputSchema": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "MCPToolsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tools"],
+      "properties": {
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/MCPToolSummary" } }
+      }
+    },
+    "LogStreamSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "file", "sizeBytes", "modifiedAt"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["combined", "stdout", "stderr"],
+          "x-swift-type": "String"
+        },
+        "file": { "type": "string" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "modifiedAt": { "type": "string" }
+      }
+    },
+    "LogsCatalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dir", "streams"],
+      "properties": {
+        "dir": { "type": "string" },
+        "streams": { "type": "array", "items": { "$ref": "#/$defs/LogStreamSummary" } }
+      }
+    },
+    "LogTailResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stream", "file", "sizeBytes", "truncated", "lines", "content"],
+      "properties": {
+        "stream": { "type": "string" },
+        "file": { "type": "string" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "lines": { "type": "integer", "minimum": 0 },
+        "content": { "type": "string" }
+      }
     }
   }
 }

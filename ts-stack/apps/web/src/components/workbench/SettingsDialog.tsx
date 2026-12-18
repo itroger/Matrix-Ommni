@@ -1,6 +1,6 @@
 import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { XIcon } from "@matrix-agent/markdown-renderer";
-import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
+import type { InteractionMode, ModelTier, OmniHealthStatus } from "@matrix-agent/shared-types";
 import { lazy, Suspense, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
@@ -60,7 +60,7 @@ export interface SettingsDialogProps {
   mode: InteractionMode;
   mcpTools: MCPToolSummary[];
   workspacePath: string;
-  modelTier: string;
+  modelTier: ModelTier;
   health: OmniHealthStatus | null;
   onPickFolder: () => Promise<{ path: string | null; cancelled: boolean }>;
   onClose: () => void;
