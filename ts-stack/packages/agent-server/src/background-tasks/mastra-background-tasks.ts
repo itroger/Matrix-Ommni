@@ -1,8 +1,8 @@
 import type { Mastra } from "@mastra/core";
 import {
-  generateBackgroundTaskSystemPrompt,
   type BackgroundPromptTool,
   type BackgroundTaskManagerConfig,
+  generateBackgroundTaskSystemPrompt,
 } from "@mastra/core/background-tasks";
 import type { CoreConfig } from "@matrix-agent/core-infra";
 import { startMastraWorkflow } from "../workflows/shared.ts";
@@ -11,9 +11,7 @@ import { startMastraWorkflow } from "../workflows/shared.ts";
  * Builds the `backgroundTasks` config passed into `new Mastra({ backgroundTasks })`.
  * Task enqueue/get/list/cancel/resume/restart/stream use `mastra.backgroundTaskManager` directly.
  */
-export function createMatrixBackgroundTasksConfig(
-  config: CoreConfig,
-): BackgroundTaskManagerConfig {
+export function createMatrixBackgroundTasksConfig(config: CoreConfig): BackgroundTaskManagerConfig {
   return {
     enabled: true,
     globalConcurrency: config.MASTRA_BG_TASKS_GLOBAL_CONCURRENCY,
@@ -123,9 +121,7 @@ export function registerMatrixBackgroundExecutors(
         const toolName = String(args.toolName ?? "").trim();
         if (!toolName) throw new Error("toolName is required");
         const toolArgs =
-          args.args && typeof args.args === "object"
-            ? (args.args as Record<string, unknown>)
-            : {};
+          args.args && typeof args.args === "object" ? (args.args as Record<string, unknown>) : {};
         return hub.invokeTool(toolName, toolArgs);
       },
     });

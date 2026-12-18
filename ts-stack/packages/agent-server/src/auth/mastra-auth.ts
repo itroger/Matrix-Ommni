@@ -1,19 +1,19 @@
 import { timingSafeEqual } from "node:crypto";
 import {
-  MastraAuthProvider,
-  normalizeMastraUser,
   type IMastraAuthProvider,
+  MastraAuthProvider,
   type MastraAuthRequest,
   type MastraUser,
+  normalizeMastraUser,
 } from "@mastra/core/auth";
 import type { CoreConfig } from "@matrix-agent/core-infra";
 
 export {
-  MastraAuthProvider,
-  normalizeMastraUser,
   type IMastraAuthProvider,
+  MastraAuthProvider,
   type MastraAuthRequest,
   type MastraUser,
+  normalizeMastraUser,
 };
 
 export interface MatrixAuthenticatedUser extends MastraUser {
@@ -150,10 +150,7 @@ export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthentic
     return null;
   }
 
-  override authorizeUser(
-    user: MatrixAuthenticatedUser,
-    _request: MastraAuthRequest,
-  ): boolean {
+  override authorizeUser(user: MatrixAuthenticatedUser, _request: MastraAuthRequest): boolean {
     return Boolean(user && typeof user.id === "string" && user.id.length > 0);
   }
 
@@ -196,10 +193,7 @@ export function createMatrixMastraAuth(params: {
 
   const normalizedPrefix = params.config.MASTRA_API_PREFIX.replace(/\/+$/, "");
   const protectedPaths = Array.from(
-    new Set([
-      "/api/*",
-      ...(normalizedPrefix ? [normalizedPrefix, `${normalizedPrefix}/*`] : []),
-    ]),
+    new Set(["/api/*", ...(normalizedPrefix ? [normalizedPrefix, `${normalizedPrefix}/*`] : [])]),
   );
 
   return new MatrixMastraAuthProvider({

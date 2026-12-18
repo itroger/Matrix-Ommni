@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  ModelDegenerationError,
-  RepetitionGuard,
-} from "../src/streaming/degeneration-guard.ts";
+import { ModelDegenerationError, RepetitionGuard } from "../src/streaming/degeneration-guard.ts";
 
 describe("RepetitionGuard", () => {
   test("trips on a word-level repetition loop streamed as small deltas", () => {

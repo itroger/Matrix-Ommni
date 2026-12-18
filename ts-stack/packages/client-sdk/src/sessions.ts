@@ -7,7 +7,7 @@ import type {
   SendMessageRequest,
   Session,
 } from "@matrix-agent/shared-types";
-import { MATRIX_API, requestJson, requestVoid, type OmniHttpContext } from "./http.ts";
+import { MATRIX_API, type OmniHttpContext, requestJson, requestVoid } from "./http.ts";
 
 export async function createSession(
   ctx: OmniHttpContext,
@@ -48,12 +48,9 @@ export async function getSession(
   activeStream?: ActiveStreamSnapshot | null;
   queuedTurns?: QueuedTurnSnapshot[];
 }> {
-  return requestJson(
-    ctx,
-    "getSession",
-    `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`,
-    { signal },
-  );
+  return requestJson(ctx, "getSession", `${MATRIX_API}/sessions/${encodeURIComponent(sessionId)}`, {
+    signal,
+  });
 }
 
 export async function renameSession(

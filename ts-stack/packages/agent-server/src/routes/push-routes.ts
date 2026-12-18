@@ -1,6 +1,6 @@
-import { Hono } from "hono";
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { PushDeviceTokenRequestSchema } from "@matrix-agent/shared-types";
+import type { Hono } from "hono";
 
 export interface PushRoutesDeps {
   store: MatrixPostgresStore;
@@ -29,15 +29,18 @@ export function registerPushRoutes(app: Hono, basePath: string, deps: PushRoutes
     }
     const parsed = PushDeviceTokenRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
-      return c.json({ error: "Invalid push token registration", details: parsed.error.flatten() }, 400);
+      return c.json(
+        { error: "Invalid push token registration", details: parsed.error.flatten() },
+        400,
+      );
     }
 
     const device = await deps.store.upsertPushDevice({
       platform: parsed.data.platform,
       deviceToken: parsed.data.deviceToken.toLowerCase(),
       // undefined keeps the stored token, null clears it, otherwise lowercase.
-      liveActivityToken: parsed.data.liveActivityToken?.toLowerCase()
-        ?? parsed.data.liveActivityToken,
+      liveActivityToken:
+        parsed.data.liveActivityToken?.toLowerCase() ?? parsed.data.liveActivityToken,
     });
 
     return c.json({ registered: true, device });

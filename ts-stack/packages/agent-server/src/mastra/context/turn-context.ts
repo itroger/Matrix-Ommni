@@ -1,13 +1,9 @@
 import { RequestContext } from "@mastra/core/request-context";
-import type {
-  ModelTier,
-  SendMessageRequest,
-  Session,
-} from "@matrix-agent/shared-types";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
-import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
+import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import { buildDelegationInstruction } from "../../engines/delegate-opencode-tool.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
+import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
 import type { ContextBudget } from "./context-budget.ts";
 
 export const DEFAULT_CHAT_INSTRUCTIONS =
@@ -157,11 +153,7 @@ export function buildTurnInstructions(params: {
 export function normalizeUsage(
   rawUsage: { inputTokens?: number; outputTokens?: number } | undefined,
 ): StructuredOutputUsage | undefined {
-  if (
-    rawUsage &&
-    Number.isFinite(rawUsage.inputTokens) &&
-    Number.isFinite(rawUsage.outputTokens)
-  ) {
+  if (rawUsage && Number.isFinite(rawUsage.inputTokens) && Number.isFinite(rawUsage.outputTokens)) {
     return {
       promptTokens: Math.max(0, Math.trunc(rawUsage.inputTokens ?? 0)),
       completionTokens: Math.max(0, Math.trunc(rawUsage.outputTokens ?? 0)),

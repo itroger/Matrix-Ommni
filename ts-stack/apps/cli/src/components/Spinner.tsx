@@ -102,7 +102,7 @@ export function KnightRiderSpinner(props: KnightRiderSpinnerProps) {
       const dist = dir === 1 ? head - i : i - head;
       if (dist >= 0 && dist < trail) {
         // Exponential trail falloff: head = 1.0, dist 1 = 0.72, dist 2 = 0.46, dist 3 = 0.24
-        const intensity = Math.pow(0.68, dist);
+        const intensity = 0.68 ** dist;
         out.push({
           char: ACTIVE_CHAR,
           fg: lerpHex(bgHex, fgHex, intensity),
@@ -117,9 +117,7 @@ export function KnightRiderSpinner(props: KnightRiderSpinnerProps) {
   return (
     <box flexDirection="row" alignItems="center" gap={1}>
       <text wrapMode="none">
-        <For each={cells()}>
-          {(cell) => <Tone fg={cell.fg}>{cell.char}</Tone>}
-        </For>
+        <For each={cells()}>{(cell) => <Tone fg={cell.fg}>{cell.char}</Tone>}</For>
       </text>
       <Show when={Boolean(props.label)}>
         <text fg={t().textMuted} wrapMode="none">

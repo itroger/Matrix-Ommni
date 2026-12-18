@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  loadCoreConfig,
-  ModelRouter,
-  resolveModelProfile,
-} from "@matrix-agent/core-infra";
+import { loadCoreConfig, ModelRouter, resolveModelProfile } from "@matrix-agent/core-infra";
 import {
   computeContextBudget,
   estimateTextTokens,
@@ -143,9 +139,7 @@ describe("dynamic context budget", () => {
     expect(localBudget.reservedOutputTokens).toBe(4_096);
     expect(localBudget.promptTokenLimit).toBeLessThan(32_768);
     expect(localBudget.promptTokenLimit).toBeGreaterThan(1_024);
-    expect(
-      localBudget.promptTokenLimit,
-    ).toBeLessThan(
+    expect(localBudget.promptTokenLimit).toBeLessThan(
       computeContextBudget({
         profile: local,
         instructions: "short",

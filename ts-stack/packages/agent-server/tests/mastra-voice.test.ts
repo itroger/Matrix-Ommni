@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Hono } from "hono";
 import { OpenAIRealtimeVoice } from "@mastra/voice-openai-realtime";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
+import { Hono } from "hono";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 import { MatrixVoiceEngine, streamToBuffer } from "../src/voice/mastra-voice.ts";
 

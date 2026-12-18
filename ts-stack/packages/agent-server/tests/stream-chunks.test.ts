@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeMastraStreamChunk } from "../src/mastra/adapters/stream-chunks.ts";
 import { extractOpenCodeToolResult } from "../src/engines/opencode-parts.ts";
+import { normalizeMastraStreamChunk } from "../src/mastra/adapters/stream-chunks.ts";
 
 describe("normalizeMastraStreamChunk", () => {
   test("normalizes text, reasoning, tool lifecycle, sources, files, and errors", () => {
-    expect(
-      normalizeMastraStreamChunk({ type: "text-delta", payload: { text: "hello" } }),
-    ).toEqual({ kind: "text-delta", text: "hello" });
+    expect(normalizeMastraStreamChunk({ type: "text-delta", payload: { text: "hello" } })).toEqual({
+      kind: "text-delta",
+      text: "hello",
+    });
     expect(
       normalizeMastraStreamChunk({ type: "reasoning-delta", payload: { text: "think" } }),
     ).toEqual({ kind: "reasoning-delta", text: "think" });
@@ -51,9 +52,10 @@ describe("normalizeMastraStreamChunk", () => {
     expect(
       normalizeMastraStreamChunk({ type: "finish", payload: { stepResult: { reason: "stop" } } }),
     ).toEqual({ kind: "step-finish", finishReason: "stop" });
-    expect(
-      normalizeMastraStreamChunk({ type: "error", payload: { error: "boom" } }),
-    ).toEqual({ kind: "error", error: "boom" });
+    expect(normalizeMastraStreamChunk({ type: "error", payload: { error: "boom" } })).toEqual({
+      kind: "error",
+      error: "boom",
+    });
     expect(normalizeMastraStreamChunk({ type: "unknown-chunk", payload: {} })).toBeUndefined();
   });
 });
@@ -62,7 +64,10 @@ describe("extractOpenCodeToolResult", () => {
   test("flattens content parts, file references, errors, and fallback output consistently", () => {
     expect(
       extractOpenCodeToolResult({
-        content: [{ type: "text", text: "line 1" }, { type: "file", uri: "file:///a.ts" }],
+        content: [
+          { type: "text", text: "line 1" },
+          { type: "file", uri: "file:///a.ts" },
+        ],
       }),
     ).toBe("line 1\n[file] file:///a.ts");
     expect(extractOpenCodeToolResult({ error: "boom" })).toBe("boom");

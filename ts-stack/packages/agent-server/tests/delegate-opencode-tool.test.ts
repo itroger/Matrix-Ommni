@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Session } from "@matrix-agent/shared-types";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
+import type { Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../src/approval/gate.ts";
 import type {
   CodingCommandTask,
@@ -147,7 +147,12 @@ describe("delegate_opencode tool & policy helpers", () => {
       execute: async () => ({ ok: true, interrupted: false, text: "task ok", truncated: false }),
       executeCommand: async (task) => {
         commandTasks.push(task);
-        return { ok: true, interrupted: false, text: `cmd:${task.name}:${task.text}`, truncated: false };
+        return {
+          ok: true,
+          interrupted: false,
+          text: `cmd:${task.name}:${task.text}`,
+          truncated: false,
+        };
       },
       executeSkill: async (task) => {
         skillTasks.push(task);
@@ -159,8 +164,12 @@ describe("delegate_opencode tool & policy helpers", () => {
       requireApproval: async () => ({ approved: true }),
     } as unknown as ApprovalGate;
 
-    expect(OPENCODE_SESSION_LIFECYCLE_POLICY.ephemeralToolEntries).toContain(OPENCODE_COMMAND_TOOL_ID);
-    expect(OPENCODE_SESSION_LIFECYCLE_POLICY.ephemeralToolEntries).toContain(OPENCODE_SKILL_TOOL_ID);
+    expect(OPENCODE_SESSION_LIFECYCLE_POLICY.ephemeralToolEntries).toContain(
+      OPENCODE_COMMAND_TOOL_ID,
+    );
+    expect(OPENCODE_SESSION_LIFECYCLE_POLICY.ephemeralToolEntries).toContain(
+      OPENCODE_SKILL_TOOL_ID,
+    );
 
     const deadline1 = new TurnDeadline(60_000);
     try {

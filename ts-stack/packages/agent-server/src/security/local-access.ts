@@ -6,18 +6,18 @@ import {
   writeLocalAuthTokenToKeychain,
 } from "@matrix-agent/shared-types/local-auth";
 
+// Host validation lives in shared-types so the web route and the
+// agent-server can never drift apart.
+export {
+  buildAllowedHostnames,
+  LOOPBACK_HOSTNAMES,
+  normalizeHostHeader,
+  WILDCARD_BIND_HOSTS,
+} from "@matrix-agent/shared-types/local-access";
 export {
   LOCAL_AUTH_KEYCHAIN_ACCOUNT,
   LOCAL_AUTH_KEYCHAIN_SERVICE,
 } from "@matrix-agent/shared-types/local-auth";
-// Host validation lives in shared-types so the web route and the
-// agent-server can never drift apart.
-export {
-  LOOPBACK_HOSTNAMES,
-  WILDCARD_BIND_HOSTS,
-  normalizeHostHeader,
-  buildAllowedHostnames,
-} from "@matrix-agent/shared-types/local-access";
 
 export interface LocalAuthResolution {
   token: string;

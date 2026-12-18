@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
-import { createMemo, For, Show } from "solid-js";
 import type { CodeDiffPayload } from "@matrix-agent/shared-types";
+import { createMemo, For, Show } from "solid-js";
 import { Tone } from "../../components/Tone.tsx";
 import { useApp } from "../../state/app-context.tsx";
 import { Layout } from "../../ui/layout.ts";
@@ -24,10 +24,7 @@ function buildProgressBar(percent: number, cells = 18): { filled: string; empty:
 }
 
 function countDiffStats(diff: CodeDiffPayload): { additions: number; deletions: number } {
-  if (
-    typeof diff.additions === "number" &&
-    typeof diff.deletions === "number"
-  ) {
+  if (typeof diff.additions === "number" && typeof diff.deletions === "number") {
     return { additions: diff.additions, deletions: diff.deletions };
   }
   let additions = 0;
@@ -99,11 +96,13 @@ export function Sidebar(props: { overlay?: boolean }) {
             </text>
 
             <text fg={t().textMuted} wrapMode="none" truncate={true}>
-              {usage().usedTokens.toLocaleString()} / {Math.round(usage().contextLimit / 1000)}k tokens
+              {usage().usedTokens.toLocaleString()} / {Math.round(usage().contextLimit / 1000)}k
+              tokens
             </text>
 
             <text fg={t().textDim} wrapMode="none" truncate={true}>
-              In {(usage().inputTokens / 1000).toFixed(1)}k · Out {(usage().outputTokens / 1000).toFixed(1)}k
+              In {(usage().inputTokens / 1000).toFixed(1)}k · Out{" "}
+              {(usage().outputTokens / 1000).toFixed(1)}k
             </text>
           </box>
 
@@ -153,7 +152,11 @@ export function Sidebar(props: { overlay?: boolean }) {
 
             <Show
               when={app.sessionDiffs().length > 0}
-              fallback={<text fg={t().textDim} wrapMode="none">No modified files</text>}
+              fallback={
+                <text fg={t().textDim} wrapMode="none">
+                  No modified files
+                </text>
+              }
             >
               <For each={app.sessionDiffs().slice(0, 10)}>
                 {(d) => {
@@ -198,7 +201,11 @@ export function Sidebar(props: { overlay?: boolean }) {
 
             <Show
               when={app.mcpTools().length > 0}
-              fallback={<text fg={t().textDim} wrapMode="none">No MCP tools loaded</text>}
+              fallback={
+                <text fg={t().textDim} wrapMode="none">
+                  No MCP tools loaded
+                </text>
+              }
             >
               <For each={app.mcpTools().slice(0, 8)}>
                 {(tool) => (

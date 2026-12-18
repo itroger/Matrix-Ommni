@@ -28,7 +28,12 @@ export function resolveManagedAssetsDir(explicitDir?: string): string {
 }
 
 function resolveSafeAssetPath(baseDir: string, assetId: string, subdir?: string): string | null {
-  if (!SAFE_ASSET_ID.test(assetId) || assetId.includes("..") || assetId.includes("/") || assetId.includes("\\")) {
+  if (
+    !SAFE_ASSET_ID.test(assetId) ||
+    assetId.includes("..") ||
+    assetId.includes("/") ||
+    assetId.includes("\\")
+  ) {
     return null;
   }
   const targetDir = subdir ? resolve(baseDir, subdir) : baseDir;
@@ -50,11 +55,7 @@ function contentTypeFor(assetId: string): string {
  * - Rejects path traversal, subdirectories, and unsupported extensions.
  * - Protected by the server's Host, Origin, and Bearer auth middleware.
  */
-export function registerAssetRoutes(
-  app: Hono,
-  basePath: string,
-  deps: AssetRoutesDeps = {},
-): void {
+export function registerAssetRoutes(app: Hono, basePath: string, deps: AssetRoutesDeps = {}): void {
   const assetsDir = resolveManagedAssetsDir(deps.assetsDir);
 
   app.get(`${basePath}/assets/:assetId/meta`, (c) => {

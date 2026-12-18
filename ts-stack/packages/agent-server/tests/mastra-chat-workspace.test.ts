@@ -2,16 +2,13 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent } from "@mastra/core/agent";
 import { Mastra } from "@mastra/core";
-import { Hono } from "hono";
+import { Agent } from "@mastra/core/agent";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
+import { Hono } from "hono";
 import { createTurnRequestContext } from "../src/mastra/context/turn-context.ts";
 import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
-import {
-  createSkill,
-  MatrixChatWorkspaceEngine,
-} from "../src/workspace/mastra-workspace.ts";
+import { createSkill, MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
 
 function createSkillsAgent(engine: MatrixChatWorkspaceEngine) {
   const agent = new Agent({

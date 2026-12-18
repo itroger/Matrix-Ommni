@@ -1,8 +1,4 @@
-import {
-  omEventFromChunk,
-  type OmEvent,
-  type OmStreamPart,
-} from "@mastra/core/memory/om-events";
+import { type OmEvent, type OmStreamPart, omEventFromChunk } from "@mastra/core/memory/om-events";
 import { pushBounded } from "@matrix-agent/core-infra";
 
 export type { OmEvent, OmStreamPart };
@@ -58,10 +54,7 @@ export function extractOmStreamPart(chunk: unknown): OmStreamPart | null {
  * Translates any incoming agent stream chunk into a typed Mastra `OmEvent`
  * using `@mastra/core/memory/om-events`'s `omEventFromChunk()`.
  */
-export function translateOmChunk(
-  chunk: unknown,
-  fallbackThreadId?: string,
-): OmEvent | undefined {
+export function translateOmChunk(chunk: unknown, fallbackThreadId?: string): OmEvent | undefined {
   const part = extractOmStreamPart(chunk);
   if (!part) return undefined;
   return omEventFromChunk(part, fallbackThreadId);

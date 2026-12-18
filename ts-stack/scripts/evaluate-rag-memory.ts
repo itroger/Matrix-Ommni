@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+
 /**
  * Reproducible RAG Retrieval & Long-Term Memory Recall Evaluation (Phase 5).
  *
@@ -14,22 +15,22 @@
  */
 
 import {
-  EmbeddingProvider,
-  loadCoreConfig,
-  type RagSearchResult,
-} from "../packages/core-infra/src/index.ts";
-import {
-  buildLexicalCandidates,
-  fuseDualPathRRF,
-  fuseVectorAndLexicalRRF,
-} from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
-import {
   computeRetrievalMetrics,
   cosineSimilarity,
   loadRagMemorySuite,
   type RankingRecord,
   resolveCurrentMemories,
 } from "../packages/agent-server/src/evals/local-quality-suites.ts";
+import {
+  buildLexicalCandidates,
+  fuseDualPathRRF,
+  fuseVectorAndLexicalRRF,
+} from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
+import {
+  EmbeddingProvider,
+  loadCoreConfig,
+  type RagSearchResult,
+} from "../packages/core-infra/src/index.ts";
 
 async function main() {
   const argv = process.argv.slice(2);
@@ -91,11 +92,7 @@ async function main() {
 
     const tDual = performance.now();
     const lexicalCandidates = buildLexicalCandidates(corpusChunks, query.query, 24);
-    const dualPath = fuseDualPathRRF(
-      candidates.slice(0, 24),
-      lexicalCandidates,
-      query.query,
-    );
+    const dualPath = fuseDualPathRRF(candidates.slice(0, 24), lexicalCandidates, query.query);
     const dualPathLatency = performance.now() - tDual;
 
     ragVectorRankings.push({

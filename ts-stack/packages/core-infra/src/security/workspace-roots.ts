@@ -16,9 +16,9 @@ export function expandUserPath(input: string): string {
  * lexical comparisons in `assertPathInsideRoots` behave consistently.
  */
 export function getAllowedWorkspaceRoots(config: CoreConfig): string[] {
-  return (
-    config.OMNI_WORKSPACE_ROOTS.length > 0 ? config.OMNI_WORKSPACE_ROOTS : [homedir()]
-  ).map((root) => resolve(expandUserPath(root)));
+  return (config.OMNI_WORKSPACE_ROOTS.length > 0 ? config.OMNI_WORKSPACE_ROOTS : [homedir()]).map(
+    (root) => resolve(expandUserPath(root)),
+  );
 }
 
 /** Non-throwing variant of `assertPathInsideRoots` (symlink escapes included). */
@@ -35,10 +35,7 @@ export function isInsideAllowedRoots(roots: string[], target: string): boolean {
  * Expands and resolves a client-supplied workspace path, returning null when
  * it lies outside the allowed roots (including symlink escapes).
  */
-export function resolveWorkspacePathInsideRoots(
-  roots: string[],
-  rawPath: string,
-): string | null {
+export function resolveWorkspacePathInsideRoots(roots: string[], rawPath: string): string | null {
   const resolved = resolve(expandUserPath(rawPath.trim()));
   return isInsideAllowedRoots(roots, resolved) ? resolved : null;
 }

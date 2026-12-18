@@ -15,11 +15,9 @@ export class TurnDeadline {
     if (external?.aborted) {
       this.controller.abort(external.reason);
     } else if (external) {
-      external.addEventListener(
-        "abort",
-        () => this.controller.abort(external.reason),
-        { once: true },
-      );
+      external.addEventListener("abort", () => this.controller.abort(external.reason), {
+        once: true,
+      });
     }
     this.arm();
   }
@@ -68,9 +66,7 @@ export class TurnDeadline {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.controller.abort(
-        new DOMException("The operation timed out.", "TimeoutError"),
-      );
+      this.controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
     }, this.idleTimeoutMs);
   }
 }

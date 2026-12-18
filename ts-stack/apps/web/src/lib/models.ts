@@ -1,5 +1,5 @@
-import { displayModelLabel, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import { displayModelLabel, formatModelDisplayName } from "@matrix-agent/shared-types";
 
 export function localModelLabel(modelId?: string): string {
   return displayModelLabel(modelId) || "Local MLX";

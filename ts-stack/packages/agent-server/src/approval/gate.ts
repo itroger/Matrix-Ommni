@@ -1,3 +1,4 @@
+import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -5,7 +6,6 @@ import type {
   ClientPlatform,
   EngineKind,
 } from "@matrix-agent/shared-types";
-import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 
 interface PendingGate {
@@ -192,7 +192,13 @@ export class ApprovalGate {
       };
 
       detachAbort = () => input.signal?.removeEventListener("abort", onAbort);
-      this.pending.set(request.id, { request, timer, resolve: finish, detachAbort, scope: input.scope });
+      this.pending.set(request.id, {
+        request,
+        timer,
+        resolve: finish,
+        detachAbort,
+        scope: input.scope,
+      });
 
       if (input.signal?.aborted) {
         void onAbort();

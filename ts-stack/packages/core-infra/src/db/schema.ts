@@ -125,7 +125,10 @@ export const ragDocuments = pgTable(
     docType: text("doc_type").notNull().default("text"),
     contentHash: text("content_hash").notNull(),
     chunkCount: integer("chunk_count").notNull().default(0),
-    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    metadata: jsonb("metadata")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

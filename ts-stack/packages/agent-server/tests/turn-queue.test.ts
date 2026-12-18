@@ -63,6 +63,7 @@ function setup(
     appendUserMessage: async (_session, input) => {
       events.push(`user:${input.content}`);
     },
+    persistQueuedMessage: async (_session, _intent, turnId) => ({ id: `persisted-${turnId}` }),
     runTurn: async (_session, input, _assistantMessageId, signal) => {
       events.push(`start:${input.content}`);
       if (failingTurns.has(input.content)) throw new Error("engine exploded");
@@ -159,7 +160,14 @@ describe("SessionTurnQueue", () => {
     queue.enqueue("sess-1", request("b"), "m-b");
     await tick();
 
-    const invalidTargets: unknown[] = ["", "   ", "\n\t", { messageId: "" }, { messageId: "  " }, { messageId: 123 }];
+    const invalidTargets: unknown[] = [
+      "",
+      "   ",
+      "\n\t",
+      { messageId: "" },
+      { messageId: "  " },
+      { messageId: 123 },
+    ];
     for (const target of invalidTargets) {
       await expect(
         queue.abort("sess-1", target as string | { messageId?: string }),

@@ -1,6 +1,6 @@
 import type { MastraClient } from "@mastra/client-js";
 import type { VoiceStatus, VoiceTtsRequest } from "@matrix-agent/shared-types";
-import { MATRIX_AGENT_ID, MATRIX_API, requestJson, type OmniHttpContext } from "./http.ts";
+import { MATRIX_AGENT_ID, MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
 
 export async function getVoiceStatus(
   ctx: OmniHttpContext,
@@ -27,18 +27,15 @@ export async function transcribeAudio(
   const blob =
     audio instanceof Blob
       ? audio
-      : new Blob(
-          [(audio instanceof Uint8Array ? audio : new Uint8Array(audio)) as BlobPart],
-          { type: options?.mimeType ?? "audio/wav" },
-        );
+      : new Blob([(audio instanceof Uint8Array ? audio : new Uint8Array(audio)) as BlobPart], {
+          type: options?.mimeType ?? "audio/wav",
+        });
 
   const voiceOptions: Record<string, string> = {};
   if (options?.language) voiceOptions.language = options.language;
   if (options?.prompt) voiceOptions.prompt = options.prompt;
 
-  const result = await mastraClient
-    .getAgent(MATRIX_AGENT_ID)
-    .voice.listen(blob, voiceOptions);
+  const result = await mastraClient.getAgent(MATRIX_AGENT_ID).voice.listen(blob, voiceOptions);
   return result as { text: string };
 }
 

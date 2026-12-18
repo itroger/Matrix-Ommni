@@ -1,9 +1,8 @@
-
 import type { TranscriptPart } from "@matrix-agent/shared-types";
 import { useState } from "react";
 import { cn } from "./components.tsx";
-import { answerAtoms, resultText } from "./question-answers.ts";
 import { ChatIcon, CheckIcon, ChevronIcon, XIcon } from "./icons.tsx";
+import { answerAtoms, resultText } from "./question-answers.ts";
 
 /** Minimal tool shape shared by persisted parts and live tool calls. */
 type ToolPart = Pick<Extract<TranscriptPart, { kind: "tool" }>, "args" | "result" | "status">;
@@ -242,13 +241,7 @@ function extractQuestions(args: Record<string, unknown>): QuestionItem[] {
     .filter((q) => q.question.trim().length > 0);
 }
 
-function QuestionStatusIcon({
-  selected,
-  multiple,
-}: {
-  selected: boolean;
-  multiple: boolean;
-}) {
+function QuestionStatusIcon({ selected, multiple }: { selected: boolean; multiple: boolean }) {
   return (
     <span
       className={cn(
@@ -354,71 +347,73 @@ export function QuestionCard({ part }: { part: ToolPart }) {
       )}
 
       {open && (
-      <div className="space-y-4 px-4 py-3.5">
-        {questions.map((q, qi) => (
-          <div key={qi} className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}>
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              {q.header && (
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-terracotta">
-                  {q.header}
-                </span>
-              )}
-              {q.multiple && (
-                <span className="text-[11px] text-ink-dim">可多选</span>
+        <div className="space-y-4 px-4 py-3.5">
+          {questions.map((q, qi) => (
+            <div key={qi} className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                {q.header && (
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-terracotta">
+                    {q.header}
+                  </span>
+                )}
+                {q.multiple && <span className="text-[11px] text-ink-dim">可多选</span>}
+              </div>
+              <div className="mt-0.5 text-[14.5px] font-medium leading-6 text-ink">
+                {q.question}
+              </div>
+
+              {q.options.length > 0 && (
+                <ul className="mt-2.5 space-y-1.5">
+                  {q.options.map((opt) => {
+                    const chosen = answered && atoms.has(opt.label);
+                    return (
+                      <li
+                        key={opt.label}
+                        className={cn(
+                          "flex items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors",
+                          // Same selected look as the answerable card, read-only.
+                          chosen
+                            ? "border-terracotta/55 bg-terracotta/[0.07]"
+                            : "border-border/70 bg-surface/60",
+                          answered && !chosen && "opacity-55",
+                        )}
+                      >
+                        <QuestionStatusIcon selected={chosen} multiple={Boolean(q.multiple)} />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={cn(
+                              "block text-[13px] leading-5",
+                              chosen ? "font-medium text-ink" : "text-ink-muted",
+                            )}
+                          >
+                            {opt.label}
+                          </span>
+                          {opt.description && (
+                            <span className="mt-0.5 block text-xs leading-5 text-ink-dim">
+                              {opt.description}
+                            </span>
+                          )}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </div>
-            <div className="mt-0.5 text-[14.5px] font-medium leading-6 text-ink">{q.question}</div>
+          ))}
 
-            {q.options.length > 0 && (
-              <ul className="mt-2.5 space-y-1.5">
-                {q.options.map((opt) => {
-                  const chosen = answered && atoms.has(opt.label);
-                  return (
-                    <li
-                      key={opt.label}
-                      className={cn(
-                        "flex items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors",
-                        // Same selected look as the answerable card, read-only.
-                        chosen ? "border-terracotta/55 bg-terracotta/[0.07]" : "border-border/70 bg-surface/60",
-                        answered && !chosen && "opacity-55",
-                      )}
-                    >
-                      <QuestionStatusIcon selected={chosen} multiple={Boolean(q.multiple)} />
-                      <span className="min-w-0 flex-1">
-                        <span
-                          className={cn(
-                            "block text-[13px] leading-5",
-                            chosen ? "font-medium text-ink" : "text-ink-muted",
-                          )}
-                        >
-                          {opt.label}
-                        </span>
-                        {opt.description && (
-                          <span className="mt-0.5 block text-xs leading-5 text-ink-dim">
-                            {opt.description}
-                          </span>
-                        )}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        ))}
-
-        {running && (
-          <div className="rounded-xl border border-dashed border-terracotta/35 bg-terracotta/[0.04] px-3 py-2 text-xs leading-5 text-ink-muted">
-            该提问尚未作答。若下方没有作答卡片，刷新页面即可恢复作答。
-          </div>
-        )}
-        {freeAnswer && (
-          <div className="rounded-xl bg-canvas/80 px-3 py-2 text-xs leading-relaxed text-ink-muted">
-            <span className="mr-1.5 font-medium text-ink-dim">回答</span>
-            {freeAnswer}
-          </div>
-        )}
-      </div>
+          {running && (
+            <div className="rounded-xl border border-dashed border-terracotta/35 bg-terracotta/[0.04] px-3 py-2 text-xs leading-5 text-ink-muted">
+              该提问尚未作答。若下方没有作答卡片，刷新页面即可恢复作答。
+            </div>
+          )}
+          {freeAnswer && (
+            <div className="rounded-xl bg-canvas/80 px-3 py-2 text-xs leading-relaxed text-ink-muted">
+              <span className="mr-1.5 font-medium text-ink-dim">回答</span>
+              {freeAnswer}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

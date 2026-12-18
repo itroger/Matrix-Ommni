@@ -23,11 +23,7 @@ const MARKDOWN_IMAGE_CSP = "img-src 'self' data: blob:";
  * itself lives in the macOS Keychain, so other local users cannot read it
  * either.
  */
-function handleLocalToken(
-  req: IncomingMessage,
-  res: ServerResponse,
-  next: () => void,
-): void {
+function handleLocalToken(req: IncomingMessage, res: ServerResponse, next: () => void): void {
   const pathname = req.url?.split("?")[0];
   if (pathname !== "/api/local-token") {
     next();

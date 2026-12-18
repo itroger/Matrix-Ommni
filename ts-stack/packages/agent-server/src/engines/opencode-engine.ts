@@ -223,9 +223,7 @@ function finalizeFsEntries(
   const scoped = options.workspacePath
     ? filterWorkspaceEntries(options.workspacePath, entries)
     : entries;
-  const typed = options.type
-    ? scoped.filter((entry) => entry.type === options.type)
-    : scoped;
+  const typed = options.type ? scoped.filter((entry) => entry.type === options.type) : scoped;
   return options.limit !== undefined ? typed.slice(0, options.limit) : typed;
 }
 
@@ -818,10 +816,7 @@ export class OpenCodeV2Engine implements CodingExecutor {
       return finalizeFsEntries(entries, options);
     } catch (error) {
       if (options.workspacePath && canFallbackToLocalFiles(error)) {
-        return finalizeFsEntries(
-          await fileSuggestions(options.workspacePath, options),
-          options,
-        );
+        return finalizeFsEntries(await fileSuggestions(options.workspacePath, options), options);
       }
       throw error;
     }
@@ -835,20 +830,14 @@ export class OpenCodeV2Engine implements CodingExecutor {
     workspacePath?: string;
   }): Promise<OpenCodeFsEntry[]> {
     if (this.deps.config.OPENCODE_ENABLED === false && options?.workspacePath) {
-      return finalizeFsEntries(
-        await fileSuggestions(options.workspacePath, options),
-        options,
-      );
+      return finalizeFsEntries(await fileSuggestions(options.workspacePath, options), options);
     }
     try {
       const entries = await listOpencodeFiles(await this.resolveClient(), options);
       return finalizeFsEntries(entries, options ?? {});
     } catch (error) {
       if (options?.workspacePath && canFallbackToLocalFiles(error)) {
-        return finalizeFsEntries(
-          await fileSuggestions(options.workspacePath, options),
-          options,
-        );
+        return finalizeFsEntries(await fileSuggestions(options.workspacePath, options), options);
       }
       throw error;
     }

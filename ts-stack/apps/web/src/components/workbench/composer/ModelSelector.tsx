@@ -100,9 +100,7 @@ export function ModelSelector({
             "fixed z-50 w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-1.5 shadow-2xl",
           )}
         >
-          <div className="px-2.5 py-1.5 text-[11px] font-medium text-ink-dim">
-            选择模型与推理源
-          </div>
+          <div className="px-2.5 py-1.5 text-[11px] font-medium text-ink-dim">选择模型与推理源</div>
           <div className="flex flex-col gap-0.5">
             {modelOptions.map((opt) => {
               const selected =
@@ -125,15 +123,11 @@ export function ModelSelector({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <ModelBrandGlyph source={opt.source} modelId={opt.modelId} />
-                      <span className="truncate text-xs font-semibold text-ink">
-                        {opt.title}
-                      </span>
+                      <span className="truncate text-xs font-semibold text-ink">{opt.title}</span>
                       <span
                         className={cn(
                           "inline-flex items-center gap-1 rounded px-1.5 py-0.2 font-mono text-[10px]",
-                          opt.source === "MLX"
-                            ? "bg-sage/12 text-sage"
-                            : "bg-amber/12 text-amber",
+                          opt.source === "MLX" ? "bg-sage/12 text-sage" : "bg-amber/12 text-amber",
                         )}
                       >
                         <span
@@ -148,9 +142,7 @@ export function ModelSelector({
                   </div>
 
                   <div>
-                    {selected && (
-                      <CheckIcon className="h-4 w-4 shrink-0 text-terracotta" />
-                    )}
+                    {selected && <CheckIcon className="h-4 w-4 shrink-0 text-terracotta" />}
                   </div>
                 </button>
               );

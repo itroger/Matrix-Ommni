@@ -74,9 +74,7 @@ export function useVoiceInput({
   );
 
   const native: UseSpeechRecognitionResult = useSpeechRecognition(shared);
-  const whisper: UseWhisperRecognitionResult = useWhisperRecognition(
-    useNative ? {} : shared,
-  );
+  const whisper: UseWhisperRecognitionResult = useWhisperRecognition(useNative ? {} : shared);
 
   const active = useNative ? native : whisper;
   const engine: VoiceEngine = useNative

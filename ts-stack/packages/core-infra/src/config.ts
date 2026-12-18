@@ -220,9 +220,7 @@ const EnvSchema = z.object({
   MASTRA_STUDIO_PORT: z.coerce.number().int().positive().default(4111),
 
   // Mastra Deployer (@mastra/deployer-vercel / -cloudflare / -netlify)
-  MASTRA_DEPLOYER: z
-    .enum(["none", "vercel", "cloudflare", "netlify"])
-    .default("none"),
+  MASTRA_DEPLOYER: z.enum(["none", "vercel", "cloudflare", "netlify"]).default("none"),
   MASTRA_DEPLOYER_VERCEL_MAX_DURATION: z.coerce.number().int().positive().optional(),
   MASTRA_DEPLOYER_VERCEL_MEMORY: z.coerce.number().int().positive().optional(),
   MASTRA_DEPLOYER_VERCEL_REGIONS: z
@@ -260,22 +258,16 @@ const EnvSchema = z.object({
       v
         .split(",")
         .map((s) => s.trim())
-        .filter((s): s is "pii" | "secrets" | "urls" =>
-          s === "pii" || s === "secrets" || s === "urls",
+        .filter(
+          (s): s is "pii" | "secrets" | "urls" => s === "pii" || s === "secrets" || s === "urls",
         ),
     ),
   GUARDRAILS_PROMPT_INJECTION_STRATEGY: z
     .enum(["off", "warn", "block", "filter", "rewrite"])
     .default("off"),
-  GUARDRAILS_MODERATION_STRATEGY: z
-    .enum(["off", "warn", "block", "filter"])
-    .default("off"),
-  GUARDRAILS_PII_LLM_STRATEGY: z
-    .enum(["off", "warn", "redact", "block"])
-    .default("off"),
-  GUARDRAILS_SYSTEM_PROMPT_SCRUBBER: z
-    .enum(["off", "warn", "redact", "block"])
-    .default("off"),
+  GUARDRAILS_MODERATION_STRATEGY: z.enum(["off", "warn", "block", "filter"]).default("off"),
+  GUARDRAILS_PII_LLM_STRATEGY: z.enum(["off", "warn", "redact", "block"]).default("off"),
+  GUARDRAILS_SYSTEM_PROMPT_SCRUBBER: z.enum(["off", "warn", "redact", "block"]).default("off"),
   GUARDRAILS_BATCH_PARTS_SIZE: z.coerce.number().int().min(0).max(50).default(0),
   GUARDRAILS_MAX_PROCESSOR_RETRIES: z.coerce.number().int().min(0).max(5).default(1),
 

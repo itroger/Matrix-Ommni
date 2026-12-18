@@ -1,3 +1,4 @@
+import type { TranscriptPart } from "@matrix-agent/shared-types";
 import type {
   OpenCodeClient,
   SessionMessageAssistant,
@@ -5,7 +6,6 @@ import type {
   SessionMessageInfo,
   SessionMessageUser,
 } from "@opencode/client";
-import type { TranscriptPart } from "@matrix-agent/shared-types";
 
 export interface ReconciledTurn {
   /** Ordered parts from OpenCode's authoritative assistant messages. */
@@ -107,9 +107,7 @@ function toToolPart(part: SessionMessageAssistantTool): TranscriptPart {
     status,
     ...(result !== undefined ? { result } : {}),
     startedAt: new Date(part.time.ran ?? part.time.created).toISOString(),
-    ...(part.time.completed
-      ? { completedAt: new Date(part.time.completed).toISOString() }
-      : {}),
+    ...(part.time.completed ? { completedAt: new Date(part.time.completed).toISOString() } : {}),
   };
 }
 
@@ -176,8 +174,7 @@ export async function reconcileTurn(input: {
   const assistants = messages
     .filter((message): message is SessionMessageAssistant => message.type === "assistant")
     .filter(
-      (message) =>
-        assistantMessageIds.has(message.id) || message.time.created >= turnStartedAt,
+      (message) => assistantMessageIds.has(message.id) || message.time.created >= turnStartedAt,
     )
     .filter((message) => message.time.created <= Date.now() + 5_000)
     .sort((a, b) => a.time.created - b.time.created);
@@ -198,8 +195,7 @@ export async function reconcileTurn(input: {
   let completionTokens = 0;
   for (const message of assistants) {
     if (!message.tokens) continue;
-    promptTokens +=
-      message.tokens.input + message.tokens.cache.read + message.tokens.cache.write;
+    promptTokens += message.tokens.input + message.tokens.cache.read + message.tokens.cache.write;
     completionTokens += message.tokens.output + message.tokens.reasoning;
   }
 
@@ -218,8 +214,7 @@ export async function reconcileTurn(input: {
     (message): message is SessionMessageUser => message.type === "user",
   );
   const turnUser =
-    userMessages.find((message) => message.time.created >= turnStartedAt) ??
-    userMessages.at(-1);
+    userMessages.find((message) => message.time.created >= turnStartedAt) ?? userMessages.at(-1);
 
   return {
     parts,

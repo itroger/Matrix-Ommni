@@ -1,4 +1,5 @@
-import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type { Session } from "@matrix-agent/shared-types";
+import type { TurnIntent } from "./intent.ts";
 import {
   type ActiveTurn,
   type DurableTurnState,
@@ -135,8 +136,8 @@ export class TurnQueueState {
     const index = effective.indexOf(turn);
     this.deps.onTurnQueued?.(sessionId, {
       messageId: turn.assistantMessageId,
-      content: turn.input.content,
-      platform: turn.input.platform,
+      content: turn.intent.content,
+      platform: turn.intent.platform,
       position: index >= 0 ? index + 1 : (turn.queuedPosition ?? 1),
     });
   }
@@ -168,7 +169,7 @@ export class TurnQueueState {
 
   pushToQueue(
     sessionId: string,
-    input: SendMessageRequest,
+    intent: TurnIntent,
     assistantMessageId: string,
     options?: PushTurnOptions,
   ): QueuedTurn {
@@ -176,7 +177,7 @@ export class TurnQueueState {
     const wasQueued = this.active.has(sessionId) || queue.length > 0;
     const turn: QueuedTurn = {
       sessionId,
-      input,
+      intent,
       assistantMessageId,
       persistedMessageId: options?.persistedMessageId,
       prepared: options?.prepared,
@@ -185,10 +186,6 @@ export class TurnQueueState {
       enqueuedAtMs: options?.enqueuedAtMs ?? this.nextEnqueuedAtMs(),
       wasQueued,
       ready: options?.ready ?? true,
-      ...(options?.appendUserMessageOverride
-        ? { appendUserMessageOverride: options.appendUserMessageOverride }
-        : {}),
-      ...(options?.runTurnOverride ? { runTurnOverride: options.runTurnOverride } : {}),
     };
     queue.push(turn);
     this.queued.set(sessionId, queue);
@@ -567,10 +564,8 @@ export class TurnQueueState {
         await this.deps.markTurnState?.(turn.persistedMessageId, "running", {
           startedAt: new Date().toISOString(),
         });
-      } else if (turn.appendUserMessageOverride) {
-        await turn.appendUserMessageOverride(session);
       } else {
-        await this.deps.appendUserMessage(session, turn.input, turn.assistantMessageId);
+        await this.deps.appendUserMessage(session, turn.intent, turn.assistantMessageId);
       }
       if (turn.abortController.signal.aborted) {
         await this.markPersistedTurnFinalState(turn, "cancelled");
@@ -591,16 +586,12 @@ export class TurnQueueState {
 
     turn.executionStarted = true;
     try {
-      if (turn.runTurnOverride) {
-        await turn.runTurnOverride(session!, turn.assistantMessageId, turn.abortController.signal);
-      } else {
-        await this.deps.runTurn(
-          session!,
-          turn.input,
-          turn.assistantMessageId,
-          turn.abortController.signal,
-        );
-      }
+      await this.deps.runTurn(
+        session!,
+        turn.intent,
+        turn.assistantMessageId,
+        turn.abortController.signal,
+      );
       const finalState: DurableTurnState = turn.abortController.signal.aborted
         ? "cancelled"
         : "completed";

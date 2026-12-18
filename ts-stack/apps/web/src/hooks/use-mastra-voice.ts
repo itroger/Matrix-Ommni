@@ -11,7 +11,11 @@ export interface UseMastraTtsResult {
   speakingId: string | null;
   loadingId: string | null;
   error: string | null;
-  speak: (id: string, text: string, options?: { speaker?: string; speed?: number }) => Promise<void>;
+  speak: (
+    id: string,
+    text: string,
+    options?: { speaker?: string; speed?: number },
+  ) => Promise<void>;
   stop: () => void;
 }
 
@@ -316,10 +320,7 @@ export function useMastraRealtimeVoice(
           setTranscript((prev) => {
             const last = prev[prev.length - 1];
             if (last && last.role === role && role === "assistant") {
-              return [
-                ...prev.slice(0, -1),
-                { ...last, text: last.text + delta },
-              ];
+              return [...prev.slice(0, -1), { ...last, text: last.text + delta }];
             }
             return [
               ...prev,
@@ -355,7 +356,15 @@ export function useMastraRealtimeVoice(
         setStatus((prev) => (prev === "error" ? prev : "disconnected"));
       }
     };
-  }, [client, disconnect, drainPlayQueue, options.language, options.modelTier, options.speaker, stopMic]);
+  }, [
+    client,
+    disconnect,
+    drainPlayQueue,
+    options.language,
+    options.modelTier,
+    options.speaker,
+    stopMic,
+  ]);
 
   const startTalking = useCallback(async () => {
     const ws = wsRef.current;

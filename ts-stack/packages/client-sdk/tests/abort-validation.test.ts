@@ -22,11 +22,9 @@ describe("OmniClient.abortSession conditional target validation", () => {
     const invalidTargets: unknown[] = ["", "   ", "\n\t", null, 42, true, {}];
     for (const messageId of invalidTargets) {
       await expect(
-        client.abortSession(
-          "sess-1",
-          undefined,
-          { messageId } as unknown as { messageId?: string },
-        ),
+        client.abortSession("sess-1", undefined, { messageId } as unknown as {
+          messageId?: string;
+        }),
       ).rejects.toThrow("messageId");
     }
     expect(requests).toEqual([]);

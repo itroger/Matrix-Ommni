@@ -16,11 +16,7 @@
  *   <- { type: "error", id?, message }           fatal pipeline error
  */
 
-import {
-  env,
-  type AutomaticSpeechRecognitionPipeline,
-  pipeline,
-} from "@huggingface/transformers";
+import { type AutomaticSpeechRecognitionPipeline, env, pipeline } from "@huggingface/transformers";
 
 interface LoadMessage {
   type: "load";
@@ -69,7 +65,9 @@ async function detectWebgpu(): Promise<boolean> {
   }
 }
 
-async function loadPipeline(modelId: string): Promise<{ pipeline: AutomaticSpeechRecognitionPipeline; device: string }> {
+async function loadPipeline(
+  modelId: string,
+): Promise<{ pipeline: AutomaticSpeechRecognitionPipeline; device: string }> {
   const useWebgpu = await detectWebgpu();
   const device = useWebgpu ? "webgpu" : "wasm";
   const options: Parameters<typeof pipeline>[2] = {
@@ -142,7 +140,7 @@ workerSelf.onmessage = (event: MessageEvent<InboundMessage>) => {
             stride_length_s: 5,
             return_timestamps: false,
           });
-          const text = Array.isArray(output) ? output[0]?.text ?? "" : output.text ?? "";
+          const text = Array.isArray(output) ? (output[0]?.text ?? "") : (output.text ?? "");
           workerSelf.postMessage({ type: "result", id: message.id, text });
         })
         .catch((err: unknown) => {

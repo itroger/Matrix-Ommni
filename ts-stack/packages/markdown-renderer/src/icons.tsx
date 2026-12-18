@@ -1,4 +1,4 @@
-import { useEffect, useState, type SVGProps } from "react";
+import { type SVGProps, useEffect, useState } from "react";
 
 type IconProps = SVGProps<SVGSVGElement>;
 
@@ -69,8 +69,7 @@ function useMatrixLogoCycle(active: boolean): number {
 
 export function MatrixLogoIcon({ animated = false, ...props }: IconProps & { animated?: boolean }) {
   const accentRect = useMatrixLogoCycle(animated);
-  const dotFill = (i: number) =>
-    i === accentRect ? "var(--cl-terracotta)" : "currentColor";
+  const dotFill = (i: number) => (i === accentRect ? "var(--cl-terracotta)" : "currentColor");
   return (
     <svg viewBox="0 0 120 120" fill="none" {...props}>
       <path
@@ -122,7 +121,11 @@ export function RefreshIcon(props: IconProps) {
 export function ChatIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M5 18.5V6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H9l-4 2.5Z" />
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M5 18.5V6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H9l-4 2.5Z"
+      />
     </svg>
   );
 }
@@ -148,7 +151,11 @@ export function ImageIcon(props: IconProps) {
 export function DownloadIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" />
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"
+      />
     </svg>
   );
 }

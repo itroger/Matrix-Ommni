@@ -1,6 +1,6 @@
-import { open } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { relative, sep } from "node:path";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
@@ -43,7 +43,10 @@ export const LSP_SCOPE_LIMITS = {
   cacheCapacity: 16,
 } as const;
 
-const source = z.string().max(LSP_SCOPE_LIMITS.maxPathChars).regex(LSP_SCOPE_LIMITS.supportedExtensionPattern);
+const source = z
+  .string()
+  .max(LSP_SCOPE_LIMITS.maxPathChars)
+  .regex(LSP_SCOPE_LIMITS.supportedExtensionPattern);
 const schema = z.object({
   path: source,
   related: z.array(source).max(LSP_SCOPE_LIMITS.maxRelatedFiles).optional(),
@@ -66,11 +69,13 @@ async function snapshot(root: string, paths: string[], signal: AbortSignal) {
     const normalized = relative(root, target).split(sep).join("/");
     if (docs.has(normalized)) continue;
     const stat = lstatSync(target);
-    if (!stat.isFile() || stat.size > Math.min(remaining, LSP_SCOPE_LIMITS.maxFileBytes)) throw new Error("Invalid or oversized LSP source");
+    if (!stat.isFile() || stat.size > Math.min(remaining, LSP_SCOPE_LIMITS.maxFileBytes))
+      throw new Error("Invalid or oversized LSP source");
     const file = await open(target, "r");
     try {
       const actual = await file.stat();
-      if (actual.ino !== stat.ino || actual.dev !== stat.dev || actual.nlink !== 1) throw new Error("LSP source changed");
+      if (actual.ino !== stat.ino || actual.dev !== stat.dev || actual.nlink !== 1)
+        throw new Error("LSP source changed");
       const bytes = Buffer.alloc(stat.size + 1);
       const { bytesRead } = await file.read(bytes);
       if (bytesRead !== stat.size) throw new Error("LSP source changed");
@@ -93,7 +98,11 @@ export function createLookup(root: string, signal: AbortSignal) {
     const docs = await snapshot(root, [args.path, ...(args.related ?? [])], deadline);
     deadline.throwIfAborted();
     const hash = createHash("sha256").update(JSON.stringify(args));
-    for (const doc of docs.values()) hash.update(JSON.stringify(doc.path)).update(String(Buffer.byteLength(doc.text)) + ":").update(doc.text);
+    for (const doc of docs.values())
+      hash
+        .update(JSON.stringify(doc.path))
+        .update(String(Buffer.byteLength(doc.text)) + ":")
+        .update(doc.text);
     const key = hash.digest("hex");
     const hit = cache.get(key);
     if (hit) return structuredClone(hit);
@@ -104,7 +113,11 @@ export function createLookup(root: string, signal: AbortSignal) {
   };
 }
 
-async function request(docs: Map<string, SourceDocument>, args: z.output<typeof schema>, deadline: AbortSignal) {
+async function request(
+  docs: Map<string, SourceDocument>,
+  args: z.output<typeof schema>,
+  deadline: AbortSignal,
+) {
   deadline.throwIfAborted();
   const worker = new Worker(new URL("./lsp-worker.ts", import.meta.url));
   try {
@@ -149,13 +162,15 @@ async function request(docs: Map<string, SourceDocument>, args: z.output<typeof 
         reject(error);
       }
     });
-    const locations = (Array.isArray(raw) ? raw : [])
-      .filter((item): item is { path: string; line: number; column: number } =>
-        typeof item === "object" && item !== null &&
+    const locations = (Array.isArray(raw) ? raw : []).filter(
+      (item): item is { path: string; line: number; column: number } =>
+        typeof item === "object" &&
+        item !== null &&
         typeof (item as { path?: unknown }).path === "string" &&
         typeof (item as { line?: unknown }).line === "number" &&
         typeof (item as { column?: unknown }).column === "number" &&
-        docs.has((item as { path: string }).path));
+        docs.has((item as { path: string }).path),
+    );
     return {
       truncated: locations.length > LSP_SCOPE_LIMITS.maxMatches,
       matches: locations.slice(0, LSP_SCOPE_LIMITS.maxMatches),

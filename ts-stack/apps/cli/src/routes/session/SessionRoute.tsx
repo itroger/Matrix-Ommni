@@ -23,7 +23,13 @@ export function SessionRoute() {
 
   return (
     <box width="100%" height="100%" flexDirection="row" backgroundColor={t().bg}>
-      <box flexGrow={1} flexShrink={1} height="100%" flexDirection="column" backgroundColor={t().bg}>
+      <box
+        flexGrow={1}
+        flexShrink={1}
+        height="100%"
+        flexDirection="column"
+        backgroundColor={t().bg}
+      >
         <SessionHeader />
 
         <Transcript />

@@ -1,7 +1,7 @@
-import { render } from "@opentui/solid";
 import { OmniClient, textFromParts } from "@matrix-agent/client-sdk";
-import { loadChatAttachments } from "./attachments.ts";
+import { render } from "@opentui/solid";
 import { App } from "./App.tsx";
+import { loadChatAttachments } from "./attachments.ts";
 import { CLI_VERSION, type CliOptions, parseCliArgs, printHelp } from "./cli-args.ts";
 import { DEFAULT_THEME_ID, THEMES } from "./theme.ts";
 

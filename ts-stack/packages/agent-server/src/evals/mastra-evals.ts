@@ -123,19 +123,10 @@ export class MatrixEvalsEngine {
     this.defaultMetrics = options?.defaultMetrics;
     this.mastra = options?.mastra;
     this.backgroundEnabled = options?.backgroundEnabled ?? true;
-    this.localJudgeMaxConcurrency = Math.max(
-      1,
-      Math.trunc(options?.localJudgeMaxConcurrency ?? 1),
-    );
-    this.localJudgeMinIntervalMs = Math.max(
-      0,
-      Math.trunc(options?.localJudgeMinIntervalMs ?? 0),
-    );
+    this.localJudgeMaxConcurrency = Math.max(1, Math.trunc(options?.localJudgeMaxConcurrency ?? 1));
+    this.localJudgeMinIntervalMs = Math.max(0, Math.trunc(options?.localJudgeMinIntervalMs ?? 0));
     this.judgeMaxInputChars = Math.max(500, Math.trunc(options?.judgeMaxInputChars ?? 6000));
-    this.backgroundMaxLlmMetrics = Math.max(
-      0,
-      Math.trunc(options?.backgroundMaxLlmMetrics ?? 4),
-    );
+    this.backgroundMaxLlmMetrics = Math.max(0, Math.trunc(options?.backgroundMaxLlmMetrics ?? 4));
   }
 
   /** Resource-budget observability for background eval throttling. */
@@ -161,8 +152,7 @@ export class MatrixEvalsEngine {
     }
     this.localJudgeActive += 1;
     try {
-      const waitMs =
-        this.lastLocalJudgeStartedAt + this.localJudgeMinIntervalMs - Date.now();
+      const waitMs = this.lastLocalJudgeStartedAt + this.localJudgeMinIntervalMs - Date.now();
       if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
       this.lastLocalJudgeStartedAt = Date.now();
       this.resourceStats.localJudgeCalls += 1;

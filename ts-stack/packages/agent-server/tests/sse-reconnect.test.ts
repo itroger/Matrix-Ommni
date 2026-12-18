@@ -91,7 +91,9 @@ describe("SSEEventBus reconnect, restart detection, replay expiry, and bounds", 
 
     // Triggering pruneStaleStreams enforces maxActiveStreams
     bus.pruneStaleStreams();
-    const activeCount = ["s-1", "s-2", "s-3"].filter((id) => bus.getActiveStream(id) !== null).length;
+    const activeCount = ["s-1", "s-2", "s-3"].filter(
+      (id) => bus.getActiveStream(id) !== null,
+    ).length;
     expect(activeCount).toBe(2);
 
     // Future timestamp exceeds TTL -> all remaining snapshots pruned

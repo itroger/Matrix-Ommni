@@ -1,23 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import { Hono } from "hono";
 import { Agent } from "@mastra/core/agent";
 import { TokenLimiterProcessor, ToolCallFilter } from "@mastra/core/processors";
 import { InMemoryStore } from "@mastra/core/storage";
 import {
-  MastraVector,
   type CreateIndexParams,
   type DeleteIndexParams,
   type DeleteVectorParams,
   type DeleteVectorsParams,
   type DescribeIndexParams,
   type IndexStats,
+  MastraVector,
   type QueryResult,
   type QueryVectorParams,
   type UpdateVectorParams,
   type UpsertVectorParams,
 } from "@mastra/core/vector";
 import { PgVector } from "@mastra/pg";
-import { EmbeddingProvider, loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
+import {
+  EmbeddingProvider,
+  loadCoreConfig,
+  type MatrixPostgresStore,
+} from "@matrix-agent/core-infra";
+import { Hono } from "hono";
 import {
   MATRIX_WORKING_MEMORY_TEMPLATE,
   MatrixMemoryEngine,
@@ -306,7 +310,9 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       workingMemory: "# User Profile\n- **Name**: Roger\n- **Role**: Principal Engineer",
     });
 
-    const { model, seenPrompts } = createMockLanguageModel(() => "Hello Roger, I remember your context!");
+    const { model, seenPrompts } = createMockLanguageModel(
+      () => "Hello Roger, I remember your context!",
+    );
 
     const agent = new Agent({
       id: "test-chat-agent",
@@ -373,7 +379,8 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       sessionId: "session-alpha",
       kind: "decision",
       sourceMode: "chat",
-      content: "We decided to use PostgreSQL halfvec HNSW index for 2304-dim EmbeddingGemma vectors.",
+      content:
+        "We decided to use PostgreSQL halfvec HNSW index for 2304-dim EmbeddingGemma vectors.",
     });
     await engine.saveContextNote({
       sessionId: "session-beta",
@@ -525,25 +532,30 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
 
   test("token limiter trims history with a denied tool result and forwards the denial intact", async () => {
     const { engine } = createTestEngine();
-    const limiter = engine.buildInputProcessors({ isLocal: true, tokenLimit: 512 })
+    const limiter = engine
+      .buildInputProcessors({ isLocal: true, tokenLimit: 512 })
       .find((processor) => processor instanceof TokenLimiterProcessor)!;
     const denied = {
       role: "tool",
-      content: [{
-        type: "tool-result",
-        toolCallId: "denied-call",
-        toolName: "image.generate",
-        output: { type: "execution-denied", reason: "User declined" },
-      }],
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "denied-call",
+          toolName: "image.generate",
+          output: { type: "execution-denied", reason: "User declined" },
+        },
+      ],
     };
     const call = {
       role: "assistant",
-      content: [{
-        type: "tool-call",
-        toolCallId: "denied-call",
-        toolName: "image.generate",
-        input: {},
-      }],
+      content: [
+        {
+          type: "tool-call",
+          toolCallId: "denied-call",
+          toolName: "image.generate",
+          input: {},
+        },
+      ],
     };
     const user = { role: "user", content: [{ type: "text", text: "Generate an image" }] };
     const result = await limiter.processLLMRequest({
@@ -561,7 +573,8 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
 
   test("token limiter forwards legacy MCP results in a provider-compatible envelope", async () => {
     const { engine } = createTestEngine();
-    const limiter = engine.buildInputProcessors({ isLocal: true })
+    const limiter = engine
+      .buildInputProcessors({ isLocal: true })
       .find((processor) => processor instanceof TokenLimiterProcessor)!;
     const output = { type: "content", content: [{ type: "text", text: "file listed" }] };
     const part = { type: "tool-result", toolCallId: "legacy", toolName: "list", output };
@@ -569,10 +582,12 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
       prompt: [{ role: "tool", content: [part] }],
     } as Parameters<typeof limiter.processLLMRequest>[0]);
 
-    expect(result?.prompt).toEqual([{
-      role: "tool",
-      content: [{ ...part, output: { type: "json", value: output } }],
-    }]);
+    expect(result?.prompt).toEqual([
+      {
+        role: "tool",
+        content: [{ ...part, output: { type: "json", value: output } }],
+      },
+    ]);
     expect(part.output).toBe(output);
   });
 
@@ -584,7 +599,8 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
     });
 
     const { model } = createMockLanguageModel(
-      () => "<observations>\n- Approved Mastra Memory migration with halfvec support.\n</observations>",
+      () =>
+        "<observations>\n- Approved Mastra Memory migration with halfvec support.\n</observations>",
     );
 
     const result = await engine.summarizeThread("thread-to-summarize", { model });
@@ -594,7 +610,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
   test("MatrixPgVector automatically selects halfvec when dimension > 2000", async () => {
     const captured: Array<Record<string, unknown>> = [];
     const originalCreateIndex = PgVector.prototype.createIndex;
-    PgVector.prototype.createIndex = async function (params: any) {
+    PgVector.prototype.createIndex = async (params: any) => {
       captured.push(params);
     };
 
@@ -777,7 +793,7 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
   test("MatrixPgVector honors explicit vectorType while defaulting >2000 dims to halfvec", async () => {
     const captured: Array<{ indexName: string; dimension: number; vectorType?: string }> = [];
     const originalCreateIndex = PgVector.prototype.createIndex;
-    PgVector.prototype.createIndex = async function (params: any) {
+    PgVector.prototype.createIndex = async (params: any) => {
       captured.push(params);
     };
     try {
@@ -785,8 +801,16 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
         id: "test-pg-vec-explicit",
         connectionString: "postgresql://localhost:5432/matrix_test",
       });
-      await vec.createIndex({ indexName: "idx_explicit_halfvec", dimension: 1536, vectorType: "halfvec" });
-      await vec.createIndex({ indexName: "idx_explicit_vector", dimension: 2304, vectorType: "vector" });
+      await vec.createIndex({
+        indexName: "idx_explicit_halfvec",
+        dimension: 1536,
+        vectorType: "halfvec",
+      });
+      await vec.createIndex({
+        indexName: "idx_explicit_vector",
+        dimension: 2304,
+        vectorType: "vector",
+      });
       await vec.createIndex({ indexName: "idx_auto_halfvec", dimension: 2304 });
       await vec.disconnect().catch(() => {});
     } finally {
@@ -814,18 +838,38 @@ describe("MatrixMemoryEngine (@mastra/memory + @mastra/pg + Processors)", () => 
         content: [
           { type: "tool-call", toolCallId: "tc-legacy", toolName: "apple_notes_list", input: {} },
           { type: "tool-call", toolCallId: "tc-v2", toolName: "git_status", input: {} },
-          { type: "tool-call", toolCallId: "tc-denied", toolName: "shell_exec", input: { cmd: "rm -rf /tmp/x" } },
+          {
+            type: "tool-call",
+            toolCallId: "tc-denied",
+            toolName: "shell_exec",
+            input: { cmd: "rm -rf /tmp/x" },
+          },
         ],
       },
       {
         role: "tool",
         content: [
           // Legacy unwrapped MCP output (raw object without { type, value } envelope)
-          { type: "tool-result", toolCallId: "tc-legacy", toolName: "apple_notes_list", output: { notes: ["A", "B"] } },
+          {
+            type: "tool-result",
+            toolCallId: "tc-legacy",
+            toolName: "apple_notes_list",
+            output: { notes: ["A", "B"] },
+          },
           // Standard V2 json output
-          { type: "tool-result", toolCallId: "tc-v2", toolName: "git_status", output: { type: "json", value: { clean: true } } },
+          {
+            type: "tool-result",
+            toolCallId: "tc-v2",
+            toolName: "git_status",
+            output: { type: "json", value: { clean: true } },
+          },
           // V3 execution-denied output (would throw in native @mastra/core@1.89.0 TokenLimiterProcessor)
-          { type: "tool-result", toolCallId: "tc-denied", toolName: "shell_exec", output: deniedOutput },
+          {
+            type: "tool-result",
+            toolCallId: "tc-denied",
+            toolName: "shell_exec",
+            output: deniedOutput,
+          },
         ],
       },
       {

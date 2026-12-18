@@ -12,7 +12,6 @@
  */
 
 import { readFileSync } from "node:fs";
-import { loadCoreConfig } from "../packages/core-infra/src/index.ts";
 import {
   evaluateLocalModelCase,
   loadLocalModelEvalSuite,
@@ -20,6 +19,7 @@ import {
   type ModelResponseRecord,
   summarizeLocalModelResults,
 } from "../packages/agent-server/src/evals/local-quality-suites.ts";
+import { loadCoreConfig } from "../packages/core-infra/src/index.ts";
 
 function parseArgs(argv: string[]) {
   const outputsIndex = argv.indexOf("--outputs");
@@ -63,7 +63,11 @@ async function callLocalModel(args: {
       signal: AbortSignal.timeout(120_000),
     });
     if (!response.ok) {
-      return { text: "", error: `HTTP ${response.status}`, latencyMs: performance.now() - startedAt };
+      return {
+        text: "",
+        error: `HTTP ${response.status}`,
+        latencyMs: performance.now() - startedAt,
+      };
     }
     const payload = (await response.json()) as {
       choices?: Array<{
@@ -135,9 +139,13 @@ async function main() {
     if (args.json) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`Local model suite (${suite.name}): ${summary.passed}/${summary.total} passed (${summary.passRate})`);
+      console.log(
+        `Local model suite (${suite.name}): ${summary.passed}/${summary.total} passed (${summary.passRate})`,
+      );
       for (const result of results) {
-        console.log(`- [${result.passed ? "PASS" : "FAIL"}] ${result.id} (${result.category}) score=${result.score}`);
+        console.log(
+          `- [${result.passed ? "PASS" : "FAIL"}] ${result.id} (${result.category}) score=${result.score}`,
+        );
         if (!result.passed) {
           for (const criterion of result.criteria.filter((c) => !c.passed)) {
             console.log(`    ${criterion.name}: ${criterion.detail ?? "failed"}`);
@@ -195,7 +203,9 @@ async function main() {
   if (args.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`Validated ${suite.name}: ${report.caseCount} cases across ${Object.keys(categoryCounts).length} categories.`);
+    console.log(
+      `Validated ${suite.name}: ${report.caseCount} cases across ${Object.keys(categoryCounts).length} categories.`,
+    );
   }
 }
 

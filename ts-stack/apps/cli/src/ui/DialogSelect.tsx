@@ -357,7 +357,7 @@ export function DialogSelect<T = unknown>(props: DialogSelectProps<T>) {
                 const active = () => cursor() === flatIdx;
                 const rightText = () =>
                   isFlattened()
-                    ? item.searchFooter ?? item.category ?? item.rightBadge
+                    ? (item.searchFooter ?? item.category ?? item.rightBadge)
                     : item.rightBadge;
 
                 return (
@@ -381,11 +381,7 @@ export function DialogSelect<T = unknown>(props: DialogSelectProps<T>) {
                   >
                     <box flexDirection="row" alignItems="center" gap={1} flexShrink={1}>
                       <Show when={Boolean(item.current)}>
-                        <text
-                          fg={active() ? t().bg : t().primary}
-                          wrapMode="none"
-                          flexShrink={0}
-                        >
+                        <text fg={active() ? t().bg : t().primary} wrapMode="none" flexShrink={0}>
                           ●
                         </text>
                       </Show>

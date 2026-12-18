@@ -9,11 +9,7 @@ const MATRIX_LOGO = [
   "▀   ▀  ▀  ▀    ▀    ▀  ▀  ▀▀▀  ▀ ▀",
 ];
 
-const COMPACT_LOGO = [
-  "█▀▄▀█",
-  "█ ▀ █",
-  "▀   ▀",
-];
+const COMPACT_LOGO = ["█▀▄▀█", "█ ▀ █", "▀   ▀"];
 
 export function Logo() {
   const app = useApp();

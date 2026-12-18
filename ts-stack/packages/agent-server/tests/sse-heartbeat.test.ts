@@ -17,9 +17,7 @@ function requestHeaders(extra: Record<string, string> = {}): Record<string, stri
 }
 
 function frameData(frame: string): Record<string, unknown> | null {
-  const dataLine = frame
-    .split("\n")
-    .find((line) => line.startsWith("data:"));
+  const dataLine = frame.split("\n").find((line) => line.startsWith("data:"));
   if (!dataLine) return null;
   try {
     return JSON.parse(dataLine.slice(5).trim()) as Record<string, unknown>;
@@ -91,13 +89,15 @@ describe("SSE heartbeat frames", () => {
 
       expect(replayedFrame).toContain(`id: ${missed.eventId}`);
       expect(replayedFrame).toContain("event: message.started");
-      expect(JSON.parse(
-        replayedFrame
-          .split("\n")
-          .find((line) => line.startsWith("data:"))!
-          .slice(5)
-          .trim(),
-      )).toMatchObject({ eventId: missed.eventId, sessionId });
+      expect(
+        JSON.parse(
+          replayedFrame
+            .split("\n")
+            .find((line) => line.startsWith("data:"))!
+            .slice(5)
+            .trim(),
+        ),
+      ).toMatchObject({ eventId: missed.eventId, sessionId });
 
       await resumedReader.cancel();
     } finally {

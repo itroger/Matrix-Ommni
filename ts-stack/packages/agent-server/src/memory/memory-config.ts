@@ -1,8 +1,8 @@
+import type { ObservationalMemoryOptions } from "@mastra/core/memory";
 import { type InputProcessorOrWorkflow, ToolCallFilter } from "@mastra/core/processors";
 import { Memory } from "@mastra/memory";
 import { PostgresStore } from "@mastra/pg";
 import type { CoreConfig, EmbeddingProvider, MatrixPostgresStore } from "@matrix-agent/core-infra";
-import type { ObservationalMemoryOptions } from "@mastra/core/memory";
 import { MatrixTokenLimiter } from "../mastra/compat/token-limiter.ts";
 import {
   DEFAULT_FILTERED_TOOLS,

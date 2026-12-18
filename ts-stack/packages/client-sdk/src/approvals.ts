@@ -1,5 +1,5 @@
 import type { ApprovalDecisionRequest, ApprovalRequest } from "@matrix-agent/shared-types";
-import { MATRIX_API, requestJson, type OmniHttpContext } from "./http.ts";
+import { MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
 
 export async function listPendingApprovals(
   ctx: OmniHttpContext,

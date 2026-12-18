@@ -86,9 +86,30 @@ describe("RAG hybrid retrieval (vector + lexical/code/path RRF)", () => {
   });
 
   test("deduplicates near-identical chunks from the same document", () => {
-    const dupA = makeHit("dup-1", "src/a.ts", "a.ts", "export function enqueueDurable() {}", 0.85, "doc-a");
-    const dupB = makeHit("dup-2", "src/a.ts", "a.ts", "export function enqueueDurable() {}", 0.84, "doc-a");
-    const other = makeHit("other-1", "src/b.ts", "b.ts", "export function listSessions() {}", 0.72, "doc-b");
+    const dupA = makeHit(
+      "dup-1",
+      "src/a.ts",
+      "a.ts",
+      "export function enqueueDurable() {}",
+      0.85,
+      "doc-a",
+    );
+    const dupB = makeHit(
+      "dup-2",
+      "src/a.ts",
+      "a.ts",
+      "export function enqueueDurable() {}",
+      0.84,
+      "doc-a",
+    );
+    const other = makeHit(
+      "other-1",
+      "src/b.ts",
+      "b.ts",
+      "export function listSessions() {}",
+      0.72,
+      "doc-b",
+    );
 
     const fused = fuseVectorAndLexicalRRF([dupA, dupB, other], "enqueueDurable");
     expect(fused.map((r) => r.chunkId)).toEqual(["dup-1", "other-1"]);

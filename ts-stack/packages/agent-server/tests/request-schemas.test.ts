@@ -14,8 +14,12 @@ import {
 describe("Request schema bounds (resource-exhaustion guards)", () => {
   test("RagIngestRequestSchema bounds maxFiles, chunkSize and overlap", () => {
     expect(
-      RagIngestRequestSchema.safeParse({ path: "/tmp", maxFiles: 100, chunkSize: 700, overlap: 100 })
-        .success,
+      RagIngestRequestSchema.safeParse({
+        path: "/tmp",
+        maxFiles: 100,
+        chunkSize: 700,
+        overlap: 100,
+      }).success,
     ).toBe(true);
 
     // Unbounded values that could exhaust local resources must be rejected.
@@ -51,12 +55,8 @@ describe("Request schema bounds (resource-exhaustion guards)", () => {
     expect(RagQueryRequestSchema.safeParse({ query: "q", topK: 31 }).success).toBe(false);
     expect(RagQueryRequestSchema.safeParse({ query: "q", topK: 0 }).success).toBe(false);
     expect(RagQueryRequestSchema.safeParse({ query: "q", topK: 30 }).success).toBe(true);
-    expect(RagQueryRequestSchema.safeParse({ query: "q", minSimilarity: 1.5 }).success).toBe(
-      false,
-    );
-    expect(RagQueryRequestSchema.safeParse({ query: "q", minSimilarity: 0.08 }).success).toBe(
-      true,
-    );
+    expect(RagQueryRequestSchema.safeParse({ query: "q", minSimilarity: 1.5 }).success).toBe(false);
+    expect(RagQueryRequestSchema.safeParse({ query: "q", minSimilarity: 0.08 }).success).toBe(true);
     expect(RagQueryRequestSchema.safeParse({ query: "" }).success).toBe(false);
   });
 
@@ -90,17 +90,17 @@ describe("Request schema bounds (resource-exhaustion guards)", () => {
   test("EvalsRunRequestSchema requires bounded input and output", () => {
     expect(EvalsRunRequestSchema.safeParse({ input: "q", output: "a" }).success).toBe(true);
     expect(EvalsRunRequestSchema.safeParse({ input: "q" }).success).toBe(false);
-    expect(EvalsRunRequestSchema.safeParse({ input: "x".repeat(20_001), output: "a" }).success).toBe(
-      false,
-    );
+    expect(
+      EvalsRunRequestSchema.safeParse({ input: "x".repeat(20_001), output: "a" }).success,
+    ).toBe(false);
   });
 
   test("UpsertWorkingMemoryRequestSchema rejects blank and oversized content", () => {
     expect(UpsertWorkingMemoryRequestSchema.safeParse({ content: "note" }).success).toBe(true);
     expect(UpsertWorkingMemoryRequestSchema.safeParse({ content: "   " }).success).toBe(false);
-    expect(UpsertWorkingMemoryRequestSchema.safeParse({ content: "x".repeat(50_001) }).success).toBe(
-      false,
-    );
+    expect(
+      UpsertWorkingMemoryRequestSchema.safeParse({ content: "x".repeat(50_001) }).success,
+    ).toBe(false);
   });
 
   test("UpdateSessionRequestSchema trims and bounds the title", () => {

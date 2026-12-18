@@ -1,8 +1,5 @@
 import type { MastraClient } from "@mastra/client-js";
-import type {
-  AgentNetworkRunResult,
-  OmniSSEEvent,
-} from "@matrix-agent/shared-types";
+import type { AgentNetworkRunResult, OmniSSEEvent } from "@matrix-agent/shared-types";
 import { OmniSSEEventSchema } from "@matrix-agent/shared-types";
 import { MATRIX_API, type OmniHttpContext } from "./http.ts";
 import { MastraRequestContext } from "./mastra-client.ts";
@@ -22,9 +19,7 @@ export interface SubscribeEventsHandlers {
   onResyncRequired?: (reason: "server_restarted" | "replay_window_expired") => void;
 }
 
-type NetworkStreamResponse = Awaited<
-  ReturnType<ReturnType<MastraClient["getAgent"]>["network"]>
->;
+type NetworkStreamResponse = Awaited<ReturnType<ReturnType<MastraClient["getAgent"]>["network"]>>;
 
 /** Native Mastra network stream chunk emitted by `agent.network()`. */
 export type MastraNetworkChunk = Parameters<
@@ -38,10 +33,7 @@ export interface AgentNetworkStreamResult {
   durationMs: number;
   finalAnswer: string;
   delegatedAgents: string[];
-  interactionHistory: Record<
-    string,
-    Array<{ input: string; output: string; timestamp: string }>
-  >;
+  interactionHistory: Record<string, Array<{ input: string; output: string; timestamp: string }>>;
   interactionSummary: string;
   evaluation?: AgentNetworkRunResult["evaluation"];
 }
@@ -75,9 +67,7 @@ function getNestedAgentChunk(
   const inner = asRecord(outer.payload);
   if (!inner) return null;
   const innerType =
-    typeof inner.type === "string"
-      ? inner.type
-      : outer.type.slice("agent-execution-event-".length);
+    typeof inner.type === "string" ? inner.type : outer.type.slice("agent-execution-event-".length);
   const payload = asRecord(inner.payload) ?? inner;
   return { type: innerType, payload };
 }
@@ -140,14 +130,11 @@ export async function streamNetworkTask(
         if (outer.type === "routing-agent-text-delta") {
           if (typeof payload.text === "string") routingText += payload.text;
         } else if (outer.type === "agent-execution-start") {
-          const agentId =
-            typeof payload.agentId === "string" ? payload.agentId : "unknown-agent";
+          const agentId = typeof payload.agentId === "string" ? payload.agentId : "unknown-agent";
           const stepId = typeof payload.runId === "string" ? payload.runId : "";
           const args = asRecord(payload.args);
           const key = stepId || `${agentId}-${Date.now()}`;
-          const inputPayload = serializePayload(
-            args?.prompt ?? args?.task ?? args ?? {},
-          );
+          const inputPayload = serializePayload(args?.prompt ?? args?.task ?? args ?? {});
           runningAgents.set(key, { agentId, input: inputPayload });
           if (stepId) agentByStep.set(stepId, key);
         } else if (outer.type === "agent-execution-end") {

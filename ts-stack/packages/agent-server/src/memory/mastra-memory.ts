@@ -256,8 +256,7 @@ export class MatrixMemoryEngine {
     importance?: number;
     metadata?: Record<string, unknown>;
   }): Promise<{ id: string; threadId: string }> {
-    const threadId =
-      input.threadId ?? input.sessionId ?? DEFAULT_WORKING_MEMORY_THREAD_ID;
+    const threadId = input.threadId ?? input.sessionId ?? DEFAULT_WORKING_MEMORY_THREAD_ID;
     await this.ensureThread(threadId, this.resourceId);
     const id = input.id ?? crypto.randomUUID();
     const kind = input.kind ?? "fact";
@@ -485,5 +484,4 @@ export class MatrixMemoryEngine {
       trackedEvents: this.omEvents.getSnapshot().totalEvents,
     });
   }
-
 }

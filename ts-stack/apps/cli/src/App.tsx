@@ -1,5 +1,5 @@
-import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import type { OmniClient } from "@matrix-agent/client-sdk";
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { Match, onCleanup, onMount, Switch } from "solid-js";
 import type { CliOptions } from "./cli-args.ts";
 import { Dialogs } from "./components/Dialogs.tsx";

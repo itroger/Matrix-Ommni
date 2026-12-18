@@ -32,7 +32,6 @@ export function SessionHeader() {
     return t().textMuted;
   });
 
-
   return (
     <box
       width="100%"
@@ -64,7 +63,6 @@ export function SessionHeader() {
             <Tone fg={t().textDim}>({usage().percent.toFixed(0)}%)</Tone>
           </text>
         </Show>
-
 
         <box
           onMouseDown={() => app.toggleSidebar()}

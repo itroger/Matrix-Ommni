@@ -1,5 +1,5 @@
-import { SyntaxStyle, type CliRenderer } from "@opentui/core";
 import type { InteractionMode } from "@matrix-agent/shared-types";
+import { type CliRenderer, SyntaxStyle } from "@opentui/core";
 
 export interface ThemePalette {
   id: string;

@@ -73,8 +73,7 @@ export const MASTRA_COMPAT_MODULES: readonly MastraCompatModule[] = [
       "Matrix observability exposes native scoreTraces batch scoring for captured agent traces from its unified Mastra runtime.",
     obsoleteWhen:
       "Mastra exposes a public API to register/query internal scoring workflows or registers the batch workflow itself.",
-    tests:
-      "tests/mastra-upgrade-compat.test.ts, tests/mastra-observability.test.ts.",
+    tests: "tests/mastra-upgrade-compat.test.ts, tests/mastra-observability.test.ts.",
   },
 ] as const;
 

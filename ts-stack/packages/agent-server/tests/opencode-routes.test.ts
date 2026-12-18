@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Hono } from "hono";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
-import type { Session, SessionCommandRequest, SessionSkillRequest } from "@matrix-agent/shared-types";
+import type {
+  Session,
+  SessionCommandRequest,
+  SessionSkillRequest,
+} from "@matrix-agent/shared-types";
+import { Hono } from "hono";
 import type { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 import { registerOpenCodeRoutes } from "../src/routes/opencode-routes.ts";
+import type { TurnIntent } from "../src/turns/intent.ts";
 import { SessionTurnQueue } from "../src/turns/turn-queue.ts";
 
 describe("OpenCode HTTP routes", () => {
@@ -70,10 +75,31 @@ describe("OpenCode HTTP routes", () => {
     const skillActivateCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
     const skillResumeCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
 
+    let messageSeq = 0;
     const store = {
       getSession: async (id: string) => sessions.get(id) ?? null,
       appendMessage: async (msg: Record<string, unknown>) => {
-        appendedMessages.push(msg);
+        messageSeq += 1;
+        const stored = { id: `msg-${messageSeq}`, ...msg };
+        appendedMessages.push(stored);
+        return stored;
+      },
+      updateMessageMetadata: async (messageId: string, patch: Record<string, unknown>) => {
+        const found = appendedMessages.find((msg) => msg.id === messageId);
+        if (found) {
+          found.metadata = { ...((found.metadata as Record<string, unknown>) ?? {}), ...patch };
+        }
+        return found ?? null;
+      },
+      deleteMessagesByIds: async (sessionId: string, ids: string[]) => {
+        const idSet = new Set(ids);
+        for (let i = appendedMessages.length - 1; i >= 0; i -= 1) {
+          const msg = appendedMessages[i]!;
+          if (msg.sessionId === sessionId && idSet.has(String(msg.id))) {
+            appendedMessages.splice(i, 1);
+          }
+        }
+        return ids.length;
       },
     } as unknown as MatrixPostgresStore;
 
@@ -139,10 +165,85 @@ describe("OpenCode HTTP routes", () => {
       },
     } as unknown as OpenCodeV2Engine;
 
+    const persistIntentMessage = async (
+      session: Session,
+      intent: TurnIntent,
+      turnId: string,
+      turnState: "queued" | "running",
+      enqueuedAt?: string,
+    ) => {
+      const commandIntent =
+        intent.kind === "opencode.command"
+          ? intent
+          : intent.kind === "opencode.skill"
+            ? intent
+            : null;
+      const metadata =
+        commandIntent?.kind === "opencode.command"
+          ? {
+              engine: "opencode",
+              executionScope: "persistent",
+              turnId,
+              turnState,
+              ...(enqueuedAt ? { enqueuedAt } : {}),
+              opencodeCommand: {
+                name: commandIntent.command.name,
+                text: commandIntent.command.text,
+              },
+              turnIntent: commandIntent,
+            }
+          : commandIntent?.kind === "opencode.skill"
+            ? {
+                engine: "opencode",
+                executionScope: "persistent",
+                turnId,
+                turnState,
+                ...(enqueuedAt ? { enqueuedAt } : {}),
+                opencodeSkill: { id: commandIntent.skill.id, resume: true },
+                turnIntent: commandIntent,
+              }
+            : {
+                engine: "mastra",
+                turnId,
+                turnState,
+                ...(enqueuedAt ? { enqueuedAt } : {}),
+                turnIntent: intent,
+              };
+      const stored = await store.appendMessage({
+        sessionId: session.id,
+        role: "user",
+        mode: commandIntent ? "code" : "chat",
+        platform: intent.platform,
+        content: intent.content,
+        metadata,
+      });
+      return stored?.id;
+    };
+
     const turns = new SessionTurnQueue({
       getSession: (id) => store.getSession(id),
-      appendUserMessage: async () => {},
-      runTurn: async () => {},
+      appendUserMessage: async (session, intent, turnId) => {
+        await persistIntentMessage(session, intent, turnId, "running");
+      },
+      persistQueuedMessage: async (session, intent, turnId, _clientRequestId, options) => ({
+        id: await persistIntentMessage(session, intent, turnId, "queued", options?.enqueuedAt),
+      }),
+      markTurnState: async (messageId, state, extraMetadata) => {
+        await store.updateMessageMetadata(messageId, {
+          turnState: state,
+          ...(extraMetadata ?? {}),
+        });
+      },
+      dropQueuedMessages: async (sessionId, messageIds) => {
+        await store.deleteMessagesByIds(sessionId, messageIds);
+      },
+      runTurn: async (session, intent, assistantMessageId, signal) => {
+        if (intent.kind === "opencode.command") {
+          await opencodeEngine.handleCommand(session, intent.command, assistantMessageId, signal);
+        } else if (intent.kind === "opencode.skill") {
+          await opencodeEngine.handleSkillResume(session, intent.skill, assistantMessageId, signal);
+        }
+      },
       onTurnError: () => {},
       onSessionIdle: () => {},
     });
@@ -185,7 +286,11 @@ describe("OpenCode HTTP routes", () => {
 
   test("global disable blocks discovery and native execution before enqueue", async () => {
     const { app, appendedMessages } = buildTestApp({ OPENCODE_ENABLED: "false" });
-    for (const path of ["opencode/commands", "sessions/code-sess/command", "sessions/code-sess/skill"]) {
+    for (const path of [
+      "opencode/commands",
+      "sessions/code-sess/command",
+      "sessions/code-sess/skill",
+    ]) {
       const result = await app.request("/api/mastra/matrix/" + path, {
         method: path.startsWith("sessions") ? "POST" : "GET",
       });
@@ -198,9 +303,9 @@ describe("OpenCode HTTP routes", () => {
     const { requestJson } = buildTestApp();
     const ws = encodeURIComponent(workspaceDir);
 
-    const { commands } = await requestJson<{ commands: Array<{ name: string; description: string }> }>(
-      `opencode/commands?workspace=${ws}`,
-    );
+    const { commands } = await requestJson<{
+      commands: Array<{ name: string; description: string }>;
+    }>(`opencode/commands?workspace=${ws}`);
     expect(commands).toEqual([{ name: "review", description: "Code review" }]);
 
     const { skills } = await requestJson<{ skills: Array<{ id: string }> }>(
@@ -220,14 +325,14 @@ describe("OpenCode HTTP routes", () => {
     expect(references).toHaveLength(1);
     expect(references[0]!.name).toBe("spec");
 
-    const { entries: found } = await requestJson<{ entries: Array<{ path: string; type: string }> }>(
-      `opencode/fs/find?query=index&type=file&limit=10&workspace=${ws}`,
-    );
+    const { entries: found } = await requestJson<{
+      entries: Array<{ path: string; type: string }>;
+    }>(`opencode/fs/find?query=index&type=file&limit=10&workspace=${ws}`);
     expect(found).toEqual([{ path: "index.ts", type: "file" }]);
 
-    const { entries: listed } = await requestJson<{ entries: Array<{ path: string; type: string }> }>(
-      `opencode/fs/list?path=.&workspace=${ws}`,
-    );
+    const { entries: listed } = await requestJson<{
+      entries: Array<{ path: string; type: string }>;
+    }>(`opencode/fs/list?path=.&workspace=${ws}`);
     expect(listed).toEqual([
       { path: "README.md", type: "file" },
       { path: "src", type: "directory" },
@@ -256,23 +361,40 @@ describe("OpenCode HTTP routes", () => {
     const { app } = buildTestApp();
 
     const outsideQs = `workspace=${encodeURIComponent(outsideDir)}`;
-    expect((await app.request(`/api/mastra/matrix/opencode/commands?${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/commands?${outsideQs}`)).status).toBe(
+      403,
+    );
     expect((await app.request(`/api/mastra/matrix/opencode/skills?${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/mastra/matrix/opencode/references?${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/mastra/matrix/opencode/fs/find?query=a&${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/mastra/matrix/opencode/fs/list?${outsideQs}`)).status).toBe(403);
-    expect((await app.request(`/api/mastra/matrix/opencode/fs/read?path=README.md&${outsideQs}`)).status).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/references?${outsideQs}`)).status).toBe(
+      403,
+    );
+    expect(
+      (await app.request(`/api/mastra/matrix/opencode/fs/find?query=a&${outsideQs}`)).status,
+    ).toBe(403);
+    expect((await app.request(`/api/mastra/matrix/opencode/fs/list?${outsideQs}`)).status).toBe(
+      403,
+    );
+    expect(
+      (await app.request(`/api/mastra/matrix/opencode/fs/read?path=README.md&${outsideQs}`)).status,
+    ).toBe(403);
 
     // Path traversal blocked on fs/list, fs/read, fs/write, and skills/:id/file
-    expect((await app.request("/api/mastra/matrix/opencode/fs/list?path=../../outside")).status).toBe(403);
-    expect((await app.request("/api/mastra/matrix/opencode/fs/read?path=../../outside/a.txt")).status).toBe(403);
     expect(
-      (await app.request("/api/mastra/matrix/opencode/skills/skill-1/file?path=../secret.txt")).status,
+      (await app.request("/api/mastra/matrix/opencode/fs/list?path=../../outside")).status,
+    ).toBe(403);
+    expect(
+      (await app.request("/api/mastra/matrix/opencode/fs/read?path=../../outside/a.txt")).status,
+    ).toBe(403);
+    expect(
+      (await app.request("/api/mastra/matrix/opencode/skills/skill-1/file?path=../secret.txt"))
+        .status,
     ).toBe(403);
 
     // Sensitive files (.env) blocked on read & write
     expect((await app.request("/api/mastra/matrix/opencode/fs/read?path=.env")).status).toBe(403);
-    expect((await app.request("/api/mastra/matrix/opencode/skills/skill-1/file?path=.env")).status).toBe(403);
+    expect(
+      (await app.request("/api/mastra/matrix/opencode/skills/skill-1/file?path=.env")).status,
+    ).toBe(403);
     expect(
       (
         await app.request("/api/mastra/matrix/opencode/fs/write", {
@@ -290,7 +412,9 @@ describe("OpenCode HTTP routes", () => {
 
     // Validation errors
     expect((await app.request("/api/mastra/matrix/opencode/fs/find")).status).toBe(400);
-    expect((await app.request("/api/mastra/matrix/opencode/fs/find?query=a&limit=999")).status).toBe(400);
+    expect(
+      (await app.request("/api/mastra/matrix/opencode/fs/find?query=a&limit=999")).status,
+    ).toBe(400);
     expect((await app.request("/api/mastra/matrix/opencode/fs/read")).status).toBe(400);
   });
 
@@ -345,7 +469,9 @@ describe("OpenCode HTTP routes", () => {
     });
     expect(missingSession.status).toBe(400);
 
-    const failed = buildTestApp(undefined, { writeError: new Error("OpenCode remote write failed") });
+    const failed = buildTestApp(undefined, {
+      writeError: new Error("OpenCode remote write failed"),
+    });
     const failedRes = await failed.app.request("/api/mastra/matrix/opencode/fs/write", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -357,8 +483,14 @@ describe("OpenCode HTTP routes", () => {
   });
 
   test("dispatches session.command and session.skill (immediate & resume) on Code sessions", async () => {
-    const { app, requestJson, appendedMessages, commandCalls, skillActivateCalls, skillResumeCalls } =
-      buildTestApp();
+    const {
+      app,
+      requestJson,
+      appendedMessages,
+      commandCalls,
+      skillActivateCalls,
+      skillResumeCalls,
+    } = buildTestApp();
 
     expect(
       (
@@ -391,18 +523,20 @@ describe("OpenCode HTTP routes", () => {
     ).toBe(404);
 
     // session.command strips leading slash and runs via turn queue
-    const cmdRes = await requestJson<{ accepted: boolean; mode: string; command: string; messageId: string }>(
-      "sessions/code-sess/command",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: "/review",
-          text: "src/app.ts",
-          platform: "web",
-        }),
-      },
-    );
+    const cmdRes = await requestJson<{
+      accepted: boolean;
+      mode: string;
+      command: string;
+      messageId: string;
+    }>("sessions/code-sess/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "/review",
+        text: "src/app.ts",
+        platform: "web",
+      }),
+    });
     expect(cmdRes.accepted).toBe(true);
     expect(cmdRes.mode).toBe("code");
     expect(cmdRes.command).toBe("review");
@@ -412,7 +546,9 @@ describe("OpenCode HTTP routes", () => {
     expect(commandCalls[0]!.input.name).toBe("review");
     expect(commandCalls[0]!.input.text).toBe("src/app.ts");
     expect(appendedMessages[0]!.metadata).toMatchObject({
-      engine: "opencode", executionScope: "persistent", turnId: cmdRes.messageId,
+      engine: "opencode",
+      executionScope: "persistent",
+      turnId: cmdRes.messageId,
     });
     expect(appendedMessages[0]!.content).toBe("/review src/app.ts");
 
@@ -434,18 +570,19 @@ describe("OpenCode HTTP routes", () => {
     expect(skillActivateCalls).toHaveLength(1);
 
     // session.skill with resume: true enqueues a resumed turn
-    const resumeRes = await requestJson<{ activated: boolean; accepted: boolean; messageId: string }>(
-      "sessions/code-sess/skill",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: "skill-1",
-          resume: true,
-          platform: "web",
-        }),
-      },
-    );
+    const resumeRes = await requestJson<{
+      activated: boolean;
+      accepted: boolean;
+      messageId: string;
+    }>("sessions/code-sess/skill", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "skill-1",
+        resume: true,
+        platform: "web",
+      }),
+    });
     expect(resumeRes.activated).toBe(true);
     expect(resumeRes.accepted).toBe(true);
     expect(resumeRes.messageId).toBeTruthy();
@@ -461,9 +598,9 @@ describe("OpenCode HTTP routes", () => {
       OPENCODE_DELEGATION: "off",
     });
 
-    const { commands } = await requestJson<{ commands: Array<{ name: string; description: string }> }>(
-      `opencode/commands?workspace=${encodeURIComponent(workspaceDir)}`,
-    );
+    const { commands } = await requestJson<{
+      commands: Array<{ name: string; description: string }>;
+    }>(`opencode/commands?workspace=${encodeURIComponent(workspaceDir)}`);
     expect(commands).toEqual([{ name: "review", description: "Code review" }]);
 
     const cmdRes = await requestJson<{ accepted: boolean }>("sessions/code-sess/command", {

@@ -124,11 +124,7 @@ describe("reconcileTurn", () => {
     });
 
     expect(result.authoritative).toBe(true);
-    expect(result.parts.map((part) => part.kind)).toEqual([
-      "reasoning",
-      "text",
-      "tool",
-    ]);
+    expect(result.parts.map((part) => part.kind)).toEqual(["reasoning", "text", "tool"]);
     expect(result.text).toBe("intermediate");
     expect(result.reasoning).toBe("step one");
     expect(result.finish).toBe("error");

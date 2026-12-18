@@ -6,9 +6,9 @@ import { SpanType } from "@mastra/core/observability";
 import { InMemoryStore } from "@mastra/core/storage";
 import { createTool } from "@mastra/core/tools";
 import { SensitiveDataFilter } from "@mastra/observability";
+import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { Hono } from "hono";
 import { z } from "zod";
-import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import { MatrixEvalsEngine } from "../src/evals/mastra-evals.ts";
 import { createUnifiedMastra, registerScorersOnMastra } from "../src/mastra/hub.ts";
 import { mountMastraStudioAndAdapter } from "../src/mastra/studio.ts";
@@ -120,7 +120,9 @@ describe("Mastra v1 native Observability (@mastra/observability, MastraStorageEx
       id: "obs-test-agent",
       name: "Observability Test Agent",
       instructions: "Respond concisely with valid Markdown.",
-      model: createMockLanguageModel("Here is a concise answer:\n```ts\nconst ok = true;\n```") as never,
+      model: createMockLanguageModel(
+        "Here is a concise answer:\n```ts\nconst ok = true;\n```",
+      ) as never,
       tools: { echoTool },
     });
 

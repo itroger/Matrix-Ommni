@@ -198,9 +198,7 @@ export class ImageGenProvider {
       "imagegen:upsample",
       async () => {
         const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
-        const combinedSignal = signal
-          ? AbortSignal.any([signal, timeoutSignal])
-          : timeoutSignal;
+        const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
         let response: Response;
         try {
           response = await fetch(`${this.baseUrl}/v1/images/upsample`, {
@@ -233,11 +231,7 @@ export class ImageGenProvider {
     );
   }
 
-  private runGuarded<T>(
-    label: string,
-    fn: () => Promise<T>,
-    signal?: AbortSignal,
-  ): Promise<T> {
+  private runGuarded<T>(label: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (!this.isLocalEndpoint || !this.mlxQueue) {
       return fn();
     }

@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  extractModelMetadata,
-  toOpencodeCapabilities,
-} from "../src/engines/model-metadata.ts";
+import { extractModelMetadata, toOpencodeCapabilities } from "../src/engines/model-metadata.ts";
 
 describe("provider model metadata", () => {
   test("extracts DeepSeek-style context, output and modalities", () => {

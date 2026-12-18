@@ -1,5 +1,11 @@
 import type { ConnectionState } from "@matrix-agent/client-sdk";
-import { ChatIcon, MatrixLogoIcon, PencilIcon, TerminalIcon, XIcon } from "@matrix-agent/markdown-renderer";
+import {
+  ChatIcon,
+  MatrixLogoIcon,
+  PencilIcon,
+  TerminalIcon,
+  XIcon,
+} from "@matrix-agent/markdown-renderer";
 import type { OmniHealthStatus, Session } from "@matrix-agent/shared-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
@@ -133,7 +139,6 @@ export function Sidebar({
     await onRenameSession(session.id, trimmed);
   };
 
-
   const groupedSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = sessions.filter((s) => {
@@ -168,9 +173,7 @@ export function Sidebar({
       <div className="flex min-h-13 shrink-0 items-center justify-between px-3.5 pt-[env(safe-area-inset-top)]">
         <div className="flex items-center gap-2">
           <MatrixLogoIcon className="h-5 w-5 shrink-0 text-ink" />
-          <span className="font-mono text-xs font-semibold tracking-[0.2em] text-ink">
-            MATRIX
-          </span>
+          <span className="font-mono text-xs font-semibold tracking-[0.2em] text-ink">MATRIX</span>
         </div>
 
         <button
@@ -223,9 +226,7 @@ export function Sidebar({
       <div className="flex-1 overflow-y-auto px-2.5 py-2">
         {groupedSessions.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-ink-dim">
-            {sessions.length === 0
-              ? "暂无对话记录"
-              : "未找到匹配的对话"}
+            {sessions.length === 0 ? "暂无对话记录" : "未找到匹配的对话"}
           </div>
         ) : (
           <div className="space-y-4">
@@ -383,7 +384,11 @@ export function Sidebar({
             <PulseIcon
               className={cn(
                 "h-4 w-4",
-                connectionState === "connected" ? "text-sage" : connectionState === "reconnecting" ? "text-amber" : "text-ink-dim",
+                connectionState === "connected"
+                  ? "text-sage"
+                  : connectionState === "reconnecting"
+                    ? "text-amber"
+                    : "text-ink-dim",
               )}
             />
           </button>
@@ -404,7 +409,11 @@ export function Sidebar({
                   连接
                 </span>
                 <span className="text-ink-dim">
-                  {connectionState === "connected" ? "online" : connectionState === "reconnecting" ? "reconnecting" : "offline"}
+                  {connectionState === "connected"
+                    ? "online"
+                    : connectionState === "reconnecting"
+                      ? "reconnecting"
+                      : "offline"}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -417,7 +426,9 @@ export function Sidebar({
                   />
                   MLX
                 </span>
-                <span className="text-ink-dim">{health?.services.mlxLocal.ok ? "online" : "standby"}</span>
+                <span className="text-ink-dim">
+                  {health?.services.mlxLocal.ok ? "online" : "standby"}
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
@@ -429,7 +440,9 @@ export function Sidebar({
                   />
                   PG19
                 </span>
-                <span className="text-ink-dim">{health?.services.postgres.ok ? "online" : "offline"}</span>
+                <span className="text-ink-dim">
+                  {health?.services.postgres.ok ? "online" : "offline"}
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5">

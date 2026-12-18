@@ -2,20 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Hono } from "hono";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
-import {
-  MatrixMCPHub,
-  parseExternalMCPServersEnv,
-} from "../src/mcp/mastra-mcp.ts";
+import { Hono } from "hono";
+import { MatrixMCPHub, parseExternalMCPServersEnv } from "../src/mcp/mastra-mcp.ts";
 import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
 
 async function run(command: string[], cwd: string): Promise<void> {
   const proc = Bun.spawn(command, { cwd, stdout: "pipe", stderr: "pipe" });
-  const [stderr, exitCode] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
   if (exitCode !== 0) {
     throw new Error(`${command.join(" ")} failed: ${stderr.trim()}`);
   }
@@ -88,9 +82,9 @@ describe("MatrixMCPHub (@mastra/mcp MCPServer + MCPClient)", () => {
     try {
       // No allowedWorkspaceRoots -> fail closed instead of inspecting anywhere.
       const unscoped = new MatrixMCPHub({ enableAppleScripts: false });
-      await expect(
-        unscoped.invokeTool("git.status", { workspacePath: repo }),
-      ).rejects.toThrow(/no allowed workspace roots/);
+      await expect(unscoped.invokeTool("git.status", { workspacePath: repo })).rejects.toThrow(
+        /no allowed workspace roots/,
+      );
 
       const hub = new MatrixMCPHub({
         enableAppleScripts: false,
@@ -100,9 +94,9 @@ describe("MatrixMCPHub (@mastra/mcp MCPServer + MCPClient)", () => {
       await expect(
         hub.invokeTool("git.status", { workspacePath: join(repo, "..") }),
       ).rejects.toThrow(/outside allowed roots/);
-      await expect(
-        hub.invokeTool("git.status", { workspacePath: "/etc" }),
-      ).rejects.toThrow(/outside allowed roots/);
+      await expect(hub.invokeTool("git.status", { workspacePath: "/etc" })).rejects.toThrow(
+        /outside allowed roots/,
+      );
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
@@ -226,11 +220,9 @@ await server.startStdio();
     expect(servers[0]).toMatchObject({ id: "fs", command: "npx", defaultRiskLevel: "medium" });
     expect(servers[1]).toMatchObject({ id: "remote", url: "https://example.com/mcp" });
 
-    expect(
-      parseExternalMCPServersEnv(
-        JSON.stringify([{ id: "legacy", command: "npx" }]),
-      ),
-    ).toEqual([]);
+    expect(parseExternalMCPServersEnv(JSON.stringify([{ id: "legacy", command: "npx" }]))).toEqual(
+      [],
+    );
   });
 
   test("GET /api/mastra/matrix/mcp/tools and /api/mastra/matrix/mcp/servers expose MCPServer catalog", async () => {

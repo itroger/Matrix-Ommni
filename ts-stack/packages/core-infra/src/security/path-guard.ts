@@ -18,14 +18,7 @@ const SAFE_READONLY_COMMANDS = new Set([
   "git",
 ]);
 
-const SAFE_GIT_SUBCOMMANDS = new Set([
-  "status",
-  "diff",
-  "log",
-  "show",
-  "rev-parse",
-  "ls-files",
-]);
+const SAFE_GIT_SUBCOMMANDS = new Set(["status", "diff", "log", "show", "rev-parse", "ls-files"]);
 
 const SAFE_GIT_BRANCH_FLAGS = new Set([
   "-a",
@@ -284,7 +277,7 @@ function planSafeReadOnlyCommand(
   if (!trimmed) return null;
 
   // Reject shell composition, redirection, substitution, quoting and escaping.
-  if (/[;&|<>`$(){}\[\]'"\n\r\\]/.test(trimmed)) return null;
+  if (/[;&|<>`$(){}[\]'"\n\r\\]/.test(trimmed)) return null;
 
   // Reject absolute paths, home-relative paths and `..` path segments.
   if (/(^|[\s=])(\/|~\/)/.test(trimmed)) return null;

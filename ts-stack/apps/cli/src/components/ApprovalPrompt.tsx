@@ -1,5 +1,5 @@
-import { useKeyboard } from "@opentui/solid";
 import type { ApprovalDecision, ApprovalRequest } from "@matrix-agent/shared-types";
+import { useKeyboard } from "@opentui/solid";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { useApp } from "../state/app-context.tsx";
 import { isEscapeKey } from "../ui/keys.ts";

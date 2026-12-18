@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Hono } from "hono";
-import { Pool } from "pg";
 import {
   EmbeddingProvider,
   loadCoreConfig,
-  MatrixPostgresStore,
+  type MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
 import type { Message, Session } from "@matrix-agent/shared-types";
+import { Hono } from "hono";
+import { Pool } from "pg";
 import { bridgeMessageId, MemoryBridge } from "../src/bridge/memory-bridge.ts";
 import type { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
@@ -26,8 +26,11 @@ interface StoredEngineNote {
 class FakeMemoryEngine {
   readonly resourceId = "memory-bridge-test";
   readonly notes = new Map<string, StoredEngineNote>();
-  readonly saveCalls: Array<{ id?: string; threadId?: string | null; metadata?: Record<string, unknown> }> =
-    [];
+  readonly saveCalls: Array<{
+    id?: string;
+    threadId?: string | null;
+    metadata?: Record<string, unknown>;
+  }> = [];
   failOnCall?: (input: { id?: string; content: string }) => boolean;
   saveDelay?: () => Promise<void>;
   failThreadReads = false;
@@ -289,15 +292,12 @@ function createBridgeFixture(options?: { mastraThreadId?: string | null }) {
   const store = new FakeTranscriptStore();
   const session = store.addSession({
     id: "sess-bridge-1",
-    mastraThreadId: options?.mastraThreadId === undefined ? "thread-bridge-1" : options.mastraThreadId,
+    mastraThreadId:
+      options?.mastraThreadId === undefined ? "thread-bridge-1" : options.mastraThreadId,
   });
   const memory = new FakeMemoryEngine();
   const { bus, events } = createBus();
-  const bridge = new MemoryBridge(
-    store.asStore(),
-    bus,
-    memory as unknown as MatrixMemoryEngine,
-  );
+  const bridge = new MemoryBridge(store.asStore(), bus, memory as unknown as MatrixMemoryEngine);
   return { store, session, memory, bus, events, bridge };
 }
 
@@ -436,7 +436,9 @@ describe("MemoryBridge OpenCode incremental sync (P0-01)", () => {
       "msg-b",
     ]);
     // A's stored content was not rewritten.
-    expect(memory.saveCalls.filter((call) => call.metadata?.sourceMessageId === "msg-a")).toHaveLength(1);
+    expect(
+      memory.saveCalls.filter((call) => call.metadata?.sourceMessageId === "msg-a"),
+    ).toHaveLength(1);
     expect(a.id).toBe("msg-a");
   });
 
@@ -518,9 +520,11 @@ describe("MemoryBridge OpenCode incremental sync (P0-01)", () => {
     memory.failOnCall = undefined;
     const retried = await bridge.syncOnModeSwitch(session.id, "code", "chat");
     expect(retried.writtenEntries).toBe(2);
-    expect(
-      [...memory.notes.values()].map((n) => n.metadata.sourceMessageId).sort(),
-    ).toEqual(["msg-after", "msg-fail", "msg-ok"]);
+    expect([...memory.notes.values()].map((n) => n.metadata.sourceMessageId).sort()).toEqual([
+      "msg-after",
+      "msg-fail",
+      "msg-ok",
+    ]);
     // msg-ok was not rewritten during retry.
     const okCalls = memory.saveCalls.filter((call) => call.metadata?.sourceMessageId === "msg-ok");
     expect(okCalls).toHaveLength(1);
@@ -746,9 +750,7 @@ describe("MemoryBridge OpenCode incremental sync (P0-01)", () => {
     const c = bridgeMessageId("thread-a", "session-2", "message-1");
     const d = bridgeMessageId("thread-a", "session-1", "message-2");
     expect(new Set([a, b, c, d]).size).toBe(4);
-    expect(a).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
+    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });
 
@@ -771,11 +773,7 @@ describe("MemoryBridge thread-scoped context (P0-02)", () => {
     expect(sessionA.mastraThreadId).not.toBe(sessionA.id);
     const memory = new FakeMemoryEngine();
     const { bus } = createBus();
-    const bridge = new MemoryBridge(
-      store.asStore(),
-      bus,
-      memory as unknown as MatrixMemoryEngine,
-    );
+    const bridge = new MemoryBridge(store.asStore(), bus, memory as unknown as MatrixMemoryEngine);
     return { store, sessionA, sessionB, memory, bridge, now };
   }
 
@@ -944,7 +942,10 @@ describe.skipIf(!BRIDGE_PG_URL)("MemoryBridge against isolated PostgreSQL (integ
     });
     const threadId = `bridge-thread-${crypto.randomUUID().slice(0, 8)}`;
     const transcript = new FakeTranscriptStore();
-    const session = transcript.addSession({ id: `bridge-session-${threadId}`, mastraThreadId: threadId });
+    const session = transcript.addSession({
+      id: `bridge-session-${threadId}`,
+      mastraThreadId: threadId,
+    });
     transcript.append(session.id, {
       id: "pg-source-1",
       content: "Persisted once in PostgreSQL",

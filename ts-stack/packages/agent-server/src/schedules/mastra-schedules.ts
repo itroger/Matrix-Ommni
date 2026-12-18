@@ -16,9 +16,7 @@ const MAX_LIFECYCLE_RECORDS = 100;
  * Captures every agent-schedule fire (`onPrepare`, `onFinish`, `onError`, `onAbort`)
  * into a shared ring buffer. Schedule CRUD/pause/resume/run uses `mastra.schedules` directly.
  */
-export function createMatrixSchedulesConfig(deps?: {
-  lifecycleLog?: ScheduleLifecycleRecord[];
-}): {
+export function createMatrixSchedulesConfig(deps?: { lifecycleLog?: ScheduleLifecycleRecord[] }): {
   schedulesConfig: SchedulesConfig<Mastra>;
   lifecycleLog: ScheduleLifecycleRecord[];
 } {

@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { EmbeddingProvider, loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
+import {
+  EmbeddingProvider,
+  loadCoreConfig,
+  type MatrixPostgresStore,
+} from "@matrix-agent/core-infra";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
@@ -29,9 +33,9 @@ describe("RAG ingest path guard", () => {
         /outside allowed roots/,
       );
 
-      await expect(
-        engine.ingestPath({ targetPath: join(allowed, "missing.md") }),
-      ).rejects.toThrow(/does not exist/);
+      await expect(engine.ingestPath({ targetPath: join(allowed, "missing.md") })).rejects.toThrow(
+        /does not exist/,
+      );
     } finally {
       rmSync(allowed, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
@@ -99,9 +103,7 @@ describe("RAG ingest path guard", () => {
       // still blocked (realpath is checked, not just the link name).
       const secretLink = join(allowed, "notes.md");
       symlinkSync(join(allowed, ".env"), secretLink, "file");
-      await expect(engine.ingestPath({ targetPath: secretLink })).rejects.toThrow(
-        /sensitive file/,
-      );
+      await expect(engine.ingestPath({ targetPath: secretLink })).rejects.toThrow(/sensitive file/);
 
       // Recursive ingestion skips sensitive files instead of failing the run.
       writeFileSync(join(allowed, "readme.md"), "# Safe content");
@@ -114,9 +116,7 @@ describe("RAG ingest path guard", () => {
       // not be vectorized either.
       writeFileSync(join(allowed, ".env.example"), "EXAMPLE=not-a-secret");
       const withExample = await engine.ingestPath({ targetPath: allowed, recursive: true });
-      expect(
-        withExample.files.some((f) => basename(f.source) === ".env.example"),
-      ).toBe(false);
+      expect(withExample.files.some((f) => basename(f.source) === ".env.example")).toBe(false);
     } finally {
       rmSync(allowed, { recursive: true, force: true });
     }

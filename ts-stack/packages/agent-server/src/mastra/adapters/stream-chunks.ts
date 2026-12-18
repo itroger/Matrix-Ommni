@@ -58,9 +58,7 @@ export type MastraStreamEvent =
   | { kind: "error"; error: unknown };
 
 function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object"
-    ? (value as Record<string, unknown>)
-    : {};
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 function readText(payload: Record<string, unknown>): string | undefined {
@@ -68,9 +66,7 @@ function readText(payload: Record<string, unknown>): string | undefined {
 }
 
 function readToolArgs(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object"
-    ? (value as Record<string, unknown>)
-    : {};
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 function isFailedToolResult(result: unknown, isError: unknown): boolean {
@@ -168,9 +164,7 @@ export function normalizeMastraStreamChunk(rawPart: unknown): MastraStreamEvent 
               ? payload.reason
               : "Blocked by Mastra guardrail processor",
           processorId:
-            typeof payload.processorId === "string"
-              ? payload.processorId
-              : "guardrail-processor",
+            typeof payload.processorId === "string" ? payload.processorId : "guardrail-processor",
           ...(typeof payload.retry === "boolean" ? { retry: payload.retry } : {}),
           ...(payload.metadata !== undefined ? { metadata: payload.metadata } : {}),
         },

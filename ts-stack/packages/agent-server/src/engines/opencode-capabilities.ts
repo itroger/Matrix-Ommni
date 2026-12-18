@@ -1,4 +1,3 @@
-import type { OpenCodeClient } from "@opencode/client";
 import type {
   OpenCodeCommandInfo,
   OpenCodeFileReadResult,
@@ -7,19 +6,20 @@ import type {
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
 } from "@matrix-agent/shared-types";
+import type { OpenCodeClient } from "@opencode/client";
 
 import { encodeBytesForJson } from "../workspace/file-encoding.ts";
+
 export { encodeBytesForJson };
 
 /** Decodes a JSON file write payload into raw bytes for OpenCode `fs.write`. */
-export function decodeFileWritePayload(
-  content: string,
-  encoding: "utf8" | "base64",
-): Uint8Array {
+export function decodeFileWritePayload(content: string, encoding: "utf8" | "base64"): Uint8Array {
   return new Uint8Array(Buffer.from(content, encoding === "base64" ? "base64" : "utf8"));
 }
 
-function locationInput(workspacePath?: string): { location: { directory: string } } | Record<string, never> {
+function locationInput(
+  workspacePath?: string,
+): { location: { directory: string } } | Record<string, never> {
   return workspacePath ? { location: { directory: workspacePath } } : {};
 }
 
@@ -44,7 +44,7 @@ export async function listOpencodeSkills(
   let result = await client.skill.list(input);
   if (workspacePath && !result.data.length) {
     // The first update may contain only built-ins; allow project indexing too.
-    await new Promise(resolve => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 500));
     result = await client.skill.list(input);
   }
   return result.data.map((skill) => ({

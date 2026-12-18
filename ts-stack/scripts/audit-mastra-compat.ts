@@ -16,8 +16,8 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
   evaluateMastraCompatAudit,
-  probeMastraCompat,
   type MastraCompatPackage,
+  probeMastraCompat,
   VERIFIED_MASTRA_VERSIONS,
 } from "../packages/agent-server/src/mastra/compat/registry.ts";
 

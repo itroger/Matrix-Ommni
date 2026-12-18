@@ -107,8 +107,7 @@ async function executeWorkflowStream(
 ): Promise<WorkflowRunResult> {
   opts.signal?.throwIfAborted();
   const run =
-    opts.run ??
-    (await mastraClient.getWorkflow(workflowId).createRun({ runId: opts.runId }));
+    opts.run ?? (await mastraClient.getWorkflow(workflowId).createRun({ runId: opts.runId }));
   const stream =
     opts.mode === "start"
       ? await run.stream({ inputData: opts.input ?? {}, closeOnSuspend: false })

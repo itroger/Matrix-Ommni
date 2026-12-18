@@ -2,11 +2,11 @@ import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
 import type { RequestContext } from "@mastra/core/request-context";
 import {
+  resolveModelProfile as buildModelProfile,
   type CoreConfig,
   type MatrixPostgresStore,
   type ModelCapabilityProfile,
   type ModelRouter,
-  resolveModelProfile as buildModelProfile,
   type ResolvedModel,
 } from "@matrix-agent/core-infra";
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
@@ -145,10 +145,7 @@ export class MastraChatEngine {
   }
 
   /** Cloud turns keep the larger floor; local MLX uses the configured cap. */
-  private maxOutputTokensFor(
-    resolved: ResolvedModel,
-    profile?: ModelCapabilityProfile,
-  ): number {
+  private maxOutputTokensFor(resolved: ResolvedModel, profile?: ModelCapabilityProfile): number {
     const configured = resolved.isLocal
       ? this.deps.config.MLX_MAX_TOKENS
       : Math.max(8192, this.deps.config.MLX_MAX_TOKENS);

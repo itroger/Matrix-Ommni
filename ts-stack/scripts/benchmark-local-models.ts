@@ -20,15 +20,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  EmbeddingProvider,
-  loadCoreConfig,
-  type RagSearchResult,
-} from "../packages/core-infra/src/index.ts";
-import {
-  buildLexicalCandidates,
-  fuseDualPathRRF,
-} from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
+import type { Tool } from "@mastra/core/tools";
 import {
   computeRetrievalMetrics,
   cosineSimilarity,
@@ -37,15 +29,23 @@ import {
   loadLocalModelEvalSuite,
   loadRagMemorySuite,
   loadToolCallingSuite,
+  type ModelResponseRecord,
+  type RankingRecord,
   resolveCurrentMemories,
   summarizeLocalModelResults,
   summarizeToolCallingResults,
-  type ModelResponseRecord,
-  type RankingRecord,
   type ToolCallTrace,
 } from "../packages/agent-server/src/evals/local-quality-suites.ts";
 import { selectToolsForTurn } from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
-import type { Tool } from "@mastra/core/tools";
+import {
+  buildLexicalCandidates,
+  fuseDualPathRRF,
+} from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
+import {
+  EmbeddingProvider,
+  loadCoreConfig,
+  type RagSearchResult,
+} from "../packages/core-infra/src/index.ts";
 import {
   benchmarkLiveChat,
   benchmarkLiveEmbeddings,
@@ -124,9 +124,7 @@ function loadRecordedMap<T>(path: string): Record<string, T> {
   const raw = JSON.parse(readFileSync(path, "utf8")) as
     | Record<string, T>
     | Array<{ id: string } & T>;
-  return Array.isArray(raw)
-    ? Object.fromEntries(raw.map((entry) => [entry.id, entry]))
-    : raw;
+  return Array.isArray(raw) ? Object.fromEntries(raw.map((entry) => [entry.id, entry])) : raw;
 }
 
 async function evaluateOfflineRag() {
@@ -228,10 +226,7 @@ async function main() {
   if (args.outputsPath) {
     const byId = loadRecordedMap<ModelResponseRecord>(args.outputsPath);
     const results = localSuite.cases.map((testCase) =>
-      evaluateLocalModelCase(
-        testCase,
-        byId[testCase.id] ?? { text: "", error: "missing output" },
-      ),
+      evaluateLocalModelCase(testCase, byId[testCase.id] ?? { text: "", error: "missing output" }),
     );
     localModelReport = {
       mode: "recorded-outputs",
@@ -284,9 +279,7 @@ async function main() {
       tools: toolSuite.tools.length,
       toolDiscoverability:
         discoverable.length > 0
-          ? Number(
-              (discoverable.filter(Boolean).length / discoverable.length).toFixed(4),
-            )
+          ? Number((discoverable.filter(Boolean).length / discoverable.length).toFixed(4))
           : 1,
     };
   }
@@ -297,9 +290,7 @@ async function main() {
   const hardware = getHardwareInfo();
   const liveInference: Record<string, unknown> = { status: "unmeasured" };
   if (args.live) {
-    const mlxProbe = await probeService(
-      `${config.MLX_BASE_URL.replace(/\/+$/, "")}/models`,
-    );
+    const mlxProbe = await probeService(`${config.MLX_BASE_URL.replace(/\/+$/, "")}/models`);
     const embProbe = await probeService(
       `${config.EMBEDDING_BASE_URL.replace(/\/+$/, "").replace(/\/v1$/, "")}/health`,
     );
@@ -351,7 +342,9 @@ async function main() {
   };
 
   const regressions: string[] = [];
-  if (queueScheduling.queueOverhead1000TasksMs > thresholds.scheduling.maxQueueOverhead1000TasksMs) {
+  if (
+    queueScheduling.queueOverhead1000TasksMs > thresholds.scheduling.maxQueueOverhead1000TasksMs
+  ) {
     regressions.push(
       `queueOverhead1000TasksMs ${queueScheduling.queueOverhead1000TasksMs} > ${thresholds.scheduling.maxQueueOverhead1000TasksMs}`,
     );
@@ -362,17 +355,12 @@ async function main() {
   ) {
     regressions.push("approvalOverlappedInference is false");
   }
-  if (
-    thresholds.scheduling.requireToolOverlap &&
-    !turnPhaseScheduling.toolOverlappedInference
-  ) {
+  if (thresholds.scheduling.requireToolOverlap && !turnPhaseScheduling.toolOverlappedInference) {
     regressions.push("toolOverlappedInference is false");
   }
   if (
-    turnPhaseScheduling.approvalProbeLatencyMs >
-      thresholds.scheduling.maxTurnPhaseProbeLatencyMs ||
-    turnPhaseScheduling.toolProbeLatencyMs >
-      thresholds.scheduling.maxTurnPhaseProbeLatencyMs
+    turnPhaseScheduling.approvalProbeLatencyMs > thresholds.scheduling.maxTurnPhaseProbeLatencyMs ||
+    turnPhaseScheduling.toolProbeLatencyMs > thresholds.scheduling.maxTurnPhaseProbeLatencyMs
   ) {
     regressions.push(
       `turn-phase probe latency exceeded ${thresholds.scheduling.maxTurnPhaseProbeLatencyMs}ms`,
@@ -476,7 +464,9 @@ async function main() {
         toolCallingCases: toolSuite.cases.length,
         ragDualPathRecallAt5: ragMemory.ragDualPath.recallAt5,
         ragForbiddenHitRate: ragMemory.ragDualPath.forbiddenHitRate,
-        ...(localModelReport.passRate !== null ? { localModelPassRate: localModelReport.passRate } : {}),
+        ...(localModelReport.passRate !== null
+          ? { localModelPassRate: localModelReport.passRate }
+          : {}),
         ...(typeof toolCallingReport.toolDiscoverability === "number"
           ? { toolDiscoverability: toolCallingReport.toolDiscoverability }
           : {}),

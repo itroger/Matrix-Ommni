@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+
 /**
  * Reproducible RAG Retrieval & Embedding Evaluation Benchmark (Phase 3 §7.3 & §7.4).
  *
@@ -23,12 +24,12 @@
  *   bun run ts-stack/scripts/benchmark-rag.ts --json
  */
 
+import { fuseVectorAndLexicalRRF } from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
 import {
   EmbeddingProvider,
   loadCoreConfig,
   type RagSearchResult,
 } from "../packages/core-infra/src/index.ts";
-import { fuseVectorAndLexicalRRF } from "../packages/agent-server/src/rag/hybrid-retrieval.ts";
 
 interface EvalDoc {
   id: string;
@@ -193,24 +194,109 @@ const EVAL_CORPUS: EvalDoc[] = [
 ];
 
 const EVAL_QUERIES: EvalQuery[] = [
-  { id: "q1", category: "zh-kb", query: "24GB 统一内存如何避免 Metal OOM", expectedDocIds: ["doc-zh-1"] },
-  { id: "q2", category: "zh-kb", query: "服务重启后如何恢复排队消息", expectedDocIds: ["doc-zh-2"] },
-  { id: "q3", category: "en-kb", query: "why halfvec is required for 2304 dimension pgvector index", expectedDocIds: ["doc-en-1"] },
-  { id: "q4", category: "en-kb", query: "SSE Last-Event-ID server restart resync", expectedDocIds: ["doc-en-2"] },
-  { id: "q5", category: "mixed-zh-en", query: "Mastra First 原则 @mastra/rag 原生能力", expectedDocIds: ["doc-mix-1"] },
-  { id: "q6", category: "mixed-zh-en", query: "图片 thumbnailUrl 避免 Base64 撑爆 PostgreSQL", expectedDocIds: ["doc-mix-2"] },
-  { id: "q7", category: "ts-code", query: "MLXSerialQueue AsyncLocalStorage re-entrancy", expectedDocIds: ["doc-ts-1"] },
-  { id: "q8", category: "ts-code", query: "MatrixTokenLimiter processLLMRequest execution-denied", expectedDocIds: ["doc-ts-2"] },
-  { id: "q9", category: "swift-code", query: "OmniSessionStore reconnectStream Swift 6", expectedDocIds: ["doc-swift-1"] },
-  { id: "q10", category: "swift-code", query: "MarkdownWebBridge WKScriptMessageHandler pushIncrementalDelta", expectedDocIds: ["doc-swift-2"] },
-  { id: "q11", category: "api-doc", query: "GET /api/mastra/matrix/assets/:assetId/thumb", expectedDocIds: ["doc-api-1"] },
-  { id: "q12", category: "api-doc", query: "POST /v1/embeddings POST /unload", expectedDocIds: ["doc-api-2"] },
-  { id: "q13", category: "file-path", query: "src/workflows/iterative-research.ts", expectedDocIds: ["doc-path-1"] },
-  { id: "q14", category: "file-path", query: "infra/scripts/restart-mlx.sh", expectedDocIds: ["doc-path-2"] },
+  {
+    id: "q1",
+    category: "zh-kb",
+    query: "24GB 统一内存如何避免 Metal OOM",
+    expectedDocIds: ["doc-zh-1"],
+  },
+  {
+    id: "q2",
+    category: "zh-kb",
+    query: "服务重启后如何恢复排队消息",
+    expectedDocIds: ["doc-zh-2"],
+  },
+  {
+    id: "q3",
+    category: "en-kb",
+    query: "why halfvec is required for 2304 dimension pgvector index",
+    expectedDocIds: ["doc-en-1"],
+  },
+  {
+    id: "q4",
+    category: "en-kb",
+    query: "SSE Last-Event-ID server restart resync",
+    expectedDocIds: ["doc-en-2"],
+  },
+  {
+    id: "q5",
+    category: "mixed-zh-en",
+    query: "Mastra First 原则 @mastra/rag 原生能力",
+    expectedDocIds: ["doc-mix-1"],
+  },
+  {
+    id: "q6",
+    category: "mixed-zh-en",
+    query: "图片 thumbnailUrl 避免 Base64 撑爆 PostgreSQL",
+    expectedDocIds: ["doc-mix-2"],
+  },
+  {
+    id: "q7",
+    category: "ts-code",
+    query: "MLXSerialQueue AsyncLocalStorage re-entrancy",
+    expectedDocIds: ["doc-ts-1"],
+  },
+  {
+    id: "q8",
+    category: "ts-code",
+    query: "MatrixTokenLimiter processLLMRequest execution-denied",
+    expectedDocIds: ["doc-ts-2"],
+  },
+  {
+    id: "q9",
+    category: "swift-code",
+    query: "OmniSessionStore reconnectStream Swift 6",
+    expectedDocIds: ["doc-swift-1"],
+  },
+  {
+    id: "q10",
+    category: "swift-code",
+    query: "MarkdownWebBridge WKScriptMessageHandler pushIncrementalDelta",
+    expectedDocIds: ["doc-swift-2"],
+  },
+  {
+    id: "q11",
+    category: "api-doc",
+    query: "GET /api/mastra/matrix/assets/:assetId/thumb",
+    expectedDocIds: ["doc-api-1"],
+  },
+  {
+    id: "q12",
+    category: "api-doc",
+    query: "POST /v1/embeddings POST /unload",
+    expectedDocIds: ["doc-api-2"],
+  },
+  {
+    id: "q13",
+    category: "file-path",
+    query: "src/workflows/iterative-research.ts",
+    expectedDocIds: ["doc-path-1"],
+  },
+  {
+    id: "q14",
+    category: "file-path",
+    query: "infra/scripts/restart-mlx.sh",
+    expectedDocIds: ["doc-path-2"],
+  },
   { id: "q15", category: "function-name", query: "enqueueDurable", expectedDocIds: ["doc-fn-1"] },
-  { id: "q16", category: "function-name", query: "reindexAllEmbeddings", expectedDocIds: ["doc-fn-2"] },
-  { id: "q17", category: "error-msg", query: "MLX_QUEUE_TIMEOUT generation thread died", expectedDocIds: ["doc-err-1"] },
-  { id: "q18", category: "error-msg", query: "TypeError: part.output.value is not iterable", expectedDocIds: ["doc-err-2"] },
+  {
+    id: "q16",
+    category: "function-name",
+    query: "reindexAllEmbeddings",
+    expectedDocIds: ["doc-fn-2"],
+  },
+  {
+    id: "q17",
+    category: "error-msg",
+    query: "MLX_QUEUE_TIMEOUT generation thread died",
+    expectedDocIds: ["doc-err-1"],
+  },
+  {
+    id: "q18",
+    category: "error-msg",
+    query: "TypeError: part.output.value is not iterable",
+    expectedDocIds: ["doc-err-2"],
+  },
 ];
 
 function cosineSimilarity(a: number[], b: number[]): number {
@@ -300,7 +386,8 @@ async function main() {
     { input: "query", allowFallback: !useLive },
   );
 
-  const vectorOnlyRankings: Array<{ expected: string[]; returned: string[]; latencyMs: number }> = [];
+  const vectorOnlyRankings: Array<{ expected: string[]; returned: string[]; latencyMs: number }> =
+    [];
   const hybridRankings: Array<{ expected: string[]; returned: string[]; latencyMs: number }> = [];
 
   for (let qi = 0; qi < EVAL_QUERIES.length; qi++) {
@@ -371,11 +458,21 @@ async function main() {
   }
 
   console.log("# Matrix-AI RAG Retrieval Evaluation Report");
-  console.log(`- Embedder: ${report.embeddingModel.model} (${report.embeddingModel.mode}, ${report.embeddingModel.dimensions} dims)`);
-  console.log(`- Corpus: ${report.corpusSize} docs across ${report.categories.length} categories (${report.categories.join(", ")})`);
-  console.log(`- Baseline (Vector Only): Recall@5=${baselineMetrics.recallAt5}, Recall@10=${baselineMetrics.recallAt10}, MRR=${baselineMetrics.mrr}, nDCG@5=${baselineMetrics.ndcgAt5}, avg=${baselineMetrics.avgLatencyMs}ms`);
-  console.log(`- Hybrid (Vector + Lexical/Code/Path RRF): Recall@5=${hybridMetrics.recallAt5}, Recall@10=${hybridMetrics.recallAt10}, MRR=${hybridMetrics.mrr}, nDCG@5=${hybridMetrics.ndcgAt5}, avg=${hybridMetrics.avgLatencyMs}ms`);
-  console.log(`- Delta: Recall@5=${report.delta.recallAt5 >= 0 ? "+" : ""}${report.delta.recallAt5}, MRR=${report.delta.mrr >= 0 ? "+" : ""}${report.delta.mrr}, nDCG@5=${report.delta.ndcgAt5 >= 0 ? "+" : ""}${report.delta.ndcgAt5}`);
+  console.log(
+    `- Embedder: ${report.embeddingModel.model} (${report.embeddingModel.mode}, ${report.embeddingModel.dimensions} dims)`,
+  );
+  console.log(
+    `- Corpus: ${report.corpusSize} docs across ${report.categories.length} categories (${report.categories.join(", ")})`,
+  );
+  console.log(
+    `- Baseline (Vector Only): Recall@5=${baselineMetrics.recallAt5}, Recall@10=${baselineMetrics.recallAt10}, MRR=${baselineMetrics.mrr}, nDCG@5=${baselineMetrics.ndcgAt5}, avg=${baselineMetrics.avgLatencyMs}ms`,
+  );
+  console.log(
+    `- Hybrid (Vector + Lexical/Code/Path RRF): Recall@5=${hybridMetrics.recallAt5}, Recall@10=${hybridMetrics.recallAt10}, MRR=${hybridMetrics.mrr}, nDCG@5=${hybridMetrics.ndcgAt5}, avg=${hybridMetrics.avgLatencyMs}ms`,
+  );
+  console.log(
+    `- Delta: Recall@5=${report.delta.recallAt5 >= 0 ? "+" : ""}${report.delta.recallAt5}, MRR=${report.delta.mrr >= 0 ? "+" : ""}${report.delta.mrr}, nDCG@5=${report.delta.ndcgAt5 >= 0 ? "+" : ""}${report.delta.ndcgAt5}`,
+  );
 }
 
 await main();

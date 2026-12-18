@@ -1,17 +1,12 @@
 import {
+  createTool as createMastraClientTool,
   MastraClient,
   MastraClientError,
   RequestContext as MastraRequestContext,
-  createTool as createMastraClientTool,
 } from "@mastra/client-js";
-import { NATIVE_API, type FetchLike } from "./http.ts";
+import { type FetchLike, NATIVE_API } from "./http.ts";
 
-export {
-  MastraClient,
-  MastraClientError,
-  MastraRequestContext,
-  createMastraClientTool,
-};
+export { createMastraClientTool, MastraClient, MastraClientError, MastraRequestContext };
 
 /**
  * Creates a typed official `@mastra/client-js` `MastraClient` pre-configured

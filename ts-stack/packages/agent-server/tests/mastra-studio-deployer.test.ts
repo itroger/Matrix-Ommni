@@ -5,10 +5,7 @@ import { VercelDeployer } from "@mastra/deployer-vercel";
 import { PostgresStore } from "@mastra/pg";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import { createAgentServer } from "../src/app.ts";
-import {
-  createMastraDeployer,
-  describeMastraDeployer,
-} from "../src/mastra/deployer.ts";
+import { createMastraDeployer, describeMastraDeployer } from "../src/mastra/deployer.ts";
 
 const TEST_TOKEN = "test-mastra-studio-token-12345";
 
@@ -108,9 +105,7 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
       expect(mastraStorage).toBeInstanceOf(PostgresStore);
       expect(mastraStorage?.id).toBe(memoryStorage.id);
       expect(mastraStorage?.stores).toBe(memoryStorage.stores as unknown);
-      expect((mastraStorage as unknown as PostgresStore).pool).toBe(
-        memoryStorage.pool,
-      );
+      expect((mastraStorage as unknown as PostgresStore).pool).toBe(memoryStorage.pool);
       expect(mastraStorage?.getStore).toBeDefined();
 
       // Unified Mastra holds chat agent, network specialist/supervisor agents, workflows, and deployer
@@ -153,9 +148,7 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
         }),
       );
       expect(agentsRes.status).toBe(200);
-      expect(agentsRes.headers.get("access-control-allow-origin")).toBe(
-        "http://localhost:4111",
-      );
+      expect(agentsRes.headers.get("access-control-allow-origin")).toBe("http://localhost:4111");
       const agentsJson = (await agentsRes.json()) as Record<string, unknown>;
       expect(Object.keys(agentsJson)).toEqual(
         expect.arrayContaining([
@@ -237,12 +230,10 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
         }),
       );
       expect(preflightRes.status).toBe(204);
-      expect(preflightRes.headers.get("access-control-allow-origin")).toBe(
-        "http://localhost:4111",
+      expect(preflightRes.headers.get("access-control-allow-origin")).toBe("http://localhost:4111");
+      expect(preflightRes.headers.get("access-control-allow-headers")?.toLowerCase()).toContain(
+        "x-mastra-client-type",
       );
-      expect(
-        preflightRes.headers.get("access-control-allow-headers")?.toLowerCase(),
-      ).toContain("x-mastra-client-type");
 
       // 7. Embedded Studio static hosting is not mounted on the main server
       const studioRes = await runtime.app.fetch(

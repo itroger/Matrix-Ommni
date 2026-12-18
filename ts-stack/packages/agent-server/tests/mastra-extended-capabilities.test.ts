@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
+import { parseDatasetSnapshot } from "@mastra/core/datasets";
 import { createScorer } from "@mastra/core/evals";
 import { InMemoryStore } from "@mastra/core/storage";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
@@ -10,13 +11,9 @@ import {
   createMatrixBackgroundTasksConfig,
   registerMatrixBackgroundExecutors,
 } from "../src/background-tasks/mastra-background-tasks.ts";
-import { parseDatasetSnapshot } from "@mastra/core/datasets";
 import { createMatrixDatasetSnapshot } from "../src/datasets/mastra-datasets.ts";
 import { createMatrixMastraLogger } from "../src/logger/mastra-logger.ts";
-import {
-  createOmStreamTransform,
-  MatrixOmEventTracker,
-} from "../src/memory/mastra-om-events.ts";
+import { createOmStreamTransform, MatrixOmEventTracker } from "../src/memory/mastra-om-events.ts";
 import { createMatrixSchedulesConfig } from "../src/schedules/mastra-schedules.ts";
 
 /**
@@ -303,18 +300,12 @@ describe("Datasets & Experiments (@mastra/core/datasets)", () => {
 
     const snapshot = await createMatrixDatasetSnapshot(mastra, dataset.id);
     expect(snapshot.items.length).toBe(itemCount);
-    const first = snapshot.items.find(
-      (item) => (item.payload.input as string) === "question-0",
-    );
+    const first = snapshot.items.find((item) => (item.payload.input as string) === "question-0");
     expect(first?.payload.externalId).toBe("q-0");
-    expect(first?.payload.expectedTrajectory).toEqual([
-      { role: "assistant", content: "answer-0" },
-    ]);
+    expect(first?.payload.expectedTrajectory).toEqual([{ role: "assistant", content: "answer-0" }]);
     expect(first?.payload.requestContext).toEqual({ locale: "en" });
     expect(first?.payload.metadata).toEqual({ source: "seed" });
-    expect(parseDatasetSnapshot(JSON.stringify(snapshot)).digest).toBe(
-      snapshot.digest,
-    );
+    expect(parseDatasetSnapshot(JSON.stringify(snapshot)).digest).toBe(snapshot.digest);
   });
 });
 

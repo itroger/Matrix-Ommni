@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { OmniSSEEvent } from "@matrix-agent/shared-types";
 import { OmniClient } from "../src/index.ts";
 import {
-  reduceOmniEvent,
   type OmniReduceContext,
   type OmniStreamState,
+  reduceOmniEvent,
 } from "../src/omni-sse-reducer.ts";
 
 function makeStreamResponse(chunks: string[]): Response {
@@ -132,8 +132,12 @@ describe("OmniClient SSE framing & lifecycle", () => {
     await client.abortSession("sess/with space?x=1");
     await client.submitApprovalDecision("appr/1#2", { decision: "approve_once", platform: "web" });
 
-    expect(seenUrls[0]).toBe("http://localhost:3000/api/mastra/matrix/sessions/sess%2Fwith%20space%3Fx%3D1/abort");
-    expect(seenUrls[1]).toBe("http://localhost:3000/api/mastra/matrix/approvals/appr%2F1%232/decision");
+    expect(seenUrls[0]).toBe(
+      "http://localhost:3000/api/mastra/matrix/sessions/sess%2Fwith%20space%3Fx%3D1/abort",
+    );
+    expect(seenUrls[1]).toBe(
+      "http://localhost:3000/api/mastra/matrix/approvals/appr%2F1%232/decision",
+    );
   });
 });
 
@@ -283,9 +287,7 @@ describe("OmniClient.streamNetworkTask native Mastra network stream", () => {
       (chunk) => seenTypes.push(chunk.type),
     );
 
-    expect(seenUrls[0]).toBe(
-      "http://localhost:3000/api/mastra/agents/networkSupervisor/network",
-    );
+    expect(seenUrls[0]).toBe("http://localhost:3000/api/mastra/agents/networkSupervisor/network");
     expect(seenBody?.messages).toBe("test");
     expect(seenBody?.requestContext).toEqual({ modelTier: "cloud-fast" });
     expect(seenTypes).toEqual([

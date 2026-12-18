@@ -1,8 +1,8 @@
 import {
   MATRIX_AGENT_ID,
   MATRIX_RESOURCE_ID,
-  WORKING_MEMORY_THREAD_ID,
   type OmniClient,
+  WORKING_MEMORY_THREAD_ID,
 } from "@matrix-agent/client-sdk";
 import { RefreshIcon } from "@matrix-agent/markdown-renderer";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

@@ -1,10 +1,14 @@
+import {
+  type CoreConfig,
+  getAllowedWorkspaceRoots,
+  resolveWorkspacePathInsideRoots,
+} from "@matrix-agent/core-infra";
 import { Hono } from "hono";
-import { getAllowedWorkspaceRoots, resolveWorkspacePathInsideRoots, type CoreConfig } from "@matrix-agent/core-infra";
 import type { OpenCodeV2Engine } from "../engines/opencode-engine.ts";
 import { discover, references, skillFile } from "../workspace/capabilities.ts";
 import { checkedDirectory } from "../workspace/coding-policy.ts";
-import { fileSuggestions } from "../workspace/file-suggestions.ts";
 import { encodeBytesForJson } from "../workspace/file-encoding.ts";
+import { fileSuggestions } from "../workspace/file-suggestions.ts";
 import { classifyOpenCodeErrorStatus } from "./opencode/shared.ts";
 
 export function registerCapabilityRoutes(
@@ -23,26 +27,33 @@ export function registerCapabilityRoutes(
     c.set("root", root);
     await next();
   });
-  routes.get("/commands", async c => {
+  routes.get("/commands", async (c) => {
     const items = await discover(c.get("root"), "commands");
     return c.json({ commands: items.map(({ name, description }) => ({ name, description })) });
   });
-  routes.get("/skills", async c => c.json({ skills: await discover(c.get("root"), "skills") }));
-  routes.get("/references", async c => c.json({ references: await references(c.get("root")) }));
-  routes.get("/skills/:id/file", async c => {
+  routes.get("/skills", async (c) => c.json({ skills: await discover(c.get("root"), "skills") }));
+  routes.get("/references", async (c) => c.json({ references: await references(c.get("root")) }));
+  routes.get("/skills/:id/file", async (c) => {
     const path = c.req.query("path") ?? "";
     const bytes = await skillFile(c.get("root"), c.req.param("id"), path).catch(() => undefined);
-    return bytes ? c.json({ path, ...encodeBytesForJson(bytes) }) : c.json({ error: "File unavailable" }, 404);
+    return bytes
+      ? c.json({ path, ...encodeBytesForJson(bytes) })
+      : c.json({ error: "File unavailable" }, 404);
   });
-  routes.get("/fs/:operation", async c => {
+  routes.get("/fs/:operation", async (c) => {
     const operation = c.req.param("operation");
     if (operation !== "list" && operation !== "find") return c.notFound();
     const query = operation === "find" ? c.req.query("query")?.trim() : undefined;
     const type = c.req.query("type");
     const limit = Number(c.req.query("limit") ?? 100);
-    if ((operation === "find" && (!query || query.length > 500)) ||
-        (type !== undefined && type !== "file" && type !== "directory") ||
-        !Number.isInteger(limit) || limit < 1 || limit > 200) return c.json({ error: "Invalid search" }, 400);
+    if (
+      (operation === "find" && (!query || query.length > 500)) ||
+      (type !== undefined && type !== "file" && type !== "directory") ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 200
+    )
+      return c.json({ error: "Invalid search" }, 400);
     const root = c.get("root");
     const rawPath = c.req.query("path")?.trim();
     if (rawPath) {
@@ -55,26 +66,27 @@ export function registerCapabilityRoutes(
     try {
       // OpenCode's file.find has no path scoping; keep local semantics for an
       // explicit path scoped search, otherwise unify on the Engine fallback.
-      const entries = opencodeEngine && !(operation === "find" && rawPath)
-        ? operation === "find"
-          ? await opencodeEngine.findFiles({
-              query: query ?? "",
+      const entries =
+        opencodeEngine && !(operation === "find" && rawPath)
+          ? operation === "find"
+            ? await opencodeEngine.findFiles({
+                query: query ?? "",
+                ...(type ? { type: type as "file" | "directory" } : {}),
+                limit,
+                workspacePath: root,
+              })
+            : await opencodeEngine.listFiles({
+                ...(rawPath ? { path: rawPath } : {}),
+                ...(type ? { type: type as "file" | "directory" } : {}),
+                limit,
+                workspacePath: root,
+              })
+          : await fileSuggestions(root, {
+              ...(query !== undefined ? { query } : {}),
               ...(type ? { type: type as "file" | "directory" } : {}),
               limit,
-              workspacePath: root,
-            })
-          : await opencodeEngine.listFiles({
               ...(rawPath ? { path: rawPath } : {}),
-              ...(type ? { type: type as "file" | "directory" } : {}),
-              limit,
-              workspacePath: root,
-            })
-        : await fileSuggestions(root, {
-            ...(query !== undefined ? { query } : {}),
-            ...(type ? { type: type as "file" | "directory" } : {}),
-            limit,
-            ...(rawPath ? { path: rawPath } : {}),
-          });
+            });
       return c.json({ entries });
     } catch (err) {
       return c.json(

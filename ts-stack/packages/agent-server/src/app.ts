@@ -1,43 +1,44 @@
-import { registerAssetRoutes } from "./routes/asset-routes.ts";
-import { registerCapabilityRoutes } from "./routes/capability-routes.ts";
 import type { Mastra } from "@mastra/core";
 import type { IDeployer } from "@mastra/core/deployer";
 import type { Observability } from "@mastra/observability";
-import { Hono } from "hono";
-import { cors } from "hono/cors";
 import {
-  loadCoreConfig,
   type CoreConfig,
+  loadCoreConfig,
   type MatrixPostgresStore,
 } from "@matrix-agent/core-infra";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
 import type { MatrixMastraAuthProvider } from "./auth/mastra-auth.ts";
 import type { SSEEventBus } from "./bus/sse-bus.ts";
 import type { MastraChatEngine } from "./engines/mastra-engine.ts";
 import type { MatrixGuardrailsEngine } from "./guardrails/mastra-guardrails.ts";
 import type { MatrixMastraLoggerBundle } from "./logger/mastra-logger.ts";
+import { type MastraStudioMountResult, mountMastraStudioAndAdapter } from "./mastra/studio.ts";
 import type { MatrixMCPHub } from "./mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "./memory/mastra-memory.ts";
-import { mountMastraStudioAndAdapter, type MastraStudioMountResult } from "./mastra/studio.ts";
-import { createMatrixRuntime } from "./runtime.ts";
-import { registerMastraRoutes } from "./routes/mastra-routes.ts";
+import { ApnsPushService } from "./push/apns-sender.ts";
+import { registerAssetRoutes } from "./routes/asset-routes.ts";
+import { registerCapabilityRoutes } from "./routes/capability-routes.ts";
 import { registerCoreRoutes } from "./routes/core-routes.ts";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics-routes.ts";
+import { registerMastraRoutes } from "./routes/mastra-routes.ts";
 import { registerOpenCodeRoutes } from "./routes/opencode-routes.ts";
 import { registerPushRoutes } from "./routes/push-routes.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace-routes.ts";
+import { createMatrixRuntime } from "./runtime.ts";
 import {
+  buildAllowedHostnames,
   LOCAL_AUTH_KEYCHAIN_ACCOUNT,
   LOCAL_AUTH_KEYCHAIN_SERVICE,
-  buildAllowedHostnames,
   normalizeHostHeader,
 } from "./security/local-access.ts";
 import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
+import { intentToMessageRequest, type TurnIntent, turnIntentMode } from "./turns/intent.ts";
 import { SessionTurnQueue } from "./turns/turn-queue.ts";
-import { routeTurn } from "./turns/intent.ts";
 import type { MatrixVoiceEngine } from "./voice/mastra-voice.ts";
+import { projectRoot, withProjectWrite } from "./workspace/coding-policy.ts";
 import type { MatrixChatWorkspaceEngine } from "./workspace/mastra-workspace.ts";
-import { ApnsPushService } from "./push/apns-sender.ts";
 
 export interface AgentServerRuntime {
   app: Hono;
@@ -62,7 +63,9 @@ export interface AgentServerRuntime {
   /** Chat-mode-only Mastra Workspace / Sandbox / Skills (`@mastra/core/workspace`). */
   chatWorkspaceEngine: MatrixChatWorkspaceEngine;
   /** Validates Host, Origin, and Bearer token (header or ?token=) for WS upgrades. */
-  authorizeWebSocketRequest: (req: Request) => { ok: true } | { ok: false; status: number; error: string };
+  authorizeWebSocketRequest: (
+    req: Request,
+  ) => { ok: true } | { ok: false; status: number; error: string };
   /** Releases all HTTP-server-owned and Matrix runtime resources. */
   close: () => Promise<void>;
 }
@@ -106,57 +109,81 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     discardPartialOnStop,
   });
 
-  // One engine turn per session at a time. Follow-up prompts are durably
-  // persisted to `messages` with `metadata.turnState = "queued"` BEFORE HTTP
-  // 202 is returned, so accepted prompts survive server restarts without
-  // racing the active turn or Mastra memory updates.
+  // One engine turn per session at a time. All task kinds (ordinary messages,
+  // OpenCode commands, and skill resumes) share this durable FIFO queue. The
+  // serializable `TurnIntent` is persisted with the user message BEFORE HTTP
+  // 202 is returned, so accepted tasks survive server restarts without racing
+  // the active turn or Mastra memory updates.
+  const buildUserMessageMetadata = (
+    intent: TurnIntent,
+    turnId: string,
+    turnState: "queued" | "running",
+    options?: { enqueuedAt?: string; clientRequestId?: string },
+  ): Record<string, unknown> => {
+    const clientRequestId =
+      options?.clientRequestId ?? (intent.kind === "message" ? intent.clientRequestId : undefined);
+    const base = {
+      turnId,
+      turnState,
+      ...(options?.enqueuedAt ? { enqueuedAt: options.enqueuedAt } : {}),
+      ...(clientRequestId ? { clientRequestId } : {}),
+      turnIntent: intent,
+    };
+    if (intent.kind === "message") {
+      return {
+        engine: "mastra",
+        ...base,
+        turnMode: intent.turnMode ?? "chat",
+        ...(intent.modelTier ? { modelTier: intent.modelTier } : {}),
+        ...(intent.localModelId ? { localModelId: intent.localModelId } : {}),
+        ...(intent.cloudModelId ? { cloudModelId: intent.cloudModelId } : {}),
+        ...(intent.context ? { context: intent.context } : {}),
+        ...(intent.attachments?.length ? { attachments: intent.attachments } : {}),
+      };
+    }
+    if (intent.kind === "opencode.command") {
+      return {
+        engine: "opencode",
+        ...base,
+        executionScope: "persistent",
+        opencodeCommand: { name: intent.command.name, text: intent.command.text },
+        ...(intent.context ? { context: intent.context } : {}),
+        ...(intent.attachments?.length ? { attachments: intent.attachments } : {}),
+      };
+    }
+    return {
+      engine: "opencode",
+      ...base,
+      executionScope: "persistent",
+      opencodeSkill: { id: intent.skill.id, resume: true },
+    };
+  };
+
   const turns = new SessionTurnQueue({
     getSession: (sessionId) => store.getSession(sessionId),
-    appendUserMessage: async (session, input, turnId) => {
+    appendUserMessage: async (session, intent, turnId) => {
       await store.appendMessage({
         sessionId: session.id,
         role: "user",
-        mode: routeTurn(input).mode,
-        platform: input.platform,
-        content: input.content,
-        // Attachments ride inside metadata so history snapshots can render
-        // them in the transcript and later turns keep the full user input.
-        metadata: {
-          engine: "mastra",
-          turnId,
-          turnState: "running",
-          turnMode: input.turnMode ?? "chat",
-          ...(input.modelTier ? { modelTier: input.modelTier } : {}),
-          ...(input.localModelId ? { localModelId: input.localModelId } : {}),
-          ...(input.cloudModelId ? { cloudModelId: input.cloudModelId } : {}),
-          ...(input.context ? { context: input.context } : {}),
-          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-          ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
-        },
+        mode: turnIntentMode(intent),
+        platform: intent.platform,
+        content: intent.content,
+        metadata: buildUserMessageMetadata(intent, turnId, "running"),
       });
     },
-    persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
+    persistQueuedMessage: async (session, intent, turnId, clientRequestId, options) => {
       const persisted = await store.appendMessage({
         sessionId: session.id,
         role: "user",
-        mode: routeTurn(input).mode,
-        platform: input.platform,
-        content: input.content,
-        metadata: {
-          engine: "mastra",
-          turnId,
-          turnState: "queued",
+        mode: turnIntentMode(intent),
+        platform: intent.platform,
+        content: intent.content,
+        metadata: buildUserMessageMetadata(intent, turnId, "queued", {
           // Stamped synchronously at admission before any DB await, so restart
           // recovery restores arrival FIFO even if inserts completed out of order.
           enqueuedAt: options?.enqueuedAt ?? new Date().toISOString(),
-          turnMode: input.turnMode ?? "chat",
-          ...(input.modelTier ? { modelTier: input.modelTier } : {}),
-          ...(input.localModelId ? { localModelId: input.localModelId } : {}),
-          ...(input.cloudModelId ? { cloudModelId: input.cloudModelId } : {}),
-          ...(input.context ? { context: input.context } : {}),
-          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-          ...(clientRequestId ? { clientRequestId } : {}),
-        },
+          clientRequestId,
+        }),
       });
       return { id: persisted.id };
     },
@@ -189,13 +216,15 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     recordInterruptedTurn: async (sessionId, userMessage, turnId) => {
       const alreadyHasAssistant = await store.hasAssistantMessageForTurn(sessionId, turnId);
       if (alreadyHasAssistant) return;
+      const engine = userMessage.metadata?.engine === "opencode" ? "opencode" : "mastra";
       await store.appendMessage({
         sessionId,
         role: "assistant",
         mode: userMessage.mode,
         content: "",
         metadata: {
-          engine: "mastra",
+          engine,
+          ...(engine === "opencode" ? { executionScope: "persistent" } : {}),
           turnId,
           interrupted: true,
           recoverable: true,
@@ -206,10 +235,27 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
         },
       });
     },
-    runTurn: (session, input, assistantMessageId, signal) => {
-      const turn = routeTurn(input);
-      if (turn.mode === "code" && !session.workspacePath) throw new Error("请先选择项目工作区");
-      return mastraEngine.handleMessage({ ...session, mode: turn.mode }, turn.input, assistantMessageId, signal, opencodeEngine);
+    runTurn: (session, intent, assistantMessageId, signal) => {
+      if (intent.kind === "message") {
+        const input = intentToMessageRequest(intent);
+        const mode = turnIntentMode(intent);
+        if (mode === "code" && !session.workspacePath) throw new Error("请先选择项目工作区");
+        return mastraEngine.handleMessage(
+          { ...session, mode },
+          input,
+          assistantMessageId,
+          signal,
+          opencodeEngine,
+        );
+      }
+      if (intent.kind === "opencode.command") {
+        return withProjectWrite(projectRoot(config, session), signal, () =>
+          opencodeEngine.handleCommand(session, intent.command, assistantMessageId, signal),
+        );
+      }
+      return withProjectWrite(projectRoot(config, session), signal, () =>
+        opencodeEngine.handleSkillResume(session, intent.skill, assistantMessageId, signal),
+      );
     },
     onTurnError: async (sessionId, err) => {
       // Persist the failed turn's partial output BEFORE the `error` event
@@ -284,10 +330,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
   // still sends `Host: evil.com`, so reject anything that is not loopback
   // (or the explicitly configured bind host / OMNI_ALLOWED_HOSTS entries —
   // the latter is how 0.0.0.0 + Tailscale IP access is unlocked).
-  const allowedHostnames = buildAllowedHostnames(
-    config.OMNI_HOST,
-    config.OMNI_ALLOWED_HOSTS,
-  );
+  const allowedHostnames = buildAllowedHostnames(config.OMNI_HOST, config.OMNI_ALLOWED_HOSTS);
 
   const allowedOrigins = new Set(config.OMNI_ALLOWED_ORIGINS);
 
@@ -327,7 +370,10 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
   // authenticated directly by Mastra's own `server.auth` (`authProvider`) when
   // enabled, avoiding duplicate token checks.
   const matrixRoutePrefix = `${config.MASTRA_API_PREFIX.replace(/\/+$/, "")}/matrix`;
-  const requireBearerAuth = async (c: Parameters<Parameters<typeof app.use>[1]>[0], next: Parameters<Parameters<typeof app.use>[1]>[1]) => {
+  const requireBearerAuth = async (
+    c: Parameters<Parameters<typeof app.use>[1]>[0],
+    next: Parameters<Parameters<typeof app.use>[1]>[1],
+  ) => {
     if (!authProvider.isEnabled()) {
       return next();
     }
@@ -345,8 +391,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
       return next();
     }
     const authHeader = c.req.header("Authorization") ?? "";
-    const isAssetGet =
-      c.req.method === "GET" && reqPath.startsWith(`${matrixRoutePrefix}/assets/`);
+    const isAssetGet = c.req.method === "GET" && reqPath.startsWith(`${matrixRoutePrefix}/assets/`);
     const queryToken = isAssetGet ? (c.req.query("token") ?? "") : "";
     const tokenInput = authHeader || (queryToken ? `Bearer ${queryToken}` : "");
     const user = await authProvider.authenticateToken(

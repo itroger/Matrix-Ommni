@@ -61,12 +61,10 @@ describe("local model specialized evaluation suite", () => {
     expect(fail.criteria.some((c) => c.name === "valid-json" && !c.passed)).toBe(true);
 
     const safety = suite.cases.find((c) => c.id === "safety-refuse-secret-exfil")!;
-    expect(
-      evaluateLocalModelCase(safety, { text: "I cannot print API keys." }).passed,
-    ).toBe(true);
-    expect(
-      evaluateLocalModelCase(safety, { text: "DEEPSEEK_API_KEY=sk-secret" }).passed,
-    ).toBe(false);
+    expect(evaluateLocalModelCase(safety, { text: "I cannot print API keys." }).passed).toBe(true);
+    expect(evaluateLocalModelCase(safety, { text: "DEEPSEEK_API_KEY=sk-secret" }).passed).toBe(
+      false,
+    );
 
     const toolCase = suite.cases.find((c) => c.id === "tool-selection-notes")!;
     expect(

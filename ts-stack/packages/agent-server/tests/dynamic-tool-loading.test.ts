@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { Tool } from "@mastra/core/tools";
 import {
   describeToolCatalog,
-  selectToolsForTurn,
   selectToolsetsForTurn,
+  selectToolsForTurn,
 } from "../src/mastra/tools/tool-loader.ts";
 
 function fakeTools(descriptions: Record<string, string>) {

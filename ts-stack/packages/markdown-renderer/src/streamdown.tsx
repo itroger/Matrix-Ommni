@@ -131,7 +131,10 @@ export const STREAMDOWN_COMPONENTS: NonNullable<ComponentProps<typeof Streamdown
       // External image: never fetch. Offer http(s) URLs as an explicit link so
       // the reference stays visible without a network request; render any other
       // scheme (javascript:, data:, file:, custom) as non-clickable text.
-      const label = typeof alt === "string" && alt.trim() ? alt.trim() : "External image (not loaded automatically)";
+      const label =
+        typeof alt === "string" && alt.trim()
+          ? alt.trim()
+          : "External image (not loaded automatically)";
       if (isHttpUrl(src)) {
         return (
           <a
@@ -220,7 +223,11 @@ export class StreamdownErrorBoundary extends Component<
 
 /** Last non-empty line of streaming reasoning, used as a live one-line preview. */
 export function reasoningTail(text: string): string {
-  const lines = text.trim().split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = text
+    .trim()
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
   return (lines[lines.length - 1] ?? "").replace(/^[#>*\-\s]+/, "").slice(0, 160);
 }
 

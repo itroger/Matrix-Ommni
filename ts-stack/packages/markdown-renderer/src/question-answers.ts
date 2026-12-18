@@ -32,7 +32,10 @@ export function answerAtoms(result: unknown): Set<string> {
       atoms.add(item);
       const eq = item.indexOf("=");
       if (eq !== -1) {
-        const value = item.slice(eq + 1).trim().replace(/^"+|"+$/g, "");
+        const value = item
+          .slice(eq + 1)
+          .trim()
+          .replace(/^"+|"+$/g, "");
         if (value) atoms.add(value);
       }
       const quoted = item.match(/^"(.*)"$/);

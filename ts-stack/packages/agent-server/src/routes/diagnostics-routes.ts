@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Hono } from "hono";
 import { expandUserPath } from "@matrix-agent/core-infra";
+import type { Hono } from "hono";
 
 export interface DiagnosticsRoutesDeps {
   /**
@@ -61,7 +61,11 @@ function describeLogFile(logDir: string, stream: { id: LogStreamId; file: string
  * from `MASTRA_API_PREFIX`) — still under `/api/*`, so the global
  * Bearer-token guard applies.
  */
-export function registerDiagnosticsRoutes(app: Hono, basePath: string, deps: DiagnosticsRoutesDeps = {}): void {
+export function registerDiagnosticsRoutes(
+  app: Hono,
+  basePath: string,
+  deps: DiagnosticsRoutesDeps = {},
+): void {
   const logDir = deps.logDir
     ? deps.logDir
     : process.env.OMNI_LOG_DIR?.trim()
@@ -78,10 +82,7 @@ export function registerDiagnosticsRoutes(app: Hono, basePath: string, deps: Dia
   app.get(`${basePath}/logs/tail`, async (c) => {
     const stream = findLogStream((c.req.query("stream") ?? "").trim());
     if (!stream) {
-      return c.json(
-        { error: "Unknown log stream; expected one of combined, stdout, stderr" },
-        400,
-      );
+      return c.json({ error: "Unknown log stream; expected one of combined, stdout, stderr" }, 400);
     }
 
     const entry = describeLogFile(logDir, stream);
@@ -98,9 +99,7 @@ export function registerDiagnosticsRoutes(app: Hono, basePath: string, deps: Dia
     // heuristic plus slack, so huge logs never get fully buffered.
     const file = Bun.file(entry.file);
     const readBytes = Math.min(entry.sizeBytes, lines * 512 + 64 * 1024);
-    const raw = await file
-      .slice(Math.max(0, entry.sizeBytes - readBytes), entry.sizeBytes)
-      .text();
+    const raw = await file.slice(Math.max(0, entry.sizeBytes - readBytes), entry.sizeBytes).text();
 
     const truncated = readBytes < entry.sizeBytes;
     const allLines = raw.split("\n");

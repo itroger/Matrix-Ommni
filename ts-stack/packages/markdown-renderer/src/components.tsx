@@ -9,7 +9,7 @@
 import type { ActivityPart } from "@matrix-agent/shared-types";
 import { summarizeActivity } from "@matrix-agent/shared-types";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ChevronIcon, CopyIcon, CheckIcon, MatrixLogoIcon, TerminalIcon } from "./icons.tsx";
+import { CheckIcon, ChevronIcon, CopyIcon, MatrixLogoIcon, TerminalIcon } from "./icons.tsx";
 import { LiveDuration } from "./live-duration.tsx";
 import { ReasoningMarkdown, reasoningTail } from "./streamdown.tsx";
 
@@ -119,7 +119,8 @@ export function extractImageResult(result: unknown): ImageToolResult | null {
   const rawData = typeof rec.data === "string" ? rec.data : "";
   const rawUrl = typeof rec.url === "string" ? rec.url.trim() : "";
   const rawThumb = typeof rec.thumbnailUrl === "string" ? rec.thumbnailUrl.trim() : "";
-  const assetId = typeof rec.assetId === "string" && rec.assetId.trim() ? rec.assetId.trim() : undefined;
+  const assetId =
+    typeof rec.assetId === "string" && rec.assetId.trim() ? rec.assetId.trim() : undefined;
 
   const safeUrl = rawUrl && isSafeRelativeAssetUrl(rawUrl) ? rawUrl : "";
   const safeThumb = rawThumb && isSafeRelativeAssetUrl(rawThumb) ? rawThumb : "";
@@ -408,7 +409,9 @@ export function ToolCallRow({
     tool.startedAtMs && tool.completedAtMs && !running
       ? formatDuration(tool.completedAtMs - tool.startedAtMs)
       : "";
-  const preview = toolArgPreview(tool.args) || (tool.result !== undefined ? extractImageResult(tool.result)?.summary ?? "" : "");
+  const preview =
+    toolArgPreview(tool.args) ||
+    (tool.result !== undefined ? (extractImageResult(tool.result)?.summary ?? "") : "");
   const image = tool.result !== undefined ? extractImageResult(tool.result) : null;
 
   return (
@@ -550,7 +553,10 @@ export function ActivityGroup({
         className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
       >
         <ChevronIcon
-          className={cn("h-3 w-3 shrink-0 transition-transform duration-150", expanded && "rotate-90")}
+          className={cn(
+            "h-3 w-3 shrink-0 transition-transform duration-150",
+            expanded && "rotate-90",
+          )}
         />
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
         <span className={cn("shrink-0 font-medium text-ink-muted", active && "shimmer-text")}>

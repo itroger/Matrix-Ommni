@@ -7,8 +7,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 const LOG_DIR = join(homedir(), "Library", "Logs", "matrix-agent");
-const REPO_ROOT =
-  process.env.MATRIX_REPO_ROOT ?? resolve(import.meta.dir, "../../../../..");
+const REPO_ROOT = process.env.MATRIX_REPO_ROOT ?? resolve(import.meta.dir, "../../../../..");
 
 /**
  * A process younger than this is assumed to possibly still be loading weights,

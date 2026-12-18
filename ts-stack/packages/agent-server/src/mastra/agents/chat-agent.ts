@@ -8,11 +8,11 @@ import type { MatrixGuardrailsEngine } from "../../guardrails/mastra-guardrails.
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { MatrixVoiceEngine } from "../../voice/mastra-voice.ts";
 import type { MatrixChatWorkspaceEngine } from "../../workspace/mastra-workspace.ts";
-import {
-  DEFAULT_CHAT_INSTRUCTIONS,
-  type ChatRequestContextValues,
-} from "../context/turn-context.ts";
 import { toolSchemaTokenBudget } from "../context/context-budget.ts";
+import {
+  type ChatRequestContextValues,
+  DEFAULT_CHAT_INSTRUCTIONS,
+} from "../context/turn-context.ts";
 import { selectToolsForTurn } from "../tools/tool-loader.ts";
 
 export interface MatrixChatAgentDeps {
@@ -24,9 +24,7 @@ export interface MatrixChatAgentDeps {
   voiceEngine?: MatrixVoiceEngine;
   chatWorkspaceEngine?: MatrixChatWorkspaceEngine;
   backgroundTaskTools?: readonly string[];
-  buildTurnTools: (
-    ctx: ChatRequestContextValues,
-  ) => Record<string, Tool<any, any, any, any>>;
+  buildTurnTools: (ctx: ChatRequestContextValues) => Record<string, Tool<any, any, any, any>>;
 }
 
 export type MatrixChatAgent = Agent<
@@ -98,15 +96,13 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       return deps.chatWorkspaceEngine?.getInlineSkills() ?? [];
     },
     model: ({ requestContext }) =>
-      requestContext?.get("resolved")?.model ??
-      deps.modelRouter.resolve("local", "chat").model,
+      requestContext?.get("resolved")?.model ?? deps.modelRouter.resolve("local", "chat").model,
     tools: ({ requestContext }) => {
       if (!requestContext) return {};
       if (!requestAllowsTools(requestContext)) {
         return {};
       }
-      const resolved =
-        requestContext.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
+      const resolved = requestContext.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
       const built = deps.buildTurnTools({
         sessionId: requestContext.get("sessionId"),
         modelTier: requestContext.get("modelTier"),
@@ -135,8 +131,7 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       const pupAutoImage = Boolean(requestContext?.get("pupAutoImage"));
       const disableMemory = Boolean(requestContext?.get("disableMemoryProcessors"));
       const disableGuardrails = Boolean(requestContext?.get("disableGuardrails"));
-      const resolved =
-        requestContext?.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
+      const resolved = requestContext?.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
 
       const guardrailProcessors =
         !pupAutoImage && !disableGuardrails && deps.guardrailsEngine
@@ -160,8 +155,7 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       if (pupAutoImage || disableGuardrails || !deps.guardrailsEngine) {
         return [];
       }
-      const resolved =
-        requestContext?.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
+      const resolved = requestContext?.get("resolved") ?? deps.modelRouter.resolve("local", "chat");
       return deps.guardrailsEngine.buildOutputProcessors({ model: resolved.model });
     },
     ...(deps.guardrailsEngine
@@ -169,9 +163,7 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       : {}),
     ...(deps.evalsEngine
       ? {
-          scorers: deps.evalsEngine.buildAgentScorers(
-            deps.config.SCORERS_LIVE_SAMPLING_RATE,
-          ),
+          scorers: deps.evalsEngine.buildAgentScorers(deps.config.SCORERS_LIVE_SAMPLING_RATE),
         }
       : {}),
     ...(deps.voiceEngine ? { voice: deps.voiceEngine.getVoice() } : {}),
@@ -179,7 +171,9 @@ export function createMatrixChatAgent(deps: MatrixChatAgentDeps): MatrixChatAgen
       ? {
           workspace: ({ requestContext }) => {
             if (requestContext && !requestAllowsSkills(requestContext)) return undefined;
-            return (requestContext?.get("codeWorkspace") ?? deps.chatWorkspaceEngine)?.getWorkspace();
+            return (
+              requestContext?.get("codeWorkspace") ?? deps.chatWorkspaceEngine
+            )?.getWorkspace();
           },
         }
       : {}),

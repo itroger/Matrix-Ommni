@@ -17,8 +17,7 @@ interface SpeechRecognitionAlternativeLike {
   confidence: number;
 }
 
-interface SpeechRecognitionResultLike
-  extends ArrayLike<SpeechRecognitionAlternativeLike> {
+interface SpeechRecognitionResultLike extends ArrayLike<SpeechRecognitionAlternativeLike> {
   isFinal: boolean;
 }
 
@@ -50,8 +49,9 @@ type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 function getRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === "undefined") return null;
-  return (window as unknown as { SpeechRecognition?: SpeechRecognitionCtor })
-    .SpeechRecognition ?? null;
+  return (
+    (window as unknown as { SpeechRecognition?: SpeechRecognitionCtor }).SpeechRecognition ?? null
+  );
 }
 
 function isRecognitionCtor(value: unknown): value is SpeechRecognitionCtor {
@@ -131,24 +131,21 @@ export function useSpeechRecognition({
     setSupported(isRecognitionCtor(ctor));
   }, []);
 
-  const finishSession = useCallback(
-    (reason: "stopped" | "error") => {
-      if (!sessionActiveRef.current) return;
-      sessionActiveRef.current = false;
-      intentRef.current = false;
-      const committed = committedRef.current;
-      committedRef.current = "";
-      fatalMessageRef.current = null;
-      setListening(false);
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Already stopped
-      }
-      onFinishRef.current?.(committed, reason);
-    },
-    [],
-  );
+  const finishSession = useCallback((reason: "stopped" | "error") => {
+    if (!sessionActiveRef.current) return;
+    sessionActiveRef.current = false;
+    intentRef.current = false;
+    const committed = committedRef.current;
+    committedRef.current = "";
+    fatalMessageRef.current = null;
+    setListening(false);
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Already stopped
+    }
+    onFinishRef.current?.(committed, reason);
+  }, []);
 
   const start = useCallback(() => {
     const Ctor = getRecognitionCtor();

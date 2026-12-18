@@ -1,7 +1,7 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
-import { TurnNotDispatchedError } from "./intent.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { buildFinalizedSnapshotParts } from "../engines/assistant-parts.ts";
+import { TurnNotDispatchedError } from "./intent.ts";
 
 export interface FinalizeErroredTurnDeps {
   bus: SSEEventBus;

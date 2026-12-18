@@ -1,19 +1,15 @@
 import { realpathSync } from "node:fs";
 import type { MCPServerBase } from "@mastra/core/mcp";
 import { createTool, type Tool } from "@mastra/core/tools";
-import {
-  MCPClient,
-  MCPServer,
-  type MastraMCPServerDefinition,
-} from "@mastra/mcp";
-import { z } from "zod";
-import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
+import { type MastraMCPServerDefinition, MCPClient, MCPServer } from "@mastra/mcp";
 import {
   assertPathInsideRoots,
   buildSafeReadOnlyInvocation,
-  isSensitiveFilePath,
   type ImageGenProvider,
+  isSensitiveFilePath,
 } from "@matrix-agent/core-infra";
+import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
+import { z } from "zod";
 
 export interface MCPToolDefinition {
   name: string;
@@ -41,9 +37,7 @@ export interface ExternalHttpMCPServerConfig {
   timeout?: number;
 }
 
-export type ExternalMCPServerConfig =
-  | ExternalStdioMCPServerConfig
-  | ExternalHttpMCPServerConfig;
+export type ExternalMCPServerConfig = ExternalStdioMCPServerConfig | ExternalHttpMCPServerConfig;
 
 export interface MCPServerSummary {
   id: string;
@@ -173,10 +167,7 @@ function snapToMultipleOf16(value: number): number {
 
 /** Escapes a value embedded inside an AppleScript double-quoted string. */
 function escapeAppleScriptString(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\r?\n/g, "\\n");
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, "\\n");
 }
 
 /**
@@ -598,11 +589,10 @@ export class MatrixMCPHub {
     if (resolved.kind === "external") {
       return this.describeExternalTool(resolved.entry);
     }
-    return this.describeBuiltinTool(
-      resolved.canonicalName,
-      resolved.tool.description ?? "",
-      { type: "object", properties: {} },
-    );
+    return this.describeBuiltinTool(resolved.canonicalName, resolved.tool.description ?? "", {
+      type: "object",
+      properties: {},
+    });
   }
 
   /** Returns the underlying native Mastra `Tool` for a built-in or external MCP tool. */
@@ -1042,18 +1032,9 @@ export class MatrixMCPHub {
 
   private registerBuiltInImageTools(imageGen: ImageGenProvider): void {
     const sizeFields = {
-      width: z
-        .number()
-        .optional()
-        .describe("画布宽度（像素）；必须是 16 的倍数（默认 1024）"),
-      height: z
-        .number()
-        .optional()
-        .describe("画布高度（像素）；必须是 16 的倍数（默认 1024）"),
-      steps: z
-        .number()
-        .optional()
-        .describe("采样步数，1–50（默认 16；4 较快，16 为训练最佳值）"),
+      width: z.number().optional().describe("画布宽度（像素）；必须是 16 的倍数（默认 1024）"),
+      height: z.number().optional().describe("画布高度（像素）；必须是 16 的倍数（默认 1024）"),
+      steps: z.number().optional().describe("采样步数，1–50（默认 16；4 较快，16 为训练最佳值）"),
       seed: z.number().optional().describe("可选的固定随机种子；省略则随机生成"),
     };
 
@@ -1111,9 +1092,7 @@ export class MatrixMCPHub {
           "参考路径必须是已存在图像文件的绝对路径。耗时约 1–3 分钟。",
         inputSchema: z.object({
           prompt: z.string().describe("对目标图像的简短描述（由 PUP 自动扩写，并基于参考图像）"),
-          imagePaths: z
-            .array(z.string())
-            .describe("1–10 个参考图像的绝对路径（png/jpg/webp）"),
+          imagePaths: z.array(z.string()).describe("1–10 个参考图像的绝对路径（png/jpg/webp）"),
           upsample: upsampleField,
           ...sizeFields,
         }),

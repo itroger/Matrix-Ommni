@@ -35,7 +35,16 @@ const TOOL_CATALOG: Record<string, ToolCatalogEntry> = {
   },
   rag_vector_query: {
     group: "rag",
-    aliases: ["knowledge base", "search docs", "rag", "retrieve", "知识库", "检索", "搜索文档", "资料"],
+    aliases: [
+      "knowledge base",
+      "search docs",
+      "rag",
+      "retrieve",
+      "知识库",
+      "检索",
+      "搜索文档",
+      "资料",
+    ],
   },
   rag_graph_query: {
     group: "rag",
@@ -55,7 +64,16 @@ const TOOL_CATALOG: Record<string, ToolCatalogEntry> = {
   },
   network_collaborate: {
     group: "network",
-    aliases: ["collaborate", "multi-agent", "research report", "complex task", "协作", "多智能体", "综合调研", "复杂任务"],
+    aliases: [
+      "collaborate",
+      "multi-agent",
+      "research report",
+      "complex task",
+      "协作",
+      "多智能体",
+      "综合调研",
+      "复杂任务",
+    ],
   },
   image_generate: {
     group: "image",
@@ -143,7 +161,10 @@ function scoreTool(
       if (queryLower.includes(alias.toLowerCase())) score += 3;
     }
   }
-  const nameWords = name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+  const nameWords = name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2);
   for (const word of nameWords) {
     if (queryWords.includes(word)) score += 2;
   }
@@ -157,7 +178,8 @@ function scoreTool(
 function isAlwaysLoaded(name: string, mode: InteractionMode, alwaysInclude?: ReadonlySet<string>) {
   if (alwaysInclude?.has(name)) return true;
   if (mode === "chat" && ALWAYS_LOADED_CHAT_TOOLS.has(name)) return true;
-  if (mode === "code" && CODE_ALWAYS_PREFIXES.some((prefix) => name.startsWith(prefix))) return true;
+  if (mode === "code" && CODE_ALWAYS_PREFIXES.some((prefix) => name.startsWith(prefix)))
+    return true;
   if (mode === "code" && name === "delegate_opencode") return true;
   return false;
 }
@@ -229,9 +251,7 @@ export function selectToolsForTurn(args: {
   }
   const selectedNames = selected.map((entry) => entry.name);
   const selectedSet = new Set(selectedNames);
-  const droppedNames = entries
-    .map(([name]) => name)
-    .filter((name) => !selectedSet.has(name));
+  const droppedNames = entries.map(([name]) => name).filter((name) => !selectedSet.has(name));
 
   const tools = Object.fromEntries(
     selected.sort((a, b) => a.index - b.index).map((entry) => [entry.name, entry.tool]),

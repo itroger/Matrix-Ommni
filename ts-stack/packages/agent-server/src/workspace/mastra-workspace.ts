@@ -1,21 +1,21 @@
 import { homedir } from "node:os";
-import { codeWorkspaceToolHooks } from "./coding-tools.ts";
 import { resolve as resolvePath } from "node:path";
+import { createSkill, type InlineSkill } from "@mastra/core/skills";
 import {
+  detectIsolation,
   LocalFilesystem,
   LocalSandbox,
-  detectIsolation,
   Workspace,
   type WorkspaceStatus,
 } from "@mastra/core/workspace";
-import { createSkill, type InlineSkill } from "@mastra/core/skills";
 import {
   assertPathInsideRoots,
-  getAllowedWorkspaceRoots,
   type CoreConfig,
+  getAllowedWorkspaceRoots,
 } from "@matrix-agent/core-infra";
+import { codeWorkspaceToolHooks } from "./coding-tools.ts";
 
-export { LocalFilesystem, LocalSandbox, Workspace, createSkill };
+export { createSkill, LocalFilesystem, LocalSandbox, Workspace };
 
 export interface ChatWorkspaceSkillSummary {
   name: string;
@@ -39,10 +39,7 @@ export interface MatrixChatWorkspaceDeps {
   inlineSkills?: InlineSkill[];
 }
 
-function resolveSafeBasePath(
-  requested: string | undefined,
-  allowedRoots: string[],
-): string {
+function resolveSafeBasePath(requested: string | undefined, allowedRoots: string[]): string {
   const normalizedRoots = allowedRoots
     .filter((r) => typeof r === "string" && r.trim().length > 0)
     .map((r) => resolvePath(r));
@@ -129,7 +126,9 @@ export class MatrixChatWorkspaceEngine {
     this.basePath = resolveSafeBasePath(deps.basePath, allowedRoots);
     this.skillPaths = deps.skillPaths ?? ["skills", ".agents/skills", ".mastra/skills"];
     const isolation = deps.coding ? detectIsolation() : undefined;
-    this.enableSandbox = isolation ? isolation.available && isolation.backend !== "none" : deps.enableSandbox ?? true;
+    this.enableSandbox = isolation
+      ? isolation.available && isolation.backend !== "none"
+      : (deps.enableSandbox ?? true);
 
     const filesystem = new LocalFilesystem({
       basePath: this.basePath,
@@ -138,25 +137,32 @@ export class MatrixChatWorkspaceEngine {
     const sandbox = this.enableSandbox
       ? new LocalSandbox({
           workingDirectory: this.basePath,
-          ...(isolation ? {
-            isolation: isolation.backend,
-            nativeSandbox: { allowNetwork: false, denyWritePaths: [resolvePath(this.basePath, ".git")] },
-            timeout: 120000,
-          } : {}),
+          ...(isolation
+            ? {
+                isolation: isolation.backend,
+                nativeSandbox: {
+                  allowNetwork: false,
+                  denyWritePaths: [resolvePath(this.basePath, ".git")],
+                },
+                timeout: 120000,
+              }
+            : {}),
         })
       : undefined;
 
     this.workspace = new Workspace({
       id: deps.coding ? "matrix-code-" + crypto.randomUUID() : "matrix-chat-workspace",
-      ...(deps.coding ? {
-        tools: {
-          enabled: false,
-          mastra_workspace_list_files: { enabled: true },
-          mastra_workspace_read_file: { enabled: true },
-          mastra_workspace_file_stat: { enabled: true },
-          hooks: codeWorkspaceToolHooks(this.basePath),
-        },
-      } : {}),
+      ...(deps.coding
+        ? {
+            tools: {
+              enabled: false,
+              mastra_workspace_list_files: { enabled: true },
+              mastra_workspace_read_file: { enabled: true },
+              mastra_workspace_file_stat: { enabled: true },
+              hooks: codeWorkspaceToolHooks(this.basePath),
+            },
+          }
+        : {}),
       name: deps.coding ? "Matrix Code Workspace" : "Matrix Chat Workspace",
       filesystem,
       ...(sandbox ? { sandbox } : {}),

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { EmbeddingProvider, loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
+import {
+  EmbeddingProvider,
+  loadCoreConfig,
+  type MatrixPostgresStore,
+} from "@matrix-agent/core-infra";
 import {
   MATRIX_RAG_INDEX_NAME,
   MATRIX_RAG_LOCAL_HASH_INDEX_NAME,

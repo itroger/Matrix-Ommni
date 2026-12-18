@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { countPersistedMessageRows } from "@matrix-agent/client-sdk";
 import type { TranscriptEntry } from "@matrix-agent/client-sdk";
+import { countPersistedMessageRows } from "@matrix-agent/client-sdk";
 
 function entry(patch: Partial<TranscriptEntry> & { id: string }): TranscriptEntry {
   return {
@@ -18,10 +18,7 @@ function entry(patch: Partial<TranscriptEntry> & { id: string }): TranscriptEntr
 
 describe("countPersistedMessageRows", () => {
   test("counts persisted user/assistant rows from the end of a transcript", () => {
-    const entries = [
-      entry({ id: "m1", role: "user" }),
-      entry({ id: "m2", role: "assistant" }),
-    ];
+    const entries = [entry({ id: "m1", role: "user" }), entry({ id: "m2", role: "assistant" })];
     expect(countPersistedMessageRows(entries)).toBe(2);
   });
 
@@ -51,10 +48,7 @@ describe("countPersistedMessageRows", () => {
   });
 
   test("excludes streaming entries (truncate-owned stop discards the partial row)", () => {
-    const entries = [
-      entry({ id: "u1", role: "user" }),
-      entry({ id: "a2", streaming: true }),
-    ];
+    const entries = [entry({ id: "u1", role: "user" }), entry({ id: "a2", streaming: true })];
     expect(countPersistedMessageRows(entries)).toBe(1);
   });
 });

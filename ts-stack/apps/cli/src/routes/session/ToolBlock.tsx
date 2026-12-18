@@ -1,16 +1,28 @@
+import type { ToolCallItem } from "@matrix-agent/client-sdk";
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js";
 import { Tone } from "../../components/Tone.tsx";
-import type { ToolCallItem } from "@matrix-agent/client-sdk";
 import { useApp } from "../../state/app-context.tsx";
 
 type ToolCategory = "read" | "search" | "edit" | "shell" | "mcp" | "generic";
 
 function classifyTool(name: string): ToolCategory {
   const n = name.toLowerCase();
-  if (n.includes("read") || n.includes("view") || n.includes("cat") || n.endsWith(".list") || n.endsWith(".today")) {
+  if (
+    n.includes("read") ||
+    n.includes("view") ||
+    n.includes("cat") ||
+    n.endsWith(".list") ||
+    n.endsWith(".today")
+  ) {
     return "read";
   }
-  if (n.includes("grep") || n.includes("glob") || n.includes("search") || n.includes("find") || n === "git.status") {
+  if (
+    n.includes("grep") ||
+    n.includes("glob") ||
+    n.includes("search") ||
+    n.includes("find") ||
+    n === "git.status"
+  ) {
     return "search";
   }
   if (n.includes("edit") || n.includes("write") || n.includes("patch")) {
@@ -26,7 +38,17 @@ function classifyTool(name: string): ToolCategory {
 }
 
 function summarizeArgs(args: Record<string, unknown>): string {
-  const keys = ["command", "cmd", "filePath", "path", "workspacePath", "query", "pattern", "title", "url"];
+  const keys = [
+    "command",
+    "cmd",
+    "filePath",
+    "path",
+    "workspacePath",
+    "query",
+    "pattern",
+    "title",
+    "url",
+  ];
   for (const k of keys) {
     const val = args[k];
     if (Array.isArray(val) && val.length > 0) {
@@ -201,7 +223,9 @@ export function ToolBlock(props: { tool: ToolCallItem }) {
               <b>
                 {category() === "edit" ? "←" : statusMeta().icon} {props.tool.toolName}
               </b>
-              <Tone fg={t().textMuted}>{targetSummary().length > 0 ? `  ${targetSummary()}` : ""}</Tone>
+              <Tone fg={t().textMuted}>
+                {targetSummary().length > 0 ? `  ${targetSummary()}` : ""}
+              </Tone>
             </text>
             <Show when={durationLabel().length > 0}>
               <text fg={t().textDim} wrapMode="none" flexShrink={0}>
@@ -210,7 +234,11 @@ export function ToolBlock(props: { tool: ToolCallItem }) {
             </Show>
           </box>
 
-          <Show when={(expanded() || props.tool.status === "error") && truncatedOutput().text.length > 0}>
+          <Show
+            when={
+              (expanded() || props.tool.status === "error") && truncatedOutput().text.length > 0
+            }
+          >
             <text fg={props.tool.status === "error" ? t().error : t().textDim} wrapMode="word">
               {truncatedOutput().text}
             </text>

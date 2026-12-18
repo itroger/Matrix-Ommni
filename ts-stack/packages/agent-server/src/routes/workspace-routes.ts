@@ -2,13 +2,13 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Mastra } from "@mastra/core";
 import type { RequestContext } from "@mastra/core/request-context";
-import type { Hono } from "hono";
 import {
+  type CoreConfig,
   expandUserPath,
   getAllowedWorkspaceRoots,
   isInsideAllowedRoots,
-  type CoreConfig,
 } from "@matrix-agent/core-infra";
+import type { Hono } from "hono";
 import { createTurnRequestContext } from "../mastra/context/turn-context.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
@@ -28,16 +28,18 @@ export interface WorkspaceRoutesDeps {
  * All endpoints live under the dynamic `basePath` prefix (default
  * `/api/mastra/matrix`, derived from `MASTRA_API_PREFIX`).
  */
-export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: WorkspaceRoutesDeps): void {
+export function registerWorkspaceRoutes(
+  app: Hono,
+  basePath: string,
+  deps: WorkspaceRoutesDeps,
+): void {
   const { config, mcpHub, chatWorkspaceEngine, mastra } = deps;
 
   // The browser may only traverse $HOME by default. Deployments that keep
   // projects elsewhere can add roots through OMNI_WORKSPACE_ROOTS.
   const allowedRoots = getAllowedWorkspaceRoots(config);
 
-  const configuredDefaultWorkspace = resolve(
-    expandUserPath(config.OPENCODE_DEFAULT_WORKSPACE),
-  );
+  const configuredDefaultWorkspace = resolve(expandUserPath(config.OPENCODE_DEFAULT_WORKSPACE));
   const defaultWorkspace = isInsideAllowedRoots(allowedRoots, configuredDefaultWorkspace)
     ? configuredDefaultWorkspace
     : allowedRoots[0]!;
@@ -57,9 +59,7 @@ export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: Works
     }
 
     const targetDir =
-      existsSync(initialDir) && statSync(initialDir).isDirectory()
-        ? initialDir
-        : defaultWorkspace;
+      existsSync(initialDir) && statSync(initialDir).isDirectory() ? initialDir : defaultWorkspace;
     const parent = dirname(targetDir);
     const parentDir =
       parent !== targetDir && isInsideAllowedRoots(allowedRoots, parent) ? parent : null;
@@ -96,11 +96,7 @@ export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: Works
     }
     try {
       const proc = Bun.spawn(
-        [
-          "osascript",
-          "-e",
-          'POSIX path of (choose folder with prompt "选择 Code 模式项目目录")',
-        ],
+        ["osascript", "-e", 'POSIX path of (choose folder with prompt "选择 Code 模式项目目录")'],
         { stdout: "pipe", stderr: "pipe" },
       );
       let timedOut = false;
@@ -136,10 +132,7 @@ export function registerWorkspaceRoutes(app: Hono, basePath: string, deps: Works
         return c.json({ path: null, cancelled: true });
       }
       if (!isInsideAllowedRoots(allowedRoots, picked)) {
-        return c.json(
-          { error: "Selected folder is outside allowed workspace roots" },
-          403,
-        );
+        return c.json({ error: "Selected folder is outside allowed workspace roots" }, 403);
       }
       return c.json({ path: picked, cancelled: false });
     } catch (err) {

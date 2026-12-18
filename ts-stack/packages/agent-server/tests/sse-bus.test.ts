@@ -207,7 +207,11 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     });
 
     const replayed: string[] = [];
-    const unsubscribe = bus.subscribe("sess-a", (event) => replayed.push(event.sessionId), heartbeatId);
+    const unsubscribe = bus.subscribe(
+      "sess-a",
+      (event) => replayed.push(event.sessionId),
+      heartbeatId,
+    );
     expect(replayed).toEqual(["sess-a"]);
     unsubscribe();
   });

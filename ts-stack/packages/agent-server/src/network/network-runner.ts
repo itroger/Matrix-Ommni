@@ -66,8 +66,7 @@ export async function streamNetworkTask(args: {
       }
     } else if (event.kind === "tool-result") {
       if (event.toolName.startsWith("agent-")) {
-        const agentKey =
-          callAgents.get(event.toolCallId) ?? event.toolName.slice("agent-".length);
+        const agentKey = callAgents.get(event.toolCallId) ?? event.toolName.slice("agent-".length);
         const entries = interactionHistory[agentKey] ?? [];
         entries.push({
           input: serializePayload(callArgs.get(event.toolCallId)),

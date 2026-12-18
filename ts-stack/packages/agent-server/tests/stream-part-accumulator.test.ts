@@ -31,9 +31,7 @@ describe("StreamPartAccumulator", () => {
     // The ended text for the retried part differs from the deltas.
     expect(stream.end("m:1", "Final retry text.")).toBe("");
     stream.delta("m:2", "Final answer.");
-    expect(stream.finalText()).toBe(
-      "First step.\n\nFinal retry text.\n\nFinal answer.",
-    );
+    expect(stream.finalText()).toBe("First step.\n\nFinal retry text.\n\nFinal answer.");
   });
 
   test("does not emit a suffix out of order after a newer part started", () => {

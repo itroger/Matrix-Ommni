@@ -1,14 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { localModelLabel, resolveModelDisplay } from "../src/lib/models.ts";
 import { FluxIcon, GemmaIcon, modelBrandIcon } from "../src/components/icons.tsx";
+import { localModelLabel, resolveModelDisplay } from "../src/lib/models.ts";
 
 describe("web model labels", () => {
   test("labels known local MLX models and humanizes unknown repos", () => {
     expect(localModelLabel("mlx-community/gemma-4-26b-a4b-it-4bit")).toBe("Gemma 4 26B A4B");
     expect(localModelLabel("mlx-community/gemma-4-12B-it-8bit")).toBe("Gemma 4 12B");
-    expect(localModelLabel("mlx-community/gemma-4-e4b-it-OptiQ-4bit")).toBe(
-      "Gemma 4 E4B OptiQ",
-    );
+    expect(localModelLabel("mlx-community/gemma-4-e4b-it-OptiQ-4bit")).toBe("Gemma 4 E4B OptiQ");
     expect(localModelLabel("mlx-community/flux-3-image-klein-pup-4bit")).toBe(
       "FLUX 3 Klein PUP 4bit",
     );
@@ -17,9 +15,7 @@ describe("web model labels", () => {
   });
 
   test("resolves local and cloud display metadata", () => {
-    expect(
-      resolveModelDisplay("local", "deepseek-flash", "mlx/gemma-4-e4b"),
-    ).toEqual({
+    expect(resolveModelDisplay("local", "deepseek-flash", "mlx/gemma-4-e4b")).toEqual({
       shortName: "Gemma 4 E4B OptiQ",
       fullModel: "mlx/gemma-4-e4b",
       source: "MLX",
@@ -31,9 +27,7 @@ describe("web model labels", () => {
       source: "DeepSeek",
     });
 
-    expect(
-      resolveModelDisplay("cloud-fast", "deepseek-v4-pro"),
-    ).toEqual({
+    expect(resolveModelDisplay("cloud-fast", "deepseek-v4-pro")).toEqual({
       shortName: "DeepSeek V4 Pro",
       fullModel: "deepseek-v4-pro",
       source: "DeepSeek",

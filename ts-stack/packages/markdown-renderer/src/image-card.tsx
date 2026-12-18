@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { cn, extractImageResult, formatDuration, formatToolResult, type ToolLike } from "./components.tsx";
+import {
+  cn,
+  extractImageResult,
+  formatDuration,
+  formatToolResult,
+  type ToolLike,
+} from "./components.tsx";
 import { DownloadIcon, ExpandIcon, ImageIcon, MatrixLogoIcon, XIcon } from "./icons.tsx";
 
 export function isImageTool(tool: Pick<ToolLike, "toolName">): boolean {
@@ -94,7 +100,9 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
             <figcaption className="text-[13px] font-medium text-ink">{title}</figcaption>
             {(width > 0 || duration) && (
               <div className="mt-0.5 font-mono text-[10.5px] text-ink-dim">
-                {[width > 0 && height > 0 ? `${width} × ${height}` : "", duration].filter(Boolean).join(" · ")}
+                {[width > 0 && height > 0 ? `${width} × ${height}` : "", duration]
+                  .filter(Boolean)
+                  .join(" · ")}
               </div>
             )}
           </div>
@@ -154,12 +162,16 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
                 loaded ? "opacity-100" : "opacity-0",
               )}
             />
-            {!loaded && <div className="absolute inset-0 min-h-40 animate-pulse bg-surface-hover" />}
+            {!loaded && (
+              <div className="absolute inset-0 min-h-40 animate-pulse bg-surface-hover" />
+            )}
           </button>
         </div>
       ) : (
         <div className="rounded-xl border border-crimson/25 bg-crimson/[0.04] px-3.5 py-3 text-xs leading-relaxed text-crimson">
-          {loadFailed ? "图片加载失败，请尝试重新生成。" : formatToolResult(tool.result) || "未能生成图片，请调整描述后重试。"}
+          {loadFailed
+            ? "图片加载失败，请尝试重新生成。"
+            : formatToolResult(tool.result) || "未能生成图片，请调整描述后重试。"}
         </div>
       )}
 

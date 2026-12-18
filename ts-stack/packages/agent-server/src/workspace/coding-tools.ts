@@ -1,20 +1,20 @@
 import { createTool, ToolStream } from "@mastra/core/tools";
-import type { CodeDiffPayload } from "@matrix-agent/shared-types";
-import { createTwoFilesPatch } from "diff";
 import {
   editFileTool,
   executeCommandTool,
   FileExistsError,
   LocalSandbox,
-  writeFileTool,
   type Workspace,
   type WorkspaceToolHooks,
+  writeFileTool,
 } from "@mastra/core/workspace";
+import type { CodeDiffPayload } from "@matrix-agent/shared-types";
+import { createTwoFilesPatch } from "diff";
 import { z } from "zod";
 import type { ApprovalGate } from "../approval/gate.ts";
 import { approveProjectAction, checkedFile, withProjectWrite } from "./coding-policy.ts";
-import { structureTool } from "./structure.ts";
 import { lspTool } from "./lsp.ts";
+import { structureTool } from "./structure.ts";
 
 /**
  * Explicit hard limits for Matrix's built-in lightweight coding tools so they
@@ -89,7 +89,7 @@ export function codingTools(
         original: z.string().min(1).max(LIGHTWEIGHT_CODING_LIMITS.maxEditTextChars).optional(),
         replacement: z.string().max(LIGHTWEIGHT_CODING_LIMITS.maxEditTextChars),
       }),
-      execute: async args => {
+      execute: async (args) => {
         checkedFile(root, args.path);
         await approveProjectAction(gate, sessionId, root, "project_edit", args, signal);
         return withProjectWrite(root, signal, async () => {
@@ -169,7 +169,10 @@ export function codingTools(
               "",
               { context: 3, timeout: 100 },
             );
-            if (unifiedDiff && unifiedDiff.length <= LIGHTWEIGHT_CODING_LIMITS.maxUnifiedDiffChars) {
+            if (
+              unifiedDiff &&
+              unifiedDiff.length <= LIGHTWEIGHT_CODING_LIMITS.maxUnifiedDiffChars
+            ) {
               const lines = unifiedDiff.split("\n").slice(3);
               onDiff({
                 filePath: args.path,
@@ -177,8 +180,8 @@ export function codingTools(
                 originalContent: "",
                 modifiedContent: "",
                 status: original.added ? "added" : "modified",
-                additions: lines.filter(line => line.startsWith("+")).length,
-                deletions: lines.filter(line => line.startsWith("-")).length,
+                additions: lines.filter((line) => line.startsWith("+")).length,
+                deletions: lines.filter((line) => line.startsWith("-")).length,
               });
             }
           }
@@ -186,52 +189,68 @@ export function codingTools(
         });
       },
     }),
-    ...(sandbox instanceof LocalSandbox && sandbox.isolation !== "none" && sandbox.executeCommand ? {
-      project_test: createTool({
-        id: "project_test",
-        description:
-          "Run one bounded foreground build, test, or diagnostic command in the isolated project sandbox without networking. Not for long-running servers or interactive shells.",
-        inputSchema: z.object({ command: z.string().min(1).max(LIGHTWEIGHT_CODING_LIMITS.maxCommandChars) }),
-        execute: async args => {
-          await approveProjectAction(gate, sessionId, root, "project_test", args, signal);
-          return withProjectWrite(root, signal, async () => {
-            let stdout = "";
-            let stderr = "";
-            let exitCode = -1;
-            let executionError: string | undefined;
-            const writer = new ToolStream(
-              { prefix: "tool", callId: "project_test", name: "project_test", runId: "project_test" },
-              async chunk => {
-                const record = chunk as { type?: unknown; data?: Record<string, unknown> };
-                const data = record.data;
-                if (record.type === "data-sandbox-stdout" && typeof data?.output === "string") {
-                  stdout = (stdout + data.output).slice(-LIGHTWEIGHT_CODING_LIMITS.maxStdoutTailChars);
-                } else if (record.type === "data-sandbox-stderr" && typeof data?.output === "string") {
-                  stderr = (stderr + data.output).slice(-LIGHTWEIGHT_CODING_LIMITS.maxStderrTailChars);
-                } else if (record.type === "data-sandbox-exit") {
-                  if (typeof data?.exitCode === "number") exitCode = data.exitCode;
-                  if (typeof data?.error === "string") executionError = data.error;
-                }
-              },
-            );
-            await executeCommandTool.execute?.(
-              {
-                command: args.command,
-                cwd: root,
-                timeout: LIGHTWEIGHT_CODING_LIMITS.commandTimeoutMs / 1000,
-              },
-              { ...toolContext, writer },
-            );
-            signal.throwIfAborted();
-            if (executionError !== undefined) throw new Error(executionError);
-            return {
-              exitCode,
-              stdout: stdout.slice(-LIGHTWEIGHT_CODING_LIMITS.maxStdoutTailChars),
-              stderr: stderr.slice(-LIGHTWEIGHT_CODING_LIMITS.maxStderrTailChars),
-            };
-          });
-        },
-      }),
-    } : {}),
+    ...(sandbox instanceof LocalSandbox && sandbox.isolation !== "none" && sandbox.executeCommand
+      ? {
+          project_test: createTool({
+            id: "project_test",
+            description:
+              "Run one bounded foreground build, test, or diagnostic command in the isolated project sandbox without networking. Not for long-running servers or interactive shells.",
+            inputSchema: z.object({
+              command: z.string().min(1).max(LIGHTWEIGHT_CODING_LIMITS.maxCommandChars),
+            }),
+            execute: async (args) => {
+              await approveProjectAction(gate, sessionId, root, "project_test", args, signal);
+              return withProjectWrite(root, signal, async () => {
+                let stdout = "";
+                let stderr = "";
+                let exitCode = -1;
+                let executionError: string | undefined;
+                const writer = new ToolStream(
+                  {
+                    prefix: "tool",
+                    callId: "project_test",
+                    name: "project_test",
+                    runId: "project_test",
+                  },
+                  async (chunk) => {
+                    const record = chunk as { type?: unknown; data?: Record<string, unknown> };
+                    const data = record.data;
+                    if (record.type === "data-sandbox-stdout" && typeof data?.output === "string") {
+                      stdout = (stdout + data.output).slice(
+                        -LIGHTWEIGHT_CODING_LIMITS.maxStdoutTailChars,
+                      );
+                    } else if (
+                      record.type === "data-sandbox-stderr" &&
+                      typeof data?.output === "string"
+                    ) {
+                      stderr = (stderr + data.output).slice(
+                        -LIGHTWEIGHT_CODING_LIMITS.maxStderrTailChars,
+                      );
+                    } else if (record.type === "data-sandbox-exit") {
+                      if (typeof data?.exitCode === "number") exitCode = data.exitCode;
+                      if (typeof data?.error === "string") executionError = data.error;
+                    }
+                  },
+                );
+                await executeCommandTool.execute?.(
+                  {
+                    command: args.command,
+                    cwd: root,
+                    timeout: LIGHTWEIGHT_CODING_LIMITS.commandTimeoutMs / 1000,
+                  },
+                  { ...toolContext, writer },
+                );
+                signal.throwIfAborted();
+                if (executionError !== undefined) throw new Error(executionError);
+                return {
+                  exitCode,
+                  stdout: stdout.slice(-LIGHTWEIGHT_CODING_LIMITS.maxStdoutTailChars),
+                  stderr: stderr.slice(-LIGHTWEIGHT_CODING_LIMITS.maxStderrTailChars),
+                };
+              });
+            },
+          }),
+        }
+      : {}),
   };
 }

@@ -57,11 +57,9 @@ export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelT
               const delta = typeof payload.text === "string" ? payload.text : "";
               if (delta) setStreamingText((prev) => prev + delta);
             } else if (event.type === "agent-execution-start") {
-              const agent =
-                typeof payload.agentId === "string" ? payload.agentId : "unknown-agent";
+              const agent = typeof payload.agentId === "string" ? payload.agentId : "unknown-agent";
               const id =
-                (typeof payload.runId === "string" && payload.runId) ||
-                `${agent}-${Date.now()}`;
+                (typeof payload.runId === "string" && payload.runId) || `${agent}-${Date.now()}`;
               setLiveDelegations((prev) => [
                 ...prev,
                 { id, agent, status: "running", preview: "" },
@@ -73,19 +71,15 @@ export function NetworkPanel({ client, modelTier }: { client: OmniClient; modelT
                 text?: string;
               };
               const delta =
-                inner.type === "text-delta"
-                  ? (inner.payload?.text ?? inner.text ?? "")
-                  : "";
+                inner.type === "text-delta" ? (inner.payload?.text ?? inner.text ?? "") : "";
               const stepId =
                 (typeof (inner as { runId?: string }).runId === "string"
                   ? (inner as { runId?: string }).runId
-                  : undefined) ??
-                (typeof payload.runId === "string" ? payload.runId : undefined);
+                  : undefined) ?? (typeof payload.runId === "string" ? payload.runId : undefined);
               if (!delta) return;
               setLiveDelegations((prev) =>
                 prev.map((item) =>
-                  (stepId && item.id === stepId) ||
-                  (!stepId && item.status === "running")
+                  (stepId && item.id === stepId) || (!stepId && item.status === "running")
                     ? { ...item, preview: item.preview + delta }
                     : item,
                 ),

@@ -1,8 +1,8 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import {
+  type ArchiveInput,
   ArchiveInputSchema,
   ArchiveOutputSchema,
-  type ArchiveInput,
   type WorkflowRuntimeHelpers,
 } from "./shared.ts";
 
@@ -83,10 +83,7 @@ export function createMemoryArchiveSubWorkflow(runtime: WorkflowRuntimeHelpers) 
         async ({ inputData }) => !inputData.saveToNotes && inputData.saveToMemory,
         archiveMemoryOnlyStep,
       ],
-      [
-        async ({ inputData }) => !inputData.saveToNotes && !inputData.saveToMemory,
-        archiveNoopStep,
-      ],
+      [async ({ inputData }) => !inputData.saveToNotes && !inputData.saveToMemory, archiveNoopStep],
     ])
     .map(async ({ inputData, getInitData }) => {
       const init = getInitData<ArchiveInput>();

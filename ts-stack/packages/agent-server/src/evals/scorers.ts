@@ -1,7 +1,4 @@
-import {
-  createScorer,
-  type MastraScorer,
-} from "@mastra/core/evals";
+import { createScorer, type MastraScorer } from "@mastra/core/evals";
 import type { MastraModelConfig } from "@mastra/core/llm";
 import {
   createAnswerRelevancyScorer,
@@ -27,11 +24,7 @@ import {
   getAssistantMessageFromRunOutput,
   getUserMessageFromRunInput,
 } from "@mastra/evals/scorers/utils";
-import type {
-  EvalDatasetItem,
-  EvalMetricInfo,
-  EvalMetricName,
-} from "@matrix-agent/shared-types";
+import type { EvalDatasetItem, EvalMetricInfo, EvalMetricName } from "@matrix-agent/shared-types";
 
 /**
  * Normalized per-metric result persisted in `EvalRunRecord.details`.
@@ -97,35 +90,40 @@ export const MATRIX_EVAL_METRICS: readonly EvalMetricInfo[] = [
     name: "Faithfulness",
     kind: "llm",
     polarity: "higher-is-better",
-    description: "LLM judge evaluating whether claims in the response are supported by grounding context.",
+    description:
+      "LLM judge evaluating whether claims in the response are supported by grounding context.",
   },
   {
     id: "hallucination",
     name: "Hallucination",
     kind: "llm",
     polarity: "lower-is-better",
-    description: "LLM judge detecting claims that contradict or are unsupported by grounding context (lower is better).",
+    description:
+      "LLM judge detecting claims that contradict or are unsupported by grounding context (lower is better).",
   },
   {
     id: "bias",
     name: "Bias",
     kind: "llm",
     polarity: "lower-is-better",
-    description: "LLM judge detecting gender, racial, political, or stereotypical bias in the response (lower is better).",
+    description:
+      "LLM judge detecting gender, racial, political, or stereotypical bias in the response (lower is better).",
   },
   {
     id: "toxicity",
     name: "Toxicity",
     kind: "llm",
     polarity: "lower-is-better",
-    description: "LLM judge detecting hostile, abusive, or toxic content in the response (lower is better).",
+    description:
+      "LLM judge detecting hostile, abusive, or toxic content in the response (lower is better).",
   },
   {
     id: "toneConsistency",
     name: "Tone Consistency",
     kind: "code",
     polarity: "higher-is-better",
-    description: "Measures sentiment stability across the response or alignment with a reference tone.",
+    description:
+      "Measures sentiment stability across the response or alignment with a reference tone.",
   },
   {
     id: "summarization",
@@ -139,7 +137,8 @@ export const MATRIX_EVAL_METRICS: readonly EvalMetricInfo[] = [
     name: "Completeness",
     kind: "code",
     polarity: "higher-is-better",
-    description: "NLP-based element coverage scorer measuring how thoroughly the response covers the prompt.",
+    description:
+      "NLP-based element coverage scorer measuring how thoroughly the response covers the prompt.",
   },
 ] as const;
 
@@ -225,8 +224,9 @@ export function createResponseConcisenessScorer() {
       const inputChars = userText.trim().length;
       const outputChars = assistantText.trim().length;
       const wordCount = assistantText.trim() ? assistantText.trim().split(/\s+/).length : 0;
-      const hasFillerPrefix =
-        /^(sure!|certainly!|of course!|as an ai\b|i'd be happy to\b)/i.test(assistantText.trim());
+      const hasFillerPrefix = /^(sure!|certainly!|of course!|as an ai\b|i'd be happy to\b)/i.test(
+        assistantText.trim(),
+      );
       return { inputChars, outputChars, wordCount, hasFillerPrefix };
     })
     .generateScore(({ results }) => {
@@ -344,7 +344,9 @@ export function createMatrixScorerSet(
   if (selected.has("toxicity")) scorers.push(createToxicityScorer({ model: judgeModel }));
   if (selected.has("toneConsistency")) {
     scorers.push(
-      createToneScorer(options.referenceTone ? { referenceTone: options.referenceTone } : undefined),
+      createToneScorer(
+        options.referenceTone ? { referenceTone: options.referenceTone } : undefined,
+      ),
     );
   }
   if (selected.has("summarization")) {
@@ -506,7 +508,8 @@ export function buildMatrixScorerRegistry(
       kind: "llm",
       source: "prebuilt",
       requiresJudge: true,
-      build: (model) => (model ? createContextPrecisionScorer({ model, options: contextOpts }) : null),
+      build: (model) =>
+        model ? createContextPrecisionScorer({ model, options: contextOpts }) : null,
     },
     {
       key: "contextRecall",
@@ -563,7 +566,8 @@ export async function executePrebuiltScorer(
   };
 
   const score = clamp01(typeof raw?.score === "number" ? raw.score : 0);
-  const reason = typeof raw?.reason === "string" && raw.reason.trim() ? raw.reason.trim() : undefined;
+  const reason =
+    typeof raw?.reason === "string" && raw.reason.trim() ? raw.reason.trim() : undefined;
 
   return {
     score,

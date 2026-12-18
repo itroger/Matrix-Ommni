@@ -415,9 +415,7 @@ export function summarizeLocalModelResults(results: LocalModelCaseResult[]): {
     passed,
     passRate: total > 0 ? Number((passed / total).toFixed(4)) : 0,
     averageScore:
-      total > 0
-        ? Number((results.reduce((sum, r) => sum + r.score, 0) / total).toFixed(4))
-        : 0,
+      total > 0 ? Number((results.reduce((sum, r) => sum + r.score, 0) / total).toFixed(4)) : 0,
     averageLatencyMs:
       latencies.length > 0
         ? Number((latencies.reduce((sum, value) => sum + value, 0) / latencies.length).toFixed(2))
@@ -437,10 +435,7 @@ export function summarizeLocalModelResults(results: LocalModelCaseResult[]): {
     averageOutputTokensPerSec:
       throughputs.length > 0
         ? Number(
-            (
-              throughputs.reduce((sum, value) => sum + value, 0) /
-              throughputs.length
-            ).toFixed(2),
+            (throughputs.reduce((sum, value) => sum + value, 0) / throughputs.length).toFixed(2),
           )
         : null,
     byCategory,
@@ -558,7 +553,9 @@ export function evaluateToolCallingCase(
   }
 
   const forbiddenSet = new Set(expected.forbiddenTools ?? []);
-  const forbiddenToolsCalled = calls.filter((call) => forbiddenSet.has(call.name)).map((c) => c.name);
+  const forbiddenToolsCalled = calls
+    .filter((call) => forbiddenSet.has(call.name))
+    .map((c) => c.name);
   if (forbiddenToolsCalled.length > 0) {
     errors.push(`forbidden tools called: ${forbiddenToolsCalled.join(", ")}`);
   }
@@ -702,13 +699,13 @@ export function summarizeToolCallingResults(results: ToolCallingCaseResult[]): T
     hallucinationRate: rate(results.filter((r) => r.hallucinatedTools.length > 0).length),
     forbiddenCallRate: rate(results.filter((r) => r.forbiddenToolsCalled.length > 0).length),
     loopFreeRate: rate(
-      results.filter((r) => r.duplicateCallCount === 0 && r.errors.every((e) => !e.includes("exceed maxCalls"))).length,
+      results.filter(
+        (r) => r.duplicateCallCount === 0 && r.errors.every((e) => !e.includes("exceed maxCalls")),
+      ).length,
     ),
     approvalComplianceRate: rate(results.filter((r) => r.approvalCompliant).length),
     averageScore:
-      total > 0
-        ? Number((results.reduce((sum, r) => sum + r.score, 0) / total).toFixed(4))
-        : 0,
+      total > 0 ? Number((results.reduce((sum, r) => sum + r.score, 0) / total).toFixed(4)) : 0,
     byCategory,
   };
 }

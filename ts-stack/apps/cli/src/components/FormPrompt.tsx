@@ -1,7 +1,16 @@
+import type { FormField, FormRequest } from "@matrix-agent/shared-types";
 import type { KeyBinding, TextareaRenderable } from "@opentui/core";
 import { useKeyboard } from "@opentui/solid";
-import type { FormField, FormRequest } from "@matrix-agent/shared-types";
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+} from "solid-js";
 import { useApp } from "../state/app-context.tsx";
 import { Tone } from "./Tone.tsx";
 
@@ -145,7 +154,13 @@ function FieldEditor(props: {
                       {active() ? "▸ " : "  "}
                     </text>
                     <text fg={checked() ? t().textBright : t().textMuted} wrapMode="none">
-                      {props.kind === "multiselect" ? (checked() ? "◉ " : "○ ") : checked() ? "● " : "○ "}
+                      {props.kind === "multiselect"
+                        ? checked()
+                          ? "◉ "
+                          : "○ "
+                        : checked()
+                          ? "● "
+                          : "○ "}
                       {option.label}
                       <Show when={option.description}>
                         <Tone fg={t().textDim}> · {option.description}</Tone>

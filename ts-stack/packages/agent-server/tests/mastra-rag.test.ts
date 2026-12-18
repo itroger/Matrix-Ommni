@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MastraLanguageModel } from "@mastra/core/agent";
 import type { RelevanceScoreProvider } from "@mastra/core/relevance";
-import { Hono } from "hono";
+import type { MastraEmbeddingModel } from "@mastra/core/vector";
 import type {
   MatrixPostgresStore,
   RagChunkInput,
@@ -11,16 +11,18 @@ import type {
   RagStats,
 } from "@matrix-agent/core-infra";
 import { RagIngestRequestSchema, RagQueryRequestSchema } from "@matrix-agent/shared-types";
-import type { MastraEmbeddingModel } from "@mastra/core/vector";
+import { Hono } from "hono";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
-import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
+import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 /**
  * Deterministic 8-dim mock embedding model so GraphRAG, MatrixRagVectorStore,
  * and createVectorQueryTool/createGraphRAGTool run completely offline.
  */
-function makeMockEmbedder(vectorsByNeedle: Array<[string, number[]]>): MastraEmbeddingModel<string> {
+function makeMockEmbedder(
+  vectorsByNeedle: Array<[string, number[]]>,
+): MastraEmbeddingModel<string> {
   const defaultVec = [1, 0, 0, 0, 0, 0, 0, 0];
   const pick = (text: string): number[] => {
     const lower = text.toLowerCase();
@@ -159,7 +161,10 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
 
     const extractModel = makeMockLanguageModel((prompt) => {
       const lower = prompt.toLowerCase();
-      if (lower.includes("questions this context") || lower.includes("generate") && lower.includes("question")) {
+      if (
+        lower.includes("questions this context") ||
+        (lower.includes("generate") && lower.includes("question"))
+      ) {
         return "1. How does Matrix index 2304-dim embeddings?\n2. What retrieval modes are supported?";
       }
       if (lower.includes("keyword")) {
@@ -507,7 +512,9 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     expect(queryJson.count).toBeGreaterThanOrEqual(1);
 
     // Schema bounds validation
-    expect(RagQueryRequestSchema.safeParse({ query: "q", mode: "graph", rerank: true }).success).toBe(true);
+    expect(
+      RagQueryRequestSchema.safeParse({ query: "q", mode: "graph", rerank: true }).success,
+    ).toBe(true);
     expect(RagQueryRequestSchema.safeParse({ query: "q", mode: "invalid" }).success).toBe(false);
     expect(RagQueryRequestSchema.safeParse({ query: "q", randomWalkSteps: 5 }).success).toBe(false);
     expect(

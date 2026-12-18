@@ -1,24 +1,24 @@
 import { describe, expect, jest, test } from "bun:test";
-import { OpenCode, type FileDiffInfo, type OpenCodeClient } from "@opencode/client";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
+import { type FileDiffInfo, OpenCode, type OpenCodeClient } from "@opencode/client";
 import type { ApprovalGate } from "../src/approval/gate.ts";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import {
+  type OpenCodeModelGuardDeps,
+  runOpenCodeWithModel,
+} from "../src/engines/opencode-execution.ts";
 import {
   ensurePersistentRemoteSession,
   removeRemoteSession,
   revertRemoteToUserTurnCount,
 } from "../src/engines/opencode-session-lifecycle.ts";
 import {
+  type OpenCodeTurnDispatch,
   runEphemeralOpenCodeDispatch,
   runPersistentOpenCodeTurn,
-  type OpenCodeTurnDispatch,
 } from "../src/engines/opencode-turn-runner.ts";
-import {
-  runOpenCodeWithModel,
-  type OpenCodeModelGuardDeps,
-} from "../src/engines/opencode-execution.ts";
 
 type EventPayload = { type?: string; data?: Record<string, unknown> };
 
@@ -269,10 +269,22 @@ function authoritativeContext(text: string, assistantId = "asst-1") {
 
 function successEvents(assistantId = "asst-1") {
   return [
-    { type: "session.text.started", data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0 } },
-    { type: "session.text.delta", data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0, delta: "live " } },
-    { type: "session.text.delta", data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0, delta: "text" } },
-    { type: "session.text.ended", data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0, text: "live text" } },
+    {
+      type: "session.text.started",
+      data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0 },
+    },
+    {
+      type: "session.text.delta",
+      data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0, delta: "live " },
+    },
+    {
+      type: "session.text.delta",
+      data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0, delta: "text" },
+    },
+    {
+      type: "session.text.ended",
+      data: { sessionID: "ses_1", assistantMessageID: assistantId, ordinal: 0, text: "live text" },
+    },
     { type: "session.execution.succeeded", data: { sessionID: "ses_1" } },
     { type: "session.idle", data: { sessionID: "ses_1" } },
   ];
@@ -296,7 +308,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
       {
         config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
         bus,
-        approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+        approvalGate: {
+          requireApproval: async () => ({ approved: true }),
+        } as unknown as ApprovalGate,
         resolveClient: async () => client.asClient(),
       },
       session,
@@ -344,7 +358,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
     const ctx = {
       config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
       bus,
-      approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+      approvalGate: {
+        requireApproval: async () => ({ approved: true }),
+      } as unknown as ApprovalGate,
       resolveClient: async () => client.asClient(),
       store,
       ensuredSessions: new Map<string, { workspacePath: string; modelKey?: string }>(),
@@ -429,7 +445,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
       {
         config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
         bus,
-        approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+        approvalGate: {
+          requireApproval: async () => ({ approved: true }),
+        } as unknown as ApprovalGate,
         resolveClient: async () => client.asClient(),
       },
       session,
@@ -463,7 +481,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "40" }),
           bus: timeoutBus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => timeoutClient.asClient(),
         },
         session,
@@ -491,7 +511,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
           bus: disconnectBus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => disconnectClient.asClient(),
         },
         session,
@@ -521,7 +543,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
           bus: resolvedDisconnectBus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => resolvedThenDisconnectClient.asClient(),
         },
         session,
@@ -545,7 +569,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
           bus: offlineBus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => {
             throw new Error("connection refused");
           },
@@ -563,13 +589,25 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
   test("SSE closing naturally after agent completion or idle is not a disconnect", async () => {
     for (const terminalEvents of [
       [
-        { type: "session.text.started", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0 } },
-        { type: "session.text.ended", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0, text: "done" } },
+        {
+          type: "session.text.started",
+          data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0 },
+        },
+        {
+          type: "session.text.ended",
+          data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0, text: "done" },
+        },
         { type: "session.execution.succeeded", data: { sessionID: "ses_1" } },
       ],
       [
-        { type: "session.text.started", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0 } },
-        { type: "session.text.ended", data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0, text: "done" } },
+        {
+          type: "session.text.started",
+          data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0 },
+        },
+        {
+          type: "session.text.ended",
+          data: { sessionID: "ses_1", assistantMessageID: "asst-close", ordinal: 0, text: "done" },
+        },
         { type: "session.idle", data: { sessionID: "ses_1" } },
       ],
     ]) {
@@ -585,7 +623,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
           bus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => client.asClient(),
         },
         session,
@@ -623,7 +663,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
       {
         config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
         bus,
-        approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+        approvalGate: {
+          requireApproval: async () => ({ approved: true }),
+        } as unknown as ApprovalGate,
         resolveClient: async () => client.asClient(),
       },
       session,
@@ -676,11 +718,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         seenSignals.push(signal);
         if (signal?.aborted) throw signal.reason ?? new Error("aborted");
         return await new Promise<Response>((_resolve, reject) => {
-          signal?.addEventListener(
-            "abort",
-            () => reject(signal.reason ?? new Error("aborted")),
-            { once: true },
-          );
+          signal?.addEventListener("abort", () => reject(signal.reason ?? new Error("aborted")), {
+            once: true,
+          });
         });
       },
     });
@@ -735,11 +775,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
           waitSignal = signal;
           waitStarted.resolve();
           return new Promise<void>((_, reject) => {
-            signal?.addEventListener(
-              "abort",
-              () => reject(signal.reason ?? new Error("aborted")),
-              { once: true },
-            );
+            signal?.addEventListener("abort", () => reject(signal.reason ?? new Error("aborted")), {
+              once: true,
+            });
           });
         },
       });
@@ -748,7 +786,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "60000" }),
           bus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => client.asClient(),
         },
         session,
@@ -797,11 +837,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
           diffSignal = signal;
           diffStarted.resolve();
           return new Promise<void>((_, reject) => {
-            signal?.addEventListener(
-              "abort",
-              () => reject(signal.reason ?? new Error("aborted")),
-              { once: true },
-            );
+            signal?.addEventListener("abort", () => reject(signal.reason ?? new Error("aborted")), {
+              once: true,
+            });
           });
         },
       });
@@ -810,7 +848,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "60000" }),
           bus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => client.asClient(),
         },
         session,
@@ -866,7 +906,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
       {
         config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
         bus,
-        approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+        approvalGate: {
+          requireApproval: async () => ({ approved: true }),
+        } as unknown as ApprovalGate,
         resolveClient: async () => client.asClient(),
       },
       session,
@@ -885,9 +927,7 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
     expect(diffSignal).toBeInstanceOf(AbortSignal);
     expect(diffSignal!.aborted).toBe(false);
     expect(
-      events.some(
-        (event) => event.event === "code.diff" && event.payload.filePath === "src/a.ts",
-      ),
+      events.some((event) => event.event === "code.diff" && event.payload.filePath === "src/a.ts"),
     ).toBe(true);
   });
 
@@ -902,7 +942,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
           bus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => {
             resolvedClient = true;
             return client.asClient();
@@ -941,7 +983,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
       {
         config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
         bus,
-        approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+        approvalGate: {
+          requireApproval: async () => ({ approved: true }),
+        } as unknown as ApprovalGate,
         resolveClient: async () => client.asClient(),
       },
       session,
@@ -965,7 +1009,9 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
         {
           config: loadCoreConfig({ OPENCODE_TIMEOUT_MS: "5000" }),
           bus,
-          approvalGate: { requireApproval: async () => ({ approved: true }) } as unknown as ApprovalGate,
+          approvalGate: {
+            requireApproval: async () => ({ approved: true }),
+          } as unknown as ApprovalGate,
           resolveClient: async () => client.asClient(),
         },
         session,

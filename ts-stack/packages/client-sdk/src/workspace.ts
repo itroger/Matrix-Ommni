@@ -6,7 +6,7 @@ import type {
   OpenCodeSkillInfo,
   WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
-import { MATRIX_API, requestJson, type OmniHttpContext } from "./http.ts";
+import { MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
 
 export interface ChatWorkspaceSkillSummary {
   name: string;
@@ -86,12 +86,9 @@ async function fetchCapability<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   if (workspace) params.set("workspace", workspace);
-  return requestJson<T>(
-    ctx,
-    `Matrix ${path}`,
-    `${MATRIX_API}/capabilities/${path}?${params}`,
-    { signal },
-  );
+  return requestJson<T>(ctx, `Matrix ${path}`, `${MATRIX_API}/capabilities/${path}?${params}`, {
+    signal,
+  });
 }
 
 export async function listProjectCommands(
@@ -232,12 +229,11 @@ export async function pickWorkspaceFolder(
   ctx: OmniHttpContext,
   signal?: AbortSignal,
 ): Promise<{ path: string | null; cancelled: boolean }> {
-  return requestJson(
-    ctx,
-    "pickWorkspaceFolder",
-    `${MATRIX_API}/workspaces/pick`,
-    { method: "POST", includeErrorBody: true, signal },
-  );
+  return requestJson(ctx, "pickWorkspaceFolder", `${MATRIX_API}/workspaces/pick`, {
+    method: "POST",
+    includeErrorBody: true,
+    signal,
+  });
 }
 
 export async function getLogsCatalog(

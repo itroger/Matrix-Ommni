@@ -11,9 +11,9 @@ import {
   assistantEntryIndex,
   dedupeDiffs,
   finalizeRunningParts,
+  type TranscriptEntry,
   textFromParts,
   upsertPart,
-  type TranscriptEntry,
 } from "./omni-transcript.ts";
 
 /**
@@ -117,9 +117,7 @@ export function reduceOmniEvent(
 
   switch (event.type) {
     case "approval.requested": {
-      patch.pendingApprovals = state.pendingApprovals.some(
-        (a) => a.id === event.payload.request.id,
-      )
+      patch.pendingApprovals = state.pendingApprovals.some((a) => a.id === event.payload.request.id)
         ? state.pendingApprovals
         : [...state.pendingApprovals, event.payload.request];
       effects.push({ kind: "approval-requested", toolName: event.payload.request.toolName });
@@ -223,9 +221,7 @@ export function reduceOmniEvent(
       // turn started; its optimistic bubble is no longer pending-only.
       if (patch.transcript === undefined) patch.transcript = state.transcript;
       patch.transcript = patch.transcript.map((entry) =>
-        entry.turnMessageId === messageId && entry.pending
-          ? { ...entry, pending: false }
-          : entry,
+        entry.turnMessageId === messageId && entry.pending ? { ...entry, pending: false } : entry,
       );
       break;
     }
@@ -362,11 +358,9 @@ export function reduceOmniEvent(
                 usage,
                 streaming: false,
                 completedAtMs,
-                parts: authoritativeParts ?? finalizeRunningParts(
-                  item.parts,
-                  UNRECEIVED_TOOL_RESULT_MESSAGE,
-                  completedAtMs,
-                ),
+                parts:
+                  authoritativeParts ??
+                  finalizeRunningParts(item.parts, UNRECEIVED_TOOL_RESULT_MESSAGE, completedAtMs),
                 ...(completedError ? { error: completedError.message } : {}),
                 ...(finish ? { finish } : {}),
                 ...(interrupted ? { interrupted: true } : {}),
@@ -411,9 +405,7 @@ export function reduceOmniEvent(
       patch.isRunning = true;
       if (state.transcript.some((entry) => entry.turnMessageId === messageId)) {
         patch.transcript = state.transcript.map((entry) =>
-          entry.turnMessageId === messageId && entry.pending
-            ? { ...entry, pending: false }
-            : entry,
+          entry.turnMessageId === messageId && entry.pending ? { ...entry, pending: false } : entry,
         );
       }
       break;
@@ -427,12 +419,7 @@ export function reduceOmniEvent(
         patch.pendingTurns =
           remaining ?? Math.max(0, state.pendingTurns - Math.max(droppedCount, 1));
         patch.transcript = state.transcript.filter(
-          (entry) =>
-            !(
-              entry.role === "user" &&
-              entry.pending &&
-              entry.turnMessageId === messageId
-            ),
+          (entry) => !(entry.role === "user" && entry.pending && entry.turnMessageId === messageId),
         );
         break;
       }
@@ -458,9 +445,7 @@ export function reduceOmniEvent(
       const target = assistantEntryIndex(state.transcript, diff.messageId);
       if (target !== -1) {
         patch.transcript = state.transcript.map((entry, index) =>
-          index === target
-            ? { ...entry, diffs: dedupeDiffs([diff, ...entry.diffs]) }
-            : entry,
+          index === target ? { ...entry, diffs: dedupeDiffs([diff, ...entry.diffs]) } : entry,
         );
       } else {
         patch.transcript = [
@@ -486,7 +471,11 @@ export function reduceOmniEvent(
       // must keep the session in its running state.
       patch.isRunning = state.pendingTurns > 0;
       patch.liveTps = 0;
-      effects.push({ kind: "stream-error", code: event.payload.code, message: event.payload.message });
+      effects.push({
+        kind: "stream-error",
+        code: event.payload.code,
+        message: event.payload.message,
+      });
       const completedAtMs = Date.now();
       let streamingIndex = -1;
       for (let i = state.transcript.length - 1; i >= 0; i--) {

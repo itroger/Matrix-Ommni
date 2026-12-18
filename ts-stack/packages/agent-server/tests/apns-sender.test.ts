@@ -4,9 +4,9 @@ import type { CoreConfig, PushDevice } from "@matrix-agent/core-infra";
 import type { ApprovalRequest } from "@matrix-agent/shared-types";
 import {
   ApnsPushService,
-  createProviderToken,
   type ApnsSendInput,
   type ApnsTransport,
+  createProviderToken,
 } from "../src/push/apns-sender.ts";
 
 const DEVICE_TOKEN = "a".repeat(64);
@@ -117,12 +117,10 @@ describe("createProviderToken", () => {
 describe("ApnsPushService", () => {
   test("is disabled unless all OMNI_APNS_* values are configured", () => {
     expect(new ApnsPushService(makeConfig()).enabled).toBe(true);
-    expect(
-      new ApnsPushService(makeConfig({ OMNI_APNS_TOPIC: undefined as never })).enabled,
-    ).toBe(false);
-    expect(
-      new ApnsPushService(makeConfig({ OMNI_APNS_KEY_PATH: "" })).enabled,
-    ).toBe(false);
+    expect(new ApnsPushService(makeConfig({ OMNI_APNS_TOPIC: undefined as never })).enabled).toBe(
+      false,
+    );
+    expect(new ApnsPushService(makeConfig({ OMNI_APNS_KEY_PATH: "" })).enabled).toBe(false);
   });
 
   test("notifyApprovalRequested sends an actionable alert + a live-activity update", async () => {
@@ -138,7 +136,11 @@ describe("ApnsPushService", () => {
     expect(alert!.headers.authorization).toMatch(/^bearer /);
 
     const alertBody = JSON.parse(alert!.body) as {
-      aps: { alert: { title: string; body: string }; category: string; "interruption-level": string };
+      aps: {
+        alert: { title: string; body: string };
+        category: string;
+        "interruption-level": string;
+      };
       approvalId: string;
       matrixEvent: string;
     };
@@ -173,10 +175,10 @@ describe("ApnsPushService", () => {
       }),
     );
 
-    const resolvedAlert = sends
-      .filter((s) => s.headers["apns-push-type"] === "alert")
-      .at(-1)!;
-    expect(resolvedAlert.headers["apns-collapse-id"]).toBe(requestedAlert.headers["apns-collapse-id"]);
+    const resolvedAlert = sends.filter((s) => s.headers["apns-push-type"] === "alert").at(-1)!;
+    expect(resolvedAlert.headers["apns-collapse-id"]).toBe(
+      requestedAlert.headers["apns-collapse-id"],
+    );
     expect(resolvedAlert.headers["apns-priority"]).toBe("5");
 
     const resolvedBody = JSON.parse(resolvedAlert.body) as {
@@ -186,9 +188,7 @@ describe("ApnsPushService", () => {
     expect(resolvedBody.aps.alert.subtitle).toContain("web");
     expect(resolvedBody.matrixEvent).toBe("approval.resolved");
 
-    const end = sends
-      .filter((s) => s.headers["apns-push-type"] === "liveactivity")
-      .at(-1)!;
+    const end = sends.filter((s) => s.headers["apns-push-type"] === "liveactivity").at(-1)!;
     const endBody = JSON.parse(end.body) as {
       aps: { event: string; "content-state": { requiresApproval: boolean } };
     };
@@ -198,10 +198,10 @@ describe("ApnsPushService", () => {
 
   test("is a no-op when disabled (no transport calls)", async () => {
     const sends: ApnsSendInput[] = [];
-    const service = new ApnsPushService(
-      makeConfig({ OMNI_APNS_KEY_ID: "" }),
-      { devices: makeDevices, transport: fakeTransport(sends) },
-    );
+    const service = new ApnsPushService(makeConfig({ OMNI_APNS_KEY_ID: "" }), {
+      devices: makeDevices,
+      transport: fakeTransport(sends),
+    });
 
     await service.notifyApprovalRequested(makeApproval());
     await service.notifyApprovalResolved(makeApproval({ status: "denied" }));

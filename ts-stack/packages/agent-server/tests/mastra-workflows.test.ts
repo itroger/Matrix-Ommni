@@ -1,7 +1,7 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test } from "bun:test";
 import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
 import { MockLanguageModelV4 } from "ai/test";
@@ -165,12 +165,13 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
 
   test("daily-briefing executes nested parallel collector, dountil loop, suspend/resume, and branch to archive sub-workflow", async () => {
     // 1st LLM response is intentionally short (fails quality gate) so .dountil() loops a 2nd time
-    const { startWorkflow, resumeWorkflow, savedMemories, createdNotes, getLlmCallCount } = createHarness({
-      llmResponses: [
-        "太短",
-        "# Matrix 每日晨报\n\n## 今日重点\n- 完成 Mastra 工作流控制流升级与测试\n## 待办建议\n- 检查 CI 与契约同步",
-      ],
-    });
+    const { startWorkflow, resumeWorkflow, savedMemories, createdNotes, getLlmCallCount } =
+      createHarness({
+        llmResponses: [
+          "太短",
+          "# Matrix 每日晨报\n\n## 今日重点\n- 完成 Mastra 工作流控制流升级与测试\n## 待办建议\n- 检查 CI 与契约同步",
+        ],
+      });
 
     const started = await startWorkflow("daily-briefing", {
       modelTier: "local",
@@ -183,12 +184,10 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
     expect(getLlmCallCount()).toBe(2); // .dountil() ran twice!
 
     // Resume with approval -> branches into nested memory-archive sub-workflow
-    const resumed = await resumeWorkflow(
-      "daily-briefing",
-      started.runId,
-      "approval-gate",
-      { approved: true, customTitle: "自定义晨报标题" },
-    );
+    const resumed = await resumeWorkflow("daily-briefing", started.runId, "approval-gate", {
+      approved: true,
+      customTitle: "自定义晨报标题",
+    });
 
     expect(resumed.status).toBe("success");
     expect(resumed.result).toMatchObject({
@@ -207,12 +206,9 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
     const started = await startWorkflow("daily-briefing", { modelTier: "local" });
     expect(started.status).toBe("suspended");
 
-    const resumed = await resumeWorkflow(
-      "daily-briefing",
-      started.runId,
-      "approval-gate",
-      { approved: false },
-    );
+    const resumed = await resumeWorkflow("daily-briefing", started.runId, "approval-gate", {
+      approved: false,
+    });
 
     expect(resumed.status).toBe("success");
     expect(resumed.result).toMatchObject({

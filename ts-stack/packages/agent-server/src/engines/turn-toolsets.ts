@@ -100,9 +100,7 @@ export async function buildTurnToolsets(args: {
   }
   return selectToolsetsForTurn({
     toolsets: toolsets as Record<string, Record<string, any>>,
-    query: [args.task, input.content, input.context?.activeFilePath]
-      .filter(Boolean)
-      .join(" "),
+    query: [args.task, input.content, input.context?.activeFilePath].filter(Boolean).join(" "),
     mode: session.mode,
     maxTools: args.maxTools ?? Number.MAX_SAFE_INTEGER,
     supportsTools: args.supportsTools,

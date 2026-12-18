@@ -1,15 +1,15 @@
+import { type ChatWorkspaceSkillSummary, taskStatus } from "@matrix-agent/client-sdk";
+import type { OpenCodeFsEntry } from "@matrix-agent/shared-types";
+import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import type { TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
-import { taskStatus, type ChatWorkspaceSkillSummary } from "@matrix-agent/client-sdk";
-import { formatModelDisplayName } from "@matrix-agent/shared-types";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import type { OpenCodeFsEntry } from "@matrix-agent/shared-types";
 import { matchSlashSuggestions } from "../commands.ts";
 import { useApp } from "../state/app-context.tsx";
 import { isEscapeKey } from "../ui/keys.ts";
+import { PROMPT_KEY_BINDINGS, shortenHomePath } from "./composer-helpers.ts";
 import { KnightRiderSpinner } from "./Spinner.tsx";
 import { Tone } from "./Tone.tsx";
-import { PROMPT_KEY_BINDINGS, shortenHomePath } from "./composer-helpers.ts";
 
 export interface PromptComposerProps {
   variant?: "home" | "session";
@@ -78,7 +78,6 @@ export function PromptComposer(props: PromptComposerProps) {
     }>
   >([]);
 
-
   const activeAtQuery = createMemo(() => {
     const current = draft();
     if (!current || acDismissedForText() === current) return null;
@@ -142,9 +141,7 @@ export function PromptComposer(props: PromptComposerProps) {
           .chatSkills()
           .filter(
             (s) =>
-              !q ||
-              s.name.toLowerCase().includes(q) ||
-              s.description.toLowerCase().includes(q),
+              !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q),
           )
           .slice(0, 8)
           .map((s) => ({
@@ -159,10 +156,7 @@ export function PromptComposer(props: PromptComposerProps) {
         if (skillItems.length > 0 && app.mode() !== "code") return skillItems;
       }
     }
-    const baseSlash = matchSlashSuggestions(
-      current,
-      app.projectCommands(),
-    ).map((item) => ({
+    const baseSlash = matchSlashSuggestions(current, app.projectCommands()).map((item) => ({
       ...item,
       insertMode: "slash" as const,
       skill: undefined,
@@ -175,12 +169,7 @@ export function PromptComposer(props: PromptComposerProps) {
         const q = (skillCmdMatch[1] ?? "").toLowerCase();
         const codeSkillItems = app
           .projectSkills()
-          .filter(
-            (s) =>
-              !q ||
-              s.name.toLowerCase().includes(q) ||
-              s.id.toLowerCase().includes(q),
-          )
+          .filter((s) => !q || s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
           .slice(0, 8)
           .map((s) => ({
             command: s.name,
@@ -201,9 +190,7 @@ export function PromptComposer(props: PromptComposerProps) {
           .projectSkills()
           .filter(
             (s) =>
-              showAllSkills ||
-              s.name.toLowerCase().includes(q) ||
-              s.id.toLowerCase().includes(q),
+              showAllSkills || s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q),
           )
           .slice(0, 6)
           .map((s) => ({
@@ -320,7 +307,10 @@ export function PromptComposer(props: PromptComposerProps) {
         .filter((tag) => tag.kind !== "skill" && tag.insert)
         .map((tag) => tag.insert!)
         .join(" ");
-      const combined = [...skillTags.map(tag => `/skill ${tag.id}`), mentionPrefix, currentText].filter(Boolean).join(" ").trim();
+      const combined = [...skillTags.map((tag) => `/skill ${tag.id}`), mentionPrefix, currentText]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
       if (combined) {
         await app.submitPrompt(combined);
       }
@@ -360,7 +350,11 @@ export function PromptComposer(props: PromptComposerProps) {
         key.preventDefault?.();
         const item = suggestions[acCursor()];
         if (item) {
-          if (item.insertMode === "chat-skill" || item.insertMode === "code-skill" || item.insertMode === "at") {
+          if (
+            item.insertMode === "chat-skill" ||
+            item.insertMode === "code-skill" ||
+            item.insertMode === "at"
+          ) {
             applySuggestion(item.command, item.insertMode, {
               skill: item.skill,
               codeSkillId: item.codeSkillId,
@@ -403,7 +397,6 @@ export function PromptComposer(props: PromptComposerProps) {
         return;
       }
     }
-
 
     if (lineCount() === 1 && (key.name === "up" || key.name === "down")) {
       const hist = app.promptHistory();
@@ -485,7 +478,7 @@ export function PromptComposer(props: PromptComposerProps) {
                   <text fg={active() ? t().primary : t().text} wrapMode="none" truncate={true}>
                     {active() ? "▸ " : "  "}
                     <b>{item.command}</b>
-                    <Tone fg={active() ? t().textMuted : t().textDim}>  {item.description}</Tone>
+                    <Tone fg={active() ? t().textMuted : t().textDim}> {item.description}</Tone>
                   </text>
                   <Show when={Boolean(item.keybindHint)}>
                     <text fg={t().textDim} wrapMode="none">
@@ -523,7 +516,14 @@ export function PromptComposer(props: PromptComposerProps) {
           )}
         </Show>
         <Show when={selectedCodeTags().length > 0}>
-          <box width="100%" flexDirection="row" flexWrap="wrap" paddingBottom={1} gap={1} alignItems="center">
+          <box
+            width="100%"
+            flexDirection="row"
+            flexWrap="wrap"
+            paddingBottom={1}
+            gap={1}
+            alignItems="center"
+          >
             <For each={selectedCodeTags()}>
               {(tag) => (
                 <text fg={app.activeModeColor()} wrapMode="none">
@@ -618,9 +618,13 @@ export function PromptComposer(props: PromptComposerProps) {
                   <KnightRiderSpinner active={true} width={8} />
                   <text fg={t().textBright} wrapMode="none">
                     {taskStatus({
-                      transcript: app.transcript(), activeSession: app.activeSession(),
-                      pendingApprovals: app.pendingApprovals(), pendingForms: app.pendingForms(), pendingTurns: app.pendingTurns(),
-                    })} · esc <Tone fg={t().textDim}>interrupt</Tone>
+                      transcript: app.transcript(),
+                      activeSession: app.activeSession(),
+                      pendingApprovals: app.pendingApprovals(),
+                      pendingForms: app.pendingForms(),
+                      pendingTurns: app.pendingTurns(),
+                    })}{" "}
+                    · esc <Tone fg={t().textDim}>interrupt</Tone>
                     <Show when={app.liveTps() > 0}>
                       <Tone fg={t().textDim}> · {app.liveTps().toFixed(1)} tok/s</Tone>
                     </Show>

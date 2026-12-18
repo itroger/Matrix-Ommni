@@ -103,10 +103,9 @@ export class WhisperClient {
   }
 
   private spawnWorker(): Worker {
-    const worker = new Worker(
-      new URL("../workers/whisper.worker.ts", import.meta.url),
-      { type: "module" },
-    );
+    const worker = new Worker(new URL("../workers/whisper.worker.ts", import.meta.url), {
+      type: "module",
+    });
     worker.onmessage = (event: MessageEvent<WorkerOutbound>) => {
       const data = event.data;
       if (data.type === "progress_total" && data.total) {

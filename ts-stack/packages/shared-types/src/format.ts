@@ -5,16 +5,9 @@
  * second argument so hosts with richer timing data (e.g. `completedAtMs`) do
  * not need their own copy.
  */
-export function formatClock(
-  iso?: string,
-  msOrFallback?: number | string,
-): string {
+export function formatClock(iso?: string, msOrFallback?: number | string): string {
   const date =
-    typeof msOrFallback === "number"
-      ? new Date(msOrFallback)
-      : iso
-        ? new Date(iso)
-        : null;
+    typeof msOrFallback === "number" ? new Date(msOrFallback) : iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], {
     hour: "2-digit",
@@ -24,10 +17,7 @@ export function formatClock(
 }
 
 /** Turn duration label (e.g. `3.2s`), or "" when either bound is missing. */
-export function formatElapsedMs(
-  startedAtMs?: number,
-  completedAtMs?: number,
-): string {
+export function formatElapsedMs(startedAtMs?: number, completedAtMs?: number): string {
   if (!startedAtMs || !completedAtMs) return "";
   return `${Math.max(0.1, (completedAtMs - startedAtMs) / 1000).toFixed(1)}s`;
 }

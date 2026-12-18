@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Pool } from "pg";
 import { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import { Pool } from "pg";
 
 // ---------------------------------------------------------------------------
 // Real-PostgreSQL integration tests (PostgreSQL 19 + pgvector).

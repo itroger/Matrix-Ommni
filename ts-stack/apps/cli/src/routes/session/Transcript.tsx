@@ -1,15 +1,15 @@
-import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
+import type { ToolCallItem, TranscriptEntry } from "@matrix-agent/client-sdk";
 import type { CodeDiffPayload, TranscriptPart } from "@matrix-agent/shared-types";
 import {
+  type ActivityPart,
   displayModelLabel,
   formatClock,
   formatElapsedMs,
   groupTranscriptForRender,
   summarizeActivity,
-  type ActivityPart,
 } from "@matrix-agent/shared-types";
+import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
 import { Tone } from "../../components/Tone.tsx";
-import type { ToolCallItem, TranscriptEntry } from "@matrix-agent/client-sdk";
 import { useApp } from "../../state/app-context.tsx";
 import { resolveModeColor } from "../../theme.ts";
 import { ToolBlock } from "./ToolBlock.tsx";
@@ -73,11 +73,7 @@ function toToolCall(part: Extract<TranscriptPart, { kind: "tool" }>): ToolCallIt
  * Antigravity-style "Worked for …" fold: adjacent reasoning/tool steps collapse
  * into one activity block while text answers stay visible.
  */
-function ActivityGroup(props: {
-  parts: ActivityPart[];
-  active: boolean;
-  elapsedSec: string;
-}) {
+function ActivityGroup(props: { parts: ActivityPart[]; active: boolean; elapsedSec: string }) {
   const app = useApp();
   const t = () => app.theme();
   const [open, setOpen] = createSignal(false);
@@ -117,12 +113,7 @@ function ActivityGroup(props: {
       borderColor={summary().hasError ? t().error : t().borderSubtle}
       paddingLeft={2}
     >
-      <box
-        flexDirection="row"
-        gap={1}
-        alignItems="center"
-        onMouseDown={() => setOpen((v) => !v)}
-      >
+      <box flexDirection="row" gap={1} alignItems="center" onMouseDown={() => setOpen((v) => !v)}>
         <text fg={statusColor()} wrapMode="none">
           ●
         </text>
@@ -206,9 +197,7 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
 
   const engineLabel = createMemo(() => (props.entry.mode === "code" ? "Code" : "Chat"));
   const hasTextPart = createMemo(() =>
-    props.entry.parts.some(
-      (part) => part.kind === "text" && part.text.trim().length > 0,
-    ),
+    props.entry.parts.some((part) => part.kind === "text" && part.text.trim().length > 0),
   );
   const renderGroups = createMemo(() => groupTranscriptForRender(props.entry.parts));
 
@@ -244,9 +233,7 @@ function AssistantTurn(props: { entry: TranscriptEntry }) {
 
       <For each={props.entry.diffs}>{(d) => <InlineDiff diff={d} />}</For>
 
-      <Show
-        when={!hasTextPart() && !props.entry.error && !props.entry.streaming}
-      >
+      <Show when={!hasTextPart() && !props.entry.error && !props.entry.streaming}>
         <box
           width="100%"
           border={["left"]}
@@ -338,13 +325,7 @@ export function Transcript() {
       <Show
         when={app.transcript().length > 0}
         fallback={
-          <box
-            width="100%"
-            flexGrow={1}
-            justifyContent="center"
-            alignItems="center"
-            paddingY={4}
-          >
+          <box width="100%" flexGrow={1} justifyContent="center" alignItems="center" paddingY={4}>
             <text fg={t().textDim} wrapMode="none">
               Session ready · Press <Tone fg={t().textMuted}>tab</Tone> to switch Chat/Code or{" "}
               <Tone fg={t().textMuted}>ctrl+p</Tone> for commands

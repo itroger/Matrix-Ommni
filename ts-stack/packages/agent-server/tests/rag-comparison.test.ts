@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { Pool } from "pg";
 import type { MastraEmbeddingModel } from "@mastra/core/vector";
 import type {
   MatrixPostgresStore,
@@ -8,7 +7,8 @@ import type {
   RagStats,
 } from "@matrix-agent/core-infra";
 import { EmbeddingProvider } from "@matrix-agent/core-infra";
-import { MatrixPgVector, createMatrixPgVector } from "../src/mastra/compat/pg-vector.ts";
+import { Pool } from "pg";
+import { createMatrixPgVector, type MatrixPgVector } from "../src/mastra/compat/pg-vector.ts";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
 import { searchPgVectorLexical } from "../src/rag/rag-lexical-pg.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";

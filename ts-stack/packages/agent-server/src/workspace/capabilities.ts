@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { OpenCodeReferenceInfo, OpenCodeSkillInfo } from "@matrix-agent/shared-types";
 import { checkedFile } from "./coding-policy.ts";
@@ -24,7 +24,9 @@ export async function discover(root: string, kind: keyof typeof paths) {
     let names: string[];
     try {
       names = (await readdir(checkedFile(root, directory))).sort();
-    } catch { continue; }
+    } catch {
+      continue;
+    }
     for (const entry of names.slice(0, 256)) {
       if (kind === "commands" && !entry.endsWith(".md")) continue;
       const fallback = kind === "commands" ? entry.slice(0, -3) : entry;
@@ -40,9 +42,16 @@ export async function discover(root: string, kind: keyof typeof paths) {
         const content = text.slice(header?.[0].length ?? 0).trim();
         if (!content || !validName.test(name) || items.has(name)) continue;
         if (kind === "commands" && name === "skill") continue;
-        items.set(name, { id: name, name, path, content,
-          description: typeof meta?.description === "string" ? meta.description : undefined });
-      } catch { /* Ignore malformed, protected and missing entries independently. */ }
+        items.set(name, {
+          id: name,
+          name,
+          path,
+          content,
+          description: typeof meta?.description === "string" ? meta.description : undefined,
+        });
+      } catch {
+        /* Ignore malformed, protected and missing entries independently. */
+      }
     }
   }
   return [...items.values()];
@@ -54,22 +63,33 @@ export async function references(root: string) {
     const data = JSON.parse(await readDocument(root, ".matrix/references.json"));
     if (!Array.isArray(data)) return [];
     for (const ref of data.slice(0, 256)) {
-      if (typeof ref?.name !== "string" || !validName.test(ref.name) || typeof ref.path !== "string") continue;
+      if (
+        typeof ref?.name !== "string" ||
+        !validName.test(ref.name) ||
+        typeof ref.path !== "string"
+      )
+        continue;
       try {
         const info = await stat(checkedFile(root, ref.path));
         if (!info.isDirectory() && !info.isFile()) continue;
-        items.set(ref.name, { name: ref.name, path: ref.path, hidden: ref.hidden === true,
+        items.set(ref.name, {
+          name: ref.name,
+          path: ref.path,
+          hidden: ref.hidden === true,
           description: typeof ref.description === "string" ? ref.description : undefined,
-          source: { type: "local", path: ref.path } });
-      } catch { continue; }
+          source: { type: "local", path: ref.path },
+        });
+      } catch {}
     }
-  } catch { /* The project manifest is optional. */ }
+  } catch {
+    /* The project manifest is optional. */
+  }
   return [...items.values()];
 }
 
 export async function skillFile(root: string, id: string, path: string) {
-  const skill = (await discover(root, "skills")).find(item => item.id === id);
-  if (!skill || path.split(/[\\/]/).some(part => !part || part === ".." || part === ".")) return;
+  const skill = (await discover(root, "skills")).find((item) => item.id === id);
+  if (!skill || path.split(/[\\/]/).some((part) => !part || part === ".." || part === ".")) return;
   const file = checkedFile(root, join(dirname(skill.path), path));
   const info = await stat(file);
   if (info.isFile() && info.size <= 1024 * 1024) return readFile(file);
@@ -80,7 +100,7 @@ export async function expandCapabilities(root: string, text: string) {
   const context: string[] = [];
   const command = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text);
   if (command && command[1] !== "skill") {
-    const item = (await discover(root, "commands")).find(c => c.name === command[1]);
+    const item = (await discover(root, "commands")).find((c) => c.name === command[1]);
     if (item) {
       const args = command[2] ?? "";
       const count = item.content.split("$ARGUMENTS").length - 1;
@@ -90,7 +110,7 @@ export async function expandCapabilities(root: string, text: string) {
       context.push(item.content.replaceAll("$ARGUMENTS", () => args));
     }
   }
-  const ids = new Set(Array.from(text.matchAll(/(?:^|\s)\/skill\s+([^\s]+)/g), m => m[1]));
+  const ids = new Set(Array.from(text.matchAll(/(?:^|\s)\/skill\s+([^\s]+)/g), (m) => m[1]));
   if (ids.size) {
     for (const skill of await discover(root, "skills")) {
       if (ids.has(skill.id)) context.push(skill.path + "\n" + skill.content);
@@ -99,8 +119,11 @@ export async function expandCapabilities(root: string, text: string) {
   if (text.includes("@")) {
     const tokens = new Set(text.split(/\s+/));
     for (const ref of await references(root)) {
-      if (!ref.hidden && tokens.has("@" + ref.name)) context.push("@" + ref.name + " = " + ref.path);
+      if (!ref.hidden && tokens.has("@" + ref.name))
+        context.push("@" + ref.name + " = " + ref.path);
     }
   }
-  return context.length ? text + "\n\n[Matrix workspace context]\n" + context.join("\n\n").slice(0, 65536) : text;
+  return context.length
+    ? text + "\n\n[Matrix workspace context]\n" + context.join("\n\n").slice(0, 65536)
+    : text;
 }

@@ -10,10 +10,10 @@ import type { CoreConfig } from "../config.ts";
 import { createMlxGuardedLanguageModel } from "./mlx-guarded-model.ts";
 import { type MLXEnqueueOptions, MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
 import {
+  resolveModelProfile as buildModelProfile,
   extractModelMetadata,
   type ModelCapabilityProfile,
   type ModelProfileOverrides,
-  resolveModelProfile as buildModelProfile,
 } from "./model-profile.ts";
 
 const execFileAsync = promisify(execFile);
@@ -517,7 +517,11 @@ export class ModelRouter {
           ? this.config.MLX_VLM_BASE_URL
           : this.config.MLX_BASE_URL;
     const apiKey =
-      provider === "deepseek" ? this.cloudApiKey : provider === "mlx-vlm" ? "mlx-local" : "mlx-local";
+      provider === "deepseek"
+        ? this.cloudApiKey
+        : provider === "mlx-vlm"
+          ? "mlx-local"
+          : "mlx-local";
 
     let metadata = null;
     try {

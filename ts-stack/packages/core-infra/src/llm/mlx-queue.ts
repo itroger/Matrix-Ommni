@@ -157,10 +157,7 @@ export class MLXSerialQueue {
     this.defaultQueueTimeoutMs = options?.defaultQueueTimeoutMs ?? 120_000;
     this.agingThresholdMs = options?.agingThresholdMs ?? 30_000;
     this.agingStepMs = Math.max(1, options?.agingStepMs ?? 15_000);
-    this.backgroundEvalsMinIntervalMs = Math.max(
-      0,
-      options?.backgroundEvalsMinIntervalMs ?? 0,
-    );
+    this.backgroundEvalsMinIntervalMs = Math.max(0, options?.backgroundEvalsMinIntervalMs ?? 0);
   }
 
   private isBackgroundEvalPriority(priority: QueuePriority): boolean {

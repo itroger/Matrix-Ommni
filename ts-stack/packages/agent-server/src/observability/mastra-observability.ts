@@ -2,9 +2,9 @@ import { SpanType } from "@mastra/core/observability";
 import {
   MastraStorageExporter,
   Observability,
-  SamplingStrategyType,
   type ObservabilityInstanceConfig,
   type SamplingStrategy,
+  SamplingStrategyType,
 } from "@mastra/observability";
 import { OtelExporter } from "@mastra/otel-exporter";
 import type { CoreConfig } from "@matrix-agent/core-infra";

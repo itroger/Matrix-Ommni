@@ -18,10 +18,7 @@ import {
   type ModelTier,
   type RagRerankWeights,
 } from "@matrix-agent/shared-types";
-import {
-  buildLexicalCandidates,
-  fuseDualPathRRF,
-} from "./hybrid-retrieval.ts";
+import { buildLexicalCandidates, fuseDualPathRRF } from "./hybrid-retrieval.ts";
 import { embedRagQuery } from "./rag-embeddings.ts";
 import { ingestRagPath } from "./rag-files.ts";
 import { MatrixGraphRagIndex } from "./rag-graph-index.ts";
@@ -205,10 +202,7 @@ export class MatrixRagEngine {
           metadata: meta,
         };
       })
-      .filter(
-        (item) =>
-          !args.sourcePrefix || item.source.startsWith(args.sourcePrefix),
-      );
+      .filter((item) => !args.sourcePrefix || item.source.startsWith(args.sourcePrefix));
     return buildLexicalCandidates(chunks, args.query, Math.min(Math.max(args.topK, 1), 200));
   }
 

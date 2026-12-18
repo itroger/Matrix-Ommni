@@ -117,7 +117,8 @@ export function summarizeActivity(parts: ActivityPart[]): ActivitySummary {
     if (part.completedAt) {
       const completed = Date.parse(part.completedAt);
       if (Number.isFinite(completed)) {
-        completedAtMs = completedAtMs === undefined ? completed : Math.max(completedAtMs, completed);
+        completedAtMs =
+          completedAtMs === undefined ? completed : Math.max(completedAtMs, completed);
       }
     }
   }

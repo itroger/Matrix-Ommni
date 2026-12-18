@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { testRender } from "@opentui/solid";
 import { OmniClient } from "@matrix-agent/client-sdk";
 import type { OmniSSEEvent, Session } from "@matrix-agent/shared-types";
+import { testRender } from "@opentui/solid";
 import { App } from "../src/App.tsx";
 import { parseCliArgs } from "../src/cli-args.ts";
 
@@ -10,14 +10,20 @@ async function runSmokeTest() {
   let sseController: ReadableStreamDefaultController<Uint8Array> | undefined;
   let seq = 0;
 
-  const pushEvent = (event: Omit<OmniSSEEvent, "eventId" | "timestamp"> & { type: OmniSSEEvent["type"] }) => {
+  const pushEvent = (
+    event: Omit<OmniSSEEvent, "eventId" | "timestamp"> & { type: OmniSSEEvent["type"] },
+  ) => {
     seq += 1;
     const envelope = {
       ...event,
       eventId: `evt-${seq}`,
       timestamp: new Date().toISOString(),
     };
-    sseController?.enqueue(encoder.encode(`id: ${envelope.eventId}\nevent: ${envelope.type}\ndata: ${JSON.stringify(envelope)}\n\n`));
+    sseController?.enqueue(
+      encoder.encode(
+        `id: ${envelope.eventId}\nevent: ${envelope.type}\ndata: ${JSON.stringify(envelope)}\n\n`,
+      ),
+    );
   };
 
   const now = new Date().toISOString();
@@ -38,8 +44,12 @@ async function runSmokeTest() {
     updatedAt: now,
   };
 
-  const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  const mockFetch = async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const u = new URL(url);
     const method = init?.method?.toUpperCase() || "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
@@ -90,9 +100,11 @@ async function runSmokeTest() {
       });
     }
 
-    if (u.pathname === "/api/mastra/matrix/capabilities/commands") return json({ commands: [{ name: "review" }] });
+    if (u.pathname === "/api/mastra/matrix/capabilities/commands")
+      return json({ commands: [{ name: "review" }] });
     if (u.pathname === "/api/mastra/matrix/capabilities/skills") return json({ skills: [] });
-    if (u.pathname === "/api/mastra/matrix/capabilities/references") return json({ references: [] });
+    if (u.pathname === "/api/mastra/matrix/capabilities/references")
+      return json({ references: [] });
     if (u.pathname === "/api/mastra/matrix/chat/workspace/skills") return json({ skills: [] });
 
     if (u.pathname === "/api/mastra/matrix/opencode/mcp") {
@@ -104,10 +116,34 @@ async function runSmokeTest() {
     if (u.pathname === "/api/mastra/matrix/mcp/tools") {
       return json({
         tools: [
-          { name: "apple.notes.list", serverId: "builtin-apple", description: "List notes", riskLevel: "low", inputSchema: {} },
-          { name: "apple.calendar.today", serverId: "builtin-apple", description: "Today calendar", riskLevel: "low", inputSchema: {} },
-          { name: "apple.notes.create", serverId: "builtin-apple", description: "Create note", riskLevel: "medium", inputSchema: {} },
-          { name: "git.log", serverId: "builtin-git", description: "Git status", riskLevel: "low", inputSchema: {} },
+          {
+            name: "apple.notes.list",
+            serverId: "builtin-apple",
+            description: "List notes",
+            riskLevel: "low",
+            inputSchema: {},
+          },
+          {
+            name: "apple.calendar.today",
+            serverId: "builtin-apple",
+            description: "Today calendar",
+            riskLevel: "low",
+            inputSchema: {},
+          },
+          {
+            name: "apple.notes.create",
+            serverId: "builtin-apple",
+            description: "Create note",
+            riskLevel: "medium",
+            inputSchema: {},
+          },
+          {
+            name: "git.log",
+            serverId: "builtin-git",
+            description: "Git status",
+            riskLevel: "low",
+            inputSchema: {},
+          },
         ],
       });
     }
@@ -188,7 +224,8 @@ async function runSmokeTest() {
             filePath: "src/App.tsx",
             originalContent: "const a = 1;\n",
             modifiedContent: "const a = 2;\n",
-            unifiedDiff: "--- a/src/App.tsx\n+++ b/src/App.tsx\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;",
+            unifiedDiff:
+              "--- a/src/App.tsx\n+++ b/src/App.tsx\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;",
           },
         } as never);
         pushEvent({
@@ -293,7 +330,10 @@ async function runSmokeTest() {
         frame.includes("Matrix Agent v0.1.0"),
       { maxPasses: 60 },
     );
-    assert.ok(homeFrame.includes("█▀▀█"), "Home route should render Matrix Agent shadow-block logo");
+    assert.ok(
+      homeFrame.includes("█▀▀█"),
+      "Home route should render Matrix Agent shadow-block logo",
+    );
 
     assert.ok(!homeFrame.includes("tab mode"));
 
@@ -306,7 +346,10 @@ async function runSmokeTest() {
       (frame) => frame.includes("esc interrupt") && (frame.includes("⬝") || frame.includes("■")),
       { maxPasses: 30 },
     );
-    assert.ok(loadingFrame.includes("esc interrupt"), "Bottom-left prompt footer should render Knight Rider spinner + esc interrupt while running");
+    assert.ok(
+      loadingFrame.includes("esc interrupt"),
+      "Bottom-left prompt footer should render Knight Rider spinner + esc interrupt while running",
+    );
 
     await new Promise((r) => setTimeout(r, 80));
     const sessionFrame = await setup.waitForFrame(
@@ -320,9 +363,18 @@ async function runSmokeTest() {
         frame.includes("MCP Tools"),
       { maxPasses: 80 },
     );
-    assert.ok(!sessionFrame.includes("esc interrupt"), "Loading indicator must disappear once message.completed arrives");
-    assert.ok(!sessionFrame.includes("git.status"), "Completed tool steps should be folded into the Worked-for accordion");
-    assert.ok(sessionFrame.includes("+1 -1"), "Sidebar should show +additions -deletions diff counts");
+    assert.ok(
+      !sessionFrame.includes("esc interrupt"),
+      "Loading indicator must disappear once message.completed arrives",
+    );
+    assert.ok(
+      !sessionFrame.includes("git.status"),
+      "Completed tool steps should be folded into the Worked-for accordion",
+    );
+    assert.ok(
+      sessionFrame.includes("+1 -1"),
+      "Sidebar should show +additions -deletions diff counts",
+    );
     assert.ok(sessionFrame.includes("⊙ 4 MCP"), "SessionFooter should display Matrix MCP count");
     assert.ok(sessionFrame.includes("apple.notes.list"), "Sidebar should show Matrix tools");
 
@@ -331,7 +383,10 @@ async function runSmokeTest() {
     const expandedActivity = await setup.waitForFrame((frame) => frame.includes("git.status"), {
       maxPasses: 40,
     });
-    assert.ok(expandedActivity.includes("Worked for"), "Expanded activity should keep its summary header");
+    assert.ok(
+      expandedActivity.includes("Worked for"),
+      "Expanded activity should keep its summary header",
+    );
 
     // 4. Escape interrupts an in-flight generation via the raw-sequence handler.
     pushEvent({
@@ -369,17 +424,23 @@ async function runSmokeTest() {
     } as never);
 
     await setup.waitForFrame(
-      (frame) => frame.includes("Approval required [HIGH]") && frame.includes("Run bun test in workspace"),
+      (frame) =>
+        frame.includes("Approval required [HIGH]") && frame.includes("Run bun test in workspace"),
       { maxPasses: 50 },
     );
     setup.mockInput.pressKey("y");
-    await setup.waitForFrame((frame) => !frame.includes("Approval required [HIGH]"), { maxPasses: 50 });
+    await setup.waitForFrame((frame) => !frame.includes("Approval required [HIGH]"), {
+      maxPasses: 50,
+    });
     assert.equal(approvedDecision, "approve_once", "Pressing 'y' should submit approve_once");
 
     // 6. Ctrl+P Command Palette -> search 'theme' -> Ctrl+C clear -> ESC close
     setup.mockInput.pressKey("p", { ctrl: true });
     await setup.waitForFrame(
-      (frame) => frame.includes("Commands") && frame.includes("Suggested") && frame.includes("Switch session"),
+      (frame) =>
+        frame.includes("Commands") &&
+        frame.includes("Suggested") &&
+        frame.includes("Switch session"),
       { maxPasses: 50 },
     );
     await setup.mockInput.typeText("theme");

@@ -275,7 +275,6 @@ export function fuseVectorAndLexicalRRF(
   return fused.filter((item) => item.similarity >= minSim);
 }
 
-
 /** Produces compact, escaped LIKE patterns from bilingual/code query signals. */
 export function buildLexicalSearchTerms(signals: HybridQuerySignals, limit = 24): string[] {
   const terms = [...signals.exactPaths, ...signals.exactIdentifiers, ...signals.terms]
@@ -378,9 +377,7 @@ export function fuseDualPathRRF(
         ? (item.metadata.hybrid as Record<string, unknown>)
         : undefined;
     const provided =
-      typeof metaHybrid?.lexicalScore === "number"
-        ? metaHybrid.lexicalScore
-        : item.similarity;
+      typeof metaHybrid?.lexicalScore === "number" ? metaHybrid.lexicalScore : item.similarity;
     lexicalScores.set(item.chunkId, Math.max(provided, scoreLexicalCandidate(item, signals)));
   }
   const byLexical = [...uniqueLexical].sort((a, b) => {
@@ -416,12 +413,7 @@ export function fuseDualPathRRF(
     const combinedScore =
       retrievedBy.length === 1 && retrievedBy[0] === "vector" && lexScore === 0
         ? originalVectorSimilarity
-        : Math.min(
-            1,
-            0.55 * normalizedRrf +
-              0.25 * originalVectorSimilarity +
-              0.2 * lexScore,
-          );
+        : Math.min(1, 0.55 * normalizedRrf + 0.25 * originalVectorSimilarity + 0.2 * lexScore);
 
     return {
       ...item,

@@ -1,4 +1,16 @@
-import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type {
+  ClientPlatform,
+  Message,
+  SendMessageRequest,
+  Session,
+} from "@matrix-agent/shared-types";
+import {
+  messageTurnIntent,
+  openCodeCommandTurnIntent,
+  openCodeSkillResumeTurnIntent,
+  parseTurnIntent,
+  type TurnIntent,
+} from "./intent.ts";
 import type { TurnQueueState } from "./turn-queue-state.ts";
 import {
   type EnqueueDurableResult,
@@ -17,11 +29,12 @@ import {
 export async function enqueueDurableTurn(
   state: TurnQueueState,
   session: Session,
-  input: SendMessageRequest,
+  intent: TurnIntent,
   assistantMessageId: string,
   options?: { clientRequestId?: string; admission?: MessageAdmission },
 ): Promise<EnqueueDurableResult> {
-  const clientRequestId = options?.clientRequestId?.trim() || input.clientRequestId?.trim();
+  const inputRequest = intent.kind === "message" ? intent : undefined;
+  const clientRequestId = options?.clientRequestId?.trim() || inputRequest?.clientRequestId?.trim();
   const dedupKey = clientRequestId ? `${session.id}:${clientRequestId}` : null;
   const admission = options?.admission;
 
@@ -70,7 +83,7 @@ export async function enqueueDurableTurn(
   const prepared = new Promise<PreparedTurn>((resolve) => {
     settlePrepared = resolve;
   });
-  const turn = state.pushToQueue(session.id, input, assistantMessageId, {
+  const turn = state.pushToQueue(session.id, intent, assistantMessageId, {
     prepared,
     enqueuedAtMs,
     ready: false,
@@ -97,36 +110,37 @@ export async function enqueueDurableTurn(
       }
 
       let persistedMessageId: string | undefined;
-      if (deps.persistQueuedMessage) {
-        try {
-          const persisted = await deps.persistQueuedMessage(
-            session,
-            input,
-            assistantMessageId,
-            clientRequestId,
-            { enqueuedAt: new Date(enqueuedAtMs).toISOString() },
-          );
-          persistedMessageId = persisted.id;
-        } catch (persistError) {
-          // Another process/request may have won a DB-level idempotency
-          // unique constraint race; resolve to the existing accepted row.
-          if (clientRequestId && deps.findByClientRequestId) {
-            const existing = await deps
-              .findByClientRequestId(session.id, clientRequestId)
-              .catch(() => null);
-            if (existing) {
-              turn.dropped = true;
-              state.removeQueuedTurn(session.id, turn);
-              settlePrepared({ run: false });
-              return {
-                accepted: true,
-                deduplicated: true,
-                messageId: existing.turnId,
-              };
-            }
+      if (!deps.persistQueuedMessage) {
+        throw new Error("persistQueuedMessage is required for durable turn acceptance");
+      }
+      try {
+        const persisted = await deps.persistQueuedMessage(
+          session,
+          intent,
+          assistantMessageId,
+          clientRequestId,
+          { enqueuedAt: new Date(enqueuedAtMs).toISOString() },
+        );
+        persistedMessageId = persisted.id;
+      } catch (persistError) {
+        // Another process/request may have won a DB-level idempotency
+        // unique constraint race; resolve to the existing accepted row.
+        if (clientRequestId && deps.findByClientRequestId) {
+          const existing = await deps
+            .findByClientRequestId(session.id, clientRequestId)
+            .catch(() => null);
+          if (existing) {
+            turn.dropped = true;
+            state.removeQueuedTurn(session.id, turn);
+            settlePrepared({ run: false });
+            return {
+              accepted: true,
+              deduplicated: true,
+              messageId: existing.turnId,
+            };
           }
-          throw persistError;
         }
+        throw persistError;
       }
 
       // Re-check after awaiting DB persistence: if a stop/delete/abort raced
@@ -255,31 +269,11 @@ async function recoverPendingTurnsInternal(
         continue;
       }
 
-      const recoveredInput: SendMessageRequest = {
-        content: msg.content,
-        platform: msg.platform ?? "web",
-        ...(meta.turnMode === "chat" || meta.turnMode === "code" || meta.turnMode === "image"
-          ? { turnMode: meta.turnMode }
-          : {}),
-        ...(meta.modelTier === "local" || meta.modelTier === "cloud-fast"
-          ? { modelTier: meta.modelTier }
-          : {}),
-        ...(typeof meta.localModelId === "string" ? { localModelId: meta.localModelId } : {}),
-        ...(typeof meta.cloudModelId === "string" ? { cloudModelId: meta.cloudModelId } : {}),
-        ...(meta.context && typeof meta.context === "object"
-          ? { context: meta.context as SendMessageRequest["context"] }
-          : {}),
-        ...(Array.isArray(meta.attachments)
-          ? { attachments: meta.attachments as SendMessageRequest["attachments"] }
-          : {}),
-        ...(typeof meta.clientRequestId === "string"
-          ? { clientRequestId: meta.clientRequestId }
-          : {}),
-      };
+      const recoveredIntent = recoverTurnIntent(msg, meta);
 
       const enqueuedAtMs = pendingEnqueuedAtMs(msg);
       state.lastEnqueuedAtMs = Math.max(state.lastEnqueuedAtMs, enqueuedAtMs);
-      state.pushToQueue(msg.sessionId, recoveredInput, turnId, {
+      state.pushToQueue(msg.sessionId, recoveredIntent, turnId, {
         persistedMessageId: msg.id,
         enqueuedAtMs,
       });
@@ -288,4 +282,63 @@ async function recoverPendingTurnsInternal(
   }
 
   return { recoveredQueued, markedInterrupted };
+}
+
+/**
+ * Rebuilds a serializable TurnIntent from a persisted user message. New rows
+ * carry `metadata.turnIntent`; legacy rows fall back to their metadata fields.
+ */
+export function recoverTurnIntent(msg: Message, metadata?: Record<string, unknown>): TurnIntent {
+  const meta = metadata ?? ((msg.metadata ?? {}) as Record<string, unknown>);
+  const stored = parseTurnIntent(meta.turnIntent);
+  if (stored) return stored;
+
+  const platform: ClientPlatform = msg.platform ?? "web";
+  if (meta.opencodeCommand && typeof meta.opencodeCommand === "object") {
+    const command = meta.opencodeCommand as { name?: unknown; text?: unknown };
+    if (typeof command.name === "string" && command.name.trim()) {
+      return openCodeCommandTurnIntent({
+        name: command.name,
+        text: typeof command.text === "string" ? command.text : "",
+        platform,
+        ...(meta.context && typeof meta.context === "object"
+          ? { context: meta.context as SendMessageRequest["context"] }
+          : {}),
+        ...(Array.isArray(meta.attachments)
+          ? { attachments: meta.attachments as SendMessageRequest["attachments"] }
+          : {}),
+      });
+    }
+  }
+  if (meta.opencodeSkill && typeof meta.opencodeSkill === "object") {
+    const skill = meta.opencodeSkill as { id?: unknown };
+    if (typeof skill.id === "string" && skill.id.trim()) {
+      return openCodeSkillResumeTurnIntent({
+        id: skill.id,
+        resume: true,
+        platform,
+      });
+    }
+  }
+
+  const recoveredInput: SendMessageRequest = {
+    content: msg.content,
+    platform,
+    ...(meta.turnMode === "chat" || meta.turnMode === "code" || meta.turnMode === "image"
+      ? { turnMode: meta.turnMode }
+      : {}),
+    ...(meta.modelTier === "local" || meta.modelTier === "cloud-fast"
+      ? { modelTier: meta.modelTier }
+      : {}),
+    ...(typeof meta.localModelId === "string" ? { localModelId: meta.localModelId } : {}),
+    ...(typeof meta.cloudModelId === "string" ? { cloudModelId: meta.cloudModelId } : {}),
+    ...(meta.context && typeof meta.context === "object"
+      ? { context: meta.context as SendMessageRequest["context"] }
+      : {}),
+    ...(Array.isArray(meta.attachments)
+      ? { attachments: meta.attachments as SendMessageRequest["attachments"] }
+      : {}),
+    ...(typeof meta.clientRequestId === "string" ? { clientRequestId: meta.clientRequestId } : {}),
+  };
+  return messageTurnIntent(recoveredInput);
 }

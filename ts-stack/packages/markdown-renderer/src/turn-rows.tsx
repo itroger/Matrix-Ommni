@@ -1,14 +1,14 @@
 import type { ChatAttachment, TranscriptPart } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useEffect, useRef } from "react";
 import {
-  cn,
   CollapsibleUserText,
   CopyButton,
+  cn,
   IconActionButton,
   ThinkingDots,
 } from "./components.tsx";
-import { isImageTool } from "./image-card.tsx";
 import { PencilIcon, RefreshIcon, UndoIcon } from "./icons.tsx";
+import { isImageTool } from "./image-card.tsx";
 import { PartsTimeline } from "./parts-timeline.tsx";
 
 const SAFE_INLINE_IMAGE_MIME =
@@ -203,18 +203,14 @@ export const UserTurnRow = memo(function UserTurnRow({
         <div
           className={cn(
             "rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words",
-            failed
-              ? "border border-crimson/40 bg-crimson/8 text-ink"
-              : "bg-surface-hover text-ink",
+            failed ? "border border-crimson/40 bg-crimson/8 text-ink" : "bg-surface-hover text-ink",
             bubbleClassName,
           )}
         >
           <CollapsibleUserText text={content} />
         </div>
       )}
-      {attachments.length > 0 && (
-        <UserAttachmentList attachments={attachments} entryId={entryId} />
-      )}
+      {attachments.length > 0 && <UserAttachmentList attachments={attachments} entryId={entryId} />}
       {failed && (
         <div className="flex max-w-[92%] items-center justify-end gap-2 rounded-lg border border-crimson/30 bg-crimson/8 px-2.5 py-1.5 text-xs text-crimson sm:max-w-[85%]">
           <span className="min-w-0 break-words">
@@ -284,14 +280,11 @@ export const AssistantTurnRow = memo(function AssistantTurnRow({
   retryDisabled,
 }: AssistantTurnRowProps) {
   const hasImageTool = parts.some((part) => part.kind === "tool" && isImageTool(part));
-  const hasTextPart = parts.some(
-    (part) => part.kind === "text" && part.text.trim().length > 0,
-  );
+  const hasTextPart = parts.some((part) => part.kind === "text" && part.text.trim().length > 0);
   const hasVisiblePart = parts.some(
     (part) =>
       part.kind === "tool" ||
-      ((part.kind === "text" || part.kind === "reasoning") &&
-        part.text.trim().length > 0),
+      ((part.kind === "text" || part.kind === "reasoning") && part.text.trim().length > 0),
   );
   const showNoTextNote = !hasTextPart && !error && !streaming && !hasImageTool;
 
@@ -335,9 +328,7 @@ export const AssistantTurnRow = memo(function AssistantTurnRow({
             )}
           </div>
         )}
-        {!streaming && actions && (
-          <div className="mt-2.5 flex flex-col gap-1.5">{actions}</div>
-        )}
+        {!streaming && actions && <div className="mt-2.5 flex flex-col gap-1.5">{actions}</div>}
       </div>
     </div>
   );

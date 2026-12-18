@@ -81,12 +81,13 @@ export function seedDemoStream(bridge: NativeBridgeHandle): void {
       const timer = setInterval(() => {
         i += 2;
         const nextText = text.slice(0, i);
-        const parts = kind === "content"
-          ? [
-              { kind: "reasoning" as const, partId: "p-reasoning", text: REASONING },
-              { kind: "text" as const, partId: "p-content", text: nextText },
-            ]
-          : [{ kind: "reasoning" as const, partId: "p-reasoning", text: nextText }];
+        const parts =
+          kind === "content"
+            ? [
+                { kind: "reasoning" as const, partId: "p-reasoning", text: REASONING },
+                { kind: "text" as const, partId: "p-content", text: nextText },
+              ]
+            : [{ kind: "reasoning" as const, partId: "p-reasoning", text: nextText }];
         store.upsertMessage({ ...base, parts });
         if (i >= text.length) {
           clearInterval(timer);

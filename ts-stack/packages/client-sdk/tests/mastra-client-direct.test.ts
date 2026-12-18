@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MastraClient } from "@mastra/client-js";
-import { OmniClient, listWorkflowSummaries, streamWorkflowRun } from "../src/index.ts";
+import { listWorkflowSummaries, OmniClient, streamWorkflowRun } from "../src/index.ts";
 
 describe("direct @mastra/client-js usage", () => {
   test("OmniClient.getMastraClient() points official Memory/Workflow calls at native MastraServer routes", async () => {
@@ -112,16 +112,17 @@ describe("direct @mastra/client-js usage", () => {
     } as unknown as MastraClient;
     const events: Array<{ workflowId: string; type: string }> = [];
 
-    const result = await streamWorkflowRun(
-      mastra,
-      "daily-briefing",
-      { topic: "audit" },
-      (event) => events.push({ workflowId: event.workflowId, type: event.type }),
+    const result = await streamWorkflowRun(mastra, "daily-briefing", { topic: "audit" }, (event) =>
+      events.push({ workflowId: event.workflowId, type: event.type }),
     );
 
     expect(createRunCalls).toBe(1);
     expect(streamCalls).toBe(1);
-    expect(result).toMatchObject({ runId: "run-1", workflowId: "daily-briefing", status: "success" });
+    expect(result).toMatchObject({
+      runId: "run-1",
+      workflowId: "daily-briefing",
+      status: "success",
+    });
     expect(events).toEqual([{ workflowId: "daily-briefing", type: "workflow-step-start" }]);
   });
 });

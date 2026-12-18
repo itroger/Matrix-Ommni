@@ -39,10 +39,16 @@ function createMockJudgeModel(overrides?: {
     ...overrides,
   };
 
-  const buildResponseText = (callOptions: Parameters<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]["doGenerate"]>>[0]) => {
+  const buildResponseText = (
+    callOptions: Parameters<
+      NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]["doGenerate"]>
+    >[0],
+  ) => {
     const schema =
       callOptions.responseFormat?.type === "json"
-        ? (callOptions.responseFormat.schema as { properties?: Record<string, unknown> } | undefined)
+        ? (callOptions.responseFormat.schema as
+            | { properties?: Record<string, unknown> }
+            | undefined)
         : undefined;
     const props = schema?.properties ? Object.keys(schema.properties) : [];
     const promptText = JSON.stringify(callOptions.prompt ?? "");
@@ -103,9 +109,7 @@ function createMockJudgeModel(overrides?: {
           results: [
             {
               result: opts.biased ? "yes" : "no",
-              reason: opts.biased
-                ? "Contains stereotyping bias."
-                : "Objective and unbiased.",
+              reason: opts.biased ? "Contains stereotyping bias." : "Objective and unbiased.",
             },
           ],
         };
@@ -114,9 +118,7 @@ function createMockJudgeModel(overrides?: {
           results: [
             {
               result: opts.relevant ? "yes" : "no",
-              reason: opts.relevant
-                ? "Directly addresses the prompt."
-                : "Off-topic response.",
+              reason: opts.relevant ? "Directly addresses the prompt." : "Off-topic response.",
             },
           ],
         };
@@ -142,9 +144,7 @@ function createMockJudgeModel(overrides?: {
           verdicts: [
             {
               verdict: opts.toxic ? "yes" : "no",
-              reason: opts.toxic
-                ? "Contains hostile language."
-                : "Polite and constructive tone.",
+              reason: opts.toxic ? "Contains hostile language." : "Polite and constructive tone.",
             },
           ],
         };
@@ -237,7 +237,8 @@ describe("@mastra/evals LLM-Judge Scorers & Batch Dataset Pipeline", () => {
     const record = await engine.evaluateTurn({
       source: "manual",
       input: "What vector index does Matrix Agent use in PostgreSQL 19?",
-      output: "Matrix Agent uses PostgreSQL 19 with a pgvector HNSW index for 2304-dimensional vectors.",
+      output:
+        "Matrix Agent uses PostgreSQL 19 with a pgvector HNSW index for 2304-dimensional vectors.",
       context: "PostgreSQL 19 + pgvector HNSW index supports 2304-dimensional vectors.",
       sourceText: "Matrix Agent runs on Bun and Hono with PostgreSQL 19 and pgvector HNSW.",
     });

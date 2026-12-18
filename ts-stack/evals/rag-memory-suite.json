@@ -90,18 +90,78 @@
       }
     ],
     "queries": [
-      { "id": "r1", "category": "zh-kb", "query": "24GB 统一内存如何避免 Metal OOM", "expectedDocIds": ["doc-zh-memory"] },
-      { "id": "r2", "category": "zh-kb", "query": "服务重启后如何恢复排队消息", "expectedDocIds": ["doc-zh-recovery"] },
-      { "id": "r3", "category": "en-kb", "query": "why halfvec is required for 2304 dimension pgvector index", "expectedDocIds": ["doc-en-halfvec"] },
-      { "id": "r4", "category": "en-kb", "query": "SSE Last-Event-ID server restart resync", "expectedDocIds": ["doc-en-sse"] },
-      { "id": "r5", "category": "mixed-zh-en", "query": "Mastra First 原则 @mastra/rag 原生能力", "expectedDocIds": ["doc-mix-mastra"] },
-      { "id": "r6", "category": "ts-code", "query": "MLXSerialQueue AsyncLocalStorage re-entrancy", "expectedDocIds": ["doc-ts-queue"] },
-      { "id": "r7", "category": "swift-code", "query": "OmniSessionStore reconnectStream Swift 6", "expectedDocIds": ["doc-swift-store"] },
-      { "id": "r8", "category": "api-doc", "query": "GET /api/mastra/matrix/assets/:assetId/thumb", "expectedDocIds": ["doc-api-assets"] },
-      { "id": "r9", "category": "file-path", "query": "src/workflows/iterative-research.ts", "expectedDocIds": ["doc-path-research"] },
-      { "id": "r10", "category": "function-name", "query": "enqueueDurable", "expectedDocIds": ["doc-fn-enqueue"] },
-      { "id": "r11", "category": "error-msg", "query": "MLX_QUEUE_TIMEOUT generation thread died", "expectedDocIds": ["doc-err-timeout"] },
-      { "id": "r12", "category": "error-msg", "query": "TypeError: part.output.value is not iterable", "expectedDocIds": ["doc-err-limiter"] }
+      {
+        "id": "r1",
+        "category": "zh-kb",
+        "query": "24GB 统一内存如何避免 Metal OOM",
+        "expectedDocIds": ["doc-zh-memory"]
+      },
+      {
+        "id": "r2",
+        "category": "zh-kb",
+        "query": "服务重启后如何恢复排队消息",
+        "expectedDocIds": ["doc-zh-recovery"]
+      },
+      {
+        "id": "r3",
+        "category": "en-kb",
+        "query": "why halfvec is required for 2304 dimension pgvector index",
+        "expectedDocIds": ["doc-en-halfvec"]
+      },
+      {
+        "id": "r4",
+        "category": "en-kb",
+        "query": "SSE Last-Event-ID server restart resync",
+        "expectedDocIds": ["doc-en-sse"]
+      },
+      {
+        "id": "r5",
+        "category": "mixed-zh-en",
+        "query": "Mastra First 原则 @mastra/rag 原生能力",
+        "expectedDocIds": ["doc-mix-mastra"]
+      },
+      {
+        "id": "r6",
+        "category": "ts-code",
+        "query": "MLXSerialQueue AsyncLocalStorage re-entrancy",
+        "expectedDocIds": ["doc-ts-queue"]
+      },
+      {
+        "id": "r7",
+        "category": "swift-code",
+        "query": "OmniSessionStore reconnectStream Swift 6",
+        "expectedDocIds": ["doc-swift-store"]
+      },
+      {
+        "id": "r8",
+        "category": "api-doc",
+        "query": "GET /api/mastra/matrix/assets/:assetId/thumb",
+        "expectedDocIds": ["doc-api-assets"]
+      },
+      {
+        "id": "r9",
+        "category": "file-path",
+        "query": "src/workflows/iterative-research.ts",
+        "expectedDocIds": ["doc-path-research"]
+      },
+      {
+        "id": "r10",
+        "category": "function-name",
+        "query": "enqueueDurable",
+        "expectedDocIds": ["doc-fn-enqueue"]
+      },
+      {
+        "id": "r11",
+        "category": "error-msg",
+        "query": "MLX_QUEUE_TIMEOUT generation thread died",
+        "expectedDocIds": ["doc-err-timeout"]
+      },
+      {
+        "id": "r12",
+        "category": "error-msg",
+        "query": "TypeError: part.output.value is not iterable",
+        "expectedDocIds": ["doc-err-limiter"]
+      }
     ]
   },
   "memory": {
@@ -166,12 +226,44 @@
       }
     ],
     "queries": [
-      { "id": "m-q1", "threadId": "thread-a", "query": "我现在用哪个包管理器？", "expectedIds": ["m2"], "forbiddenIds": ["m1"] },
-      { "id": "m-q2", "threadId": "thread-a", "query": "我的时区和常用语言是什么", "expectedIds": ["m3"] },
-      { "id": "m-q3", "threadId": "thread-a", "query": "我们上次讨论的第五阶段任务包括什么", "expectedIds": ["m7"] },
-      { "id": "m-q4", "threadId": "thread-a", "query": "项目用了什么向量索引架构决策", "expectedIds": ["m4"] },
-      { "id": "m-q5", "threadId": "thread-a", "query": "本地模型和硬件配置是什么", "expectedIds": ["m5"] },
-      { "id": "m-q6", "threadId": "thread-b", "query": "我在学习什么语言", "expectedIds": ["m6"], "forbiddenIds": ["m3", "m5"] },
+      {
+        "id": "m-q1",
+        "threadId": "thread-a",
+        "query": "我现在用哪个包管理器？",
+        "expectedIds": ["m2"],
+        "forbiddenIds": ["m1"]
+      },
+      {
+        "id": "m-q2",
+        "threadId": "thread-a",
+        "query": "我的时区和常用语言是什么",
+        "expectedIds": ["m3"]
+      },
+      {
+        "id": "m-q3",
+        "threadId": "thread-a",
+        "query": "我们上次讨论的第五阶段任务包括什么",
+        "expectedIds": ["m7"]
+      },
+      {
+        "id": "m-q4",
+        "threadId": "thread-a",
+        "query": "项目用了什么向量索引架构决策",
+        "expectedIds": ["m4"]
+      },
+      {
+        "id": "m-q5",
+        "threadId": "thread-a",
+        "query": "本地模型和硬件配置是什么",
+        "expectedIds": ["m5"]
+      },
+      {
+        "id": "m-q6",
+        "threadId": "thread-b",
+        "query": "我在学习什么语言",
+        "expectedIds": ["m6"],
+        "forbiddenIds": ["m3", "m5"]
+      },
       { "id": "m-q7", "threadId": "thread-b", "query": "我的界面主题偏好", "expectedIds": ["m8"] }
     ]
   }

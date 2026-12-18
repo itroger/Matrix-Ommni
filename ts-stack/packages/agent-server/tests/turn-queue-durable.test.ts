@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { Message, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import {
+  messageTurnIntent,
+  openCodeCommandTurnIntent,
+  openCodeSkillResumeTurnIntent,
+  parseTurnIntent,
+} from "../src/turns/intent.ts";
+import {
   type DurableTurnState,
   SessionTurnQueue,
   type TurnQueueDeps,
@@ -114,10 +120,7 @@ function createDurableHarness() {
       ),
     recordInterruptedTurn: async (sessionId, userMessage, turnId) => {
       const exists = dbMessages.some(
-        (m) =>
-          m.sessionId === sessionId &&
-          m.role === "assistant" &&
-          m.metadata?.turnId === turnId,
+        (m) => m.sessionId === sessionId && m.role === "assistant" && m.metadata?.turnId === turnId,
       );
       if (exists) return;
       idSeq += 1;
@@ -242,8 +245,16 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     });
     const s1 = h.sessions.get("sess-1")!;
 
-    const first = queueBeforeCrash.enqueueDurable(s1, { content: "first", platform: "web" }, "turn-1");
-    const second = queueBeforeCrash.enqueueDurable(s1, { content: "second", platform: "web" }, "turn-2");
+    const first = queueBeforeCrash.enqueueDurable(
+      s1,
+      { content: "first", platform: "web" },
+      "turn-1",
+    );
+    const second = queueBeforeCrash.enqueueDurable(
+      s1,
+      { content: "second", platform: "web" },
+      "turn-2",
+    );
     await tick();
 
     // "second" inserts first; "first" inserts later. Both remain queued because
@@ -302,13 +313,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       ...baseDeps,
       persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
         if (input.content === "ghost") throw new Error("insert failed");
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
       onTurnQueued: (sessionId, info) => {
         events.push(`queued:${sessionId}:${info.messageId}:${info.position}`);
@@ -357,13 +362,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
           persistGates.set(input.content, gate);
           await gate.promise;
         }
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
       onTurnQueued: (_sessionId, info) => {
         events.push(`${info.content}:${info.position}`);
@@ -403,24 +402,14 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       ...baseDeps,
       persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
         if (input.content === "preparing") await gate.promise;
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
     });
     const s1 = h.sessions.get("sess-1")!;
 
     await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
     await tick();
-    const preparing = queue.enqueueDurable(
-      s1,
-      { content: "preparing", platform: "web" },
-      "t-p",
-    );
+    const preparing = queue.enqueueDurable(s1, { content: "preparing", platform: "web" }, "t-p");
     await tick();
 
     expect(queue.queuedSnapshot("sess-1")).toEqual([]);
@@ -556,13 +545,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       ...baseDeps,
       persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
         if (input.content === "slow-persist") await persistGate.promise;
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
     });
     const s1 = h.sessions.get("sess-1")!;
@@ -608,13 +591,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       ...baseDeps,
       persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
         if (input.content === "preparing") await persistGate.promise;
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
       onTurnQueued: (_sessionId, info) => {
         events.push(`queued:${info.content}:${info.position}`);
@@ -626,11 +603,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     const s1 = h.sessions.get("sess-1")!;
     await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
     await tick();
-    const preparing = queue.enqueueDurable(
-      s1,
-      { content: "preparing", platform: "web" },
-      "t-p",
-    );
+    const preparing = queue.enqueueDurable(s1, { content: "preparing", platform: "web" }, "t-p");
     const ready = queue.enqueueDurable(s1, { content: "ready", platform: "web" }, "t-r");
     await expect(ready).resolves.toEqual({ accepted: true, messageId: "t-r" });
     // The later ready turn is persisted, but broadcasts wait for the earlier
@@ -642,10 +615,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     persistGate.resolve();
     await expect(preparing).resolves.toEqual({ accepted: true, messageId: "t-p" });
     await tick();
-    expect(queue.queuedSnapshot("sess-1").map((t) => t.content)).toEqual([
-      "preparing",
-      "ready",
-    ]);
+    expect(queue.queuedSnapshot("sess-1").map((t) => t.content)).toEqual(["preparing", "ready"]);
     expect(events).toEqual(["queued:preparing:1", "queued:ready:2"]);
 
     h.gates.get("sess-1:active")?.resolve();
@@ -666,13 +636,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       ...baseDeps,
       persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
         if (input.content === "slow-persist") await persistGate.promise;
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
       dropQueuedMessages: async () => {
         throw new Error("delete failed");
@@ -778,13 +742,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       ...baseDeps,
       persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
         if (input.content === "durable") await persistGate.promise;
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
       onTurnQueued: (_sessionId, info) => {
         events.push(`${info.content}:${info.position}`);
@@ -793,24 +751,15 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     const s1 = h.sessions.get("sess-1")!;
     await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
     await tick();
-    const durable = queue.enqueueDurable(
-      s1,
-      { content: "durable", platform: "web" },
-      "t-d",
-    );
-    expect(
-      queue.enqueueCustom(
-        "sess-1",
-        { content: "custom", platform: "web" },
-        "t-c",
-        {
-          appendUserMessage: async () => {},
-          runTurn: async () => {},
-        },
-      ),
-    ).toBe(true);
-    await tick();
-    expect(queue.queuedSnapshot("sess-1").map((t) => t.content)).toEqual(["custom"]);
+    const durable = queue.enqueueDurable(s1, { content: "durable", platform: "web" }, "t-d");
+    const skillIntent = openCodeSkillResumeTurnIntent({
+      id: "skill-1",
+      resume: true,
+      platform: "web",
+    });
+    const custom = queue.enqueueIntent(s1, skillIntent, "t-c");
+    await expect(custom).resolves.toEqual({ accepted: true, messageId: "t-c" });
+    expect(queue.queuedSnapshot("sess-1").map((t) => t.content)).toEqual([skillIntent.content]);
     expect(events).toEqual([]);
 
     persistGate.resolve();
@@ -818,9 +767,9 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await tick();
     expect(queue.queuedSnapshot("sess-1").map((t) => t.content)).toEqual([
       "durable",
-      "custom",
+      skillIntent.content,
     ]);
-    expect(events).toEqual(["durable:1", "custom:2"]);
+    expect(events).toEqual(["durable:1", "[skill] skill-1:2"]);
 
     await queue.abort("sess-1");
   });
@@ -834,13 +783,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
         ...baseDeps,
         persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
           await persistGate.promise;
-          return baseDeps.persistQueuedMessage!(
-            session,
-            input,
-            turnId,
-            clientRequestId,
-            options,
-          );
+          return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
         },
         dropQueuedMessages: async () => {
           throw new Error("drop failed");
@@ -859,9 +802,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
         );
       await tick();
       const abortOutcome = (
-        conditional
-          ? queue.abort("sess-1", { messageId: "t-first" })
-          : queue.abort("sess-1")
+        conditional ? queue.abort("sess-1", { messageId: "t-first" }) : queue.abort("sess-1")
       ).then(
         (value) => ({ ok: true as const, value }),
         (error: unknown) => ({ ok: false as const, error }),
@@ -910,13 +851,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       ...baseDeps,
       persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
         if (input.content === "durable") await persistGate.promise;
-        return baseDeps.persistQueuedMessage!(
-          session,
-          input,
-          turnId,
-          clientRequestId,
-          options,
-        );
+        return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
       },
       onTurnQueued: (_sessionId, info) => {
         events.push(`queued:${info.content}:${info.position}`);
@@ -928,15 +863,14 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     const s1 = h.sessions.get("sess-1")!;
     await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
     await tick();
-    const durable = queue.enqueueDurable(
-      s1,
-      { content: "durable", platform: "web" },
-      "t-d",
-    );
-    queue.enqueueCustom("sess-1", { content: "custom", platform: "web" }, "t-c", {
-      appendUserMessage: async () => {},
-      runTurn: async () => {},
-    });
+    const durable = queue.enqueueDurable(s1, { content: "durable", platform: "web" }, "t-d");
+    await expect(
+      queue.enqueueIntent(
+        s1,
+        openCodeCommandTurnIntent({ name: "review", text: "", platform: "web" }),
+        "t-c",
+      ),
+    ).resolves.toEqual({ accepted: true, messageId: "t-c" });
     await tick();
     expect(events).toEqual([]);
 
@@ -1030,7 +964,11 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
 
     // Turn 1 starts running on sess-1; Turn 2 & Turn 3 stay queued behind it.
     // Turn 4 is queued on sess-2 (simulated crash before it started).
-    await queueBeforeCrash.enqueueDurable(s1, { content: "side-effect-turn", platform: "web" }, "t-1");
+    await queueBeforeCrash.enqueueDurable(
+      s1,
+      { content: "side-effect-turn", platform: "web" },
+      "t-1",
+    );
     await tick();
     await queueBeforeCrash.enqueueDurable(s1, { content: "queued-1", platform: "web" }, "t-2");
     await queueBeforeCrash.enqueueDurable(s1, { content: "queued-2", platform: "web" }, "t-3");
@@ -1097,9 +1035,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       await tick();
 
       const abortOutcome = (
-        conditional
-          ? queue.abort("sess-1", { messageId: "t-a" })
-          : queue.abort("sess-1")
+        conditional ? queue.abort("sess-1", { messageId: "t-a" }) : queue.abort("sess-1")
       ).then(
         (value) => ({ ok: true as const, value }),
         (error: unknown) => ({ ok: false as const, error }),
@@ -1171,9 +1107,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     const pending = queue.enqueueDurable(s1, { content: "blocked", platform: "web" }, "t-a");
     await tick();
 
-    await expect(queue.abort("sess-1")).rejects.toThrow(
-      "Stop timed out before turn t-a started",
-    );
+    await expect(queue.abort("sess-1")).rejects.toThrow("Stop timed out before turn t-a started");
     expect(queue.isStopping("sess-1")).toBe(false);
     // Keep the original enqueue request from surfacing as an unhandled rejection.
     void pending.catch(() => {});
@@ -1188,13 +1122,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
         ...baseDeps,
         persistQueuedMessage: async (session, input, turnId, clientRequestId, options) => {
           if (input.content === "blocked") await persistGate.promise;
-          return baseDeps.persistQueuedMessage!(
-            session,
-            input,
-            turnId,
-            clientRequestId,
-            options,
-          );
+          return baseDeps.persistQueuedMessage!(session, input, turnId, clientRequestId, options);
         },
       },
       { abortGraceMs: 30, stopSettlePollMs: 5 },
@@ -1202,11 +1130,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     const s1 = h.sessions.get("sess-1")!;
     await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-a");
     await tick();
-    const pending = queue.enqueueDurable(
-      s1,
-      { content: "blocked", platform: "web" },
-      "t-b",
-    );
+    const pending = queue.enqueueDurable(s1, { content: "blocked", platform: "web" }, "t-b");
     await tick();
 
     await expect(queue.abort("sess-1")).rejects.toThrow(
@@ -1232,9 +1156,7 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     await tick();
     await queue.enqueueDurable(s1, { content: "queued", platform: "web" }, "t-b");
 
-    await expect(queue.abort("sess-1")).rejects.toThrow(
-      "Stop timed out cancelling queued turns",
-    );
+    await expect(queue.abort("sess-1")).rejects.toThrow("Stop timed out cancelling queued turns");
     expect(queue.isStopping("sess-1")).toBe(false);
   });
 
@@ -1290,5 +1212,168 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     // Old behavior granted the idle stage another full 200ms grace (~300ms total).
     expect(elapsedMs).toBeLessThan(255);
     expect(queue.isStopping("sess-1")).toBe(false);
+  });
+
+  test("OpenCode command and skill intents wait for durable persistence before acceptance", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const persistGate = deferred<void>();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async (session, intent, turnId, clientRequestId, options) => {
+        await persistGate.promise;
+        const result = await baseDeps.persistQueuedMessage!(
+          session,
+          intent,
+          turnId,
+          clientRequestId,
+          options,
+        );
+        const row = h.dbMessages.find((msg) => msg.id === result.id);
+        if (row) {
+          row.metadata = {
+            ...(row.metadata ?? {}),
+            engine: intent.kind === "message" ? "mastra" : "opencode",
+            turnIntent: intent,
+          };
+        }
+        return result;
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+    const commandIntent = openCodeCommandTurnIntent({
+      name: "/review",
+      text: "src/app.ts",
+      platform: "web",
+    });
+    let accepted = false;
+    const pending = queue.enqueueIntent(s1, commandIntent, "t-command").then((result) => {
+      accepted = result.accepted;
+      return result;
+    });
+    await tick();
+    expect(accepted).toBe(false);
+    expect(queue.queuedSnapshot("sess-1")).toEqual([]);
+    expect(h.dbMessages).toEqual([]);
+
+    persistGate.resolve();
+    await expect(pending).resolves.toEqual({ accepted: true, messageId: "t-command" });
+    expect(h.dbMessages).toHaveLength(1);
+    expect(h.dbMessages[0]!.content).toBe("/review src/app.ts");
+    expect(h.dbMessages[0]!.metadata?.turnIntent).toEqual(commandIntent);
+    await tick();
+    expect(h.executed).toContain("sess-1:/review src/app.ts");
+    h.gates.get("sess-1:/review src/app.ts")?.resolve();
+    await tick();
+
+    const skillIntent = openCodeSkillResumeTurnIntent({
+      id: "tdd",
+      resume: true,
+      platform: "web",
+    });
+    await expect(queue.enqueueIntent(s1, skillIntent, "t-skill")).resolves.toEqual({
+      accepted: true,
+      messageId: "t-skill",
+    });
+    await tick();
+    expect(h.executed).toContain("sess-1:[skill] tdd");
+    h.gates.get("sess-1:[skill] tdd")?.resolve();
+    await tick();
+  });
+
+  test("durable intent acceptance rejects when persistence fails and leaves no queued task", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      persistQueuedMessage: async () => {
+        throw new Error("database unavailable");
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+    await expect(
+      queue.enqueueIntent(
+        s1,
+        openCodeSkillResumeTurnIntent({ id: "tdd", resume: true, platform: "web" }),
+        "t-fail",
+      ),
+    ).rejects.toThrow("database unavailable");
+    expect(queue.queuedSnapshot("sess-1")).toEqual([]);
+    await tick();
+    expect(h.executed).toEqual([]);
+  });
+
+  test("crash recovery restores serialized OpenCode command and skill intents in FIFO order", async () => {
+    const h = createDurableHarness();
+    const commandIntent = openCodeCommandTurnIntent({
+      name: "review",
+      text: "src/app.ts",
+      platform: "web",
+    });
+    const skillIntent = openCodeSkillResumeTurnIntent({
+      id: "tdd",
+      resume: true,
+      platform: "web",
+    });
+    const now = Date.now();
+    h.dbMessages.push(
+      {
+        id: "msg-command",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: commandIntent.content,
+        metadata: {
+          engine: "opencode",
+          turnId: "t-command",
+          turnState: "queued",
+          enqueuedAt: new Date(now).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(commandIntent)),
+        },
+        createdAt: new Date(now).toISOString(),
+      },
+      {
+        id: "msg-skill",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: skillIntent.content,
+        metadata: {
+          engine: "opencode",
+          turnId: "t-skill",
+          turnState: "queued",
+          enqueuedAt: new Date(now + 1).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(skillIntent)),
+        },
+        createdAt: new Date(now + 1).toISOString(),
+      },
+    );
+    const queue = new SessionTurnQueue(h.makeDeps());
+    await expect(queue.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 2,
+      markedInterrupted: 0,
+    });
+    await tick();
+    expect(h.executed).toEqual(["sess-1:/review src/app.ts"]);
+    h.gates.get("sess-1:/review src/app.ts")?.resolve();
+    await tick();
+    expect(h.executed).toEqual(["sess-1:/review src/app.ts", "sess-1:[skill] tdd"]);
+    h.gates.get("sess-1:[skill] tdd")?.resolve();
+    await tick();
+  });
+
+  test("TurnIntent round-trips through JSON and rejects malformed persisted values", () => {
+    const commandIntent = openCodeCommandTurnIntent({
+      name: "/review",
+      text: "src/app.ts",
+      platform: "web",
+    });
+    expect(parseTurnIntent(JSON.parse(JSON.stringify(commandIntent)))).toEqual(commandIntent);
+    const messageIntent = messageTurnIntent({ content: "hello", platform: "cli" });
+    expect(parseTurnIntent(JSON.parse(JSON.stringify(messageIntent)))).toEqual(messageIntent);
+    expect(parseTurnIntent({ kind: "opencode.command", content: "/x", command: {} })).toBeNull();
+    expect(parseTurnIntent({ kind: "unknown", content: "x" })).toBeNull();
   });
 });

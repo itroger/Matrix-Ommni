@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { buffer as consumeStreamBuffer } from "node:stream/consumers";
-import { CompositeVoice, MastraVoice, type IMastraVoice } from "@mastra/core/voice";
-import { OpenAIVoice, type OpenAIConfig } from "@mastra/voice-openai";
+import { CompositeVoice, type IMastraVoice, MastraVoice } from "@mastra/core/voice";
+import { type OpenAIConfig, OpenAIVoice } from "@mastra/voice-openai";
 import { OpenAIRealtimeVoice } from "@mastra/voice-openai-realtime";
 import type { CoreConfig } from "@matrix-agent/core-infra";
 import type {
@@ -319,8 +319,7 @@ export class MatrixVoiceEngine {
     }
 
     this.realtimeUrl = deps.config.VOICE_REALTIME_URL?.trim() || undefined;
-    this.realtimeApiKey =
-      deps.config.VOICE_REALTIME_API_KEY?.trim() || openaiKey || "";
+    this.realtimeApiKey = deps.config.VOICE_REALTIME_API_KEY?.trim() || openaiKey || "";
     this.realtimeEnabled = Boolean(this.realtimeApiKey || this.realtimeUrl);
 
     const defaultRealtime = this.createRealtimeSession();
@@ -373,8 +372,7 @@ export class MatrixVoiceEngine {
       tts: {
         enabled: Boolean(this.ttsProvider),
         provider: this.ttsProviderName,
-        model:
-          this.ttsProviderName === "macos-say" ? "macos-say" : this.config.VOICE_TTS_MODEL,
+        model: this.ttsProviderName === "macos-say" ? "macos-say" : this.config.VOICE_TTS_MODEL,
         endpoint: this.ttsEndpoint,
       },
       realtime: {
@@ -438,10 +436,7 @@ export class MatrixVoiceEngine {
     };
   }
 
-  async synthesize(
-    text: string,
-    options?: VoiceSpeakOptions,
-  ): Promise<SynthesizeSpeechResult> {
+  async synthesize(text: string, options?: VoiceSpeakOptions): Promise<SynthesizeSpeechResult> {
     if (!this.ttsProvider) {
       throw new Error(
         "Voice TTS provider is not configured. Set VOICE_TTS_BASE_URL, OPENAI_API_KEY, or enable VOICE_TTS_FALLBACK_MACOS_SAY on macOS.",
@@ -452,8 +447,7 @@ export class MatrixVoiceEngine {
     const isMacOsSay = this.ttsProvider instanceof MacOSSayTTSVoice;
     const format: VoiceAudioFormat = isMacOsSay ? "wav" : (options?.format ?? "mp3");
     const contentType = FORMAT_MIME_MAP[format] ?? this.ttsContentType;
-    const model =
-      this.ttsProviderName === "macos-say" ? "macos-say" : this.config.VOICE_TTS_MODEL;
+    const model = this.ttsProviderName === "macos-say" ? "macos-say" : this.config.VOICE_TTS_MODEL;
 
     const speakOptions = isMacOsSay
       ? {

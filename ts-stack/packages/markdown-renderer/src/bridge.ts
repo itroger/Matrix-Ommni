@@ -113,10 +113,7 @@ export class NativeChatStore {
     this._fontSize = fontSize;
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
-    document.documentElement.style.setProperty(
-      "--native-font-size",
-      `${fontSize}px`,
-    );
+    document.documentElement.style.setProperty("--native-font-size", `${fontSize}px`);
     this.bump();
   }
 
@@ -124,7 +121,6 @@ export class NativeChatStore {
     this._ready = true;
     this.bump();
   }
-
 }
 
 // ---------------------------------------------------------------------------

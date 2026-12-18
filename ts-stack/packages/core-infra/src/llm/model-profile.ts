@@ -164,11 +164,9 @@ export function extractModelMetadata(
     toStringArray(architecture?.input_modalities) ??
     toStringArray(entry.input_modalities);
   const outputModalities =
-    toStringArray(entry.output_modalities) ??
-    toStringArray(architecture?.output_modalities);
+    toStringArray(entry.output_modalities) ?? toStringArray(architecture?.output_modalities);
 
-  const visionCapability =
-    capabilities?.vision ?? capabilities?.image ?? extraCapabilities?.vision;
+  const visionCapability = capabilities?.vision ?? capabilities?.image ?? extraCapabilities?.vision;
   const audioCapability = capabilities?.audio ?? extraCapabilities?.audio;
   const reasoningCapability = capabilities?.reasoning ?? extraCapabilities?.reasoning;
   const structuredCapability =
@@ -190,17 +188,13 @@ export function extractModelMetadata(
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(outputModalities ? { outputModalities } : {}),
-    ...(typeof capabilities?.tools === "boolean"
-      ? { supportsTools: capabilities.tools }
-      : {}),
+    ...(typeof capabilities?.tools === "boolean" ? { supportsTools: capabilities.tools } : {}),
     ...(typeof capabilities?.temperature === "boolean"
       ? { supportsTemperature: capabilities.temperature }
       : {}),
     ...(typeof visionCapability === "boolean" ? { supportsVision: visionCapability } : {}),
     ...(typeof audioCapability === "boolean" ? { supportsAudio: audioCapability } : {}),
-    ...(typeof reasoningCapability === "boolean"
-      ? { supportsReasoning: reasoningCapability }
-      : {}),
+    ...(typeof reasoningCapability === "boolean" ? { supportsReasoning: reasoningCapability } : {}),
     ...(typeof structuredCapability === "boolean"
       ? { supportsStructuredOutput: structuredCapability }
       : {}),
@@ -220,9 +214,7 @@ function clampPositive(value: number, fallback: number): number {
 }
 
 function clampRatio(value: number, fallback: number): number {
-  return Number.isFinite(value) && value > 0
-    ? Math.min(0.95, Math.max(0.45, value))
-    : fallback;
+  return Number.isFinite(value) && value > 0 ? Math.min(0.95, Math.max(0.45, value)) : fallback;
 }
 
 /**
@@ -275,30 +267,28 @@ export function resolveModelProfile(input: {
     clampPositive(providerOutput ?? baseOutput, fallbackOutput),
   );
 
-  const supportsVision = overrides?.supportsVision
-    ?? metadata?.supportsVision
-    ?? (inputModalities ? inputModalities.includes("image") : builtin?.supportsVision)
-    ?? false;
-  const supportsAudio = overrides?.supportsAudio
-    ?? metadata?.supportsAudio
-    ?? (inputModalities ? inputModalities.includes("audio") : builtin?.supportsAudio)
-    ?? false;
-  const supportsTools = overrides?.supportsTools
-    ?? metadata?.supportsTools
-    ?? builtin?.supportsTools
-    ?? true;
+  const supportsVision =
+    overrides?.supportsVision ??
+    metadata?.supportsVision ??
+    (inputModalities ? inputModalities.includes("image") : builtin?.supportsVision) ??
+    false;
+  const supportsAudio =
+    overrides?.supportsAudio ??
+    metadata?.supportsAudio ??
+    (inputModalities ? inputModalities.includes("audio") : builtin?.supportsAudio) ??
+    false;
+  const supportsTools =
+    overrides?.supportsTools ?? metadata?.supportsTools ?? builtin?.supportsTools ?? true;
 
   const toolCallFormat: ModelToolCallFormat =
-    overrides?.toolCallFormat
-    ?? metadata?.toolCallFormat
-    ?? (supportsTools ? (builtin?.toolCallFormat ?? "native") : "none");
+    overrides?.toolCallFormat ??
+    metadata?.toolCallFormat ??
+    (supportsTools ? (builtin?.toolCallFormat ?? "native") : "none");
 
   const maxTools = Math.max(
     0,
     Math.trunc(
-      overrides?.maxTools
-        ?? builtin?.maxTools
-        ?? (supportsTools ? (isLocal ? 10 : 24) : 0),
+      overrides?.maxTools ?? builtin?.maxTools ?? (supportsTools ? (isLocal ? 10 : 24) : 0),
     ),
   );
 
@@ -311,21 +301,29 @@ export function resolveModelProfile(input: {
     supportsVision,
     supportsAudio,
     supportsReasoning:
-      overrides?.supportsReasoning ?? metadata?.supportsReasoning ?? builtin?.supportsReasoning ?? false,
+      overrides?.supportsReasoning ??
+      metadata?.supportsReasoning ??
+      builtin?.supportsReasoning ??
+      false,
     supportsStructuredOutput:
       overrides?.supportsStructuredOutput ??
       metadata?.supportsStructuredOutput ??
       builtin?.supportsStructuredOutput ??
       supportsTools,
-    supportsTemperature:
-      overrides?.supportsTemperature ?? metadata?.supportsTemperature ?? true,
+    supportsTemperature: overrides?.supportsTemperature ?? metadata?.supportsTemperature ?? true,
     toolCallFormat,
     maxTools: supportsTools ? maxTools : 0,
     contextSafetyRatio: clampRatio(
       overrides?.contextSafetyRatio ?? builtin?.contextSafetyRatio ?? 0.75,
       0.75,
     ),
-    source: hasProviderData ? "provider" : hasOverrides ? "override" : builtin ? "builtin" : "fallback",
+    source: hasProviderData
+      ? "provider"
+      : hasOverrides
+        ? "override"
+        : builtin
+          ? "builtin"
+          : "fallback",
   };
 }
 

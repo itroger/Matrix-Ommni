@@ -6,7 +6,7 @@ import type {
   RagSearchHit,
   RagStats,
 } from "@matrix-agent/shared-types";
-import { MATRIX_API, requestJson, type OmniHttpContext } from "./http.ts";
+import { MATRIX_API, type OmniHttpContext, requestJson } from "./http.ts";
 
 export interface RagExtractRequestOptions {
   title?: boolean;
@@ -23,12 +23,9 @@ export async function listRagDocuments(
   limit = 100,
   signal?: AbortSignal,
 ): Promise<{ stats: RagStats; documents: RagDocumentSummary[] }> {
-  return requestJson(
-    ctx,
-    "listRagDocuments",
-    `${MATRIX_API}/rag/documents?limit=${limit}`,
-    { signal },
-  );
+  return requestJson(ctx, "listRagDocuments", `${MATRIX_API}/rag/documents?limit=${limit}`, {
+    signal,
+  });
 }
 
 export async function ingestRagPath(

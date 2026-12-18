@@ -1,11 +1,11 @@
 import {
-  MastraVector,
   type CreateIndexParams,
   type DeleteIndexParams,
   type DeleteVectorParams,
   type DeleteVectorsParams,
   type DescribeIndexParams,
   type IndexStats,
+  MastraVector,
   type QueryResult,
   type QueryVectorParams,
   type UpdateVectorParams,
@@ -56,7 +56,7 @@ function matchesVectorFilter(
         continue;
       }
       if ("$exists" in ops) {
-        if ((key in metadata) !== Boolean(ops.$exists)) return false;
+        if (key in metadata !== Boolean(ops.$exists)) return false;
         continue;
       }
     }

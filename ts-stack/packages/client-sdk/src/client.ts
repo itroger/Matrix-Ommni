@@ -34,36 +34,36 @@ import type {
 import * as approvalsApi from "./approvals.ts";
 import { getAssetUrl } from "./assets.ts";
 import {
+  type FetchLike,
   MATRIX_AGENT_ID,
   MATRIX_API,
   MATRIX_RESOURCE_ID,
-  WORKING_MEMORY_THREAD_ID,
   MatrixClientError,
-  requestJson,
-  type FetchLike,
   type OmniHttpContext,
+  requestJson,
+  WORKING_MEMORY_THREAD_ID,
 } from "./http.ts";
 import { createMatrixMastraClient } from "./mastra-client.ts";
 import * as ragApi from "./rag.ts";
 import * as sessionsApi from "./sessions.ts";
 import {
-  streamNetworkTask,
-  subscribeEvents,
   type AgentNetworkStreamResult,
   type MastraNetworkChunk,
   type SubscribeEventsHandlers,
+  streamNetworkTask,
+  subscribeEvents,
 } from "./streaming.ts";
 import * as voiceApi from "./voice.ts";
 import * as workflowsApi from "./workflows.ts";
-import * as workspaceApi from "./workspace.ts";
 import type {
   ChatWorkspaceSkillSummary,
   LogStreamSummary,
-  LogTailResponse,
   LogsCatalog,
+  LogTailResponse,
   MCPToolSummary,
   OpenCodeMCPServer,
 } from "./workspace.ts";
+import * as workspaceApi from "./workspace.ts";
 
 export interface OmniClientOptions {
   baseUrl: string;
@@ -85,7 +85,9 @@ function isAbortError(err: unknown): boolean {
       err !== null &&
       "name" in err &&
       (err as { name?: unknown }).name === "AbortError") ||
-    (typeof DOMException !== "undefined" && err instanceof DOMException && err.name === "AbortError")
+    (typeof DOMException !== "undefined" &&
+      err instanceof DOMException &&
+      err.name === "AbortError")
   );
 }
 
@@ -221,7 +223,10 @@ export class OmniClient {
     return workspaceApi.listProjectSkills(this.http, workspace, signal);
   }
 
-  listProjectReferences(workspace?: string, signal?: AbortSignal): Promise<OpenCodeReferenceInfo[]> {
+  listProjectReferences(
+    workspace?: string,
+    signal?: AbortSignal,
+  ): Promise<OpenCodeReferenceInfo[]> {
     return workspaceApi.listProjectReferences(this.http, workspace, signal);
   }
 
@@ -356,12 +361,7 @@ export class OmniClient {
     let lastError: unknown;
     for (let attempt = 0; attempt < this.sendMaxAttempts; attempt += 1) {
       try {
-        return await sessionsApi.sendMessage(
-          this.http,
-          sessionId,
-          payload,
-          signal,
-        );
+        return await sessionsApi.sendMessage(this.http, sessionId, payload, signal);
       } catch (err) {
         lastError = err;
         if (attempt + 1 >= this.sendMaxAttempts || !shouldRetrySend(err, signal)) {
@@ -552,10 +552,7 @@ export class OmniClient {
     return ragApi.queryRag(this.http, input, signal);
   }
 
-  deleteRagDocument(
-    id: string,
-    signal?: AbortSignal,
-  ): Promise<{ deleted: boolean; id: string }> {
+  deleteRagDocument(id: string, signal?: AbortSignal): Promise<{ deleted: boolean; id: string }> {
     return ragApi.deleteRagDocument(this.http, id, signal);
   }
 
@@ -627,10 +624,7 @@ export class OmniClient {
   // Unified Matrix SSE Stream
   // ---------------------------------------------------------------------------
 
-  subscribeEvents(
-    sessionId: string | null,
-    handlers: SubscribeEventsHandlers,
-  ): () => void {
+  subscribeEvents(sessionId: string | null, handlers: SubscribeEventsHandlers): () => void {
     return subscribeEvents(
       this.http,
       {

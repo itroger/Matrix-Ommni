@@ -35,13 +35,7 @@ function UsageBadge({ message }: { message: ChatMessage }) {
   return <span className="font-mono text-[11px] text-ink-dim">· {total.toLocaleString()} tok</span>;
 }
 
-function PartsTurnRow({
-  message,
-  bridge,
-}: {
-  message: ChatMessage;
-  bridge: NativeBridgeHandle;
-}) {
+function PartsTurnRow({ message, bridge }: { message: ChatMessage; bridge: NativeBridgeHandle }) {
   const parts = message.parts ?? [];
   const streaming = message.streamState === "streaming";
   const elapsedSec = message.elapsedSec ?? "";

@@ -107,9 +107,7 @@ export function dedupeDiffs(diffs: CodeDiffPayload[]): CodeDiffPayload[] {
 
 export function toolsFromParts(parts: TranscriptPart[]): ToolCallItem[] {
   return parts
-    .filter(
-      (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
-    )
+    .filter((part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool")
     .map((part) => ({
       callId: part.callId,
       engine: "opencode" as const,
@@ -150,8 +148,7 @@ export function appendPartDelta(
 export function reasoningFromParts(parts: TranscriptPart[]): string {
   return parts
     .filter(
-      (part): part is Extract<TranscriptPart, { kind: "reasoning" }> =>
-        part.kind === "reasoning",
+      (part): part is Extract<TranscriptPart, { kind: "reasoning" }> => part.kind === "reasoning",
     )
     .map((part) => part.text)
     .join("\n\n");
@@ -290,7 +287,9 @@ export function mapPersistedMessages(messages: Message[]): TranscriptEntry[] {
       id: m.id,
       role: m.role === "user" ? "user" : m.role === "system" ? "system" : "assistant",
       mode: m.mode,
-      engine: (m.metadata?.engine as EngineKind | undefined) ?? (m.mode === "code" ? "opencode" : "mastra"),
+      engine:
+        (m.metadata?.engine as EngineKind | undefined) ??
+        (m.mode === "code" ? "opencode" : "mastra"),
       modelId: m.metadata?.modelId as string | undefined,
       content: m.content,
       ...(rawAttachments.length > 0 ? { attachments: rawAttachments } : {}),

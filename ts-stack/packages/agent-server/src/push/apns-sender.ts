@@ -170,13 +170,9 @@ function riskBadge(risk: ApprovalRequest["riskLevel"]): string {
 function resolutionLabel(request: ApprovalRequest): string {
   switch (request.status) {
     case "approved":
-      return request.decidedByPlatform
-        ? `已由 ${request.decidedByPlatform} 客户端批准`
-        : "已批准";
+      return request.decidedByPlatform ? `已由 ${request.decidedByPlatform} 客户端批准` : "已批准";
     case "denied":
-      return request.decidedByPlatform
-        ? `已由 ${request.decidedByPlatform} 客户端拒绝`
-        : "已拒绝";
+      return request.decidedByPlatform ? `已由 ${request.decidedByPlatform} 客户端拒绝` : "已拒绝";
     case "expired":
       return "已超时失效";
     default:
@@ -219,8 +215,7 @@ export class ApnsPushService {
     this.teamId = config.OMNI_APNS_TEAM_ID?.trim() ?? "";
     this.topic = config.OMNI_APNS_TOPIC?.trim() ?? "";
     this.keyPath = config.OMNI_APNS_KEY_PATH?.trim() ?? "";
-    this.loadPrivateKey =
-      options.loadPrivateKey ?? (() => readFileSync(this.keyPath, "utf8"));
+    this.loadPrivateKey = options.loadPrivateKey ?? (() => readFileSync(this.keyPath, "utf8"));
     this.host =
       config.OMNI_APNS_ENVIRONMENT === "production"
         ? "api.push.apple.com"
@@ -324,9 +319,7 @@ export class ApnsPushService {
           };
           if (opts.collapse !== false) {
             headers["apns-collapse-id"] = `approval-${approvalId}`;
-            headers["apns-expiration"] = String(
-              this.now() + APPROVAL_TIMEOUT_SECONDS * 2,
-            );
+            headers["apns-expiration"] = String(this.now() + APPROVAL_TIMEOUT_SECONDS * 2);
           }
           const result = await this.transport.send({
             host: this.host,
@@ -371,7 +364,9 @@ export class ApnsPushService {
         requiresApproval: false,
         mode: "Matrix",
       },
-      "dismissal-date": Math.floor(Date.parse(request.decidedAt ?? new Date().toISOString()) / 1000),
+      "dismissal-date": Math.floor(
+        Date.parse(request.decidedAt ?? new Date().toISOString()) / 1000,
+      ),
     });
   }
 

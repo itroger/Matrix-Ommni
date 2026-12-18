@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { Hono } from "hono";
 import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
-import { Memory } from "@mastra/memory";
-import { loadCoreConfig } from "@matrix-agent/core-infra";
-import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import { SSEEventBus } from "../src/bus/sse-bus.ts";
-import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
 import {
   createContentSimilarityScorer,
   createKeywordCoverageScorer,
   createTextualDifferenceScorer,
 } from "@mastra/evals/scorers/prebuilt";
+import { Memory } from "@mastra/memory";
+import { loadCoreConfig } from "@matrix-agent/core-infra";
+import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import { Hono } from "hono";
+import { SSEEventBus } from "../src/bus/sse-bus.ts";
+import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
 import {
   createCodeBlockValidityScorer,
   createResponseConcisenessScorer,
@@ -397,9 +397,7 @@ describe("Mastra Guardrails (@mastra/core/processors Input & Output Processors)"
 
     const statusBody = guardrailsEngine.getStatus();
     expect(statusBody.enabled).toBe(true);
-    expect(statusBody.activeInputProcessors.some((p) => p.id === "unicode-normalizer")).toBe(
-      true,
-    );
+    expect(statusBody.activeInputProcessors.some((p) => p.id === "unicode-normalizer")).toBe(true);
     expect(statusBody.activeInputProcessors.some((p) => p.id === "regex-filter")).toBe(true);
     expect(statusBody.activeOutputProcessors.some((p) => p.id === "regex-filter")).toBe(true);
 
@@ -438,17 +436,13 @@ describe("Mastra New Scorers (@mastra/core/evals & @mastra/evals)", () => {
 
     const validCode = await codeValidity.run({
       input: { inputMessages: [{ id: "1", role: "user", content: "Give JSON" }] } as any,
-      output: [
-        { id: "2", role: "assistant", content: '```json\n{"ok": true}\n```' },
-      ] as any,
+      output: [{ id: "2", role: "assistant", content: '```json\n{"ok": true}\n```' }] as any,
     });
     expect(validCode.score).toBe(1);
 
     const invalidCode = await codeValidity.run({
       input: { inputMessages: [{ id: "1", role: "user", content: "Give JSON" }] } as any,
-      output: [
-        { id: "2", role: "assistant", content: '```json\n{invalid json}\n```' },
-      ] as any,
+      output: [{ id: "2", role: "assistant", content: "```json\n{invalid json}\n```" }] as any,
     });
     expect(invalidCode.score).toBe(0);
   });

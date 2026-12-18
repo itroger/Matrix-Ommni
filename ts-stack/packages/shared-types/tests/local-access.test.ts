@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  LOOPBACK_HOSTNAMES,
-  WILDCARD_BIND_HOSTS,
   buildAllowedHostnames,
+  LOOPBACK_HOSTNAMES,
   normalizeHostHeader,
+  WILDCARD_BIND_HOSTS,
 } from "../src/local-access.ts";
 
 describe("normalizeHostHeader", () => {
@@ -54,8 +54,9 @@ describe("buildAllowedHostnames", () => {
     for (const wildcard of WILDCARD_BIND_HOSTS) {
       expect(buildAllowedHostnames("0.0.0.0", [wildcard]).has("evil.example")).toBe(false);
       // Wildcard entries are simply dropped from the allowlist.
-      expect([...WILDCARD_BIND_HOSTS].every((w) => !buildAllowedHostnames("0.0.0.0", [w]).has(w)))
-        .toBe(true);
+      expect(
+        [...WILDCARD_BIND_HOSTS].every((w) => !buildAllowedHostnames("0.0.0.0", [w]).has(w)),
+      ).toBe(true);
     }
   });
 });

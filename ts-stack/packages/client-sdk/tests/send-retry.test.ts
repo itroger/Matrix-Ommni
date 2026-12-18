@@ -14,10 +14,10 @@ describe("OmniClient.sendMessage idempotent retry", () => {
           key: headers.get("Idempotency-Key"),
         });
         if (seen.length === 1) return new Response("unavailable", { status: 503 });
-        return new Response(
-          JSON.stringify({ accepted: true, messageId: "m-1" }),
-          { status: 202, headers: { "Content-Type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ accepted: true, messageId: "m-1" }), {
+          status: 202,
+          headers: { "Content-Type": "application/json" },
+        });
       },
     });
 

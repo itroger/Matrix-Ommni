@@ -1,31 +1,50 @@
-import { test, expect } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, mkdirSync, writeFileSync } from "node:fs";
+import { expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadCoreConfig } from "@matrix-agent/core-infra";
+import type { Session } from "@matrix-agent/shared-types";
+import type { ApprovalGate } from "../src/approval/gate.ts";
+import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
+import { createEphemeralTaskSession } from "../src/engines/opencode-session-lifecycle.ts";
+import { checkedFile, withProjectWrite } from "../src/workspace/coding-policy.ts";
+import { codingTools, LIGHTWEIGHT_CODING_LIMITS } from "../src/workspace/coding-tools.ts";
+import { fileSuggestions } from "../src/workspace/file-suggestions.ts";
+import { LSP_SCOPE_LIMITS } from "../src/workspace/lsp.ts";
 import {
   CODE_WORKSPACE_READONLY_TOOLS,
   createCodeWorkspace,
   MatrixChatWorkspaceEngine,
 } from "../src/workspace/mastra-workspace.ts";
-import { checkedFile, withProjectWrite } from "../src/workspace/coding-policy.ts";
-import { codingTools, LIGHTWEIGHT_CODING_LIMITS } from "../src/workspace/coding-tools.ts";
-import { LSP_SCOPE_LIMITS } from "../src/workspace/lsp.ts";
 import { STRUCTURE_SCOPE_LIMITS } from "../src/workspace/structure.ts";
-import { fileSuggestions } from "../src/workspace/file-suggestions.ts";
-import { createEphemeralTaskSession } from "../src/engines/opencode-session-lifecycle.ts";
-import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
-import type { ApprovalGate } from "../src/approval/gate.ts";
-import type { Session } from "@matrix-agent/shared-types";
-import { loadCoreConfig } from "@matrix-agent/core-infra";
 
 test("native project edits require approval, reject unsafe targets and stale matches", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-coding-")));
-  const workspace = new MatrixChatWorkspaceEngine({ coding: true, basePath: root, allowedRoots: [root] });
+  const workspace = new MatrixChatWorkspaceEngine({
+    coding: true,
+    basePath: root,
+    allowedRoots: [root],
+  });
   try {
     await workspace.ensureInitialized();
     let approved = false;
     const gate = { requireApproval: async () => ({ approved }) } as ApprovalGate;
-    const tools = codingTools(workspace.getWorkspace(), root, "test", gate, new AbortController().signal);
+    const tools = codingTools(
+      workspace.getWorkspace(),
+      root,
+      "test",
+      gate,
+      new AbortController().signal,
+    );
     const edit = (replacement: string, original?: string) =>
       tools.project_edit.execute!({ path: "code.ts", replacement, original }, {} as never);
     await expect(edit("first")).rejects.toThrow("declined");
@@ -35,7 +54,9 @@ test("native project edits require approval, reject unsafe targets and stale mat
     await expect(edit("invalid", "first")).rejects.toThrow("exactly one");
     expect(readFileSync(join(root, "code.ts"), "utf8")).toBe("second");
     symlinkSync("code.ts", join(root, "link"));
-    expect(await fileSuggestions(root, { query: "code" })).toEqual([{ path: "code.ts", type: "file" }]);
+    expect(await fileSuggestions(root, { query: "code" })).toEqual([
+      { path: "code.ts", type: "file" },
+    ]);
     expect(await fileSuggestions(root, {})).not.toContainEqual({ path: "link", type: "file" });
     await expect(fileSuggestions(root, { path: ".." })).rejects.toThrow();
     for (const path of ["link", ".env", ".git/config", "../other"]) {
@@ -81,7 +102,9 @@ test("overlapping workspaces serialize writers and release after failures", asyn
       order.push("first");
       throw new Error("failed");
     });
-    const second = withProjectWrite(child, undefined, async () => { order.push("second"); });
+    const second = withProjectWrite(child, undefined, async () => {
+      order.push("second");
+    });
     await expect(first).rejects.toThrow("failed");
     await second;
     expect(order).toEqual(["first", "second"]);

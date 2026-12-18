@@ -35,13 +35,7 @@ import { cn } from "../../lib/cn.ts";
 import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import { queryKeys } from "../../queries/keys.ts";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
-import {
-  ArrowUpIcon,
-  FolderIcon,
-  MicIcon,
-  PlusIcon,
-  StopIcon,
-} from "../icons.tsx";
+import { ArrowUpIcon, FolderIcon, MicIcon, PlusIcon, StopIcon } from "../icons.tsx";
 import { joinVoiceText, LiveTpsText } from "./composer/composer-utils.tsx";
 import { ModelSelector } from "./composer/ModelSelector.tsx";
 
@@ -128,7 +122,9 @@ export const Composer = memo(function Composer({
   const [dragActive, setDragActive] = useState(false);
   const [acIndex, setAcIndex] = useState(0);
   const [acDismissedFor, setAcDismissedFor] = useState<string | null>(null);
-  const [selectedChatSkill, setSelectedChatSkill] = useState<ChatWorkspaceSkillSummary | null>(null);
+  const [selectedChatSkill, setSelectedChatSkill] = useState<ChatWorkspaceSkillSummary | null>(
+    null,
+  );
   const [selectedCodeTags, setSelectedCodeTags] = useState<
     Array<{
       kind: "command" | "skill" | "file" | "ref";
@@ -220,10 +216,7 @@ export const Composer = memo(function Composer({
       if (variant === "hero") below = availBelow >= MIN_USABLE || availBelow >= availAbove;
       else below = availAbove < MIN_USABLE && availBelow > availAbove;
       const avail = below ? availBelow : availAbove;
-      const maxHeight = Math.max(
-        Math.min(avail, Math.round(window.innerHeight * 0.4)),
-        MIN_USABLE,
-      );
+      const maxHeight = Math.max(Math.min(avail, Math.round(window.innerHeight * 0.4)), MIN_USABLE);
       setPickerPos({
         right: Math.max(window.innerWidth - rect.right, GAP),
         ...(below
@@ -313,7 +306,7 @@ export const Composer = memo(function Composer({
   };
 
   const workspaceFolderName = workspacePath
-    ? workspacePath.split("/").filter(Boolean).pop() ?? workspacePath
+    ? (workspacePath.split("/").filter(Boolean).pop() ?? workspacePath)
     : "选择项目目录";
 
   useEffect(() => {
@@ -355,7 +348,10 @@ export const Composer = memo(function Composer({
     const rawText = (voice.listening && voicePreview !== null ? voicePreview : draft).trim();
     const activeSkill = selectedChatSkill;
     const activeCodeTags = selectedCodeTags;
-    if ((!rawText && !activeSkill && activeCodeTags.length === 0 && attachments.length === 0) || disabled) {
+    if (
+      (!rawText && !activeSkill && activeCodeTags.length === 0 && attachments.length === 0) ||
+      disabled
+    ) {
       return;
     }
     if (voice.listening) {
@@ -381,7 +377,15 @@ export const Composer = memo(function Composer({
         .map((tag) => tag.insert!)
         .join(" ");
       const commandPrefix = commandTag?.name ? `/${commandTag.name}` : "";
-      const combinedText = [commandPrefix, ...skillTags.map(tag => `/skill ${tag.id}`), mentionPrefix, rawText].filter(Boolean).join(" ").trim();
+      const combinedText = [
+        commandPrefix,
+        ...skillTags.map((tag) => `/skill ${tag.id}`),
+        mentionPrefix,
+        rawText,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
       if (combinedText || outgoing.length > 0) {
         await onSend(combinedText || "请查看附件。", outgoing.length > 0 ? outgoing : undefined);
       }
@@ -462,8 +466,7 @@ export const Composer = memo(function Composer({
       <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
         {attachments.map((attachment, index) => {
           const isImage =
-            attachment.mime.startsWith("image/") &&
-            !attachment.mime.toLowerCase().includes("svg");
+            attachment.mime.startsWith("image/") && !attachment.mime.toLowerCase().includes("svg");
           return (
             <div
               key={`${attachment.name}-${index}`}
@@ -498,9 +501,7 @@ export const Composer = memo(function Composer({
             </div>
           );
         })}
-        {attachmentError && (
-          <span className="text-[11px] text-crimson">{attachmentError}</span>
-        )}
+        {attachmentError && <span className="text-[11px] text-crimson">{attachmentError}</span>}
         {voice.error && <span className="text-[11px] text-crimson">{voice.error}</span>}
       </div>
     ) : null;
@@ -562,82 +563,115 @@ export const Composer = memo(function Composer({
     { id: "image", label: "图片", Icon: ImageIcon },
   ] as const;
   const selected = options.find(({ id }) => id === turnMode);
-  const row = "flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm hover:bg-surface-hover focus-visible:bg-surface-hover";
+  const row =
+    "flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm hover:bg-surface-hover focus-visible:bg-surface-hover";
   const attachmentButton = (
     <div ref={toolsRef} className="relative flex shrink-0 items-center gap-1">
-      <input ref={fileInputRef} type="file" multiple className="hidden"
-        onChange={(e) => void handleFiles(e.target.files)} />
-      <button type="button" disabled={disabled} aria-expanded={toolsOpen}
-        aria-label="添加附件或选择模式" title="添加附件或选择模式"
-        onClick={() => { setWsOpen(false); setToolsOpen(!toolsOpen); }}
-        className={cn("flex size-8 cursor-pointer items-center justify-center rounded-full hover:bg-surface-hover disabled:opacity-40",
-          toolsOpen && "bg-surface-active")}>
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => void handleFiles(e.target.files)}
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        aria-expanded={toolsOpen}
+        aria-label="添加附件或选择模式"
+        title="添加附件或选择模式"
+        onClick={() => {
+          setWsOpen(false);
+          setToolsOpen(!toolsOpen);
+        }}
+        className={cn(
+          "flex size-8 cursor-pointer items-center justify-center rounded-full hover:bg-surface-hover disabled:opacity-40",
+          toolsOpen && "bg-surface-active",
+        )}
+      >
         {toolsOpen ? <XIcon className="size-4" /> : <PlusIcon className="size-4" />}
       </button>
       {toolsOpen && (
         <div className="absolute bottom-full left-0 z-50 mb-2 w-52 rounded-2xl border border-border/60 bg-sidebar p-2 text-ink shadow-xl">
-          <button type="button" className={row} onClick={() => {
-            setToolsOpen(false);
-            fileInputRef.current?.click();
-          }}>
-            <Paperclip size={17} />上传文件
+          <button
+            type="button"
+            className={row}
+            onClick={() => {
+              setToolsOpen(false);
+              fileInputRef.current?.click();
+            }}
+          >
+            <Paperclip size={17} />
+            上传文件
           </button>
           <hr className="my-1.5 border-border" />
           {options.map(({ id, label, Icon }) => (
-            <button key={id} type="button" className={row} aria-pressed={turnMode === id}
+            <button
+              key={id}
+              type="button"
+              className={row}
+              aria-pressed={turnMode === id}
               onClick={() => {
                 setTurnMode(turnMode === id ? "chat" : id);
                 setToolsOpen(false);
                 textareaRef.current?.focus();
-              }}>
-              <Icon size={17} />{label}
+              }}
+            >
+              <Icon size={17} />
+              {label}
               {turnMode === id && <CheckIcon className="ml-auto size-4" />}
             </button>
           ))}
         </div>
       )}
       {selected && (
-        <button type="button" onClick={() => setTurnMode("chat")} title="返回聊天"
+        <button
+          type="button"
+          onClick={() => setTurnMode("chat")}
+          title="返回聊天"
           aria-label={`取消${selected.label}模式，返回聊天`}
-          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-surface-active px-2.5 text-xs text-ink hover:bg-surface-hover">
-          <selected.Icon size={15} />{selected.label}<XIcon className="size-3" />
+          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-surface-active px-2.5 text-xs text-ink hover:bg-surface-hover"
+        >
+          <selected.Icon size={15} />
+          {selected.label}
+          <XIcon className="size-3" />
         </button>
       )}
     </div>
   );
-
 
   const micTitle = voice.listening
     ? "停止语音输入 (Esc)"
     : voice.engine === "whisper"
       ? "语音输入 · 端侧 Whisper 离线识别 · 中文"
       : "语音输入 · 中文";
-  const micButton = voice.engine !== "unsupported" ? (
-    <button
-      type="button"
-      onClick={toggleVoice}
-      disabled={disabled}
-      title={micTitle}
-      aria-label={voice.listening ? "停止语音输入" : "开始语音输入"}
-      className={cn(
-        "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors",
-        disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer",
-        voice.listening
-          ? "bg-crimson/15 text-crimson"
-          : "text-ink-dim hover:bg-surface-hover hover:text-ink",
-      )}
-    >
-      <MicIcon className="h-3.5 w-3.5" />
-      {voice.loading && (
-        <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-surface/85 font-mono text-[9px] font-semibold text-ink-dim">
-          {`${Math.min(99, Math.round(voice.progress * 100))}%`}
-        </span>
-      )}
-      {voice.listening && (
-        <span className="animate-pulse absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-crimson" />
-      )}
-    </button>
-  ) : null;
+  const micButton =
+    voice.engine !== "unsupported" ? (
+      <button
+        type="button"
+        onClick={toggleVoice}
+        disabled={disabled}
+        title={micTitle}
+        aria-label={voice.listening ? "停止语音输入" : "开始语音输入"}
+        className={cn(
+          "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors",
+          disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer",
+          voice.listening
+            ? "bg-crimson/15 text-crimson"
+            : "text-ink-dim hover:bg-surface-hover hover:text-ink",
+        )}
+      >
+        <MicIcon className="h-3.5 w-3.5" />
+        {voice.loading && (
+          <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-surface/85 font-mono text-[9px] font-semibold text-ink-dim">
+            {`${Math.min(99, Math.round(voice.progress * 100))}%`}
+          </span>
+        )}
+        {voice.listening && (
+          <span className="animate-pulse absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-crimson" />
+        )}
+      </button>
+    ) : null;
 
   // --- `/` (Code: commands + skills; Chat: /skill workspace skills) and `@` (Code: files + references) autocomplete ---
   const slashQuery = useMemo(() => {
@@ -667,11 +701,7 @@ export const Composer = memo(function Composer({
   }, [turnMode, atQuery]);
 
   const atFilesQuery = useQuery({
-    queryKey: queryKeys.projectFiles(
-      client?.baseUrl ?? "",
-      workspacePath,
-      debouncedAtQuery ?? "",
-    ),
+    queryKey: queryKeys.projectFiles(client?.baseUrl ?? "", workspacePath, debouncedAtQuery ?? ""),
     queryFn: () => onFindFiles!(debouncedAtQuery ?? ""),
     enabled: turnMode === "code" && debouncedAtQuery !== null && Boolean(onFindFiles),
     staleTime: 10_000,
@@ -680,34 +710,64 @@ export const Composer = memo(function Composer({
   const atFiles: OpenCodeFsEntry[] = atFilesQuery.data?.slice(0, 8) ?? [];
 
   type AutocompleteItem =
-    | { kind: "command"; key: string; label: string; badge: string; description?: string; name: string }
+    | {
+        kind: "command";
+        key: string;
+        label: string;
+        badge: string;
+        description?: string;
+        name: string;
+      }
     | { kind: "skill"; key: string; label: string; badge: string; description?: string; id: string }
-    | { kind: "chat-skill"; key: string; label: string; badge: string; description?: string; skill: ChatWorkspaceSkillSummary }
-    | { kind: "ref"; key: string; label: string; badge: string; description?: string; insert: string }
-    | { kind: "file"; key: string; label: string; badge: string; description?: string; insert: string };
+    | {
+        kind: "chat-skill";
+        key: string;
+        label: string;
+        badge: string;
+        description?: string;
+        skill: ChatWorkspaceSkillSummary;
+      }
+    | {
+        kind: "ref";
+        key: string;
+        label: string;
+        badge: string;
+        description?: string;
+        insert: string;
+      }
+    | {
+        kind: "file";
+        key: string;
+        label: string;
+        badge: string;
+        description?: string;
+        insert: string;
+      };
 
   const acItems = useMemo<AutocompleteItem[]>(() => {
     if (slashQuery !== null) {
-        const showAll = !slashQuery || "skill".startsWith(slashQuery);
-        const chatItems = chatSkills
-          .filter(
-            (s) =>
-              showAll ||
-              s.name.toLowerCase().includes(slashQuery) ||
-              s.description.toLowerCase().includes(slashQuery),
-          )
-          .slice(0, 10)
-          .map((s) => ({
-            kind: "chat-skill" as const,
-            key: `chat-skill:${s.name}`,
-            label: `/skill ${s.name}`,
-            badge: s.source === "workspace" ? "workspace" : "skill",
-            description: s.description,
-            skill: s,
-          }));
+      const showAll = !slashQuery || "skill".startsWith(slashQuery);
+      const chatItems = chatSkills
+        .filter(
+          (s) =>
+            showAll ||
+            s.name.toLowerCase().includes(slashQuery) ||
+            s.description.toLowerCase().includes(slashQuery),
+        )
+        .slice(0, 10)
+        .map((s) => ({
+          kind: "chat-skill" as const,
+          key: `chat-skill:${s.name}`,
+          label: `/skill ${s.name}`,
+          badge: s.source === "workspace" ? "workspace" : "skill",
+          description: s.description,
+          skill: s,
+        }));
       if (turnMode !== "code") return chatItems;
       const isSkillPrefix = /^\/skill(?:\s|$)/i.test(draft);
-      const showAllSkills = isSkillPrefix ? !slashQuery : !slashQuery || "skill".startsWith(slashQuery);
+      const showAllSkills = isSkillPrefix
+        ? !slashQuery
+        : !slashQuery || "skill".startsWith(slashQuery);
       const cmdItems: AutocompleteItem[] = isSkillPrefix
         ? []
         : projectCommands
@@ -762,7 +822,17 @@ export const Composer = memo(function Composer({
       return [...refItems, ...fileItems].slice(0, 10);
     }
     return [];
-  }, [turnMode, draft, slashQuery, atQuery, projectCommands, projectSkills, projectReferences, chatSkills, atFiles]);
+  }, [
+    turnMode,
+    draft,
+    slashQuery,
+    atQuery,
+    projectCommands,
+    projectSkills,
+    projectReferences,
+    chatSkills,
+    atFiles,
+  ]);
 
   useEffect(() => {
     setAcDismissedFor(null);
@@ -903,11 +973,7 @@ export const Composer = memo(function Composer({
   const effectiveLocalModelId = localModelId ?? availableLocalModels[0]!.id;
   const cloudSourceLabel = "DeepSeek";
   const cloudFallbackModel = "deepseek-flash";
-  const modelDisplay = resolveModelDisplay(
-    modelTier,
-    cloudModel,
-    effectiveLocalModelId,
-  );
+  const modelDisplay = resolveModelDisplay(modelTier, cloudModel, effectiveLocalModelId);
   const hasContent =
     (voicePreview ?? draft).trim().length > 0 ||
     attachments.length > 0 ||
@@ -1003,7 +1069,9 @@ export const Composer = memo(function Composer({
         >
           <ArrowUpIcon className="h-4 w-4" />
         </button>
-      ) : micButton}
+      ) : (
+        micButton
+      )}
     </div>
   );
 
@@ -1047,31 +1115,30 @@ export const Composer = memo(function Composer({
       </div>
     ) : null;
 
-  const selectedSkillTagBar =
-    selectedChatSkill ? (
-      <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-0.5 sm:px-4">
-        <span
-          title={selectedChatSkill.description || selectedChatSkill.name}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-terracotta/30 bg-terracotta/10 py-0.5 pr-1.5 pl-2 text-xs font-medium text-terracotta"
-        >
-          <span className="truncate font-mono">{selectedChatSkill.name}</span>
-          <span className="shrink-0 rounded bg-terracotta/15 px-1 py-0.25 font-mono text-[10px] opacity-80">
-            {selectedChatSkill.source === "workspace" ? "workspace" : "skill"}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedChatSkill(null);
-              textareaRef.current?.focus();
-            }}
-            aria-label={`移除 Skill ${selectedChatSkill.name}`}
-            className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-terracotta/75 transition-colors hover:bg-terracotta/20 hover:text-terracotta cursor-pointer"
-          >
-            <XIcon className="h-2.5 w-2.5" />
-          </button>
+  const selectedSkillTagBar = selectedChatSkill ? (
+    <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-0.5 sm:px-4">
+      <span
+        title={selectedChatSkill.description || selectedChatSkill.name}
+        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-terracotta/30 bg-terracotta/10 py-0.5 pr-1.5 pl-2 text-xs font-medium text-terracotta"
+      >
+        <span className="truncate font-mono">{selectedChatSkill.name}</span>
+        <span className="shrink-0 rounded bg-terracotta/15 px-1 py-0.25 font-mono text-[10px] opacity-80">
+          {selectedChatSkill.source === "workspace" ? "workspace" : "skill"}
         </span>
-      </div>
-    ) : null;
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedChatSkill(null);
+            textareaRef.current?.focus();
+          }}
+          aria-label={`移除 Skill ${selectedChatSkill.name}`}
+          className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-terracotta/75 transition-colors hover:bg-terracotta/20 hover:text-terracotta cursor-pointer"
+        >
+          <XIcon className="h-2.5 w-2.5" />
+        </button>
+      </span>
+    </div>
+  ) : null;
 
   const selectedCodeTagBar =
     selectedCodeTags.length > 0 ? (
@@ -1114,209 +1181,209 @@ export const Composer = memo(function Composer({
           : undefined
       }
     >
-        <div
-          {...dropHandlers}
+      <div
+        {...dropHandlers}
+        className={cn(
+          "relative overflow-visible rounded-2xl border border-amber/35 bg-surface transition-all duration-150",
+          "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.2)] dark:shadow-[0_10px_36px_-8px_rgba(0,0,0,0.5)]",
+          "focus-within:border-amber/65 focus-within:ring-4 focus-within:ring-amber/8",
+        )}
+      >
+        {dropOverlay}
+        {autocompletePopover}
+        {attachmentBar}
+        {selectedSkillTagBar}
+        {selectedCodeTagBar}
+        <textarea
+          ref={textareaRef}
+          rows={variant === "hero" ? 3 : 2}
+          value={voicePreview ?? draft}
+          disabled={disabled}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            autoResize(e.target, 260);
+          }}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          placeholder={
+            voice.listening
+              ? voice.loading
+                ? "正在聆听（模型下载中）……点击麦克风或按 Esc 结束"
+                : "正在聆听……点击麦克风或按 Esc 结束"
+              : isRunning
+                ? "输入追问内容，或按 Esc 中断当前生成..."
+                : turnMode === "image"
+                  ? "描述你想生成的图片…"
+                  : turnMode === "code"
+                    ? "描述编程任务，输入 @ 引用文件…"
+                    : "询问任何问题，或描述任务。输入 / 使用技能，@ 引用文件…"
+          }
           className={cn(
-            "relative overflow-visible rounded-2xl border border-amber/35 bg-surface transition-all duration-150",
-            "shadow-[0_4px_24px_-6px_rgba(0,0,0,0.2)] dark:shadow-[0_10px_36px_-8px_rgba(0,0,0,0.5)]",
-            "focus-within:border-amber/65 focus-within:ring-4 focus-within:ring-amber/8",
+            "max-h-56 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-2 font-mono text-base leading-relaxed sm:px-4 sm:text-[13.5px] text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
+            variant === "hero" && "min-h-[84px]",
           )}
-        >
-          {dropOverlay}
-          {autocompletePopover}
-          {attachmentBar}
-          {selectedSkillTagBar}
-          {selectedCodeTagBar}
-          <textarea
-            ref={textareaRef}
-            rows={variant === "hero" ? 3 : 2}
-            value={voicePreview ?? draft}
-            disabled={disabled}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              autoResize(e.target, 260);
-            }}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            placeholder={
-              voice.listening
-                ? voice.loading
-                  ? "正在聆听（模型下载中）……点击麦克风或按 Esc 结束"
-                  : "正在聆听……点击麦克风或按 Esc 结束"
-                : isRunning
-                  ? "输入追问内容，或按 Esc 中断当前生成..."
-                  : turnMode === "image" ? "描述你想生成的图片…"
-                  : turnMode === "code" ? "描述编程任务，输入 @ 引用文件…"
-                  : "询问任何问题，或描述任务。输入 / 使用技能，@ 引用文件…"
-            }
-            className={cn(
-              "max-h-56 w-full resize-none bg-transparent px-3.5 pt-3.5 pb-2 font-mono text-base leading-relaxed sm:px-4 sm:text-[13.5px] text-ink placeholder:font-sans placeholder:text-[14px] placeholder:text-ink-dim focus:outline-none",
-              variant === "hero" && "min-h-[84px]",
+        />
+
+        <div className="flex items-center justify-between gap-2 rounded-b-2xl border-t border-border/60 bg-sidebar/40 px-3 py-2">
+          {/* Left: Attachments + Claude Code Project Directory Picker */}
+          <div ref={wsPickerRef} className="relative flex min-w-0 items-center gap-1">
+            {attachmentButton}
+            {turnMode === "code" && (
+              <button
+                type="button"
+                onClick={toggleWorkspacePicker}
+                title={workspacePath || "选择项目工作区"}
+                className={cn(
+                  "inline-flex h-8 min-w-0 max-w-20 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors cursor-pointer min-[380px]:max-w-[144px] sm:max-w-[240px] sm:gap-1.5 sm:px-2.5",
+                  "text-amber hover:bg-surface-hover",
+                  wsOpen && "bg-surface-hover",
+                )}
+              >
+                <FolderIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate font-mono font-medium">{workspaceFolderName}</span>
+                <ChevronDownIcon
+                  className={cn(
+                    "h-3 w-3 shrink-0 opacity-75 transition-transform",
+                    wsOpen && "rotate-180",
+                  )}
+                />
+              </button>
             )}
-          />
 
-          <div className="flex items-center justify-between gap-2 rounded-b-2xl border-t border-border/60 bg-sidebar/40 px-3 py-2">
-            {/* Left: Attachments + Claude Code Project Directory Picker */}
-            <div ref={wsPickerRef} className="relative flex min-w-0 items-center gap-1">
-              {attachmentButton}
-              {turnMode === "code" && (
-                <button
-                  type="button"
-                  onClick={toggleWorkspacePicker}
-                  title={workspacePath || "选择项目工作区"}
-                  className={cn(
-                    "inline-flex h-8 min-w-0 max-w-20 items-center gap-1 rounded-xl px-1.5 text-xs transition-colors cursor-pointer min-[380px]:max-w-[144px] sm:max-w-[240px] sm:gap-1.5 sm:px-2.5",
-                    "text-amber hover:bg-surface-hover",
-                    wsOpen && "bg-surface-hover",
-                  )}
-                >
-                  <FolderIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate font-mono font-medium">{workspaceFolderName}</span>
-                  <ChevronDownIcon
-                    className={cn(
-                      "h-3 w-3 shrink-0 opacity-75 transition-transform",
-                      wsOpen && "rotate-180",
-                    )}
+            {turnMode === "code" && wsOpen && (
+              <div
+                className={cn(
+                  "absolute left-0 z-50 max-h-[70dvh] w-96 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-2 shadow-2xl",
+                  variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
+                )}
+              >
+                {/* Manual Path Input + Native macOS Finder Picker */}
+                <div className="flex items-center gap-1.5 pb-2">
+                  <input
+                    type="text"
+                    value={wsManualInput}
+                    onChange={(e) => setWsManualInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && wsManualInput.trim()) {
+                        e.preventDefault();
+                        void handleSelectWorkspacePath(wsManualInput.trim());
+                      }
+                    }}
+                    placeholder="输入项目绝对路径回车确认..."
+                    className="h-8 min-w-0 flex-1 rounded-xl border border-border bg-canvas/70 px-2.5 font-mono text-[11px] text-ink placeholder:font-sans placeholder:text-ink-dim focus:border-border-strong focus:outline-none"
                   />
-                </button>
-              )}
-
-              {turnMode === "code" && wsOpen && (
-                <div
-                  className={cn(
-                    "absolute left-0 z-50 max-h-[70dvh] w-96 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-strong/80 bg-surface p-2 shadow-2xl",
-                    variant === "hero" ? "top-full mt-2" : "bottom-full mb-2",
+                  {onPickWorkspace && (
+                    <button
+                      type="button"
+                      onClick={() => void handleNativeFolderPick()}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-border bg-sidebar px-2.5 text-[11px] font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface-hover cursor-pointer"
+                      title="打开 macOS Finder 选择文件夹"
+                    >
+                      <FolderIcon className="h-3.5 w-3.5 text-amber" />
+                      <span>浏览</span>
+                    </button>
                   )}
-                >
-                  {/* Manual Path Input + Native macOS Finder Picker */}
-                  <div className="flex items-center gap-1.5 pb-2">
-                    <input
-                      type="text"
-                      value={wsManualInput}
-                      onChange={(e) => setWsManualInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && wsManualInput.trim()) {
-                          e.preventDefault();
-                          void handleSelectWorkspacePath(wsManualInput.trim());
-                        }
-                      }}
-                      placeholder="输入项目绝对路径回车确认..."
-                      className="h-8 min-w-0 flex-1 rounded-xl border border-border bg-canvas/70 px-2.5 font-mono text-[11px] text-ink placeholder:font-sans placeholder:text-ink-dim focus:border-border-strong focus:outline-none"
-                    />
-                    {onPickWorkspace && (
-                      <button
-                        type="button"
-                        onClick={() => void handleNativeFolderPick()}
-                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-border bg-sidebar px-2.5 text-[11px] font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface-hover cursor-pointer"
-                        title="打开 macOS Finder 选择文件夹"
-                      >
-                        <FolderIcon className="h-3.5 w-3.5 text-amber" />
-                        <span>浏览</span>
-                      </button>
-                    )}
-                  </div>
+                </div>
 
-                  {/* Current Browsing Directory Header */}
-                  {wsData && (
-                    <div className="mb-1.5 flex items-center justify-between gap-1.5 rounded-lg bg-sidebar/70 px-2 py-1">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {wsData.parentDir && (
-                          <button
-                            type="button"
-                            onClick={() => loadWorkspaceDir(wsData.parentDir!)}
-                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink cursor-pointer"
-                            title="返回上级目录"
-                          >
-                            <ArrowUpIcon className="h-3 w-3" />
-                          </button>
-                        )}
-                        <span
-                          className="truncate font-mono text-[10px] text-ink-dim"
-                          title={wsData.currentDir}
+                {/* Current Browsing Directory Header */}
+                {wsData && (
+                  <div className="mb-1.5 flex items-center justify-between gap-1.5 rounded-lg bg-sidebar/70 px-2 py-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {wsData.parentDir && (
+                        <button
+                          type="button"
+                          onClick={() => loadWorkspaceDir(wsData.parentDir!)}
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink cursor-pointer"
+                          title="返回上级目录"
                         >
-                          {wsData.currentDir}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleSelectWorkspacePath(wsData.currentDir)}
-                        className="shrink-0 rounded-md bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber hover:bg-amber/25 cursor-pointer"
+                          <ArrowUpIcon className="h-3 w-3" />
+                        </button>
+                      )}
+                      <span
+                        className="truncate font-mono text-[10px] text-ink-dim"
+                        title={wsData.currentDir}
                       >
-                        选用此目录
-                      </button>
+                        {wsData.currentDir}
+                      </span>
                     </div>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectWorkspacePath(wsData.currentDir)}
+                      className="shrink-0 rounded-md bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber hover:bg-amber/25 cursor-pointer"
+                    >
+                      选用此目录
+                    </button>
+                  </div>
+                )}
 
-                  {/* Subdirectory List */}
-                  <div className="max-h-56 overflow-y-auto">
-                    {wsLoading ? (
-                      <div className="py-6 text-center text-xs text-ink-dim">正在加载目录...</div>
-                    ) : !wsData || wsData.entries.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-ink-dim">
-                        当前目录下没有子文件夹
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-0.5">
-                        {wsData.entries.map((entry) => {
-                          const isSelected = workspacePath === entry.path;
-                          return (
-                            <div
-                              key={entry.path}
-                              className={cn(
-                                "group flex items-center justify-between gap-1.5 rounded-xl px-2 py-1.5 transition-colors",
-                                isSelected
-                                  ? "bg-surface-active text-ink"
-                                  : "text-ink-muted hover:bg-surface-hover hover:text-ink",
-                              )}
+                {/* Subdirectory List */}
+                <div className="max-h-56 overflow-y-auto">
+                  {wsLoading ? (
+                    <div className="py-6 text-center text-xs text-ink-dim">正在加载目录...</div>
+                  ) : !wsData || wsData.entries.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-ink-dim">
+                      当前目录下没有子文件夹
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-0.5">
+                      {wsData.entries.map((entry) => {
+                        const isSelected = workspacePath === entry.path;
+                        return (
+                          <div
+                            key={entry.path}
+                            className={cn(
+                              "group flex items-center justify-between gap-1.5 rounded-xl px-2 py-1.5 transition-colors",
+                              isSelected
+                                ? "bg-surface-active text-ink"
+                                : "text-ink-muted hover:bg-surface-hover hover:text-ink",
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void handleSelectWorkspacePath(entry.path)}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                             >
+                              <FolderIcon
+                                className={cn(
+                                  "h-3.5 w-3.5 shrink-0",
+                                  entry.isGitRepo ? "text-amber" : "text-ink-dim",
+                                )}
+                              />
+                              <span className="truncate font-mono text-xs">{entry.name}</span>
+                              {entry.isGitRepo && (
+                                <span className="shrink-0 rounded bg-amber/12 px-1 py-0.2 font-mono text-[9px] text-amber">
+                                  git
+                                </span>
+                              )}
+                            </button>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              {isSelected && <CheckIcon className="h-3.5 w-3.5 text-terracotta" />}
                               <button
                                 type="button"
-                                onClick={() => void handleSelectWorkspacePath(entry.path)}
-                                className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void loadWorkspaceDir(entry.path);
+                                }}
+                                className="flex h-5 w-5 items-center justify-center rounded-md text-ink-dim hover:bg-surface hover:text-ink cursor-pointer"
+                                title="进入子目录"
                               >
-                                <FolderIcon
-                                  className={cn(
-                                    "h-3.5 w-3.5 shrink-0",
-                                    entry.isGitRepo ? "text-amber" : "text-ink-dim",
-                                  )}
-                                />
-                                <span className="truncate font-mono text-xs">{entry.name}</span>
-                                {entry.isGitRepo && (
-                                  <span className="shrink-0 rounded bg-amber/12 px-1 py-0.2 font-mono text-[9px] text-amber">
-                                    git
-                                  </span>
-                                )}
+                                <ChevronIcon className="h-3 w-3" />
                               </button>
-
-                              <div className="flex shrink-0 items-center gap-1">
-                                {isSelected && (
-                                  <CheckIcon className="h-3.5 w-3.5 text-terracotta" />
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void loadWorkspaceDir(entry.path);
-                                  }}
-                                  className="flex h-5 w-5 items-center justify-center rounded-md text-ink-dim hover:bg-surface hover:text-ink cursor-pointer"
-                                  title="进入子目录"
-                                >
-                                  <ChevronIcon className="h-3 w-3" />
-                                </button>
-                              </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-
-            {rightControls}
+              </div>
+            )}
           </div>
+
+          {rightControls}
         </div>
+      </div>
 
       {/* Subtle Bottom Status Strip (only while generating) */}
       {isRunning && (
@@ -1335,7 +1402,8 @@ export const Composer = memo(function Composer({
               ))}
             </span>
             <span className="text-ink-muted">
-              <span role="status">{phase}</span> · <strong className="font-medium text-ink">esc</strong> 中断
+              <span role="status">{phase}</span> ·{" "}
+              <strong className="font-medium text-ink">esc</strong> 中断
               <LiveTpsText />
             </span>
           </div>

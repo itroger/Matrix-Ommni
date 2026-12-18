@@ -1,19 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import type { Tool } from "@mastra/core/tools";
+import type { MastraEmbeddingModel, MastraVector, VectorFilter } from "@mastra/core/vector";
 import {
+  extractModelMetadata,
   loadCoreConfig,
   MLXSerialQueue,
   ModelRouter,
-  resolveModelProfile,
-  extractModelMetadata,
   type RagSearchResult,
+  resolveModelProfile,
 } from "@matrix-agent/core-infra";
-import type { MastraEmbeddingModel, MastraVector, VectorFilter } from "@mastra/core/vector";
 import { MatrixEvalsEngine } from "../src/evals/mastra-evals.ts";
-import { selectToolsForTurn, selectToolsetsForTurn } from "../src/mastra/tools/tool-loader.ts";
+import { selectToolsetsForTurn, selectToolsForTurn } from "../src/mastra/tools/tool-loader.ts";
 import { fuseDualPathRRF } from "../src/rag/hybrid-retrieval.ts";
-import { searchPgVectorLexical } from "../src/rag/rag-lexical-pg.ts";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
+import { searchPgVectorLexical } from "../src/rag/rag-lexical-pg.ts";
 
 function hit(id: string, content: string, similarity: number): RagSearchResult {
   return {
@@ -132,11 +132,7 @@ describe("Phase 6 local model effect improvements", () => {
 
   test("true dual-path hybrid RRF includes a lexical-only hit outside vector candidates", async () => {
     const vectorOnly = hit("v1", "unrelated dense vector neighbor", 0.9);
-    const lexicalOnly = hit(
-      "l1",
-      "Error MLX_QUEUE_TIMEOUT in src/rag/mastra-rag.ts",
-      0.82,
-    );
+    const lexicalOnly = hit("l1", "Error MLX_QUEUE_TIMEOUT in src/rag/mastra-rag.ts", 0.82);
     const fused = fuseDualPathRRF(
       [vectorOnly],
       [{ ...lexicalOnly, metadata: { hybrid: { lexicalScore: 0.82 } } }],
@@ -238,7 +234,9 @@ describe("Phase 6 local model effect improvements", () => {
       (value) => Array.isArray(value) && value.every((v) => typeof v === "string"),
     ) as string[] | undefined;
     expect(
-      patterns?.some((pattern) => pattern.replace(/\\_/g, "_").toLowerCase().includes("mlx_queue_timeout")),
+      patterns?.some((pattern) =>
+        pattern.replace(/\\_/g, "_").toLowerCase().includes("mlx_queue_timeout"),
+      ),
     ).toBe(true);
     expect(result[0]?.chunkId).toBe("l1");
     expect(result[0]?.similarity).toBeGreaterThan(0);
@@ -251,12 +249,20 @@ describe("Phase 6 local model effect improvements", () => {
     });
     const startedAt: number[] = [];
     await Promise.all([
-      queue.enqueue("eval-1", async () => {
-        startedAt.push(Date.now());
-      }, { priority: "background-evals" }),
-      queue.enqueue("eval-2", async () => {
-        startedAt.push(Date.now());
-      }, { priority: "background-evals" }),
+      queue.enqueue(
+        "eval-1",
+        async () => {
+          startedAt.push(Date.now());
+        },
+        { priority: "background-evals" },
+      ),
+      queue.enqueue(
+        "eval-2",
+        async () => {
+          startedAt.push(Date.now());
+        },
+        { priority: "background-evals" },
+      ),
     ]);
     expect(startedAt).toHaveLength(2);
     expect(startedAt[1]! - startedAt[0]!).toBeGreaterThanOrEqual(25);

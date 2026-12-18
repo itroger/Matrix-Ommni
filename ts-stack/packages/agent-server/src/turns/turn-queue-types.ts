@@ -1,4 +1,5 @@
 import type { Message, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import type { TurnIntent } from "./intent.ts";
 
 export type DurableTurnState =
   "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -22,7 +23,7 @@ export interface MessageAdmission {
 
 export type TurnRunner = (
   session: Session,
-  input: SendMessageRequest,
+  intent: TurnIntent,
   assistantMessageId: string,
   signal: AbortSignal,
 ) => Promise<void>;
@@ -31,7 +32,7 @@ export interface TurnQueueDeps {
   /** Re-loads the session at execution time so deleted sessions are skipped. */
   getSession: (sessionId: string) => Promise<Session | null>;
   /** Persists the user message immediately before the engine turn starts. */
-  appendUserMessage: (session: Session, input: SendMessageRequest, turnId: string) => Promise<void>;
+  appendUserMessage: (session: Session, intent: TurnIntent, turnId: string) => Promise<void>;
   /** Runs one engine turn. Must resolve/reject when the turn is finished. */
   runTurn: TurnRunner;
   /** Reports engine failures without aborting the rest of the queue. */
@@ -80,7 +81,7 @@ export interface TurnQueueDeps {
    */
   persistQueuedMessage?: (
     session: Session,
-    input: SendMessageRequest,
+    intent: TurnIntent,
     turnId: string,
     clientRequestId?: string,
     options?: { enqueuedAt: string },
@@ -131,7 +132,7 @@ export interface PreparedTurn {
 
 export interface QueuedTurn {
   sessionId: string;
-  input: SendMessageRequest;
+  intent: TurnIntent;
   assistantMessageId: string;
   /** Persisted DB row ID when created via `enqueueDurable` or recovered. */
   persistedMessageId?: string;
@@ -169,13 +170,6 @@ export interface QueuedTurn {
   queuedPosition?: number;
   /** Resolves the ordered queued-event chain entry once persistence settles. */
   resolveQueuedEvent?: (emit: boolean) => void;
-  /** Optional per-turn overrides (used for OpenCode session.command / session.skill). */
-  appendUserMessageOverride?: (session: Session) => Promise<void>;
-  runTurnOverride?: (
-    session: Session,
-    assistantMessageId: string,
-    signal: AbortSignal,
-  ) => Promise<void>;
 }
 
 export interface PushTurnOptions {
@@ -184,12 +178,6 @@ export interface PushTurnOptions {
   prepared?: Promise<PreparedTurn>;
   ready?: boolean;
   deferQueuedEvent?: boolean;
-  appendUserMessageOverride?: (session: Session) => Promise<void>;
-  runTurnOverride?: (
-    session: Session,
-    assistantMessageId: string,
-    signal: AbortSignal,
-  ) => Promise<void>;
 }
 
 export interface ActiveTurn {

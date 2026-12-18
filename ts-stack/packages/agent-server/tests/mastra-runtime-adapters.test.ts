@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MemoryBridge } from "../src/bridge/memory-bridge.ts";
+import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { TurnDeadline } from "../src/engines/turn-deadline.ts";
+import { persistAndCompleteOpenCodeMessage } from "../src/mastra/adapters/message-adapter.ts";
 import {
   MastraTurnStreamAdapter,
   MatrixToolPartEmitter,
 } from "../src/mastra/adapters/stream-adapter.ts";
-import { persistAndCompleteOpenCodeMessage } from "../src/mastra/adapters/message-adapter.ts";
 import {
   createTurnRequestContext,
   createTypedRequestContext,
@@ -187,8 +187,20 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     // Case 1: Only Mastra-managed code messages -> should NOT duplicate into @mastra/memory
     const storeMastraOnly = {
       listMessages: async () => [
-        { id: "m1", role: "user", mode: "code", content: "fix bug", metadata: { engine: "mastra" } },
-        { id: "m2", role: "assistant", mode: "code", content: "fixed", metadata: { engine: "mastra" } },
+        {
+          id: "m1",
+          role: "user",
+          mode: "code",
+          content: "fix bug",
+          metadata: { engine: "mastra" },
+        },
+        {
+          id: "m2",
+          role: "assistant",
+          mode: "code",
+          content: "fixed",
+          metadata: { engine: "mastra" },
+        },
       ],
     } as any;
     const bridge1 = new MemoryBridge(storeMastraOnly, bus, memoryEngine);
@@ -198,10 +210,34 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     // Case 2: External OpenCode native command message -> should distill into @mastra/memory
     const storeWithOpenCode = {
       listMessages: async () => [
-        { id: "oc1", role: "user", mode: "code", content: "/review src", metadata: { opencodeCommand: { name: "review" } } },
-        { id: "oc2", role: "user", mode: "code", content: "/skill check", metadata: { opencodeSkill: { id: "check" } } },
-        { id: "oc3", role: "assistant", mode: "code", content: "ran /review", metadata: { engine: "opencode" } },
-        { id: "oc4", role: "assistant", mode: "code", content: "mastra reply", metadata: { engine: "mastra" } },
+        {
+          id: "oc1",
+          role: "user",
+          mode: "code",
+          content: "/review src",
+          metadata: { opencodeCommand: { name: "review" } },
+        },
+        {
+          id: "oc2",
+          role: "user",
+          mode: "code",
+          content: "/skill check",
+          metadata: { opencodeSkill: { id: "check" } },
+        },
+        {
+          id: "oc3",
+          role: "assistant",
+          mode: "code",
+          content: "ran /review",
+          metadata: { engine: "opencode" },
+        },
+        {
+          id: "oc4",
+          role: "assistant",
+          mode: "code",
+          content: "mastra reply",
+          metadata: { engine: "mastra" },
+        },
       ],
     } as any;
     const bridge2 = new MemoryBridge(storeWithOpenCode, bus, memoryEngine);

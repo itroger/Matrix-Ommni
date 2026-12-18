@@ -21,8 +21,8 @@ export function taskStatus(state: {
   const queued = state.pendingTurns ? " · 排队 " + state.pendingTurns : "";
   if (state.pendingApprovals.some(active)) return "等待审批" + queued;
   if (state.pendingForms.some(active)) return "等待回答" + queued;
-  const entry = state.transcript.findLast(item => item.role === "assistant" && item.streaming);
-  const tool = entry?.parts.findLast(part => part.kind === "tool" && part.status === "running");
+  const entry = state.transcript.findLast((item) => item.role === "assistant" && item.streaming);
+  const tool = entry?.parts.findLast((part) => part.kind === "tool" && part.status === "running");
   if (tool?.kind === "tool") return (phases[tool.toolName] ?? "执行工具") + queued;
   return (entry?.mode === "code" ? "编程中" : "思考中") + queued;
 }

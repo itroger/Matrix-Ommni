@@ -113,9 +113,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
       if (!field.required) continue;
       const value = values[field.key];
       const missing =
-        value === undefined ||
-        value === "" ||
-        (Array.isArray(value) && value.length === 0);
+        value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
       if (missing) {
         setError(`请填写：${field.title ?? field.key}`);
         return;
@@ -222,9 +220,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                         />
                       );
                     })}
-                    {options.length === 0 && (
-                      <span className="text-xs text-ink-dim">无可选项</span>
-                    )}
+                    {options.length === 0 && <span className="text-xs text-ink-dim">无可选项</span>}
                   </div>
                 ) : options.length > 0 ? (
                   <div role="radiogroup" aria-label={label} className="grid gap-1.5">

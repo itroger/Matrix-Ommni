@@ -1,6 +1,6 @@
-import type { ServerWebSocket } from "bun";
 import type { OpenAIRealtimeVoice } from "@mastra/voice-openai-realtime";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import type { ServerWebSocket } from "bun";
 import type { MatrixVoiceEngine } from "./mastra-voice.ts";
 
 export interface VoiceRealtimeSocketData {
@@ -36,7 +36,10 @@ export type VoiceRealtimeClientMessage =
       type: "response.cancel";
     };
 
-function safeSend(ws: ServerWebSocket<VoiceRealtimeSocketData>, payload: Record<string, unknown>): void {
+function safeSend(
+  ws: ServerWebSocket<VoiceRealtimeSocketData>,
+  payload: Record<string, unknown>,
+): void {
   try {
     ws.send(JSON.stringify(payload));
   } catch {

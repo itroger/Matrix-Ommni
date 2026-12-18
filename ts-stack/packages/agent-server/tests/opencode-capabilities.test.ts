@@ -16,9 +16,13 @@ import {
 describe("opencode-capabilities", () => {
   test("rechecks an empty project skill list during cold discovery", async () => {
     let calls = 0;
-    const client = { skill: { list: async () => ({
-      data: ++calls === 1 ? [] : [{ id: "s", name: "review" }],
-    }) } } as unknown as OpenCodeClient;
+    const client = {
+      skill: {
+        list: async () => ({
+          data: ++calls === 1 ? [] : [{ id: "s", name: "review" }],
+        }),
+      },
+    } as unknown as OpenCodeClient;
     expect((await listOpencodeSkills(client, "/project"))[0]?.id).toBe("s");
     expect(calls).toBe(2);
   });

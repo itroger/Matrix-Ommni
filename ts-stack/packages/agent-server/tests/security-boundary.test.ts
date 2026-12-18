@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Hono } from "hono";
 import {
   assertPathInsideRoots,
   buildSafeReadOnlyInvocation,
@@ -12,9 +11,10 @@ import {
   resolveInsideRoot,
   resolveWorkspacePathInsideRoots,
 } from "@matrix-agent/core-infra";
+import { Hono } from "hono";
 import type { MatrixMCPHub } from "../src/mcp/mastra-mcp.ts";
-import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
 import { registerCoreRoutes } from "../src/routes/core-routes.ts";
+import { registerWorkspaceRoutes } from "../src/routes/workspace-routes.ts";
 import {
   buildAllowedHostnames,
   normalizeHostHeader,
@@ -27,7 +27,9 @@ describe("workspace and RAG path guards", () => {
     try {
       expect(resolveInsideRoot(root, "src/app.ts")).toBe(join(root, "src/app.ts"));
       expect(resolveInsideRoot(root, ".")).toBe(root);
-      expect(() => resolveInsideRoot(root, "../secret.txt")).toThrow(/escapes the active workspace/);
+      expect(() => resolveInsideRoot(root, "../secret.txt")).toThrow(
+        /escapes the active workspace/,
+      );
       expect(() => resolveInsideRoot(root, "/etc/passwd")).toThrow(/escapes the active workspace/);
     } finally {
       rmSync(root, { recursive: true, force: true });

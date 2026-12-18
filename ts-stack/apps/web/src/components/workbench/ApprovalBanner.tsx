@@ -50,11 +50,7 @@ export const ApprovalBanner = memo(function ApprovalBanner({
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => onDecision(request.id, "approve_once")}
-        >
+        <Button variant="primary" size="sm" onClick={() => onDecision(request.id, "approve_once")}>
           <CheckIcon className="h-3.5 w-3.5" />
           Approve once
         </Button>
@@ -65,11 +61,7 @@ export const ApprovalBanner = memo(function ApprovalBanner({
         >
           Approve session
         </Button>
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={() => onDecision(request.id, "deny")}
-        >
+        <Button variant="danger" size="sm" onClick={() => onDecision(request.id, "deny")}>
           <XIcon className="h-3.5 w-3.5" />
           Deny
         </Button>

@@ -1,6 +1,7 @@
-import type { ModelRef, OpenCodeClient } from "@opencode/client";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
+import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
+import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
 import type {
   ApprovalRiskLevel,
   OpenCodeAgentMention,
@@ -9,24 +10,19 @@ import type {
   Session,
   TranscriptPart,
 } from "@matrix-agent/shared-types";
-import type { CoreConfig, MatrixPostgresStore } from "@matrix-agent/core-infra";
-import { isSensitiveFilePath, resolveInsideRoot } from "@matrix-agent/core-infra";
+import type { ModelRef, OpenCodeClient } from "@opencode/client";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { ModelDegenerationError, RepetitionGuard } from "../streaming/degeneration-guard.ts";
-import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
-import {
-  extractOpenCodeToolResult,
-  reconcileTurn,
-  type ReconciledTurn,
-} from "./opencode-parts.ts";
 import { mapOpencodeForm } from "./opencode-forms.ts";
-import { TurnDeadline } from "./turn-deadline.ts";
+import { extractOpenCodeToolResult, type ReconciledTurn, reconcileTurn } from "./opencode-parts.ts";
 import {
   createEphemeralTaskSession,
-  ensurePersistentRemoteSession,
   type EnsuredSessionCache,
+  ensurePersistentRemoteSession,
 } from "./opencode-session-lifecycle.ts";
+import { StreamPartAccumulator } from "./stream-part-accumulator.ts";
+import { TurnDeadline } from "./turn-deadline.ts";
 
 /**
  * Shared engine context for OpenCode turns (both ephemeral delegated tasks and
@@ -234,8 +230,7 @@ async function runOpenCodeTurnInternal(
   const deadline = new TurnDeadline(timeoutMs, signal);
   const combinedSignal = deadline.signal;
   const isTimedOut = () =>
-    combinedSignal.reason instanceof DOMException &&
-    combinedSignal.reason.name === "TimeoutError";
+    combinedSignal.reason instanceof DOMException && combinedSignal.reason.name === "TimeoutError";
 
   if (combinedSignal.aborted) {
     deadline.dispose();
@@ -581,7 +576,9 @@ async function runOpenCodeTurnInternal(
         const form = data.form as Record<string, unknown> | undefined;
         if (form) {
           const mapped = mapOpencodeForm(form);
-          ctx.bus.emit(session.id, "form.requested", { form: { ...mapped, sessionId: session.id } });
+          ctx.bus.emit(session.id, "form.requested", {
+            form: { ...mapped, sessionId: session.id },
+          });
         }
         break;
       }
@@ -635,9 +632,7 @@ async function runOpenCodeTurnInternal(
         if (requestID && !handledPermissionIds.has(requestID)) {
           handledPermissionIds.add(requestID);
           const action = String(data.action ?? "opencode.permission");
-          const resources = Array.isArray(data.resources)
-            ? data.resources.map(String)
-            : [];
+          const resources = Array.isArray(data.resources) ? data.resources.map(String) : [];
           const resourcesLabel = resources.join(", ");
           const riskLevel = classifyOpencodePermissionRisk(action, resources, workspacePath);
           // Session grants are pinned to the exact resource (command, URL or
@@ -653,9 +648,7 @@ async function runOpenCodeTurnInternal(
               riskLevel,
               summary: String(
                 data.message ??
-                  `OpenCode permission: ${action}${
-                    resourcesLabel ? ` (${resourcesLabel})` : ""
-                  }`,
+                  `OpenCode permission: ${action}${resourcesLabel ? ` (${resourcesLabel})` : ""}`,
               ),
               payload: data,
               scope,
@@ -778,25 +771,34 @@ async function runOpenCodeTurnInternal(
           };
     let promptPromise: Promise<unknown>;
     if (dispatch.kind === "command") {
-      promptPromise = client.session.command({
-        sessionID: opencodeSessionId,
-        name: dispatch.name,
-        text: dispatch.text,
-        ...dispatchTextFields,
-        ...(dispatch.delivery ? { delivery: dispatch.delivery } : {}),
-      }, { signal: promptSignal });
+      promptPromise = client.session.command(
+        {
+          sessionID: opencodeSessionId,
+          name: dispatch.name,
+          text: dispatch.text,
+          ...dispatchTextFields,
+          ...(dispatch.delivery ? { delivery: dispatch.delivery } : {}),
+        },
+        { signal: promptSignal },
+      );
     } else if (dispatch.kind === "skill") {
-      promptPromise = client.experimental.session.skill({
-        sessionID: opencodeSessionId,
-        id: dispatch.id,
-        resume: dispatch.resume,
-      }, { signal: promptSignal });
+      promptPromise = client.experimental.session.skill(
+        {
+          sessionID: opencodeSessionId,
+          id: dispatch.id,
+          resume: dispatch.resume,
+        },
+        { signal: promptSignal },
+      );
     } else {
-      promptPromise = client.session.prompt({
-        sessionID: opencodeSessionId,
-        text: dispatch.text,
-        ...dispatchTextFields,
-      }, { signal: promptSignal });
+      promptPromise = client.session.prompt(
+        {
+          sessionID: opencodeSessionId,
+          text: dispatch.text,
+          ...dispatchTextFields,
+        },
+        { signal: promptSignal },
+      );
     }
     void promptPromise.then(
       () => {

@@ -1,8 +1,8 @@
 import type { ToolsInput } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
-import { z } from "zod";
-import type { ClientPlatform, ModelTier, Session } from "@matrix-agent/shared-types";
 import type { CoreConfig, ResolvedModel } from "@matrix-agent/core-infra";
+import type { ClientPlatform, ModelTier, Session } from "@matrix-agent/shared-types";
+import { z } from "zod";
 import type { ApprovalGate } from "../approval/gate.ts";
 import { approveProjectAction, withProjectWrite } from "../workspace/coding-policy.ts";
 import type { CodingExecutor } from "./coding-executor.ts";
@@ -31,9 +31,7 @@ export function parseExplicitOpenCodeTask(
   mode: Session["mode"],
   content: string,
 ): string | undefined {
-  return mode === "code"
-    ? content.trim().match(/^@opencode\s+([\s\S]+)$/i)?.[1]
-    : undefined;
+  return mode === "code" ? content.trim().match(/^@opencode\s+([\s\S]+)$/i)?.[1] : undefined;
 }
 
 /**
@@ -140,8 +138,7 @@ export function createDelegateOpenCodeTool(
 ) {
   return createTool({
     id: DELEGATE_OPENCODE_TOOL_ID,
-    description:
-      `Delegate one heavy coding task (${HEAVY_CODING_DELEGATION_CRITERIA.join(", ")}) to an independent OpenCode session after approval.`,
+    description: `Delegate one heavy coding task (${HEAVY_CODING_DELEGATION_CRITERIA.join(", ")}) to an independent OpenCode session after approval.`,
     inputSchema: z.object({ task: z.string().trim().min(1).max(8000).optional() }),
     execute: async (args) => {
       const work = options.explicitTask ?? args.task;

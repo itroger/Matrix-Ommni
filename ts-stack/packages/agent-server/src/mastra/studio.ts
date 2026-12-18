@@ -1,11 +1,7 @@
 import type { Mastra } from "@mastra/core";
-import {
-  MastraServer,
-  type HonoBindings,
-  type HonoVariables,
-} from "@mastra/hono";
-import { Hono, type Context } from "hono";
+import { type HonoBindings, type HonoVariables, MastraServer } from "@mastra/hono";
 import type { CoreConfig } from "@matrix-agent/core-infra";
+import { type Context, Hono } from "hono";
 import { describeMastraDeployer, type MastraDeployerInfo } from "./deployer.ts";
 
 export interface MastraStudioMountResult {

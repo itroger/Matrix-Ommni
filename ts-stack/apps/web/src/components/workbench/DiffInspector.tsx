@@ -1,6 +1,6 @@
 import { XIcon } from "@matrix-agent/markdown-renderer";
 import type { CodeDiffPayload } from "@matrix-agent/shared-types";
-import { Suspense, lazy, memo, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import { DiffIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
@@ -40,10 +40,7 @@ function detectLanguage(filePath: string, explicit?: string): string {
 }
 
 function countDiff(diff: CodeDiffPayload): { add: number; del: number } {
-  if (
-    typeof diff.additions === "number" &&
-    typeof diff.deletions === "number"
-  ) {
+  if (typeof diff.additions === "number" && typeof diff.deletions === "number") {
     return { add: diff.additions, del: diff.deletions };
   }
   let add = 0;
@@ -166,8 +163,7 @@ export const DiffInspector = memo(function DiffInspector({
     [diffs, selectedPath],
   );
   const hasSideContent = Boolean(
-    activeDiff &&
-      (activeDiff.originalContent.length > 0 || activeDiff.modifiedContent.length > 0),
+    activeDiff && (activeDiff.originalContent.length > 0 || activeDiff.modifiedContent.length > 0),
   );
   const editorOptions = useMemo(
     () => ({
@@ -194,11 +190,7 @@ export const DiffInspector = memo(function DiffInspector({
 
         <div className="flex shrink-0 items-center gap-1.5">
           {activeDiff && hasSideContent && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setSideBySide((v) => !v)}
-            >
+            <Button variant="outline" size="sm" onClick={() => setSideBySide((v) => !v)}>
               {sideBySide ? "Split" : "Inline"}
             </Button>
           )}
@@ -210,36 +202,36 @@ export const DiffInspector = memo(function DiffInspector({
 
       <div className="flex min-h-0 flex-1 flex-col">
         {diffs.length > 0 && (
-            <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-canvas/60 px-2 py-1.5">
-              {diffs.map((d) => {
-                const stats = countDiff(d);
-                const active = activeDiff?.filePath === d.filePath;
-                const basename = d.filePath.split("/").pop() ?? d.filePath;
-                return (
-                  <button
-                    key={d.filePath}
-                    type="button"
-                    onClick={() => onSelectPath(d.filePath)}
-                    className={cn(
-                      "flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer",
-                      active
-                        ? "border-amber/40 bg-surface text-ink"
-                        : "border-transparent text-ink-dim hover:bg-surface-hover hover:text-ink-muted",
-                    )}
-                  >
-                    <span>{basename}</span>
-                    <span className="text-sage">+{stats.add}</span>
-                    <span className="text-crimson">-{stats.del}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-canvas/60 px-2 py-1.5">
+            {diffs.map((d) => {
+              const stats = countDiff(d);
+              const active = activeDiff?.filePath === d.filePath;
+              const basename = d.filePath.split("/").pop() ?? d.filePath;
+              return (
+                <button
+                  key={d.filePath}
+                  type="button"
+                  onClick={() => onSelectPath(d.filePath)}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer",
+                    active
+                      ? "border-amber/40 bg-surface text-ink"
+                      : "border-transparent text-ink-dim hover:bg-surface-hover hover:text-ink-muted",
+                  )}
+                >
+                  <span>{basename}</span>
+                  <span className="text-sage">+{stats.add}</span>
+                  <span className="text-crimson">-{stats.del}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-          {activeDiff ? (
-            !hasSideContent ? (
-              <UnifiedPatchView patch={activeDiff.unifiedDiff} filePath={activeDiff.filePath} />
-            ) : (
+        {activeDiff ? (
+          !hasSideContent ? (
+            <UnifiedPatchView patch={activeDiff.unifiedDiff} filePath={activeDiff.filePath} />
+          ) : (
             <div className="relative min-h-0 flex-1 bg-canvas">
               <Suspense
                 fallback={
@@ -258,21 +250,18 @@ export const DiffInspector = memo(function DiffInspector({
                 />
               </Suspense>
             </div>
-            )
-          ) : (
-            /* Empty state aligned with the macOS CodeInspectorPanel UI
+          )
+        ) : (
+          /* Empty state aligned with the macOS CodeInspectorPanel UI
                (icon + zh title + zh subtitle, 10px rhythm, centered). */
-            <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center">
-              <DiffIcon className="h-6.5 w-6.5 text-ink-dim" />
-              <p className="text-[13px] font-medium text-ink-muted">
-                当前会话暂无代码变更
-              </p>
-              <p className="max-w-xs text-[11.5px] leading-relaxed text-ink-dim">
-                OpenCode 修改工作区文件后，diff
-                会实时出现在这里。
-              </p>
-            </div>
-          )}
+          <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center">
+            <DiffIcon className="h-6.5 w-6.5 text-ink-dim" />
+            <p className="text-[13px] font-medium text-ink-muted">当前会话暂无代码变更</p>
+            <p className="max-w-xs text-[11.5px] leading-relaxed text-ink-dim">
+              OpenCode 修改工作区文件后，diff 会实时出现在这里。
+            </p>
+          </div>
+        )}
       </div>
     </section>
   );

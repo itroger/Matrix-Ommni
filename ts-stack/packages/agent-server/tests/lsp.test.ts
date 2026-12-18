@@ -5,10 +5,20 @@ import { join } from "node:path";
 import { createLookup, lspTool } from "../src/workspace/lsp.ts";
 
 let root: string;
-const request = { path: "main.ts", related: ["lib.ts"], line: 2, column: 1, query: "definition" } as const;
+const request = {
+  path: "main.ts",
+  related: ["lib.ts"],
+  line: 2,
+  column: 1,
+  query: "definition",
+} as const;
 let lookup: ReturnType<typeof createLookup>;
 const run = (options = {}, signal?: AbortSignal) =>
-  (signal ? createLookup(root, signal) : lookup)({ ...request, related: [...request.related], ...options });
+  (signal ? createLookup(root, signal) : lookup)({
+    ...request,
+    related: [...request.related],
+    ...options,
+  });
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "matrix-lsp-"));
@@ -23,8 +33,12 @@ test("LSP resolves imports and tracks fresh snapshots", async () => {
   expect((await run()).matches[0]?.line).toBe(1);
   writeFileSync(join(root, "lib.ts"), "\nexport const answer = 0;");
   expect((await run()).matches[0]?.line).toBe(2);
-  expect((await run({ query: "references" })).matches).toContainEqual({ path: "lib.ts", line: 2, column: 14 });
-  expect((await run({ related: [] })).matches.some(item => item.path === "lib.ts")).toBe(false);
+  expect((await run({ query: "references" })).matches).toContainEqual({
+    path: "lib.ts",
+    line: 2,
+    column: 14,
+  });
+  expect((await run({ related: [] })).matches.some((item) => item.path === "lib.ts")).toBe(false);
 });
 
 test("LSP bounds results and rejects invalid positions", async () => {
@@ -57,7 +71,7 @@ test("LSP queries JavaScript references across multiple files offline", async ()
   writeFileSync(join(root, "lib.js"), "export const answer = 42;");
   const result = await run({ path: "main.js", related: ["lib.js"], query: "references" });
   expect(result.matches).toContainEqual({ path: "lib.js", line: 1, column: 14 });
-  expect(result.matches.some(item => item.path === "main.js")).toBe(true);
+  expect(result.matches.some((item) => item.path === "main.js")).toBe(true);
 });
 
 test("LSP falls back to the local worker without OpenCode or an external language server", async () => {

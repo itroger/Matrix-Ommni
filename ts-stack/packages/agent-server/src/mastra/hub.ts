@@ -98,12 +98,7 @@ export function registerNetworkAgentsOnMastra(
   mastra: Mastra,
   networkEngine: MatrixAgentNetworkEngine,
 ): void {
-  const {
-    researchAgent,
-    workspaceAgent,
-    writerAgent,
-    supervisor,
-  } = networkEngine.agents;
+  const { researchAgent, workspaceAgent, writerAgent, supervisor } = networkEngine.agents;
   mastra.addAgent(researchAgent, "researchAgent");
   mastra.addAgent(workspaceAgent, "workspaceAgent");
   mastra.addAgent(writerAgent, "writerAgent");

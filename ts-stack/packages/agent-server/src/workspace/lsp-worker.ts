@@ -34,17 +34,22 @@ const port = self as unknown as {
 const files = new Map<string, string>();
 const service = ts.createLanguageService({
   getCompilationSettings: () => ({
-    allowJs: true, jsx: ts.JsxEmit.Preserve, noLib: true, types: [],
-    module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    allowJs: true,
+    jsx: ts.JsxEmit.Preserve,
+    noLib: true,
+    types: [],
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
     target: ts.ScriptTarget.ESNext,
   }),
   getCurrentDirectory: () => "/",
   getDefaultLibFileName: () => "",
   getScriptFileNames: () => [...files.keys()],
   getScriptVersion: () => "1",
-  getScriptSnapshot: path => files.has(path) ? ts.ScriptSnapshot.fromString(files.get(path)!) : undefined,
-  fileExists: path => files.has(path),
-  readFile: path => files.get(path),
+  getScriptSnapshot: (path) =>
+    files.has(path) ? ts.ScriptSnapshot.fromString(files.get(path)!) : undefined,
+  fileExists: (path) => files.has(path),
+  readFile: (path) => files.get(path),
 });
 
 function lookup(request: WorkerRequest): WorkerMatch[] {
@@ -59,9 +64,10 @@ function lookup(request: WorkerRequest): WorkerMatch[] {
     throw new Error("Invalid source position");
   }
   const offset = start + request.column;
-  const matches = request.query === "references"
-    ? service.getReferencesAtPosition(path, offset)
-    : service.getDefinitionAtPosition(path, offset);
+  const matches =
+    request.query === "references"
+      ? service.getReferencesAtPosition(path, offset)
+      : service.getDefinitionAtPosition(path, offset);
   const result: WorkerMatch[] = [];
   for (const { fileName, textSpan } of (matches ?? []).slice(0, 81)) {
     const target = program.getSourceFile(fileName);
@@ -76,7 +82,7 @@ function lookup(request: WorkerRequest): WorkerMatch[] {
   return result;
 }
 
-port.onmessage = event => {
+port.onmessage = (event) => {
   try {
     port.postMessage({ ok: true, matches: lookup(event.data) });
   } catch (error) {

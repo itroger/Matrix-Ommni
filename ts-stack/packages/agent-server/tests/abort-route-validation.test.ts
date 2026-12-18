@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Hono } from "hono";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
+import { Hono } from "hono";
 import { registerCoreRoutes } from "../src/routes/core-routes.ts";
 
 function buildApp() {

@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import type {
+  MatrixPostgresStore,
+  PushDevice,
+  UpsertPushDeviceInput,
+} from "@matrix-agent/core-infra";
 import { Hono } from "hono";
-import type { MatrixPostgresStore, PushDevice, UpsertPushDeviceInput } from "@matrix-agent/core-infra";
 import { registerPushRoutes } from "../src/routes/push-routes.ts";
 
 interface RecordedUpsert {

@@ -14,7 +14,9 @@ describe("markdown image policy (isSafeImageSrc)", () => {
 
   test("rejects SVG data URIs", () => {
     expect(isSafeImageSrc("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")).toBe(false);
-    expect(isSafeImageSrc("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>")).toBe(false);
+    expect(isSafeImageSrc("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>")).toBe(
+      false,
+    );
     expect(isSafeImageSrc("DATA:IMAGE/SVG+XML;utf8,<svg/>")).toBe(false);
   });
 

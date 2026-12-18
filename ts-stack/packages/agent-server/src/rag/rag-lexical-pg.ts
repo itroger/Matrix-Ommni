@@ -1,8 +1,8 @@
 import type { RagSearchResult } from "@matrix-agent/core-infra";
 import {
-  type HybridQuerySignals,
   buildLexicalSearchTerms,
   extractQuerySignals,
+  type HybridQuerySignals,
   scoreLexicalCandidate,
 } from "./hybrid-retrieval.ts";
 
@@ -18,10 +18,7 @@ import {
  */
 
 export interface PgLexicalQueryable {
-  query: (
-    text: string,
-    values?: unknown[],
-  ) => Promise<{ rows: Array<Record<string, unknown>> }>;
+  query: (text: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
 }
 
 export interface PgLexicalSearchArgs {
@@ -38,7 +35,9 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
-function parseFilter(filter: Record<string, unknown> | string | undefined): Record<string, unknown> {
+function parseFilter(
+  filter: Record<string, unknown> | string | undefined,
+): Record<string, unknown> {
   if (!filter) return {};
   if (typeof filter === "string") {
     try {
@@ -53,7 +52,10 @@ function parseFilter(filter: Record<string, unknown> | string | undefined): Reco
   return filter;
 }
 
-function buildSql(args: PgLexicalSearchArgs, terms: string[]): {
+function buildSql(
+  args: PgLexicalSearchArgs,
+  terms: string[],
+): {
   text: string;
   values: unknown[];
 } {
@@ -90,7 +92,11 @@ function buildSql(args: PgLexicalSearchArgs, terms: string[]): {
       }
       continue;
     }
-    if (typeof expected === "string" || typeof expected === "number" || typeof expected === "boolean") {
+    if (
+      typeof expected === "string" ||
+      typeof expected === "number" ||
+      typeof expected === "boolean"
+    ) {
       clauses.push(`metadata->>${add(rawKey)} = ${add(String(expected))}`);
     }
   }
@@ -109,9 +115,7 @@ function buildSql(args: PgLexicalSearchArgs, terms: string[]): {
   return { text, values };
 }
 
-export async function searchPgVectorLexical(
-  args: PgLexicalSearchArgs,
-): Promise<RagSearchResult[]> {
+export async function searchPgVectorLexical(args: PgLexicalSearchArgs): Promise<RagSearchResult[]> {
   const signals: HybridQuerySignals = extractQuerySignals(args.query);
   const terms = buildLexicalSearchTerms(signals);
   if (terms.length === 0) return [];

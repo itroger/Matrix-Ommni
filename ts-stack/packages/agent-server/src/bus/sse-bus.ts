@@ -131,9 +131,7 @@ export class SSEEventBus {
       .map((part) => (part.kind === "reasoning" ? part.text : ""))
       .join("\n\n");
     const tools: ActiveStreamToolSnapshot[] = parts
-      .filter(
-        (part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool",
-      )
+      .filter((part): part is Extract<TranscriptPart, { kind: "tool" }> => part.kind === "tool")
       .map((part) => ({
         callId: part.callId,
         mode: snap.mode,

@@ -32,10 +32,12 @@ describe("classifyOpencodePermissionRisk", () => {
 
   test("reads outside the workspace are high risk even when the action looks safe", () => {
     expect(classifyOpencodePermissionRisk("read", ["/etc/passwd"], WORKSPACE)).toBe("high");
-    expect(classifyOpencodePermissionRisk("read", ["~/.config/opencode/opencode.json"], WORKSPACE)).toBe(
+    expect(
+      classifyOpencodePermissionRisk("read", ["~/.config/opencode/opencode.json"], WORKSPACE),
+    ).toBe("high");
+    expect(classifyOpencodePermissionRisk("read", ["../../../secrets.txt"], WORKSPACE)).toBe(
       "high",
     );
-    expect(classifyOpencodePermissionRisk("read", ["../../../secrets.txt"], WORKSPACE)).toBe("high");
     expect(classifyOpencodePermissionRisk("grep", ["/var/log/system.log"], WORKSPACE)).toBe("high");
   });
 

@@ -1,3 +1,4 @@
+import type { TranscriptEntry } from "@matrix-agent/client-sdk";
 import {
   AssistantTurnRow,
   ChatIcon,
@@ -9,14 +10,9 @@ import {
   RefreshIcon,
   UserTurnRow,
 } from "@matrix-agent/markdown-renderer";
-import type {
-  CodeDiffPayload,
-  FormRequest,
-  InteractionMode,
-} from "@matrix-agent/shared-types";
+import type { CodeDiffPayload, FormRequest, InteractionMode } from "@matrix-agent/shared-types";
 import { displayModelLabel, formatClock, formatElapsedMs } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { TranscriptEntry } from "@matrix-agent/client-sdk";
 import { cn } from "../../lib/cn.ts";
 import { DiffIcon, StopIcon, VolumeIcon } from "../icons.tsx";
 import { FormBanner } from "./FormBanner.tsx";
@@ -136,9 +132,7 @@ const AssistantRow = memo(function AssistantRow({
   onSpeakMessage,
 }: AssistantRowProps) {
   const elapsedSec = formatElapsedMs(entry.startedAtMs, entry.completedAtMs);
-  const hasImageTool = entry.parts.some(
-    (part) => part.kind === "tool" && isImageTool(part),
-  );
+  const hasImageTool = entry.parts.some((part) => part.kind === "tool" && isImageTool(part));
   const copyText = hasImageTool
     ? ""
     : entry.parts
@@ -169,11 +163,7 @@ const AssistantRow = memo(function AssistantRow({
           )}
         </IconActionButton>
       )}
-      <IconActionButton
-        label="重做"
-        disabled={isRunning}
-        onClick={() => onRegenerateMessage(idx)}
-      >
+      <IconActionButton label="重做" disabled={isRunning} onClick={() => onRegenerateMessage(idx)}>
         <RefreshIcon className="h-3.5 w-3.5" />
       </IconActionButton>
       <span className="ml-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-dim">
@@ -182,12 +172,11 @@ const AssistantRow = memo(function AssistantRow({
         </span>
         {entry.modelId && <span>· {displayModelLabel(entry.modelId)}</span>}
         {elapsedSec && <span>· {elapsedSec}</span>}
-        {entry.usage &&
-          entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
-            <span>
-              · {(entry.usage.promptTokens + entry.usage.completionTokens).toLocaleString()} tok
-            </span>
-          )}
+        {entry.usage && entry.usage.promptTokens + entry.usage.completionTokens > 0 && (
+          <span>
+            · {(entry.usage.promptTokens + entry.usage.completionTokens).toLocaleString()} tok
+          </span>
+        )}
         {clock && <span>· {clock}</span>}
       </span>
     </div>
@@ -202,9 +191,7 @@ const AssistantRow = memo(function AssistantRow({
       error={entry.error}
       interrupted={entry.interrupted}
       hideRunningQuestion={Boolean(pendingForm)}
-      extra={
-        <DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />
-      }
+      extra={<DiffChips diffs={entry.diffs} entryId={entry.id} onInspectDiff={onInspectDiff} />}
       actions={actions}
       onRetry={() => onRegenerateMessage(idx)}
       retryDisabled={isRunning}
@@ -381,80 +368,80 @@ export function TranscriptView({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-    <div
-      ref={scrollRef}
-      onScroll={handleScroll}
-      className="flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-4 sm:py-6"
-    >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 sm:gap-7">
-        {entries.map((entry, idx) => {
-          if (entry.role === "system") {
-            return <SystemRow key={entry.id} entry={entry} />;
-          }
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-4 sm:py-6"
+      >
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 sm:gap-7">
+          {entries.map((entry, idx) => {
+            if (entry.role === "system") {
+              return <SystemRow key={entry.id} entry={entry} />;
+            }
 
-          // Claude-Style Soft Warm Rounded User Message Card with Edit, Copy & Recall
-          if (entry.role === "user") {
+            // Claude-Style Soft Warm Rounded User Message Card with Edit, Copy & Recall
+            if (entry.role === "user") {
+              return (
+                <UserRow
+                  key={entry.id}
+                  entry={entry}
+                  idx={idx}
+                  isRunning={isRunning}
+                  isEditing={editingIndex === idx}
+                  editingText={editingText}
+                  onStartEdit={startEdit}
+                  onCancelEdit={cancelEdit}
+                  onEditingTextChange={setEditingText}
+                  onCommitEdit={commitEdit}
+                  onRecallMessage={onRecallMessage}
+                  onRetryFailedMessage={onRetryFailedMessage}
+                />
+              );
+            }
+
             return (
-              <UserRow
+              <AssistantRow
                 key={entry.id}
                 entry={entry}
                 idx={idx}
                 isRunning={isRunning}
-                isEditing={editingIndex === idx}
-                editingText={editingText}
-                onStartEdit={startEdit}
-                onCancelEdit={cancelEdit}
-                onEditingTextChange={setEditingText}
-                onCommitEdit={commitEdit}
-                onRecallMessage={onRecallMessage}
-                onRetryFailedMessage={onRetryFailedMessage}
+                pendingForm={pendingForm ?? null}
+                speakingMessageId={speakingMessageId}
+                loadingTtsMessageId={loadingTtsMessageId}
+                onInspectDiff={onInspectDiff}
+                onRegenerateMessage={onRegenerateMessage}
+                onSpeakMessage={onSpeakMessage}
               />
             );
-          }
+          })}
 
-          return (
-            <AssistantRow
-              key={entry.id}
-              entry={entry}
-              idx={idx}
-              isRunning={isRunning}
-              pendingForm={pendingForm ?? null}
-              speakingMessageId={speakingMessageId}
-              loadingTtsMessageId={loadingTtsMessageId}
-              onInspectDiff={onInspectDiff}
-              onRegenerateMessage={onRegenerateMessage}
-              onSpeakMessage={onSpeakMessage}
-            />
-          );
-        })}
-
-        {/* OpenCode question lives inside the conversation, not as a popup */}
-        {pendingForm && (
-          <div className="flex gap-2.5 sm:gap-3.5">
-            <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-amber">
-              <ChatIcon className="h-5 w-5" />
+          {/* OpenCode question lives inside the conversation, not as a popup */}
+          {pendingForm && (
+            <div className="flex gap-2.5 sm:gap-3.5">
+              <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-amber">
+                <ChatIcon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <FormBanner
+                  form={pendingForm}
+                  onReply={(formId, answer) => onReplyForm?.(formId, answer)}
+                  onCancel={(formId) => onCancelForm?.(formId)}
+                />
+              </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <FormBanner
-                form={pendingForm}
-                onReply={(formId, answer) => onReplyForm?.(formId, answer)}
-                onCancel={(formId) => onCancelForm?.(formId)}
-              />
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
-    </div>
-    {showJump && (
-      <button
-        type="button"
-        onClick={jumpToBottom}
-        aria-label="滚动到底部"
-        className="absolute bottom-3 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-surface text-ink-muted shadow-lg transition-colors hover:text-ink cursor-pointer"
-      >
-        <ChevronDownIcon className="h-4 w-4" />
-      </button>
-    )}
+      {showJump && (
+        <button
+          type="button"
+          onClick={jumpToBottom}
+          aria-label="滚动到底部"
+          className="absolute bottom-3 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-surface text-ink-muted shadow-lg transition-colors hover:text-ink cursor-pointer"
+        >
+          <ChevronDownIcon className="h-4 w-4" />
+        </button>
+      )}
     </div>
   );
 }

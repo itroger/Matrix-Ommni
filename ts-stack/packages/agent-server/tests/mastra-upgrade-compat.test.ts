@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createRequire } from "node:module";
 import { Mastra } from "@mastra/core";
+import { scoreTracesWorkflow } from "@mastra/core/evals/scoreTraces";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
+import { registerMatrixInternalWorkflows } from "../src/mastra/compat/internal-workflow.ts";
 import {
   evaluateMastraCompatAudit,
   MASTRA_COMPAT_MODULES,
@@ -10,8 +12,6 @@ import {
   VERIFIED_MASTRA_VERSIONS,
 } from "../src/mastra/compat/registry.ts";
 import { MatrixTokenLimiter } from "../src/mastra/compat/token-limiter.ts";
-import { registerMatrixInternalWorkflows } from "../src/mastra/compat/internal-workflow.ts";
-import { scoreTracesWorkflow } from "@mastra/core/evals/scoreTraces";
 
 const requireFromServer = createRequire(import.meta.url);
 
@@ -142,8 +142,7 @@ describe("Mastra upgrade compatibility baseline", () => {
     let nativeLegacyNormalized = false;
     try {
       const result = await native.processLLMRequest({ prompt } as any);
-      nativeLegacyNormalized =
-        (result?.prompt?.[0] as any)?.content?.[1]?.output?.type === "json";
+      nativeLegacyNormalized = (result?.prompt?.[0] as any)?.content?.[1]?.output?.type === "json";
     } catch {
       nativeFailed = true;
     }

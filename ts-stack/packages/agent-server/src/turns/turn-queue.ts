@@ -1,4 +1,5 @@
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import { normalizeTurnIntent, type TurnIntent } from "./intent.ts";
 import {
   enqueueDurableTurn,
   recoverPendingTurns as recoverPendingTurnsImpl,
@@ -13,6 +14,21 @@ import type {
   TurnQueueDeps,
 } from "./turn-queue-types.ts";
 
+export {
+  intentToMessageRequest,
+  isTurnIntent,
+  type MessageTurnIntent,
+  messageTurnIntent,
+  normalizeTurnIntent,
+  type OpenCodeCommandTurnIntent,
+  type OpenCodeSkillResumeTurnIntent,
+  openCodeCommandTurnIntent,
+  openCodeSkillResumeTurnIntent,
+  parseTurnIntent,
+  type TurnIntent,
+  type TurnIntentKind,
+  turnIntentMode,
+} from "./intent.ts";
 export {
   type AbortOptions,
   type DurableTurnState,
@@ -78,14 +94,28 @@ export class SessionTurnQueue {
     return this.state.pendingCount(sessionId);
   }
 
-  /** Durably accepts a message for execution (see `turn-queue-durable.ts`). */
-  enqueueDurable(
+  /**
+   * Unified durable task acceptance for ordinary messages and OpenCode native
+   * tasks (command / skill resume). The task is only accepted after its
+   * serializable TurnIntent has been persisted.
+   */
+  enqueueIntent(
     session: Session,
-    input: SendMessageRequest,
+    intent: TurnIntent,
     assistantMessageId: string,
     options?: { clientRequestId?: string; admission?: MessageAdmission },
   ): Promise<EnqueueDurableResult> {
-    return enqueueDurableTurn(this.state, session, input, assistantMessageId, options);
+    return enqueueDurableTurn(this.state, session, intent, assistantMessageId, options);
+  }
+
+  /** Durably accepts a message for execution (see `turn-queue-durable.ts`). */
+  enqueueDurable(
+    session: Session,
+    input: SendMessageRequest | TurnIntent,
+    assistantMessageId: string,
+    options?: { clientRequestId?: string; admission?: MessageAdmission },
+  ): Promise<EnqueueDurableResult> {
+    return this.enqueueIntent(session, normalizeTurnIntent(input), assistantMessageId, options);
   }
 
   /** Startup crash recovery for durable queued/running turns. */
@@ -97,39 +127,16 @@ export class SessionTurnQueue {
    * Accepts a message for execution. Returns `false` when the session is being
    * stopped/truncated/deleted, in which case the caller should reject the request.
    */
-  enqueue(sessionId: string, input: SendMessageRequest, assistantMessageId: string): boolean {
+  enqueue(
+    sessionId: string,
+    input: SendMessageRequest | TurnIntent,
+    assistantMessageId: string,
+  ): boolean {
     // Re-check immediately before mutating the queue: callers may have awaited
     // a DB read between their first busy check and this call.
     if (this.state.stopping.has(sessionId)) return false;
 
-    this.state.pushToQueue(sessionId, input, assistantMessageId);
-    return true;
-  }
-
-  /**
-   * Accepts a custom session turn (such as OpenCode `session.command` or
-   * `session.skill` with `resume: true`) on the same per-session FIFO queue.
-   */
-  enqueueCustom(
-    sessionId: string,
-    displayInput: { content: string; platform: SendMessageRequest["platform"] },
-    assistantMessageId: string,
-    handlers: {
-      appendUserMessage?: (session: Session) => Promise<void>;
-      runTurn: (session: Session, assistantMessageId: string, signal: AbortSignal) => Promise<void>;
-    },
-  ): boolean {
-    if (this.state.stopping.has(sessionId)) return false;
-    this.state.pushToQueue(
-      sessionId,
-      { content: displayInput.content, platform: displayInput.platform },
-      assistantMessageId,
-      {
-        ready: true,
-        appendUserMessageOverride: handlers.appendUserMessage,
-        runTurnOverride: handlers.runTurn,
-      },
-    );
+    this.state.pushToQueue(sessionId, normalizeTurnIntent(input), assistantMessageId);
     return true;
   }
 
@@ -142,8 +149,8 @@ export class SessionTurnQueue {
   }> {
     return this.state.effectiveQueuedTurns(sessionId).map((turn) => ({
       messageId: turn.assistantMessageId,
-      content: turn.input.content,
-      platform: turn.input.platform,
+      content: turn.intent.content,
+      platform: turn.intent.platform,
       enqueuedAt: new Date(turn.enqueuedAtMs).toISOString(),
     }));
   }

@@ -24,10 +24,7 @@ afterAll(() => {
 
 describe("GET /api/mastra/matrix/logs", () => {
   test("lists only the allowlisted log files that exist", async () => {
-    writeFileSync(
-      join(LOG_DIR, "agent-server.log"),
-      "line-1\nline-2\nline-3\n",
-    );
+    writeFileSync(join(LOG_DIR, "agent-server.log"), "line-1\nline-2\nline-3\n");
     writeFileSync(join(LOG_DIR, "agent-server.stderr.log"), "boom\n");
     // Must never show up even though it sits in the same directory.
     writeFileSync(join(LOG_DIR, "auth-token"), "secret");
@@ -59,7 +56,10 @@ describe("GET /api/mastra/matrix/logs/tail", () => {
   test("returns the last N lines (truncating large files)", async () => {
     // ~90KB+ of content so the trailing-window read (lines*512 + 64KB slack)
     // cannot cover the whole file for lines=50.
-    const lines = Array.from({ length: 300 }, (_, i) => `entry-${String(i).padStart(4, "0")}-${"x".repeat(300)}`);
+    const lines = Array.from(
+      { length: 300 },
+      (_, i) => `entry-${String(i).padStart(4, "0")}-${"x".repeat(300)}`,
+    );
     writeFileSync(join(LOG_DIR, "agent-server.log"), `${lines.join("\n")}\n`);
 
     const app = createApp(LOG_DIR);

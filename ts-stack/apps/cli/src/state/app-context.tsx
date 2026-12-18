@@ -1,5 +1,3 @@
-import { useRenderer } from "@opentui/solid";
-import type { SyntaxStyle } from "@opentui/core";
 import {
   activeStreamToTranscriptEntry,
   type ChatWorkspaceSkillSummary,
@@ -7,9 +5,9 @@ import {
   dedupeDiffs,
   type FailedRequestSnapshot,
   finalizeRunningParts,
-  mapPersistedMessages,
   type MCPToolSummary,
-  OmniClient,
+  mapPersistedMessages,
+  type OmniClient,
   type OmniStreamMetrics,
   queuedTurnsToTranscriptEntries,
   reduceOmniEvent,
@@ -27,12 +25,14 @@ import type {
   OmniHealthStatus,
   OmniSSEEvent,
   OpenCodeCommandInfo,
-  PromptContext,
   OpenCodeFsEntry,
   OpenCodeReferenceInfo,
   OpenCodeSkillInfo,
+  PromptContext,
   Session,
 } from "@matrix-agent/shared-types";
+import type { SyntaxStyle } from "@opentui/core";
+import { useRenderer } from "@opentui/solid";
 import {
   createContext,
   createEffect,
@@ -43,6 +43,7 @@ import {
   onMount,
   useContext,
 } from "solid-js";
+import { loadChatAttachments } from "../attachments.ts";
 import type { CliOptions } from "../cli-args.ts";
 import {
   createThemeSyntaxStyle,
@@ -51,7 +52,6 @@ import {
   THEMES,
   type ThemePalette,
 } from "../theme.ts";
-import { loadChatAttachments } from "../attachments.ts";
 
 import type {
   ActiveModal,
@@ -197,11 +197,9 @@ export function AppProvider(props: {
     // "fast" is only a lighter-weight picker option.
     const primary = models.find((m) => m.role === "primary")?.id;
     const fast = models.find((m) => m.role === "fast")?.id;
-    return (primary ?? fast) ?? models[0]?.id;
+    return primary ?? fast ?? models[0]?.id;
   });
-  const localModelId = createMemo(
-    () => localModelByMode()[mode()] ?? defaultLocalModelId(),
-  );
+  const localModelId = createMemo(() => localModelByMode()[mode()] ?? defaultLocalModelId());
 
   const setModelSelection = (tier: ModelTier, modelId?: string) => {
     const targetMode = mode();
@@ -209,10 +207,7 @@ export function AppProvider(props: {
     if (tier === "local" && modelId) {
       setLocalModelByMode((prev) => ({ ...prev, [targetMode]: modelId }));
     }
-    showNotice(
-      modelId ? `Model set to ${modelId}` : `Model tier set to ${tier}`,
-      "info",
-    );
+    showNotice(modelId ? `Model set to ${modelId}` : `Model tier set to ${tier}`, "info");
   };
 
   const setModelTier = (tier: ModelTier) => {
@@ -384,7 +379,8 @@ export function AppProvider(props: {
   const selectSession = async (sessionId: string) => {
     const seq = ++selectSeq;
     try {
-      const { session, messages, activeStream, queuedTurns } = await props.client.getSession(sessionId);
+      const { session, messages, activeStream, queuedTurns } =
+        await props.client.getSession(sessionId);
       if (seq !== selectSeq) return;
       // A pending OpenCode question can outlive a CLI restart or an SSE
       // reconnect; re-fetch it so the FormPrompt resurfaces instead of the
@@ -446,12 +442,7 @@ export function AppProvider(props: {
     }
   };
 
-
-  const replyApproval = async (
-    approvalId: string,
-    decision: ApprovalDecision,
-    reason?: string,
-  ) => {
+  const replyApproval = async (approvalId: string, decision: ApprovalDecision, reason?: string) => {
     try {
       await props.client.submitApprovalDecision(approvalId, {
         decision,
@@ -460,7 +451,11 @@ export function AppProvider(props: {
       });
       setPendingApprovals((prev) => prev.filter((a) => a.id !== approvalId));
       showNotice(
-        decision === "deny" ? "Action denied" : decision === "approve_session" ? "Approved for session" : "Approved once",
+        decision === "deny"
+          ? "Action denied"
+          : decision === "approve_session"
+            ? "Approved for session"
+            : "Approved once",
         decision === "deny" ? "warn" : "success",
       );
     } catch (err) {
@@ -570,7 +565,7 @@ export function AppProvider(props: {
       case "skill":
       case "skills": {
         if (arg) return false;
-        const names = [...new Set([...chatSkills(), ...projectSkills()].map(s => s.name))];
+        const names = [...new Set([...chatSkills(), ...projectSkills()].map((s) => s.name))];
         showNotice(names.join(", ") || "当前工作区未发现技能", "info", "Matrix Skills");
         return true;
       }
@@ -626,9 +621,7 @@ export function AppProvider(props: {
   ) => {
     const presetSnapshot = options?.failedRequest;
     const text = (presetSnapshot?.content ?? rawText).trim();
-    const outgoingAttachments = presetSnapshot
-      ? presetSnapshot.attachments
-      : attachments;
+    const outgoingAttachments = presetSnapshot ? presetSnapshot.attachments : attachments;
     if (!text && !outgoingAttachments?.length) return;
 
     const originalMessageId = options?.originalMessageId?.trim();
@@ -655,10 +648,17 @@ export function AppProvider(props: {
     if (!requestSnapshot) {
       const prefix = /^[@/](code|chat)\s+([\s\S]+)$/i.exec(text);
       const [directive, skill] = text.split(/\s+/);
-      const projectDirective = text.startsWith("/") && (projectCommands().some(c => "/" + c.name === directive)
-        || (directive === "/skill" && projectSkills().some(s => s.id === skill)));
-      const turnMode = prefix ? (prefix[1]!.toLowerCase() === "code" ? "code" : "chat")
-        : projectDirective || /^@opencode\s+/i.test(text) ? "code" : mode();
+      const projectDirective =
+        text.startsWith("/") &&
+        (projectCommands().some((c) => "/" + c.name === directive) ||
+          (directive === "/skill" && projectSkills().some((s) => s.id === skill)));
+      const turnMode = prefix
+        ? prefix[1]!.toLowerCase() === "code"
+          ? "code"
+          : "chat"
+        : projectDirective || /^@opencode\s+/i.test(text)
+          ? "code"
+          : mode();
       const tier = modelTier();
       const localId = tier === "local" ? localModelId() : undefined;
       const context = options?.context;
@@ -694,8 +694,7 @@ export function AppProvider(props: {
       targetSessionId = current.id;
       failedSendKey = failedSendMessageKey(targetSessionId, localUserId);
       if (originalMessageId) {
-        clientRequestId =
-          failedSendRequestIds.get(failedSendKey) ?? crypto.randomUUID();
+        clientRequestId = failedSendRequestIds.get(failedSendKey) ?? crypto.randomUUID();
       } else {
         clientRequestId = crypto.randomUUID();
       }
@@ -730,9 +729,7 @@ export function AppProvider(props: {
         ...(snapshot.localModelId ? { localModelId: snapshot.localModelId } : {}),
         ...(snapshot.cloudModelId ? { cloudModelId: snapshot.cloudModelId } : {}),
         ...(snapshot.context ? { context: snapshot.context } : {}),
-        ...(snapshot.attachments?.length
-          ? { attachments: snapshot.attachments }
-          : {}),
+        ...(snapshot.attachments?.length ? { attachments: snapshot.attachments } : {}),
       });
       if (failedSendKey) failedSendRequestIds.delete(failedSendKey);
       if (activeSession()?.id !== current.id) return;
@@ -768,31 +765,26 @@ export function AppProvider(props: {
       );
     } catch (err) {
       if (targetSessionId && clientRequestId) {
-        const key =
-          failedSendKey ?? failedSendMessageKey(targetSessionId, localUserId);
+        const key = failedSendKey ?? failedSendMessageKey(targetSessionId, localUserId);
         if (failedSendRequestIds.size >= 50) {
           const oldest = failedSendRequestIds.keys().next().value;
           if (oldest !== undefined) failedSendRequestIds.delete(oldest);
         }
         failedSendRequestIds.set(key, clientRequestId);
       }
-      const failureMessage =
-        err instanceof Error ? err.message : "Failed to send message";
-      const fallbackSnapshot: FailedRequestSnapshot =
-        requestSnapshot ?? {
-          mode: activeSession()?.mode ?? mode(),
-          turnMode: presetSnapshot?.turnMode ?? mode(),
-          content: text || "请查看附件。",
-          platform: "cli",
-          modelTier: modelTier(),
-          ...(modelTier() === "local" && localModelId()
-            ? { localModelId: localModelId() }
-            : {}),
-          ...(options?.context ? { context: { ...options.context } } : {}),
-          ...(outgoingAttachments?.length
-            ? { attachments: outgoingAttachments.map((a) => ({ ...a })) }
-            : {}),
-        };
+      const failureMessage = err instanceof Error ? err.message : "Failed to send message";
+      const fallbackSnapshot: FailedRequestSnapshot = requestSnapshot ?? {
+        mode: activeSession()?.mode ?? mode(),
+        turnMode: presetSnapshot?.turnMode ?? mode(),
+        content: text || "请查看附件。",
+        platform: "cli",
+        modelTier: modelTier(),
+        ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
+        ...(options?.context ? { context: { ...options.context } } : {}),
+        ...(outgoingAttachments?.length
+          ? { attachments: outgoingAttachments.map((a) => ({ ...a })) }
+          : {}),
+      };
       setTranscript((prev) => {
         if (prev.some((entry) => entry.id === localUserId)) {
           return prev.map((entry) =>
@@ -849,18 +841,15 @@ export function AppProvider(props: {
       showNotice("当前仍在生成，请先停止或等待完成", "warn");
       return;
     }
-    const snapshot: FailedRequestSnapshot =
-      target.failedRequest ?? {
-        mode: target.mode,
-        turnMode: mode(),
-        content: target.content,
-        platform: "cli",
-        modelTier: modelTier(),
-        ...(modelTier() === "local" && localModelId()
-          ? { localModelId: localModelId() }
-          : {}),
-        ...(target.attachments?.length ? { attachments: target.attachments } : {}),
-      };
+    const snapshot: FailedRequestSnapshot = target.failedRequest ?? {
+      mode: target.mode,
+      turnMode: mode(),
+      content: target.content,
+      platform: "cli",
+      modelTier: modelTier(),
+      ...(modelTier() === "local" && localModelId() ? { localModelId: localModelId() } : {}),
+      ...(target.attachments?.length ? { attachments: target.attachments } : {}),
+    };
     await submitPrompt(snapshot.content, snapshot.attachments, {
       originalMessageId: target.id,
       failedRequest: snapshot,
@@ -886,11 +875,7 @@ export function AppProvider(props: {
                 streaming: false,
                 interrupted: true,
                 completedAtMs,
-                parts: finalizeRunningParts(
-                  m.parts,
-                  "用户已中断，未收到工具结果",
-                  completedAtMs,
-                ),
+                parts: finalizeRunningParts(m.parts, "用户已中断，未收到工具结果", completedAtMs),
               }
             : m,
         ),

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Hono } from "hono";
 import type { ModelTier } from "@matrix-agent/shared-types";
+import { Hono } from "hono";
 import { MatrixAgentNetworkEngine } from "../src/network/mastra-network.ts";
 import { registerMastraRoutes } from "../src/routes/mastra-routes.ts";
 

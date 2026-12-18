@@ -60,8 +60,6 @@ export function LiveDuration({
   const now = useNow(running, completedAtMs ?? start);
   const end = running ? now : (completedAtMs ?? now);
   return (
-    <span className={className ?? "font-mono tabular-nums"}>
-      {formatLiveDuration(end - start)}
-    </span>
+    <span className={className ?? "font-mono tabular-nums"}>{formatLiveDuration(end - start)}</span>
   );
 }

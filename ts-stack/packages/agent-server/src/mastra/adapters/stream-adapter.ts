@@ -1,19 +1,19 @@
 import type { ChunkType } from "@mastra/core/stream";
 import type { TranscriptPart } from "@matrix-agent/shared-types";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
+import type { TurnDeadline } from "../../engines/turn-deadline.ts";
 import type {
   GuardrailTripwireInfo,
   MatrixGuardrailsEngine,
 } from "../../guardrails/mastra-guardrails.ts";
 import type { MatrixMCPHub } from "../../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
-import type { TurnDeadline } from "../../engines/turn-deadline.ts";
-import type { ToolPartEmitter } from "../tools/chat-tools.ts";
 import { ModelDegenerationError, RepetitionGuard } from "../../streaming/degeneration-guard.ts";
+import type { ToolPartEmitter } from "../tools/chat-tools.ts";
 import {
-  normalizeMastraStreamChunk,
   type NormalizedFile,
   type NormalizedSource,
+  normalizeMastraStreamChunk,
 } from "./stream-chunks.ts";
 
 export interface PendingToolApproval {
@@ -44,8 +44,7 @@ export class MatrixToolPartEmitter implements ToolPartEmitter {
     toolName: string,
     args: Record<string, unknown>,
   ): void {
-    const messageId =
-      this.bus.getActiveStream(sessionId)?.messageId ?? `mastra-${sessionId}`;
+    const messageId = this.bus.getActiveStream(sessionId)?.messageId ?? `mastra-${sessionId}`;
     const part: Extract<TranscriptPart, { kind: "tool" }> = {
       kind: "tool",
       partId: callId,
@@ -69,9 +68,7 @@ export class MatrixToolPartEmitter implements ToolPartEmitter {
     const key = `${sessionId}:${callId}`;
     const context = this.toolParts.get(key);
     const messageId =
-      context?.messageId ??
-      this.bus.getActiveStream(sessionId)?.messageId ??
-      `mastra-${sessionId}`;
+      context?.messageId ?? this.bus.getActiveStream(sessionId)?.messageId ?? `mastra-${sessionId}`;
     const part: Extract<TranscriptPart, { kind: "tool" }> = {
       kind: "tool",
       partId: callId,
@@ -225,18 +222,12 @@ export class MastraTurnStreamAdapter {
 
           case "tool-call": {
             if (pupAutoImage) break;
-            const canonicalToolName =
-              mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
+            const canonicalToolName = mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
             if (!this.activeToolCalls.has(event.toolCallId)) {
               this.activeToolCalls.add(event.toolCallId);
               deadline.suspend();
             }
-            toolEmitter.emitToolStarted(
-              sessionId,
-              event.toolCallId,
-              canonicalToolName,
-              event.args,
-            );
+            toolEmitter.emitToolStarted(sessionId, event.toolCallId, canonicalToolName, event.args);
             break;
           }
 
@@ -271,8 +262,7 @@ export class MastraTurnStreamAdapter {
 
           case "tool-result": {
             if (pupAutoImage) break;
-            const canonicalToolName =
-              mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
+            const canonicalToolName = mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
             if (this.activeToolCalls.delete(event.toolCallId)) {
               deadline.resume();
             }

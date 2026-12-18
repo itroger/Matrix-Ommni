@@ -20,8 +20,7 @@ export function joinVoiceText(base: string, spoken: string): string {
   if (!trimmed) return base;
   if (!base) return trimmed;
   const noSpace =
-    CJK_BOUNDARY.test(base[base.length - 1] ?? "") ||
-    CJK_BOUNDARY.test(trimmed[0] ?? "");
+    CJK_BOUNDARY.test(base[base.length - 1] ?? "") || CJK_BOUNDARY.test(trimmed[0] ?? "");
   return noSpace ? base + trimmed : /\s$/.test(base) ? base + trimmed : `${base} ${trimmed}`;
 }
 

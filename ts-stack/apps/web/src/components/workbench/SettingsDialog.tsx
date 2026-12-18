@@ -1,25 +1,50 @@
-import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
 import type { MCPToolSummary, OmniClient } from "@matrix-agent/client-sdk";
 import { XIcon } from "@matrix-agent/markdown-renderer";
+import type { InteractionMode, OmniHealthStatus } from "@matrix-agent/shared-types";
 import { lazy, Suspense, useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { BooksIcon, BrainIcon, BranchIcon, NetworkNodesIcon, PulseIcon, PuzzleIcon, SFTerminalIcon, WaveformIcon } from "../icons.tsx";
+import {
+  BooksIcon,
+  BrainIcon,
+  BranchIcon,
+  NetworkNodesIcon,
+  PulseIcon,
+  PuzzleIcon,
+  SFTerminalIcon,
+  WaveformIcon,
+} from "../icons.tsx";
 
-const MemoryPanel = lazy(() => import("./panels/MemoryPanel.tsx").then((m) => ({ default: m.MemoryPanel })));
-const WorkflowsPanel = lazy(() => import("./panels/WorkflowPanel.tsx").then((m) => ({ default: m.WorkflowsPanel })));
+const MemoryPanel = lazy(() =>
+  import("./panels/MemoryPanel.tsx").then((m) => ({ default: m.MemoryPanel })),
+);
+const WorkflowsPanel = lazy(() =>
+  import("./panels/WorkflowPanel.tsx").then((m) => ({ default: m.WorkflowsPanel })),
+);
 const RagPanel = lazy(() => import("./panels/RagPanel.tsx").then((m) => ({ default: m.RagPanel })));
-const NetworkPanel = lazy(() => import("./panels/NetworkPanel.tsx").then((m) => ({ default: m.NetworkPanel })));
+const NetworkPanel = lazy(() =>
+  import("./panels/NetworkPanel.tsx").then((m) => ({ default: m.NetworkPanel })),
+);
 const VoicePanel = lazy(() => import("./VoicePanel.tsx").then((m) => ({ default: m.VoicePanel })));
 const McpPanel = lazy(() => import("./panels/McpPanel.tsx").then((m) => ({ default: m.McpPanel })));
-const ObservabilityPanel = lazy(() => import("./panels/ObservabilityPanel.tsx").then((m) => ({ default: m.ObservabilityPanel })));
-const LogsPanel = lazy(() => import("./panels/LogsPanel.tsx").then((m) => ({ default: m.LogsPanel })));
+const ObservabilityPanel = lazy(() =>
+  import("./panels/ObservabilityPanel.tsx").then((m) => ({ default: m.ObservabilityPanel })),
+);
+const LogsPanel = lazy(() =>
+  import("./panels/LogsPanel.tsx").then((m) => ({ default: m.LogsPanel })),
+);
 
-export type SettingsSection = "memory" | "workflows" | "rag" | "network" | "voice" | "mcp" | "observability" | "logs";
+export type SettingsSection =
+  "memory" | "workflows" | "rag" | "network" | "voice" | "mcp" | "observability" | "logs";
 
 // Icons are the exact Apple SF Symbol vector outlines (regular weight,
 // monochrome) for the macOS `SettingsSection.iconName` glyphs, so both
 // clients render the identical glyph per section.
-const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string; Icon: typeof BrainIcon }> = [
+const SECTIONS: Array<{
+  id: SettingsSection;
+  label: string;
+  hint: string;
+  Icon: typeof BrainIcon;
+}> = [
   { id: "memory", label: "记忆", hint: "用户画像与长期语义记忆", Icon: BrainIcon },
   { id: "workflows", label: "工作流", hint: "晨报与项目巡检流程", Icon: BranchIcon },
   { id: "rag", label: "知识库", hint: "本地文档入库与语义检索", Icon: BooksIcon },
@@ -113,7 +138,9 @@ export function SettingsDialog({
                 >
                   <span className="flex flex-wrap items-center gap-1.5">
                     <item.Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className={cn("text-xs font-medium", active && "text-terracotta")}>{item.label}</span>
+                    <span className={cn("text-xs font-medium", active && "text-terracotta")}>
+                      {item.label}
+                    </span>
                   </span>
                   <span className="text-[10px] leading-tight text-ink-dim">{item.hint}</span>
                 </button>
@@ -127,7 +154,11 @@ export function SettingsDialog({
               {section === "memory" ? (
                 <MemoryPanel client={client} />
               ) : section === "workflows" ? (
-                <WorkflowsPanel client={client} workspacePath={workspacePath} modelTier={modelTier} />
+                <WorkflowsPanel
+                  client={client}
+                  workspacePath={workspacePath}
+                  modelTier={modelTier}
+                />
               ) : section === "rag" ? (
                 <RagPanel client={client} onPickFolder={onPickFolder} />
               ) : section === "network" ? (
@@ -135,7 +166,13 @@ export function SettingsDialog({
               ) : section === "voice" ? (
                 <VoicePanel client={client} modelTier={modelTier} />
               ) : section === "mcp" ? (
-                <McpPanel client={client} mode={mode} mcpTools={mcpTools} workspacePath={workspacePath} health={health} />
+                <McpPanel
+                  client={client}
+                  mode={mode}
+                  mcpTools={mcpTools}
+                  workspacePath={workspacePath}
+                  health={health}
+                />
               ) : section === "observability" ? (
                 <ObservabilityPanel client={client} />
               ) : (

@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  ApprovalRequest,
-  ApprovalStatus,
-} from "@matrix-agent/shared-types";
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import type { ApprovalRequest, ApprovalStatus } from "@matrix-agent/shared-types";
 import { ApprovalGate } from "../src/approval/gate.ts";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 
@@ -139,11 +136,7 @@ describe("ApprovalGate abort handling", () => {
     await tick();
     expect(requests.length).toBe(1);
 
-    const decision = await gate.submitDecision(
-      requests[0]!.id,
-      "approve_session",
-      "web",
-    );
+    const decision = await gate.submitDecision(requests[0]!.id, "approve_session", "web");
     expect(decision?.status).toBe("approved");
     await expect(pending).resolves.toMatchObject({ approved: true });
 

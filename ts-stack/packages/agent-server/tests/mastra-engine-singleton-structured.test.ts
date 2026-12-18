@@ -7,15 +7,18 @@ import { InMemoryStore } from "@mastra/core/storage";
 import { Memory } from "@mastra/memory";
 import { loadCoreConfig, ModelRouter, resolveModelProfile } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
-import { SSEEventBus } from "../src/bus/sse-bus.ts";
-import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
-import { createSkill, MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
+import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import type { CodingExecutor } from "../src/engines/coding-executor.ts";
-import { runEphemeralOpenCodeDispatch, type OpenCodeTurnDispatch } from "../src/engines/opencode-turn-runner.ts";
+import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
 import { listOpencodeSkills } from "../src/engines/opencode-capabilities.ts";
 import { removeRemoteSession } from "../src/engines/opencode-session-lifecycle.ts";
+import {
+  type OpenCodeTurnDispatch,
+  runEphemeralOpenCodeDispatch,
+} from "../src/engines/opencode-turn-runner.ts";
+import { createSkill, MatrixChatWorkspaceEngine } from "../src/workspace/mastra-workspace.ts";
 
 interface MockCallRecord {
   modelId: string;
@@ -60,9 +63,19 @@ function createMockLanguageModel(
           controller.enqueue({ type: "stream-start", warnings: [] });
           if (text === "CALL_DELEGATE" || text === "CALL_EDIT") {
             const edit = text === "CALL_EDIT";
-            controller.enqueue({ type: "tool-call", toolCallId: "call-1", toolName: edit ? "project_edit" : "delegate_opencode",
-              input: edit ? JSON.stringify({ path: "demo.ts", replacement: "export const value = 1;" }) : JSON.stringify({ task: "proposed work" }) });
-            controller.enqueue({ type: "finish", finishReason: "tool-calls", usage: { inputTokens: 12, outputTokens: 4, totalTokens: 16 } });
+            controller.enqueue({
+              type: "tool-call",
+              toolCallId: "call-1",
+              toolName: edit ? "project_edit" : "delegate_opencode",
+              input: edit
+                ? JSON.stringify({ path: "demo.ts", replacement: "export const value = 1;" })
+                : JSON.stringify({ task: "proposed work" }),
+            });
+            controller.enqueue({
+              type: "finish",
+              finishReason: "tool-calls",
+              usage: { inputTokens: 12, outputTokens: 4, totalTokens: 16 },
+            });
             controller.close();
             return;
           }
@@ -238,7 +251,7 @@ function createTestHarness(options?: {
   const engine = new MastraChatEngine({
     chatWorkspaceEngine: options?.workspace,
     config,
-    modelRouter: options?.live ? new ModelRouter(config) : modelRouter as any,
+    modelRouter: options?.live ? new ModelRouter(config) : (modelRouter as any),
     localModels: { ensureLoaded: async () => {} } as any,
     vlmModels: { ensureLoaded: async () => {} } as any,
     store: store as any,
@@ -283,14 +296,17 @@ async function liveDispatch(
   if (kind === "prompt") return { kind, text };
 
   const name = "matrix-check-" + crypto.randomUUID().slice(0, 8);
-  const dir = kind === "command"
-    ? join(root, ".opencode", "commands")
-    : join(root, ".opencode", "skills", name);
+  const dir =
+    kind === "command"
+      ? join(root, ".opencode", "commands")
+      : join(root, ".opencode", "skills", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, kind === "command" ? name + ".md" : "SKILL.md"),
-    `---\nname: ${name}\ndescription: Matrix test\n---\n${text}\n`);
+  writeFileSync(
+    join(dir, kind === "command" ? name + ".md" : "SKILL.md"),
+    `---\nname: ${name}\ndescription: Matrix test\n---\n${text}\n`,
+  );
   if (kind === "command") return { kind, name, text: "" };
-  const skill = (await listOpencodeSkills(client, root)).find(entry => entry.name === name);
+  const skill = (await listOpencodeSkills(client, root)).find((entry) => entry.name === name);
   if (!skill) throw new Error("OpenCode did not discover the project skill");
   return { kind, resume: true, id: skill.id };
 }
@@ -302,31 +318,53 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     const offline: CodingExecutor = {
       id: "opencode",
       available: async () => false,
-      execute: async () => { throw new Error("unexpected execution"); },
+      execute: async () => {
+        throw new Error("unexpected execution");
+      },
       cancel: async () => {},
     };
-    await engine.handleMessage(session, { platform: "cli", content: "review" }, "auto", undefined, offline);
+    await engine.handleMessage(
+      session,
+      { platform: "cli", content: "review" },
+      "auto",
+      undefined,
+      offline,
+    );
     expect(records[0]!.toolNames).toContain("project_edit");
     expect(records[0]!.toolNames).not.toContain("delegate_opencode");
-    await expect(engine.handleMessage(session, { platform: "cli", content: "@opencode fix" },
-      "explicit", undefined, offline)).rejects.toThrow("OpenCode 服务不可用");
+    await expect(
+      engine.handleMessage(
+        session,
+        { platform: "cli", content: "@opencode fix" },
+        "explicit",
+        undefined,
+        offline,
+      ),
+    ).rejects.toThrow("OpenCode 服务不可用");
     expect(records).toHaveLength(1);
   });
 
   test("auto delegation requires approval before dispatching to OpenCode", async () => {
     const { engine, records, appendedMessages } = createTestHarness({
       approved: false,
-      localResponse: (_, index) => index === 0 ? "CALL_DELEGATE" : "declined",
+      localResponse: (_, index) => (index === 0 ? "CALL_DELEGATE" : "declined"),
     });
     let called = false;
-    await engine.handleMessage({ ...makeSession(), mode: "code", workspacePath: process.cwd() },
-      { platform: "cli", content: "refactor across packages" }, "auto", undefined,
+    await engine.handleMessage(
+      { ...makeSession(), mode: "code", workspacePath: process.cwd() },
+      { platform: "cli", content: "refactor across packages" },
+      "auto",
+      undefined,
       {
         id: "opencode",
         available: async () => true,
-        execute: async () => { called = true; throw new Error("unexpected execution"); },
+        execute: async () => {
+          called = true;
+          throw new Error("unexpected execution");
+        },
         cancel: async () => {},
-      });
+      },
+    );
     expect(records[0]!.toolNames).toContain("delegate_opencode");
     expect(records[1]!.promptText).toContain("declined");
     expect(called).toBe(false);
@@ -334,34 +372,52 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
   });
 
   for (const kind of ["prompt", "command", "skill"] as const) {
-    test.skipIf(process.env.MATRIX_LIVE_OPENCODE !== "1")(`live OpenCode isolated ${kind}`, async () => {
-      const endpoint = await Service.discover();
-      if (!endpoint || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint.url).hostname)) {
-        throw new Error("Expected a local OpenCode service");
-      }
-      const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
-      const config = loadCoreConfig({});
-      const root = mkdtempSync(join(tmpdir(), "matrix-native-"));
-      let remoteId = "";
-      try {
-        const dispatch = await liveDispatch(client, root, kind);
-        const result = await runEphemeralOpenCodeDispatch({
-          config, bus: new SSEEventBus(), resolveClient: async () => client,
-          approvalGate: { requireApproval: async () => ({ approved: false }) } as never,
-        }, { ...makeSession(), mode: "code", workspacePath: root }, root, dispatch,
-        "live-" + kind, { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL },
-        AbortSignal.timeout(150000), id => { remoteId = id; });
-        expect(remoteId).toBeTruthy();
-        expect(result.error).toBeUndefined();
-        expect(result.text).toContain("MATRIX_OK");
-      } finally {
-        try {
-          if (remoteId) await removeRemoteSession(client, remoteId);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
+    test.skipIf(process.env.MATRIX_LIVE_OPENCODE !== "1")(
+      `live OpenCode isolated ${kind}`,
+      async () => {
+        const endpoint = await Service.discover();
+        if (
+          !endpoint ||
+          !["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint.url).hostname)
+        ) {
+          throw new Error("Expected a local OpenCode service");
         }
-      }
-    }, 160000);
+        const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
+        const config = loadCoreConfig({});
+        const root = mkdtempSync(join(tmpdir(), "matrix-native-"));
+        let remoteId = "";
+        try {
+          const dispatch = await liveDispatch(client, root, kind);
+          const result = await runEphemeralOpenCodeDispatch(
+            {
+              config,
+              bus: new SSEEventBus(),
+              resolveClient: async () => client,
+              approvalGate: { requireApproval: async () => ({ approved: false }) } as never,
+            },
+            { ...makeSession(), mode: "code", workspacePath: root },
+            root,
+            dispatch,
+            "live-" + kind,
+            { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL },
+            AbortSignal.timeout(150000),
+            (id) => {
+              remoteId = id;
+            },
+          );
+          expect(remoteId).toBeTruthy();
+          expect(result.error).toBeUndefined();
+          expect(result.text).toContain("MATRIX_OK");
+        } finally {
+          try {
+            if (remoteId) await removeRemoteSession(client, remoteId);
+          } finally {
+            rmSync(root, { recursive: true, force: true });
+          }
+        }
+      },
+      160000,
+    );
   }
 
   test("native skills inject catalog metadata only, explicit /skill loads target body once, and mode gates stay intact", async () => {
@@ -518,27 +574,50 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     }
   });
 
-  test.skipIf(process.env.MATRIX_LIVE_MLX !== "1")("live MLX resolves a definition through Mastra and LSP", async () => {
-    const root = mkdtempSync(join(tmpdir(), "matrix-live-"));
-    try {
-      const target = "source-" + crypto.randomUUID() + ".ts";
-      writeFileSync(join(root, target), "\n\nexport const answer = 42;");
-      writeFileSync(join(root, "main.ts"), 'import { answer } from "./' + target.slice(0, -3) + '";\nanswer;');
-      const { engine, appendedMessages } = createTestHarness({ live: true, approved: false, delegation: "off" });
-      const start = performance.now();
-      await engine.handleMessage({ ...makeSession(), workspacePath: root, mode: "code" }, {
-        platform: "cli",
-        content: 'Call project_lsp once with ' + JSON.stringify({
-          path: "main.ts", related: [target], query: "definition", line: 2, column: 1,
-        }) + '. Return only the resulting path:line:column. Do not use other tools.',
-      }, "live-lsp", AbortSignal.timeout(150000));
-      console.log("MLX + Mastra + LSP ms", Math.round(performance.now() - start));
-      expect(appendedMessages[0]?.content).toContain(target + ":3:14");
-      expect(JSON.stringify(appendedMessages[0]?.metadata)).toContain("project_lsp");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 160000);
+  test.skipIf(process.env.MATRIX_LIVE_MLX !== "1")(
+    "live MLX resolves a definition through Mastra and LSP",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "matrix-live-"));
+      try {
+        const target = "source-" + crypto.randomUUID() + ".ts";
+        writeFileSync(join(root, target), "\n\nexport const answer = 42;");
+        writeFileSync(
+          join(root, "main.ts"),
+          'import { answer } from "./' + target.slice(0, -3) + '";\nanswer;',
+        );
+        const { engine, appendedMessages } = createTestHarness({
+          live: true,
+          approved: false,
+          delegation: "off",
+        });
+        const start = performance.now();
+        await engine.handleMessage(
+          { ...makeSession(), workspacePath: root, mode: "code" },
+          {
+            platform: "cli",
+            content:
+              "Call project_lsp once with " +
+              JSON.stringify({
+                path: "main.ts",
+                related: [target],
+                query: "definition",
+                line: 2,
+                column: 1,
+              }) +
+              ". Return only the resulting path:line:column. Do not use other tools.",
+          },
+          "live-lsp",
+          AbortSignal.timeout(150000),
+        );
+        console.log("MLX + Mastra + LSP ms", Math.round(performance.now() - start));
+        expect(appendedMessages[0]?.content).toContain(target + ":3:14");
+        expect(JSON.stringify(appendedMessages[0]?.metadata)).toContain("project_lsp");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    160000,
+  );
 
   test("Code resolves Matrix commands, skills and references in a normal Mastra turn", async () => {
     const root = mkdtempSync(join(tmpdir(), "matrix-catalog-"));
@@ -550,8 +629,11 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
       writeFileSync(join(root, ".matrix/skills/audit/SKILL.md"), "Check for missing tests");
       writeFileSync(join(root, ".matrix/references.json"), '[{"name":"entry","path":"main.ts"}]');
       writeFileSync(join(root, "main.ts"), "export {}");
-      await engine.handleMessage({ ...makeSession(), workspacePath: root, mode: "code" },
-        { platform: "web", content: "/check @entry /skill audit" }, "catalog");
+      await engine.handleMessage(
+        { ...makeSession(), workspacePath: root, mode: "code" },
+        { platform: "web", content: "/check @entry /skill audit" },
+        "catalog",
+      );
       expect(records[0]!.promptText).toContain("Verify changes to @entry");
       expect(records[0]!.promptText).toContain("Check for missing tests");
       expect(records[0]!.promptText).toContain("@entry = main.ts");
@@ -566,19 +648,30 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     try {
       const { engine, records, appendedMessages } = createTestHarness({
         delegation: "off",
-        localResponse: (_, index) => index === 0 ? "CALL_EDIT" : "done",
+        localResponse: (_, index) => (index === 0 ? "CALL_EDIT" : "done"),
       });
       const session = makeSession();
-      await engine.handleMessage({ ...session, workspacePath: root, mode: "code" },
-        { platform: "cli", content: "create demo.ts" }, "edit");
+      await engine.handleMessage(
+        { ...session, workspacePath: root, mode: "code" },
+        { platform: "cli", content: "create demo.ts" },
+        "edit",
+      );
       expect(records[0]!.toolNames).not.toContain("delegate_opencode");
       expect(records[0]!.toolNames).toContain("project_structure");
       expect(records[0]!.toolNames).toContain("project_lsp");
-      expect(appendedMessages[0]).toMatchObject({ metadata: {
-        turnId: "edit", turnMode: "code", engine: "mastra",
-        diffs: [{ filePath: "demo.ts", additions: 1, deletions: 0, status: "added" }],
-      } });
-      await engine.handleMessage(session, { platform: "cli", content: "summarize the change" }, "chat");
+      expect(appendedMessages[0]).toMatchObject({
+        metadata: {
+          turnId: "edit",
+          turnMode: "code",
+          engine: "mastra",
+          diffs: [{ filePath: "demo.ts", additions: 1, deletions: 0, status: "added" }],
+        },
+      });
+      await engine.handleMessage(
+        session,
+        { platform: "cli", content: "summarize the change" },
+        "chat",
+      );
       expect(records.at(-1)!.promptText).toContain("create demo.ts");
       expect(records.at(-1)!.toolNames).not.toContain("project_edit");
       expect(records.at(-1)!.toolNames).not.toContain("project_lsp");
@@ -589,11 +682,14 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
   });
 
   test("only explicitly opted-in Code turns can delegate, with one Mastra answer", async () => {
-    const workspace = new MatrixChatWorkspaceEngine({ basePath: process.cwd(), enableSandbox: false });
+    const workspace = new MatrixChatWorkspaceEngine({
+      basePath: process.cwd(),
+      enableSandbox: false,
+    });
     const { engine, records, appendedMessages } = createTestHarness({
       workspace,
       delegation: "manual",
-      localResponse: (_, index) => index === 1 ? "CALL_DELEGATE" : "final answer",
+      localResponse: (_, index) => (index === 1 ? "CALL_DELEGATE" : "final answer"),
     });
     const session = makeSession();
     const tasks: string[] = [];
@@ -602,7 +698,13 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
       available: async () => true,
       execute: async (task) => {
         tasks.push(task.prompt);
-        return { ok: true, text: "worker-output", truncated: false, interrupted: false, error: undefined };
+        return {
+          ok: true,
+          text: "worker-output",
+          truncated: false,
+          interrupted: false,
+          error: undefined,
+        };
       },
       cancel: async () => {},
     };
@@ -611,7 +713,13 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     session.mode = "code";
     session.workspacePath = process.cwd();
     await engine.handleMessage(session, input, "code", undefined, executor);
-    await engine.handleMessage(session, { ...input, content: "review" }, "review", undefined, executor);
+    await engine.handleMessage(
+      session,
+      { ...input, content: "review" },
+      "review",
+      undefined,
+      executor,
+    );
     expect(tasks).toEqual(["run tests"]);
     await workspace.destroy();
     expect(records[1]!.toolNames).toContain("mastra_workspace_read_file");
@@ -621,7 +729,10 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     expect(records.at(-1)!.toolNames).toContain("project_edit");
     expect(records.at(-1)!.toolNames).not.toContain("mastra_workspace_write_file");
     expect(appendedMessages).toHaveLength(3);
-    expect(appendedMessages[1]).toMatchObject({ mode: "code", metadata: { engine: "mastra", delegatedTo: "opencode" } });
+    expect(appendedMessages[1]).toMatchObject({
+      mode: "code",
+      metadata: { engine: "mastra", delegatedTo: "opencode" },
+    });
   });
 
   test("reuses the same Mastra and Agent singletons across turns while resolving per-turn RequestContext dynamically", async () => {

@@ -8,6 +8,7 @@ export {
   extractModelMetadata,
   type ProviderModelMetadata,
 } from "@matrix-agent/core-infra";
+
 import type { ProviderModelMetadata } from "@matrix-agent/core-infra";
 
 /**

@@ -330,12 +330,17 @@ export function useWhisperRecognition({
 
 /** Strip Whisper hallucination artifacts and tidy CJK spacing. */
 export function cleanWhisperText(text: string): string {
-  return text
-    .replace(HALLUCINATION_PATTERN, "")
-    // A hallucination sentence leaves orphan trailing punctuation behind —
-    // drop it so silence never leaks stray "。" / "," into the draft.
-    .replace(/^[。，,.\s]+/, "")
-    .replace(/[。，,\s]+$/, "")
-    .replace(/([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])\s+(?=[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])/g, "$1")
-    .trim();
+  return (
+    text
+      .replace(HALLUCINATION_PATTERN, "")
+      // A hallucination sentence leaves orphan trailing punctuation behind —
+      // drop it so silence never leaks stray "。" / "," into the draft.
+      .replace(/^[。，,.\s]+/, "")
+      .replace(/[。，,\s]+$/, "")
+      .replace(
+        /([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])\s+(?=[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])/g,
+        "$1",
+      )
+      .trim()
+  );
 }

@@ -43,11 +43,7 @@ describe("groupTranscriptForRender", () => {
     expect(activity?.kind).toBe("activity");
     if (activity?.kind === "activity") {
       expect(activity.parts).toHaveLength(3);
-      expect(activity.parts.map((part) => part.kind)).toEqual([
-        "reasoning",
-        "tool",
-        "tool",
-      ]);
+      expect(activity.parts.map((part) => part.kind)).toEqual(["reasoning", "tool", "tool"]);
     }
     expect(groups[1]?.kind).toBe("text");
   });

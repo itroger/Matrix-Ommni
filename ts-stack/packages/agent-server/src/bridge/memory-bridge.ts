@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { InteractionMode, Message } from "@matrix-agent/shared-types";
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import type { InteractionMode, Message } from "@matrix-agent/shared-types";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
 import { isNativeOpenCodeMessage } from "../engines/opencode-session-sync.ts";
 import type { MatrixMemoryEngine, MemoryRecallHit } from "../memory/mastra-memory.ts";
@@ -59,7 +59,11 @@ function compareMessageOrder(
  * and source message ID. Re-running the same sync (retry, concurrent reentry,
  * process restart) upserts the same row instead of creating a duplicate.
  */
-export function bridgeMessageId(threadId: string, sessionId: string, sourceMessageId: string): string {
+export function bridgeMessageId(
+  threadId: string,
+  sessionId: string,
+  sourceMessageId: string,
+): string {
   const hex = createHash("sha256")
     .update(`matrix-opencode-bridge\0${threadId}\0${sessionId}\0${sourceMessageId}`)
     .digest("hex");
@@ -156,10 +160,7 @@ export class MemoryBridge {
   private async saveBridgeSyncState(threadId: string, state: BridgeSyncState): Promise<void> {
     if (!this.memoryEngine) return;
     const memory = this.memoryEngine.memory;
-    if (
-      typeof memory.getThreadById !== "function" ||
-      typeof memory.saveThread !== "function"
-    ) {
+    if (typeof memory.getThreadById !== "function" || typeof memory.saveThread !== "function") {
       return;
     }
     const resourceId = this.memoryEngine.resourceId;
@@ -323,11 +324,10 @@ export class MemoryBridge {
     if (!this.memoryEngine) return 0;
     const syncState = await this.readBridgeSyncState(threadId);
     const firstSync = syncState === null;
-    const { pending, boundary } = await this.collectPendingOpenCodeMessages(
-      sessionId,
-      threadId,
-      { firstSync, boundary: syncState?.boundary ?? null },
-    );
+    const { pending, boundary } = await this.collectPendingOpenCodeMessages(sessionId, threadId, {
+      firstSync,
+      boundary: syncState?.boundary ?? null,
+    });
 
     // Persist the initialization boundary before attempting any note write so
     // a failed first write is recoverable even after history grows or the

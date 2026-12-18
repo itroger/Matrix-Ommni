@@ -138,9 +138,14 @@
   --color-destructive: var(--cl-crimson);
   --color-ring: var(--cl-terracotta);
 
-  --font-serif: "Tiempos Text", "Source Serif 4", "New York", "Songti SC", "STSong", "Noto Serif SC", Georgia, Cambria, "Times New Roman", serif;
-  --font-sans: "Styrene B", "Anthropic Sans", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
-  --font-mono: "Berkeley Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  --font-serif:
+    "Tiempos Text", "Source Serif 4", "New York", "Songti SC", "STSong", "Noto Serif SC", Georgia,
+    Cambria, "Times New Roman", serif;
+  --font-sans:
+    "Styrene B", "Anthropic Sans", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
+  --font-mono:
+    "Berkeley Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
   /* Resting opacity of the per-turn quiet action/metadata rows (copy /
      redo icons + mode/model/clock labels). Raised for translucent hosts
@@ -268,9 +273,15 @@ html[data-translucent="true"] body {
   color: var(--cl-ink-muted);
 }
 
-.claude-streamdown h1 { font-size: 1.5rem; }
-.claude-streamdown h2 { font-size: 1.25rem; }
-.claude-streamdown h3 { font-size: 1.075rem; }
+.claude-streamdown h1 {
+  font-size: 1.5rem;
+}
+.claude-streamdown h2 {
+  font-size: 1.25rem;
+}
+.claude-streamdown h3 {
+  font-size: 1.075rem;
+}
 .claude-streamdown h4 {
   font-weight: 600;
   margin-top: 1rem;
@@ -287,11 +298,21 @@ html[data-translucent="true"] body {
   margin: 0.5rem 0;
   padding-left: 1.5rem;
 }
-.claude-streamdown ul { list-style: disc; }
-.claude-streamdown ol { list-style: decimal; }
-.claude-streamdown li { margin: 0.25rem 0; }
-.claude-streamdown li::marker { color: var(--cl-ink-dim); }
-.claude-streamdown li > p { margin: 0.25rem 0; }
+.claude-streamdown ul {
+  list-style: disc;
+}
+.claude-streamdown ol {
+  list-style: decimal;
+}
+.claude-streamdown li {
+  margin: 0.25rem 0;
+}
+.claude-streamdown li::marker {
+  color: var(--cl-ink-dim);
+}
+.claude-streamdown li > p {
+  margin: 0.25rem 0;
+}
 
 .claude-streamdown a {
   color: var(--cl-terracotta);
@@ -299,9 +320,14 @@ html[data-translucent="true"] body {
   text-decoration-color: color-mix(in srgb, var(--cl-terracotta) 35%, transparent);
   text-underline-offset: 3px;
 }
-.claude-streamdown a:hover { text-decoration-color: var(--cl-terracotta); }
+.claude-streamdown a:hover {
+  text-decoration-color: var(--cl-terracotta);
+}
 
-.claude-streamdown strong { color: var(--cl-heading); font-weight: 600; }
+.claude-streamdown strong {
+  color: var(--cl-heading);
+  font-weight: 600;
+}
 
 .claude-streamdown hr {
   border: 0;
@@ -341,8 +367,12 @@ html[data-translucent="true"] body {
   margin-top: 0.75rem;
   margin-bottom: 0.25rem;
 }
-.claude-streamdown.reasoning-md strong { color: var(--cl-ink-muted); }
-.claude-streamdown.reasoning-md p { margin: 0.375rem 0; }
+.claude-streamdown.reasoning-md strong {
+  color: var(--cl-ink-muted);
+}
+.claude-streamdown.reasoning-md p {
+  margin: 0.375rem 0;
+}
 
 /* Image generation reserves the final aspect ratio, avoiding transcript jumps. */
 .image-generation-placeholder::after {
@@ -362,13 +392,19 @@ html[data-translucent="true"] body {
 }
 
 @keyframes image-generation-sweep {
-  to { transform: translateX(100%); }
+  to {
+    transform: translateX(100%);
+  }
 }
 
 /* Shimmering status label while the model is thinking */
 @keyframes shimmer-sweep {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
 }
 
 .shimmer-text {
@@ -393,7 +429,9 @@ html[data-translucent="true"] body {
   .image-generation-placeholder::after {
     animation: none;
   }
-  .shimmer-text { color: var(--cl-ink-dim); }
+  .shimmer-text {
+    color: var(--cl-ink-dim);
+  }
 }
 
 /* Claude Code warm pulse animation */
@@ -416,17 +454,27 @@ html[data-translucent="true"] body {
 /* ============================================================================
    Assistant answer typography (正文) & structured parts refinement
    ============================================================================ */
-.claude-streamdown > *:first-child { margin-top: 0; }
-.claude-streamdown > *:last-child { margin-bottom: 0; }
-.claude-streamdown p { margin: 0.625rem 0; }
+.claude-streamdown > *:first-child {
+  margin-top: 0;
+}
+.claude-streamdown > *:last-child {
+  margin-bottom: 0;
+}
+.claude-streamdown p {
+  margin: 0.625rem 0;
+}
 .claude-streamdown ul,
 .claude-streamdown ol {
   margin: 0.625rem 0;
   padding-left: 1.375rem;
 }
-.claude-streamdown li { margin: 0.375rem 0; }
+.claude-streamdown li {
+  margin: 0.375rem 0;
+}
 .claude-streamdown li > ul,
-.claude-streamdown li > ol { margin: 0.25rem 0; }
+.claude-streamdown li > ol {
+  margin: 0.25rem 0;
+}
 .claude-streamdown input[type="checkbox"] {
   accent-color: var(--cl-terracotta);
   margin-right: 0.375rem;
@@ -437,7 +485,9 @@ html[data-translucent="true"] body {
   border-radius: 0 0.625rem 0.625rem 0;
   padding: 0.375rem 0.875rem;
 }
-.claude-streamdown blockquote p { margin: 0.25rem 0; }
+.claude-streamdown blockquote p {
+  margin: 0.25rem 0;
+}
 
 .claude-streamdown [data-streamdown="code-block"] {
   border-radius: 0.875rem;
@@ -462,7 +512,9 @@ html[data-translucent="true"] body {
 [data-streamdown="table-fullscreen"] thead th {
   background-color: var(--cl-canvas);
 }
-:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr:last-child td { border-bottom: 0; }
+:is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr:last-child td {
+  border-bottom: 0;
+}
 :is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr {
   transition: background-color 120ms ease;
 }
@@ -472,28 +524,38 @@ html[data-translucent="true"] body {
 :is(.claude-streamdown, [data-streamdown="table-fullscreen"]) tbody tr:hover {
   background: color-mix(in srgb, var(--cl-surface-active) 55%, transparent);
 }
-.claude-streamdown img { border-radius: 0.875rem; }
-.claude-streamdown hr { margin: 1.5rem 0; }
+.claude-streamdown img {
+  border-radius: 0.875rem;
+}
+.claude-streamdown hr {
+  margin: 1.5rem 0;
+}
 
 /* Reasoning reads like a quiet margin note, not a second answer */
 .claude-streamdown.reasoning-md {
   font-size: 0.8125rem;
   line-height: 1.7;
 }
-.claude-streamdown.reasoning-md p { margin: 0.375rem 0; }
+.claude-streamdown.reasoning-md p {
+  margin: 0.375rem 0;
+}
 .claude-streamdown.reasoning-md ul,
 .claude-streamdown.reasoning-md ol {
   margin: 0.375rem 0;
   padding-left: 1.25rem;
 }
-.claude-streamdown.reasoning-md li { margin: 0.25rem 0; }
+.claude-streamdown.reasoning-md li {
+  margin: 0.25rem 0;
+}
 .claude-streamdown.reasoning-md blockquote {
   background: transparent;
   padding: 0 0 0 0.75rem;
 }
 /* Reasoning code stays quiet: smaller inline chips and tighter blocks so the
    chain of thought never visually outweighs the final answer. */
-.claude-streamdown.reasoning-md code { font-size: 0.75rem; }
+.claude-streamdown.reasoning-md code {
+  font-size: 0.75rem;
+}
 .claude-streamdown.reasoning-md [data-streamdown="code-block"] {
   margin: 0.5rem 0;
   border-radius: 0.625rem;

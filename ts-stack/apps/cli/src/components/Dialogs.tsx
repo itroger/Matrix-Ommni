@@ -4,10 +4,9 @@ import { createMemo, For, Match, Show, Switch } from "solid-js";
 import { BUILTIN_SLASH_COMMANDS } from "../commands.ts";
 import { useApp } from "../state/app-context.tsx";
 import { THEMES } from "../theme.ts";
-import { Dialog, DIALOG_LIST_INSET } from "../ui/Dialog.tsx";
+import { DIALOG_LIST_INSET, Dialog } from "../ui/Dialog.tsx";
 import { DialogSelect, type DialogSelectOption } from "../ui/DialogSelect.tsx";
 import { Tone } from "./Tone.tsx";
-
 
 function CommandPaletteDialog() {
   const app = useApp();
@@ -131,18 +130,16 @@ function SessionsDialog() {
   const app = useApp();
 
   const options = createMemo<DialogSelectOption<string>[]>(() =>
-    app
-      .sessions()
-      .map((s) => ({
-        id: s.id,
-        title: s.title || s.id.slice(0, 8),
-        subtitle: s.workspacePath ?? "",
-        category: "Sessions",
-        rightBadge: s.modelTier,
-        current: app.activeSessionId() === s.id,
-        keywords: `${s.id} ${s.mode} ${s.workspacePath ?? ""}`,
-        value: s.id,
-      })),
+    app.sessions().map((s) => ({
+      id: s.id,
+      title: s.title || s.id.slice(0, 8),
+      subtitle: s.workspacePath ?? "",
+      category: "Sessions",
+      rightBadge: s.modelTier,
+      current: app.activeSessionId() === s.id,
+      keywords: `${s.id} ${s.mode} ${s.workspacePath ?? ""}`,
+      value: s.id,
+    })),
   );
 
   return (
@@ -296,7 +293,8 @@ function StatusDialog() {
             <For each={app.mcpTools()}>
               {(tool) => (
                 <text fg={t().textMuted} wrapMode="none" truncate={true}>
-                  <Tone fg={t().secondary}>• {tool.name}</Tone> [{tool.riskLevel}] — {tool.description}
+                  <Tone fg={t().secondary}>• {tool.name}</Tone> [{tool.riskLevel}] —{" "}
+                  {tool.description}
                 </text>
               )}
             </For>

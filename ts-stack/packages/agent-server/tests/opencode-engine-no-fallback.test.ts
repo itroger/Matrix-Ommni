@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Session } from "@matrix-agent/shared-types";
 import { loadCoreConfig, type ResolvedModel } from "@matrix-agent/core-infra";
+import type { Session } from "@matrix-agent/shared-types";
 import type { CodingTask } from "../src/engines/coding-executor.ts";
 import { OpenCodeV2Engine } from "../src/engines/opencode-engine.ts";
 
@@ -39,7 +39,10 @@ describe("OpenCode CodingExecutor has no silent fallback", () => {
         config: loadCoreConfig({ OPENCODE_ENABLED: enabled }),
       } as never);
       let probes = 0;
-      engine.checkHealth = async () => { probes++; return { ok: false }; };
+      engine.checkHealth = async () => {
+        probes++;
+        return { ok: false };
+      };
       expect(await Promise.all([engine.available(), engine.available()])).toEqual([false, false]);
       expect(await engine.available()).toBe(false);
       expect(probes).toBe(enabled === "true" ? 1 : 0);
@@ -56,21 +59,31 @@ describe("OpenCode CodingExecutor has no silent fallback", () => {
         event: {
           async *subscribe({ signal }: { signal: AbortSignal }) {
             yield { type: "connected" };
-            if (!signal.aborted) await new Promise<void>(resolve =>
-              signal.addEventListener("abort", () => resolve(), { once: true }));
+            if (!signal.aborted)
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), { once: true }),
+              );
           },
         },
         session: {
-          create: async () => { calls.push("create"); return { id: "ses_task" }; },
+          create: async () => {
+            calls.push("create");
+            return { id: "ses_task" };
+          },
           prompt: async (_input: unknown, { signal }: { signal: AbortSignal }) => {
             calls.push("prompt");
             started.resolve();
             if (phase === "failed") throw new Error("dispatch failed");
             await new Promise<void>((_, reject) =>
-              signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+            );
           },
-          interrupt: async ({ sessionID }: { sessionID: string }) => { calls.push("interrupt " + sessionID); },
-          remove: async ({ sessionID }: { sessionID: string }) => { calls.push("remove " + sessionID); },
+          interrupt: async ({ sessionID }: { sessionID: string }) => {
+            calls.push("interrupt " + sessionID);
+          },
+          remove: async ({ sessionID }: { sessionID: string }) => {
+            calls.push("remove " + sessionID);
+          },
           diff: async () => [],
           context: async () => [],
         },
@@ -78,11 +91,16 @@ describe("OpenCode CodingExecutor has no silent fallback", () => {
       // Stub provider registration and discovery only. Exercise the real SDK adapter and runner.
       Object.assign(engine, {
         prepareExecution: async () => ({ workspacePath: "/tmp", openCodeModel: {} }),
-        resolveClient: async () => { calls.push("resolve"); return client; },
+        resolveClient: async () => {
+          calls.push("resolve");
+          return client;
+        },
       });
       const pending = engine.execute(task, {
         session: { ...session, opencodeSessionId: "ses_persistent" },
-        assistantMessageId: "test", signal: controller.signal, parentModel,
+        assistantMessageId: "test",
+        signal: controller.signal,
+        parentModel,
       });
       if (phase === "preparing") {
         await engine.cancel(task.id);
@@ -92,10 +110,17 @@ describe("OpenCode CodingExecutor has no silent fallback", () => {
       }
       await expect(pending).rejects.toThrow(phase === "failed" ? /dispatch failed/ : /abort/i);
       await engine.cancel(task.id);
-      expect(calls).toEqual(phase === "preparing" ? [] : [
-        "resolve", "create", "prompt", ...(phase === "running" ? ["interrupt ses_task"] : []),
-        "remove ses_task",
-      ]);
+      expect(calls).toEqual(
+        phase === "preparing"
+          ? []
+          : [
+              "resolve",
+              "create",
+              "prompt",
+              ...(phase === "running" ? ["interrupt ses_task"] : []),
+              "remove ses_task",
+            ],
+      );
     });
   }
 
@@ -104,11 +129,8 @@ describe("OpenCode CodingExecutor has no silent fallback", () => {
       config: loadCoreConfig({ OPENCODE_SERVER_URL: "http://127.0.0.1:9" }),
       modelRouter: {
         resolve: () => parentModel,
-        executeWithGuard: async (
-          _resolved: unknown,
-          _label: string,
-          fn: () => Promise<unknown>,
-        ) => fn(),
+        executeWithGuard: async (_resolved: unknown, _label: string, fn: () => Promise<unknown>) =>
+          fn(),
       },
       store: {},
       approvalGate: {},

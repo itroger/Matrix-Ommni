@@ -14,7 +14,6 @@
 
 import { readFileSync } from "node:fs";
 import type { Tool } from "@mastra/core/tools";
-import { loadCoreConfig } from "../packages/core-infra/src/index.ts";
 import {
   evaluateToolCallingCase,
   loadToolCallingSuite,
@@ -22,6 +21,7 @@ import {
   type ToolCallTrace,
 } from "../packages/agent-server/src/evals/local-quality-suites.ts";
 import { selectToolsForTurn } from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
+import { loadCoreConfig } from "../packages/core-infra/src/index.ts";
 
 function parseArgs(argv: string[]) {
   const tracesIndex = argv.indexOf("--traces");
@@ -82,7 +82,11 @@ async function liveTrace(args: {
       signal: AbortSignal.timeout(120_000),
     });
     if (!response.ok) {
-      return { calls: [], error: `HTTP ${response.status}`, latencyMs: performance.now() - startedAt };
+      return {
+        calls: [],
+        error: `HTTP ${response.status}`,
+        latencyMs: performance.now() - startedAt,
+      };
     }
     return {
       ...buildTraceFromOpenAiChoice(await response.json()),
