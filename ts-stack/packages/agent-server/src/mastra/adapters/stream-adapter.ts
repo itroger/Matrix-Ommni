@@ -108,6 +108,7 @@ export interface MastraTurnStreamAdapterOptions {
   memoryEngine: MatrixMemoryEngine;
   guardrailsEngine?: MatrixGuardrailsEngine;
   deadline: TurnDeadline;
+  firstTokenTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -168,16 +169,28 @@ export class MastraTurnStreamAdapter {
       signal,
     } = this.opts;
 
+    let awaitingOutput = true;
     try {
       for await (const rawPart of stream) {
         const part = rawPart as ChunkType<any>;
-        deadline.touch();
         if (signal?.aborted) break;
 
         // Translate & record Observational Memory `data-om-*` chunks via @mastra/core/memory/om-events
         memoryEngine.omEvents?.processChunk(part, sessionId);
 
         const event = normalizeMastraStreamChunk(part);
+        // MLX sends an empty role delta before prefill. Keep the longer budget
+        // across stream metadata until the model produces actual output.
+        if (event?.kind === "step-start") awaitingOutput = true;
+        else if (
+          ((event?.kind === "text-delta" || event?.kind === "reasoning-delta") &&
+            event.text.length > 0) ||
+          event?.kind === "tool-call" ||
+          event?.kind === "step-finish" ||
+          part.type === "tool-call-delta"
+        )
+          awaitingOutput = false;
+        deadline.touch(awaitingOutput ? this.opts.firstTokenTimeoutMs : undefined);
         if (!event) continue;
 
         switch (event.kind) {

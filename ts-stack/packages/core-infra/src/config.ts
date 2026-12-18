@@ -73,6 +73,7 @@ const EnvSchema = z.object({
   // under IMAGEGEN_TIMEOUT_MS) and re-armed on every stream event, so this
   // only fires when the model itself goes silent mid-turn.
   MLX_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  MLX_CODE_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   // Repetition-loop suppression for local gemma models: the Swift server
   // defaults to `repetition_penalty = 0` (off), letting degenerate loops run
   // unbounded. Every chat completion sent to :8080 is injected with a mild

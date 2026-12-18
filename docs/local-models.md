@@ -23,7 +23,7 @@
 
 使用 `mlx-swift-lm` 加载 Apple Silicon 模型，优先复用 `~/.cache/huggingface/hub` 中的快照。模型选择器读取配置的型号，切换文本模型时按需重启进程。使用 `./infra/scripts/restart-mlx.sh <mlx-model-id>` 可临时指定型号。视觉服务使用独立端口，`MLX_VLM_AUTO_IMAGE` 控制图片输入的自动路由。
 
-[MLXSerialQueue](../ts-stack/packages/core-infra/src/llm/mlx-queue.ts) 协调共享统一内存的任务。初始优先级依次为聊天、编程、图片、嵌入、后台记忆和后台评估。等待过久的任务可以提升优先级。排查超时时，分别记录排队、首次加载与热启动推理耗时，再调整 `MLX_TIMEOUT_MS` 和生成上限。
+[MLXSerialQueue](../ts-stack/packages/core-infra/src/llm/mlx-queue.ts) 协调共享统一内存的任务。初始优先级依次为聊天、编程、图片、嵌入、后台记忆和后台评估。等待过久的任务可以提升优先级。本地编程模式每步推理需要先处理工作区指令和工具定义。等待首个非空文字、思考或工具调用时，取 `MLX_CODE_FIRST_TOKEN_TIMEOUT_MS`（默认 300000 毫秒）和 `MLX_TIMEOUT_MS` 中的较大值。开始输出后恢复 `MLX_TIMEOUT_MS` 的空闲超时。排查超时时，分别记录排队、首次加载与热启动推理耗时，再调整 `MLX_TIMEOUT_MS` 和生成上限。
 
 ## 嵌入与索引
 

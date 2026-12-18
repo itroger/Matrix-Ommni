@@ -31,9 +31,9 @@ export class TurnDeadline {
   }
 
   /** Pushes the idle deadline out; call on every stream event. */
-  touch(): void {
+  touch(minimumMs = 0): void {
     if (this.suspendedCount === 0 && !this.controller.signal.aborted) {
-      this.arm();
+      this.arm(Math.max(this.idleTimeoutMs, minimumMs));
     }
   }
 
@@ -62,11 +62,11 @@ export class TurnDeadline {
     }
   }
 
-  private arm(): void {
+  private arm(timeoutMs = this.idleTimeoutMs): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
-    }, this.idleTimeoutMs);
+    }, timeoutMs);
   }
 }

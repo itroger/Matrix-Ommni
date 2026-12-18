@@ -59,6 +59,39 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     expect(pupCtx.get("codeWorkspace")).toBeUndefined();
   });
 
+  it("keeps the prefill budget through empty chunks on each step, then restores idle timeout", async () => {
+    const bus = new SSEEventBus();
+    const deadline = new TurnDeadline(25);
+    const adapter = new MastraTurnStreamAdapter({
+      sessionId: "code-session",
+      assistantMessageId: "code-message",
+      pupAutoImage: false,
+      bus,
+      toolEmitter: new MatrixToolPartEmitter(bus),
+      mcpHub: {} as MatrixMCPHub,
+      memoryEngine: {} as MatrixMemoryEngine,
+      deadline,
+      firstTokenTimeoutMs: 1000,
+    });
+    const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 60));
+    async function* chunks() {
+      for (const type of ["reasoning-delta", "text-delta"]) {
+        yield { type: "step-start", payload: {} };
+        yield { type: "text-delta", payload: { text: "" } };
+        yield { type: "text-start", payload: {} };
+        await wait();
+        yield { type, payload: { text: "ok" } };
+      }
+    }
+    await adapter.consumePass(chunks());
+    expect(deadline.aborted).toBe(false);
+    expect(adapter.fullText).toBe("ok");
+    expect(adapter.fullReasoning).toBe("ok");
+    await wait();
+    expect(deadline.aborted).toBe(true);
+    deadline.dispose();
+  });
+
   for (const stopped of [false, true]) {
     it(`handles a silently closed Mastra stream after ${stopped ? "user stop" : "idle timeout"}`, async () => {
       const bus = new SSEEventBus();
