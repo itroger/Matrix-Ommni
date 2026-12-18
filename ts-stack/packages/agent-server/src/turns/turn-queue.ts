@@ -113,7 +113,13 @@ export class SessionTurnQueue {
     assistantMessageId: string,
     options?: EnqueueIntentOptions,
   ): Promise<EnqueueDurableResult> {
-    return enqueueDurableTurn(this.state, session, intent, assistantMessageId, options);
+    return enqueueDurableTurn(
+      this.state,
+      session,
+      normalizeTurnIntent(intent),
+      assistantMessageId,
+      options,
+    );
   }
 
   /** Durably accepts a message for execution (see `turn-queue-durable.ts`). */

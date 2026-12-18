@@ -7,6 +7,7 @@ import type {
 import {
   hydratePersistedTurnIntent,
   messageTurnIntent,
+  normalizeTurnIntent,
   openCodeCommandTurnIntent,
   openCodeSkillResumeTurnIntent,
   parsePersistedTurnIntent,
@@ -49,11 +50,12 @@ function canonicalJson(value: unknown): unknown {
  * compactly recovered rows match the original request.
  */
 export function turnIntentFingerprint(intent: TurnIntent): string {
-  if (intent.kind === "message") {
-    const { clientRequestId: _clientRequestId, ...rest } = intent;
-    return JSON.stringify(canonicalJson({ ...rest, turnMode: intent.turnMode ?? "chat" }));
+  const normalized = normalizeTurnIntent(intent);
+  if (normalized.kind === "message") {
+    const { clientRequestId: _clientRequestId, ...rest } = normalized;
+    return JSON.stringify(canonicalJson(rest));
   }
-  return JSON.stringify(canonicalJson(intent));
+  return JSON.stringify(canonicalJson(normalized));
 }
 
 function assertIdempotencyCompatible(

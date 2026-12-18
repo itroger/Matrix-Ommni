@@ -4,6 +4,7 @@ import {
   messageTurnIntent,
   openCodeCommandTurnIntent,
   openCodeSkillResumeTurnIntent,
+  parseTurnIntent,
 } from "../src/turns/intent.ts";
 import { buildUserMessageMetadata } from "../src/turns/message-metadata.ts";
 import { recoverTurnIntent, turnIntentFingerprint } from "../src/turns/turn-queue-durable.ts";
@@ -295,5 +296,157 @@ describe("canonical messages.metadata and TurnIntent persistence", () => {
       modelTier: "cloud-fast",
       skill: { id: "tdd", resume: true, platform: "cli" },
     });
+  });
+
+  test("normalizes omitted and empty list fields across construction, persistence, recovery, and fingerprinting", () => {
+    const baseMessage = { content: "hello", platform: "web" as const };
+    const messageOmitted = messageTurnIntent(baseMessage);
+    const messageEmptyAttachments = messageTurnIntent({ ...baseMessage, attachments: [] });
+    expect(messageEmptyAttachments).toEqual(messageOmitted);
+    expect("attachments" in messageEmptyAttachments).toBe(false);
+    expect(turnIntentFingerprint(messageEmptyAttachments)).toBe(
+      turnIntentFingerprint(messageOmitted),
+    );
+
+    const emptyMetadata = buildUserMessageMetadata(messageEmptyAttachments, "turn-empty", "queued");
+    expect("attachments" in emptyMetadata).toBe(false);
+    const recoveredEmpty = recoverTurnIntent(asUserMessage(messageOmitted, emptyMetadata));
+    expect(recoveredEmpty).toEqual(messageOmitted);
+    expect(turnIntentFingerprint(recoveredEmpty)).toBe(turnIntentFingerprint(messageOmitted));
+
+    const attachment: ChatAttachment = {
+      name: "note.txt",
+      mime: "text/plain",
+      data: "aGVsbG8=",
+      size: 5,
+    };
+    const withAttachment = messageTurnIntent({ ...baseMessage, attachments: [attachment] });
+    const withSameAttachment = messageTurnIntent({ ...baseMessage, attachments: [attachment] });
+    expect(turnIntentFingerprint(withAttachment)).toBe(turnIntentFingerprint(withSameAttachment));
+    expect(turnIntentFingerprint(withAttachment)).not.toBe(turnIntentFingerprint(messageOmitted));
+    const attachmentMetadata = buildUserMessageMetadata(withAttachment, "turn-attach", "queued");
+    expect(attachmentMetadata.attachments).toEqual([attachment]);
+    const recoveredAttachment = recoverTurnIntent(
+      asUserMessage(withAttachment, attachmentMetadata),
+    );
+    expect(recoveredAttachment).toEqual(withAttachment);
+    expect(turnIntentFingerprint(recoveredAttachment)).toBe(turnIntentFingerprint(withAttachment));
+
+    const commandOmitted = openCodeCommandTurnIntent(
+      { name: "/review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+    const commandEmptyLists = openCodeCommandTurnIntent(
+      {
+        name: "/review",
+        text: "src/app.ts",
+        platform: "web",
+        attachments: [],
+        files: [],
+        agents: [],
+        skills: [],
+      },
+      "/ws/a",
+    );
+    expect(commandEmptyLists).toEqual(commandOmitted);
+    expect(turnIntentFingerprint(commandEmptyLists)).toBe(turnIntentFingerprint(commandOmitted));
+    const commandMetadata = buildUserMessageMetadata(
+      commandEmptyLists,
+      "turn-command-empty",
+      "queued",
+    );
+    expect(commandMetadata).not.toHaveProperty("attachments");
+    expect(commandMetadata.turnIntent).toEqual({
+      kind: "opencode.command",
+      command: { name: "review", text: "src/app.ts" },
+      approvedWorkspaceRoot: "/ws/a",
+    });
+    const recoveredCommand = recoverTurnIntent(asUserMessage(commandOmitted, commandMetadata));
+    expect(recoveredCommand).toEqual(commandOmitted);
+    expect(turnIntentFingerprint(recoveredCommand)).toBe(turnIntentFingerprint(commandOmitted));
+
+    const commandNonEmpty = openCodeCommandTurnIntent(
+      {
+        name: "/review",
+        text: "src/app.ts",
+        platform: "web",
+        attachments: [attachment],
+        files: [{ uri: "file:///src/app.ts", name: "app.ts" }],
+        agents: [{ name: "reviewer" }],
+        skills: [{ id: "tdd" }],
+      },
+      "/ws/a",
+    );
+    const commandNonEmptyMetadata = buildUserMessageMetadata(
+      commandNonEmpty,
+      "turn-command-nonempty",
+      "queued",
+    );
+    const recoveredNonEmptyCommand = recoverTurnIntent(
+      asUserMessage(commandNonEmpty, commandNonEmptyMetadata),
+    );
+    expect(recoveredNonEmptyCommand).toEqual(commandNonEmpty);
+    expect(turnIntentFingerprint(recoveredNonEmptyCommand)).toBe(
+      turnIntentFingerprint(commandNonEmpty),
+    );
+
+    const defaultTurnMode = messageTurnIntent({ ...baseMessage, turnMode: "chat" });
+    expect(turnIntentFingerprint(defaultTurnMode)).toBe(turnIntentFingerprint(messageOmitted));
+
+    const skillDefaultResume = openCodeSkillResumeTurnIntent(
+      { id: "tdd", resume: true, platform: "cli" },
+      "/ws/b",
+    );
+    const skillExplicitResume = openCodeSkillResumeTurnIntent(
+      { id: "tdd", resume: false, platform: "cli" },
+      "/ws/b",
+    );
+    expect(turnIntentFingerprint(skillExplicitResume)).toBe(
+      turnIntentFingerprint(skillDefaultResume),
+    );
+  });
+
+  test("legacy full TurnIntent rows with empty lists remain compatible with normalized retries", () => {
+    const legacyMessage = {
+      kind: "message",
+      content: "legacy",
+      platform: "web",
+      turnMode: "chat",
+      attachments: [],
+    };
+    const parsedMessage = parseTurnIntent(legacyMessage);
+    expect(parsedMessage).toEqual(messageTurnIntent({ content: "legacy", platform: "web" }));
+    expect(turnIntentFingerprint(parsedMessage!)).toBe(
+      turnIntentFingerprint(messageTurnIntent({ content: "legacy", platform: "web" })),
+    );
+
+    const legacyCommand = {
+      kind: "opencode.command",
+      content: "/review src/app.ts",
+      platform: "web",
+      attachments: [],
+      command: {
+        name: "/review",
+        text: "src/app.ts",
+        platform: "web",
+        attachments: [],
+        files: [],
+        agents: [],
+        skills: [],
+      },
+      approvedWorkspaceRoot: "/ws/a",
+    };
+    const parsedCommand = parseTurnIntent(legacyCommand);
+    expect(parsedCommand).toEqual(
+      openCodeCommandTurnIntent({ name: "/review", text: "src/app.ts", platform: "web" }, "/ws/a"),
+    );
+    expect(turnIntentFingerprint(parsedCommand!)).toBe(
+      turnIntentFingerprint(
+        openCodeCommandTurnIntent(
+          { name: "/review", text: "src/app.ts", platform: "web" },
+          "/ws/a",
+        ),
+      ),
+    );
   });
 });

@@ -32,7 +32,7 @@ export function buildUserMessageMetadata(
     ...(intent.localModelId ? { localModelId: intent.localModelId } : {}),
     ...(intent.cloudModelId ? { cloudModelId: intent.cloudModelId } : {}),
     ...(intent.context ? { context: intent.context } : {}),
-    ...(intent.attachments !== undefined ? { attachments: intent.attachments } : {}),
+    ...(intent.attachments?.length ? { attachments: intent.attachments } : {}),
     turnIntent: serializePersistedTurnIntent(intent),
   };
 

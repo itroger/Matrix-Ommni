@@ -826,6 +826,52 @@ describe("OpenCode HTTP routes", () => {
     expect(appendedMessages).toHaveLength(2);
   });
 
+  test("treats omitted and empty list fields as the same idempotent command while changed content conflicts with 409", async () => {
+    const { app, appendedMessages, approvalCalls } = buildTestApp();
+    const headers = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "cmd-empty-lists",
+    };
+    const first = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "review",
+        text: "src/app.ts",
+        platform: "web",
+        attachments: [],
+        files: [],
+        agents: [],
+        skills: [],
+      }),
+    });
+    expect(first.status).toBe(202);
+    const firstJson = (await first.json()) as { messageId: string };
+
+    const retryOmitted = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "review", text: "src/app.ts", platform: "web" }),
+    });
+    expect(retryOmitted.status).toBe(202);
+    expect(await retryOmitted.json()).toMatchObject({
+      messageId: firstJson.messageId,
+      deduplicated: true,
+    });
+    expect(approvalCalls).toHaveLength(1);
+    expect(appendedMessages).toHaveLength(1);
+
+    const changedContent = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "review", text: "src/other.ts", platform: "web" }),
+    });
+    expect(changedContent.status).toBe(409);
+    expect(await changedContent.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(approvalCalls).toHaveLength(1);
+    expect(appendedMessages).toHaveLength(1);
+  });
+
   test("concurrent identical command and skill resume retries share one approval", async () => {
     for (const scenario of [
       {

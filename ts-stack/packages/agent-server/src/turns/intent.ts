@@ -114,8 +114,71 @@ function normalizeApprovedWorkspaceRoot(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * Canonicalizes optional list fields: an omitted list and an empty list are
+ * semantically identical and both collapse to `undefined`. Request
+ * construction, persistence, recovery, and idempotency fingerprinting all use
+ * this rule so retries match regardless of how the client encoded empty lists.
+ */
+export function nonEmptyArray<T>(value: readonly T[] | undefined): T[] | undefined {
+  return Array.isArray(value) && value.length > 0 ? [...value] : undefined;
+}
+
+function normalizeCommandFields(command: SessionCommandRequest): SessionCommandRequest {
+  const {
+    files: rawFiles,
+    agents: rawAgents,
+    skills: rawSkills,
+    attachments: rawAttachments,
+    ...rest
+  } = command;
+  const files = nonEmptyArray(rawFiles);
+  const agents = nonEmptyArray(rawAgents);
+  const skills = nonEmptyArray(rawSkills);
+  const attachments = nonEmptyArray(rawAttachments);
+  return {
+    ...rest,
+    text: command.text ?? "",
+    ...(files ? { files } : {}),
+    ...(agents ? { agents } : {}),
+    ...(skills ? { skills } : {}),
+    ...(attachments ? { attachments } : {}),
+  };
+}
+
+function normalizeMessageIntent(intent: MessageTurnIntent): MessageTurnIntent {
+  const { attachments: rawAttachments, ...rest } = intent;
+  const attachments = nonEmptyArray(rawAttachments);
+  return {
+    ...rest,
+    ...(attachments ? { attachments } : {}),
+    turnMode: intent.turnMode ?? "chat",
+    kind: "message",
+    platform: normalizePlatform(intent.platform),
+  };
+}
+
+function normalizeCommandIntent(intent: OpenCodeCommandTurnIntent): OpenCodeCommandTurnIntent {
+  const { attachments: rawAttachments, ...rest } = intent;
+  const attachments = nonEmptyArray(rawAttachments);
+  return {
+    ...rest,
+    ...(attachments ? { attachments } : {}),
+    command: normalizeCommandFields(intent.command),
+  };
+}
+
+function normalizeSkillIntent(
+  intent: OpenCodeSkillResumeTurnIntent,
+): OpenCodeSkillResumeTurnIntent {
+  return {
+    ...intent,
+    skill: { ...intent.skill, resume: true },
+  };
+}
+
 export function messageTurnIntent(input: SendMessageRequest): MessageTurnIntent {
-  return { ...input, turnMode: input.turnMode ?? "chat", kind: "message" };
+  return normalizeMessageIntent({ ...input, turnMode: input.turnMode ?? "chat", kind: "message" });
 }
 
 export function openCodeCommandTurnIntent(
@@ -123,8 +186,9 @@ export function openCodeCommandTurnIntent(
   approvedWorkspaceRoot?: string,
 ): OpenCodeCommandTurnIntent {
   const name = input.name.replace(/^\/+/, "").trim();
-  const command: SessionCommandRequest = { ...input, name };
+  const command = normalizeCommandFields({ ...input, name });
   const content = input.text.trim() ? `/${name} ${input.text}` : `/${name}`;
+  const attachments = nonEmptyArray(input.attachments);
   const workspaceRoot = normalizeApprovedWorkspaceRoot(approvedWorkspaceRoot);
   return {
     kind: "opencode.command",
@@ -134,7 +198,7 @@ export function openCodeCommandTurnIntent(
     ...(input.localModelId ? { localModelId: input.localModelId } : {}),
     ...(input.cloudModelId ? { cloudModelId: input.cloudModelId } : {}),
     ...(input.context ? { context: input.context } : {}),
-    ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    ...(attachments ? { attachments } : {}),
     ...(workspaceRoot ? { approvedWorkspaceRoot: workspaceRoot } : {}),
     command,
   };
@@ -162,7 +226,7 @@ export function serializePersistedTurnIntent(intent: TurnIntent): PersistedTurnI
   if (intent.kind === "message") return { kind: "message" };
   const approvedWorkspaceRoot = normalizeApprovedWorkspaceRoot(intent.approvedWorkspaceRoot);
   if (intent.kind === "opencode.command") {
-    const command = intent.command;
+    const command = normalizeCommandFields(intent.command);
     return {
       kind: "opencode.command",
       command: {
@@ -199,20 +263,23 @@ export function parsePersistedTurnIntent(value: unknown): PersistedTurnIntent | 
     if (!record.command || typeof record.command !== "object") return null;
     const command = record.command as Record<string, unknown>;
     if (typeof command.name !== "string" || typeof command.text !== "string") return null;
+    const files = Array.isArray(command.files)
+      ? nonEmptyArray(command.files as SessionCommandRequest["files"])
+      : undefined;
+    const agents = Array.isArray(command.agents)
+      ? nonEmptyArray(command.agents as SessionCommandRequest["agents"])
+      : undefined;
+    const skills = Array.isArray(command.skills)
+      ? nonEmptyArray(command.skills as SessionCommandRequest["skills"])
+      : undefined;
     return {
       kind: "opencode.command",
       command: {
         name: command.name,
         text: command.text,
-        ...(Array.isArray(command.files)
-          ? { files: command.files as SessionCommandRequest["files"] }
-          : {}),
-        ...(Array.isArray(command.agents)
-          ? { agents: command.agents as SessionCommandRequest["agents"] }
-          : {}),
-        ...(Array.isArray(command.skills)
-          ? { skills: command.skills as SessionCommandRequest["skills"] }
-          : {}),
+        ...(files ? { files } : {}),
+        ...(agents ? { agents } : {}),
+        ...(skills ? { skills } : {}),
         ...(command.delivery === "steer" || command.delivery === "queue"
           ? { delivery: command.delivery }
           : {}),
@@ -246,7 +313,9 @@ function readOptionalContext(meta: Record<string, unknown>): PromptContext | und
 }
 
 function readOptionalAttachments(meta: Record<string, unknown>): ChatAttachment[] | undefined {
-  return Array.isArray(meta.attachments) ? (meta.attachments as ChatAttachment[]) : undefined;
+  return Array.isArray(meta.attachments)
+    ? nonEmptyArray(meta.attachments as ChatAttachment[])
+    : undefined;
 }
 
 function readOptionalTurnMode(
@@ -340,7 +409,10 @@ export function isTurnIntent(value: unknown): value is TurnIntent {
 }
 
 export function normalizeTurnIntent(input: SendMessageRequest | TurnIntent): TurnIntent {
-  return isTurnIntent(input) ? input : messageTurnIntent(input);
+  if (!isTurnIntent(input)) return messageTurnIntent(input);
+  if (input.kind === "message") return normalizeMessageIntent(input);
+  if (input.kind === "opencode.command") return normalizeCommandIntent(input);
+  return normalizeSkillIntent(input);
 }
 
 /**
@@ -350,7 +422,8 @@ export function normalizeTurnIntent(input: SendMessageRequest | TurnIntent): Tur
 export function parseTurnIntent(value: unknown): TurnIntent | null {
   if (!isTurnIntent(value)) return null;
   if (value.kind === "message") {
-    return { ...value, kind: "message", platform: normalizePlatform(value.platform) };
+    const { kind: _kind, ...rest } = value;
+    return messageTurnIntent({ ...rest, platform: normalizePlatform(value.platform) });
   }
   const approvedWorkspaceRoot = normalizeApprovedWorkspaceRoot(value.approvedWorkspaceRoot);
   if (value.kind === "opencode.command") {
