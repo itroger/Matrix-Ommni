@@ -98,6 +98,9 @@ jobs:
       - name: Lint (Biome)
         run: bun run lint
 
+      - name: Architecture constraints
+        run: bun run arch:check
+
       - name: Run tests
         run: bun run test
 

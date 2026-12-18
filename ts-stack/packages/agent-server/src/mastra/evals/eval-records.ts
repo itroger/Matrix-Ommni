@@ -1,23 +1,25 @@
 import type { Mastra } from "@mastra/core";
 import type { EvalAverages } from "@matrix-agent/shared-types";
 import { clamp01 } from "../scorers/scorers.ts";
-import type { EvalRunRecord } from "./eval-types.ts";
+import type { MatrixEvalRunRecord } from "./eval-types.ts";
 
 export const MAX_EVAL_RECORDS = 100;
 export const MATRIX_TURN_EVAL_SCORER_ID = "matrix-eval-turn";
 
-export function computeEvalAverages(records: EvalRunRecord[]): EvalAverages {
+export function computeEvalAverages(records: MatrixEvalRunRecord[]): EvalAverages {
   if (records.length === 0) {
     return { relevancy: 0, completeness: 0, safety: 0, overall: 0 };
   }
 
-  const avgRequired = (getter: (r: EvalRunRecord) => number) => {
+  const avgRequired = (getter: (r: MatrixEvalRunRecord) => number) => {
     let sum = 0;
     for (const r of records) sum += getter(r);
     return clamp01(sum / records.length);
   };
 
-  const avgOptional = (getter: (r: EvalRunRecord) => number | undefined): number | undefined => {
+  const avgOptional = (
+    getter: (r: MatrixEvalRunRecord) => number | undefined,
+  ): number | undefined => {
     let sum = 0;
     let count = 0;
     for (const r of records) {
@@ -58,7 +60,7 @@ export function computeEvalAverages(records: EvalRunRecord[]): EvalAverages {
  */
 export async function persistEvalRecordToMastraStore(
   mastra: Mastra | undefined,
-  record: EvalRunRecord,
+  record: MatrixEvalRunRecord,
 ): Promise<void> {
   if (!mastra) return;
   try {
@@ -98,7 +100,7 @@ export async function persistEvalRecordToMastraStore(
 export async function loadPersistedEvalRecords(
   mastra: Mastra | undefined,
   limit: number,
-): Promise<EvalRunRecord[]> {
+): Promise<MatrixEvalRunRecord[]> {
   if (!mastra) return [];
   try {
     const scoresStore = await mastra.getStorage()?.getStore("scores");
@@ -108,9 +110,9 @@ export async function loadPersistedEvalRecords(
       pagination: { page: 0, perPage: Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS) },
     });
     const scores = Array.isArray(res?.scores) ? res.scores : [];
-    const parsed: EvalRunRecord[] = [];
+    const parsed: MatrixEvalRunRecord[] = [];
     for (const row of scores) {
-      const meta = (row as { metadata?: { matrixEvalRecord?: EvalRunRecord } }).metadata;
+      const meta = (row as { metadata?: { matrixEvalRecord?: MatrixEvalRunRecord } }).metadata;
       if (meta?.matrixEvalRecord && typeof meta.matrixEvalRecord.id === "string") {
         parsed.push(meta.matrixEvalRecord);
       }

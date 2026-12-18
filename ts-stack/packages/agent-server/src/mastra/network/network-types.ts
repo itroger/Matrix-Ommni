@@ -1,5 +1,5 @@
 import type { ModelRouter } from "@matrix-agent/core-infra";
-import type { EvalRunRecord, MatrixEvalsEngine } from "../evals/mastra-evals.ts";
+import type { MatrixEvalRunRecord, MatrixEvalsEngine } from "../evals/mastra-evals.ts";
 import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
@@ -12,14 +12,14 @@ export interface AgentNetworkDeps {
   evalsEngine: MatrixEvalsEngine;
 }
 
-export interface SpecialistAgentInfo {
+export interface MatrixSpecialistAgentInfo {
   id: string;
   name: string;
   role: string;
   capabilities: string[];
 }
 
-export interface AgentNetworkRunResult {
+export interface MatrixAgentNetworkRunResult {
   networkName: string;
   traceId: string;
   modelId: string;
@@ -28,19 +28,19 @@ export interface AgentNetworkRunResult {
   delegatedAgents: string[];
   interactionHistory: Record<string, Array<{ input: string; output: string; timestamp: string }>>;
   interactionSummary: string;
-  evaluation: EvalRunRecord;
+  evaluation: MatrixEvalRunRecord;
 }
 
 export const NETWORK_NAME = "matrix-collaborative-network";
 
-export function listNetworkSpecialists(): SpecialistAgentInfo[] {
+export function listNetworkSpecialists(): MatrixSpecialistAgentInfo[] {
   return NETWORK_SPECIALISTS.map((specialist) => ({
     ...specialist,
     capabilities: [...specialist.capabilities],
   }));
 }
 
-export const NETWORK_SPECIALISTS: readonly SpecialistAgentInfo[] = [
+export const NETWORK_SPECIALISTS: readonly MatrixSpecialistAgentInfo[] = [
   {
     id: "research-agent",
     name: "Research Agent",

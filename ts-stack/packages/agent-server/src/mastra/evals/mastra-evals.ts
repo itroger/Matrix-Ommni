@@ -54,18 +54,18 @@ import {
   persistEvalRecordToMastraStore,
 } from "./eval-records.ts";
 import type {
-  EvalRunRecord,
-  EvalSummary,
   EvaluateDatasetParams,
   EvaluateTurnParams,
+  MatrixEvalRunRecord,
+  MatrixEvalSummary,
   MatrixEvalsEngineOptions,
 } from "./eval-types.ts";
 
 export type {
-  EvalRunRecord,
-  EvalSummary,
   EvaluateDatasetParams,
   EvaluateTurnParams,
+  MatrixEvalRunRecord,
+  MatrixEvalSummary,
   MatrixEvalsEngineOptions,
 } from "./eval-types.ts";
 export {
@@ -97,7 +97,7 @@ export class MatrixEvalsEngine {
   private readonly explicitJudgeModel?: MastraModelConfig;
   private readonly defaultMetrics?: EvalMetricName[];
   private mastra?: Mastra;
-  private readonly records: EvalRunRecord[] = [];
+  private readonly records: MatrixEvalRunRecord[] = [];
   private cachedScorersList?: RegisteredScorerInfo[];
   private readonly completenessScorer = createCompletenessScorer();
   private readonly defaultToneScorer = createToneScorer();
@@ -226,7 +226,7 @@ export class MatrixEvalsEngine {
     }
   }
 
-  async evaluateTurn(params: EvaluateTurnParams): Promise<EvalRunRecord> {
+  async evaluateTurn(params: EvaluateTurnParams): Promise<MatrixEvalRunRecord> {
     const judge = this.resolveJudge();
     const contextSnippets = splitContextSnippets(params.context);
     const hasContext = contextSnippets.length > 0;
@@ -470,7 +470,7 @@ export class MatrixEvalsEngine {
         ? clamp01(overallParts.reduce((a, b) => a + b, 0) / overallParts.length)
         : 0;
 
-    const record: EvalRunRecord = {
+    const record: MatrixEvalRunRecord = {
       id: crypto.randomUUID(),
       source: params.source,
       sessionId: params.sessionId,
@@ -601,7 +601,7 @@ export class MatrixEvalsEngine {
 
     const completedRecords = results
       .filter(
-        (r): r is EvalBatchItemResult & { evaluation: EvalRunRecord } =>
+        (r): r is EvalBatchItemResult & { evaluation: MatrixEvalRunRecord } =>
           r.status === "completed" && Boolean(r.evaluation),
       )
       .map((r) => r.evaluation);
@@ -858,7 +858,7 @@ export class MatrixEvalsEngine {
     };
   }
 
-  async getSummary(limit = 30): Promise<EvalSummary> {
+  async getSummary(limit = 30): Promise<MatrixEvalSummary> {
     const clampedLimit = Math.min(Math.max(limit, 1), MAX_EVAL_RECORDS);
     const combined = this.mastra
       ? await loadPersistedEvalRecords(this.mastra, MAX_EVAL_RECORDS)

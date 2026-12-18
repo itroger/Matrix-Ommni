@@ -33,6 +33,7 @@
     "contracts:generate": "cd .. && bun contracts/codegen/generate.ts",
     "contracts:check": "cd .. && bun contracts/codegen/generate.ts --check",
     "mastra:compat": "bun run scripts/audit-mastra-compat.ts",
+    "arch:check": "bun run scripts/check-architecture.ts",
     "db:generate": "bun run --cwd packages/core-infra db:generate",
     "db:push": "bun run --cwd packages/core-infra db:push",
     "db:migrate": "bun run --cwd packages/core-infra db:migrate",

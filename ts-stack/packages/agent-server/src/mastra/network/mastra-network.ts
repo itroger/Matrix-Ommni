@@ -11,14 +11,14 @@ import {
 } from "./network-suite.ts";
 import {
   type AgentNetworkDeps,
-  type AgentNetworkRunResult,
+  type MatrixAgentNetworkRunResult,
   NETWORK_NAME,
 } from "./network-types.ts";
 
 export type {
   AgentNetworkDeps,
-  AgentNetworkRunResult,
-  SpecialistAgentInfo,
+  MatrixAgentNetworkRunResult,
+  MatrixSpecialistAgentInfo,
 } from "./network-types.ts";
 
 /**
@@ -41,7 +41,10 @@ export class MatrixAgentNetworkEngine {
     this.agents = createMatrixNetworkSuite(deps);
   }
 
-  async runTask(params: { task: string; modelTier?: ModelTier }): Promise<AgentNetworkRunResult> {
+  async runTask(params: {
+    task: string;
+    modelTier?: ModelTier;
+  }): Promise<MatrixAgentNetworkRunResult> {
     const tier: ModelTier = params.modelTier ?? DEFAULT_MODEL_TIER;
     const resolved = this.deps.modelRouter.resolve(tier, "chat");
     const requestContext = createNetworkRequestContext(resolved, tier);

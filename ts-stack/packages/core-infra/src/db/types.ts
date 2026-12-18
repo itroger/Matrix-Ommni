@@ -32,7 +32,4 @@ export interface RagChunkWithEmbedding extends RagSearchResult {
   embedding: number[];
 }
 
-export interface RagStats {
-  documentCount: number;
-  chunkCount: number;
-}
+export type { RagStats } from "@matrix-agent/shared-types";

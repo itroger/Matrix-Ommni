@@ -11,7 +11,7 @@ import type { TranscriptPart } from "@matrix-agent/shared-types";
 
 export type NativeTheme = "light" | "dark";
 
-export interface TokenUsage {
+export interface WireTokenUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -43,7 +43,7 @@ export interface ChatMessage {
   /** Owning transcript entry id — the target for intents like regenerate. */
   turnId?: string;
   /** Token usage reported when the turn completed (cloud models). */
-  usage?: TokenUsage;
+  usage?: WireTokenUsage;
   /** Turn-level error text shown as a failure banner. */
   error?: string;
   /** True when sending this optimistic user message failed. */

@@ -9,7 +9,7 @@ import type {
 } from "@matrix-agent/shared-types";
 import type { MetricResult } from "../scorers/scorers.ts";
 
-export interface EvalRunRecord {
+export interface MatrixEvalRunRecord {
   id: string;
   source: "chat" | "network" | "manual" | "batch";
   sessionId?: string;
@@ -32,10 +32,10 @@ export interface EvalRunRecord {
   createdAt: string;
 }
 
-export interface EvalSummary {
+export interface MatrixEvalSummary {
   totalRuns: number;
   averages: EvalAverages;
-  recent: EvalRunRecord[];
+  recent: MatrixEvalRunRecord[];
 }
 
 export interface EvaluateTurnParams {

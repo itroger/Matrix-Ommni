@@ -25,7 +25,7 @@ export const ResumeWorkflowRequestSchema = z.object({
 });
 export type ResumeWorkflowRequest = z.infer<typeof ResumeWorkflowRequestSchema>;
 
-export const RagIngestRequestSchema = GeneratedRagIngestRequestSchema.refine(
+export const RefinedRagIngestRequestSchema = GeneratedRagIngestRequestSchema.refine(
   (data) => Boolean(data.path?.trim()) || Boolean(data.content?.trim()),
   {
     message: "Provide either `path` (file or directory) or `content` (raw text) to ingest.",
@@ -35,4 +35,4 @@ export const RagIngestRequestSchema = GeneratedRagIngestRequestSchema.refine(
     data.overlap === undefined || data.chunkSize === undefined || data.overlap < data.chunkSize,
   { message: "`overlap` must be smaller than `chunkSize`" },
 );
-export type RagIngestRequest = z.infer<typeof RagIngestRequestSchema>;
+export type RefinedRagIngestRequest = z.infer<typeof RefinedRagIngestRequestSchema>;

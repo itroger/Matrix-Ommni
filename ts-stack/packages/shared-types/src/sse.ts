@@ -40,6 +40,6 @@ const sseEventBranches = OMNI_SSE_EVENT_BRANCH_SCHEMAS.map((branch) =>
   branch.shape.type.value === "message.completed" ? MessageCompletedEventClampedSchema : branch,
 ) as unknown as Mutable<SwapMessageCompleted<typeof OMNI_SSE_EVENT_BRANCH_SCHEMAS>>;
 
-export const OmniSSEEventSchema = z.discriminatedUnion("type", sseEventBranches);
-export type OmniSSEEvent = z.infer<typeof OmniSSEEventSchema>;
-export type OmniSSEEventType = OmniSSEEvent["type"];
+export const ClampedOmniSSEEventSchema = z.discriminatedUnion("type", sseEventBranches);
+export type ClampedOmniSSEEvent = z.infer<typeof ClampedOmniSSEEventSchema>;
+export type ClampedOmniSSEEventType = ClampedOmniSSEEvent["type"];

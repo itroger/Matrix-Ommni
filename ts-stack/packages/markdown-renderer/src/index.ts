@@ -81,5 +81,5 @@ export type {
   NativeCommand,
   NativeEventMap,
   NativeTheme,
-  TokenUsage,
+  WireTokenUsage as TokenUsage,
 } from "./wire.ts";

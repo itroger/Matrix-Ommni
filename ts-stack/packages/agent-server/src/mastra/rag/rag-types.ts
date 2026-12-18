@@ -9,6 +9,7 @@ import type {
 } from "@matrix-agent/core-infra";
 import type {
   ModelTier,
+  RagDocType,
   RagExtractConfig,
   RagQueryMode,
   RagRerankWeights,
@@ -24,7 +25,7 @@ export const DEFAULT_RERANK_WEIGHTS: Required<RagRerankWeights> = {
   position: 0.15,
 };
 
-export type RagDocType = "markdown" | "text" | "json" | "html";
+export type { RagDocType };
 
 export type RagExtractInput = boolean | RagExtractConfig;
 
