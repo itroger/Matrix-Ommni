@@ -22,26 +22,6 @@ export function mapRagDocumentRow(row: RagDocumentRow): RagDocument {
   };
 }
 
-/**
- * Creates the `rag_documents` catalog table if missing. Chunk vectors live in
- * `@mastra/pg` `PgVector` (`MatrixPgVector`), not in a custom `rag_chunks` table.
- */
-export async function ensureRagSchema(db: MatrixDb): Promise<void> {
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS rag_documents (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      source TEXT NOT NULL UNIQUE,
-      title TEXT NOT NULL,
-      doc_type TEXT NOT NULL DEFAULT 'text',
-      content_hash TEXT NOT NULL,
-      chunk_count INTEGER NOT NULL DEFAULT 0,
-      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-  `);
-}
-
 export async function getRagDocumentBySource(
   db: MatrixDb,
   source: string,

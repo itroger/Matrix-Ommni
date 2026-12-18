@@ -11,6 +11,8 @@ import { Pool } from "pg";
 //   psql -d omni_agent_ci -f infra/postgres/001_init.sql
 //   bun test packages/agent-server/tests/pgvector-integration.test.ts
 //
+// The test suite itself applies the versioned Drizzle business migrations.
+//
 // CI provisions the database and runs this file on every push/PR. Locally,
 // `bun run up` (start-all.sh) brings up the same PostgreSQL 19 + pgvector
 // instance the dev server uses.
@@ -23,9 +25,10 @@ describe.skipIf(!enabled)("MatrixPostgresStore against a live PostgreSQL + pgvec
   let pool: Pool;
   let store: MatrixPostgresStore;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     pool = new Pool({ connectionString: DATABASE_URL, max: 5 });
     store = new MatrixPostgresStore(DATABASE_URL, undefined, pool);
+    await store.migrate();
   });
 
   afterAll(async () => {

@@ -13,6 +13,7 @@ import type {
 import { sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { createDb, type MatrixDb } from "../db/client.ts";
+import { migrateMatrixDatabase } from "../db/migrate.ts";
 import { EmbeddingProvider } from "./embedding-provider.ts";
 import {
   createApprovalRequest as createApprovalRequestRow,
@@ -21,7 +22,6 @@ import {
   resolveApprovalRequest as resolveApprovalRequestRow,
 } from "./pgvector-approvals.ts";
 import {
-  ensurePushSchema as ensurePushSchemaRows,
   listPushDevices as listPushDeviceRows,
   type PushDevice,
   type UpsertPushDeviceInput,
@@ -29,7 +29,6 @@ import {
 } from "./pgvector-push.ts";
 import {
   deleteRagDocument as deleteRagDocumentRow,
-  ensureRagSchema as ensureRagSchemaRows,
   getRagDocumentBySource as getRagDocumentBySourceRow,
   getRagStats as getRagStatsRows,
   listRagDocuments as listRagDocumentRows,
@@ -83,8 +82,7 @@ export class MatrixPostgresStore {
   private readonly pool: Pool;
   private readonly db: MatrixDb;
   public readonly embedder: EmbeddingProvider;
-  private ragSchemaReady = false;
-  private pushSchemaReady = false;
+  private migratePromise?: Promise<void>;
 
   constructor(databaseUrl: string, embedder = new EmbeddingProvider(), pool?: Pool) {
     this.embedder = embedder;
@@ -110,6 +108,20 @@ export class MatrixPostgresStore {
 
   getDb(): MatrixDb {
     return this.db;
+  }
+
+  /**
+   * Applies pending versioned Drizzle migrations for Matrix business tables.
+   * Safe to call repeatedly; failures are retried on the next call.
+   */
+  async migrate(): Promise<void> {
+    if (!this.migratePromise) {
+      this.migratePromise = migrateMatrixDatabase(this.db).catch((err) => {
+        this.migratePromise = undefined;
+        throw err;
+      });
+    }
+    await this.migratePromise;
   }
 
   async healthCheck(): Promise<{ ok: boolean; error?: string }> {
@@ -273,19 +285,16 @@ export class MatrixPostgresStore {
   // APNs Push Devices
   // ---------------------------------------------------------------------------
 
+  /** Backward-compatible alias for applying versioned business migrations. */
   async ensurePushSchema(): Promise<void> {
-    if (this.pushSchemaReady) return;
-    await ensurePushSchemaRows(this.db);
-    this.pushSchemaReady = true;
+    await this.migrate();
   }
 
   async upsertPushDevice(input: UpsertPushDeviceInput): Promise<PushDevice> {
-    await this.ensurePushSchema();
     return upsertPushDeviceRow(this.db, input);
   }
 
   async listPushDevices(): Promise<PushDevice[]> {
-    await this.ensurePushSchema();
     return listPushDeviceRows(this.db);
   }
 
@@ -293,14 +302,12 @@ export class MatrixPostgresStore {
   // RAG Document Catalog (chunk vectors live in `@mastra/pg` `PgVector`)
   // ---------------------------------------------------------------------------
 
+  /** Backward-compatible alias for applying versioned business migrations. */
   async ensureRagSchema(): Promise<void> {
-    if (this.ragSchemaReady) return;
-    await ensureRagSchemaRows(this.db);
-    this.ragSchemaReady = true;
+    await this.migrate();
   }
 
   async getRagDocumentBySource(source: string): Promise<RagDocument | null> {
-    await this.ensureRagSchema();
     return getRagDocumentBySourceRow(this.db, source);
   }
 
@@ -312,22 +319,18 @@ export class MatrixPostgresStore {
     chunkCount: number;
     metadata?: Record<string, unknown>;
   }): Promise<RagDocument> {
-    await this.ensureRagSchema();
     return upsertRagDocumentRow(this.db, input);
   }
 
   async listRagDocuments(limit = 100): Promise<RagDocument[]> {
-    await this.ensureRagSchema();
     return listRagDocumentRows(this.db, limit);
   }
 
   async deleteRagDocument(idOrSource: string): Promise<boolean> {
-    await this.ensureRagSchema();
     return deleteRagDocumentRow(this.db, idOrSource);
   }
 
   async getRagStats(): Promise<RagStats> {
-    await this.ensureRagSchema();
     return getRagStatsRows(this.db);
   }
 }

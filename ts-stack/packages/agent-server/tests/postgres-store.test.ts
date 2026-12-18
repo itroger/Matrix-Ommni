@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { MatrixPostgresStore } from "@matrix-agent/core-infra";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { MATRIX_MIGRATIONS_FOLDER, MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { Pool } from "pg";
 
 interface QueryCall {
@@ -254,12 +256,7 @@ describe("MatrixPostgresStore (Drizzle ORM) row mapping and SQL contract", () =>
 
   test("upsertPushDevice preserves liveActivityToken when omitted and updates when provided", async () => {
     const deviceRow = ["ios", "deadbeef", "live-1", NOW];
-    const pool = new FakePool((call) => {
-      if (call.text.includes("CREATE TABLE IF NOT EXISTS push_devices")) {
-        return { rows: [] };
-      }
-      return { rows: [deviceRow] };
-    });
+    const pool = new FakePool(() => ({ rows: [deviceRow] }));
     const store = storeWith(pool);
 
     const device = await store.upsertPushDevice({
@@ -272,7 +269,7 @@ describe("MatrixPostgresStore (Drizzle ORM) row mapping and SQL contract", () =>
       liveActivityToken: "live-1",
       updatedAt: NOW,
     });
-    const upsertWithoutLive = pool.calls[1]!;
+    const upsertWithoutLive = pool.calls[0]!;
     expect(upsertWithoutLive.text).toContain('insert into "push_devices"');
     expect(upsertWithoutLive.text).toContain("on conflict");
     expect(upsertWithoutLive.text).not.toContain('"live_activity_token" =');
@@ -282,8 +279,79 @@ describe("MatrixPostgresStore (Drizzle ORM) row mapping and SQL contract", () =>
       deviceToken: "deadbeef",
       liveActivityToken: null,
     });
-    const upsertWithNullLive = pool.calls[2]!;
+    const upsertWithNullLive = pool.calls[1]!;
     expect(upsertWithNullLive.text).toContain('"live_activity_token" =');
+  });
+
+  test("business queries do not run hand-written DDL for push_devices or rag_documents", async () => {
+    const ragRow = [
+      "rag-1",
+      "docs/readme.md",
+      "README",
+      "text",
+      "hash-1",
+      2,
+      { imported: true },
+      NOW,
+      NOW,
+    ];
+    const deviceRow = ["ios", "deadbeef", "live-1", NOW];
+    const pool = new FakePool((call) => {
+      if (call.text.includes('from "rag_documents"')) return { rows: [ragRow] };
+      if (call.text.includes('from "push_devices"')) return { rows: [deviceRow] };
+      return { rows: [] };
+    });
+    const store = storeWith(pool);
+
+    const docs = await store.listRagDocuments();
+    expect(docs[0]?.source).toBe("docs/readme.md");
+    const devices = await store.listPushDevices();
+    expect(devices[0]?.deviceToken).toBe("deadbeef");
+
+    expect(pool.calls.some((call) => /CREATE\s+TABLE/i.test(call.text))).toBe(false);
+  });
+
+  test("versioned Drizzle migration is the sole complete DDL source for Matrix tables", () => {
+    const sqlFiles = readdirSync(MATRIX_MIGRATIONS_FOLDER).filter((name) => name.endsWith(".sql"));
+    expect(sqlFiles.length).toBeGreaterThan(0);
+    const sql = sqlFiles
+      .sort()
+      .map((name) => readFileSync(join(MATRIX_MIGRATIONS_FOLDER, name), "utf8"))
+      .join("\n");
+
+    for (const table of [
+      "sessions",
+      "messages",
+      "approval_requests",
+      "rag_documents",
+      "push_devices",
+    ]) {
+      expect(sql).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
+    }
+    for (const indexName of [
+      "idx_sessions_updated_at",
+      "idx_sessions_mode_updated",
+      "idx_messages_session_created",
+      "idx_messages_session_created_id",
+      "idx_messages_pending_turns",
+      "idx_messages_session_client_request",
+      "idx_approval_requests_status",
+      "idx_approval_requests_session_id",
+      "idx_rag_documents_updated_at",
+      "idx_push_devices_device_token",
+    ]) {
+      expect(sql).toContain(indexName);
+    }
+    expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "idx_messages_session_client_request"/);
+    expect(sql).toContain('UNIQUE("source")');
+    expect(sql).toContain("messages_role_check");
+    expect(sql).toContain("push_devices_platform_check");
+    expect(sql).toContain("FOREIGN KEY (session_id) REFERENCES");
+    // Must never define or alter Mastra-owned storage tables.
+    expect(sql).not.toMatch(/\b(?:ALTER|DROP)\s+TABLE\s+"?(?:mastra_|ai_|workflow_|eval_)/i);
+    expect(sql).not.toMatch(
+      /CREATE\s+TABLE\s+(?:"|IF NOT EXISTS\s+"?)?(?:mastra_|ai_|workflow_|eval_)/i,
+    );
   });
 
   test("healthCheck reports failures without throwing and close ends the pool", async () => {

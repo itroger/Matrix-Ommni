@@ -69,6 +69,16 @@ export const messages = pgTable(
   },
   (table) => [
     index("idx_messages_session_created").on(table.sessionId, table.createdAt.asc()),
+    index("idx_messages_session_created_id").on(
+      table.sessionId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    index("idx_messages_pending_turns")
+      .on(table.createdAt.asc(), table.id.asc())
+      .where(
+        sql`${table.role} = 'user' AND (${table.metadata}->>'turnState') IN ('queued', 'running')`,
+      ),
     uniqueIndex("idx_messages_session_client_request")
       .on(table.sessionId, sql`(${table.metadata}->>'clientRequestId')`)
       .where(sql`${table.role} = 'user' AND ${table.metadata} ? 'clientRequestId'`),
@@ -145,6 +155,7 @@ export const pushDevices = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.platform, table.deviceToken] }),
+    index("idx_push_devices_device_token").on(table.deviceToken),
     check("push_devices_platform_check", sql`${table.platform} IN ('cli', 'web', 'macos', 'ios')`),
   ],
 );

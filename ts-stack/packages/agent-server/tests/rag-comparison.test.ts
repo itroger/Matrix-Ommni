@@ -284,7 +284,7 @@ describe.skipIf(!pgEnabled)("RAG comparison against isolated PostgreSQL + pgvect
     const { MatrixPostgresStore } = await import("@matrix-agent/core-infra");
     pool = new Pool({ connectionString: DATABASE_URL, max: 6 });
     store = new MatrixPostgresStore(DATABASE_URL, undefined, pool);
-    await store.ensureRagSchema?.();
+    await store.migrate();
     vector = createMatrixPgVector({ DATABASE_URL });
 
     const embedder = new EmbeddingProvider({ EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "" });

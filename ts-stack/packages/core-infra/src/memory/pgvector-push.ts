@@ -16,29 +16,6 @@ function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
-/**
- * Creates the APNs push-device registry table if missing. Callers are
- * expected to cache the result (idempotent DDL, safe to re-run).
- *
- * Rows are keyed by (platform, device_token): the latest registration wins,
- * so a device rotating its APNs token simply re-registers.
- */
-const ensuredPushDbs = new WeakSet<MatrixDb>();
-
-export async function ensurePushSchema(db: MatrixDb): Promise<void> {
-  if (ensuredPushDbs.has(db)) return;
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS push_devices (
-      platform TEXT NOT NULL CHECK (platform IN ('cli', 'web', 'macos', 'ios')),
-      device_token TEXT NOT NULL,
-      live_activity_token TEXT,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (platform, device_token)
-    );
-  `);
-  ensuredPushDbs.add(db);
-}
-
 export interface UpsertPushDeviceInput {
   platform: ClientPlatform;
   deviceToken: string;
@@ -53,7 +30,6 @@ export async function upsertPushDevice(
   db: MatrixDb,
   input: UpsertPushDeviceInput,
 ): Promise<PushDevice> {
-  await ensurePushSchema(db);
   const liveActivityProvided = input.liveActivityToken !== undefined;
   const [row] = await db
     .insert(pushDevices)
@@ -75,13 +51,11 @@ export async function upsertPushDevice(
 }
 
 export async function listPushDevices(db: MatrixDb): Promise<PushDevice[]> {
-  await ensurePushSchema(db);
   const rows = await db.select().from(pushDevices);
   return rows.map((row) => mapPushDeviceRow(row));
 }
 
 export async function deletePushDevice(db: MatrixDb, deviceToken: string): Promise<void> {
-  await ensurePushSchema(db);
   await db.delete(pushDevices).where(eq(pushDevices.deviceToken, deviceToken));
 }
 

@@ -7,6 +7,16 @@ import {
 
 const runtime = createAgentServer();
 await runtime.ready;
+try {
+  // Matrix business tables are defined solely by the Drizzle schema and its
+  // versioned migrations. Existing databases upgrade in place; fresh ones
+  // initialize before pending-turn recovery runs.
+  await runtime.store.migrate();
+} catch (err) {
+  console.warn(
+    `[Matrix Agent] Business schema migration failed: ${err instanceof Error ? err.message : String(err)}`,
+  );
+}
 void runtime.turns
   .recoverPendingTurns()
   .then(({ recoveredQueued, markedInterrupted }) => {

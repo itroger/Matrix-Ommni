@@ -69,7 +69,7 @@
 │   ├── macOS-App/                  # 主窗口 + NSPanel 悬浮窗 + .app 产物 (dist/Matrix Agent.app)
 │   └── iOS-App/                    # 语音输入、锁屏审批通知、ActivityKit 灵动岛
 └── infra/
-    ├── postgres/001_init.sql       # PostgreSQL 19 + pgvector 初始化脚本
+    ├── postgres/001_init.sql       # PostgreSQL 19 + pgvector 扩展引导（业务表由 Drizzle migration 管理）
     ├── launchd/                    # macOS launchd 后台守护配置
     └── scripts/                    # 环境引导、全栈启停、服务端重启、macOS .app 打包脚本
 ```
@@ -90,11 +90,12 @@
 # 配置环境变量（填写 DATABASE_URL、DEEPSEEK_API_KEY 等）
 cp .env.example .env
 
-# 初始化 PostgreSQL 19 + pgvector 表结构
-psql "$DATABASE_URL" -f infra/postgres/001_init.sql
-
 # 安装 TypeScript Monorepo 依赖
 cd ts-stack && bun install
+
+# 初始化 PostgreSQL 19 + pgvector 扩展，并应用 Matrix 业务表版本化 migration
+psql "$DATABASE_URL" -f ../infra/postgres/001_init.sql
+bun run --cwd packages/core-infra db:migrate
 ```
 
 ### 安全默认值

@@ -54,12 +54,11 @@ if ! psql -lqt | cut -d \| -f 1 | grep -qw omni_agent; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-echo "[3/4] Applying 001_init.sql..."
+REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+echo "[3/4] Applying PostgreSQL extension bootstrap..."
 psql -d omni_agent -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/../postgres/001_init.sql"
-echo "[3/4] Applying incremental migrations..."
-for migration in \
-  "$SCRIPT_DIR/../postgres/002_phase3_perf_indexes.sql" \
-  "$SCRIPT_DIR/../postgres/003_message_client_request_id_unique.sql"; do
+echo "[3/4] Applying versioned Matrix business migrations from Drizzle..."
+for migration in "$REPO_DIR"/ts-stack/packages/core-infra/drizzle/*.sql; do
   if [ -f "$migration" ]; then
     psql -d omni_agent -v ON_ERROR_STOP=1 -f "$migration"
   fi

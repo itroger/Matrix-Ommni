@@ -1,104 +1,17 @@
 -- ============================================================================
--- Matrix Agent PostgreSQL 19 + pgvector Initialization Schema
--- Cross-device session mapping + unified timeline + approval audit log
+-- Matrix Agent PostgreSQL 19 + pgvector extension bootstrap
 --
--- NOTE: Long-term memory / workflow snapshots / eval runs / telemetry spans are
--- owned by `@mastra/pg` `PostgresStore` (@mastra/memory) and are NOT created
--- here. Only business tables live in this file.
+-- Matrix business tables (`sessions`, `messages`, `approval_requests`,
+-- `rag_documents`, `push_devices`) are defined ONLY by the Drizzle schema in
+-- `ts-stack/packages/core-infra/src/db/schema.ts` and the versioned migrations
+-- in `ts-stack/packages/core-infra/drizzle/`.
+--
+-- Apply business migrations with:
+--   bun run --cwd ts-stack/packages/core-infra db:migrate
+--
+-- Mastra-owned tables are created and managed by `@mastra/pg` and are never
+-- defined here.
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "vector";
-
--- 1. Cross-device session mapping table (bridges Mastra thread <-> OpenCode V2 session)
-CREATE TABLE IF NOT EXISTS sessions (
-    id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    mode                TEXT NOT NULL CHECK (mode IN ('chat', 'code')) DEFAULT 'chat',
-    title               TEXT NOT NULL DEFAULT 'New Session',
-    workspace_path      TEXT,
-    mastra_thread_id    TEXT,
-    opencode_session_id TEXT,
-    model_tier          TEXT NOT NULL CHECK (model_tier IN ('local', 'cloud-fast')) DEFAULT 'local',
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_updated_at ON sessions (updated_at DESC);
-
--- 2. Unified conversation timeline across Chat Mode and Code Mode
-CREATE TABLE IF NOT EXISTS messages (
-    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    session_id  UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    role        TEXT NOT NULL CHECK (role IN ('system', 'user', 'assistant', 'tool')),
-    mode        TEXT NOT NULL CHECK (mode IN ('chat', 'code')),
-    platform    TEXT CHECK (platform IN ('cli', 'web', 'macos', 'ios')),
-    content     TEXT NOT NULL,
-    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages (session_id, created_at ASC);
-
--- 3. High-risk tool approval suspension & audit log
-CREATE TABLE IF NOT EXISTS approval_requests (
-    id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    session_id          UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    engine              TEXT NOT NULL CHECK (engine IN ('mastra', 'opencode')),
-    tool_name           TEXT NOT NULL,
-    risk_level          TEXT NOT NULL CHECK (risk_level IN ('low', 'medium', 'high', 'critical')),
-    summary             TEXT NOT NULL,
-    payload             JSONB NOT NULL DEFAULT '{}'::jsonb,
-    status              TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'expired')) DEFAULT 'pending',
-    decided_by_platform TEXT CHECK (decided_by_platform IN ('cli', 'web', 'macos', 'ios')),
-    reason              TEXT,
-    expires_at          TIMESTAMPTZ,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    decided_at          TIMESTAMPTZ
-);
-
-CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests (status, created_at DESC);
--- FK lookup index: approval audit history per session (cascade delete path).
-CREATE INDEX IF NOT EXISTS idx_approval_requests_session_id ON approval_requests (session_id);
-
--- 4. RAG knowledge base document catalog. Chunk embeddings live in the
---    `@mastra/pg` `matrix_rag_chunks` vector index, not in a local table.
-CREATE TABLE IF NOT EXISTS rag_documents (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source        TEXT NOT NULL UNIQUE,
-    title         TEXT NOT NULL,
-    doc_type      TEXT NOT NULL DEFAULT 'text',
-    content_hash  TEXT NOT NULL,
-    chunk_count   INTEGER NOT NULL DEFAULT 0,
-    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- 5. APNs push-device registry, mirrors `ensurePushSchema()`.
-CREATE TABLE IF NOT EXISTS push_devices (
-    platform              TEXT NOT NULL CHECK (platform IN ('cli', 'web', 'macos', 'ios')),
-    device_token          TEXT NOT NULL,
-    live_activity_token   TEXT,
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (platform, device_token)
-);
-
--- Long-term memory, workflow snapshots, eval runs, telemetry spans, and all
--- other Mastra storage domains are owned by `@mastra/pg` `PostgresStore`
--- (see ts-stack/packages/agent-server/src/memory/mastra-memory.ts) and are
--- intentionally NOT duplicated as hand-rolled tables here.
-
--- Auto-update updated_at trigger on sessions
-CREATE OR REPLACE FUNCTION set_updated_at()
-RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at = NOW();
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_sessions_updated_at ON sessions;
-CREATE TRIGGER trg_sessions_updated_at
-    BEFORE UPDATE ON sessions
-    FOR EACH ROW
-    EXECUTE FUNCTION set_updated_at();
