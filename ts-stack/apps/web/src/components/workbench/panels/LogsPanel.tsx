@@ -51,6 +51,7 @@ export function LogsPanel({ client }: { client: OmniClient }) {
   // Follow mode: keep the viewport pinned to the newest lines.
   useEffect(() => {
     const el = preRef.current;
+    void tail?.content;
     if (el) el.scrollTop = el.scrollHeight;
   }, [tail?.content]);
 

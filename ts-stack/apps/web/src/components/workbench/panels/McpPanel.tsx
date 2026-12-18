@@ -46,11 +46,10 @@ export function McpPanel({
     }
     return key;
   });
-  const toolUsage = useMemo(
-    () => aggregateToolUsage(useOmniWorkbenchStore.getState().transcript),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [toolUsageKey],
-  );
+  const toolUsage = useMemo(() => {
+    void toolUsageKey;
+    return aggregateToolUsage(useOmniWorkbenchStore.getState().transcript);
+  }, [toolUsageKey]);
   void mode;
 
   return (

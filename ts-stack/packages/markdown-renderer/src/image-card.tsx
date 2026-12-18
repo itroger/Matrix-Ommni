@@ -52,6 +52,7 @@ export function ImageGenerationCard({ tool }: { tool: ToolLike }) {
       : "";
 
   useEffect(() => {
+    void image?.dataUrl;
     setLoaded(false);
     setLoadFailed(false);
   }, [image?.dataUrl]);
