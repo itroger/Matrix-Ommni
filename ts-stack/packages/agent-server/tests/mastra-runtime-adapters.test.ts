@@ -9,6 +9,8 @@ import {
   createTurnRequestContext,
   createTypedRequestContext,
 } from "../src/mastra/context/turn-context.ts";
+import type { MatrixMCPHub } from "../src/mastra/mcp/mastra-mcp.ts";
+import type { MatrixMemoryEngine } from "../src/mastra/memory/mastra-memory.ts";
 import { persistAndCompleteOpenCodeMessage } from "../src/opencode/execution/persist-turn.ts";
 import { MemoryBridge } from "../src/opencode/session/memory-bridge.ts";
 
@@ -56,6 +58,41 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     expect(pupCtx.get("enableTools")).toBe(false);
     expect(pupCtx.get("codeWorkspace")).toBeUndefined();
   });
+
+  for (const stopped of [false, true]) {
+    it(`handles a silently closed Mastra stream after ${stopped ? "user stop" : "idle timeout"}`, async () => {
+      const bus = new SSEEventBus();
+      const controller = new AbortController();
+      const deadline = new TurnDeadline(10, controller.signal);
+      const adapter = new MastraTurnStreamAdapter({
+        sessionId: "timeout-session",
+        assistantMessageId: "timeout-message",
+        pupAutoImage: false,
+        bus,
+        toolEmitter: new MatrixToolPartEmitter(bus),
+        mcpHub: {} as MatrixMCPHub,
+        memoryEngine: {} as MatrixMemoryEngine,
+        deadline,
+        signal: controller.signal,
+      });
+      async function* chunks() {
+        yield { type: "step-start", payload: {} };
+        if (stopped) controller.abort();
+        else
+          await new Promise<void>((resolve) => {
+            deadline.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+      }
+      await adapter.consumePass(chunks());
+      adapter.finalizeParts();
+      deadline.dispose();
+      if (stopped) expect(adapter.streamError).toBeNull();
+      else {
+        expect(adapter.streamError).toBeInstanceOf(Error);
+        expect((adapter.streamError as Error).cause).toBe(deadline.signal.reason);
+      }
+    });
+  }
 
   it("MastraTurnStreamAdapter translates chunks to SSE parts and collects approvals", async () => {
     const bus = new SSEEventBus();

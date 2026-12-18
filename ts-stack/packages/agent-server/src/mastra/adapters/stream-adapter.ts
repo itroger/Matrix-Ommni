@@ -355,6 +355,14 @@ export class MastraTurnStreamAdapter {
     }
     this.activeToolCalls.clear();
 
+    // Mastra can close fullStream normally on abort without an error chunk.
+    // Explicit stops belong to the stopped-turn finalizer.
+    if (deadline.aborted && !this.opts.signal?.aborted) {
+      this.streamError = new Error("模型响应超时，请检查模型服务后重试。", {
+        cause: deadline.signal.reason,
+      });
+    }
+
     // Emit final snapshots whenever a part was started — including an empty
     // text after a degeneration trim, so the client's streamed garbage is
     // replaced by the authoritative clean snapshot.
