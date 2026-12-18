@@ -142,12 +142,15 @@ export type RagDocType = "markdown" | "text";
         }),
       ).toEqual([]);
 
+      writeFileSync(join(compatDir, "index.ts"), 'export * from "./patch.ts";\n');
       const unregistered = checkCompatRegistryIntegrity({
         root,
         modules: [],
         verifiedVersions: { "@mastra/core": "1.90.0" },
       });
       expect(unregistered.some((v) => v.message.includes("patch.ts"))).toBe(true);
+
+      expect(unregistered.some((v) => v.file.endsWith("/compat/index.ts"))).toBe(true);
 
       const missingTest = checkCompatRegistryIntegrity({
         root,

@@ -13,14 +13,16 @@
  */
 
 import { readFileSync } from "node:fs";
-import type { Tool } from "@mastra/core/tools";
 import {
   evaluateToolCallingCase,
   loadToolCallingSuite,
   summarizeToolCallingResults,
   type ToolCallTrace,
 } from "../packages/agent-server/src/mastra/evals/local-quality-suites.ts";
-import { selectToolsForTurn } from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
+import {
+  selectToolsForTurn,
+  type ToolSelectionResult,
+} from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
 import { loadCoreConfig } from "../packages/core-infra/src/index.ts";
 
 function parseArgs(argv: string[]) {
@@ -108,7 +110,10 @@ async function main() {
   const dummyTools = Object.fromEntries(
     suite.tools.map((tool) => [
       tool.name,
-      { id: tool.name, description: tool.description } as unknown as Tool<any, any, any, any>,
+      {
+        id: tool.name,
+        description: tool.description,
+      } satisfies ToolSelectionResult["tools"][string],
     ]),
   );
   const discoverability = suite.cases

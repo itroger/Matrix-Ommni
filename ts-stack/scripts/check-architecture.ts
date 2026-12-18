@@ -607,9 +607,7 @@ export function checkCompatRegistryIntegrity(input: {
   const actualFiles = new Set(
     walkFiles(compatDir, (path) => path.endsWith(".ts"))
       .map((path) => toPosix(relative(join(root, "packages/agent-server"), path)))
-      .filter(
-        (path) => path !== "src/mastra/compat/index.ts" && path !== "src/mastra/compat/registry.ts",
-      ),
+      .filter((path) => path !== "src/mastra/compat/registry.ts"),
   );
   const registeredFiles = new Set<string>();
 

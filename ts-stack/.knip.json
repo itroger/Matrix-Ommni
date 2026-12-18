@@ -1,14 +1,14 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "include": ["files", "dependencies", "devDependencies", "unlisted"],
-  "ignoreFiles": [
-    "packages/agent-server/src/mastra/compat/index.ts",
-    "scripts/benchmark-rag.ts",
-    "scripts/evaluate-local-models.ts",
-    "scripts/evaluate-rag-memory.ts",
-    "scripts/evaluate-tool-calling.ts"
-  ],
-  "ignoreIssues": {
-    "scripts/benchmark-local-models.ts": ["unlisted"]
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/benchmark-rag.ts",
+        "scripts/evaluate-local-models.ts",
+        "scripts/evaluate-rag-memory.ts",
+        "scripts/evaluate-tool-calling.ts"
+      ]
+    }
   }
 }

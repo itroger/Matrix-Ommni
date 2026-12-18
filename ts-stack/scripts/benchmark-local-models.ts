@@ -20,7 +20,6 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Tool } from "@mastra/core/tools";
 import {
   computeRetrievalMetrics,
   cosineSimilarity,
@@ -40,7 +39,10 @@ import {
   buildLexicalCandidates,
   fuseDualPathRRF,
 } from "../packages/agent-server/src/mastra/rag/hybrid-retrieval.ts";
-import { selectToolsForTurn } from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
+import {
+  selectToolsForTurn,
+  type ToolSelectionResult,
+} from "../packages/agent-server/src/mastra/tools/tool-loader.ts";
 import {
   EmbeddingProvider,
   loadCoreConfig,
@@ -259,7 +261,10 @@ async function main() {
     const dummyTools = Object.fromEntries(
       toolSuite.tools.map((tool) => [
         tool.name,
-        { id: tool.name, description: tool.description } as unknown as Tool<any, any, any, any>,
+        {
+          id: tool.name,
+          description: tool.description,
+        } satisfies ToolSelectionResult["tools"][string],
       ]),
     );
     const discoverable = toolSuite.cases

@@ -31,6 +31,16 @@ class InfraPythonTests(unittest.TestCase):
         self.assertNotIn("lm", extras)
         self.assertNotIn("embeddings", extras)
 
+    def test_imagegen_pip_fallback_matches_pyproject(self) -> None:
+        infra = ROOT / "infra"
+        project = tomllib.loads((infra / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        lines = (infra / "mlx-imagegen/requirements.txt").read_text(encoding="utf-8").splitlines()
+        self.assertCountEqual(
+            [line for line in lines if line and not line.startswith("#")],
+            project["dependencies"] + project["optional-dependencies"]["imagegen"],
+            "Regenerate with python3 infra/scripts/export-imagegen-requirements.py",
+        )
+
     def test_security_header_lookup_is_case_insensitive(self) -> None:
         scope = {
             "type": "http",
