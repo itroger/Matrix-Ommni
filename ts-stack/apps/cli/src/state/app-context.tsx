@@ -4,7 +4,7 @@ import {
   type ConnectionState,
   dedupeDiffs,
   type FailedRequestSnapshot,
-  finalizeRunningParts,
+  interruptTranscript,
   type MCPToolSummary,
   mapPersistedMessages,
   type OmniClient,
@@ -859,24 +859,7 @@ export function AppProvider(props: {
     setPendingTurns(0);
     setLiveTps(0);
     const completedAtMs = Date.now();
-    // Queued turns are dropped server-side by the abort and their user
-    // messages are never persisted: remove their optimistic bubbles now (the
-    // follow-up turn.queue.cleared SSE event is the authoritative cleanup).
-    setTranscript((prev) =>
-      prev
-        .filter((entry) => !(entry.role === "user" && entry.pending))
-        .map((m) =>
-          m.streaming
-            ? {
-                ...m,
-                streaming: false,
-                interrupted: true,
-                completedAtMs,
-                parts: finalizeRunningParts(m.parts, "用户已中断，未收到工具结果", completedAtMs),
-              }
-            : m,
-        ),
-    );
+    setTranscript((prev) => interruptTranscript(prev, completedAtMs));
     if (sid) {
       await props.client.abortSession(sid).catch(() => {});
     }

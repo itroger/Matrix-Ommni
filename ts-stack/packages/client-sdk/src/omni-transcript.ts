@@ -171,6 +171,25 @@ export function assistantEntryIndex(
   return entries.findIndex((entry) => entry.id === messageId);
 }
 
+/** Apply a local stop before SSE acknowledgement. Abort also drops unpersisted queued turns. */
+export function interruptTranscript(
+  entries: readonly TranscriptEntry[],
+  completedAtMs: number,
+): TranscriptEntry[] {
+  return entries
+    .filter((entry) => !(entry.role === "user" && entry.pending))
+    .map((entry) => {
+      if (!entry.streaming) return entry;
+      return {
+        ...entry,
+        streaming: false,
+        interrupted: true,
+        completedAtMs,
+        parts: finalizeRunningParts(entry.parts, "用户已中断，未收到工具结果", completedAtMs),
+      };
+    });
+}
+
 export function finalizeRunningParts(
   parts: TranscriptPart[],
   reason: string,

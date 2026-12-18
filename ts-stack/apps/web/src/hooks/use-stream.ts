@@ -2,7 +2,7 @@ import {
   type ConnectionState,
   countPersistedMessageRows,
   type FailedRequestSnapshot,
-  finalizeRunningParts,
+  interruptTranscript,
   type OmniClient,
   type OmniStreamState,
   reduceOmniEvent,
@@ -539,23 +539,7 @@ export function useStream(
     store.setIsRunning(false);
     store.setPendingTurns(0);
     store.setLiveTps(0);
-    // Queued turns are dropped server-side by the abort and their user
-    // messages are never persisted: remove their optimistic bubbles now (the
-    // follow-up turn.queue.cleared SSE event is the authoritative cleanup and
-    // no-ops when the tail is already clean).
-    store.setTranscript(
-      store.transcript
-        .filter((entry) => !(entry.role === "user" && entry.pending))
-        .map((m) => {
-          if (!m.streaming) return m;
-          return {
-            ...m,
-            streaming: false,
-            completedAtMs,
-            parts: finalizeRunningParts(m.parts, "用户已中断，未收到工具结果", completedAtMs),
-          };
-        }),
-    );
+    store.setTranscript(interruptTranscript(store.transcript, completedAtMs));
 
     const cleanupDeadline = Date.now() + STOP_CLEANUP_TIMEOUT_MS;
     const initialTargets = new Set<string>();

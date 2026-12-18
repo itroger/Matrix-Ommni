@@ -4,6 +4,7 @@ import type { OmniReduceContext, OmniStreamState } from "../src/omni-sse-reducer
 import { reduceOmniEvent } from "../src/omni-sse-reducer.ts";
 import {
   countPersistedMessageRows,
+  interruptTranscript,
   queuedTurnsToTranscriptEntries,
   type TranscriptEntry,
 } from "../src/omni-transcript.ts";
@@ -63,6 +64,22 @@ function userEntry(overrides: Partial<TranscriptEntry> = {}): TranscriptEntry {
 }
 
 describe("turn queue lifecycle reduction", () => {
+  test("local stop marks a textless reply interrupted before SSE completion", () => {
+    const user = userEntry();
+    const reply = userEntry({
+      id: "reply",
+      role: "assistant",
+      content: "",
+      streaming: true,
+      parts: [{ kind: "reasoning", partId: "r1", text: "thinking" }],
+    });
+    const queued = userEntry({ id: "queued", pending: true });
+    expect(interruptTranscript([user, reply, queued], 123)).toEqual([
+      user,
+      { ...reply, streaming: false, interrupted: true, completedAtMs: 123 },
+    ]);
+  });
+
   test("message.completed keeps the session running while turns are queued", () => {
     const result = reduceOmniEvent(
       state({ pendingTurns: 1, isRunning: true }),
