@@ -25,8 +25,11 @@ export class TurnQueueState {
   readonly active = new Map<string, ActiveTurn>();
   readonly queued = new Map<string, QueuedTurn[]>();
   readonly stopping = new Set<string>();
-  /** In-flight idempotency promises keyed by `${sessionId}:${clientRequestId}`. */
-  readonly inflightRequests = new Map<string, Promise<EnqueueDurableResult>>();
+  /** In-flight idempotency entries keyed by `${sessionId}:${clientRequestId}`. */
+  readonly inflightRequests = new Map<
+    string,
+    { promise: Promise<EnqueueDurableResult>; intent: TurnIntent }
+  >();
   /** Send requests that have entered the HTTP layer but not finished enqueueing. */
   readonly admissions = new Map<string, Set<MessageAdmission>>();
   readonly stopSettleTimeoutMs: number;

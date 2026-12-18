@@ -9,7 +9,11 @@ import type { OpenCodeV2Engine } from "../../opencode/execution/engine.ts";
 import type { MemoryBridge } from "../../opencode/session/memory-bridge.ts";
 import { planTranscriptTruncationSync } from "../../opencode/session/sync.ts";
 import { routeTurn } from "../../turns/intent.ts";
-import { SessionBusyError, type SessionTurnQueue } from "../../turns/turn-queue.ts";
+import {
+  IdempotencyConflictError,
+  SessionBusyError,
+  type SessionTurnQueue,
+} from "../../turns/turn-queue.ts";
 import {
   MAX_MESSAGE_CONTENT_LENGTH,
   readJsonBody,
@@ -101,10 +105,18 @@ export function registerMessageRoutes(app: Hono, basePath: string, deps: Message
           409,
         );
       }
-      const enqueued = await turns.enqueueDurable(session, parsed.data, assistantMessageId, {
-        clientRequestId: idempotencyKey,
-        admission,
-      });
+      let enqueued: Awaited<ReturnType<typeof turns.enqueueDurable>>;
+      try {
+        enqueued = await turns.enqueueDurable(session, parsed.data, assistantMessageId, {
+          clientRequestId: idempotencyKey,
+          admission,
+        });
+      } catch (err) {
+        if (err instanceof IdempotencyConflictError) {
+          return c.json({ error: err.message, code: "IDEMPOTENCY_CONFLICT" }, 409);
+        }
+        throw err;
+      }
       if (!enqueued.accepted) {
         return c.json(
           { error: "Session is being stopped; retry shortly.", code: "SESSION_BUSY" },

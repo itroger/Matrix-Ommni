@@ -14,8 +14,9 @@ import {
 import type { TurnQueueState } from "./turn-queue-state.ts";
 import {
   type EnqueueDurableResult,
+  type EnqueueIntentOptions,
+  IdempotencyConflictError,
   type InterruptedTurnInfo,
-  type MessageAdmission,
   type PreparedTurn,
   pendingEnqueuedAtMs,
 } from "./turn-queue-types.ts";
@@ -27,12 +28,57 @@ import {
  *    `accepted: true`, so accepted turns survive server crashes/restarts.
  * 3. Rolls back the persisted queued row if a concurrent stop raced in.
  */
+function canonicalJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) out[key] = canonicalJson(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Deterministic semantic fingerprint for an idempotent TurnIntent. */
+export function turnIntentFingerprint(intent: TurnIntent): string {
+  return JSON.stringify(canonicalJson(intent));
+}
+
+function assertIdempotencyCompatible(
+  existingIntent: TurnIntent | undefined,
+  incomingIntent: TurnIntent,
+  sessionId: string,
+  clientRequestId: string,
+): void {
+  if (!existingIntent) return;
+  if (existingIntent.kind !== incomingIntent.kind) {
+    throw new IdempotencyConflictError(
+      sessionId,
+      clientRequestId,
+      existingIntent.kind,
+      incomingIntent.kind,
+      "task_type",
+    );
+  }
+  if (turnIntentFingerprint(existingIntent) !== turnIntentFingerprint(incomingIntent)) {
+    throw new IdempotencyConflictError(
+      sessionId,
+      clientRequestId,
+      existingIntent.kind,
+      incomingIntent.kind,
+      "content",
+    );
+  }
+}
+
 export async function enqueueDurableTurn(
   state: TurnQueueState,
   session: Session,
   intent: TurnIntent,
   assistantMessageId: string,
-  options?: { clientRequestId?: string; admission?: MessageAdmission },
+  options?: EnqueueIntentOptions,
 ): Promise<EnqueueDurableResult> {
   const inputRequest = intent.kind === "message" ? intent : undefined;
   const clientRequestId = options?.clientRequestId?.trim() || inputRequest?.clientRequestId?.trim();
@@ -42,7 +88,8 @@ export async function enqueueDurableTurn(
   if (dedupKey) {
     const inflight = state.inflightRequests.get(dedupKey);
     if (inflight) {
-      const res = await inflight;
+      assertIdempotencyCompatible(inflight.intent, intent, session.id, clientRequestId!);
+      const res = await inflight.promise;
       return { ...res, deduplicated: true };
     }
   }
@@ -68,7 +115,13 @@ export async function enqueueDurableTurn(
     if (dedupKey) {
       const inflightAfterRecovery = state.inflightRequests.get(dedupKey);
       if (inflightAfterRecovery) {
-        const res = await inflightAfterRecovery;
+        assertIdempotencyCompatible(
+          inflightAfterRecovery.intent,
+          intent,
+          session.id,
+          clientRequestId!,
+        );
+        const res = await inflightAfterRecovery.promise;
         return { ...res, deduplicated: true };
       }
     }
@@ -99,6 +152,7 @@ export async function enqueueDurableTurn(
       if (clientRequestId && deps.findByClientRequestId) {
         const existing = await deps.findByClientRequestId(session.id, clientRequestId);
         if (existing) {
+          assertIdempotencyCompatible(existing.intent, intent, session.id, clientRequestId);
           turn.dropped = true;
           state.removeQueuedTurn(session.id, turn);
           settlePrepared({ run: false });
@@ -107,6 +161,21 @@ export async function enqueueDurableTurn(
             deduplicated: true,
             messageId: existing.turnId,
           };
+        }
+      }
+
+      if (options?.beforeAccept) {
+        await options.beforeAccept();
+        if (
+          admission?.cancelled ||
+          turn.dropped ||
+          turn.abortController.signal.aborted ||
+          state.stopping.has(session.id)
+        ) {
+          turn.dropped = true;
+          state.removeQueuedTurn(session.id, turn);
+          settlePrepared({ run: false });
+          return { accepted: false, messageId: assistantMessageId };
         }
       }
 
@@ -131,6 +200,7 @@ export async function enqueueDurableTurn(
             .findByClientRequestId(session.id, clientRequestId)
             .catch(() => null);
           if (existing) {
+            assertIdempotencyCompatible(existing.intent, intent, session.id, clientRequestId);
             turn.dropped = true;
             state.removeQueuedTurn(session.id, turn);
             settlePrepared({ run: false });
@@ -182,11 +252,12 @@ export async function enqueueDurableTurn(
   })();
 
   if (dedupKey) {
-    state.inflightRequests.set(dedupKey, work);
+    const inflight = { promise: work, intent };
+    state.inflightRequests.set(dedupKey, inflight);
     try {
       return await work;
     } finally {
-      if (state.inflightRequests.get(dedupKey) === work) {
+      if (state.inflightRequests.get(dedupKey) === inflight) {
         state.inflightRequests.delete(dedupKey);
       }
     }

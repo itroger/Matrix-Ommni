@@ -16,6 +16,39 @@ export interface EnqueueDurableResult {
 }
 
 /**
+ * Raised when one session reuses an `Idempotency-Key` for a different task
+ * type or different request content. A key is permanently bound to the first
+ * accepted/in-flight intent so retries never apply an old approval to new work.
+ */
+export class IdempotencyConflictError extends Error {
+  constructor(
+    readonly sessionId: string,
+    readonly clientRequestId: string,
+    readonly existingKind: string,
+    readonly incomingKind: string,
+    readonly reason: "task_type" | "content",
+  ) {
+    super(
+      reason === "task_type"
+        ? `Idempotency-Key "${clientRequestId}" was already used for task type "${existingKind}", cannot reuse it for "${incomingKind}".`
+        : `Idempotency-Key "${clientRequestId}" was already used with different request content.`,
+    );
+    this.name = "IdempotencyConflictError";
+  }
+}
+
+export interface EnqueueIntentOptions {
+  clientRequestId?: string;
+  admission?: MessageAdmission;
+  /**
+   * Runs only for a non-duplicate request after the accepted/in-flight lookup
+   * and before durable persistence. OpenCode action routes use this to initiate
+   * user approval, so retries never trigger a second approval prompt.
+   */
+  beforeAccept?: () => void | Promise<void>;
+}
+
+/**
  * Created synchronously when a send request enters the HTTP layer, before any
  * awaits (session lookup, JSON parsing, stop settling). A stop cancels every
  * admission created before it, so a message that arrived before the user's
@@ -113,12 +146,13 @@ export interface TurnQueueDeps {
   dropQueuedMessages?: (sessionId: string, messageIds: string[]) => Promise<void>;
   /**
    * Looks up a previously accepted request by `(sessionId, clientRequestId)`
-   * for request idempotency across retries and server restarts.
+   * for request idempotency across retries and server restarts. `intent` lets
+   * the queue verify task type/content before replaying a deduplicated ack.
    */
   findByClientRequestId?: (
     sessionId: string,
     clientRequestId: string,
-  ) => Promise<{ turnId: string; messageId: string } | null>;
+  ) => Promise<{ turnId: string; messageId: string; intent?: TurnIntent } | null>;
   /**
    * Loads all user messages still in `queued` or `running` state at startup
    * for crash recovery.

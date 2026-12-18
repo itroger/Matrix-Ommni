@@ -43,7 +43,7 @@ describe("OpenCode HTTP routes", () => {
 
   function buildTestApp(
     overrides?: Record<string, string>,
-    options?: { approved?: boolean; writeError?: Error },
+    options?: { approved?: boolean; writeError?: Error; deferApproval?: boolean },
   ) {
     const now = new Date().toISOString();
     const sessions = new Map<string, Session>([
@@ -78,6 +78,8 @@ describe("OpenCode HTTP routes", () => {
     ]);
 
     const appendedMessages: Array<Record<string, unknown>> = [];
+    const approvalCalls: Array<Record<string, unknown>> = [];
+    const approvalResolvers: Array<() => void> = [];
     const writtenPaths: string[] = [];
     const commandCalls: Array<{ sessionId: string; input: SessionCommandRequest }> = [];
     const skillActivateCalls: Array<{ sessionId: string; input: SessionSkillRequest }> = [];
@@ -259,6 +261,7 @@ describe("OpenCode HTTP routes", () => {
         return {
           turnId: typeof meta.turnId === "string" && meta.turnId ? meta.turnId : String(found.id),
           messageId: String(found.id),
+          intent: meta.turnIntent as TurnIntent | undefined,
         };
       },
       markTurnState: async (messageId, state, extraMetadata) => {
@@ -290,7 +293,15 @@ describe("OpenCode HTTP routes", () => {
 
     const app = new Hono();
     const approvalGate = {
-      requireApproval: async () => ({ approved: options?.approved ?? true }),
+      requireApproval: async (input: Record<string, unknown>) => {
+        approvalCalls.push(input);
+        if (options?.deferApproval) {
+          await new Promise<void>((resolve) => {
+            approvalResolvers.push(resolve);
+          });
+        }
+        return { approved: options?.approved ?? true };
+      },
     };
     registerOpenCodeRoutes(app, "/api/mastra/matrix", {
       config,
@@ -310,6 +321,10 @@ describe("OpenCode HTTP routes", () => {
       app,
       requestJson,
       appendedMessages,
+      approvalCalls,
+      releaseApproval: () => {
+        while (approvalResolvers.length > 0) approvalResolvers.shift()!();
+      },
       writtenPaths,
       commandCalls,
       skillActivateCalls,
@@ -691,6 +706,165 @@ describe("OpenCode HTTP routes", () => {
     expect(secondSkillJson.deduplicated).toBe(true);
     expect(appendedMessages).toHaveLength(2);
     expect(skillResumeCalls).toHaveLength(1);
+  });
+
+  test("reuses Idempotency-Key without duplicate approvals and conflicts on changed content or task type", async () => {
+    const { app, appendedMessages, approvalCalls, skillResumeCalls } = buildTestApp();
+    const commandHeaders = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "cmd-stable-key",
+    };
+    const commandBody = JSON.stringify({ name: "review", text: "src/app.ts", platform: "web" });
+
+    const first = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers: commandHeaders,
+      body: commandBody,
+    });
+    expect(first.status).toBe(202);
+    const firstJson = (await first.json()) as { messageId: string };
+    expect(approvalCalls).toHaveLength(1);
+
+    const retry = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers: commandHeaders,
+      body: commandBody,
+    });
+    expect(retry.status).toBe(202);
+    const retryJson = (await retry.json()) as { messageId: string; deduplicated?: boolean };
+    expect(retryJson).toMatchObject({ messageId: firstJson.messageId, deduplicated: true });
+    expect(approvalCalls).toHaveLength(1);
+    expect(appendedMessages).toHaveLength(1);
+
+    const changedContent = await app.request("/api/mastra/matrix/sessions/code-sess/command", {
+      method: "POST",
+      headers: commandHeaders,
+      body: JSON.stringify({ name: "review", text: "other.ts", platform: "web" }),
+    });
+    expect(changedContent.status).toBe(409);
+    expect(await changedContent.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(approvalCalls).toHaveLength(1);
+    expect(appendedMessages).toHaveLength(1);
+
+    const crossTaskType = await app.request("/api/mastra/matrix/sessions/code-sess/skill", {
+      method: "POST",
+      headers: commandHeaders,
+      body: JSON.stringify({ id: "skill-1", resume: true, platform: "web" }),
+    });
+    expect(crossTaskType.status).toBe(409);
+    expect(await crossTaskType.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(approvalCalls).toHaveLength(1);
+    expect(appendedMessages).toHaveLength(1);
+    expect(skillResumeCalls).toHaveLength(0);
+
+    const skillHeaders = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "skill-stable-key",
+    };
+    const skillBody = JSON.stringify({ id: "skill-1", resume: true, platform: "web" });
+    const firstSkill = await app.request("/api/mastra/matrix/sessions/code-sess/skill", {
+      method: "POST",
+      headers: skillHeaders,
+      body: skillBody,
+    });
+    expect(firstSkill.status).toBe(202);
+    const firstSkillJson = (await firstSkill.json()) as { messageId: string };
+    expect(approvalCalls).toHaveLength(2);
+    const retrySkill = await app.request("/api/mastra/matrix/sessions/code-sess/skill", {
+      method: "POST",
+      headers: skillHeaders,
+      body: skillBody,
+    });
+    expect(retrySkill.status).toBe(202);
+    expect(await retrySkill.json()).toMatchObject({
+      messageId: firstSkillJson.messageId,
+      deduplicated: true,
+    });
+    expect(approvalCalls).toHaveLength(2);
+    expect(appendedMessages).toHaveLength(2);
+
+    const changedSkill = await app.request("/api/mastra/matrix/sessions/code-sess/skill", {
+      method: "POST",
+      headers: skillHeaders,
+      body: JSON.stringify({ id: "skill-2", resume: true, platform: "web" }),
+    });
+    expect(changedSkill.status).toBe(409);
+    expect(await changedSkill.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(approvalCalls).toHaveLength(2);
+    expect(appendedMessages).toHaveLength(2);
+  });
+
+  test("concurrent identical command and skill resume retries share one approval", async () => {
+    for (const scenario of [
+      {
+        path: "sessions/code-sess/command",
+        key: "concurrent-cmd",
+        body: JSON.stringify({ name: "review", text: "src/app.ts", platform: "web" }),
+        alternateBody: JSON.stringify({ name: "review", text: "changed.ts", platform: "web" }),
+      },
+      {
+        path: "sessions/code-sess/skill",
+        key: "concurrent-skill",
+        body: JSON.stringify({ id: "skill-1", resume: true, platform: "web" }),
+        alternateBody: JSON.stringify({ id: "skill-2", resume: true, platform: "web" }),
+      },
+    ]) {
+      const { app, appendedMessages, approvalCalls, releaseApproval } = buildTestApp(undefined, {
+        deferApproval: true,
+      });
+      const headers = {
+        "Content-Type": "application/json",
+        "Idempotency-Key": scenario.key,
+      };
+
+      const firstPromise = app.request(`/api/mastra/matrix/${scenario.path}`, {
+        method: "POST",
+        headers,
+        body: scenario.body,
+      });
+      for (let i = 0; i < 50 && approvalCalls.length === 0; i += 1) {
+        await Bun.sleep(2);
+      }
+      expect(approvalCalls).toHaveLength(1);
+
+      let secondSettled = false;
+      const secondPromise = app
+        .request(`/api/mastra/matrix/${scenario.path}`, {
+          method: "POST",
+          headers,
+          body: scenario.body,
+        })
+        .then((res) => {
+          secondSettled = true;
+          return res;
+        });
+      await Bun.sleep(20);
+      expect(approvalCalls).toHaveLength(1);
+      expect(secondSettled).toBe(false);
+
+      // A concurrent retry with the same key but different content must fail
+      // immediately without queuing another approval.
+      const conflictPromise = app.request(`/api/mastra/matrix/${scenario.path}`, {
+        method: "POST",
+        headers,
+        body: scenario.alternateBody,
+      });
+      const conflict = await conflictPromise;
+      expect(conflict.status).toBe(409);
+      expect(await conflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+      expect(approvalCalls).toHaveLength(1);
+
+      releaseApproval();
+      const first = await firstPromise;
+      const second = await secondPromise;
+      expect(first.status).toBe(202);
+      expect(second.status).toBe(202);
+      const firstJson = (await first.json()) as { messageId: string };
+      const secondJson = (await second.json()) as { messageId: string; deduplicated?: boolean };
+      expect(secondJson).toMatchObject({ messageId: firstJson.messageId, deduplicated: true });
+      expect(appendedMessages).toHaveLength(1);
+      expect(approvalCalls).toHaveLength(1);
+    }
   });
 
   test("OPENCODE_DELEGATION=off does not disable explicit native OpenCode routes", async () => {

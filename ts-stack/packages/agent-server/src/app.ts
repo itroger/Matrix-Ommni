@@ -42,6 +42,7 @@ import { finalizeErroredTurn } from "./turns/finalize-errored-turn.ts";
 import { createStoppedTurnFinalizer } from "./turns/finalize-stopped-turn.ts";
 import { intentToMessageRequest, type TurnIntent, turnIntentMode } from "./turns/intent.ts";
 import { SessionTurnQueue } from "./turns/turn-queue.ts";
+import { recoverTurnIntent } from "./turns/turn-queue-durable.ts";
 
 export interface AgentServerRuntime {
   app: Hono;
@@ -218,7 +219,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
         typeof found.metadata?.turnId === "string" && found.metadata.turnId.length > 0
           ? found.metadata.turnId
           : found.id;
-      return { turnId, messageId: found.id };
+      return { turnId, messageId: found.id, intent: recoverTurnIntent(found) };
     },
     listPendingTurnMessages: () => store.listPendingTurnMessages(),
     recordInterruptedTurn: async (sessionId, userMessage, turnId, info) => {

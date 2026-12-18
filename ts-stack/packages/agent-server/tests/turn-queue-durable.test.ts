@@ -5,6 +5,7 @@ import {
   openCodeCommandTurnIntent,
   openCodeSkillResumeTurnIntent,
   parseTurnIntent,
+  type TurnIntent,
 } from "../src/turns/intent.ts";
 import {
   type DurableTurnState,
@@ -79,6 +80,7 @@ function createDurableHarness() {
           ...(options?.enqueuedAt ? { enqueuedAt: options.enqueuedAt } : {}),
           ...(clientRequestId ? { clientRequestId } : {}),
           ...(input.modelTier ? { modelTier: input.modelTier } : {}),
+          turnIntent: input,
         },
         createdAt: new Date(Date.now() + idSeq).toISOString(),
       };
@@ -111,6 +113,7 @@ function createDurableHarness() {
       return {
         turnId: String(found.metadata?.turnId ?? found.id),
         messageId: found.id,
+        intent: found.metadata?.turnIntent as TurnIntent | undefined,
       };
     },
     listPendingTurnMessages: async () =>
@@ -903,7 +906,15 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
       findByClientRequestId: async (sessionId, clientRequestId) => {
         lookupCount += 1;
         if (lookupCount === 1) return null;
-        return { turnId: "t-existing", messageId: "msg-existing" };
+        return {
+          turnId: "t-existing",
+          messageId: "msg-existing",
+          intent: messageTurnIntent({
+            content: "retry",
+            platform: "web",
+            clientRequestId: "req-race",
+          }),
+        };
       },
       persistQueuedMessage: async () => {
         const err = new Error("duplicate key value violates unique constraint");
@@ -1847,5 +1858,177 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
         /missing its approved workspace root/i,
       );
     }
+  });
+
+  test("runs beforeAccept once for concurrent identical retries and skips it for accepted duplicates", async () => {
+    const h = createDurableHarness();
+    const s1 = h.sessions.get("sess-1")!;
+    let approvals = 0;
+    const approvalGate = deferred<void>();
+    const queue = new SessionTurnQueue(h.makeDeps());
+    const intent = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+
+    const first = queue.enqueueIntent(s1, intent, "t-first", {
+      clientRequestId: "same-key",
+      beforeAccept: async () => {
+        approvals += 1;
+        await approvalGate.promise;
+      },
+    });
+    await tick();
+    const second = queue.enqueueIntent(s1, intent, "t-second", {
+      clientRequestId: "same-key",
+      beforeAccept: () => {
+        approvals += 1;
+      },
+    });
+    await tick();
+    expect(approvals).toBe(1);
+
+    approvalGate.resolve();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(firstResult).toEqual({ accepted: true, messageId: "t-first" });
+    expect(secondResult).toEqual({
+      accepted: true,
+      deduplicated: true,
+      messageId: "t-first",
+    });
+    expect(approvals).toBe(1);
+
+    const third = await queue.enqueueIntent(s1, intent, "t-third", {
+      clientRequestId: "same-key",
+      beforeAccept: () => {
+        approvals += 1;
+      },
+    });
+    expect(third).toEqual({
+      accepted: true,
+      deduplicated: true,
+      messageId: "t-first",
+    });
+    expect(approvals).toBe(1);
+    expect(h.dbMessages.filter((m) => m.metadata?.clientRequestId === "same-key")).toHaveLength(1);
+
+    await tick();
+    h.gates.get("sess-1:/review src/app.ts")?.resolve();
+    await tick();
+  });
+
+  test("rejects reusing an Idempotency-Key for different task type or content before approval", async () => {
+    const h = createDurableHarness();
+    const s1 = h.sessions.get("sess-1")!;
+    let approvals = 0;
+    const queue = new SessionTurnQueue(h.makeDeps());
+    const command = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+    const sameCommand = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+    const changedCommand = openCodeCommandTurnIntent(
+      { name: "review", text: "other.ts", platform: "web" },
+      "/ws/a",
+    );
+    const changedSkill = openCodeSkillResumeTurnIntent(
+      { id: "tdd", resume: true, platform: "web" },
+      "/ws/a",
+    );
+
+    await expect(
+      queue.enqueueIntent(s1, command, "t-command", {
+        clientRequestId: "key-conflict",
+        beforeAccept: () => {
+          approvals += 1;
+        },
+      }),
+    ).resolves.toEqual({ accepted: true, messageId: "t-command" });
+    await tick();
+    expect(approvals).toBe(1);
+
+    await expect(
+      queue.enqueueIntent(s1, changedCommand, "t-different-content", {
+        clientRequestId: "key-conflict",
+        beforeAccept: () => {
+          approvals += 1;
+        },
+      }),
+    ).rejects.toMatchObject({ name: "IdempotencyConflictError", reason: "content" });
+    await expect(
+      queue.enqueueIntent(s1, changedSkill, "t-different-kind", {
+        clientRequestId: "key-conflict",
+        beforeAccept: () => {
+          approvals += 1;
+        },
+      }),
+    ).rejects.toMatchObject({ name: "IdempotencyConflictError", reason: "task_type" });
+    expect(approvals).toBe(1);
+
+    // In-flight duplicate with changed content conflicts immediately while the
+    // first request is still waiting for approval, without starting approval.
+    const inFlightApproval = deferred<void>();
+    const pendingFirst = queue.enqueueIntent(s1, sameCommand, "t-inflight", {
+      clientRequestId: "key-inflight",
+      beforeAccept: async () => {
+        approvals += 1;
+        await inFlightApproval.promise;
+      },
+    });
+    await tick();
+    await expect(
+      queue.enqueueIntent(s1, changedCommand, "t-inflight-conflict", {
+        clientRequestId: "key-inflight",
+        beforeAccept: () => {
+          approvals += 1;
+        },
+      }),
+    ).rejects.toMatchObject({ name: "IdempotencyConflictError", reason: "content" });
+    expect(approvals).toBe(2);
+    inFlightApproval.resolve();
+    await expect(pendingFirst).resolves.toEqual({ accepted: true, messageId: "t-inflight" });
+
+    await tick();
+    for (const gate of h.gates.values()) gate.resolve();
+    await tick();
+  });
+
+  test("unique constraint race still validates the existing intent before deduplicating", async () => {
+    const h = createDurableHarness();
+    const baseDeps = h.makeDeps();
+    let lookupCount = 0;
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      findByClientRequestId: async () => {
+        lookupCount += 1;
+        if (lookupCount === 1) return null;
+        return {
+          turnId: "t-existing",
+          messageId: "msg-existing",
+          intent: openCodeCommandTurnIntent(
+            { name: "review", text: "original.ts", platform: "web" },
+            "/ws/a",
+          ),
+        };
+      },
+      persistQueuedMessage: async () => {
+        const err = new Error("duplicate key value violates unique constraint");
+        (err as Error & { code?: string }).code = "23505";
+        throw err;
+      },
+    });
+    const s1 = h.sessions.get("sess-1")!;
+
+    await expect(
+      queue.enqueueIntent(
+        s1,
+        openCodeCommandTurnIntent({ name: "review", text: "changed.ts", platform: "web" }, "/ws/a"),
+        "t-new",
+        { clientRequestId: "req-race-conflict" },
+      ),
+    ).rejects.toMatchObject({ name: "IdempotencyConflictError", reason: "content" });
   });
 });

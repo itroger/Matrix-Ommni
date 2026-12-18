@@ -9,6 +9,7 @@ import { abortSession, cancelSessionTurn, runExclusiveSession } from "./turn-que
 import type {
   AbortOptions,
   EnqueueDurableResult,
+  EnqueueIntentOptions,
   MessageAdmission,
   SessionTurnQueueOptions,
   TurnQueueDeps,
@@ -33,6 +34,8 @@ export {
   type AbortOptions,
   type DurableTurnState,
   type EnqueueDurableResult,
+  type EnqueueIntentOptions,
+  IdempotencyConflictError,
   type InterruptedTurnInfo,
   type MessageAdmission,
   SessionBusyError,
@@ -108,7 +111,7 @@ export class SessionTurnQueue {
     session: Session,
     intent: TurnIntent,
     assistantMessageId: string,
-    options?: { clientRequestId?: string; admission?: MessageAdmission },
+    options?: EnqueueIntentOptions,
   ): Promise<EnqueueDurableResult> {
     return enqueueDurableTurn(this.state, session, intent, assistantMessageId, options);
   }
@@ -118,7 +121,7 @@ export class SessionTurnQueue {
     session: Session,
     input: SendMessageRequest | TurnIntent,
     assistantMessageId: string,
-    options?: { clientRequestId?: string; admission?: MessageAdmission },
+    options?: EnqueueIntentOptions,
   ): Promise<EnqueueDurableResult> {
     return this.enqueueIntent(session, normalizeTurnIntent(input), assistantMessageId, options);
   }

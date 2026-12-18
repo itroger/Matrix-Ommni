@@ -424,7 +424,13 @@ describe("OpenCode command/skill and file API routes", () => {
       beginMessageAdmission: () => ({ cancelled: false }),
       endMessageAdmission: () => {},
       waitForStopToSettle: async () => {},
-      enqueueIntent: async (_session: Session, intent: unknown) => {
+      enqueueIntent: async (
+        _session: Session,
+        intent: unknown,
+        _assistantMessageId?: string,
+        enqueueOptions?: { beforeAccept?: () => void | Promise<void> },
+      ) => {
+        await enqueueOptions?.beforeAccept?.();
         enqueued.push(intent);
         return { accepted: true, messageId: "msg-1" };
       },
