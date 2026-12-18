@@ -11,6 +11,48 @@ function sha256(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
+function buildChunkVectorPayload(args: {
+  documentId: string;
+  ingestVersion: string;
+  rawChunks: Array<{ text: string; metadata: Record<string, unknown> }>;
+  title: string;
+  source: string;
+  docType: RagDocType;
+  embedded: {
+    vectors: number[][];
+    provider: string;
+    model: string;
+    vectorSpace: string;
+  };
+  dimension: number;
+}): {
+  ids: string[];
+  vectors: number[][];
+  metadata: Array<Record<string, unknown>>;
+} {
+  const { documentId, ingestVersion, rawChunks, title, source, docType, embedded, dimension } =
+    args;
+  return {
+    ids: rawChunks.map((_, idx) => `${documentId}:v:${ingestVersion}:chunk:${idx}`),
+    vectors: embedded.vectors,
+    metadata: rawChunks.map((chunk, idx) => ({
+      ...chunk.metadata,
+      // `@mastra/rag`'s rerank(), createVectorQueryTool(), and createGraphRAGTool() read `metadata.text`
+      text: chunk.text,
+      title,
+      source,
+      docType,
+      chunkIndex: idx,
+      documentId,
+      ingestVersion,
+      embeddingProvider: embedded.provider,
+      embeddingModel: embedded.model,
+      embeddingDimensions: dimension,
+      vectorSpace: embedded.vectorSpace,
+    })),
+  };
+}
+
 export interface RagIngestContext {
   store: MatrixPostgresStore;
   embedder?: EmbeddingProvider;
@@ -157,27 +199,21 @@ export async function ingestRagText(
   if (existing?.id) {
     // Versioned update: stage new vectors while old vectors remain live,
     // update catalog metadata, then delete ONLY superseded vector versions.
-    const stagedIds = rawChunks.map((_, idx) => `${existing.id}:v:${ingestVersion}:chunk:${idx}`);
+    const staged = buildChunkVectorPayload({
+      documentId: existing.id,
+      ingestVersion,
+      rawChunks,
+      title: input.title,
+      source,
+      docType,
+      embedded,
+      dimension: dim,
+    });
+    const stagedIds = staged.ids;
     if (rawChunks.length > 0) {
       await ctx.vectorStore.upsert({
         indexName,
-        vectors: embedded.vectors,
-        ids: stagedIds,
-        metadata: rawChunks.map((chunk, idx) => ({
-          ...chunk.metadata,
-          // `@mastra/rag`'s rerank(), createVectorQueryTool(), and createGraphRAGTool() read `metadata.text`
-          text: chunk.text,
-          title: input.title,
-          source,
-          docType,
-          chunkIndex: idx,
-          documentId: existing.id,
-          ingestVersion,
-          embeddingProvider: embedded.provider,
-          embeddingModel: embedded.model,
-          embeddingDimensions: dim,
-          vectorSpace: embedded.vectorSpace,
-        })),
+        ...staged,
       });
     }
 
@@ -222,24 +258,19 @@ export async function ingestRagText(
 
     if (rawChunks.length > 0) {
       try {
+        const payload = buildChunkVectorPayload({
+          documentId: document.id,
+          ingestVersion,
+          rawChunks,
+          title: input.title,
+          source,
+          docType,
+          embedded,
+          dimension: dim,
+        });
         await ctx.vectorStore.upsert({
           indexName,
-          vectors: embedded.vectors,
-          ids: rawChunks.map((_, idx) => `${document.id}:v:${ingestVersion}:chunk:${idx}`),
-          metadata: rawChunks.map((chunk, idx) => ({
-            ...chunk.metadata,
-            text: chunk.text,
-            title: input.title,
-            source,
-            docType,
-            chunkIndex: idx,
-            documentId: document.id,
-            ingestVersion,
-            embeddingProvider: embedded.provider,
-            embeddingModel: embedded.model,
-            embeddingDimensions: dim,
-            vectorSpace: embedded.vectorSpace,
-          })),
+          ...payload,
         });
       } catch (err) {
         await ctx.store.deleteRagDocument(document.id).catch((cleanupErr) => {

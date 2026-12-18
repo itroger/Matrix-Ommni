@@ -1,16 +1,21 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import type { MastraEmbeddingModel } from "@mastra/core/vector";
+import type { RelevanceScoreProvider } from "@mastra/core/relevance";
+import type { MastraEmbeddingModel, QueryResult } from "@mastra/core/vector";
+import { GraphRAG, MDocument, rerankWithScorer } from "@mastra/rag";
 import type {
   MatrixPostgresStore,
   RagChunkWithEmbedding,
   RagDocument,
+  RagSearchResult,
   RagStats,
 } from "@matrix-agent/core-infra";
 import { EmbeddingProvider } from "@matrix-agent/core-infra";
 import { Pool } from "pg";
 import { createMatrixPgVector, type MatrixPgVector } from "../src/mastra/compat/pg-vector.ts";
 import { MatrixRagEngine } from "../src/rag/mastra-rag.ts";
+import { chunkRagDocument } from "../src/rag/rag-chunking.ts";
 import { searchPgVectorLexical } from "../src/rag/rag-lexical-pg.ts";
+import { rerankMatrixResults } from "../src/rag/rag-rerank.ts";
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 function createMockEmbeddingModel(options: {
@@ -198,6 +203,189 @@ describe("RAG retrieval comparison without PostgreSQL (unit contract)", () => {
       sourcePrefix: "docs/zh/",
     });
     expect(afterDelete).toEqual([]);
+  });
+
+  test("chunkRagDocument matches native @mastra/rag MDocument chunking", async () => {
+    const content = [
+      "# Matrix RAG",
+      "",
+      "Matrix uses native MDocument chunking for markdown knowledge bases.",
+      "",
+      "## Retrieval",
+      "",
+      "Vector search, lexical search, rerank, and GraphRAG work together.",
+    ].join("\n");
+    const metadata = { source: "docs/parity.md" };
+    const adapted = await chunkRagDocument({
+      content,
+      docType: "markdown",
+      metadata,
+      chunkSize: 80,
+      overlap: 10,
+      resolveLanguageModel: async () => null,
+    });
+    const nativeChunks = await MDocument.fromMarkdown(content.trim(), metadata).chunk({
+      strategy: "markdown",
+      maxSize: 80,
+      overlap: 10,
+    } as Parameters<ReturnType<typeof MDocument.fromMarkdown>["chunk"]>[0]);
+    expect(adapted.chunks.map((chunk) => chunk.text)).toEqual(
+      nativeChunks.map((chunk) => (chunk.text ?? "").trim()).filter(Boolean),
+    );
+    expect(adapted.extractedFields).toEqual([]);
+  });
+
+  test("dense query path matches native createVectorQueryTool candidates and filters", async () => {
+    const embedder = createMockEmbeddingModel({
+      provider: "mock",
+      modelId: "mock-embed-8d",
+      vectorFor: fixedVectors,
+    });
+    const { store } = createFakeRagStore();
+    const vectorStore = new InMemoryRagVectorStore(8);
+    const engine = new MatrixRagEngine(store, {
+      mastraEmbedder: embedder,
+      dimension: 8,
+      vectorStore,
+    });
+    await engine.ingestText({
+      title: "pgvector halfvec",
+      source: "docs/en/halfvec.md",
+      content: EN_DOC,
+      chunkSize: 120,
+      overlap: 20,
+      metadata: { category: "en" },
+    });
+    await engine.ingestText({
+      title: "中文内存策略",
+      source: "docs/zh/memory.md",
+      content: ZH_DOC,
+      chunkSize: 120,
+      overlap: 20,
+      metadata: { category: "zh" },
+    });
+
+    const engineHits = await engine.query({
+      query: "halfvec 2304 pgvector",
+      topK: 3,
+      hybridFusion: false,
+      filter: { category: "en" },
+    });
+    const nativeTool = engine.createVectorQueryTool({
+      id: "parity_vector_query",
+      enableFilter: true,
+      includeSources: true,
+    });
+    const nativeResult = await nativeTool.execute!(
+      {
+        queryText: "halfvec 2304 pgvector",
+        topK: 3,
+        filter: JSON.stringify({ category: "en" }),
+      },
+      {} as never,
+    );
+    expect(
+      nativeResult.relevantContext.map((meta: Record<string, unknown>) => meta.documentId),
+    ).toEqual(engineHits.map((hit) => hit.documentId));
+    expect(
+      nativeResult.relevantContext.map((meta: Record<string, unknown>) => meta.source),
+    ).toEqual(engineHits.map((hit) => hit.source));
+  });
+
+  test("rerank adapter preserves native rerankWithScorer ordering and scores", async () => {
+    const candidates: RagSearchResult[] = [
+      {
+        chunkId: "a",
+        documentId: "doc-a",
+        source: "docs/a.md",
+        title: "A",
+        docType: "text",
+        chunkIndex: 0,
+        content: "alpha generic overview",
+        similarity: 0.92,
+        metadata: {},
+      },
+      {
+        chunkId: "b",
+        documentId: "doc-b",
+        source: "docs/b.md",
+        title: "B",
+        docType: "text",
+        chunkIndex: 0,
+        content: "beta exact answer",
+        similarity: 0.71,
+        metadata: {},
+      },
+      {
+        chunkId: "c",
+        documentId: "doc-c",
+        source: "docs/c.md",
+        title: "C",
+        docType: "text",
+        chunkIndex: 0,
+        content: "gamma supporting detail",
+        similarity: 0.65,
+        metadata: {},
+      },
+    ];
+    const scorer: RelevanceScoreProvider = {
+      async getRelevanceScore(_query, text) {
+        return text.includes("beta") ? 0.98 : 0.2;
+      },
+    };
+    const weights = { semantic: 0.7, vector: 0.2, position: 0.1 };
+    const nativeInput: QueryResult[] = candidates.map((item) => ({
+      id: item.chunkId,
+      score: item.similarity,
+      metadata: { ...item.metadata, text: item.content },
+    }));
+    const native = await rerankWithScorer({
+      results: nativeInput,
+      query: "query",
+      scorer,
+      options: { topK: 3, weights },
+    });
+    const adapted = await rerankMatrixResults({
+      candidates,
+      query: "query",
+      options: { topK: 3, weights },
+      rerankScorerOverride: scorer,
+      resolveLanguageModel: async () => null,
+    });
+    expect(adapted.map((hit) => hit.chunkId)).toEqual(native.map((entry) => entry.result.id));
+    adapted.forEach((hit, index) => {
+      expect(hit.similarity).toBeCloseTo(native[index]!.score, 4);
+    });
+  });
+
+  test("graph index stats match native @mastra/rag GraphRAG construction", async () => {
+    const embedder = createMockEmbeddingModel({
+      provider: "mock",
+      modelId: "mock-embed-8d",
+      vectorFor: fixedVectors,
+    });
+    const { store } = createFakeRagStore();
+    const vectorStore = new InMemoryRagVectorStore(8);
+    const engine = new MatrixRagEngine(store, {
+      mastraEmbedder: embedder,
+      dimension: 8,
+      vectorStore,
+    });
+    const docs = [
+      { title: "A", source: "docs://a.md", content: "node-a entry point" },
+      { title: "B", source: "docs://b.md", content: "node-b bridge chunk" },
+      { title: "C", source: "docs://c.md", content: "node-c second hop" },
+    ];
+    for (const doc of docs) await engine.ingestText(doc);
+    const stats = await engine.buildGraph({ threshold: 0.7 });
+
+    const native = new GraphRAG(8, 0.7);
+    native.createGraph(
+      docs.map((doc) => ({ text: doc.content, metadata: { source: doc.source } })),
+      docs.map((doc) => ({ vector: fixedVectors(doc.content) })),
+    );
+    expect(stats.nodeCount).toBe(native.getNodes().length);
+    expect(stats.edgeCount).toBe(Math.floor(native.getEdges().length / 2));
   });
 
   test("model switch replaces old vector-space chunks without cross-space residue", async () => {

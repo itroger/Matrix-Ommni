@@ -19,7 +19,7 @@ import {
   type RagRerankWeights,
 } from "@matrix-agent/shared-types";
 import { buildLexicalCandidates, fuseDualPathRRF } from "./hybrid-retrieval.ts";
-import { embedRagQuery } from "./rag-embeddings.ts";
+import { embedRagQuery, resolveRagVectorSpace } from "./rag-embeddings.ts";
 import { ingestRagPath } from "./rag-files.ts";
 import { MatrixGraphRagIndex } from "./rag-graph-index.ts";
 import { ingestRagText } from "./rag-ingestion.ts";
@@ -56,17 +56,6 @@ export {
   type RagGraphStats,
   type RagQueryOptions,
 } from "./rag-types.ts";
-
-/**
- * Adapts Matrix's `EmbeddingProvider` to an AI SDK V2 `EmbeddingModel` using
- * `input: "query"` (for E5 / EmbeddingGemma query prefixes) as consumed by
- * `@mastra/rag`'s `createVectorQueryTool` and `createGraphRAGTool`.
- */
-export function createRagQueryEmbeddingModel(
-  embedder: EmbeddingProvider,
-): MastraEmbeddingModel<string> {
-  return embedder.asEmbeddingModel("query");
-}
 
 /**
  * Local Knowledge Base RAG Engine powered by `@mastra/rag`:
@@ -107,7 +96,9 @@ export class MatrixRagEngine {
     );
     this.mastraEmbedder =
       options?.mastraEmbedder ??
-      (options?.embedder ? createRagQueryEmbeddingModel(options.embedder) : undefined);
+      // `input: "query"` applies E5 / EmbeddingGemma query prefixes expected by
+      // @mastra/rag tools.
+      (options?.embedder ? options.embedder.asEmbeddingModel("query") : undefined);
     if (!options?.vectorStore) {
       throw new Error(
         "MatrixRagEngine requires a MastraVector store (e.g. MatrixPgVector in production or a test double in tests).",
@@ -129,18 +120,11 @@ export class MatrixRagEngine {
   }
 
   private getActiveVectorSpace() {
-    if (this.embedder) {
-      return this.embedder.getVectorSpace();
-    }
-    const provider = this.mastraEmbedder?.provider ?? "custom";
-    const model = this.mastraEmbedder?.modelId ?? "custom";
-    return {
-      mode: "neural" as const,
-      provider,
-      model,
-      dimensions: this.graphIndex.dimension,
-      key: `neural:${provider}:${model}:${this.graphIndex.dimension}`,
-    };
+    return resolveRagVectorSpace({
+      embedder: this.embedder,
+      mastraEmbedder: this.mastraEmbedder,
+      dimension: this.graphIndex.dimension,
+    });
   }
 
   private async ensureVectorIndex(dimension = this.graphIndex.dimension): Promise<void> {

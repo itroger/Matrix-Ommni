@@ -15,7 +15,9 @@ export interface EmbeddedPassages {
   vectorSpace: string;
 }
 
-function activeSpace(ctx: RagEmbeddingContext): ReturnType<EmbeddingProvider["getVectorSpace"]> {
+export function resolveRagVectorSpace(
+  ctx: RagEmbeddingContext,
+): ReturnType<EmbeddingProvider["getVectorSpace"]> {
   if (ctx.embedder) {
     return ctx.embedder.getVectorSpace();
   }
@@ -34,7 +36,7 @@ export async function embedRagPassages(
   ctx: RagEmbeddingContext,
   texts: string[],
 ): Promise<EmbeddedPassages> {
-  const space = activeSpace(ctx);
+  const space = resolveRagVectorSpace(ctx);
   if (texts.length === 0) {
     return {
       vectors: [],
