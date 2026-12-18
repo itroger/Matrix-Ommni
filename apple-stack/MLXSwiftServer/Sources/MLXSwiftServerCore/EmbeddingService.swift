@@ -62,46 +62,6 @@ struct EmbeddingRequestPayload: Sendable {
     }
 }
 
-actor EmbeddingModelStore {
-    let modelId: String
-    let resolvedDirectory: URL?
-    private var container: EmbedderModelContainer?
-    private var loadTask: Task<EmbedderModelContainer, Error>?
-
-    init(modelId: String, resolvedDirectory: URL?) {
-        self.modelId = modelId
-        self.resolvedDirectory = resolvedDirectory
-    }
-
-    var isLoaded: Bool { container != nil }
-
-    func ensureLoaded() async throws -> EmbedderModelContainer {
-        if let container { return container }
-        if let loadTask { return try await loadTask.value }
-        let modelId = self.modelId
-        let directory = self.resolvedDirectory
-        let task = Task.detached(priority: .userInitiated) {
-            try await loadEmbeddingContainer(modelId: modelId, directory: directory)
-        }
-        loadTask = task
-        do {
-            let loaded = try await task.value
-            container = loaded
-            loadTask = nil
-            return loaded
-        } catch {
-            loadTask = nil
-            throw error
-        }
-    }
-
-    func unload() {
-        loadTask?.cancel()
-        loadTask = nil
-        container = nil
-    }
-}
-
 func loadEmbeddingContainer(modelId: String, directory: URL?) async throws -> EmbedderModelContainer {
     let started = Date()
     let configuration: ModelConfiguration
@@ -121,23 +81,23 @@ func loadEmbeddingContainer(modelId: String, directory: URL?) async throws -> Em
 
 public actor EmbeddingService {
     let configuration: ServerConfiguration
-    let store: EmbeddingModelStore
+    let store: ModelContainerStore<EmbedderModelContainer>
     let gate = AsyncGate()
 
     public init(configuration: ServerConfiguration) {
         self.configuration = configuration
         let directory = ModelDirectoryResolver.resolveLocalDirectory(for: configuration.modelId)
-        self.store = EmbeddingModelStore(modelId: configuration.modelId, resolvedDirectory: directory)
+        let modelId = configuration.modelId
+        self.store = ModelContainerStore {
+            try await loadEmbeddingContainer(modelId: modelId, directory: directory)
+        }
     }
 
     public func preloadIfRequested() async {
-        guard configuration.preload else { return }
-        Task.detached { [store] in
-            do {
-                _ = try await store.ensureLoaded()
-            } catch {
-                logInfo("embedding preload failed: \(error.localizedDescription)")
-            }
+        let configuration = self.configuration
+        let store = self.store
+        preloadModelIfRequested(configuration, label: "embedding preload") {
+            _ = try await store.ensureLoaded()
         }
     }
 

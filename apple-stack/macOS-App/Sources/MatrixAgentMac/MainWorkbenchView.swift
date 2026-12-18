@@ -32,12 +32,6 @@ public struct MainWorkbenchView: View {
     @State var deleteTarget: Session?
     @FocusState var inputFocused: Bool
 
-    /// Scene-level WKWebView bridge injected by `MatrixAgentMacApp`.
-    /// Renders the whole conversation stream with the shared web kernel so
-    /// the macOS transcript stays pixel-identical to the Web workbench.
-    @Environment(MarkdownWebBridge.self) private var webBridge
-    @State private var webSync = TranscriptBridgeSync()
-
     private var activeScheme: ColorScheme {
         preferredTheme == "light" ? .light : .dark
     }
@@ -45,13 +39,6 @@ public struct MainWorkbenchView: View {
     var palette: ClaudePalette {
         ClaudePalette.forScheme(activeScheme)
     }
-
-    let quickPrompts: [(label: String, prompt: String, mode: InteractionMode)] = [
-        ("今日日程与备忘", "帮我查看今天的日历日程，并整理需要优先处理的事项", .chat),
-        ("打开 Chrome 搜索", "打开 Chrome 搜索 OpenCode 2.0 最新特性", .chat),
-        ("分析当前项目", "分析当前项目", .code),
-        ("检查 Git 变更", "检查当前工作区的 Git 状态与最近提交", .code)
-    ]
 
     public var body: some View {
         HStack(spacing: 0) {
@@ -275,32 +262,7 @@ public struct MainWorkbenchView: View {
                 centeredHeroView
             } else {
                 transcriptScrollView
-                if let form = store.pendingForms.first {
-                    QuestionFormBanner(
-                        form: form,
-                        palette: palette,
-                        onReply: { formId, answer in
-                            Task {
-                                do {
-                                    try await store.replyForm(formId, answer: answer)
-                                } catch {
-                                    store.lastError = "提交回答失败：\(error.localizedDescription)"
-                                }
-                            }
-                        },
-                        onCancel: { formId in
-                            Task { await store.cancelForm(formId) }
-                        }
-                    )
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 8)
-                }
-                if let approval = store.pendingApprovals.first {
-                    approvalBanner(approval)
-                }
-                if let errorText = store.lastError, !errorText.isEmpty {
-                    errorBanner(errorText)
-                }
+                WorkbenchPendingBanners(store: store, palette: palette, compact: false)
                 // The per-message regenerate affordance lives inside the web
                 // transcript action row (identical to the Web workbench), so
                 // no native fallback button is needed here.
@@ -318,84 +280,12 @@ public struct MainWorkbenchView: View {
     /// native side only feeds transcript snapshots through the bridge and
     /// answers its intent events (open link / reveal file).
     private var transcriptScrollView: some View {
-        MarkdownSessionWebView(
-            onOpenLink: { url in
-                // Only hand web-originated URLs to the system; anything the
-                // page produced must stay on http(s) so a crafted href can't
-                // invoke file:, applewebdata:, or custom app schemes.
-                if let url = WebIntentGuard.browserSafeURL(url) {
-                    NSWorkspace.shared.open(url)
-                }
-            },
-            onFileAction: { action, filePath, _ in
-                guard let url = safeguardedFileURL(filePath, forOpenInEditor: action == "openInEditor") else {
-                    return
-                }
-                if action == "openInEditor" {
-                    NSWorkspace.shared.open(url)
-                } else {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
-            },
-            onRegenerate: { messageId in
-                // Same contract as the Web workbench's per-message 重做.
-                guard !store.isRunning,
-                      let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
-                      store.transcript[idx].role == .assistant else { return }
-                Task { await store.regenerateMessage(at: idx) }
-            },
-            onRecallMessage: { messageId in
-                // Same contract as the Web workbench's 撤回: truncate after
-                // the recalled prompt and refill it into the composer.
-                guard let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
-                      store.transcript[idx].role == .user else { return }
-                Task {
-                    if let recalled = await store.recallMessage(at: idx) {
-                        draft = recalled
-                        inputFocused = true
-                    }
-                }
-            },
-            onRetryMessage: { messageId in
-                guard !store.isRunning else { return }
-                Task { await store.retryFailedMessage(messageId: messageId) }
-            },
-            onEditMessage: { messageId, newContent in
-                // Same contract as the Web workbench's 保存并发送.
-                guard !store.isRunning,
-                      let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
-                      store.transcript[idx].role == .user else { return }
-                Task { await store.editAndResendMessage(at: idx, newContent: newContent) }
+        WorkbenchTranscriptSurface(
+            store: store,
+            onRecall: { recalled in
+                draft = recalled
+                inputFocused = true
             }
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            // Full snapshot on (re)mount — covers session switches and the
-            // hero → transcript transition. The bridge buffers until JS
-            // reports `ready`, so a cold start is race-free.
-            webSync.sync(store.transcript, bridge: webBridge,
-                         hideRunningQuestion: !store.pendingForms.isEmpty)
-        }
-        .onChange(of: store.transcript) { _, entries in
-            webSync.sync(entries, bridge: webBridge,
-                         hideRunningQuestion: !store.pendingForms.isEmpty)
-        }
-        .onChange(of: store.pendingForms.count) { _, _ in
-            webSync.sync(store.transcript, bridge: webBridge,
-                         hideRunningQuestion: !store.pendingForms.isEmpty)
-        }
-    }
-
-    // MARK: - Web bridge intent hardening
-
-    /// Shared guard (see `WebIntentGuard`) — identical policy for the main
-    /// workbench and the floating launcher, so both WKWebView surfaces
-    /// accept exactly the same intents.
-    private func safeguardedFileURL(_ rawPath: String, forOpenInEditor requiresRegularFile: Bool) -> URL? {
-        WebIntentGuard.safeguardedFileURL(
-            rawPath,
-            workspaceRoot: store.workspacePath,
-            forOpenInEditor: requiresRegularFile
         )
     }
 
@@ -418,23 +308,7 @@ public struct MainWorkbenchView: View {
     }
 
     private func pickWorkspaceDirectory() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "选择项目目录"
-        if !store.workspacePath.isEmpty {
-            panel.directoryURL = URL(fileURLWithPath: store.workspacePath)
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            let path = url.path
-            store.workspacePath = path
-            if let active = store.activeSession {
-                Task {
-                    _ = try? await store.client.updateSessionWorkspace(sessionId: active.id, workspacePath: path)
-                }
-            }
-        }
+        WorkbenchWorkspacePicker.present(store: store)
     }
 
     private func submit(text: String, attachments: [ChatAttachment]) {

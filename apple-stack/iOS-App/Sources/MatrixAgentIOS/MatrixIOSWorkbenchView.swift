@@ -152,7 +152,7 @@ public struct MatrixIOSWorkbenchView: View {
     private struct TaskQuestionSheet: View {
         let store: OmniSessionStore
         let request: FormRequest
-        @State private var answers: [String: FormAnswerValue] = [:]
+        @State private var draft = FormAnswerDraft()
         @State private var error: String?
         @State private var sending = false
 
@@ -178,11 +178,7 @@ public struct MatrixIOSWorkbenchView: View {
                 }
                 .disabled(sending)
                 .onAppear {
-                    for field in request.fields {
-                        if let value = field.default { answers[field.key] = value }
-                        else if field.type == "boolean" { answers[field.key] = .bool(false) }
-                        else if field.type == "multiselect" { answers[field.key] = .list([]) }
-                    }
+                    draft.reset(form: request)
                 }
             }
         }
@@ -190,57 +186,46 @@ public struct MatrixIOSWorkbenchView: View {
         @ViewBuilder private func control(_ field: FormField) -> some View {
             let key = field.key
             if field.type == "boolean" {
-                Toggle("是", isOn: Binding(get: { answers[key] == .bool(true) }, set: { answers[key] = .bool($0) }))
+                Toggle("是", isOn: Binding(get: { draft.boolValue(key) }, set: { draft.set(.bool($0), for: key) }))
             } else if field.type == "external" {
                 Text(field.url ?? "").textSelection(.enabled)
             } else if let options = field.options, !options.isEmpty {
                 ForEach(options, id: \.value) { option in
                     let multi = field.type == "multiselect"
                     let values = selection(key)
-                    let selected = multi ? values.contains(option.value) : answers[key] == .text(option.value)
+                    let selected = multi ? values.contains(option.value) : draft.textValue(key) == option.value
                     Button {
                         if multi {
-                            answers[key] = .list(selected ? values.filter { $0 != option.value } : values + [option.value])
-                        } else { answers[key] = .text(option.value) }
+                            draft.set(.list(selected ? values.filter { $0 != option.value } : values + [option.value]), for: key)
+                        } else { draft.set(.text(option.value), for: key) }
                     } label: {
                         Label(option.label, systemImage: selected ? "checkmark.circle.fill" : "circle")
                     }
                 }
             } else {
                 TextField(field.placeholder ?? "请输入", text: Binding(get: {
-                    if case .text(let value) = answers[key] { return value }
-                    if case .number(let value) = answers[key] { return String(value) }
-                    return ""
-                }, set: { answers[key] = .text($0) }))
+                    draft.inputText(key)
+                }, set: { draft.setText($0, for: key) }))
             }
         }
 
         private func selection(_ key: String) -> [String] {
-            if case .list(let values) = answers[key] { return values }
-            return []
+            draft.selection(key)
         }
 
         private func submit() {
-            var result: [String: FormAnswerValue] = [:]
-            for field in request.fields where field.type != "external" {
-                var value = answers[field.key]
-                if case .text(let text) = value {
-                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value = nil }
-                    else if field.type == "integer" || field.type == "number" {
-                        guard let number = Double(text), number.isFinite,
-                              field.type != "integer" || number.rounded() == number else {
-                            error = "请输入有效数字：\(field.title ?? field.key)"
-                            return
-                        }
-                        value = .number(number)
-                    }
-                }
-                if field.required == true && (value == nil || value == .list([])) {
-                    error = "请填写：\(field.title ?? field.key)"
-                    return
-                }
-                result[field.key] = value
+            let result: [String: FormAnswerValue]
+            do {
+                result = try draft.submitAnswers(
+                    for: request,
+                    coerceNumericText: true,
+                    validateExternalRequired: false
+                )
+            } catch {
+                self.error = error.localizedDescription
+                return
             }
+            error = nil
             sending = true
             Task {
                 defer { sending = false }

@@ -194,53 +194,6 @@ func toMLXJSONValue(_ payload: JSONPayload) -> MLXLMCommon.JSONValue {
     }
 }
 
-actor ChatModelStore {
-    let mode: ServerMode
-    let modelId: String
-    let resolvedDirectory: URL?
-    private var container: ModelContainer?
-    private var loadTask: Task<ModelContainer, Error>?
-
-    init(mode: ServerMode, modelId: String, resolvedDirectory: URL?) {
-        self.mode = mode
-        self.modelId = modelId
-        self.resolvedDirectory = resolvedDirectory
-    }
-
-    var isLoaded: Bool {
-        container != nil
-    }
-
-    func ensureLoaded() async throws -> ModelContainer {
-        if let container { return container }
-        if let loadTask {
-            return try await loadTask.value
-        }
-        let mode = self.mode
-        let modelId = self.modelId
-        let directory = self.resolvedDirectory
-        let task = Task.detached(priority: .userInitiated) {
-            try await loadChatContainer(mode: mode, modelId: modelId, directory: directory)
-        }
-        loadTask = task
-        do {
-            let loaded = try await task.value
-            container = loaded
-            loadTask = nil
-            return loaded
-        } catch {
-            loadTask = nil
-            throw error
-        }
-    }
-
-    func unload() {
-        loadTask?.cancel()
-        loadTask = nil
-        container = nil
-    }
-}
-
 /// Some MLX vision checkpoints (e.g. FLUX 3 Klein PUP) ship a
 /// `preprocessor_config.json` with image processor fields but no
 /// `processor_class`, alongside a `processor_config.json` that declares the
@@ -374,30 +327,6 @@ struct ChatResult: Sendable {
     var toolCalls: [ToolCall] = []
     var info: GenerateCompletionInfo?
     var finishReason = "stop"
-}
-
-actor AsyncGate {
-    private var locked = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    func lock() async {
-        if !locked {
-            locked = true
-            return
-        }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-        }
-    }
-
-    func unlock() {
-        if waiters.isEmpty {
-            locked = false
-        } else {
-            let next = waiters.removeFirst()
-            next.resume()
-        }
-    }
 }
 
 private func makeChatCompletionChunk(
@@ -534,7 +463,7 @@ private final class ChatStreamEmitter: @unchecked Sendable {
 
 public actor ChatService {
     let configuration: ServerConfiguration
-    let store: ChatModelStore
+    let store: ModelContainerStore<ModelContainer>
     let gate = AsyncGate()
     let contextWindow: Int?
 
@@ -543,18 +472,18 @@ public actor ChatService {
         let directory = ModelDirectoryResolver.resolveLocalDirectory(for: configuration.modelId)
         self.contextWindow = configuration.mode == .embeddings
             ? nil : ModelDirectoryResolver.contextWindow(from: directory)
-        self.store = ChatModelStore(
-            mode: configuration.mode, modelId: configuration.modelId, resolvedDirectory: directory)
+        let mode = configuration.mode
+        let modelId = configuration.modelId
+        self.store = ModelContainerStore {
+            try await loadChatContainer(mode: mode, modelId: modelId, directory: directory)
+        }
     }
 
     public func preloadIfRequested() async {
-        guard configuration.preload else { return }
-        Task.detached { [store] in
-            do {
-                _ = try await store.ensureLoaded()
-            } catch {
-                logInfo("preload failed: \(error.localizedDescription)")
-            }
+        let configuration = self.configuration
+        let store = self.store
+        preloadModelIfRequested(configuration, label: "preload") {
+            _ = try await store.ensureLoaded()
         }
     }
 

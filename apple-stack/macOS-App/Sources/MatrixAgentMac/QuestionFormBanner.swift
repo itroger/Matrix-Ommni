@@ -10,59 +10,34 @@ struct QuestionFormBanner: View {
     let onReply: (String, [String: FormAnswerValue]) -> Void
     let onCancel: (String) -> Void
 
-    @State private var values: [String: FormAnswerValue] = [:]
+    @State private var draft = FormAnswerDraft()
     @State private var errorText: String?
 
     private var visibleFields: [FormField] {
-        form.fields.filter { $0.hidden != true }
+        FormAnswerDraft.visibleFields(form)
     }
 
     private func resetValues() {
-        var next: [String: FormAnswerValue] = [:]
-        for field in form.fields {
-            if let defaultValue = field.default {
-                next[field.key] = defaultValue
-            } else if field.type == "boolean" {
-                next[field.key] = .bool(false)
-            } else if field.type == "multiselect" {
-                next[field.key] = .list([])
-            }
-        }
-        values = next
+        draft.reset(form: form)
         errorText = nil
     }
 
     private func submit() {
-        for field in form.fields {
-            guard field.required == true else { continue }
-            let missing: Bool
-            switch values[field.key] {
-            case .none: missing = true
-            case .some(.text(let text)): missing = text.trimmingCharacters(in: .whitespaces).isEmpty
-            case .some(.list(let list)): missing = list.isEmpty
-            case .some(.number(let number)): missing = number.isNaN
-            case .some(.bool): missing = false
-            }
-            if missing {
-                errorText = "请填写：\(field.title ?? field.key)"
-                return
-            }
+        do {
+            let answer = try draft.submitAnswers(
+                for: form,
+                coerceNumericText: false,
+                validateExternalRequired: true
+            )
+            errorText = nil
+            onReply(form.id, answer)
+        } catch {
+            errorText = error.localizedDescription
         }
-
-        var answer: [String: FormAnswerValue] = [:]
-        for field in form.fields {
-            guard field.type != "external" else { continue }
-            if let value = values[field.key] {
-                answer[field.key] = value
-            }
-        }
-        errorText = nil
-        onReply(form.id, answer)
     }
 
     private func selectedList(_ key: String) -> [String] {
-        if case .list(let items)? = values[key] { return items }
-        return []
+        draft.selection(key)
     }
 
     var body: some View {
@@ -213,7 +188,7 @@ struct QuestionFormBanner: View {
                                 } else {
                                     list.append(option.value)
                                 }
-                                values[field.key] = .list(list)
+                                draft.set(.list(list), for: field.key)
                             }
                         )
                     }
@@ -225,7 +200,7 @@ struct QuestionFormBanner: View {
                             option: option,
                             multiple: false,
                             selected: textValue(field.key) == option.value,
-                            action: { values[field.key] = .text(option.value) }
+                            action: { draft.set(.text(option.value), for: field.key) }
                         )
                     }
                 }
@@ -345,47 +320,30 @@ struct QuestionFormBanner: View {
 
     private func boolBinding(_ key: String) -> Binding<Bool> {
         Binding(
-            get: {
-                if case .bool(let value)? = values[key] { return value }
-                return false
-            },
-            set: { values[key] = .bool($0) }
+            get: { draft.boolValue(key) },
+            set: { draft.set(.bool($0), for: key) }
         )
     }
 
     private func boolText(_ key: String) -> String {
-        if case .bool(let value)? = values[key], value { return "是" }
-        return "否"
+        draft.boolDisplayText(key)
     }
 
     private func textValue(_ key: String) -> String? {
-        if case .text(let value)? = values[key] { return value }
-        return nil
+        draft.textValue(key)
     }
 
     private func textBinding(_ key: String) -> Binding<String> {
         Binding(
-            get: { textValue(key) ?? "" },
-            set: { values[key] = .text($0) }
+            get: { draft.inputText(key) },
+            set: { draft.setText($0, for: key) }
         )
     }
 
     private func numberTextBinding(_ key: String) -> Binding<String> {
         Binding(
-            get: {
-                if case .number(let value)? = values[key] { return String(value) }
-                return ""
-            },
-            set: { text in
-                let trimmed = text.trimmingCharacters(in: .whitespaces)
-                if let number = Double(trimmed) {
-                    values[key] = .number(number)
-                } else if trimmed.isEmpty {
-                    values[key] = .text("")
-                } else {
-                    values[key] = .text(trimmed)
-                }
-            }
+            get: { draft.numberText(key) },
+            set: { draft.setNumberText($0, for: key) }
         )
     }
 }

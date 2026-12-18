@@ -115,3 +115,36 @@ import Testing
     #expect(payload.inputs == ["a", "b"])
     #expect(payload.dimensions == 128)
 }
+
+private actor LoadCounter {
+    private var count = 0
+
+    func increment() -> Int {
+        count += 1
+        return count
+    }
+
+    var value: Int { count }
+}
+
+@Test func modelContainerStoreDeduplicatesConcurrentLoadsAndUnloads() async throws {
+    let counter = LoadCounter()
+    let store = ModelContainerStore<Int> {
+        _ = await counter.increment()
+        try await Task.sleep(nanoseconds: 20_000_000)
+        return 7
+    }
+
+    async let first = store.ensureLoaded()
+    async let second = store.ensureLoaded()
+    let values = try await [first, second]
+    #expect(values == [7, 7])
+    let loadCount = await counter.value
+    #expect(loadCount == 1)
+    let loaded = await store.isLoaded
+    #expect(loaded == true)
+
+    await store.unload()
+    let loadedAfterUnload = await store.isLoaded
+    #expect(loadedAfterUnload == false)
+}

@@ -19,11 +19,6 @@ public struct LauncherView: View {
     /// modal runs, so it must be re-fronted without rebuilding content.
     let onPanelReveal: () -> Void
 
-    /// Floating-panel bridge (injected by `AppDelegate.openLauncher`).
-    /// Independent instance: own WKWebView, own scheme handler, own JS store.
-    @Environment(MarkdownWebBridge.self) private var webBridge
-    @State private var webSync = TranscriptBridgeSync()
-
     @AppStorage("matrix-mac-theme") private var preferredTheme: String = "dark"
     @State private var draft: String = ""
 
@@ -39,59 +34,12 @@ public struct LauncherView: View {
         store.mode == .code ? palette.amber : palette.terracotta
     }
 
-    /// Same home-page quick prompts as the main workbench
-    /// (`MainWorkbenchView.quickPrompts`) so the launcher's empty state
-    /// stays consistent with the main window, including the click
-    /// behavior: they send immediately instead of prefilling the draft.
-    private let quickPrompts: [(label: String, prompt: String, mode: InteractionMode)] = [
-        ("今日日程与备忘", "帮我查看今天的日历日程，并整理需要优先处理的事项", .chat),
-        ("打开 Chrome 搜索", "打开 Chrome 搜索 OpenCode 2.0 最新特性", .chat),
-        ("分析当前项目", "分析当前项目", .code),
-        ("检查 Git 变更", "检查当前工作区的 Git 状态与最近提交", .code)
-    ]
-
     public var body: some View {
         VStack(spacing: 0) {
             headerBar
             transcriptArea
 
-            if let form = store.pendingForms.first {
-                // Mirrors the main workbench: while a question form is
-                // pending the web layer hides its running-question card
-                // (see the `hideRunningQuestion` sync below), so the
-                // answerable form must live natively beside the transcript.
-                QuestionFormBanner(
-                    form: form,
-                    palette: palette,
-                    onReply: { formId, answer in
-                        Task {
-                            do {
-                                try await store.replyForm(formId, answer: answer)
-                            } catch {
-                                store.lastError = "提交回答失败：\(error.localizedDescription)"
-                            }
-                        }
-                    },
-                    onCancel: { formId in
-                        Task { await store.cancelForm(formId) }
-                    }
-                )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if let approval = store.pendingApprovals.first {
-                approvalBanner(approval)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if let errorText = store.lastError, !errorText.isEmpty {
-                errorBanner(errorText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            WorkbenchPendingBanners(store: store, palette: palette, compact: true)
 
             // Mirrors the main workbench: while the transcript is empty the
             // composer lives centered inside the hero home page
@@ -214,195 +162,35 @@ public struct LauncherView: View {
 
     /// Conversation surface — the SAME WKWebView rendering component the
     /// main workbench uses, driven by the launcher's independent bridge.
-    /// Scrolling and sticky-bottom live inside the web layer
-    /// (`SmartScroller`); the native side only feeds transcript snapshots
-    /// through `TranscriptBridgeSync` and answers its intent events.
     private var transcriptArea: some View {
         Group {
             if store.transcript.isEmpty {
                 emptyState
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                MarkdownSessionWebView(
-                    onOpenLink: { url in
-                        // Same guard as the main workbench: only http(s)
-                        // ever reaches the system browser.
-                        if let url = WebIntentGuard.browserSafeURL(url) {
-                            NSWorkspace.shared.open(url)
-                        }
-                    },
-                    onFileAction: { action, filePath, _ in
-                        guard let url = WebIntentGuard.safeguardedFileURL(
-                            filePath,
-                            workspaceRoot: store.workspacePath,
-                            forOpenInEditor: action == "openInEditor"
-                        ) else {
-                            return
-                        }
-                        if action == "openInEditor" {
-                            NSWorkspace.shared.open(url)
-                        } else {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
-                        }
-                    },
-                    onRegenerate: { messageId in
-                        // Same contract as the main workbench's 重做.
-                        guard !store.isRunning,
-                              let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
-                              store.transcript[idx].role == .assistant else { return }
-                        Task { await store.regenerateMessage(at: idx) }
-                    },
-                    onRecallMessage: { messageId in
-                        // Same contract as the main workbench's 撤回:
-                        // truncate after the prompt and refill the composer.
-                        guard let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
-                              store.transcript[idx].role == .user else { return }
-                        Task {
-                            if let recalled = await store.recallMessage(at: idx) {
-                                draft = recalled
-                            }
-                        }
-                    },
-                    onRetryMessage: { messageId in
-                        guard !store.isRunning else { return }
-                        Task { await store.retryFailedMessage(messageId: messageId) }
-                    },
-                    onEditMessage: { messageId, newContent in
-                        // Same contract as the main workbench's 保存并发送.
-                        guard !store.isRunning,
-                              let idx = store.transcript.lastIndex(where: { $0.id == messageId }),
-                              store.transcript[idx].role == .user else { return }
-                        Task { await store.editAndResendMessage(at: idx, newContent: newContent) }
+                WorkbenchTranscriptSurface(
+                    store: store,
+                    onRecall: { recalled in
+                        draft = recalled
                     }
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onAppear {
-                    // Full snapshot on (re)mount — covers new sessions and
-                    // the empty → transcript transition. The bridge buffers
-                    // until JS reports `ready`, so a cold start (first ⌥Space
-                    // press) is race-free.
-                    webSync.sync(store.transcript, bridge: webBridge,
-                                 hideRunningQuestion: !store.pendingForms.isEmpty)
-                }
-                .onChange(of: store.transcript) { _, entries in
-                    webSync.sync(entries, bridge: webBridge,
-                                 hideRunningQuestion: !store.pendingForms.isEmpty)
-                }
-                .onChange(of: store.pendingForms.count) { _, _ in
-                    webSync.sync(store.transcript, bridge: webBridge,
-                                 hideRunningQuestion: !store.pendingForms.isEmpty)
-                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Home page — mirrors the main workbench's `centeredHeroView`
-    /// (`WorkbenchHeroView`) so the floating launcher's code/chat empty
-    /// state stays visually identical to the main window: flat logo +
-    /// serif title row, mode subtitle, centered hero composer, and the
-    /// same quick-prompt capsules (click = send immediately, not
-    /// prefill). Quick prompts still route through `submit` so the
-    /// launcher keeps its captured front-app context.
+    /// Home page — shared with the main workbench hero; quick prompts still
+    /// route through `submit` so the launcher keeps its captured front-app context.
     private var emptyState: some View {
-        VStack(spacing: 22) {
-            Spacer()
-
-            VStack(spacing: 8) {
-                HStack(spacing: 12) {
-                    MatrixLogoView(size: 34, ink: palette.ink, accent: palette.terracotta)
-                    Text("今天想完成什么？")
-                        .font(.system(size: 30, weight: .regular, design: .serif))
-                        .foregroundStyle(palette.ink)
-                }
-                Text(
-                    "可以直接提问，也可以选择工作区处理项目任务。"
-                )
-                .font(.system(size: 13))
-                .foregroundStyle(palette.inkDim)
-            }
-
-            composerCard
-                .frame(maxWidth: 680)
-                .padding(.horizontal, 24)
-
-            HStack(spacing: 8) {
-                ForEach(quickPrompts, id: \.label) { item in
-                    Button {
-                        submit(text: item.prompt, attachments: [])
-                    } label: {
-                        Text(item.label)
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.inkMuted)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(palette.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
-                    }
-                    .buttonStyle(.wideHitPlain)
-                }
-            }
-
-            Spacer()
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private func approvalBanner(_ request: ApprovalRequest) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.shield.fill")
-                .foregroundStyle(palette.amber)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("需要审批 · \(request.toolName)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(palette.ink)
-                Text(request.summary)
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.inkMuted)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 8)
-            Button("拒绝") {
-                Task { await store.replyApproval(request.id, decision: .deny) }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            Button("允许一次") {
-                Task { await store.replyApproval(request.id, decision: .approveOnce) }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.amber)
-            .controlSize(.small)
-        }
-        .padding(12)
-        .background(palette.amber.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.amber.opacity(0.25), lineWidth: 1))
-    }
-
-    private func errorBanner(_ errorText: String) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(palette.crimson)
-            Text(errorText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(palette.inkMuted)
-                .lineLimit(2)
-            Spacer(minLength: 8)
-            Button { store.lastError = nil } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.inkDim)
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.wideHitPlain)
-            .accessibilityLabel("关闭错误提示")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(palette.crimson.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.crimson.opacity(0.2), lineWidth: 1))
+        WorkbenchHeroView(
+            store: store,
+            palette: palette,
+            showsInlineError: false,
+            onQuickPrompt: { item in
+                submit(text: item.prompt, attachments: [])
+            },
+            composer: { composerCard }
+        )
     }
 
     private var composerSection: some View {
@@ -434,31 +222,10 @@ public struct LauncherView: View {
         )
     }
 
-    /// Same directory picker as the main workbench: NSOpenPanel updates
-    /// the store and persists the workspace onto the active code session,
-    /// so the floating launcher stays in lockstep with the workbench.
+    /// Same directory picker as the main workbench; re-fronts the borderless
+    /// panel after the modal NSOpenPanel closes.
     private func pickWorkspaceDirectory() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "选择项目目录"
-        if !store.workspacePath.isEmpty {
-            panel.directoryURL = URL(fileURLWithPath: store.workspacePath)
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            let path = url.path
-            store.workspacePath = path
-            if let active = store.activeSession {
-                Task {
-                    _ = try? await store.client.updateSessionWorkspace(sessionId: active.id, workspacePath: path)
-                }
-            }
-        }
-        // The modal session stole key focus from the panel (which stayed
-        // on screen); bring the launcher back to key so typing resumes
-        // without a click.
-        onPanelReveal()
+        WorkbenchWorkspacePicker.present(store: store, onModalReveal: onPanelReveal)
     }
 
     private func submit(text: String, attachments: [ChatAttachment]) {
