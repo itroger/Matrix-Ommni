@@ -196,3 +196,12 @@ test("transformer eviction still releases the residual image pipeline", async ()
   await router.mlxQueue.enqueue("chat", async () => calls.push("chat"));
   expect(calls).toEqual(["http://127.0.0.1:8082/unload", "chat"]);
 });
+
+test("default local picker selects 12B IT and offers only 26B A4B alongside it", () => {
+  const router = new ModelRouter(loadCoreConfig({}), new MLXSerialQueue({ memoryBudgetMb: 16384 }));
+  const local = router.listSelectableModels().filter((model) => model.tier === "local");
+  expect(local.map((model) => [model.modelId, model.default])).toEqual([
+    ["mlx-community/gemma-4-12B-it-8bit", true],
+    ["mlx-community/gemma-4-26b-a4b-it-4bit", false],
+  ]);
+});

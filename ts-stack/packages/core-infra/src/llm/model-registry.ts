@@ -125,10 +125,10 @@ export class ModelRegistry {
       endpoint,
       root: localServiceRoot(endpoint),
     });
+    const textIds = new Set([...this.textModels, config.MLX_DEFAULT_MODEL]);
+    if (config.MLX_FAST_MODEL) textIds.add(config.MLX_FAST_MODEL);
     this.entries = [
-      ...[...new Set([...this.textModels, config.MLX_DEFAULT_MODEL, config.MLX_FAST_MODEL])].map(
-        (id) => local("llm", id, config.MLX_BASE_URL),
-      ),
+      ...[...textIds].map((id) => local("llm", id, config.MLX_BASE_URL)),
       local("vlm", config.MLX_VLM_MODEL, config.MLX_VLM_BASE_URL),
       local("embedding", config.EMBEDDING_MODEL, config.EMBEDDING_BASE_URL),
       local("imagegen", config.IMAGEGEN_MODEL, config.IMAGEGEN_BASE_URL),

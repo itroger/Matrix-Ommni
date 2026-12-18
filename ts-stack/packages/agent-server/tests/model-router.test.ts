@@ -27,7 +27,7 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const router = new ModelRouter(config);
 
     const chatModels = router.listSelectableModels();
-    expect(chatModels.map((m) => m.tier)).toEqual(["local", "local", "local", "cloud-fast"]);
+    expect(chatModels.map((m) => m.tier)).toEqual(["local", "local", "cloud-fast"]);
     const localChatModels = chatModels.filter((m) => m.tier === "local");
     expect(localChatModels.map((m) => m.modelId)).toEqual(config.MLX_MODELS);
     expect(localChatModels.find((m) => m.default)?.modelId).toBe(config.MLX_DEFAULT_MODEL);

@@ -296,7 +296,7 @@ export class ModelRouter {
    * Lists explicitly selectable models across local MLX and the direct DeepSeek API.
    *
    * All selectable configured MLX models are exposed (not just the mode's
-   * default) so the UI can offer 12B / 26B / E4B in the same picker; `default`
+   * default) so the UI can offer 12B / 26B in the same picker; `default`
    * marks the one the mode boots with when the user has not chosen explicitly
    * (both chat and code boot with MLX_DEFAULT_MODEL). FLUX image models are
    * filtered out because image mode resolves its VLM backend separately.
