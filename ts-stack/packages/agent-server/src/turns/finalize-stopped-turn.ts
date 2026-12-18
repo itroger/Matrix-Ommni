@@ -1,6 +1,6 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
-import { buildFinalizedSnapshotParts } from "../engines/assistant-parts.ts";
+import { persistFinalizedTurnSnapshot } from "./finalize-snapshot.ts";
 
 export interface FinalizeStoppedTurnDeps {
   bus: SSEEventBus;
@@ -35,44 +35,24 @@ export function createStoppedTurnFinalizer(
           snapshot.reasoning.trim().length > 0 ||
           snapshot.tools.length > 0;
         if (hasPartial) {
-          const session = await store.getSession(sessionId);
-          if (session) {
-            const content = snapshot.content;
-            const modelId = snapshot.modelId ?? "unknown";
-            const completedAt = new Date().toISOString();
-            const parts = buildFinalizedSnapshotParts({
-              messageId: snapshot.messageId,
-              content,
-              reasoning: snapshot.reasoning,
-              tools: snapshot.tools,
-              suffix: "interrupted",
-              runningToolReason: "用户中断或未收到工具结果",
-              completedAt,
-            });
-            await store.appendMessage({
-              sessionId,
-              role: "assistant",
-              mode: snapshot.mode ?? session.mode,
-              content,
-              metadata: {
-                engine: snapshot.engine,
-                ...(snapshot.engine === "opencode" ? { executionScope: "persistent" } : {}),
-                turnId: snapshot.messageId,
-                modelId,
-                interrupted: true,
-                ...(parts.length ? { parts, partsVersion: 1 } : {}),
-                ...(snapshot.diffs.length ? { diffs: snapshot.diffs } : {}),
-              },
-            });
+          const persisted = await persistFinalizedTurnSnapshot({
+            store,
+            sessionId,
+            snapshot,
+            suffix: "interrupted",
+            runningToolReason: "用户中断或未收到工具结果",
+            extraMetadata: { interrupted: true },
+          });
+          if (persisted) {
             bus.emit(sessionId, "message.completed", {
-              mode: snapshot.mode ?? session.mode,
-              messageId: snapshot.messageId,
-              engine: snapshot.engine,
-              modelId,
-              content,
+              mode: persisted.mode,
+              messageId: persisted.snapshot.messageId,
+              engine: persisted.engine,
+              modelId: persisted.modelId,
+              content: persisted.content,
               interrupted: true,
-              ...(parts.length ? { parts } : {}),
-              ...(snapshot.reasoning ? { reasoning: snapshot.reasoning } : {}),
+              ...(persisted.parts.length ? { parts: persisted.parts } : {}),
+              ...(persisted.snapshot.reasoning ? { reasoning: persisted.snapshot.reasoning } : {}),
             });
           }
         }

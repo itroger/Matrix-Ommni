@@ -1,6 +1,11 @@
 import type { Message, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import type { TurnIntent } from "./intent.ts";
 
+/**
+ * Product-message lifecycle stored on Matrix user-message metadata. This is
+ * queue/message bookkeeping only — it is not a Mastra Agent run or Workflow
+ * execution state machine.
+ */
 export type DurableTurnState =
   "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
 

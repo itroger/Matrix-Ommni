@@ -1,6 +1,6 @@
 import type { MatrixPostgresStore } from "@matrix-agent/core-infra";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
-import { buildFinalizedSnapshotParts } from "../engines/assistant-parts.ts";
+import { persistFinalizedTurnSnapshot } from "./finalize-snapshot.ts";
 import { TurnNotDispatchedError } from "./intent.ts";
 
 export interface FinalizeErroredTurnDeps {
@@ -18,12 +18,10 @@ export interface FinalizeErroredTurnDeps {
  * user who switched sessions (or reloaded) then found the turn had vanished
  * entirely: no placeholder, no error card, just their unanswered question.
  *
- * This finalizer mirrors `finalize-stopped-turn.ts`: it copies the live
- * snapshot, coerces still-running tools to `error`, and appends an assistant
- * row carrying `metadata.error` so every host renders a proper 生成失败 card
- * after a reload or session switch. Unlike the stopped finalizer it persists
- * even with no partial output — an unanswered turn deserves a visible error
- * row, not silence.
+ * This finalizer persists even with no partial output — an unanswered turn
+ * deserves a visible error row, not silence. Unlike the stopped finalizer it
+ * records `metadata.error` and marks the turn non-interrupted; the caller
+ * emits the SSE `error` event after this snapshot copy/persist step.
  */
 export async function finalizeErroredTurn(
   deps: FinalizeErroredTurnDeps,
@@ -36,33 +34,16 @@ export async function finalizeErroredTurn(
   if (!snapshot) return;
   const message = err instanceof Error ? err.message : String(err);
   try {
-    const session = await deps.store.getSession(sessionId);
-    if (!session) return;
-    const completedAt = new Date().toISOString();
-    const parts = buildFinalizedSnapshotParts({
-      messageId: snapshot.messageId,
-      content: snapshot.content,
-      reasoning: snapshot.reasoning,
-      tools: snapshot.tools,
+    await persistFinalizedTurnSnapshot({
+      store: deps.store,
+      sessionId,
+      snapshot,
       suffix: "errored",
       runningToolReason: "生成失败，未收到工具结果",
-      completedAt,
-    });
-    await deps.store.appendMessage({
-      sessionId,
-      role: "assistant",
-      mode: snapshot.mode ?? session.mode,
-      content: snapshot.content,
-      metadata: {
-        engine: snapshot.engine,
+      extraMetadata: {
         ...(err instanceof TurnNotDispatchedError ? { memoryExcluded: true } : {}),
-        ...(snapshot.engine === "opencode" ? { executionScope: "persistent" } : {}),
-        turnId: snapshot.messageId,
-        modelId: snapshot.modelId ?? "unknown",
         interrupted: false,
         error: { type: "ENGINE_EXECUTION_ERROR", message },
-        ...(parts.length ? { parts, partsVersion: 1 } : {}),
-        ...(snapshot.diffs.length ? { diffs: snapshot.diffs } : {}),
       },
     });
   } catch {

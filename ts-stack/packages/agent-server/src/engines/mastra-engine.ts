@@ -14,6 +14,7 @@ import {
 } from "../mastra/adapters/stream-adapter.ts";
 import { createMatrixChatAgent, type MatrixChatAgent } from "../mastra/agents/chat-agent.ts";
 import { createMatrixCodingAgent } from "../mastra/agents/code-agent.ts";
+import { resolveTurnModel } from "../mastra/context/model-config.ts";
 import {
   type ChatRequestContextValues,
   normalizeUsage,
@@ -27,7 +28,6 @@ import type { MatrixMemoryEngine } from "../memory/mastra-memory.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
-import { resolveTurnModel } from "../turns/gateway.ts";
 import { TurnNotDispatchedError } from "../turns/intent.ts";
 import type { MatrixVoiceEngine } from "../voice/mastra-voice.ts";
 import { projectRoot } from "../workspace/coding-policy.ts";

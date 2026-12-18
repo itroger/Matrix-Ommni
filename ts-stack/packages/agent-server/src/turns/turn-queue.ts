@@ -42,18 +42,22 @@ export {
 } from "./turn-queue-types.ts";
 
 /**
- * Per-session FIFO turn queue (Matrix product-layer orchestration).
+ * Per-session FIFO turn queue (Matrix product-layer message coordination).
  *
  * Responsibility boundary:
- * - Owns multi-device FIFO ordering, queued-turn notifications, optimistic UI
- *   reconciliation, and exclusive maintenance (`truncate` / `delete`).
- * - Delegates actual agent execution, cancellation (`AbortSignal`), and durable
- *   resumable runs to Mastra's native runtime (`Agent.stream()`, Harness,
- *   and `DurableAgent`).
+ * - Owns product message acceptance, durable product-message persistence,
+ *   idempotency, per-session FIFO ordering, queued-turn notifications,
+ *   cancellation propagation (`AbortSignal`), optimistic UI reconciliation,
+ *   crash recovery of accepted product messages, and exclusive maintenance
+ *   (`truncate` / `delete`).
+ * - Does NOT own Agent execution, tool loops, workflow runs, or Mastra run
+ *   state. Mastra `Agent.stream()` / workflows own execution; `runTurn` is an
+ *   injected product gateway that merely forwards the product intent and
+ *   AbortSignal to the appropriate engine.
  *
  * Implementation is split by concern:
- * - `turn-queue-state.ts`: in-memory queue state + execution primitives
- * - `turn-queue-durable.ts`: durable admission, idempotency, crash recovery
+ * - `turn-queue-state.ts`: in-memory product queue state + execution primitives
+ * - `turn-queue-durable.ts`: durable product admission, idempotency, crash recovery
  * - `turn-queue-stop.ts`: abort, targeted cancel, exclusive maintenance
  */
 export class SessionTurnQueue {
