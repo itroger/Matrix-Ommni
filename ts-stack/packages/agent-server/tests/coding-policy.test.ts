@@ -14,7 +14,11 @@ import { join } from "node:path";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../src/approval/gate.ts";
-import { checkedFile, withProjectWrite } from "../src/mastra/workspace/coding-policy.ts";
+import {
+  assertApprovedOpenCodeWorkspace,
+  checkedFile,
+  withProjectWrite,
+} from "../src/mastra/workspace/coding-policy.ts";
 import { codingTools, LIGHTWEIGHT_CODING_LIMITS } from "../src/mastra/workspace/coding-tools.ts";
 import { fileSuggestions } from "../src/mastra/workspace/file-suggestions.ts";
 import { LSP_SCOPE_LIMITS } from "../src/mastra/workspace/lsp.ts";
@@ -149,6 +153,62 @@ test("code workspace reuses Mastra read-only tools and caps lightweight coding s
     expect(LIGHTWEIGHT_CODING_LIMITS.maxEditTextChars).toBe(200_000);
   } finally {
     await workspace.destroy();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("OpenCode workspace approval rejects switched, unauthorized, non-canonical, and missing workspaces", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "matrix-workspace-approval-")));
+  const allowed = join(root, "allowed");
+  const workspaceA = join(allowed, "a");
+  const workspaceB = join(allowed, "b");
+  const outside = join(root, "outside");
+  mkdirSync(workspaceA, { recursive: true });
+  mkdirSync(workspaceB, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  const canonicalA = realpathSync(workspaceA);
+  const config = loadCoreConfig({
+    ...process.env,
+    OMNI_WORKSPACE_ROOTS: allowed,
+    OPENCODE_DEFAULT_WORKSPACE: workspaceA,
+  });
+  const session = (workspacePath: string): Session => ({
+    id: "sess-workspace",
+    mode: "code",
+    title: "Workspace approval",
+    workspacePath,
+    mastraThreadId: null,
+    opencodeSessionId: null,
+    modelTier: "local",
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  });
+
+  try {
+    expect(assertApprovedOpenCodeWorkspace(config, session(workspaceA), canonicalA)).toBe(
+      canonicalA,
+    );
+    expect(() => assertApprovedOpenCodeWorkspace(config, session(workspaceB), canonicalA)).toThrow(
+      /workspace changed after approval.*re-approval/i,
+    );
+    expect(() =>
+      assertApprovedOpenCodeWorkspace(config, session(workspaceA), realpathSync(outside)),
+    ).toThrow(/no longer within the allowed workspace roots/i);
+    expect(() => assertApprovedOpenCodeWorkspace(config, session(workspaceA), undefined)).toThrow(
+      /missing its approved workspace root/i,
+    );
+    expect(() =>
+      assertApprovedOpenCodeWorkspace(config, session(workspaceA), `${workspaceA}/../a`),
+    ).toThrow(/changed or is no longer canonical/i);
+
+    // Replacing the approved canonical directory with a symlink to another
+    // workspace must invalidate the old approval rather than silently follow it.
+    rmSync(canonicalA, { recursive: true, force: true });
+    symlinkSync(workspaceB, canonicalA, "dir");
+    expect(() => assertApprovedOpenCodeWorkspace(config, session(canonicalA), canonicalA)).toThrow(
+      /changed or is no longer canonical/i,
+    );
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

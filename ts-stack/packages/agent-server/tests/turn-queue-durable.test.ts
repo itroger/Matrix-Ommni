@@ -11,6 +11,7 @@ import {
   SessionTurnQueue,
   type TurnQueueDeps,
 } from "../src/turns/turn-queue.ts";
+import { recoverTurnIntent } from "../src/turns/turn-queue-durable.ts";
 
 interface Deferred<T = void> {
   promise: Promise<T>;
@@ -1569,5 +1570,282 @@ describe("SessionTurnQueue durable persistence, idempotency, and crash recovery"
     expect(parseTurnIntent(JSON.parse(JSON.stringify(messageIntent)))).toEqual(messageIntent);
     expect(parseTurnIntent({ kind: "opencode.command", content: "/x", command: {} })).toBeNull();
     expect(parseTurnIntent({ kind: "unknown", content: "x" })).toBeNull();
+  });
+
+  test("queued OpenCode command and skill resume are rejected when the workspace changes before execution", async () => {
+    const h = createDurableHarness();
+    const s1 = h.sessions.get("sess-1")!;
+    s1.workspacePath = "/ws/a";
+    const errors: string[] = [];
+    const baseDeps = h.makeDeps();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      validateTurnIntent: (session, intent) => {
+        if (intent.kind === "message") return;
+        if (!intent.approvedWorkspaceRoot) {
+          throw new Error(
+            "OpenCode task is missing its approved workspace root; re-approval is required.",
+          );
+        }
+        if (session.workspacePath !== intent.approvedWorkspaceRoot) {
+          throw new Error(
+            "Session workspace changed after approval; re-approval is required before execution.",
+          );
+        }
+      },
+      onTurnError: (_sessionId, err) => {
+        errors.push(err instanceof Error ? err.message : String(err));
+      },
+    });
+
+    await queue.enqueueDurable(s1, { content: "active", platform: "web" }, "t-active");
+    await tick();
+    await queue.enqueueIntent(
+      s1,
+      openCodeCommandTurnIntent({ name: "review", text: "src/app.ts", platform: "web" }, "/ws/a"),
+      "t-command",
+    );
+    await queue.enqueueIntent(
+      s1,
+      openCodeSkillResumeTurnIntent({ id: "tdd", resume: true, platform: "web" }, "/ws/a"),
+      "t-skill",
+    );
+
+    // The user switches the session workspace while both OpenCode tasks are queued.
+    s1.workspacePath = "/ws/b";
+    h.gates.get("sess-1:active")?.resolve();
+    for (let i = 0; i < 20 && queue.hasPendingTurns("sess-1"); i += 1) await tick();
+
+    expect(h.executed).toEqual(["sess-1:active"]);
+    expect(errors).toHaveLength(2);
+    expect(errors.every((message) => /workspace changed after approval/i.test(message))).toBe(true);
+    for (const turnId of ["t-command", "t-skill"]) {
+      const row = h.dbMessages.find(
+        (msg) => msg.role === "user" && msg.metadata?.turnId === turnId,
+      );
+      expect(row?.metadata).toMatchObject({ turnState: "failed", autoResumeBlocked: true });
+      expect(String(row?.metadata?.rejectionReason)).toMatch(/re-approval is required/i);
+    }
+  });
+
+  test("restart recovery re-enqueues queued OpenCode tasks only when the approved workspace still matches", async () => {
+    const h = createDurableHarness();
+    h.sessions.get("sess-1")!.workspacePath = "/ws/a";
+    const commandIntent = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/a",
+    );
+    const skillIntent = openCodeSkillResumeTurnIntent(
+      { id: "tdd", resume: true, platform: "web" },
+      "/ws/a",
+    );
+    const now = Date.now();
+    h.dbMessages.push(
+      {
+        id: "msg-command",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: commandIntent.content,
+        metadata: {
+          engine: "opencode",
+          turnId: "t-command",
+          turnState: "queued",
+          enqueuedAt: new Date(now).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(commandIntent)),
+        },
+        createdAt: new Date(now).toISOString(),
+      },
+      {
+        id: "msg-skill",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: skillIntent.content,
+        metadata: {
+          engine: "opencode",
+          turnId: "t-skill",
+          turnState: "queued",
+          enqueuedAt: new Date(now + 1).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(skillIntent)),
+        },
+        createdAt: new Date(now + 1).toISOString(),
+      },
+    );
+    const baseDeps = h.makeDeps();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      validateTurnIntent: (session, intent) => {
+        if (intent.kind === "message") return;
+        if (
+          !intent.approvedWorkspaceRoot ||
+          session.workspacePath !== intent.approvedWorkspaceRoot
+        ) {
+          throw new Error("approved workspace mismatch; re-approval is required");
+        }
+      },
+    });
+    await expect(queue.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 2,
+      markedInterrupted: 0,
+    });
+    await tick();
+    expect(h.executed).toEqual(["sess-1:/review src/app.ts"]);
+    h.gates.get("sess-1:/review src/app.ts")?.resolve();
+    await tick();
+    expect(h.executed).toEqual(["sess-1:/review src/app.ts", "sess-1:[skill] tdd"]);
+    h.gates.get("sess-1:[skill] tdd")?.resolve();
+    await tick();
+  });
+
+  test("restart recovery rejects queued OpenCode tasks whose workspace changed", async () => {
+    const h = createDurableHarness();
+    h.sessions.get("sess-1")!.workspacePath = "/ws/new";
+    const commandIntent = openCodeCommandTurnIntent(
+      { name: "review", text: "src/app.ts", platform: "web" },
+      "/ws/old",
+    );
+    const skillIntent = openCodeSkillResumeTurnIntent(
+      { id: "tdd", resume: true, platform: "web" },
+      "/ws/old",
+    );
+    const now = Date.now();
+    h.dbMessages.push(
+      {
+        id: "msg-command-changed",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: commandIntent.content,
+        metadata: {
+          engine: "opencode",
+          turnId: "t-command-changed",
+          turnState: "queued",
+          enqueuedAt: new Date(now).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(commandIntent)),
+        },
+        createdAt: new Date(now).toISOString(),
+      },
+      {
+        id: "msg-skill-changed",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: skillIntent.content,
+        metadata: {
+          engine: "opencode",
+          turnId: "t-skill-changed",
+          turnState: "queued",
+          enqueuedAt: new Date(now + 1).toISOString(),
+          turnIntent: JSON.parse(JSON.stringify(skillIntent)),
+        },
+        createdAt: new Date(now + 1).toISOString(),
+      },
+    );
+    const baseDeps = h.makeDeps();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      validateTurnIntent: (session, intent) => {
+        if (intent.kind === "message") return;
+        if (session.workspacePath !== intent.approvedWorkspaceRoot) {
+          throw new Error(
+            "Session workspace changed after approval; re-approval is required before execution.",
+          );
+        }
+      },
+    });
+    await expect(queue.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 0,
+      markedInterrupted: 2,
+    });
+    await tick();
+    expect(h.executed).toEqual([]);
+    for (const turnId of ["t-command-changed", "t-skill-changed"]) {
+      const row = h.dbMessages.find(
+        (msg) => msg.role === "user" && msg.metadata?.turnId === turnId,
+      );
+      expect(row?.metadata).toMatchObject({ turnState: "failed", autoResumeBlocked: true });
+      expect(String(row?.metadata?.rejectionReason)).toMatch(/re-approval is required/i);
+    }
+  });
+
+  test("historical queued OpenCode rows without an approved workspace recover as intents but are rejected without re-approval", async () => {
+    const h = createDurableHarness();
+    h.sessions.get("sess-1")!.workspacePath = "/ws/current";
+    const now = Date.now();
+    h.dbMessages.push(
+      {
+        id: "msg-legacy-command",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: "/review src/app.ts",
+        metadata: {
+          engine: "opencode",
+          turnId: "t-legacy-command",
+          turnState: "queued",
+          opencodeCommand: { name: "review", text: "src/app.ts" },
+        },
+        createdAt: new Date(now).toISOString(),
+      },
+      {
+        id: "msg-legacy-skill",
+        sessionId: "sess-1",
+        role: "user",
+        mode: "code",
+        platform: "web",
+        content: "[skill] tdd",
+        metadata: {
+          engine: "opencode",
+          turnId: "t-legacy-skill",
+          turnState: "queued",
+          opencodeSkill: { id: "tdd" },
+        },
+        createdAt: new Date(now + 1).toISOString(),
+      },
+    );
+
+    const recoveredCommand = recoverTurnIntent(h.dbMessages[0]!);
+    expect(recoveredCommand.kind).toBe("opencode.command");
+    expect(recoveredCommand.approvedWorkspaceRoot).toBeUndefined();
+    const recoveredSkill = recoverTurnIntent(h.dbMessages[1]!);
+    expect(recoveredSkill.kind).toBe("opencode.skill");
+    expect(recoveredSkill.approvedWorkspaceRoot).toBeUndefined();
+
+    const baseDeps = h.makeDeps();
+    const queue = new SessionTurnQueue({
+      ...baseDeps,
+      validateTurnIntent: (session, intent) => {
+        if (intent.kind === "message") return;
+        if (!intent.approvedWorkspaceRoot) {
+          throw new Error(
+            "OpenCode task is missing its approved workspace root; re-approval is required.",
+          );
+        }
+        if (session.workspacePath !== intent.approvedWorkspaceRoot) {
+          throw new Error("approved workspace mismatch");
+        }
+      },
+    });
+    await expect(queue.recoverPendingTurns()).resolves.toEqual({
+      recoveredQueued: 0,
+      markedInterrupted: 2,
+    });
+    await tick();
+    expect(h.executed).toEqual([]);
+    for (const turnId of ["t-legacy-command", "t-legacy-skill"]) {
+      const row = h.dbMessages.find(
+        (msg) => msg.role === "user" && msg.metadata?.turnId === turnId,
+      );
+      expect(row?.metadata).toMatchObject({ turnState: "failed", autoResumeBlocked: true });
+      expect(String(row?.metadata?.rejectionReason)).toMatch(
+        /missing its approved workspace root/i,
+      );
+    }
   });
 });

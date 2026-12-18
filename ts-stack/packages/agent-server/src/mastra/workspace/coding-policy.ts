@@ -39,6 +39,47 @@ export function projectRoot(config: CoreConfig, session: Session) {
   return assertProjectWorkspace(config, session.workspacePath || undefined);
 }
 
+/**
+ * Re-validates that an OpenCode command / skill-resume intent still targets the
+ * exact canonical workspace the user approved, and that the root is still
+ * inside the configured allowed workspace roots.
+ *
+ * Missing approval (legacy persisted intents) or any workspace/scope change is
+ * rejected so an old approval can never be applied to a different workspace.
+ */
+export function assertApprovedOpenCodeWorkspace(
+  config: CoreConfig,
+  session: Session,
+  approvedWorkspaceRoot: string | undefined,
+): string {
+  const currentRoot = projectRoot(config, session);
+  const approved = approvedWorkspaceRoot?.trim();
+  if (!approved) {
+    throw new Error(
+      "OpenCode task is missing its approved workspace root; re-approval is required before execution.",
+    );
+  }
+  let normalizedApproved: string;
+  try {
+    normalizedApproved = assertProjectWorkspace(config, approved);
+  } catch {
+    throw new Error(
+      "Approved workspace is no longer within the allowed workspace roots; re-approval is required.",
+    );
+  }
+  if (normalizedApproved !== approved) {
+    throw new Error(
+      "Approved workspace changed or is no longer canonical; re-approval is required before execution.",
+    );
+  }
+  if (normalizedApproved !== currentRoot) {
+    throw new Error(
+      "Session workspace changed after approval; re-approval is required before executing the queued OpenCode task.",
+    );
+  }
+  return currentRoot;
+}
+
 function waitForWriter(promise: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
   if (!signal) return promise;
   signal.throwIfAborted();

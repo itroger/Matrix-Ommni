@@ -560,6 +560,23 @@ export class TurnQueueState {
         return;
       }
 
+      try {
+        await this.deps.validateTurnIntent?.(session, turn.intent);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        await this.markPersistedTurnFinalState(turn, "failed", {
+          rejectedAt: new Date().toISOString(),
+          rejectionReason: message,
+          autoResumeBlocked: true,
+          error: { type: "TURN_REJECTED", message },
+        });
+        throw err;
+      }
+      if (turn.abortController.signal.aborted) {
+        await this.markPersistedTurnFinalState(turn, "cancelled");
+        return;
+      }
+
       if (turn.persistedMessageId) {
         await this.deps.markTurnState?.(turn.persistedMessageId, "running", {
           startedAt: new Date().toISOString(),

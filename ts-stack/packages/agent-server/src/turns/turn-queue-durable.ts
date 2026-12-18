@@ -279,6 +279,19 @@ async function recoverPendingTurnsInternal(
 
       const recoveredIntent = recoverTurnIntent(msg, meta);
 
+      if (deps.validateTurnIntent) {
+        const session = await deps.getSession(msg.sessionId);
+        if (session) {
+          try {
+            await deps.validateTurnIntent(session, recoveredIntent);
+          } catch (err) {
+            await markRecoveredTurnRejected(state, msg, turnId, err);
+            markedInterrupted += 1;
+            continue;
+          }
+        }
+      }
+
       const enqueuedAtMs = pendingEnqueuedAtMs(msg);
       state.lastEnqueuedAtMs = Math.max(state.lastEnqueuedAtMs, enqueuedAtMs);
       state.pushToQueue(msg.sessionId, recoveredIntent, turnId, {
@@ -290,6 +303,28 @@ async function recoverPendingTurnsInternal(
   }
 
   return { recoveredQueued, markedInterrupted };
+}
+
+async function markRecoveredTurnRejected(
+  state: TurnQueueState,
+  msg: Message,
+  turnId: string,
+  err: unknown,
+): Promise<void> {
+  const rejectedAt = new Date().toISOString();
+  const message = err instanceof Error ? err.message : String(err);
+  await state.deps.markTurnState?.(msg.id, "failed", {
+    rejectedAt,
+    rejectionReason: message,
+    autoResumeBlocked: true,
+    error: { type: "TURN_REJECTED", message },
+  });
+  await state.deps.recordInterruptedTurn?.(msg.sessionId, msg, turnId, {
+    reason: "workspace_approval_invalid",
+    interruptedAt: rejectedAt,
+    sideEffectsPossible: false,
+    autoResumeBlocked: true,
+  });
 }
 
 async function markTurnInterrupted(

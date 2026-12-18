@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCoreConfig, type MatrixPostgresStore } from "@matrix-agent/core-infra";
@@ -574,6 +582,7 @@ describe("OpenCode HTTP routes", () => {
       engine: "opencode",
       executionScope: "persistent",
       turnId: cmdRes.messageId,
+      turnIntent: { approvedWorkspaceRoot: realpathSync(workspaceDir) },
     });
     expect(appendedMessages[0]!.content).toBe("/review src/app.ts");
 
@@ -616,6 +625,16 @@ describe("OpenCode HTTP routes", () => {
     expect(skillResumeCalls).toHaveLength(1);
     expect(skillResumeCalls[0]!.input.id).toBe("skill-1");
     expect(skillResumeCalls[0]!.input.resume).toBe(true);
+    const skillIntentMessage = appendedMessages.find(
+      (msg) =>
+        (msg.metadata as Record<string, unknown> | undefined)?.turnId === resumeRes.messageId,
+    );
+    expect(skillIntentMessage?.metadata).toMatchObject({
+      turnIntent: {
+        kind: "opencode.skill",
+        approvedWorkspaceRoot: realpathSync(workspaceDir),
+      },
+    });
   });
 
   test("deduplicates repeated session.command and session.skill submissions by Idempotency-Key", async () => {

@@ -17,7 +17,10 @@ import type { MatrixMemoryEngine } from "./mastra/memory/mastra-memory.ts";
 import type { MatrixGuardrailsEngine } from "./mastra/processors/mastra-guardrails.ts";
 import { type MastraStudioMountResult, mountMastraStudioAndAdapter } from "./mastra/studio.ts";
 import type { MatrixVoiceEngine } from "./mastra/voice/mastra-voice.ts";
-import { projectRoot, withProjectWrite } from "./mastra/workspace/coding-policy.ts";
+import {
+  assertApprovedOpenCodeWorkspace,
+  withProjectWrite,
+} from "./mastra/workspace/coding-policy.ts";
 import type { MatrixChatWorkspaceEngine } from "./mastra/workspace/mastra-workspace.ts";
 import { ApnsPushService } from "./push/apns-sender.ts";
 import { registerAssetRoutes } from "./routes/asset-routes.ts";
@@ -161,6 +164,11 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
 
   const turns = new SessionTurnQueue({
     getSession: (sessionId) => store.getSession(sessionId),
+    validateTurnIntent: (session, intent) => {
+      if (intent.kind === "opencode.command" || intent.kind === "opencode.skill") {
+        assertApprovedOpenCodeWorkspace(config, session, intent.approvedWorkspaceRoot);
+      }
+    },
     appendUserMessage: async (session, intent, turnId) => {
       await store.appendMessage({
         sessionId: session.id,
@@ -218,6 +226,8 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
       if (alreadyHasAssistant) return;
       const engine = userMessage.metadata?.engine === "opencode" ? "opencode" : "mastra";
       const interruptedAt = info?.interruptedAt ?? new Date().toISOString();
+      const reason = info?.reason ?? "server_restart";
+      const workspaceRejected = reason === "workspace_approval_invalid";
       await store.appendMessage({
         sessionId,
         role: "assistant",
@@ -227,16 +237,22 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
           engine,
           ...(engine === "opencode" ? { executionScope: "persistent" } : {}),
           turnId,
-          interrupted: true,
-          interruptedReason: info?.reason ?? "server_restart",
+          interrupted: !workspaceRejected,
+          interruptedReason: reason,
           interruptedAt,
           sideEffectsPossible: info?.sideEffectsPossible ?? false,
           autoResumeBlocked: info?.autoResumeBlocked ?? true,
           recoverable: true,
-          error: {
-            type: "server_restart",
-            message: "服务重启导致该轮对话中断，可点击重新生成以继续。",
-          },
+          error: workspaceRejected
+            ? {
+                type: "workspace_approval_invalid",
+                message:
+                  "工作区已在任务排队期间发生变化或授权范围失效，已拒绝自动执行；请重新发起任务并重新审批工作区。",
+              }
+            : {
+                type: "server_restart",
+                message: "服务重启导致该轮对话中断，可点击重新生成以继续。",
+              },
         },
       });
     },
@@ -254,7 +270,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
         );
       }
       if (intent.kind === "opencode.command") {
-        const root = projectRoot(config, session);
+        const root = assertApprovedOpenCodeWorkspace(config, session, intent.approvedWorkspaceRoot);
         return withProjectWrite(root, signal, () =>
           opencodeEngine.handleCommand(
             { ...session, workspacePath: root },
@@ -264,7 +280,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
           ),
         );
       }
-      const root = projectRoot(config, session);
+      const root = assertApprovedOpenCodeWorkspace(config, session, intent.approvedWorkspaceRoot);
       return withProjectWrite(root, signal, () =>
         opencodeEngine.handleSkillResume(
           { ...session, workspacePath: root },

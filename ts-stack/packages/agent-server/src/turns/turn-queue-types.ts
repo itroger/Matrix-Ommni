@@ -40,6 +40,12 @@ export interface TurnQueueDeps {
   appendUserMessage: (session: Session, intent: TurnIntent, turnId: string) => Promise<void>;
   /** Runs one engine turn. Must resolve/reject when the turn is finished. */
   runTurn: TurnRunner;
+  /**
+   * Re-validates persisted intent authorization/workspace constraints before a
+   * turn starts executing and before crash recovery re-enqueues it. Throwing
+   * rejects the turn without invoking the engine.
+   */
+  validateTurnIntent?: (session: Session, intent: TurnIntent) => void | Promise<void>;
   /** Reports engine failures without aborting the rest of the queue. */
   onTurnError: (sessionId: string, err: unknown) => void | Promise<void>;
   /**

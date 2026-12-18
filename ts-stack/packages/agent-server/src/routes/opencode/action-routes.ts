@@ -61,7 +61,7 @@ export function registerOpenCodeActionRoutes(
       }
 
       const assistantMessageId = crypto.randomUUID();
-      const intent = openCodeCommandTurnIntent({ ...parsed.data, name: commandName });
+      const intent = openCodeCommandTurnIntent({ ...parsed.data, name: commandName }, root);
       const idempotencyKey = c.req.header("Idempotency-Key")?.trim() || undefined;
 
       try {
@@ -196,7 +196,7 @@ export function registerOpenCodeActionRoutes(
       }
 
       const assistantMessageId = crypto.randomUUID();
-      const intent = openCodeSkillResumeTurnIntent(parsed.data);
+      const intent = openCodeSkillResumeTurnIntent(parsed.data, root);
       const idempotencyKey = c.req.header("Idempotency-Key")?.trim() || undefined;
 
       try {

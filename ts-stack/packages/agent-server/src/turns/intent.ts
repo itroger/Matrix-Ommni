@@ -29,6 +29,13 @@ export interface OpenCodeTurnIntentFields {
   cloudModelId?: string;
   context?: PromptContext;
   attachments?: ChatAttachment[];
+  /**
+   * Canonical (realpath) project workspace root that the user approved when
+   * this OpenCode command / skill-resume intent was accepted. Persisted with
+   * the intent so execution and restart recovery can verify that the session
+   * workspace and authorization scope have not changed.
+   */
+  approvedWorkspaceRoot?: string;
 }
 
 export interface OpenCodeCommandTurnIntent extends OpenCodeTurnIntentFields {
@@ -58,14 +65,24 @@ function normalizePlatform(platform: unknown): ClientPlatform {
     : "web";
 }
 
+function normalizeApprovedWorkspaceRoot(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function messageTurnIntent(input: SendMessageRequest): MessageTurnIntent {
   return { ...input, kind: "message" };
 }
 
-export function openCodeCommandTurnIntent(input: SessionCommandRequest): OpenCodeCommandTurnIntent {
+export function openCodeCommandTurnIntent(
+  input: SessionCommandRequest,
+  approvedWorkspaceRoot?: string,
+): OpenCodeCommandTurnIntent {
   const name = input.name.replace(/^\/+/, "").trim();
   const command: SessionCommandRequest = { ...input, name };
   const content = input.text.trim() ? `/${name} ${input.text}` : `/${name}`;
+  const workspaceRoot = normalizeApprovedWorkspaceRoot(approvedWorkspaceRoot);
   return {
     kind: "opencode.command",
     content,
@@ -75,14 +92,17 @@ export function openCodeCommandTurnIntent(input: SessionCommandRequest): OpenCod
     ...(input.cloudModelId ? { cloudModelId: input.cloudModelId } : {}),
     ...(input.context ? { context: input.context } : {}),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    ...(workspaceRoot ? { approvedWorkspaceRoot: workspaceRoot } : {}),
     command,
   };
 }
 
 export function openCodeSkillResumeTurnIntent(
   input: SessionSkillRequest,
+  approvedWorkspaceRoot?: string,
 ): OpenCodeSkillResumeTurnIntent {
   const skill: SessionSkillRequest = { ...input, resume: true };
+  const workspaceRoot = normalizeApprovedWorkspaceRoot(approvedWorkspaceRoot);
   return {
     kind: "opencode.skill",
     content: `[skill] ${skill.id}`,
@@ -90,6 +110,7 @@ export function openCodeSkillResumeTurnIntent(
     ...(skill.modelTier ? { modelTier: skill.modelTier } : {}),
     ...(skill.localModelId ? { localModelId: skill.localModelId } : {}),
     ...(skill.cloudModelId ? { cloudModelId: skill.cloudModelId } : {}),
+    ...(workspaceRoot ? { approvedWorkspaceRoot: workspaceRoot } : {}),
     skill,
   };
 }
@@ -129,24 +150,31 @@ export function parseTurnIntent(value: unknown): TurnIntent | null {
   if (value.kind === "message") {
     return { ...value, kind: "message", platform: normalizePlatform(value.platform) };
   }
+  const approvedWorkspaceRoot = normalizeApprovedWorkspaceRoot(value.approvedWorkspaceRoot);
   if (value.kind === "opencode.command") {
     const command = value.command;
     const name = command.name.replace(/^\/+/, "").trim();
     if (!name) return null;
-    return openCodeCommandTurnIntent({
-      ...command,
-      name,
-      text: command.text ?? "",
-      platform: normalizePlatform(command.platform ?? value.platform),
-    });
+    return openCodeCommandTurnIntent(
+      {
+        ...command,
+        name,
+        text: command.text ?? "",
+        platform: normalizePlatform(command.platform ?? value.platform),
+      },
+      approvedWorkspaceRoot,
+    );
   }
   const skill = value.skill;
   if (!skill.id.trim()) return null;
-  return openCodeSkillResumeTurnIntent({
-    ...skill,
-    resume: true,
-    platform: normalizePlatform(skill.platform ?? value.platform),
-  });
+  return openCodeSkillResumeTurnIntent(
+    {
+      ...skill,
+      resume: true,
+      platform: normalizePlatform(skill.platform ?? value.platform),
+    },
+    approvedWorkspaceRoot,
+  );
 }
 
 export function intentToMessageRequest(intent: MessageTurnIntent): SendMessageRequest {
