@@ -13,16 +13,27 @@ const MAX_LIFECYCLE_RECORDS = 100;
 
 /**
  * Builds the `schedules` lifecycle-hook configuration passed to `new Mastra({ schedules })`.
- * Captures every agent-schedule fire (`onPrepare`, `onFinish`, `onError`, `onAbort`)
- * into a shared ring buffer. Schedule CRUD/pause/resume/run uses `mastra.schedules` directly.
+ * Native gap: `@mastra/core/schedules` exposes lifecycle hooks but no product-facing
+ * bounded activity feed, so this hooks adapter keeps a small ring buffer for Matrix
+ * diagnostics. Schedule CRUD/pause/resume/run uses `mastra.schedules` directly.
  */
 export function createMatrixSchedulesConfig(deps?: { lifecycleLog?: ScheduleLifecycleRecord[] }): {
   schedulesConfig: SchedulesConfig<Mastra>;
   lifecycleLog: ScheduleLifecycleRecord[];
 } {
   const lifecycleLog = deps?.lifecycleLog ?? [];
-  const push = (record: ScheduleLifecycleRecord) => {
-    lifecycleLog.push(record);
+  const record = (
+    ctx: { schedule: { id: string }; agentId: string },
+    event: ScheduleLifecycleRecord["event"],
+    error?: string,
+  ) => {
+    lifecycleLog.push({
+      scheduleId: ctx.schedule.id,
+      agentId: ctx.agentId,
+      event,
+      timestamp: new Date().toISOString(),
+      ...(error !== undefined ? { error } : {}),
+    });
     while (lifecycleLog.length > MAX_LIFECYCLE_RECORDS) {
       lifecycleLog.shift();
     }
@@ -30,39 +41,17 @@ export function createMatrixSchedulesConfig(deps?: { lifecycleLog?: ScheduleLife
 
   const hooks: ScheduleHooks<Mastra> = {
     prepare: async (ctx) => {
-      push({
-        scheduleId: ctx.schedule.id,
-        agentId: ctx.agentId,
-        event: "prepare",
-        timestamp: new Date().toISOString(),
-      });
+      record(ctx, "prepare");
       return undefined;
     },
     onFinish: async (ctx) => {
-      push({
-        scheduleId: ctx.schedule.id,
-        agentId: ctx.agentId,
-        event: "finish",
-        timestamp: new Date().toISOString(),
-      });
+      record(ctx, "finish");
     },
     onError: async (ctx) => {
-      const message = ctx.error instanceof Error ? ctx.error.message : String(ctx.error);
-      push({
-        scheduleId: ctx.schedule.id,
-        agentId: ctx.agentId,
-        event: "error",
-        timestamp: new Date().toISOString(),
-        error: message,
-      });
+      record(ctx, "error", ctx.error instanceof Error ? ctx.error.message : String(ctx.error));
     },
     onAbort: async (ctx) => {
-      push({
-        scheduleId: ctx.schedule.id,
-        agentId: ctx.agentId,
-        event: "abort",
-        timestamp: new Date().toISOString(),
-      });
+      record(ctx, "abort");
     },
   };
 

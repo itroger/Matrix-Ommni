@@ -9,6 +9,12 @@ import {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Native gap: `createDatasetSnapshot()` requires UUID identities for the
+ * dataset and every item, while Matrix imports/tests may use slug IDs. The
+ * identity mapping below keeps the native snapshot contract portable.
+ */
+
+/**
  * Exports a Mastra Dataset into a portable `DatasetSnapshot` via
  * `@mastra/core/datasets`'s `createDatasetSnapshot()`.
  *

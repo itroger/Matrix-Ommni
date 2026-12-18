@@ -5,6 +5,7 @@ import type { ResolvedModel } from "@matrix-agent/core-infra";
 import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import { createTypedRequestContext } from "../mastra/context/turn-context.ts";
+import { buildNativeRagTools } from "../mastra/tools/rag-tools.ts";
 import { DEFAULT_WORKING_MEMORY_THREAD_ID } from "../memory/memory-types.ts";
 import type { AgentNetworkDeps } from "./network-types.ts";
 
@@ -42,29 +43,6 @@ export function resolveNetworkModelFromContext(
   const requestedTier = requestContext?.get("modelTier" as never) as unknown;
   const tier: ModelTier = requestedTier === "cloud-fast" ? "cloud-fast" : DEFAULT_MODEL_TIER;
   return deps.modelRouter.resolve(tier, "chat").model;
-}
-
-function buildRagTools(deps: AgentNetworkDeps): Record<string, any> {
-  const ragTools: Record<string, any> = {};
-  try {
-    if (typeof deps.ragEngine.createVectorQueryTool === "function") {
-      ragTools.rag_vector_query = deps.ragEngine.createVectorQueryTool({
-        id: "rag_vector_query",
-        enableFilter: true,
-        includeSources: true,
-        rerank: true,
-      });
-    }
-    if (typeof deps.ragEngine.createGraphRAGTool === "function") {
-      ragTools.rag_graph_query = deps.ragEngine.createGraphRAGTool({
-        id: "rag_graph_query",
-        includeSources: true,
-      });
-    }
-  } catch {
-    // Optional when ragEngine is initialized without an embedder in unit tests
-  }
-  return ragTools;
 }
 
 function buildWorkspaceTools(deps: AgentNetworkDeps): Record<string, any> {
@@ -108,7 +86,9 @@ export function createMatrixNetworkSuite(deps: AgentNetworkDeps): MatrixNetworkA
       "You are a specialist research agent. Use your `@mastra/rag` knowledge base tools (`rag_vector_query`, `rag_graph_query`) and long-term memory recall tool (`memory_recall`) to gather accurate facts, architecture details, and user preferences relevant to the request. Return concise, factual bullet points with sources.",
     model,
     tools: {
-      ...buildRagTools(deps),
+      ...buildNativeRagTools(deps.ragEngine),
+      // Matrix-specific network recall combines resource-scoped Working Memory
+      // with semantic memory hits; kept separate from Chat tool event emission.
       memory_recall: createTool({
         id: "memory_recall",
         description:

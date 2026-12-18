@@ -55,85 +55,78 @@ export function registerMatrixBackgroundExecutors(
   if (!manager) return [];
 
   const registered: string[] = [];
+  const register = (name: string, execute: (args: Record<string, unknown>) => Promise<unknown>) => {
+    manager.registerStaticExecutor(name, { execute });
+    registered.push(name);
+  };
 
   // Safe built-in diagnostic executor for smoke tests and health checks.
-  manager.registerStaticExecutor("matrix.background.noop", {
-    execute: async (args) => {
-      const delayMs =
-        typeof args.delayMs === "number" && Number.isFinite(args.delayMs)
-          ? Math.max(0, Math.min(30_000, args.delayMs))
-          : 0;
-      if (delayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-      }
-      return {
-        ok: true,
-        echo: args.payload ?? args,
-        completedAt: new Date().toISOString(),
-      };
-    },
+  register("matrix.background.noop", async (args) => {
+    const delayMs =
+      typeof args.delayMs === "number" && Number.isFinite(args.delayMs)
+        ? Math.max(0, Math.min(30_000, args.delayMs))
+        : 0;
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    return {
+      ok: true,
+      echo: args.payload ?? args,
+      completedAt: new Date().toISOString(),
+    };
   });
-  registered.push("matrix.background.noop");
 
-  manager.registerStaticExecutor("matrix.workflow.run", {
-    execute: async (args) => {
-      const workflowId = String(args.workflowId ?? "").trim();
-      if (!workflowId) throw new Error("workflowId is required");
-      const inputData =
-        args.inputData && typeof args.inputData === "object"
-          ? (args.inputData as Record<string, unknown>)
-          : {};
-      return startMastraWorkflow(mastra, workflowId, inputData);
-    },
+  register("matrix.workflow.run", async (args) => {
+    const workflowId = String(args.workflowId ?? "").trim();
+    if (!workflowId) throw new Error("workflowId is required");
+    const inputData =
+      args.inputData && typeof args.inputData === "object"
+        ? (args.inputData as Record<string, unknown>)
+        : {};
+    return startMastraWorkflow(mastra, workflowId, inputData);
   });
-  registered.push("matrix.workflow.run");
 
   if (deps.ragEngine) {
     const rag = deps.ragEngine;
-    manager.registerStaticExecutor("matrix.rag.ingest", {
-      execute: async (args) => {
-        if (typeof args.targetPath === "string" && args.targetPath.trim()) {
-          return rag.ingestPath({
-            targetPath: args.targetPath.trim(),
-            recursive: typeof args.recursive === "boolean" ? args.recursive : true,
-            ...(typeof args.maxFiles === "number" ? { maxFiles: args.maxFiles } : {}),
-            ...(typeof args.force === "boolean" ? { force: args.force } : {}),
-          });
-        }
-        const title = String(args.title ?? "Background Ingest").trim();
-        const content = String(args.content ?? "");
-        if (!content) throw new Error("Either targetPath or content is required");
-        return rag.ingestText({
-          title,
-          content,
-          ...(typeof args.source === "string" ? { source: args.source } : {}),
+    register("matrix.rag.ingest", async (args) => {
+      if (typeof args.targetPath === "string" && args.targetPath.trim()) {
+        return rag.ingestPath({
+          targetPath: args.targetPath.trim(),
+          recursive: typeof args.recursive === "boolean" ? args.recursive : true,
+          ...(typeof args.maxFiles === "number" ? { maxFiles: args.maxFiles } : {}),
           ...(typeof args.force === "boolean" ? { force: args.force } : {}),
         });
-      },
+      }
+      const title = String(args.title ?? "Background Ingest").trim();
+      const content = String(args.content ?? "");
+      if (!content) throw new Error("Either targetPath or content is required");
+      return rag.ingestText({
+        title,
+        content,
+        ...(typeof args.source === "string" ? { source: args.source } : {}),
+        ...(typeof args.force === "boolean" ? { force: args.force } : {}),
+      });
     });
-    registered.push("matrix.rag.ingest");
   }
 
   if (deps.mcpHub) {
     const hub = deps.mcpHub;
-    manager.registerStaticExecutor("matrix.mcp.invoke", {
-      execute: async (args) => {
-        const toolName = String(args.toolName ?? "").trim();
-        if (!toolName) throw new Error("toolName is required");
-        const toolArgs =
-          args.args && typeof args.args === "object" ? (args.args as Record<string, unknown>) : {};
-        return hub.invokeTool(toolName, toolArgs);
-      },
+    register("matrix.mcp.invoke", async (args) => {
+      const toolName = String(args.toolName ?? "").trim();
+      if (!toolName) throw new Error("toolName is required");
+      const toolArgs =
+        args.args && typeof args.args === "object" ? (args.args as Record<string, unknown>) : {};
+      return hub.invokeTool(toolName, toolArgs);
     });
-    registered.push("matrix.mcp.invoke");
   }
 
   return registered;
 }
 
 /**
- * Generates system prompt instructions describing registered background-eligible
- * Matrix tools via `@mastra/core/background-tasks`.
+ * Native gap: `generateBackgroundTaskSystemPrompt()` expects full tool
+ * definitions, while Matrix persists only registered executor names. This thin
+ * adapter reconstructs minimal async-tool metadata for prompt generation.
  */
 export function buildMatrixBackgroundTasksPrompt(toolNames: readonly string[]): string {
   if (toolNames.length === 0) return "";

@@ -68,10 +68,6 @@ export class MatrixGuardrailsEngine {
     this.explicitGuardrailModel = deps.guardrailModel;
   }
 
-  isEnabled(): boolean {
-    return this.settings.enabled;
-  }
-
   getMaxProcessorRetries(): number {
     return this.settings.maxProcessorRetries;
   }

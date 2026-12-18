@@ -9,6 +9,7 @@ import type { MatrixMemoryEngine } from "../../memory/mastra-memory.ts";
 import type { MatrixAgentNetworkEngine } from "../../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../../rag/mastra-rag.ts";
 import { resumeMastraWorkflow, startMastraWorkflow } from "../../workflows/shared.ts";
+import { buildNativeRagTools } from "./rag-tools.ts";
 
 /**
  * Inline payload strings larger than this are stripped from the value returned
@@ -421,32 +422,4 @@ export function buildMastraChatTools(
     }),
     ...buildNativeRagTools(deps.ragEngine, modelTier),
   };
-}
-
-function buildNativeRagTools(
-  ragEngine: MatrixRagEngine | undefined,
-  modelTier: ModelTier,
-): Record<string, any> {
-  if (!ragEngine) return {};
-  const tools: Record<string, any> = {};
-  try {
-    if (typeof ragEngine.createVectorQueryTool === "function") {
-      tools.rag_vector_query = ragEngine.createVectorQueryTool({
-        id: "rag_vector_query",
-        enableFilter: true,
-        includeSources: true,
-        rerank: true,
-        modelTier,
-      });
-    }
-    if (typeof ragEngine.createGraphRAGTool === "function") {
-      tools.rag_graph_query = ragEngine.createGraphRAGTool({
-        id: "rag_graph_query",
-        includeSources: true,
-      });
-    }
-  } catch {
-    // Gracefully omit when ragEngine is constructed without an embedder (e.g. unit tests)
-  }
-  return tools;
 }

@@ -357,16 +357,6 @@ export class MatrixMCPHub {
     });
   }
 
-  /** Returns the official `@mastra/mcp` `MCPServer` hosting all built-in tools. */
-  getMCPServer(): MCPServer {
-    return this.mcpServer;
-  }
-
-  /** Returns the unified `@mastra/mcp` `MCPClient` if `serverId` is currently mounted. */
-  getExternalClient(serverId: string): MCPClient | undefined {
-    return this.mountedExternalIds.has(serverId) ? (this.externalClient ?? undefined) : undefined;
-  }
-
   /**
    * Returns a map of `MCPServerBase` instances suitable for `new Mastra({ mcpServers })`,
    * combining the built-in `MCPServer` and proxy servers from the unified `MCPClient`.
@@ -628,6 +618,16 @@ export class MatrixMCPHub {
         };
   }
 
+  private resetExternalState(): MCPClient | null {
+    const previousClient = this.externalClient;
+    this.externalClient = null;
+    this.mountedExternalIds.clear();
+    this.externalTools.clear();
+    this.cachedAgentTools = null;
+    this.cachedAgentToolsHasModelOutput = false;
+    return previousClient;
+  }
+
   /**
    * Rebuilds the single unified `@mastra/mcp` `MCPClient` for all active external
    * server configs and refreshes discovered tools/errors.
@@ -635,12 +635,7 @@ export class MatrixMCPHub {
   private async syncExternalClient(
     configs: Map<string, ExternalMCPServerConfig>,
   ): Promise<{ errors: Record<string, string>; registeredByServer: Record<string, string[]> }> {
-    const previousClient = this.externalClient;
-    this.externalClient = null;
-    this.mountedExternalIds.clear();
-    this.externalTools.clear();
-    this.cachedAgentTools = null;
-    this.cachedAgentToolsHasModelOutput = false;
+    const previousClient = this.resetExternalState();
 
     if (previousClient) {
       await previousClient.disconnect().catch(() => {});
@@ -795,12 +790,7 @@ export class MatrixMCPHub {
 
   /** Gracefully disconnects the unified external `MCPClient` and closes the built-in `MCPServer`. */
   async closeAll(): Promise<void> {
-    const client = this.externalClient;
-    this.externalClient = null;
-    this.mountedExternalIds.clear();
-    this.externalTools.clear();
-    this.cachedAgentTools = null;
-    this.cachedAgentToolsHasModelOutput = false;
+    const client = this.resetExternalState();
     await Promise.all([
       ...(client ? [client.disconnect().catch(() => {})] : []),
       this.mcpServer.close().catch(() => {}),

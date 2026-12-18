@@ -28,7 +28,7 @@ describe("MatrixMCPHub (@mastra/mcp MCPServer + MCPClient)", () => {
     expect(enabledNames).toContain("apple.browser.open_url");
 
     // Official @mastra/mcp MCPServer metadata & Mastra registration
-    const serverInfo = enabled.getMCPServer().getServerInfo();
+    const serverInfo = enabled.getMastraMCPServers()["matrix-builtin-mcp"]!.getServerInfo();
     expect(serverInfo.id).toBe("matrix-builtin-mcp");
     expect(Object.keys(enabled.getMastraMCPServers())).toContain("matrix-builtin-mcp");
   });
@@ -190,7 +190,6 @@ await server.startStdio();
 
       // Official MCPClient proxy is also exposed for Mastra({ mcpServers })
       expect(Object.keys(hub.getMastraMCPServers())).toContain("echo");
-      expect(hub.getExternalClient("echo")).toBeDefined();
 
       const servers = hub.listServers();
       const echoSummary = servers.find((s) => s.id === "echo");

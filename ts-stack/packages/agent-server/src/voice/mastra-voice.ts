@@ -82,6 +82,10 @@ function capitalize(value: string): string {
 
 // =============================================================================
 // 1. macOS Native `say` TTS Provider (zero-config local fallback on macOS)
+//
+// Native gap: Mastra ships OpenAI-compatible voice providers, not a local
+// macOS `/usr/bin/say` provider. This class implements the native MastraVoice
+// contract so CompositeVoice/Agent voice integration stays standard.
 // =============================================================================
 
 export class MacOSSayTTSVoice extends MastraVoice<

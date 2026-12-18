@@ -145,6 +145,11 @@ export class MatrixEvalsEngine {
     return `${text.slice(0, this.judgeMaxInputChars)}\n…[truncated for local judge budget]`;
   }
 
+  /**
+   * Native gap: `@mastra/evals` prebuilt scorers have no local-MLX-aware
+   * concurrency/spacing budget. Matrix serializes local judge calls here so
+   * automatic background evaluations cannot pile onto the shared GPU queue.
+   */
   private async runLocalJudgeGate<T>(fn: () => Promise<T>): Promise<T> {
     if (this.localJudgeActive >= this.localJudgeMaxConcurrency) {
       this.resourceStats.localJudgeQueued += 1;
@@ -489,8 +494,12 @@ export class MatrixEvalsEngine {
     };
 
     if (params.persist !== false) {
-      unshiftBounded(this.records, record, MAX_EVAL_RECORDS);
-      await persistEvalRecordToMastraStore(this.mastra, record);
+      if (this.mastra) {
+        await persistEvalRecordToMastraStore(this.mastra, record);
+      } else {
+        // Offline fallback only when no Mastra storage is attached.
+        unshiftBounded(this.records, record, MAX_EVAL_RECORDS);
+      }
     }
     return record;
   }
@@ -673,24 +682,17 @@ export class MatrixEvalsEngine {
   // Native Mastra Scorers Registration (`Mastra.addScorer`, `Agent({ scorers })`)
   // -------------------------------------------------------------------------
 
-  private buildScorerRegistry(overrides?: {
-    context?: string | string[];
-    sourceText?: string;
-    referenceTone?: string;
-  }) {
-    return buildMatrixScorerRegistry(
-      {
-        completenessScorer: this.completenessScorer,
-        defaultToneScorer: this.defaultToneScorer,
-      },
-      overrides,
-    );
+  private get sharedScorers() {
+    return {
+      completenessScorer: this.completenessScorer,
+      defaultToneScorer: this.defaultToneScorer,
+    };
   }
 
   getRegisteredScorers(): Record<string, MastraScorer<any, any, any, any>> {
     const judge = this.resolveJudge();
     const out: Record<string, MastraScorer<any, any, any, any>> = {};
-    for (const entry of this.buildScorerRegistry()) {
+    for (const entry of buildMatrixScorerRegistry(this.sharedScorers)) {
       const scorer = entry.build(judge?.model);
       if (scorer) {
         out[entry.key] = scorer;
@@ -734,7 +736,7 @@ export class MatrixEvalsEngine {
       return [...this.cachedScorersList];
     }
     const judge = this.resolveJudge();
-    const list = this.buildScorerRegistry().map((entry) => {
+    const list = buildMatrixScorerRegistry(this.sharedScorers).map((entry) => {
       const instance = entry.build(judge?.model);
       return {
         id: instance?.id ?? entry.key,
@@ -793,7 +795,7 @@ export class MatrixEvalsEngine {
     }
 
     if (!matchedScorer) {
-      const registry = this.buildScorerRegistry({
+      const registry = buildMatrixScorerRegistry(this.sharedScorers, {
         context: params.context,
         sourceText: params.sourceText,
         referenceTone: params.referenceTone,
