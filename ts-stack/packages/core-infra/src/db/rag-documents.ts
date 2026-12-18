@@ -1,7 +1,7 @@
 import { count, desc, eq, sql } from "drizzle-orm";
-import type { MatrixDb } from "../db/client.ts";
-import { type RagDocumentRow, ragDocuments } from "../db/schema.ts";
-import type { RagDocument, RagStats } from "./pgvector-types.ts";
+import type { MatrixDb } from "./client.ts";
+import { type RagDocumentRow, ragDocuments } from "./schema.ts";
+import type { RagDocument, RagStats } from "./types.ts";
 
 function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();

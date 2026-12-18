@@ -12,52 +12,54 @@ import type {
 } from "@matrix-agent/shared-types";
 import { sql } from "drizzle-orm";
 import { Pool } from "pg";
-import { createDb, type MatrixDb } from "../db/client.ts";
-import { migrateMatrixDatabase } from "../db/migrate.ts";
-import { EmbeddingProvider } from "./embedding-provider.ts";
+import { EmbeddingProvider } from "../embedding/embedding-provider.ts";
 import {
   createApprovalRequest as createApprovalRequestRow,
   expireStaleApprovals as expireStaleApprovalRows,
   listPendingApprovals as listPendingApprovalRows,
   resolveApprovalRequest as resolveApprovalRequestRow,
-} from "./pgvector-approvals.ts";
+} from "./approvals.ts";
+import { createDb, type MatrixDb } from "./client.ts";
+import {
+  appendMessage as appendMessageRow,
+  countMessages as countMessageRows,
+  deleteMessagesByIds as deleteMessagesByIdsRows,
+  findMessageByClientRequestId as findMessageByClientRequestIdRow,
+  hasAssistantMessageForTurn as hasAssistantMessageForTurnRow,
+  listMessages as listMessageRows,
+  listPendingTurnMessages as listPendingTurnMessageRows,
+  truncateMessages as truncateMessageRows,
+  updateMessageMetadata as updateMessageMetadataRow,
+} from "./messages.ts";
+import { migrateMatrixDatabase } from "./migrate.ts";
 import {
   listPushDevices as listPushDeviceRows,
   type PushDevice,
   type UpsertPushDeviceInput,
   upsertPushDevice as upsertPushDeviceRow,
-} from "./pgvector-push.ts";
+} from "./push-devices.ts";
 import {
   deleteRagDocument as deleteRagDocumentRow,
   getRagDocumentBySource as getRagDocumentBySourceRow,
   getRagStats as getRagStatsRows,
   listRagDocuments as listRagDocumentRows,
   upsertRagDocument as upsertRagDocumentRow,
-} from "./pgvector-rag.ts";
+} from "./rag-documents.ts";
 import {
-  appendMessage as appendMessageRow,
-  countMessages as countMessageRows,
   createSession as createSessionRow,
-  deleteMessagesByIds as deleteMessagesByIdsRows,
   deleteSession as deleteSessionRow,
-  findMessageByClientRequestId as findMessageByClientRequestIdRow,
   getSession as getSessionRow,
-  hasAssistantMessageForTurn as hasAssistantMessageForTurnRow,
-  listMessages as listMessageRows,
-  listPendingTurnMessages as listPendingTurnMessageRows,
   listSessions as listSessionRows,
   renameSession as renameSessionRow,
-  truncateMessages as truncateMessageRows,
-  updateMessageMetadata as updateMessageMetadataRow,
   updateOpenCodeSessionId as updateOpenCodeSessionIdRow,
   updateSessionMode as updateSessionModeRow,
   updateSessionWorkspace as updateSessionWorkspaceRow,
-} from "./pgvector-sessions.ts";
-import type { RagDocument, RagStats } from "./pgvector-types.ts";
+} from "./sessions.ts";
+import type { RagDocument, RagStats } from "./types.ts";
 
-export type { PushDevice, UpsertPushDeviceInput } from "./pgvector-push.ts";
+export type { PushDevice, UpsertPushDeviceInput } from "./push-devices.ts";
 // Public types stay importable from this module (and from the package root).
-export * from "./pgvector-types.ts";
+export * from "./types.ts";
 
 /**
  * PostgreSQL + Drizzle ORM persistence for Matrix business tables: sessions,
@@ -75,8 +77,8 @@ export * from "./pgvector-types.ts";
  * have no mirror in this class.
  *
  * This class is the stable public facade; Drizzle queries live in sibling
- * modules (`pgvector-sessions.ts`, `pgvector-approvals.ts`, `pgvector-rag.ts`,
- * `pgvector-push.ts`) backed by `src/db/schema.ts`.
+ * `db/` modules (`sessions.ts`, `messages.ts`, `approvals.ts`,
+ * `rag-documents.ts`, `push-devices.ts`) backed by `src/db/schema.ts`.
  */
 export class MatrixPostgresStore {
   private readonly pool: Pool;

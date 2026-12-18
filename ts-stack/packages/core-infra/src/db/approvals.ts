@@ -6,8 +6,8 @@ import type {
   EngineKind,
 } from "@matrix-agent/shared-types";
 import { and, asc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
-import type { MatrixDb } from "../db/client.ts";
-import { type ApprovalRequestRow, approvalRequests } from "../db/schema.ts";
+import type { MatrixDb } from "./client.ts";
+import { type ApprovalRequestRow, approvalRequests } from "./schema.ts";
 
 function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();

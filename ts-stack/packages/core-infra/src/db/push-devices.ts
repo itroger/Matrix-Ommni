@@ -1,7 +1,7 @@
 import type { ClientPlatform } from "@matrix-agent/shared-types";
 import { eq, sql } from "drizzle-orm";
-import type { MatrixDb } from "../db/client.ts";
-import { type PushDeviceRow, pushDevices } from "../db/schema.ts";
+import type { MatrixDb } from "./client.ts";
+import { type PushDeviceRow, pushDevices } from "./schema.ts";
 
 export interface PushDevice {
   platform: ClientPlatform;
