@@ -229,10 +229,11 @@ export class MastraChatEngine {
         pupAutoImage: prepared.pupAutoImage,
         bus: this.deps.bus,
         toolEmitter: this.toolEmitter,
-        firstTokenTimeoutMs:
-          codeWorkspace && resolved.isLocal
+        firstTokenTimeoutMs: resolved.isLocal
+          ? codeWorkspace
             ? this.deps.config.MLX_CODE_FIRST_TOKEN_TIMEOUT_MS
-            : undefined,
+            : this.deps.config.MLX_CHAT_FIRST_TOKEN_TIMEOUT_MS
+          : undefined,
         mcpHub: this.deps.mcpHub,
         memoryEngine: this.deps.memoryEngine,
         guardrailsEngine: this.deps.guardrailsEngine,

@@ -146,6 +146,8 @@ export class MastraTurnStreamAdapter {
   private readonly reasoningGuard = new RepetitionGuard();
 
   constructor(private readonly opts: MastraTurnStreamAdapterOptions) {
+    // Local model loading can block agent.stream() before any metadata arrives.
+    if (opts.firstTokenTimeoutMs !== undefined) opts.deadline.touch(opts.firstTokenTimeoutMs);
     this.textPartId = `${opts.assistantMessageId}:text`;
     this.reasoningPartId = `${opts.assistantMessageId}:reasoning`;
   }

@@ -74,6 +74,9 @@ describe("Mastra runtime adapters (Phase 2)", () => {
       firstTokenTimeoutMs: 1000,
     });
     const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 60));
+    // Simulate waiting for agent.stream() before consumePass gets a stream.
+    await wait();
+    expect(deadline.aborted).toBe(false);
     async function* chunks() {
       for (const type of ["reasoning-delta", "text-delta"]) {
         yield { type: "step-start", payload: {} };
