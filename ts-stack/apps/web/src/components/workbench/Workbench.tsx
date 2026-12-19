@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
-import { MoonIcon, PanelRightIcon, SearchIcon, SidebarIcon, SunIcon } from "../icons.tsx";
+import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
 import { HistorySearchDialog } from "./HistorySearchDialog.tsx";
@@ -273,24 +273,14 @@ export function Workbench() {
         <header className="flex min-h-13 shrink-0 items-center justify-between gap-2 px-2.5 pt-[env(safe-area-inset-top)] sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setSearchOpen(true)}
-                  title="搜索历史对话 (⌘K)"
-                >
-                  <SearchIcon className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setSidebarOpen(true)}
-                  title="展开侧边栏 (⌘B)"
-                >
-                  <SidebarIcon className="h-4 w-4" />
-                </Button>
-              </>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setSidebarOpen(true)}
+                title="展开侧边栏 (⌘B)"
+              >
+                <SidebarIcon className="h-4 w-4" />
+              </Button>
             )}
 
             {wb.activeSession ? (
