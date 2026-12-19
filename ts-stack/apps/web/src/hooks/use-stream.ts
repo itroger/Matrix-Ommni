@@ -152,7 +152,7 @@ export function useStream(
       for (const effect of result.effects) {
         switch (effect.kind) {
           case "approval-requested":
-            store.notify(`Approval required: ${effect.toolName}`, "warn");
+            store.notify(`需要授权：${effect.toolName}`, "warn");
             break;
           case "form-requested":
             store.notify(`OpenCode question: ${effect.title}`, "warn");

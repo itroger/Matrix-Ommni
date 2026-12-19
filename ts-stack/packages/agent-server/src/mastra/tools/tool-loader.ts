@@ -52,7 +52,7 @@ const TOOL_CATALOG: Record<string, ToolCatalogEntry> = {
   },
   workflow_run_daily_briefing: {
     group: "workflow",
-    aliases: ["briefing", "daily", "calendar", "schedule", "简报", "日程", "今日", "早报"],
+    aliases: ["briefing", "daily briefing", "简报", "早报"],
   },
   workflow_resume_daily_briefing: {
     group: "workflow",
@@ -91,9 +91,30 @@ const TOOL_CATALOG: Record<string, ToolCatalogEntry> = {
     group: "macos",
     aliases: ["create note", "save note", "write note", "新建备忘", "创建笔记", "记录到备忘录"],
   },
+  apple_calendar_create: {
+    group: "macos",
+    aliases: [
+      "create event",
+      "add event",
+      "schedule a meeting",
+      "增加日程",
+      "增加事件",
+      "添加事件",
+      "新建日程",
+      "创建日程",
+      "添加日程",
+      "安排会议",
+      "安排一个会议",
+      "加入日历",
+      "添加到日历",
+      "写入日历",
+      "记到日历",
+      "创建日历事件",
+    ],
+  },
   apple_calendar_today: {
     group: "macos",
-    aliases: ["calendar", "today schedule", "meeting", "日历", "今日日程", "会议"],
+    aliases: ["calendar", "schedule", "meeting", "日历", "日程", "安排", "会议"],
   },
   apple_browser_search: {
     group: "macos",
@@ -153,6 +174,13 @@ function scoreTool(
   queryLower: string,
   queryWords: string[],
 ): number {
+  // "今天的日历增加日程" matches multiple generic read aliases. Prefer the
+  // explicit write phrase without excluding reads from mixed requests.
+  if (
+    name === "apple_calendar_today" &&
+    TOOL_CATALOG.apple_calendar_create?.aliases.some((alias) => queryLower.includes(alias))
+  )
+    return 0;
   const catalog = TOOL_CATALOG[name];
   let score = 0;
   if (catalog) {

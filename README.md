@@ -33,7 +33,8 @@
     - **本地知识库 RAG（`@mastra/rag`）**：使用 `MDocument` 切片 + SHA-256 增量去重 + `pgvector` 混合语义/关键词检索，支持单文件、目录递归与纯文本入库。
     - **Agent Network 多智能体协作**：基于 `@mastra/core/network` 编排 `Research Agent`、`Workspace Agent`、`Writer Agent` 动态委派协作并返回完整交互轨迹。
     - **Evals & Observability 观测**：基于 `@mastra/evals` 预置与自定义 Scorers 对相关性/完整性/安全性/忠实度自动打分，基于 `@mastra/observability`（配合 `@mastra/otel-exporter`）采集全链路 Span（支持可选 OTLP 导出）。
-    - **macOS MCP 工具集**：内置 7 个 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
+    - **macOS MCP 工具集**：内置 macOS AppleScript / 浏览器 / 应用 / Calendar / Notes / Git MCP 工具（支持外接 stdio MCP Server）。
+      - 在 macOS 14 及以上且安装 Swift 工具链时，EventKit 支持查询今日日程和经审批在默认日历创建单次定时事件。例如在 Chat 输入「明天上午 9 点到 10 点安排项目例会，添加到日历」，核对标题和时间后允许。未指定时区时使用服务所在 Mac 的本地时间。只给出开始时间时默认持续 30 分钟，例如「在今天的日历增加日程：18 点下班」。首次使用请在服务所在 Mac 的「系统设置 → 隐私与安全性 → 日历」为 `Matrix Calendar` 允许完全访问。首次使用会在用户缓存目录编译并签名该组件。旧系统或缺少 Swift 时保留 AppleScript 自动化查询，待最低环境统一支持 EventKit 后移除。
   - **Code 模式职责划分**：Mastra Coding Agent 负责意图理解、任务规划、上下文读取和工具调用；原生工作区提供文件读取、目录浏览、`project_structure` 与 `project_lsp`。`project_edit` 仅保留轻量单文件新建/精确替换能力，`project_test` 仅运行有界验证命令；每轮硬限制为最多修改 3 个文件、累计 400,000 字符变更、最多执行 3 条命令。
   - **OpenCode 委派能力**：多文件重构、复杂编码、自动诊断和测试修复循环交给 OpenCode。经审批的高级任务通过现有 OpenCode SDK 新建临时会话，传递任务文本或命令、技能参数、工作区及模型选择，不自动附加对话历史或附件；完成或取消后尝试删除远端会话。旧命令和技能接口仍使用原生会话。
   - **Antigravity 风格执行折叠（四端 Code 模式）**：连续的 reasoning / tool 步骤折叠为可展开的「已工作 / Worked for …」执行组，默认收起、仅保留标题（执行中标题显示「正在执行…」，完成后显示耗时），点击即可展开；文字回答始终在折叠组外可见，避免中间步骤淹没最终答案。

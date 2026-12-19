@@ -23,12 +23,16 @@ export function useApprovals(client: OmniClient, authSettled: boolean) {
     onSuccess: (_data, { approvalId, decision }) => {
       removeCachedApproval(queryClient, baseUrl, approvalId);
       notify(
-        decision === "deny" ? "Action denied" : "Approved",
+        decision === "deny"
+          ? "已拒绝"
+          : decision === "approve_once"
+            ? "已允许本次操作"
+            : "已授予会话权限",
         decision === "deny" ? "warn" : "success",
       );
     },
     onError: (err) => {
-      notify(err instanceof Error ? err.message : "Failed to submit decision", "error");
+      notify(err instanceof Error ? `提交审批失败：${err.message}` : "提交审批失败", "error");
     },
   });
 

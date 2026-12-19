@@ -106,6 +106,7 @@ export function createTurnRequestContext(
 }
 
 export function buildTurnInstructions(params: {
+  calendarCreateAvailable: boolean;
   session: Session;
   input: SendMessageRequest;
   pupAutoImage: boolean;
@@ -152,6 +153,9 @@ export function buildTurnInstructions(params: {
       ? []
       : [
           "Be concise, helpful, and directly invoke the available macOS/MCP tools whenever the user asks to open Chrome, search the web, open an app, check Calendar, manage Notes, or inspect Git status.",
+          params.calendarCreateAvailable
+            ? `Mac 本地时间：${new Date().toLocaleString("sv-SE")}。本轮已提供 apple_calendar_create，以本轮工具为准，忽略历史消息里关于日历不支持写入的说法。用户要求新建日程且标题和开始时间明确时，直接调用该工具发起审批。只给一个时间时，省略 end，默认持续 30 分钟。缺少标题或开始时间时才追问。不要改写到备忘录，不要自动重试结果不明的写入。`
+            : "",
           "Do NOT say you cannot open browsers or apps—use the provided tools immediately.",
           "Whenever the user shares their name, preferences, tech stack, habits, or ongoing goals, use the built-in `updateWorkingMemory` tool to keep the structured User Profile up to date across sessions.",
           "Use `memory_save_fact` to store standalone important facts/decisions, and `memory_recall` when you want to explicitly search past conversations beyond what was automatically recalled.",

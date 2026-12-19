@@ -10,6 +10,7 @@ import {
 } from "@matrix-agent/core-infra";
 import type { ApprovalRiskLevel } from "@matrix-agent/shared-types";
 import { z } from "zod";
+import { calendarEventSchema, createCalendarEvent, readCalendarToday } from "./calendar.ts";
 
 export interface MCPToolDefinition {
   name: string;
@@ -878,17 +879,22 @@ export class MatrixMCPHub {
       "low",
       createTool({
         id: "apple.calendar.today",
-        description: "通过 AppleScript 读取 macOS 日历中今日的日程事件。",
+        description:
+          "读取服务所在 Mac 今天的日程，包括全天和跨天事件。读取失败时请报告错误，不要回答没有日程。",
         inputSchema: z.object({}),
         execute: async () => {
+          const events = await readCalendarToday(spawnWithTimeout);
+          if (events !== null) return { events };
           const script = `
             set todayStart to current date
             set time of todayStart to 0
-            set todayEnd to todayStart + (1 * days)
+            set todayEnd to todayStart + (36 * hours)
+            set time of todayEnd to 0
             set results to {}
             tell application "Calendar"
+              if (count of calendars) = 0 then error "没有可读取的日历，请检查日历账户和同步状态。"
               repeat with cal in calendars
-                set evts to (every event of cal whose start date >= todayStart and start date < todayEnd)
+                set evts to (every event of cal whose (start date < todayEnd) and ((end date > todayStart) or (start date = todayStart)))
                 repeat with e in evts
                   set end of results to (summary of e & " @ " & (start date of e as string))
                 end repeat
@@ -900,6 +906,18 @@ export class MatrixMCPHub {
           const output = await runAppleScript(script);
           return { events: splitAppleScriptList(output) };
         },
+      }),
+    );
+
+    this.registerBuiltinTool(
+      "builtin-apple",
+      "medium",
+      createTool({
+        id: "apple.calendar.create",
+        description:
+          "经审批后在 Mac 默认日历新建一条定时日程或会议。增加日程只需标题和开始时间，未指定结束时间时省略 end，默认持续 30 分钟。仅在返回 created=true 时报告成功，结果未知时不得自动重试。",
+        inputSchema: calendarEventSchema,
+        execute: async (args) => createCalendarEvent(spawnWithTimeout, args),
       }),
     );
 

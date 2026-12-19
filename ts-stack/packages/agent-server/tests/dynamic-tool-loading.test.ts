@@ -99,3 +99,37 @@ describe("dynamic tool loading", () => {
     expect(catalog.some((entry) => entry.name === "image_generate")).toBe(true);
   });
 });
+
+test("calendar queries select Calendar ahead of daily briefing under a tight budget", () => {
+  const tools = fakeTools({
+    workflow_run_daily_briefing: "Run a Calendar daily briefing",
+    apple_calendar_today: "读取今天的日程",
+  });
+  for (const query of ["今天有什么安排", "帮我查看今日日程", "today's calendar"]) {
+    expect(selectToolsForTurn({ tools, query, mode: "chat", maxTools: 1 }).selectedNames).toEqual([
+      "apple_calendar_today",
+    ]);
+  }
+  expect(
+    selectToolsForTurn({ tools, query: "生成今日简报", mode: "chat", maxTools: 1 }).selectedNames,
+  ).toEqual(["workflow_run_daily_briefing"]);
+});
+
+test("explicit calendar writes rank ahead of today and notes", () => {
+  const tools = fakeTools({
+    apple_calendar_today: "读取今天的日程",
+    apple_calendar_create: "新建定时日程或会议",
+    apple_notes_create: "创建备忘录",
+  });
+  for (const query of [
+    "在今天的日历增加日程：18点下班",
+    "把明天的会添加到日历",
+    "创建日程",
+    "写入日历",
+    "schedule a meeting",
+  ]) {
+    expect(selectToolsForTurn({ tools, query, mode: "chat", maxTools: 1 }).selectedNames).toEqual([
+      "apple_calendar_create",
+    ]);
+  }
+});

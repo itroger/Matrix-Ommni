@@ -145,18 +145,6 @@ export async function prepareMastraTurn(args: {
         }).catch(() => null)
       : null;
 
-  const instructions = buildTurnInstructions({
-    session,
-    input,
-    pupAutoImage,
-    hasCodeWorkspace: Boolean(codeWorkspace),
-    canDelegate: args.canDelegate,
-    explicitTask: args.task,
-    explicitSkillPrompt,
-    delegationPolicy: config.OPENCODE_DELEGATION,
-    executorAvailable: args.executorAvailable,
-  });
-
   const content =
     codeWorkspace && !args.task
       ? await expandCapabilities(codeWorkspace.getBasePath(), input.content)
@@ -187,6 +175,19 @@ export async function prepareMastraTurn(args: {
     canDelegate: args.canDelegate,
     executor: args.executor,
     onDelegated: args.onDelegated,
+  });
+
+  const instructions = buildTurnInstructions({
+    calendarCreateAvailable: Boolean(tools.apple_calendar_create),
+    session,
+    input,
+    pupAutoImage,
+    hasCodeWorkspace: Boolean(codeWorkspace),
+    canDelegate: args.canDelegate,
+    explicitTask: args.task,
+    explicitSkillPrompt,
+    delegationPolicy: config.OPENCODE_DELEGATION,
+    executorAvailable: args.executorAvailable,
   });
 
   const contextBudget = computeContextBudget({
