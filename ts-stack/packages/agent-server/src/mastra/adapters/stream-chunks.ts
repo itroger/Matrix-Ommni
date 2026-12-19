@@ -42,6 +42,7 @@ export type MastraStreamEvent =
       toolName: string;
       args: Record<string, unknown>;
     }
+  | { kind: "tool-suspended"; runId: string; toolCallId: string; toolName: string; data: unknown }
   | { kind: "tool-approval"; approval: NormalizedToolApproval }
   | {
       kind: "tool-result";
@@ -100,6 +101,15 @@ export function normalizeMastraStreamChunk(rawPart: unknown): MastraStreamEvent 
         toolCallId: String(payload.toolCallId ?? ""),
         toolName: String(payload.toolName ?? ""),
         args: readToolArgs(payload.args),
+      };
+
+    case "tool-call-suspended":
+      return {
+        kind: "tool-suspended",
+        runId: String(payload.runId ?? part.runId ?? ""),
+        toolCallId: String(payload.toolCallId ?? ""),
+        toolName: String(payload.toolName ?? ""),
+        data: payload.suspendPayload,
       };
 
     case "tool-call-approval": {

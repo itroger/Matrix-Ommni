@@ -100,6 +100,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     opencodeEngine,
     memoryBridge,
     approvalGate,
+    questionGate,
     authResolution,
   } = runtime;
 
@@ -431,6 +432,7 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     opencodeEngine,
     memoryBridge,
     approvalGate,
+    questionGate,
     turns,
     discardPartialOnStop,
   });

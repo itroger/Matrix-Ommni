@@ -25,9 +25,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
   const workspace = createSessionWorkspaceBoundary(config);
 
   if (config.OPENCODE_ENABLED === false) {
-    for (const path of ["opencode/mcp", "sessions/:id/forms", "sessions/:id/forms/*"]) {
-      app.all(`${basePath}/${path}`, (c) => c.json({ error: "OpenCode disabled" }, 503));
-    }
+    app.all(`${basePath}/opencode/mcp`, (c) => c.json({ error: "OpenCode disabled" }, 503));
   }
 
   registerHealthRoutes(app, basePath, {
@@ -42,7 +40,12 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     defaultWorkspace: workspace.defaultWorkspace,
     resolveSessionWorkspace: workspace.resolveSessionWorkspace,
   });
-  registerFormRoutes(app, basePath, { store, opencodeEngine });
+  registerFormRoutes(app, basePath, {
+    store,
+    opencodeEngine,
+    questionGate: deps.questionGate,
+    openCodeEnabled: config.OPENCODE_ENABLED !== false,
+  });
   registerSessionRoutes(app, basePath, {
     config,
     store,
@@ -52,6 +55,7 @@ export function registerCoreRoutes(app: Hono, basePath: string, deps: CoreRoutes
     opencodeEngine,
     memoryBridge: deps.memoryBridge,
     approvalGate: deps.approvalGate,
+    questionGate: deps.questionGate,
     turns: deps.turns,
     discardPartialOnStop: deps.discardPartialOnStop,
     workspace,

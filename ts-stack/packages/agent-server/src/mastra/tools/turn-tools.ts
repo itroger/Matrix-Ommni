@@ -10,6 +10,7 @@ import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import { buildMastraChatTools, type ToolPartEmitter } from "./chat-tools.ts";
+import { questionTool } from "./question-tool.ts";
 import { selectToolsForTurn } from "./tool-loader.ts";
 import { buildTurnToolsets, type TurnToolsetDeps } from "./turn-toolsets.ts";
 
@@ -112,7 +113,13 @@ export async function buildPreparedTurnTools(args: {
     Object.assign(
       tools,
       selectToolsForTurn({
-        tools: builtChatTools,
+        tools:
+          profile?.supportsTools === false
+            ? builtChatTools
+            : {
+                ...builtChatTools,
+                question: questionTool,
+              },
         query: input.content,
         mode: "chat",
         maxTools,

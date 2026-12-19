@@ -10,6 +10,7 @@ import type { MatrixMCPHub } from "../mcp/mastra-mcp.ts";
 import { codingTools } from "../workspace/coding-tools.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import { getMCPCoreTools } from "./chat-tools.ts";
+import { questionTool } from "./question-tool.ts";
 import { selectToolsetsForTurn } from "./tool-loader.ts";
 
 export interface TurnToolsetDeps {
@@ -67,6 +68,12 @@ export async function buildTurnToolsets(args: {
           messageId: args.assistantMessageId,
         }),
     );
+  }
+
+  if (codeWorkspace && !args.pupAutoImage && args.supportsTools !== false) {
+    toolsets.interaction = {
+      question: questionTool,
+    };
   }
 
   if (canDelegate && executor && codeWorkspace) {

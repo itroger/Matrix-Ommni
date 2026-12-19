@@ -7,6 +7,7 @@ import {
 import type { Hono } from "hono";
 import type { ApprovalGate } from "../../approval/gate.ts";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
+import type { QuestionGate } from "../../forms/question-gate.ts";
 import type { MatrixMemoryEngine } from "../../mastra/memory/mastra-memory.ts";
 import { resolveMastraThreadId } from "../../mastra/memory/memory-thread.ts";
 import type { OpenCodeV2Engine } from "../../opencode/execution/engine.ts";
@@ -24,6 +25,7 @@ export interface SessionRoutesDeps {
   opencodeEngine: OpenCodeV2Engine;
   memoryBridge: MemoryBridge;
   approvalGate: ApprovalGate;
+  questionGate: QuestionGate;
   turns: SessionTurnQueue;
   discardPartialOnStop: Set<string>;
   workspace: SessionWorkspaceBoundary;
@@ -40,6 +42,7 @@ export function registerSessionRoutes(app: Hono, basePath: string, deps: Session
     opencodeEngine,
     memoryBridge,
     approvalGate,
+    questionGate,
     turns,
     discardPartialOnStop,
     workspace,
@@ -148,6 +151,7 @@ export function registerSessionRoutes(app: Hono, basePath: string, deps: Session
     try {
       const { value: deleted } = await turns.runExclusive(sessionId, async () => {
         approvalGate.forgetSession(sessionId);
+        questionGate.forgetSession(sessionId);
         const removed = await store.deleteSession(sessionId);
         if (openCodeEnabled && removed && session) {
           await opencodeEngine.removeRemoteSession(session);

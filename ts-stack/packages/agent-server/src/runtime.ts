@@ -14,6 +14,7 @@ import {
 import { ApprovalGate } from "./approval/gate.ts";
 import { SSEEventBus } from "./bus/sse-bus.ts";
 import { MastraChatEngine } from "./engines/mastra-engine.ts";
+import { QuestionGate } from "./forms/question-gate.ts";
 import {
   createMatrixMastraAuth,
   type MatrixMastraAuthProvider,
@@ -70,6 +71,7 @@ export interface MatrixRuntime {
   mcpHub: MatrixMCPHub;
   bus: SSEEventBus;
   approvalGate: ApprovalGate;
+  questionGate: QuestionGate;
   memoryEngine: MatrixMemoryEngine;
   memoryBridge: MemoryBridge;
   evalsEngine: MatrixEvalsEngine;
@@ -150,6 +152,7 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   }
   const bus = new SSEEventBus();
   const approvalGate = new ApprovalGate(store, bus);
+  const questionGate = new QuestionGate(bus);
 
   // Requests that timed out while the server was offline must not reappear as
   // pending after a restart. Do not block startup if the DB is still warming up.
@@ -265,6 +268,7 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     memoryEngine,
     mcpHub,
     approvalGate,
+    questionGate,
     bus,
     ragEngine,
     networkEngine,
@@ -323,6 +327,7 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     mcpHub,
     bus,
     approvalGate,
+    questionGate,
     memoryEngine,
     memoryBridge,
     evalsEngine,

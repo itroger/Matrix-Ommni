@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { loadCoreConfig } from "@matrix-agent/core-infra";
 import type { Session } from "@matrix-agent/shared-types";
 import { Hono } from "hono";
+import { SSEEventBus } from "../src/bus/sse-bus.ts";
+import { QuestionGate } from "../src/forms/question-gate.ts";
 import { planTranscriptTruncationSync } from "../src/opencode/session/sync.ts";
 import { registerCoreRoutes } from "../src/routes/core-routes.ts";
 
@@ -87,6 +89,7 @@ function buildApp(options?: {
     memoryEngine,
     memoryBridge,
     opencodeEngine,
+    questionGate: new QuestionGate(new SSEEventBus()),
     turns,
     discardPartialOnStop: new Set<string>(),
   } as never);
@@ -174,10 +177,20 @@ describe("session truncate synchronization", () => {
     expect(messages).toHaveLength(2);
   });
 
-  test("disabling OpenCode protects persistent history and blocks forms", async () => {
+  test("disabling OpenCode protects persistent history and blocks remote forms only", async () => {
     const { app, calls } = buildApp({ mode: "code", enabled: false });
     const path = "/api/mastra/matrix/sessions/sess-1";
-    expect((await app.request(`${path}/forms`)).status).toBe(503);
+    expect(await (await app.request(`${path}/forms`)).json()).toEqual({ forms: [] });
+    for (const action of ["reply", "cancel"]) {
+      expect(
+        (
+          await app.request(`${path}/forms/remote/${action}`, {
+            method: "POST",
+            body: JSON.stringify({ answer: { q0: "x" } }),
+          })
+        ).status,
+      ).toBe(503);
+    }
     const result = await app.request(`${path}/truncate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

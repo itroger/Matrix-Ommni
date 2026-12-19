@@ -4,6 +4,7 @@ import type { CoreConfig, MatrixPostgresStore, ModelRouter } from "@matrix-agent
 import type { SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import type { ApprovalGate } from "../approval/gate.ts";
 import type { SSEEventBus } from "../bus/sse-bus.ts";
+import type { QuestionGate } from "../forms/question-gate.ts";
 import { persistAndCompleteAssistantMessage } from "../mastra/adapters/message-adapter.ts";
 import { generatePupAutoImage } from "../mastra/adapters/pup-auto-image.ts";
 import {
@@ -52,6 +53,7 @@ export interface MastraEngineDeps {
   memoryEngine: MatrixMemoryEngine;
   mcpHub: MatrixMCPHub;
   approvalGate: ApprovalGate;
+  questionGate: QuestionGate;
   bus: SSEEventBus;
   ragEngine?: MatrixRagEngine;
   networkEngine?: MatrixAgentNetworkEngine;
@@ -255,6 +257,7 @@ export class MastraChatEngine {
       const result = await consumeStreamWithApprovals({
         agent: managedAgent,
         initialResult,
+        questionGate: this.deps.questionGate,
         baseStreamOptions,
         streamAdapter,
         approvalGate: this.deps.approvalGate,

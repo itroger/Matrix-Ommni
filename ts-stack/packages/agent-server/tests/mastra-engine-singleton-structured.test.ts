@@ -9,6 +9,7 @@ import { loadCoreConfig, ModelRouter, resolveModelProfile } from "@matrix-agent/
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
+import { QuestionGate } from "../src/forms/question-gate.ts";
 import {
   createSkill,
   MatrixChatWorkspaceEngine,
@@ -260,6 +261,7 @@ function createTestHarness(options?: {
     memoryEngine: memoryEngine as any,
     mcpHub: mcpHub as any,
     approvalGate: { requireApproval: async () => ({ approved: options?.approved ?? true }) } as any,
+    questionGate: new QuestionGate(bus),
     bus,
     mastra,
   });

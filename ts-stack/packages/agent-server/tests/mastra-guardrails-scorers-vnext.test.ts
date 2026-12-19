@@ -12,6 +12,7 @@ import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/share
 import { Hono } from "hono";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
+import { QuestionGate } from "../src/forms/question-gate.ts";
 import {
   createCodeBlockValidityScorer,
   createResponseConcisenessScorer,
@@ -178,6 +179,7 @@ function createHarness(options?: {
     memoryEngine: memoryEngine as any,
     mcpHub: mcpHub as any,
     approvalGate: {} as any,
+    questionGate: new QuestionGate(bus),
     memoryBridge: { listMemories: async () => [], getPromptContext: async () => "" } as any,
     bus,
     evalsEngine,

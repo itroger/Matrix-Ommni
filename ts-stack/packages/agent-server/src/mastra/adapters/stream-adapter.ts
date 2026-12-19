@@ -16,6 +16,14 @@ import {
   normalizeMastraStreamChunk,
 } from "./stream-chunks.ts";
 
+export type PendingToolPause =
+  | PendingToolApproval
+  | {
+      runId: string;
+      toolCallId: string;
+      question: unknown;
+    };
+
 export interface PendingToolApproval {
   runId: string;
   toolCallId: string;
@@ -154,10 +162,10 @@ export class MastraTurnStreamAdapter {
 
   /**
    * Consumes one Mastra stream pass and returns any pending native
-   * `tool-call-approval` suspensions encountered in that pass.
+   * approval and question suspensions encountered in that pass.
    */
-  async consumePass(stream: AsyncIterable<unknown>): Promise<PendingToolApproval[]> {
-    const pendingApprovals: PendingToolApproval[] = [];
+  async consumePass(stream: AsyncIterable<unknown>): Promise<PendingToolPause[]> {
+    const pendingPauses: PendingToolPause[] = [];
     const {
       sessionId,
       assistantMessageId,
@@ -246,6 +254,22 @@ export class MastraTurnStreamAdapter {
             break;
           }
 
+          case "tool-suspended": {
+            if (event.toolName !== "question") break;
+            if (!event.runId || !event.toolCallId)
+              throw new Error("Missing question suspension identity");
+            if (!this.activeToolCalls.has(event.toolCallId)) {
+              this.activeToolCalls.add(event.toolCallId);
+              deadline.suspend();
+            }
+            pendingPauses.push({
+              runId: event.runId,
+              toolCallId: event.toolCallId,
+              question: event.data,
+            });
+            break;
+          }
+
           case "tool-approval": {
             if (pupAutoImage) break;
             const { approval } = event;
@@ -263,9 +287,9 @@ export class MastraTurnStreamAdapter {
             }
             if (
               approval.runId &&
-              !pendingApprovals.some((item) => item.toolCallId === approval.toolCallId)
+              !pendingPauses.some((item) => item.toolCallId === approval.toolCallId)
             ) {
-              pendingApprovals.push({
+              pendingPauses.push({
                 runId: approval.runId,
                 toolCallId: approval.toolCallId,
                 toolName: canonicalToolName,
@@ -345,7 +369,7 @@ export class MastraTurnStreamAdapter {
       }
     }
 
-    return pendingApprovals;
+    return pendingPauses;
   }
 
   /** Marks a suspended tool call as rejected by the approval gate. */

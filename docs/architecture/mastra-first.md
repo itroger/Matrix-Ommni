@@ -7,6 +7,8 @@
 3. 专业编码任务可委派给 OpenCode。Matrix 负责目录约束、写入互斥、审批、取消与结果展示。临时委派和持久会话有不同的生命周期，不能互相替代。
 4. Matrix 保存用户可见的消息和审批状态，通过 SSE 推送增量。断线后按事件 ID 重放，无法重放时客户端重新获取会话。Mastra 的线程记忆与产品会话分别持久化，OpenCode 的上下文摘要通过记忆桥同步。
 
+Chat 和 Code 的 `question` 工具通过 Mastra 的 `context.agent.suspend()` 挂起。Matrix 收到 `tool-call-suspended` 后发送表单，校验会话和答案，再按 `runId` 和 `toolCallId` 调用 `resumeStream()`。取消或超时会恢复并返回工具错误，终止回合则停止恢复。待答卡片由进程内的 `QuestionGate` 管理，支持客户端重连，服务重启后无法继续提交旧卡片。`question-` 前缀保留给本地表单，禁用 OpenCode 时只列出本地表单，远程提交和取消返回 503。
+
 ## 原生能力与源码位置
 
 以下服务端路径相对 [agent-server/src](../../ts-stack/packages/agent-server/src/)，其他包位于 [ts-stack](../../ts-stack/)。
