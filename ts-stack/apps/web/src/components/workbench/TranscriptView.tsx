@@ -1,7 +1,6 @@
 import type { TranscriptEntry } from "@matrix-agent/client-sdk";
 import {
   AssistantTurnRow,
-  ChatIcon,
   ChevronDownIcon,
   CopyButton,
   IconActionButton,
@@ -419,17 +418,12 @@ export function TranscriptView({
 
           {/* OpenCode question lives inside the conversation, not as a popup */}
           {pendingForm && (
-            <div className="flex gap-2.5 sm:gap-3.5">
-              <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center text-amber">
-                <ChatIcon className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <FormBanner
-                  form={pendingForm}
-                  onReply={(formId, answer) => onReplyForm?.(formId, answer)}
-                  onCancel={(formId) => onCancelForm?.(formId)}
-                />
-              </div>
+            <div className="min-w-0">
+              <FormBanner
+                form={pendingForm}
+                onReply={(formId, answer) => onReplyForm?.(formId, answer)}
+                onCancel={(formId) => onCancelForm?.(formId)}
+              />
             </div>
           )}
         </div>
