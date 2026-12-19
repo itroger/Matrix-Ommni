@@ -404,4 +404,64 @@ describe("Mastra runtime adapters (Phase 2)", () => {
       reasoning: "checked diff",
     });
   });
+
+  it("emits a question card when a resumed round only surfaces tool-call-suspended", async () => {
+    const bus = new SSEEventBus();
+    const sessionId = "sess-question-resume";
+    const messageId = "msg-question-resume";
+    const started: Array<Record<string, unknown>> = [];
+    bus.subscribe(sessionId, (event) => {
+      if (event.type === "message.part.started") started.push(event.payload.part as any);
+    });
+    const deadline = new TurnDeadline(30_000);
+    const adapter = new MastraTurnStreamAdapter({
+      sessionId,
+      assistantMessageId: messageId,
+      pupAutoImage: false,
+      bus,
+      toolEmitter: new MatrixToolPartEmitter(bus),
+      mcpHub: {} as MatrixMCPHub,
+      memoryEngine: {} as MatrixMemoryEngine,
+      deadline,
+    });
+    async function* resumedChunks() {
+      yield {
+        type: "tool-call-resumed",
+        runId: "run-1",
+        payload: { toolCallId: "prev", toolName: "ask_user", kind: "suspension" },
+      };
+      yield {
+        type: "tool-call-suspended",
+        runId: "run-1",
+        payload: {
+          toolCallId: "tc-next",
+          toolName: "ask_user",
+          suspendPayload: {
+            question: "第二轮的问题？",
+            options: [{ label: "A" }, { label: "B" }],
+            selectionMode: "single_select",
+          },
+        },
+      };
+    }
+    const pauses = await adapter.consumePass(resumedChunks());
+    adapter.finalizeParts();
+    deadline.dispose();
+
+    expect(pauses).toHaveLength(1);
+    expect(started).toContainEqual(
+      expect.objectContaining({
+        toolName: "question",
+        args: {
+          questions: [
+            expect.objectContaining({
+              question: "第二轮的问题？",
+              selectionMode: "single_select",
+              multiple: false,
+            }),
+          ],
+        },
+      }),
+    );
+  });
 });

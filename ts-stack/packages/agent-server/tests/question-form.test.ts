@@ -182,17 +182,32 @@ describe("question tool", () => {
     expect(fields[1]?.options).toBeUndefined();
   });
 
-  for (const mode of ["reply", "cancel", "abort", "parallel", "sequential", "repair", "prose"]) {
+  for (const mode of [
+    "reply",
+    "cancel",
+    "abort",
+    "parallel",
+    "parallel-overflow",
+    "sequential",
+    "repair",
+    "prose",
+  ]) {
     test(`native ask_user: ${mode}`, async () => {
       let calls = 0;
       let prompt = "";
       const cardSteps: boolean[] = [];
       const sequential = mode === "sequential";
-      const parallel = mode === "parallel";
+      const overflow = mode === "parallel-overflow";
+      const parallel = mode === "parallel" || overflow;
       const abort = mode === "abort";
       const cancel = mode === "cancel";
       const prose = "根据你希望的节奏，建议路线：\n1. 山景\n2. 海滩";
-      const prompts = [...QUESTIONS, { question: "还有什么要求？" }];
+      const prompts = overflow
+        ? Array.from({ length: 8 }, (_, i) => ({
+            question: `第 ${i + 1} 个问题？`,
+            options: [{ label: `选项${i + 1}A` }, { label: `选项${i + 1}B` }],
+          }))
+        : [...QUESTIONS, { question: "还有什么要求？" }];
       const model = new MockLanguageModelV4({
         doStream: async (options) => {
           const step = calls++;
@@ -291,12 +306,16 @@ describe("question tool", () => {
         if (abort) controller.abort();
         else if (cancel) gate.cancel(SESSION_ID, id);
         else {
-          const selections = ["做全新原型", ["导航", "页脚"], "适配移动端"];
           gate.reply(
             SESSION_ID,
             id,
             Object.fromEntries(
-              fields.map((f, i) => [f.key, selections[sequential ? forms - 1 : i]]),
+              fields.map((f) => [
+                f.key,
+                f.type === "multiselect"
+                  ? (f.options ?? []).map((o) => o.value)
+                  : (f.options?.at(-1)?.value ?? "适配移动端"),
+              ]),
             ),
           );
         }
@@ -318,13 +337,19 @@ describe("question tool", () => {
           },
           mcpHub: { getTool: () => undefined },
         });
-        expect(fieldCounts).toEqual(parallel ? [3] : sequential ? [1, 1, 1] : [1]);
+        expect(fieldCounts).toEqual(Array(overflow ? 8 : sequential || parallel ? 3 : 1).fill(1));
         expect(gate.listForms(SESSION_ID)).toHaveLength(0);
         expect(transcripts.at(-1)).toMatchObject({
           toolName: "question",
           args: {
             questions: [
-              { question: parallel || sequential ? "还有什么要求？" : QUESTIONS[0]?.question },
+              {
+                question: overflow
+                  ? "第 8 个问题？"
+                  : parallel || sequential
+                    ? "还有什么要求？"
+                    : QUESTIONS[0]?.question,
+              },
             ],
           },
         });
@@ -332,17 +357,24 @@ describe("question tool", () => {
           expect(calls).toBe(1);
           return;
         }
-        expect(transcripts).toHaveLength(sequential || parallel ? 3 : 1);
+        expect(transcripts).toHaveLength(overflow ? 8 : sequential || parallel ? 3 : 1);
         expect(completed).toHaveLength(transcripts.length);
         expect(completed[0]).toMatchObject({
           toolName: "question",
-          status: cancel ? "error" : "success",
-          result: cancel ? "The user dismissed this question" : "做全新原型",
+          status: "success",
+          result: cancel
+            ? "The user dismissed this question"
+            : overflow
+              ? "选项1B"
+              : "做全新原型",
         });
         expect(cardSteps.every(Boolean)).toBe(true);
         if (cancel) expect(prompt).toContain("dismissed");
-        else expect(prompt).toContain("User answered: 做全新原型");
-        if (sequential || parallel) {
+        else expect(prompt).toContain(overflow ? "User answered: 选项1B" : "User answered: 做全新原型");
+        if (overflow) {
+          expect(prompt).toContain("User answered: 选项1B");
+          expect(prompt).toContain("User answered: 选项8B");
+        } else if (sequential || parallel) {
           expect(prompt).toContain("User answered: 导航, 页脚");
           expect(prompt).toContain("User answered: 适配移动端");
         }

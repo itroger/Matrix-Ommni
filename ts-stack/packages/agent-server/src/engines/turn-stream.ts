@@ -8,7 +8,10 @@ import type {
   PendingToolPause,
 } from "../mastra/adapters/stream-adapter.ts";
 import type { MatrixMCPHub } from "../mastra/mcp/mastra-mcp.ts";
-import { buildQuestionFormFields } from "../mastra/tools/question-tool.ts";
+import {
+  buildQuestionFormFields,
+  QUESTION_DISMISSED_ANSWER,
+} from "../mastra/tools/question-tool.ts";
 
 export interface StreamSmoothingOptions {
   delayInMs: number;
@@ -62,7 +65,9 @@ function withSmoothing(
   };
 }
 
-const MAX_TOOL_RESUMES = 10;
+// Guard against a tool that resumes into the same suspension forever while
+// allowing a turn to ask/approve across any number of distinct tool calls.
+const MAX_RESUMES_PER_TOOL_CALL = 10;
 
 /**
  * Consume native Mastra suspensions in order, routing questions to Matrix
@@ -72,7 +77,10 @@ export async function consumeStreamWithApprovals(args: {
   agent: ManagedTurnAgent;
   initialResult: ManagedTurnStreamResult;
   baseStreamOptions: Record<string, unknown>;
-  streamAdapter: Pick<MastraTurnStreamAdapter, "consumePass" | "recordApprovalDenied">;
+  streamAdapter: Pick<
+    MastraTurnStreamAdapter,
+    "consumePass" | "recordApprovalDenied" | "recordQuestionReply"
+  >;
   questionGate: QuestionGate;
   approvalGate: Pick<ApprovalGate, "requireApproval">;
   mcpHub: Pick<MatrixMCPHub, "getTool">;
@@ -86,7 +94,7 @@ export async function consumeStreamWithApprovals(args: {
   // Drain each resumed stream before answering another parallel tool call.
   const waiting = new Map<string, PendingToolPause>();
   const resumed = new Set<string>();
-  const replies = new Map<string, AskUserAnswer | null>();
+  const resumeCounts = new Map<string, number>();
   while (true) {
     const turnStream = args.smoothing ? withSmoothing(result, args.smoothing) : result.fullStream;
     for (const item of await streamAdapter.consumePass(turnStream)) {
@@ -94,37 +102,35 @@ export async function consumeStreamWithApprovals(args: {
     }
     const pause = waiting.values().next().value;
     if (!pause || signal?.aborted) break;
-    if (resumed.size >= MAX_TOOL_RESUMES) throw new Error("Too many tool suspensions");
     const { runId, toolCallId } = pause;
+    const resumeCount = (resumeCounts.get(toolCallId) ?? 0) + 1;
+    if (resumeCount > MAX_RESUMES_PER_TOOL_CALL) {
+      throw new Error(`Too many tool suspensions for ${toolCallId}`);
+    }
+    resumeCounts.set(toolCallId, resumeCount);
     waiting.delete(toolCallId);
     resumed.add(toolCallId);
     if ("question" in pause) {
-      if (!replies.has(toolCallId)) {
-        // A native call asks one question. Share a form across independent
-        // calls from this run, then drain each resume before the next one.
-        const group = [{ toolCallId, question: pause.question }];
-        for (const [id, question] of pause.related) {
-          if (group.length === 6 || resumed.size + group.length > MAX_TOOL_RESUMES) break;
-          if (!resumed.has(id) && !replies.has(id)) group.push({ toolCallId: id, question });
-        }
-        const answer = await args.questionGate.ask({
-          sessionId,
-          title: "Questions",
-          fields: buildQuestionFormFields(group.map((item) => item.question)),
-          signal,
-        });
-        if (signal?.aborted) break;
-        for (const [index, item] of group.entries()) {
-          const value = answer.answered ? answer.answer[`q${index}`] : null;
-          if (value !== null && typeof value !== "string" && !Array.isArray(value))
-            throw new Error("Invalid question answer");
-          replies.set(item.toolCallId, value);
-        }
+      // Native ask_user suspends once per question; answer each suspension
+      // directly with the answer shape native resumeSchema expects.
+      const answer = await args.questionGate.ask({
+        sessionId,
+        title: "Questions",
+        fields: buildQuestionFormFields([pause.question]),
+        signal,
+      });
+      if (signal?.aborted) break;
+      const raw = answer.answered ? answer.answer.q0 : QUESTION_DISMISSED_ANSWER;
+      if (typeof raw !== "string" && !Array.isArray(raw)) {
+        throw new Error("Invalid question answer");
       }
-      const reply = replies.get(toolCallId);
-      replies.delete(toolCallId);
-      const options = { ...baseStreamOptions, runId, toolCallId };
-      result = await agent.resumeStream(reply ?? "", options);
+      const reply: AskUserAnswer = raw;
+      streamAdapter.recordQuestionReply(toolCallId, reply);
+      result = await agent.resumeStream(reply, {
+        ...baseStreamOptions,
+        runId,
+        toolCallId,
+      });
       continue;
     }
     const toolDef = mcpHub.getTool(pause.toolName);

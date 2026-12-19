@@ -30,6 +30,27 @@ describe("normalizeMastraStreamChunk", () => {
     ).toMatchObject({ kind: "tool-result", toolCallId: "tc-1", failed: true });
     expect(
       normalizeMastraStreamChunk({
+        type: "tool-call-resumed",
+        runId: "run-1",
+        payload: {
+          toolCallId: "tc-1",
+          toolName: "ask_user",
+          kind: "suspension",
+          args: { question: "Q" },
+          suspendPayload: { question: "Q" },
+        },
+      }),
+    ).toEqual({
+      kind: "tool-resumed",
+      runId: "run-1",
+      toolCallId: "tc-1",
+      toolName: "ask_user",
+      resumeKind: "suspension",
+      args: { question: "Q" },
+      data: { question: "Q" },
+    });
+    expect(
+      normalizeMastraStreamChunk({
         type: "tool-call-approval",
         runId: "run-fallback",
         payload: { toolCallId: "tc-2", toolName: "project_edit", args: { path: "a.ts" } },

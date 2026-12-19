@@ -9,9 +9,7 @@
 
 Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负责输入校验、挂起和工具结果。Matrix 通过 `beforeToolCall` 拒绝空白、重复或只有一个选项的选择题，让模型修正后重试。自由输入题省略选项。普通回复保持原样，不从正文或选项描述推断问题和答案。
 
-一次 `ask_user` 调用只表示一题。Mastra 可以在同一步发出多次调用并逐个挂起。Matrix 收到 `tool-call-suspended` 后将同一步的有效问题合并到一张表单（最多六题），按调用 ID 保存答案，仅当对应调用挂起时才以字符串或字符串数组调用 `resumeStream`。历史卡片继续使用 `question` 和 `questions[]`，OpenCode 表单与跨端 API 保持不变。上游支持批量挂起与恢复后可移除合并逻辑。
-
-原生恢复类型没有取消状态。Matrix 表单拒绝空答案，因此取消或超时使用空字符串作为内部标记，在执行工具前由钩子返回取消错误。上游提供取消语义后可移除此映射。终止回合时停止恢复。进程内的 `QuestionGate` 负责会话隔离、答案校验和客户端重连，服务重启后无法继续提交旧卡片。`question-` 前缀保留给本地表单，禁用 OpenCode 时只列出本地表单，远程提交和取消返回 503。回归用例见 [question-form.test.ts](../../ts-stack/packages/agent-server/tests/question-form.test.ts)。
+一次 `ask_user` 调用只表示一题，一次 `tool-call-suspended` 直接对应一张单题表单；并行调用由 Mastra 逐个挂起，Matrix 逐个提交答案并以字符串或字符串数组调用 `resumeStream`，不做跨调用合并。取消、超时或中止回合时以普通字符串答案向模型说明用户已忽略该问题或中止回合，不再用空字符串和 `beforeToolCall` 映射取消状态。历史卡片继续使用 `question` 和 `questions[]`，OpenCode 表单与跨端 API 保持不变。终止回合时停止恢复；挂起次数保护按 `toolCallId` 计数，不限制不同工具调用总数。进程内的 `QuestionGate` 负责会话隔离、答案校验和客户端重连，服务重启后无法继续提交旧卡片。`question-` 前缀保留给本地表单，禁用 OpenCode 时只列出本地表单，远程提交和取消返回 503。回归用例见 [question-form.test.ts](../../ts-stack/packages/agent-server/tests/question-form.test.ts)。
 
 ## 原生能力与源码位置
 

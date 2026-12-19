@@ -1,5 +1,11 @@
 import type { ChunkType } from "@mastra/core/stream";
-import { type AskUserSuspendPayload, askUserTool, validateToolInput } from "@mastra/core/tools";
+import {
+  type AskUserAnswer,
+  type AskUserSuspendPayload,
+  askUserTool,
+  formatQuestionAnswer,
+  validateToolInput,
+} from "@mastra/core/tools";
 import type { TranscriptPart } from "@matrix-agent/shared-types";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
@@ -24,7 +30,6 @@ export type PendingToolPause =
       runId: string;
       toolCallId: string;
       question: AskUserSuspendPayload;
-      related: Map<string, AskUserSuspendPayload>;
     };
 
 export interface PendingToolApproval {
@@ -153,6 +158,7 @@ export class MastraTurnStreamAdapter {
   private readonly textPartId: string;
   private readonly reasoningPartId: string;
   private readonly activeToolCalls = new Set<string>();
+  private readonly questionReplies = new Map<string, AskUserAnswer>();
   private readonly textGuard = new RepetitionGuard();
   private readonly reasoningGuard = new RepetitionGuard();
 
@@ -167,10 +173,13 @@ export class MastraTurnStreamAdapter {
    * Consumes one Mastra stream pass and returns any pending native
    * approval and question suspensions encountered in that pass.
    */
+  /** Associates the submitted answer with its suspension before resumeStream. */
+  recordQuestionReply(toolCallId: string, reply: AskUserAnswer): void {
+    this.questionReplies.set(toolCallId, reply);
+  }
+
   async consumePass(stream: AsyncIterable<unknown>): Promise<PendingToolPause[]> {
     const pendingPauses: PendingToolPause[] = [];
-    // Mastra announces the calls together but suspends them one at a time.
-    const related = new Map<string, AskUserSuspendPayload>();
     const {
       sessionId,
       assistantMessageId,
@@ -255,7 +264,6 @@ export class MastraTurnStreamAdapter {
             // The beforeToolCall hook returns invalid prompts to the model.
             // Do not show those attempts as pending or cancelled cards.
             if (native && !prompt) break;
-            if (prompt) related.set(event.toolCallId, prompt);
             if (native && this.activeToolCalls.has(event.toolCallId)) break;
             if (!this.activeToolCalls.has(event.toolCallId)) {
               this.activeToolCalls.add(event.toolCallId);
@@ -281,13 +289,49 @@ export class MastraTurnStreamAdapter {
             if (!this.activeToolCalls.has(event.toolCallId)) {
               this.activeToolCalls.add(event.toolCallId);
               deadline.suspend();
+              // Mastra does not replay `tool-call` when a later round surfaces
+              // a suspension from resumeStream; emit the native question card
+              // directly from the canonical suspend payload.
+              toolEmitter.emitToolStarted(sessionId, event.toolCallId, "question", {
+                questions: [
+                  {
+                    ...payload.data,
+                    multiple: payload.data.selectionMode === "multi_select",
+                  },
+                ],
+              });
             }
             pendingPauses.push({
               runId: event.runId,
               toolCallId: event.toolCallId,
               question: payload.data,
-              related,
             });
+            break;
+          }
+
+          case "tool-resumed": {
+            // Native signal that the suspended question call resumed; mark its
+            // card answered immediately instead of waiting for all sibling
+            // tool-results emitted at the end of a parallel batch.
+            if (
+              event.toolName !== askUserTool.id ||
+              event.resumeKind !== "suspension" ||
+              !this.activeToolCalls.has(event.toolCallId)
+            )
+              break;
+            this.activeToolCalls.delete(event.toolCallId);
+            deadline.resume();
+            const reply = this.questionReplies.get(event.toolCallId);
+            this.questionReplies.delete(event.toolCallId);
+            if (reply !== undefined) {
+              toolEmitter.emitToolResult(
+                sessionId,
+                event.toolCallId,
+                "question",
+                true,
+                formatQuestionAnswer(reply),
+              );
+            }
             break;
           }
 
@@ -323,9 +367,9 @@ export class MastraTurnStreamAdapter {
           case "tool-result": {
             if (pupAutoImage) break;
             const native = event.toolName === askUserTool.id;
+            this.questionReplies.delete(event.toolCallId);
             if (this.activeToolCalls.delete(event.toolCallId)) deadline.resume();
             else if (native) break;
-            related.delete(event.toolCallId);
             const name = native
               ? "question"
               : (mcpHub.resolveToolName?.(event.toolName) ?? event.toolName);
@@ -414,6 +458,7 @@ export class MastraTurnStreamAdapter {
   /** Balances any suspended deadline counters and emits final text/reasoning snapshots. */
   finalizeParts(): void {
     const { sessionId, assistantMessageId, bus, deadline, toolEmitter } = this.opts;
+    this.questionReplies.clear();
     for (const callId of this.activeToolCalls) {
       deadline.resume();
       toolEmitter.deleteToolPart(sessionId, callId);

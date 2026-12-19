@@ -22,25 +22,17 @@ export function readQuestion(input: unknown): AskUserSuspendPayload | undefined 
   ) {
     return;
   }
+  // Match the native suspend payload: providing options resolves the default
+  // selection mode to single_select before the question reaches the host.
+  if (data.options?.length) return { ...data, selectionMode: data.selectionMode ?? "single_select" };
   return data;
 }
 
+export const QUESTION_DISMISSED_ANSWER = "The user dismissed this question";
+
 export const questionHooks: ToolHooks = {
-  beforeToolCall({ toolName, input, context }) {
+  beforeToolCall({ toolName, input }) {
     if (toolName !== askUserTool.id) return;
-    // ask_user accepts only string/string[]. Empty answers cannot pass the
-    // form gate, so consume this cancellation marker before tool execution.
-    if (
-      context &&
-      typeof context === "object" &&
-      "resumeData" in context &&
-      context.resumeData === ""
-    ) {
-      return {
-        proceed: false,
-        output: { isError: true, content: "The user dismissed this question" },
-      };
-    }
     if (!readQuestion(input)) {
       return {
         proceed: false,
