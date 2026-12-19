@@ -7,9 +7,11 @@
 3. 专业编码任务可委派给 OpenCode。Matrix 负责目录约束、写入互斥、审批、取消与结果展示。临时委派和持久会话有不同的生命周期，不能互相替代。
 4. Matrix 保存用户可见的消息和审批状态，通过 SSE 推送增量。断线后按事件 ID 重放，无法重放时客户端重新获取会话。Mastra 的线程记忆与产品会话分别持久化，OpenCode 的上下文摘要通过记忆桥同步。
 
-Chat 和 Code 的 `question` 工具通过 Mastra 的 `context.agent.suspend()` 挂起。Matrix 收到 `tool-call-suspended` 后发送表单，校验会话和答案，再按 `runId` 和 `toolCallId` 调用 `resumeStream()`。取消或超时会恢复并返回工具错误，终止回合则停止恢复。待答卡片由进程内的 `QuestionGate` 管理，支持客户端重连，服务重启后无法继续提交旧卡片。`question-` 前缀保留给本地表单，禁用 OpenCode 时只列出本地表单，远程提交和取消返回 503。
+Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负责输入校验、挂起和工具结果。Matrix 通过 `beforeToolCall` 拒绝空白、重复或只有一个选项的选择题，让模型修正后重试。自由输入题省略选项。普通回复保持原样，不从正文或选项描述推断问题和答案。
 
-部分模型在卡片提交后仍会以普通文本列出选项。仅当最后一条工具消息包含已回答的 `question` 且允许自动调用该工具时，Matrix 通过 AI SDK 流中间件暂存短回复，将明确的追问转换为经原有 schema 校验的 `question` 调用，后续挂起和恢复仍由 Mastra 执行。原生工具调用、取消、超长或无法识别的回复按原流处理。上游模型能稳定连续调用后可移除此兼容逻辑，回归用例见 [question-form.test.ts](../../ts-stack/packages/agent-server/tests/question-form.test.ts)。
+一次 `ask_user` 调用只表示一题。Mastra 可以在同一步发出多次调用并逐个挂起。Matrix 收到 `tool-call-suspended` 后将同一步的有效问题合并到一张表单（最多六题），按调用 ID 保存答案，仅当对应调用挂起时才以字符串或字符串数组调用 `resumeStream`。历史卡片继续使用 `question` 和 `questions[]`，OpenCode 表单与跨端 API 保持不变。上游支持批量挂起与恢复后可移除合并逻辑。
+
+原生恢复类型没有取消状态。Matrix 表单拒绝空答案，因此取消或超时使用空字符串作为内部标记，在执行工具前由钩子返回取消错误。上游提供取消语义后可移除此映射。终止回合时停止恢复。进程内的 `QuestionGate` 负责会话隔离、答案校验和客户端重连，服务重启后无法继续提交旧卡片。`question-` 前缀保留给本地表单，禁用 OpenCode 时只列出本地表单，远程提交和取消返回 503。回归用例见 [question-form.test.ts](../../ts-stack/packages/agent-server/tests/question-form.test.ts)。
 
 ## 原生能力与源码位置
 

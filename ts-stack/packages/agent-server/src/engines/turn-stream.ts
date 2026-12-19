@@ -1,13 +1,14 @@
 import { type ChunkType, smoothStream } from "@mastra/core/stream";
+import type { AskUserAnswer } from "@mastra/core/tools";
 import type { ApprovalGate } from "../approval/gate.ts";
-import type { AskQuestionResult, QuestionGate } from "../forms/question-gate.ts";
+import type { QuestionGate } from "../forms/question-gate.ts";
 import { buildApprovalScope } from "../mastra/adapters/message-adapter.ts";
 import type {
   MastraTurnStreamAdapter,
   PendingToolPause,
 } from "../mastra/adapters/stream-adapter.ts";
 import type { MatrixMCPHub } from "../mastra/mcp/mastra-mcp.ts";
-import { buildQuestionFormFields, questionPayload } from "../mastra/tools/question-tool.ts";
+import { buildQuestionFormFields } from "../mastra/tools/question-tool.ts";
 
 export interface StreamSmoothingOptions {
   delayInMs: number;
@@ -28,7 +29,7 @@ export interface ManagedTurnStreamResult {
 
 export interface ManagedTurnAgent {
   resumeStream(
-    data: AskQuestionResult,
+    data: AskUserAnswer,
     options: { runId: string; toolCallId: string },
   ): Promise<ManagedTurnStreamResult>;
   approveToolCall(options: Record<string, unknown>): Promise<ManagedTurnStreamResult>;
@@ -85,6 +86,7 @@ export async function consumeStreamWithApprovals(args: {
   // Drain each resumed stream before answering another parallel tool call.
   const waiting = new Map<string, PendingToolPause>();
   const resumed = new Set<string>();
+  const replies = new Map<string, AskUserAnswer | null>();
   while (true) {
     const turnStream = args.smoothing ? withSmoothing(result, args.smoothing) : result.fullStream;
     for (const item of await streamAdapter.consumePass(turnStream)) {
@@ -97,15 +99,32 @@ export async function consumeStreamWithApprovals(args: {
     waiting.delete(toolCallId);
     resumed.add(toolCallId);
     if ("question" in pause) {
-      const { questions } = questionPayload.parse(pause.question);
-      const answer = await args.questionGate.ask({
-        sessionId,
-        title: "Questions",
-        fields: buildQuestionFormFields(questions),
-        signal,
-      });
-      if (signal?.aborted) break;
-      result = await agent.resumeStream(answer, { ...baseStreamOptions, runId, toolCallId });
+      if (!replies.has(toolCallId)) {
+        // A native call asks one question. Share a form across independent
+        // calls from this run, then drain each resume before the next one.
+        const group = [{ toolCallId, question: pause.question }];
+        for (const [id, question] of pause.related) {
+          if (group.length === 6 || resumed.size + group.length > MAX_TOOL_RESUMES) break;
+          if (!resumed.has(id) && !replies.has(id)) group.push({ toolCallId: id, question });
+        }
+        const answer = await args.questionGate.ask({
+          sessionId,
+          title: "Questions",
+          fields: buildQuestionFormFields(group.map((item) => item.question)),
+          signal,
+        });
+        if (signal?.aborted) break;
+        for (const [index, item] of group.entries()) {
+          const value = answer.answered ? answer.answer[`q${index}`] : null;
+          if (value !== null && typeof value !== "string" && !Array.isArray(value))
+            throw new Error("Invalid question answer");
+          replies.set(item.toolCallId, value);
+        }
+      }
+      const reply = replies.get(toolCallId);
+      replies.delete(toolCallId);
+      const options = { ...baseStreamOptions, runId, toolCallId };
+      result = await agent.resumeStream(reply ?? "", options);
       continue;
     }
     const toolDef = mcpHub.getTool(pause.toolName);

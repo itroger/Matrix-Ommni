@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Agent } from "@mastra/core/agent";
 import { Mastra } from "@mastra/core/mastra";
 import { InMemoryStore } from "@mastra/core/storage";
+import { type AskUserSuspendPayload, askUserTool } from "@mastra/core/tools";
 import type { FormRequest, Session } from "@matrix-agent/shared-types";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Hono } from "hono";
@@ -16,12 +17,7 @@ import {
 import { buildTurnInstructions } from "../src/mastra/context/turn-context.ts";
 import type { MatrixMCPHub } from "../src/mastra/mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../src/mastra/memory/mastra-memory.ts";
-import { followupPayload, withQuestionFollowups } from "../src/mastra/tools/question-followup.ts";
-import {
-  buildQuestionFormFields,
-  formatQuestionAnswers,
-  questionTool,
-} from "../src/mastra/tools/question-tool.ts";
+import { buildQuestionFormFields, questionHooks } from "../src/mastra/tools/question-tool.ts";
 import { registerFormRoutes } from "../src/routes/core/form-routes.ts";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
@@ -42,21 +38,36 @@ function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-const QUESTIONS = [
+const QUESTIONS: AskUserSuspendPayload[] = [
   {
-    header: "页面目标",
     question: "这个页面主要是为了什么？",
     options: [
       { label: "补齐现有产品功能", description: "沿用当前信息架构" },
       { label: "做全新原型", description: "不受现有产品约束" },
     ],
-    multiple: false,
+    selectionMode: "single_select",
   },
   {
-    header: "设计元素",
     question: "想包含哪些元素？",
-    options: [{ label: "导航", description: "" }],
-    multiple: true,
+    options: [{ label: "导航" }, { label: "页脚" }],
+    selectionMode: "multi_select",
+  },
+];
+
+const TRAVEL = [
+  {
+    question: "你更倾向于哪种类型的旅行体验？",
+    options: [{ label: "兴趣偏好", description: "偏好自然风光、历史古迹或城市文化。" }],
+  },
+  {
+    question: "你最想在旅途中做些什么？",
+    options: [{ label: "活动类型", description: "例如：海岛度假、徒步探险、城市漫游等。" }],
+  },
+  {
+    question: "关于目的地，你有哪些基本的限制或要求？",
+    options: [
+      { label: "基本约束", description: "例如：国内/国外、气候偏好（避暑/避寒）、预算范围等。" },
+    ],
   },
 ];
 
@@ -80,7 +91,7 @@ describe("QuestionGate", () => {
     expect(forms[0]!.fields[0]).toMatchObject({
       key: "q0",
       type: "string",
-      title: "页面目标",
+      title: "问题 1",
       description: "这个页面主要是为了什么？",
       required: true,
     });
@@ -141,56 +152,66 @@ describe("QuestionGate", () => {
 });
 
 describe("question tool", () => {
-  test("preserves bold questions, numbering and option descriptions", () => {
-    const payload = followupPayload("**你更喜欢哪一个？**\n1. **山**：徒步\n2. **海**：潜水");
-    expect(payload?.questions[0]?.options).toEqual([
-      { label: "**山**", description: "徒步" },
-      { label: "**海**", description: "潜水" },
+  test("rejects category-only and duplicate choices without inventing answers", async () => {
+    for (const input of [
+      ...TRAVEL,
+      { question: "重复", options: [{ label: "A" }, { label: " A " }] },
+    ]) {
+      expect(
+        await questionHooks.beforeToolCall?.({ toolName: askUserTool.id, input, context: {} }),
+      ).toMatchObject({ proceed: false, output: { isError: true } });
+    }
+  });
+
+  test("preserves markdown and descriptions, and leaves free text open", () => {
+    const fields = buildQuestionFormFields([
+      {
+        question: "你更喜欢哪一个？",
+        options: [
+          { label: "**山**", description: "徒步" },
+          { label: "海", description: "潜水" },
+        ],
+      },
+      { question: "Why?" },
     ]);
+    expect(fields[0]?.options?.[0]).toEqual({
+      value: "**山**",
+      label: "**山**",
+      description: "徒步",
+    });
+    expect(fields[1]?.options).toBeUndefined();
   });
 
-  test("leaves conclusions, examples and ambiguous lists alone", () => {
-    for (const text of [
-      "建议路线：\n1. 山景\n2. 海滩",
-      "根据你希望的节奏，推荐以下景点：\n1. 山景\n2. 海滩",
-      "示例：\n~~~\n你喜欢哪里？\n~~~",
-      "请选出一项：\n1. A\n2. A",
-      "任务已经完成。",
-    ])
-      expect(followupPayload(text)).toBeUndefined();
-  });
-
-  test("empty options always render as free text", () => {
-    expect(
-      buildQuestionFormFields([{ question: "Why?", multiple: true, options: [] }])[0]?.type,
-    ).toBe("string");
-  });
-
-  for (const { cancel, count, abort, sequential, prose } of [
-    { cancel: false, count: 1 },
-    { cancel: true, count: 1 },
-    { cancel: false, count: 1, abort: true },
-    { cancel: false, count: 2 },
-    { cancel: false, count: 3, sequential: true },
-    { cancel: false, count: 3, sequential: true, prose: true },
-  ]) {
-    test(`Mastra handles ${prose ? "prose " : ""}${count} question(s) on ${abort ? "abort" : cancel ? "cancel" : "reply"}`, async () => {
+  for (const mode of ["reply", "cancel", "abort", "parallel", "sequential", "repair", "prose"]) {
+    test(`native ask_user: ${mode}`, async () => {
       let calls = 0;
       let prompt = "";
       const cardSteps: boolean[] = [];
+      const sequential = mode === "sequential";
+      const parallel = mode === "parallel";
+      const abort = mode === "abort";
+      const cancel = mode === "cancel";
+      const prose = "根据你希望的节奏，建议路线：\n1. 山景\n2. 海滩";
+      const prompts = [...QUESTIONS, { question: "还有什么要求？" }];
       const model = new MockLanguageModelV4({
         doStream: async (options) => {
-          const ask = calls++ < (sequential ? count : 1) && (!prose || calls === 1);
-          const delta =
-            prose && calls === 2
-              ? "你希望有哪些额外要求？"
-              : prose && calls === 3
-                ? "请从以下三个维度中选择一个：\n1. **【景观】**：山景\n2. **【活动】**：徒步\n3. **【环境】**：海滩\n你可以直接告诉我你的选择。"
-                : "finished";
+          const step = calls++;
+          const inputs =
+            mode === "repair" && step === 0
+              ? [TRAVEL[0]]
+              : sequential
+                ? prompts.slice(step, step + 1)
+                : step === (mode === "repair" ? 1 : 0)
+                  ? parallel
+                    ? prompts
+                    : QUESTIONS.slice(0, 1)
+                  : [];
+          const ask = inputs.length > 0;
+          const delta = mode === "prose" ? prose : "finished";
           prompt = JSON.stringify(options.prompt);
           cardSteps.push(
-            prompt.includes("call question again") &&
-              Boolean(options.tools?.some((tool) => tool.name === "question")),
+            prompt.includes("call ask_user again") &&
+              Boolean(options.tools?.some((tool) => tool.name === askUserTool.id)),
           );
           const reason = ask ? "tool-calls" : "stop";
           return {
@@ -198,16 +219,11 @@ describe("question tool", () => {
               chunks: [
                 { type: "stream-start", warnings: [] },
                 ...(ask
-                  ? Array.from({ length: sequential ? 1 : count }, (_, i) => ({
+                  ? inputs.map((input, i) => ({
                       type: "tool-call",
-                      toolCallId: `call${sequential ? calls : i}`,
-                      toolName: "question",
-                      input: JSON.stringify({
-                        questions:
-                          sequential && calls === 2
-                            ? [{ question: "还有什么要求？", options: [] }]
-                            : QUESTIONS,
-                      }),
+                      toolCallId: `call-${step}-${i}`,
+                      toolName: askUserTool.id,
+                      input: JSON.stringify(input),
                     }))
                   : [
                       { type: "text-start", id: "t" },
@@ -240,8 +256,8 @@ describe("question tool", () => {
           canDelegate: false,
           explicitSkillPrompt: null,
         }),
-        model: withQuestionFollowups(model, () => deadline.touch()),
-        tools: { question: questionTool },
+        model,
+        tools: { ask_user: askUserTool },
       });
       const mastra = new Mastra({ agents: { agent }, storage: new InMemoryStore({ id: "test" }) });
       const bus = new SSEEventBus();
@@ -259,23 +275,39 @@ describe("question tool", () => {
         deadline,
       });
       let forms = 0;
+      const transcripts: unknown[] = [];
+      const completed: unknown[] = [];
+      const fieldCounts: number[] = [];
       bus.subscribe(SESSION_ID, (event) => {
+        if (event.type === "message.part.started" && event.payload.part.kind === "tool") {
+          transcripts.push(event.payload.part);
+        }
+        if (event.type === "message.part.updated" && event.payload.part.kind === "tool")
+          completed.push(event.payload.part);
         if (event.type !== "form.requested") return;
         forms++;
-        const id = gate.listForms(SESSION_ID)[0]!.id;
+        const { id, fields } = gate.listForms(SESSION_ID)[0]!;
+        fieldCounts.push(fields.length);
         if (abort) controller.abort();
         else if (cancel) gate.cancel(SESSION_ID, id);
-        else if (prose && forms === 3) gate.reply(SESSION_ID, id, { q0: "**【活动】**" });
-        else if (sequential && forms === 2) gate.reply(SESSION_ID, id, { q0: "适配移动端" });
-        else gate.reply(SESSION_ID, id, { q0: "做全新原型", q1: ["导航"] });
+        else {
+          const selections = ["做全新原型", ["导航", "页脚"], "适配移动端"];
+          gate.reply(
+            SESSION_ID,
+            id,
+            Object.fromEntries(
+              fields.map((f, i) => [f.key, selections[sequential ? forms - 1 : i]]),
+            ),
+          );
+        }
       });
       try {
         await consumeStreamWithApprovals({
           agent,
-          initialResult: await mastra.getAgent("agent").stream("ask"),
+          initialResult: await mastra.getAgent("agent").stream("ask", { hooks: questionHooks }),
           signal: controller.signal,
           smoothing: { delayInMs: 0, chunking: "word" },
-          baseStreamOptions: { abortSignal: deadline.signal },
+          baseStreamOptions: { abortSignal: deadline.signal, hooks: questionHooks },
           questionGate: gate,
           sessionId: SESSION_ID,
           streamAdapter: adapter,
@@ -286,39 +318,42 @@ describe("question tool", () => {
           },
           mcpHub: { getTool: () => undefined },
         });
-        expect(forms).toBe(count);
+        expect(fieldCounts).toEqual(parallel ? [3] : sequential ? [1, 1, 1] : [1]);
         expect(gate.listForms(SESSION_ID)).toHaveLength(0);
+        expect(transcripts.at(-1)).toMatchObject({
+          toolName: "question",
+          args: {
+            questions: [
+              { question: parallel || sequential ? "还有什么要求？" : QUESTIONS[0]?.question },
+            ],
+          },
+        });
         if (abort) {
           expect(calls).toBe(1);
           return;
         }
-        expect(prompt.split(cancel ? "dismissed" : "User has answered").length - 1).toBe(count);
-        if (sequential) {
-          expect(cardSteps).toEqual([true, true, true, true]);
-          expect(prompt).toContain("适配移动端");
-          if (prose) expect(prompt).toContain("**【活动】**");
+        expect(transcripts).toHaveLength(sequential || parallel ? 3 : 1);
+        expect(completed).toHaveLength(transcripts.length);
+        expect(completed[0]).toMatchObject({
+          toolName: "question",
+          status: cancel ? "error" : "success",
+          result: cancel ? "The user dismissed this question" : "做全新原型",
+        });
+        expect(cardSteps.every(Boolean)).toBe(true);
+        if (cancel) expect(prompt).toContain("dismissed");
+        else expect(prompt).toContain("User answered: 做全新原型");
+        if (sequential || parallel) {
+          expect(prompt).toContain("User answered: 导航, 页脚");
+          expect(prompt).toContain("User answered: 适配移动端");
         }
-        expect(adapter.fullText).toBe("finished");
-        expect(calls).toBe(sequential ? count + 1 : 2);
+        if (mode === "repair") expect(prompt).toContain("Retry ask_user");
+        expect(adapter.fullText).toBe(mode === "prose" ? prose : "finished");
+        expect(calls).toBe(sequential ? 4 : mode === "repair" ? 3 : 2);
       } finally {
         deadline.dispose();
       }
     });
   }
-
-  test("flattens multiline and array answers deterministically", () => {
-    expect(
-      formatQuestionAnswers(
-        [
-          { question: "Q1", options: [], multiple: false },
-          { question: "Q2", options: [], multiple: true },
-        ],
-        { q0: "A", q1: ["B", "C"] },
-      ),
-    ).toBe(
-      'User has answered your questions: "Q1"="A", "Q2"="B, C". You can now continue with the user\'s answers in mind.',
-    );
-  });
 });
 
 describe("form routes", () => {

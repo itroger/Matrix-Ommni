@@ -1,5 +1,5 @@
 import type { Mastra } from "@mastra/core";
-import type { Tool } from "@mastra/core/tools";
+import { askUserTool, type Tool } from "@mastra/core/tools";
 import type { ResolvedModel } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
@@ -10,7 +10,6 @@ import type { MatrixAgentNetworkEngine } from "../network/mastra-network.ts";
 import type { MatrixRagEngine } from "../rag/mastra-rag.ts";
 import type { MatrixChatWorkspaceEngine } from "../workspace/mastra-workspace.ts";
 import { buildMastraChatTools, type ToolPartEmitter } from "./chat-tools.ts";
-import { questionTool } from "./question-tool.ts";
 import { selectToolsForTurn } from "./tool-loader.ts";
 import { buildTurnToolsets, type TurnToolsetDeps } from "./turn-toolsets.ts";
 
@@ -118,7 +117,7 @@ export async function buildPreparedTurnTools(args: {
             ? builtChatTools
             : {
                 ...builtChatTools,
-                question: questionTool,
+                ask_user: askUserTool,
               },
         query: input.content,
         mode: "chat",

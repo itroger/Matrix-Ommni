@@ -27,6 +27,7 @@ import type { MatrixAgentNetworkEngine } from "../mastra/network/mastra-network.
 import type { MatrixGuardrailsEngine } from "../mastra/processors/mastra-guardrails.ts";
 import type { MatrixRagEngine } from "../mastra/rag/mastra-rag.ts";
 import { condenseToolResultForModel } from "../mastra/tools/chat-tools.ts";
+import { questionHooks } from "../mastra/tools/question-tool.ts";
 import type { TurnToolBuildDeps } from "../mastra/tools/turn-tools.ts";
 import type { MatrixVoiceEngine } from "../mastra/voice/mastra-voice.ts";
 import { projectRoot } from "../mastra/workspace/coding-policy.ts";
@@ -244,6 +245,7 @@ export class MastraChatEngine {
       });
 
       const baseStreamOptions = {
+        hooks: questionHooks,
         requestContext: prepared.requestContext,
         abortSignal: deadline.signal,
         onError({ error }: { error: unknown }) {

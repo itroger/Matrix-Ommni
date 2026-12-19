@@ -132,7 +132,7 @@ const TOOL_CATALOG: Record<string, ToolCatalogEntry> = {
     group: "git",
     aliases: ["git", "status", "diff", "repo", "仓库状态", "工作区状态", "代码状态"],
   },
-  question: {
+  ask_user: {
     group: "interaction",
     aliases: [
       "question",
@@ -223,7 +223,7 @@ function scoreTool(
 
 function isAlwaysLoaded(name: string, mode: InteractionMode, alwaysInclude?: ReadonlySet<string>) {
   if (alwaysInclude?.has(name)) return true;
-  if (name === "question") return true;
+  if (name === "ask_user") return true;
   if (mode === "chat" && ALWAYS_LOADED_CHAT_TOOLS.has(name)) return true;
   if (mode === "code" && CODE_ALWAYS_PREFIXES.some((prefix) => name.startsWith(prefix)))
     return true;

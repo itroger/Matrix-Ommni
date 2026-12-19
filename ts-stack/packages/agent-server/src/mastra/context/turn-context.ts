@@ -106,7 +106,7 @@ export function createTurnRequestContext(
 }
 
 const QUESTION_CARD_INSTRUCTIONS =
-  "When the question tool is available, use it for every request for user input, including choices, clarification and confirmation. Group independent questions on one card. After an answer, if the next question depends on that answer, call question again in the same turn. Use options: [] for a free-text card. Never end a reply asking the user to type in chat or pick from a plain-text list. When enough information is available, proceed without asking. Do not repeat questions the user declined.";
+  "When the ask_user tool is available, use it for every request for user input, including choices, clarification and confirmation. Call ask_user once per question. Issue independent calls in parallel for one card. Provide 2-4 concrete answer labels per choice question, each in a separate option. Use selectionMode multi_select when more than one answer is allowed. After an answer, if the next question depends on that answer, call ask_user again in the same turn. Omit options and selectionMode for free text. Never end a reply asking the user to type in chat or pick from a plain-text list. When enough information is available, proceed without asking. Do not repeat questions the user declined.";
 
 export function buildTurnInstructions(params: {
   calendarCreateAvailable: boolean;

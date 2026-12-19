@@ -1,4 +1,5 @@
 import type { ChunkType } from "@mastra/core/stream";
+import { type AskUserSuspendPayload, askUserTool, validateToolInput } from "@mastra/core/tools";
 import type { TranscriptPart } from "@matrix-agent/shared-types";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
@@ -10,6 +11,7 @@ import type {
   MatrixGuardrailsEngine,
 } from "../processors/mastra-guardrails.ts";
 import type { ToolPartEmitter } from "../tools/chat-tools.ts";
+import { readQuestion } from "../tools/question-tool.ts";
 import {
   type NormalizedFile,
   type NormalizedSource,
@@ -21,7 +23,8 @@ export type PendingToolPause =
   | {
       runId: string;
       toolCallId: string;
-      question: unknown;
+      question: AskUserSuspendPayload;
+      related: Map<string, AskUserSuspendPayload>;
     };
 
 export interface PendingToolApproval {
@@ -166,6 +169,8 @@ export class MastraTurnStreamAdapter {
    */
   async consumePass(stream: AsyncIterable<unknown>): Promise<PendingToolPause[]> {
     const pendingPauses: PendingToolPause[] = [];
+    // Mastra announces the calls together but suspends them one at a time.
+    const related = new Map<string, AskUserSuspendPayload>();
     const {
       sessionId,
       assistantMessageId,
@@ -245,17 +250,32 @@ export class MastraTurnStreamAdapter {
 
           case "tool-call": {
             if (pupAutoImage) break;
-            const canonicalToolName = mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
+            const native = event.toolName === askUserTool.id;
+            const prompt = native ? readQuestion(event.args) : undefined;
+            // The beforeToolCall hook returns invalid prompts to the model.
+            // Do not show those attempts as pending or cancelled cards.
+            if (native && !prompt) break;
+            if (prompt) related.set(event.toolCallId, prompt);
+            if (native && this.activeToolCalls.has(event.toolCallId)) break;
             if (!this.activeToolCalls.has(event.toolCallId)) {
               this.activeToolCalls.add(event.toolCallId);
               deadline.suspend();
             }
-            toolEmitter.emitToolStarted(sessionId, event.toolCallId, canonicalToolName, event.args);
+            if (prompt) {
+              toolEmitter.emitToolStarted(sessionId, event.toolCallId, "question", {
+                questions: [{ ...prompt, multiple: prompt.selectionMode === "multi_select" }],
+              });
+            } else {
+              const name = mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
+              toolEmitter.emitToolStarted(sessionId, event.toolCallId, name, event.args);
+            }
             break;
           }
 
           case "tool-suspended": {
-            if (event.toolName !== "question") break;
+            if (event.toolName !== askUserTool.id) break;
+            const payload = validateToolInput(askUserTool.suspendSchema, event.data);
+            if (payload.error) throw new Error(payload.error.message);
             if (!event.runId || !event.toolCallId)
               throw new Error("Missing question suspension identity");
             if (!this.activeToolCalls.has(event.toolCallId)) {
@@ -265,7 +285,8 @@ export class MastraTurnStreamAdapter {
             pendingPauses.push({
               runId: event.runId,
               toolCallId: event.toolCallId,
-              question: event.data,
+              question: payload.data,
+              related,
             });
             break;
           }
@@ -301,17 +322,22 @@ export class MastraTurnStreamAdapter {
 
           case "tool-result": {
             if (pupAutoImage) break;
-            const canonicalToolName = mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
-            if (this.activeToolCalls.delete(event.toolCallId)) {
-              deadline.resume();
+            const native = event.toolName === askUserTool.id;
+            if (this.activeToolCalls.delete(event.toolCallId)) deadline.resume();
+            else if (native) break;
+            related.delete(event.toolCallId);
+            const name = native
+              ? "question"
+              : (mcpHub.resolveToolName?.(event.toolName) ?? event.toolName);
+            let output = event.result;
+            let failed = event.failed;
+            if (native && output && typeof output === "object") {
+              failed ||= "isError" in output && output.isError === true;
+              if ("content" in output && typeof output.content === "string") {
+                output = output.content.replace(/^User answered: /, "");
+              }
             }
-            toolEmitter.emitToolResult(
-              sessionId,
-              event.toolCallId,
-              canonicalToolName,
-              !event.failed,
-              event.result,
-            );
+            toolEmitter.emitToolResult(sessionId, event.toolCallId, name, !failed, output);
             toolEmitter.deleteToolPart(sessionId, event.toolCallId);
             break;
           }
