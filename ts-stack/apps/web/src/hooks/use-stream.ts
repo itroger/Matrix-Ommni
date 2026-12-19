@@ -155,7 +155,7 @@ export function useStream(
             store.notify(`需要授权：${effect.toolName}`, "warn");
             break;
           case "form-requested":
-            store.notify(`OpenCode question: ${effect.title}`, "warn");
+            store.notify(`需要回答：${effect.title}`, "warn");
             break;
           case "stream-error":
             store.notify(effect.message, "error");

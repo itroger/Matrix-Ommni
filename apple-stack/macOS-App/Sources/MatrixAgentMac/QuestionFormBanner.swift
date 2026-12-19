@@ -63,7 +63,7 @@ struct QuestionFormBanner: View {
                             .background(palette.amber.opacity(0.1), in: Capsule())
                             .overlay(Capsule().strokeBorder(palette.amber.opacity(0.3), lineWidth: 1))
                     }
-                    Text("OpenCode 需要你的输入才能继续执行。")
+                    Text("请完成以下内容，Agent 将继续执行。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(palette.inkDim)
                 }

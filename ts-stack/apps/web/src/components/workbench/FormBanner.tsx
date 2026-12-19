@@ -144,7 +144,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
             </span>
           </div>
           <p className="mt-0.5 text-xs leading-5 text-ink-dim">
-            OpenCode 需要你的输入才能继续执行。
+            请完成以下内容，Agent 将继续执行。
           </p>
         </div>
         <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber" />

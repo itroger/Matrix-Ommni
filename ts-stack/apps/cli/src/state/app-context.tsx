@@ -261,7 +261,7 @@ export function AppProvider(props: {
         case "form-requested":
           // The FormPrompt component takes over the composer area until the
           // question is answered or cancelled; the notice draws attention to it.
-          showNotice(`OpenCode question: ${effect.title}`, "warn", "Question");
+          showNotice(`需要回答：${effect.title}`, "warn", "Question");
           break;
         case "mode-switched":
           showNotice(

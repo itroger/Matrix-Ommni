@@ -65,7 +65,7 @@ export function useApprovals(client: OmniClient, authSettled: boolean) {
     onSuccess: (submitted, { formId }) => {
       if (!submitted) return;
       useOmniWorkbenchStore.getState().removePendingForm(formId);
-      notify("已回答 OpenCode 问题", "success");
+      notify("已回答问题", "success");
     },
     onError: (err) => {
       notify(err instanceof Error ? err.message : "回答失败", "error");
@@ -93,7 +93,7 @@ export function useApprovals(client: OmniClient, authSettled: boolean) {
     onSuccess: (cancelled, formId) => {
       if (!cancelled) return;
       useOmniWorkbenchStore.getState().removePendingForm(formId);
-      notify("已取消 OpenCode 问题", "info");
+      notify("已取消问题", "info");
     },
     onError: (err) => {
       notify(err instanceof Error ? err.message : "取消失败", "error");
