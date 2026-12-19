@@ -15,6 +15,7 @@ import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "
 import { cn } from "../../lib/cn.ts";
 import { DiffIcon, StopIcon, VolumeIcon } from "../icons.tsx";
 import { FormBanner } from "./FormBanner.tsx";
+import { planTranscriptScroll, shouldShowJumpButton } from "./transcript-scroll.ts";
 
 function DiffChips({
   diffs,
@@ -203,6 +204,8 @@ const AssistantRow = memo(function AssistantRow({
 
 export interface TranscriptViewProps {
   entries: TranscriptEntry[];
+  /** Active session identity; switching sessions resets scroll/jump state. */
+  sessionId?: string | null;
   isRunning?: boolean;
   heroComposer?: ReactNode;
   /** Pending OpenCode question, rendered inline as the latest transcript card. */
@@ -252,6 +255,7 @@ const QUICK_STARTS: Array<{
 
 export function TranscriptView({
   entries,
+  sessionId,
   isRunning = false,
   heroComposer,
   pendingForm,
@@ -269,6 +273,7 @@ export function TranscriptView({
 }: TranscriptViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [showJump, setShowJump] = useState(false);
+  const lastSessionIdRef = useRef<string | null | undefined>(sessionId);
   const lastUserIdRef = useRef<string | undefined>(undefined);
   const pendingFormId = pendingForm?.id;
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -298,27 +303,43 @@ export function TranscriptView({
   );
 
   useEffect(() => {
+    const sessionChanged = sessionId !== lastSessionIdRef.current;
+    if (sessionChanged) lastSessionIdRef.current = sessionId;
+
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el) {
+      if (sessionChanged) setShowJump(false);
+      return;
+    }
     // Always jump to the bottom when the user sends a new message.
     const lastUser = [...entries].reverse().find((e) => e.role === "user");
     const userJustSent = lastUser && lastUser.id !== lastUserIdRef.current;
     lastUserIdRef.current = lastUser?.id;
-    // Otherwise only follow the stream when the user is already near the bottom,
-    // and use instant scrolling while tokens arrive (smooth per token is jank).
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
-    if (!nearBottom && !userJustSent) return;
-    const streaming = entries[entries.length - 1]?.streaming ?? false;
-    // An inline question form changes the transcript height below the last
-    // entry; land on it immediately rather than animating past the new card.
-    const behavior = streaming || pendingFormId !== undefined ? "auto" : "smooth";
-    el.scrollTo({ top: el.scrollHeight, behavior });
-  }, [entries, pendingFormId]);
+    const plan = planTranscriptScroll({
+      sessionChanged,
+      metrics: {
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+      },
+      userJustSent: Boolean(userJustSent),
+      streaming: entries[entries.length - 1]?.streaming ?? false,
+      hasPendingForm: pendingFormId !== undefined,
+    });
+    setShowJump(plan.showJump);
+    if (plan.behavior) el.scrollTo({ top: el.scrollHeight, behavior: plan.behavior });
+  }, [entries, pendingFormId, sessionId]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
+    setShowJump(
+      shouldShowJumpButton({
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+      }),
+    );
   };
 
   const jumpToBottom = () => {

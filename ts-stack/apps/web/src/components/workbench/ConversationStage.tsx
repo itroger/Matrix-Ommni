@@ -58,6 +58,7 @@ export function ConversationStage({
   onSpeakMessage,
 }: ConversationStageProps) {
   const transcript = useOmniWorkbenchStore((s) => s.transcript);
+  const activeSessionId = useOmniWorkbenchStore((s) => s.activeSession?.id ?? null);
   const isRunning = useOmniWorkbenchStore((s) => s.isRunning);
   const pendingForms = useOmniWorkbenchStore((s) => s.pendingForms);
 
@@ -70,6 +71,7 @@ export function ConversationStage({
       {/* Streaming Transcript (with centered Hero Composer when empty) */}
       <TranscriptView
         entries={transcript}
+        sessionId={activeSessionId}
         isRunning={isRunning}
         heroComposer={
           isEmpty ? <Composer {...composerProps} variant="hero" isRunning={false} /> : undefined
