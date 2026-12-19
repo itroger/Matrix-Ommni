@@ -407,6 +407,42 @@ describe("MatrixRagEngine — @mastra/rag full capabilities", () => {
     expect(graphResult.sources.length).toBeGreaterThanOrEqual(1);
   });
 
+  test("native RAG query tools ensure the missing vector index exists before querying", async () => {
+    const embedder = makeMockEmbedder([["probe", [1, 0, 0, 0, 0, 0, 0, 0]]]);
+    const { store } = createFakeRagStore();
+    let createIndexCalls = 0;
+    let queryCalls = 0;
+    const vectorStore = {
+      async createIndex() {
+        createIndexCalls += 1;
+        if (createIndexCalls === 1) throw new Error("temporary outage");
+      },
+      async query() {
+        queryCalls += 1;
+        return [];
+      },
+    } as unknown as ConstructorParameters<typeof MatrixRagEngine>[1]["vectorStore"];
+
+    const engine = new MatrixRagEngine(store, {
+      mastraEmbedder: embedder,
+      dimension: 8,
+      vectorStore,
+    });
+
+    await expect(engine.ensureReady()).rejects.toThrow("temporary outage");
+    const vectorTool = engine.createVectorQueryTool({ enableFilter: false });
+    const graphTool = engine.createGraphRAGTool({});
+
+    await vectorTool.execute!({ queryText: "probe", topK: 3 }, {} as never);
+    expect(createIndexCalls).toBe(2);
+    expect(queryCalls).toBeGreaterThanOrEqual(1);
+
+    await graphTool.execute!({ queryText: "probe", topK: 3 }, {} as never);
+    // The in-flight index creation promise is reused instead of recreating.
+    expect(createIndexCalls).toBe(2);
+    expect(queryCalls).toBeGreaterThanOrEqual(2);
+  });
+
   test("REST routes /api/mastra/matrix/rag/* accept extract, mode=graph, rerank, and /graph endpoints", async () => {
     const embedder = makeMockEmbedder([
       ["graph-doc", [1, 0, 0, 0, 0, 0, 0, 0]],

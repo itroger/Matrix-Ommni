@@ -6,7 +6,7 @@
  * no Vite, no native APIs. Hosts inject behavior (clipboard, labels) via props.
  */
 
-import type { ActivityPart } from "@matrix-agent/shared-types";
+import type { ActivityPart, RunPhase } from "@matrix-agent/shared-types";
 import { summarizeActivity } from "@matrix-agent/shared-types";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CheckIcon, ChevronIcon, CopyIcon, MatrixLogoIcon, TerminalIcon } from "./icons.tsx";
@@ -498,6 +498,9 @@ export function ActivityGroup({
   elapsedSec,
   startedAtMs,
   toolLabel,
+  phase,
+  phaseStartedAt,
+  activeToolName,
 }: {
   parts: ActivityPart[];
   active: boolean;
@@ -505,28 +508,62 @@ export function ActivityGroup({
   /** Turn start (epoch ms); fallback timer origin when tools carry none. */
   startedAtMs?: number;
   toolLabel?: (name: string) => string;
+  /** Server-reported phase of the in-flight turn (older servers omit it). */
+  phase?: RunPhase;
+  /** Start of the current phase, for an accurate live timer. */
+  phaseStartedAt?: string;
+  /** Canonical running tool name while phase === "tool_running". */
+  activeToolName?: string;
 }) {
   const [open, setOpen] = useState(false);
-  // Default collapsed: only the summary header is shown. `active` still drives
-  // the "正在执行…" label and pulsing dot, but never force-expands the fold.
   const expanded = open;
   const summary = summarizeActivity(parts);
+  const reasoningParts = parts.filter(
+    (part): part is Extract<ActivityPart, { kind: "reasoning" }> =>
+      part.kind === "reasoning" && part.text.trim().length > 0,
+  );
+  const toolParts = parts.filter(
+    (part): part is Extract<ActivityPart, { kind: "tool" }> => part.kind === "tool",
+  );
+  const Header = toolParts.length ? "button" : "div";
+  const runningTool = [...toolParts].reverse().find((part) => part.status === "running");
   const duration =
     summary.startedAtMs !== undefined && summary.completedAtMs !== undefined
       ? `${Math.max(0.1, (summary.completedAtMs - summary.startedAtMs) / 1000).toFixed(1)}s`
       : elapsedSec;
-  const label = active ? "正在执行" : duration ? `已工作 ${duration}` : "执行过程";
-  // While running, the header shows a ticking timer measured from the first
-  // tool call (or the turn start for reasoning-only groups).
+  const thinking = active && phase === "thinking";
+  const label = thinking
+    ? "正在思考"
+    : active
+      ? "正在执行"
+      : duration
+        ? `已工作 ${duration}`
+        : "执行过程";
   const liveStart = summary.startedAtMs ?? startedAtMs;
-  // Live "current step" shown in the collapsed header while the turn runs.
+  const phaseStartedAtMs = phaseStartedAt ? Date.parse(phaseStartedAt) : Number.NaN;
+  // While a phase is active, measure from that phase's start so a second
+  // inference round never looks like the previous tool has been running forever.
+  const activeStartMs = active && Number.isFinite(phaseStartedAtMs) ? phaseStartedAtMs : liveStart;
   const lastPart = parts[parts.length - 1];
-  const currentStep =
-    active && !expanded && lastPart
-      ? lastPart.kind === "reasoning"
-        ? `思考：${reasoningTail(lastPart.text)}`
-        : `${toolLabel ? toolLabel(displayToolName(lastPart)) : displayToolName(lastPart)} ${toolArgPreview(lastPart.args)}`.trim()
+  const activeTool = runningTool ?? (lastPart?.kind === "tool" ? lastPart : undefined);
+  const activeToolLabel = activeTool
+    ? `${toolLabel ? toolLabel(displayToolName(activeTool)) : displayToolName(activeTool)} ${toolArgPreview(activeTool.args)}`.trim()
+    : activeToolName
+      ? toolLabel
+        ? toolLabel(activeToolName)
+        : activeToolName
       : "";
+  const currentStep = active
+    ? thinking
+      ? ""
+      : phase === "tool_running"
+        ? activeToolLabel
+        : phase === "answering"
+          ? ""
+          : lastPart?.kind === "reasoning"
+            ? `思考：${reasoningTail(lastPart.text)}`
+            : activeToolLabel
+    : "";
   const meta = [
     summary.toolCount > 0 ? `${summary.toolCount} 次工具调用` : "",
     summary.reasoningCount > 0 ? `${summary.reasoningCount} 段思考` : "",
@@ -538,6 +575,7 @@ export function ActivityGroup({
     : summary.running || active
       ? "bg-amber animate-pulse"
       : "bg-sage";
+  const showLive = active && phase !== "answering";
 
   return (
     <div
@@ -546,56 +584,72 @@ export function ActivityGroup({
         summary.hasError ? "border-crimson/40" : active ? "border-amber/35" : "border-border/70",
       )}
     >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={expanded}
-        className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-ink-dim transition-colors hover:text-ink-muted cursor-pointer"
+      <Header
+        {...(toolParts.length
+          ? {
+              type: "button" as const,
+              onClick: () => setOpen((v) => !v),
+              "aria-expanded": expanded,
+            }
+          : {})}
+        className={cn(
+          "flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-ink-dim",
+          toolParts.length > 0 && "transition-colors hover:text-ink-muted cursor-pointer",
+        )}
       >
-        <ChevronIcon
-          className={cn(
-            "h-3 w-3 shrink-0 transition-transform duration-150",
-            expanded && "rotate-90",
-          )}
-        />
+        {toolParts.length > 0 && (
+          <ChevronIcon
+            className={cn(
+              "h-3 w-3 shrink-0 transition-transform duration-150",
+              expanded && "rotate-90",
+            )}
+          />
+        )}
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
         <span className={cn("shrink-0 font-medium text-ink-muted", active && "shimmer-text")}>
           {label}
         </span>
-        {active && (
+        {showLive && (
           <LiveDuration
             running
-            startedAtMs={liveStart}
+            startedAtMs={activeStartMs}
             className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-dim"
           />
         )}
         {meta && (
           <span className="ml-auto shrink-0 font-mono text-[10.5px] text-ink-dim">{meta}</span>
         )}
-      </button>
+      </Header>
       {currentStep && (
         <div className="px-3.5 pb-2 pl-9 font-mono text-[11px] leading-5 text-ink-dim">
           <span className="line-clamp-2">{currentStep}</span>
         </div>
       )}
-      {expanded && (
+      {/* Reasoning is rendered directly in the transcript instead of hiding
+          the chain of thought behind the tool-call fold. */}
+      {reasoningParts.length > 0 && (
         <div className="border-t border-border/50 px-3.5 py-3 pl-9">
           <div className="space-y-2 border-l-2 border-border/70 pl-3">
-            {parts.map((part) =>
-              part.kind === "reasoning" ? (
-                <div
-                  key={part.partId}
-                  className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 px-3.5 py-2.5"
-                >
-                  <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-ink-dim/75">
-                    思考过程
-                  </div>
-                  <ReasoningMarkdown text={part.text.trim()} />
+            {reasoningParts.map((part) => (
+              <div
+                key={part.partId}
+                className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 px-3.5 py-2.5"
+              >
+                <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-ink-dim/75">
+                  思考过程
                 </div>
-              ) : (
-                <ToolCallRow key={part.callId} tool={part} toolLabel={toolLabel} />
-              ),
-            )}
+                <ReasoningMarkdown text={part.text.trim()} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {expanded && toolParts.length > 0 && (
+        <div className="border-t border-border/50 px-3.5 py-3 pl-9">
+          <div className="space-y-2 border-l-2 border-border/70 pl-3">
+            {toolParts.map((part) => (
+              <ToolCallRow key={part.callId} tool={part} toolLabel={toolLabel} />
+            ))}
           </div>
         </div>
       )}

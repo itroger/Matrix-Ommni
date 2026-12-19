@@ -263,6 +263,10 @@ export const ActiveStreamToolSnapshotSchema = z.object({
 });
 export type ActiveStreamToolSnapshot = z.infer<typeof ActiveStreamToolSnapshotSchema>;
 
+/** Current server-side phase of an in-flight assistant turn, surfaced so clients never mistake a finished tool step for active work. */
+export const RunPhaseSchema = z.enum(["thinking", "answering", "tool_running"]);
+export type RunPhase = z.infer<typeof RunPhaseSchema>;
+
 export const ActiveStreamSnapshotSchema = z.object({
   "sessionId": z.string(),
   "messageId": z.string(),
@@ -274,6 +278,10 @@ export const ActiveStreamSnapshotSchema = z.object({
   "tools": z.array(ActiveStreamToolSnapshotSchema),
   "parts": z.array(TranscriptPartSchema),
   "diffs": z.array(CodeDiffPayloadSchema),
+  "phase": RunPhaseSchema.optional(),
+  "phaseStartedAt": z.string().optional(),
+  "activeToolCallId": z.string().optional(),
+  "activeToolName": z.string().optional(),
   "startedAt": z.string(),
   "updatedAt": z.string()
 });
@@ -1300,6 +1308,15 @@ export const MessagePartDeltaPayloadSchema = z.object({
 });
 export type MessagePartDeltaPayload = z.infer<typeof MessagePartDeltaPayloadSchema>;
 
+export const MessageStatusPayloadSchema = z.object({
+  "messageId": z.string(),
+  "phase": RunPhaseSchema,
+  "startedAt": z.string().datetime(),
+  "toolCallId": z.string().optional(),
+  "toolName": z.string().optional()
+});
+export type MessageStatusPayload = z.infer<typeof MessageStatusPayloadSchema>;
+
 export const FormRequestedPayloadSchema = z.object({
   "form": FormRequestSchema
 });
@@ -1525,6 +1542,15 @@ export const TurnQueueClearedEventSchema = z.object({
 });
 export type TurnQueueClearedEvent = z.infer<typeof TurnQueueClearedEventSchema>;
 
+export const MessageStatusEventSchema = z.object({
+  "eventId": z.string(),
+  "sessionId": z.string(),
+  "timestamp": z.string().datetime(),
+  "type": z.literal("message.status"),
+  "payload": MessageStatusPayloadSchema
+});
+export type MessageStatusEvent = z.infer<typeof MessageStatusEventSchema>;
+
 export const ErrorEventSchema = z.object({
   "eventId": z.string(),
   "sessionId": z.string(),
@@ -1553,6 +1579,7 @@ export const OMNI_SSE_EVENT_BRANCH_SCHEMAS = [
   TurnQueuedEventSchema,
   TurnStartedEventSchema,
   TurnQueueClearedEventSchema,
+  MessageStatusEventSchema,
   ErrorEventSchema,
 ] as const;
 
@@ -1575,6 +1602,7 @@ export const OmniSSEEventSchema = z.discriminatedUnion("type", [
   TurnQueuedEventSchema,
   TurnStartedEventSchema,
   TurnQueueClearedEventSchema,
+  MessageStatusEventSchema,
   ErrorEventSchema,
 ]);
 export type OmniSSEEvent = z.infer<typeof OmniSSEEventSchema>;

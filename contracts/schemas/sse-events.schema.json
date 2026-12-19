@@ -207,6 +207,23 @@
         "delta": { "type": "string" }
       }
     },
+    "RunPhase": {
+      "type": "string",
+      "enum": ["thinking", "answering", "tool_running"],
+      "description": "Current server-side phase of an in-flight assistant turn, surfaced so clients never mistake a finished tool step for active work."
+    },
+    "MessageStatusPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageId", "phase", "startedAt"],
+      "properties": {
+        "messageId": { "type": "string" },
+        "phase": { "$ref": "#/$defs/RunPhase" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "toolCallId": { "type": "string", "description": "Running tool call id when phase=tool_running." },
+        "toolName": { "type": "string", "description": "Canonical running tool name when phase=tool_running." }
+      }
+    },
     "FormRequestedPayload": {
       "type": "object",
       "additionalProperties": false,
@@ -524,6 +541,18 @@
             "timestamp": { "type": "string", "format": "date-time" },
             "type": { "const": "turn.queue.cleared" },
             "payload": { "$ref": "#/$defs/TurnQueueClearedPayload" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eventId", "sessionId", "timestamp", "type", "payload"],
+          "properties": {
+            "eventId": { "type": "string" },
+            "sessionId": { "type": "string" },
+            "timestamp": { "type": "string", "format": "date-time" },
+            "type": { "const": "message.status" },
+            "payload": { "$ref": "#/$defs/MessageStatusPayload" }
           }
         },
         {

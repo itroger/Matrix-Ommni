@@ -104,6 +104,7 @@ typeOverrides:
     RagSearchHit: AgentCoreKit.RagSearchHit
     RagStats: AgentCoreKit.RagStats
     RemoteRevertResult: AgentCoreKit.RemoteRevertResult
+    RunPhase: AgentCoreKit.RunPhase
     SendMessageRequest: AgentCoreKit.SendMessageRequest
     SendMessageResponse: AgentCoreKit.SendMessageResponse
     Session: AgentCoreKit.Session

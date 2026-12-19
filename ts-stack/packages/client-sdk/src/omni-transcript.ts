@@ -8,6 +8,7 @@ import type {
   Message,
   ModelTier,
   PromptContext,
+  RunPhase,
   TranscriptPart,
   TurnMode,
 } from "@matrix-agent/shared-types";
@@ -73,6 +74,13 @@ export interface TranscriptEntry {
   turnMessageId?: string;
   usage?: { promptTokens: number; completionTokens: number };
   error?: string;
+  /** Server-reported phase of an in-flight turn (thinking / answering / tool_running). */
+  phase?: RunPhase;
+  /** Start timestamp of the current phase, for live elapsed labels. */
+  phaseStartedAt?: string;
+  /** Running tool identity while phase === "tool_running". */
+  activeToolCallId?: string;
+  activeToolName?: string;
   /** True when the client failed to deliver this optimistic user message. */
   failed?: boolean;
   /** Exact request payload captured for a failed send, reused on retry. */
@@ -335,6 +343,10 @@ export function activeStreamToTranscriptEntry(activeStream: ActiveStreamSnapshot
     parts: activeStream.parts,
     diffs: activeStream.diffs,
     streaming: true,
+    ...(activeStream.phase ? { phase: activeStream.phase } : {}),
+    ...(activeStream.phaseStartedAt ? { phaseStartedAt: activeStream.phaseStartedAt } : {}),
+    ...(activeStream.activeToolCallId ? { activeToolCallId: activeStream.activeToolCallId } : {}),
+    ...(activeStream.activeToolName ? { activeToolName: activeStream.activeToolName } : {}),
     createdAt: activeStream.startedAt,
     startedAtMs,
   };

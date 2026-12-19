@@ -1,3 +1,4 @@
+import { inferStreamPhase } from "@matrix-agent/shared-types";
 import type {
   ApprovalRequest,
   CodeDiffPayload,
@@ -196,6 +197,10 @@ export function reduceOmniEvent(
                 engine,
                 modelId,
                 streaming: true,
+                phase: "thinking",
+                phaseStartedAt: event.timestamp,
+                activeToolCallId: undefined,
+                activeToolName: undefined,
               }
             : entry,
         );
@@ -212,6 +217,8 @@ export function reduceOmniEvent(
             parts: [],
             diffs: [],
             streaming: true,
+            phase: "thinking",
+            phaseStartedAt: event.timestamp,
             createdAt: event.timestamp,
             startedAtMs: ctx.metrics.startMs,
           },
@@ -223,6 +230,44 @@ export function reduceOmniEvent(
       patch.transcript = patch.transcript.map((entry) =>
         entry.turnMessageId === messageId && entry.pending ? { ...entry, pending: false } : entry,
       );
+      break;
+    }
+
+    case "message.status": {
+      const { messageId, phase, startedAt, toolCallId, toolName } = event.payload;
+      const cutoff = ctx.snapshotCutoff.get(messageId);
+      if (cutoff !== undefined && Date.parse(event.timestamp) <= cutoff) {
+        return emptyResult();
+      }
+      patch.isRunning = true;
+      const existing = state.transcript.findIndex((entry) => entry.id === messageId);
+      const statusFields = {
+        phase,
+        phaseStartedAt: startedAt,
+        activeToolCallId: phase === "tool_running" ? toolCallId : undefined,
+        activeToolName: phase === "tool_running" ? toolName : undefined,
+      };
+      if (existing === -1) {
+        patch.transcript = [
+          ...state.transcript,
+          {
+            id: messageId,
+            role: "assistant",
+            mode: ctx.mode,
+            content: "",
+            parts: [],
+            diffs: [],
+            streaming: true,
+            ...statusFields,
+            createdAt: event.timestamp,
+            startedAtMs: ctx.metrics.startMs || Date.now(),
+          },
+        ];
+      } else {
+        patch.transcript = state.transcript.map((entry, index) =>
+          index === existing ? { ...entry, ...statusFields, streaming: true } : entry,
+        );
+      }
       break;
     }
 
@@ -244,6 +289,7 @@ export function reduceOmniEvent(
             mode: ctx.mode,
             content: "",
             parts: [part],
+            ...inferStreamPhase({}, [part], part, event.timestamp),
             diffs: [],
             streaming: true,
             createdAt: event.timestamp,
@@ -251,11 +297,22 @@ export function reduceOmniEvent(
           },
         ];
       } else {
-        patch.transcript = state.transcript.map((entry, index) =>
-          index === existing
-            ? { ...entry, parts: upsertPart(entry.parts, part), streaming: true }
-            : entry,
-        );
+        patch.transcript = state.transcript.map((entry, index) => {
+          if (index !== existing) return entry;
+          const parts = upsertPart(entry.parts, part);
+          return {
+            ...entry,
+            ...inferStreamPhase(
+              entry,
+              parts,
+              part,
+              event.timestamp,
+              event.type === "message.part.updated",
+            ),
+            parts,
+            streaming: true,
+          };
+        });
       }
       break;
     }
@@ -283,6 +340,7 @@ export function reduceOmniEvent(
             mode: ctx.mode,
             content: "",
             parts: [{ kind, partId, text: delta }],
+            ...inferStreamPhase({}, [], { kind, partId, text: delta }, event.timestamp),
             diffs: [],
             streaming: true,
             createdAt: event.timestamp,
@@ -290,15 +348,15 @@ export function reduceOmniEvent(
           },
         ];
       } else {
-        patch.transcript = state.transcript.map((entry, index) =>
-          index === existing
-            ? {
-                ...entry,
-                parts: appendPartDelta(entry.parts, partId, kind, delta),
-                streaming: true,
-              }
-            : entry,
-        );
+        patch.transcript = state.transcript.map((entry, index) => {
+          if (index !== existing) return entry;
+          return {
+            ...entry,
+            ...inferStreamPhase(entry, entry.parts, { kind, partId, text: delta }, event.timestamp),
+            parts: appendPartDelta(entry.parts, partId, kind, delta),
+            streaming: true,
+          };
+        });
       }
       break;
     }
@@ -357,6 +415,10 @@ export function reduceOmniEvent(
                 modelId,
                 usage,
                 streaming: false,
+                phase: undefined,
+                phaseStartedAt: undefined,
+                activeToolCallId: undefined,
+                activeToolName: undefined,
                 completedAtMs,
                 parts:
                   authoritativeParts ??

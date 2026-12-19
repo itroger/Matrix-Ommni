@@ -1,6 +1,6 @@
-import type { TranscriptPart } from "@matrix-agent/shared-types";
+import type { RunPhase, TranscriptPart } from "@matrix-agent/shared-types";
 import { groupTranscriptForRender } from "@matrix-agent/shared-types";
-import { ActivityGroup } from "./components.tsx";
+import { ActivityGroup, ThinkingDots } from "./components.tsx";
 import { ImageGenerationCard, isImageTool } from "./image-card.tsx";
 import { MarkdownBlock } from "./streamdown.tsx";
 import {
@@ -22,6 +22,9 @@ export function PartsTimeline({
   streaming,
   startedAtMs,
   hideRunningQuestion = false,
+  phase,
+  phaseStartedAt,
+  activeToolName,
 }: {
   parts: TranscriptPart[];
   elapsedSec: string;
@@ -33,6 +36,10 @@ export function PartsTimeline({
    * read-only "waiting for your answer" card would be a redundant duplicate.
    */
   hideRunningQuestion?: boolean;
+  /** Server-reported phase of the in-flight turn (older servers omit it). */
+  phase?: RunPhase;
+  phaseStartedAt?: string;
+  activeToolName?: string;
 }) {
   // Image turns are a visual response, not a captioning chat. Models often
   // prepend a description before calling image.generate; hide all assistant
@@ -50,6 +57,12 @@ export function PartsTimeline({
     isStandalone: (part) =>
       part.callId === lastTodoCallId || isQuestionTool(part.toolName) || isImageTool(part),
   });
+  const lastGroup = groups[groups.length - 1];
+  const showTrailingThinking =
+    streaming && phase === "thinking" && groups.length > 0 && lastGroup?.kind !== "activity";
+  const phaseStartedAtMs = phaseStartedAt ? Date.parse(phaseStartedAt) : Number.NaN;
+  const thinkingStartMs = Number.isFinite(phaseStartedAtMs) ? phaseStartedAtMs : startedAtMs;
+
   return (
     <>
       {groups.map((group, index) => {
@@ -73,6 +86,9 @@ export function PartsTimeline({
               elapsedSec={elapsedSec}
               startedAtMs={startedAtMs}
               toolLabel={friendlyToolLabel}
+              phase={phase}
+              phaseStartedAt={phaseStartedAt}
+              activeToolName={activeToolName}
             />
           );
         }
@@ -85,6 +101,7 @@ export function PartsTimeline({
           />
         );
       })}
+      {showTrailingThinking && <ThinkingDots label="正在思考…" startedAtMs={thinkingStartMs} />}
     </>
   );
 }

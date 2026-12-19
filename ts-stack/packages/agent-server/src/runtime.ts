@@ -244,6 +244,11 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
         ...args,
       }),
   });
+  const ragReady = ragEngine.ensureReady().catch((err) => {
+    console.warn(
+      `[Matrix RAG] Failed to ensure vector index at boot: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
   const backgroundTaskTools = registerMatrixBackgroundExecutors(mastra, {
     ragEngine,
     mcpHub,
@@ -349,7 +354,7 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     get deployer() {
       return resolvedDeployer;
     },
-    ready: deployerReady,
+    ready: Promise.all([deployerReady, ragReady]).then(() => undefined),
     close,
   };
 }

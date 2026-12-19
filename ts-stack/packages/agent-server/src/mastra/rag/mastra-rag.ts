@@ -1,3 +1,4 @@
+import type { Tool } from "@mastra/core/tools";
 import { resolve } from "node:path";
 import type { MastraLanguageModel } from "@mastra/core/agent";
 import { resolveModelConfig } from "@mastra/core/llm";
@@ -144,6 +145,29 @@ export class MatrixRagEngine {
         });
     }
     return this.vectorIndexReady;
+  }
+
+  /**
+   * Ensures the active pgvector index/table exists before any query path runs.
+   * `@mastra/rag`'s native query tools talk to the vector store directly, so
+   * without this an un-ingested database fails every Research Agent retrieval
+   * with `relation "matrix_rag_chunks" does not exist`.
+   */
+  async ensureReady(): Promise<void> {
+    await this.ensureVectorIndex(this.graphIndex.dimension);
+  }
+
+  private withEnsuredVectorIndex<Input, Output>(
+    tool: Tool<Input, Output, unknown, unknown> & {
+      execute: NonNullable<Tool<Input, Output, unknown, unknown>["execute"]>;
+    },
+  ) {
+    const execute = tool.execute.bind(tool);
+    tool.execute = async (input, context) => {
+      await this.ensureReady();
+      return execute(input, context);
+    };
+    return tool;
   }
 
   /** Marks the in-memory `GraphRAG` index stale so the next graph query rebuilds it. */
@@ -510,19 +534,21 @@ export class MatrixRagEngine {
       }
     }
 
-    return createVectorQueryTool({
-      id: options?.id ?? "rag_vector_query",
-      description:
-        options?.description ??
-        "Search the local @mastra/rag pgvector knowledge base using vector similarity, optional metadata filtering, and LLM reranking.",
-      vectorStore: this.vectorStore,
-      indexName: this.getIndexName(),
-      model: this.mastraEmbedder,
-      enableFilter: options?.enableFilter ?? true,
-      includeSources: options?.includeSources ?? true,
-      includeVectors: options?.includeVectors ?? false,
-      ...(reranker ? { reranker } : {}),
-    });
+    return this.withEnsuredVectorIndex(
+      createVectorQueryTool({
+        id: options?.id ?? "rag_vector_query",
+        description:
+          options?.description ??
+          "Search the local @mastra/rag pgvector knowledge base using vector similarity, optional metadata filtering, and LLM reranking.",
+        vectorStore: this.vectorStore,
+        indexName: this.getIndexName(),
+        model: this.mastraEmbedder,
+        enableFilter: options?.enableFilter ?? true,
+        includeSources: options?.includeSources ?? true,
+        includeVectors: options?.includeVectors ?? false,
+        ...(reranker ? { reranker } : {}),
+      }),
+    );
   }
 
   createGraphRAGTool(options?: CreateRagGraphToolOptions) {
@@ -532,23 +558,25 @@ export class MatrixRagEngine {
       );
     }
 
-    return createGraphRAGTool({
-      id: options?.id ?? "rag_graph_query",
-      description:
-        options?.description ??
-        "Traverse the local @mastra/rag knowledge base using GraphRAG (semantic graph + random walk with restart) to find multi-hop related chunks.",
-      vectorStore: this.vectorStore,
-      indexName: this.getIndexName(),
-      model: this.mastraEmbedder,
-      enableFilter: options?.enableFilter ?? false,
-      includeSources: options?.includeSources ?? true,
-      graphOptions: {
-        dimension: options?.dimension ?? this.graphIndex.dimension,
-        randomWalkSteps: options?.randomWalkSteps ?? 100,
-        restartProb: options?.restartProb ?? 0.15,
-        threshold: options?.threshold ?? this.graphIndex.threshold,
-      },
-    });
+    return this.withEnsuredVectorIndex(
+      createGraphRAGTool({
+        id: options?.id ?? "rag_graph_query",
+        description:
+          options?.description ??
+          "Traverse the local @mastra/rag knowledge base using GraphRAG (semantic graph + random walk with restart) to find multi-hop related chunks.",
+        vectorStore: this.vectorStore,
+        indexName: this.getIndexName(),
+        model: this.mastraEmbedder,
+        enableFilter: options?.enableFilter ?? false,
+        includeSources: options?.includeSources ?? true,
+        graphOptions: {
+          dimension: options?.dimension ?? this.graphIndex.dimension,
+          randomWalkSteps: options?.randomWalkSteps ?? 100,
+          restartProb: options?.restartProb ?? 0.15,
+          threshold: options?.threshold ?? this.graphIndex.threshold,
+        },
+      }),
+    );
   }
 
   async listDocuments(limit = 100): Promise<RagDocument[]> {

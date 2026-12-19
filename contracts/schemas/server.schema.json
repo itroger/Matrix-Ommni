@@ -34,6 +34,10 @@
         "tools": { "type": "array", "items": { "$ref": "#/$defs/ActiveStreamToolSnapshot" } },
         "parts": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/TranscriptPart" } },
         "diffs": { "type": "array", "items": { "$ref": "sse-events.schema.json#/$defs/CodeDiffPayload" } },
+        "phase": { "$ref": "sse-events.schema.json#/$defs/RunPhase" },
+        "phaseStartedAt": { "type": "string", "description": "Start timestamp of the current phase, for live elapsed labels." },
+        "activeToolCallId": { "type": "string", "description": "Running tool call id when phase=tool_running." },
+        "activeToolName": { "type": "string", "description": "Canonical running tool name when phase=tool_running." },
         "startedAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       }

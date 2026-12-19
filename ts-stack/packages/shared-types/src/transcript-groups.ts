@@ -1,4 +1,4 @@
-import type { TranscriptPart } from "./generated/contracts.ts";
+import type { ActiveStreamSnapshot, RunPhase, TranscriptPart } from "./generated/contracts.ts";
 
 export type ActivityPart = Extract<TranscriptPart, { kind: "reasoning" | "tool" }>;
 
@@ -130,5 +130,46 @@ export function summarizeActivity(parts: ActivityPart[]): ActivitySummary {
     hasError,
     ...(startedAtMs !== undefined ? { startedAtMs } : {}),
     ...(completedAtMs !== undefined ? { completedAtMs } : {}),
+  };
+}
+
+// OpenCode and older servers only send parts. Apply the same transitions
+// to live entries and reconnect snapshots, preserving explicit phase timers.
+export function inferStreamPhase(
+  current: Pick<ActiveStreamSnapshot, "phase" | "activeToolCallId">,
+  parts: TranscriptPart[],
+  incoming: TranscriptPart,
+  timestamp: string,
+  isUpdate = false,
+) {
+  if (incoming.kind === "tool") {
+    const running =
+      incoming.status === "running"
+        ? incoming
+        : parts.findLast((p) => p.kind === "tool" && p.status === "running");
+    if (running?.kind === "tool") {
+      if (current.activeToolCallId === running.callId) return {};
+      return {
+        phase: "tool_running" as const,
+        phaseStartedAt: running.startedAt,
+        activeToolCallId: running.callId,
+        activeToolName: running.toolName,
+      };
+    }
+    if (
+      current.phase !== "tool_running" ||
+      (current.activeToolCallId && current.activeToolCallId !== incoming.callId)
+    )
+      return {};
+  } else if (!incoming.text || current.phase === "tool_running") return {};
+  // Final reasoning snapshots may follow the final text snapshot.
+  if (isUpdate && incoming.kind === "reasoning" && current.phase === "answering") return {};
+  const phase: RunPhase = incoming.kind === "text" ? "answering" : "thinking";
+  if (current.phase === phase) return {};
+  return {
+    phase,
+    phaseStartedAt: timestamp,
+    activeToolCallId: undefined,
+    activeToolName: undefined,
   };
 }

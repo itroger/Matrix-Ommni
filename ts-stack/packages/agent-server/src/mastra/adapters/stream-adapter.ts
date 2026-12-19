@@ -6,7 +6,7 @@ import {
   formatQuestionAnswer,
   validateToolInput,
 } from "@mastra/core/tools";
-import type { TranscriptPart } from "@matrix-agent/shared-types";
+import type { RunPhase, TranscriptPart } from "@matrix-agent/shared-types";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
 import type { TurnDeadline } from "../../engines/turn-deadline.ts";
 import { ModelDegenerationError, RepetitionGuard } from "../../streaming/degeneration-guard.ts";
@@ -145,6 +145,7 @@ export class MastraTurnStreamAdapter {
 
   private textStarted = false;
   private reasoningStarted = false;
+  private currentPhase: RunPhase = "thinking";
 
   /**
    * Caption produced by the PUP auto-image model. Some local VLM chat
@@ -157,7 +158,7 @@ export class MastraTurnStreamAdapter {
 
   private readonly textPartId: string;
   private readonly reasoningPartId: string;
-  private readonly activeToolCalls = new Set<string>();
+  private readonly activeToolCalls = new Map<string, { toolName: string; startedAt: string }>();
   private readonly questionReplies = new Map<string, AskUserAnswer>();
   private readonly textGuard = new RepetitionGuard();
   private readonly reasoningGuard = new RepetitionGuard();
@@ -265,18 +266,27 @@ export class MastraTurnStreamAdapter {
             // Do not show those attempts as pending or cancelled cards.
             if (native && !prompt) break;
             if (native && this.activeToolCalls.has(event.toolCallId)) break;
+            const name = prompt
+              ? "question"
+              : (mcpHub.resolveToolName?.(event.toolName) ?? event.toolName);
             if (!this.activeToolCalls.has(event.toolCallId)) {
-              this.activeToolCalls.add(event.toolCallId);
+              this.activeToolCalls.set(event.toolCallId, {
+                toolName: name,
+                startedAt: new Date().toISOString(),
+              });
               deadline.suspend();
             }
-            if (prompt) {
-              toolEmitter.emitToolStarted(sessionId, event.toolCallId, "question", {
-                questions: [{ ...prompt, multiple: prompt.selectionMode === "multi_select" }],
-              });
-            } else {
-              const name = mcpHub.resolveToolName?.(event.toolName) ?? event.toolName;
-              toolEmitter.emitToolStarted(sessionId, event.toolCallId, name, event.args);
-            }
+            toolEmitter.emitToolStarted(
+              sessionId,
+              event.toolCallId,
+              name,
+              prompt
+                ? {
+                    questions: [{ ...prompt, multiple: prompt.selectionMode === "multi_select" }],
+                  }
+                : event.args,
+            );
+            this.emitStatus("tool_running", { toolCallId: event.toolCallId, toolName: name });
             break;
           }
 
@@ -287,7 +297,10 @@ export class MastraTurnStreamAdapter {
             if (!event.runId || !event.toolCallId)
               throw new Error("Missing question suspension identity");
             if (!this.activeToolCalls.has(event.toolCallId)) {
-              this.activeToolCalls.add(event.toolCallId);
+              this.activeToolCalls.set(event.toolCallId, {
+                toolName: "question",
+                startedAt: new Date().toISOString(),
+              });
               deadline.suspend();
               // Mastra does not replay `tool-call` when a later round surfaces
               // a suspension from resumeStream; emit the native question card
@@ -301,6 +314,11 @@ export class MastraTurnStreamAdapter {
                 ],
               });
             }
+            this.emitStatus(
+              "tool_running",
+              { toolCallId: event.toolCallId, toolName: "question" },
+              true,
+            );
             pendingPauses.push({
               runId: event.runId,
               toolCallId: event.toolCallId,
@@ -332,6 +350,7 @@ export class MastraTurnStreamAdapter {
                 formatQuestionAnswer(reply),
               );
             }
+            this.syncToolPhase();
             break;
           }
 
@@ -341,7 +360,10 @@ export class MastraTurnStreamAdapter {
             const canonicalToolName =
               mcpHub.resolveToolName?.(approval.toolName) ?? approval.toolName;
             if (!this.activeToolCalls.has(approval.toolCallId)) {
-              this.activeToolCalls.add(approval.toolCallId);
+              this.activeToolCalls.set(approval.toolCallId, {
+                toolName: canonicalToolName,
+                startedAt: new Date().toISOString(),
+              });
               deadline.suspend();
               toolEmitter.emitToolStarted(
                 sessionId,
@@ -349,6 +371,10 @@ export class MastraTurnStreamAdapter {
                 canonicalToolName,
                 approval.args,
               );
+              this.emitStatus("tool_running", {
+                toolCallId: approval.toolCallId,
+                toolName: canonicalToolName,
+              });
             }
             if (
               approval.runId &&
@@ -383,11 +409,16 @@ export class MastraTurnStreamAdapter {
             }
             toolEmitter.emitToolResult(sessionId, event.toolCallId, name, !failed, output);
             toolEmitter.deleteToolPart(sessionId, event.toolCallId);
+            this.syncToolPhase();
             break;
           }
 
           case "step-start":
             this.stepCount += 1;
+            // A new inference round (including the one after a tool result)
+            // starts in the thinking phase before the first token arrives.
+            if (!this.activeToolCalls.size)
+              this.emitStatus("thinking", undefined, this.stepCount === 1);
             break;
 
           case "step-finish":
@@ -453,13 +484,14 @@ export class MastraTurnStreamAdapter {
       reason,
     });
     toolEmitter.deleteToolPart(sessionId, approval.toolCallId);
+    this.syncToolPhase();
   }
 
   /** Balances any suspended deadline counters and emits final text/reasoning snapshots. */
   finalizeParts(): void {
     const { sessionId, assistantMessageId, bus, deadline, toolEmitter } = this.opts;
     this.questionReplies.clear();
-    for (const callId of this.activeToolCalls) {
+    for (const callId of this.activeToolCalls.keys()) {
       deadline.resume();
       toolEmitter.deleteToolPart(sessionId, callId);
     }
@@ -490,8 +522,38 @@ export class MastraTurnStreamAdapter {
     }
   }
 
+  private syncToolPhase(): void {
+    const remaining = Array.from(this.activeToolCalls).at(-1);
+    if (!remaining) this.emitStatus("thinking");
+    else
+      this.emitStatus("tool_running", {
+        toolCallId: remaining[0],
+        toolName: remaining[1].toolName,
+      });
+  }
+
+  private emitStatus(
+    phase: RunPhase,
+    extra?: { toolCallId?: string; toolName?: string },
+    force = false,
+  ): void {
+    if (!force && this.currentPhase === phase && !extra?.toolCallId) return;
+    this.currentPhase = phase;
+    const { sessionId, assistantMessageId, bus } = this.opts;
+    bus.emit(sessionId, "message.status", {
+      messageId: assistantMessageId,
+      phase,
+      startedAt:
+        (extra?.toolCallId && this.activeToolCalls.get(extra.toolCallId)?.startedAt) ||
+        new Date().toISOString(),
+      ...(extra?.toolCallId ? { toolCallId: extra.toolCallId } : {}),
+      ...(extra?.toolName ? { toolName: extra.toolName } : {}),
+    });
+  }
+
   private emitTextDelta(delta: string): void {
     const { sessionId, assistantMessageId, bus } = this.opts;
+    this.emitStatus("answering");
     if (!this.textStarted) {
       this.textStarted = true;
       bus.emit(sessionId, "message.part.started", {

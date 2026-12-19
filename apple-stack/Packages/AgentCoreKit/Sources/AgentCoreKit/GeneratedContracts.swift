@@ -2292,6 +2292,16 @@ public struct ActiveStreamSnapshot: Codable, Hashable, Sendable, Equatable {
     public let tools: [ActiveStreamToolSnapshot]
     public let parts: [TranscriptPart]
     public let diffs: [CodeDiffPayload]
+    public let phase: RunPhase?
+    /// Start timestamp of the current phase, for live elapsed labels.
+
+    public let phaseStartedAt: String?
+    /// Running tool call id when phase=tool_running.
+
+    public let activeToolCallId: String?
+    /// Canonical running tool name when phase=tool_running.
+
+    public let activeToolName: String?
     public let startedAt: String
     public let updatedAt: String
 
@@ -2306,6 +2316,10 @@ public struct ActiveStreamSnapshot: Codable, Hashable, Sendable, Equatable {
         tools: [ActiveStreamToolSnapshot],
         parts: [TranscriptPart],
         diffs: [CodeDiffPayload],
+        phase: RunPhase? = nil,
+        phaseStartedAt: String? = nil,
+        activeToolCallId: String? = nil,
+        activeToolName: String? = nil,
         startedAt: String,
         updatedAt: String
     ) {
@@ -2319,6 +2333,10 @@ public struct ActiveStreamSnapshot: Codable, Hashable, Sendable, Equatable {
         self.tools = tools
         self.parts = parts
         self.diffs = diffs
+        self.phase = phase
+        self.phaseStartedAt = phaseStartedAt
+        self.activeToolCallId = activeToolCallId
+        self.activeToolName = activeToolName
         self.startedAt = startedAt
         self.updatedAt = updatedAt
     }
@@ -3088,6 +3106,39 @@ public struct MessagePartDeltaPayload: Codable, Hashable, Sendable, Equatable {
         self.partId = partId
         self.kind = kind
         self.delta = delta
+    }
+}
+
+/// Current server-side phase of an in-flight assistant turn, surfaced so clients never mistake a finished tool step for active work.
+public enum RunPhase: String, Codable, Hashable, Sendable, CaseIterable {
+    case thinking
+    case answering
+    case toolRunning = "tool_running"
+}
+
+public struct MessageStatusPayload: Codable, Hashable, Sendable, Equatable {
+    public let messageId: String
+    public let phase: RunPhase
+    public let startedAt: String
+    /// Running tool call id when phase=tool_running.
+
+    public let toolCallId: String?
+    /// Canonical running tool name when phase=tool_running.
+
+    public let toolName: String?
+
+    public init(
+        messageId: String,
+        phase: RunPhase,
+        startedAt: String,
+        toolCallId: String? = nil,
+        toolName: String? = nil
+    ) {
+        self.messageId = messageId
+        self.phase = phase
+        self.startedAt = startedAt
+        self.toolCallId = toolCallId
+        self.toolName = toolName
     }
 }
 

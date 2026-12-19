@@ -1,3 +1,4 @@
+import { inferStreamPhase } from "@matrix-agent/shared-types";
 import { pushBounded } from "@matrix-agent/core-infra";
 import type {
   ActiveStreamSnapshot,
@@ -182,9 +183,28 @@ export class SSEEventBus {
           tools: [],
           parts: [],
           diffs: [],
+          phase: "thinking",
+          phaseStartedAt: event.timestamp,
           startedAt: event.timestamp,
           updatedAt: event.timestamp,
         });
+        break;
+      }
+      case "message.status": {
+        const snap = this.activeStreams.get(sessionId);
+        if (!snap || event.payload.messageId !== snap.messageId) break;
+        snap.phase = event.payload.phase;
+        snap.phaseStartedAt = event.payload.startedAt;
+        if (event.payload.phase === "tool_running") {
+          if (event.payload.toolCallId) snap.activeToolCallId = event.payload.toolCallId;
+          else delete snap.activeToolCallId;
+          if (event.payload.toolName) snap.activeToolName = event.payload.toolName;
+          else delete snap.activeToolName;
+        } else {
+          delete snap.activeToolCallId;
+          delete snap.activeToolName;
+        }
+        snap.updatedAt = event.timestamp;
         break;
       }
       case "message.part.started":
@@ -201,6 +221,16 @@ export class SSEEventBus {
         } else {
           snap.parts[index] = incoming;
         }
+        Object.assign(
+          snap,
+          inferStreamPhase(
+            snap,
+            snap.parts,
+            incoming,
+            event.timestamp,
+            event.type === "message.part.updated",
+          ),
+        );
         snap.updatedAt = event.timestamp;
         break;
       }
@@ -221,6 +251,15 @@ export class SSEEventBus {
             this.maxPartsPerStream,
           );
         }
+        Object.assign(
+          snap,
+          inferStreamPhase(
+            snap,
+            snap.parts,
+            { kind: event.payload.kind, partId: event.payload.partId, text: event.payload.delta },
+            event.timestamp,
+          ),
+        );
         snap.updatedAt = event.timestamp;
         break;
       }

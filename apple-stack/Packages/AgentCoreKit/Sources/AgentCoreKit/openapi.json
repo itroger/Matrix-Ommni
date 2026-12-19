@@ -1602,6 +1602,21 @@
               "$ref": "#/components/schemas/CodeDiffPayload"
             }
           },
+          "phase": {
+            "$ref": "#/components/schemas/RunPhase"
+          },
+          "phaseStartedAt": {
+            "type": "string",
+            "description": "Start timestamp of the current phase, for live elapsed labels."
+          },
+          "activeToolCallId": {
+            "type": "string",
+            "description": "Running tool call id when phase=tool_running."
+          },
+          "activeToolName": {
+            "type": "string",
+            "description": "Canonical running tool name when phase=tool_running."
+          },
           "startedAt": {
             "type": "string"
           },
@@ -4050,6 +4065,15 @@
             "type": "string"
           }
         }
+      },
+      "RunPhase": {
+        "type": "string",
+        "enum": [
+          "thinking",
+          "answering",
+          "tool_running"
+        ],
+        "description": "Current server-side phase of an in-flight assistant turn, surfaced so clients never mistake a finished tool step for active work."
       },
       "SearchMemoryResponse": {
         "type": "object",

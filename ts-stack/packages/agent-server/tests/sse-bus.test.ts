@@ -137,6 +137,38 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     expect(bus.getActiveStream(sid)).toBeNull();
   });
 
+  test("message.status updates activeStream phase, tool identity, and freshness", () => {
+    const bus = new SSEEventBus();
+    const sid = "sess-status-bus";
+    bus.emit(sid, "message.started", { messageId: "m-1", engine: "mastra" });
+    expect(bus.getActiveStream(sid)?.phase).toBe("thinking");
+
+    const status = bus.emit(sid, "message.status", {
+      messageId: "m-1",
+      phase: "tool_running",
+      startedAt: "2026-12-20T00:00:01.000Z",
+      toolCallId: "c-1",
+      toolName: "network_collaborate",
+    });
+    let snap = bus.getActiveStream(sid);
+    expect(snap?.phase).toBe("tool_running");
+    expect(snap?.phaseStartedAt).toBe("2026-12-20T00:00:01.000Z");
+    expect(snap?.activeToolCallId).toBe("c-1");
+    expect(snap?.activeToolName).toBe("network_collaborate");
+    expect(snap?.updatedAt).toBe(status.timestamp);
+
+    bus.emit(sid, "message.status", {
+      messageId: "m-1",
+      phase: "thinking",
+      startedAt: "2026-12-20T00:00:02.000Z",
+    });
+    snap = bus.getActiveStream(sid);
+    expect(snap?.phase).toBe("thinking");
+    expect(snap?.phaseStartedAt).toBe("2026-12-20T00:00:02.000Z");
+    expect(snap?.activeToolCallId).toBeUndefined();
+    expect(snap?.activeToolName).toBeUndefined();
+  });
+
   test("clearActiveStream drops aborted in-flight snapshot immediately", () => {
     const bus = new SSEEventBus();
     bus.emit("sess-abort", "message.started", {
@@ -292,4 +324,17 @@ describe("SSEEventBus & ActiveStreamSnapshot", () => {
     });
     expect(bus.getActiveStream(sid)).toBeNull();
   });
+});
+
+test("OpenCode snapshot keeps answering through final reasoning updates", () => {
+  const bus = new SSEEventBus(50);
+  const messageId = "m";
+  bus.emit("s", "message.started", { messageId, engine: "opencode", modelId: "model" });
+  bus.emit("s", "message.part.delta", { messageId, partId: "t", kind: "text", delta: "answer" });
+  expect(bus.getActiveStream("s")?.phase).toBe("answering");
+  bus.emit("s", "message.part.updated", {
+    messageId,
+    part: { partId: "r", kind: "reasoning", text: "earlier" },
+  });
+  expect(bus.getActiveStream("s")?.phase).toBe("answering");
 });

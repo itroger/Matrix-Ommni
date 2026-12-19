@@ -206,6 +206,83 @@ describe("Mastra runtime adapters (Phase 2)", () => {
     expect(snap?.tools[1]?.status).toBe("error");
   });
 
+  it("emits message.status across tool execution and the next inference round", async () => {
+    const bus = new SSEEventBus();
+    const toolEmitter = new MatrixToolPartEmitter(bus);
+    const deadline = new TurnDeadline(30_000);
+    const sessionId = "sess-status";
+    const assistantMessageId = "msg-status";
+
+    bus.emit(sessionId, "message.started", {
+      mode: "chat",
+      messageId: assistantMessageId,
+      engine: "mastra",
+      modelId: "test-model",
+    });
+
+    const statuses: Array<{ phase: string; toolName?: string; toolCallId?: string }> = [];
+    bus.subscribe(sessionId, (event) => {
+      if (event.type === "message.status") statuses.push(event.payload);
+    });
+
+    const adapter = new MastraTurnStreamAdapter({
+      sessionId,
+      assistantMessageId,
+      pupAutoImage: false,
+      bus,
+      toolEmitter,
+      mcpHub: { resolveToolName: (n: string) => n } as any,
+      memoryEngine: {} as any,
+      deadline,
+    });
+
+    async function* chunks() {
+      yield { type: "step-start", payload: {} };
+      yield {
+        type: "tool-call",
+        payload: { toolCallId: "tc-1", toolName: "network_collaborate", args: { task: "x" } },
+      };
+      yield {
+        type: "tool-call",
+        payload: { toolCallId: "tc-2", toolName: "read_file", args: {} },
+      };
+      yield {
+        type: "tool-result",
+        payload: { toolCallId: "tc-2", toolName: "read_file", result: "done" },
+      };
+      expect(bus.getActiveStream(sessionId)).toMatchObject({
+        phase: "tool_running",
+        activeToolCallId: "tc-1",
+      });
+      yield {
+        type: "tool-result",
+        payload: { toolCallId: "tc-1", toolName: "network_collaborate", result: { ok: true } },
+      };
+      expect(bus.getActiveStream(sessionId)?.phase).toBe("thinking");
+      yield { type: "step-start", payload: {} };
+      yield { type: "text-delta", payload: { text: "final" } };
+    }
+
+    await adapter.consumePass(chunks());
+    deadline.dispose();
+
+    expect(statuses.map((s) => s.phase)).toEqual([
+      "thinking",
+      "tool_running",
+      "tool_running",
+      "tool_running",
+      "thinking",
+      "answering",
+    ]);
+    expect(statuses[1]).toMatchObject({
+      toolName: "network_collaborate",
+      toolCallId: "tc-1",
+    });
+    const snap = bus.getActiveStream(sessionId);
+    expect(snap?.phase).toBe("answering");
+    expect(snap?.activeToolName).toBeUndefined();
+  });
+
   it("MastraTurnStreamAdapter exposes PUP auto-image captions emitted on the reasoning channel", async () => {
     const bus = new SSEEventBus();
     const toolEmitter = new MatrixToolPartEmitter(bus);

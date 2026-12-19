@@ -1,4 +1,4 @@
-import type { ChatAttachment, TranscriptPart } from "@matrix-agent/shared-types";
+import type { ChatAttachment, RunPhase, TranscriptPart } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useEffect, useRef } from "react";
 import {
   CollapsibleUserText,
@@ -260,6 +260,9 @@ export interface AssistantTurnRowProps {
   elapsedSec: string;
   streaming: boolean;
   startedAtMs?: number;
+  phase?: RunPhase;
+  phaseStartedAt?: string;
+  activeToolName?: string;
   error?: string;
   interrupted?: boolean;
   hideRunningQuestion?: boolean;
@@ -281,6 +284,9 @@ export const AssistantTurnRow = memo(function AssistantTurnRow({
   elapsedSec,
   streaming,
   startedAtMs,
+  phase,
+  phaseStartedAt,
+  activeToolName,
   error,
   interrupted,
   hideRunningQuestion = false,
@@ -307,6 +313,9 @@ export const AssistantTurnRow = memo(function AssistantTurnRow({
           streaming={streaming}
           startedAtMs={startedAtMs}
           hideRunningQuestion={hideRunningQuestion}
+          phase={phase}
+          phaseStartedAt={phaseStartedAt}
+          activeToolName={activeToolName}
         />
         {streaming && !hasVisiblePart && (
           <ThinkingDots label="正在思考…" startedAtMs={startedAtMs} />
