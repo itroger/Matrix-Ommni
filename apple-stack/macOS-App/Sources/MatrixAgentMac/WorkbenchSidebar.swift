@@ -4,12 +4,8 @@ import SwiftUI
 extension MainWorkbenchView {
 
     private var groupedSessions: [(bucket: HistoryBucket, items: [Session])] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = store.modeSessions.filter {
-            q.isEmpty || $0.title.lowercased().contains(q) || $0.id.lowercased().contains(q)
-        }
         var map: [HistoryBucket: [Session]] = [:]
-        for s in filtered {
+        for s in store.modeSessions {
             let b = HistoryBucket.bucket(for: s.updatedAt.isEmpty ? s.createdAt : s.updatedAt)
             map[b, default: []].append(s)
         }
@@ -31,6 +27,17 @@ extension MainWorkbenchView {
                     .foregroundStyle(palette.ink)
                 Spacer()
                 Button {
+                    historySearchOpen = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.inkDim)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.wideHitPlain)
+                .help("搜索历史对话 (⌘K)")
+
+                Button {
                     withAnimation(.easeInOut(duration: 0.16)) { sidebarVisible = false }
                 } label: {
                     Image(systemName: "sidebar.left")
@@ -44,7 +51,7 @@ extension MainWorkbenchView {
             .padding(.horizontal, 14)
             .frame(height: 50)
 
-            // Mode Switcher, New Chat & Search
+            // New Chat
             VStack(spacing: 8) {
 
                 Button {
@@ -74,34 +81,6 @@ extension MainWorkbenchView {
                     )
                 }
                 .buttonStyle(.wideHitPlain)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(palette.inkDim)
-                    TextField(
-                        "搜索历史对话…",
-                        text: $searchQuery
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.ink)
-                    if !searchQuery.isEmpty {
-                        Button { searchQuery = "" } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(palette.inkDim)
-                        }
-                        .buttonStyle(.wideHitPlain)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(palette.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(palette.border.opacity(0.8), lineWidth: 1)
-                )
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -109,7 +88,7 @@ extension MainWorkbenchView {
             // Time-Grouped History Rail
             ScrollView {
                 if groupedSessions.isEmpty {
-                    Text(store.modeSessions.isEmpty ? "暂无对话记录" : "未找到匹配的对话")
+                    Text("暂无对话记录")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.inkDim)
                         .frame(maxWidth: .infinity)

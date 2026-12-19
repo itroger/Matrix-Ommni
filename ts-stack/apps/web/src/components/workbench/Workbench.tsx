@@ -3,9 +3,10 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
 import { cn } from "../../lib/cn.ts";
-import { MoonIcon, PanelRightIcon, SidebarIcon, SunIcon } from "../icons.tsx";
+import { MoonIcon, PanelRightIcon, SearchIcon, SidebarIcon, SunIcon } from "../icons.tsx";
 import { Button } from "../ui/button.tsx";
 import { ConversationStage } from "./ConversationStage.tsx";
+import { HistorySearchDialog } from "./HistorySearchDialog.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
 const DiffInspector = lazy(() =>
@@ -22,6 +23,7 @@ export function Workbench() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<"light" | "dark">("dark");
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
 
@@ -76,9 +78,13 @@ export function Workbench() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (settingsOpen) setSettingsOpen(false);
+        if (searchOpen) setSearchOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
         else if (inspectorOpen) setInspectorOpen(false);
         else if (!window.matchMedia("(min-width: 768px)").matches) setSidebarOpen(false);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen(true);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
@@ -92,7 +98,7 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inspectorOpen, settingsOpen, startNewSession]);
+  }, [inspectorOpen, searchOpen, settingsOpen, startNewSession]);
 
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
   const cloudModel = wb.health?.services.cloud?.model;
@@ -254,6 +260,7 @@ export function Workbench() {
           }}
           onRenameSession={wb.renameSession}
           onDeleteSession={wb.deleteSession}
+          onOpenSearch={() => setSearchOpen(true)}
           onCloseSidebar={() => setSidebarOpen(false)}
           onOpenSettings={() => setSettingsOpen(true)}
           onRefresh={() => void wb.refreshTelemetry()}
@@ -266,14 +273,24 @@ export function Workbench() {
         <header className="flex min-h-13 shrink-0 items-center justify-between gap-2 px-2.5 pt-[env(safe-area-inset-top)] sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setSidebarOpen(true)}
-                title="展开侧边栏 (⌘B)"
-              >
-                <SidebarIcon className="h-4 w-4" />
-              </Button>
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSearchOpen(true)}
+                  title="搜索历史对话 (⌘K)"
+                >
+                  <SearchIcon className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSidebarOpen(true)}
+                  title="展开侧边栏 (⌘B)"
+                >
+                  <SidebarIcon className="h-4 w-4" />
+                </Button>
+              </>
             )}
 
             {wb.activeSession ? (
@@ -352,6 +369,19 @@ export function Workbench() {
             onClose={() => setInspectorOpen(false)}
           />
         </Suspense>
+      )}
+
+      {/* History Search Dialog */}
+      {searchOpen && (
+        <HistorySearchDialog
+          sessions={wb.sessions}
+          activeSessionId={wb.activeSession?.id ?? null}
+          onSelectSession={(id) => {
+            void wb.selectSession(id, "push");
+            closeSidebarOnMobile();
+          }}
+          onClose={() => setSearchOpen(false)}
+        />
       )}
 
       {/* Settings Dialog: lazy-loaded on demand so admin panels stay out of first paint */}

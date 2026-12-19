@@ -20,7 +20,7 @@ public struct MainWorkbenchView: View {
     @State var settingsOpen = false
     @State private var settingsSection: SettingsSection = .memory
     @State private var codeInspectorVisible = false
-    @State var searchQuery = ""
+    @State var historySearchOpen = false
     @State var draft = ""
     @State var hoveredSessionId: String?
     // Runtime status hover popover (Web parity: hover the pulse icon to see
@@ -84,6 +84,20 @@ public struct MainWorkbenchView: View {
         .overlay {
             if settingsOpen {
                 settingsOverlay
+            }
+        }
+        .overlay {
+            if historySearchOpen {
+                HistorySearchDialog(
+                    sessions: store.modeSessions,
+                    activeSessionId: store.activeSession?.id,
+                    palette: palette,
+                    onSelect: { id in
+                        historySearchOpen = false
+                        Task { await store.selectSession(id) }
+                    },
+                    onClose: { historySearchOpen = false }
+                )
             }
         }
         .alert(
@@ -163,6 +177,11 @@ public struct MainWorkbenchView: View {
             .keyboardShortcut("n", modifiers: .command)
 
             Button {
+                historySearchOpen = true
+            } label: { EmptyView() }
+            .keyboardShortcut("k", modifiers: .command)
+
+            Button {
                 withAnimation(.easeInOut(duration: 0.16)) { codeInspectorVisible.toggle() }
             } label: { EmptyView() }
             .keyboardShortcut("d", modifiers: [.command, .shift])
@@ -192,6 +211,17 @@ public struct MainWorkbenchView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if !sidebarVisible {
+                    Button {
+                        historySearchOpen = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.inkDim)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.wideHitPlain)
+                    .help("搜索历史对话 (⌘K)")
+
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) { sidebarVisible = true }
                     } label: {

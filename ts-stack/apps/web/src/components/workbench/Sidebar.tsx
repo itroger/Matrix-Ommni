@@ -1,5 +1,5 @@
 import type { ConnectionState } from "@matrix-agent/client-sdk";
-import { MatrixLogoIcon, PencilIcon, XIcon } from "@matrix-agent/markdown-renderer";
+import { MatrixLogoIcon, PencilIcon } from "@matrix-agent/markdown-renderer";
 import type { OmniHealthStatus, Session } from "@matrix-agent/shared-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
@@ -23,6 +23,7 @@ export interface SidebarProps {
   onSelectSession: (id: string) => void;
   onRenameSession: (id: string, title: string) => Promise<void>;
   onDeleteSession: (id: string) => Promise<void>;
+  onOpenSearch: () => void;
   onCloseSidebar: () => void;
   onOpenSettings: () => void;
   onRefresh: () => void;
@@ -56,11 +57,11 @@ export function Sidebar({
   onSelectSession,
   onRenameSession,
   onDeleteSession,
+  onOpenSearch,
   onCloseSidebar,
   onOpenSettings,
   onRefresh,
 }: SidebarProps) {
-  const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [menuState, setMenuState] = useState<{
@@ -120,14 +121,8 @@ export function Sidebar({
   };
 
   const groupedSessions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const filtered = sessions.filter((s) => {
-      if (!q) return true;
-      return (s.title || "").toLowerCase().includes(q) || s.id.toLowerCase().includes(q);
-    });
-
     const buckets = new Map<TimeBucket, Session[]>();
-    for (const s of filtered) {
+    for (const s of sessions) {
       const bucket = getTimeBucket(s.updatedAt || s.createdAt);
       const list = buckets.get(bucket) ?? [];
       list.push(s);
@@ -138,7 +133,7 @@ export function Sidebar({
       bucket,
       items: buckets.get(bucket)!,
     }));
-  }, [sessions, query]);
+  }, [sessions]);
 
   const connDot =
     connectionState === "connected"
@@ -156,14 +151,24 @@ export function Sidebar({
           <span className="font-mono text-xs font-semibold tracking-[0.2em] text-ink">MATRIX</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onCloseSidebar}
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
-          title="收起侧边栏 (⌘B)"
-        >
-          <SidebarIcon className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+            title="搜索历史对话 (⌘K)"
+          >
+            <SearchIcon className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onCloseSidebar}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+            title="收起侧边栏 (⌘B)"
+          >
+            <SidebarIcon className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <div className="space-y-2 px-3 pb-2">
@@ -180,34 +185,12 @@ export function Sidebar({
           </span>
         </button>
 
-        {/* Search Input */}
-        <div className="relative flex items-center">
-          <SearchIcon className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-dim" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索历史对话…"
-            className="h-8 w-full rounded-xl border border-border/80 bg-canvas/60 pl-8 pr-7 text-xs text-ink placeholder:text-ink-dim focus:border-border-strong focus:bg-surface focus:outline-none"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery("")}
-              className="absolute right-2 text-ink-dim hover:text-ink cursor-pointer"
-            >
-              <XIcon className="h-3 w-3" />
-            </button>
-          )}
-        </div>
       </div>
 
       {/* Time-Grouped Conversation History (Current Mode Only) */}
       <div className="flex-1 overflow-y-auto px-2.5 py-2">
         {groupedSessions.length === 0 ? (
-          <div className="px-3 py-8 text-center text-xs text-ink-dim">
-            {sessions.length === 0 ? "暂无对话记录" : "未找到匹配的对话"}
-          </div>
+          <div className="px-3 py-8 text-center text-xs text-ink-dim">暂无对话记录</div>
         ) : (
           <div className="space-y-4">
             {groupedSessions.map((group) => (
