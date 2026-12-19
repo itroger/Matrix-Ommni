@@ -109,7 +109,7 @@ extension ModelTier {
 
     public func displayTitle(for mode: InteractionMode, cloudModel: String? = nil) -> String {
         switch self {
-        case .local: return "Gemma 4 12B"
+        case .local: return ModelDisplayName.local(ModelDefaults.mlxModel)
         case .cloudFast: return ModelDisplayName.cloud(cloudModel)
         }
     }
@@ -161,6 +161,7 @@ public enum ModelDisplayName {
             return "Local MLX"
         }
         let lower = raw.lowercased()
+        if lower.contains("muse") && lower.contains("glimmer") { return "Muse Glimmer 1.5 30B" }
         if lower.contains("26b") { return "Gemma 4 26B A4B" }
         if lower.contains("12b") { return "Gemma 4 12B" }
         if lower.contains("e4b") { return "Gemma 4 E4B OptiQ" }

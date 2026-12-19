@@ -4,6 +4,10 @@ import XCTest
 final class ModelDisplayNameTests: XCTestCase {
     func testLocalModelLabels() {
         XCTAssertEqual(
+            ModelDisplayName.local("mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit"),
+            "Muse Glimmer 1.5 30B"
+        )
+        XCTAssertEqual(
             ModelDisplayName.local("mlx-community/gemma-4-26b-a4b-it-4bit"),
             "Gemma 4 26B A4B"
         )

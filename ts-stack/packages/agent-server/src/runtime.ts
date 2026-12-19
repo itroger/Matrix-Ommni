@@ -7,6 +7,7 @@ import {
   getAllowedWorkspaceRoots,
   ImageGenProvider,
   loadCoreConfig,
+  localModelProvider,
   MatrixPostgresStore,
   ModelRouter,
   type RagSearchResult,
@@ -100,8 +101,8 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
   const modelRouter = new ModelRouter(config);
   // Warm cached provider `/models` capability profiles in the background; all
   // callers keep synchronous conservative fallbacks until metadata arrives.
-  for (const modelId of new Set(config.MLX_MODELS)) {
-    const provider = modelId === config.MLX_VLM_MODEL ? "mlx-vlm" : "mlx";
+  for (const modelId of new Set([...config.MLX_MODELS, config.MLX_DEFAULT_MODEL])) {
+    const provider = localModelProvider(config, modelId);
     void modelRouter.getModelProfile(provider, modelId).catch(() => {});
   }
   if (modelRouter.getCloudStatus().configured) {

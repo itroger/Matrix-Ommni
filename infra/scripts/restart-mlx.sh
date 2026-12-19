@@ -13,7 +13,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/_common.sh"
 
 PORT="${MLX_PORT:-8080}"
-MODEL="${1:-${MLX_BOOT_MODEL:-$MATRIX_DEFAULT_MLX_MODEL}}"
+MODEL="${1:-${MLX_BOOT_MODEL:-${MLX_DEFAULT_MODEL:-$MATRIX_DEFAULT_MLX_MODEL}}}"
+if matrix_model_requires_vlm "$MODEL"; then
+  echo "ℹ ${MODEL} requires the MLX Swift VLM server; delegating to restart-vlm.sh"
+  exec "$SCRIPT_DIR/restart-vlm.sh" "$MODEL" "${2:-}"
+fi
 PID_FILE="$LOG_DIR/mlx-lm.pid"
 LOG_FILE="$LOG_DIR/mlx-lm.log"
 LABEL="com.matrix-agent.mlx-lm"

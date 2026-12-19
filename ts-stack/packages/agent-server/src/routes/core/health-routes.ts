@@ -1,9 +1,10 @@
-import type {
-  CoreConfig,
-  EmbeddingProvider,
-  ImageGenProvider,
-  MatrixPostgresStore,
-  ModelRouter,
+import {
+  type CoreConfig,
+  type EmbeddingProvider,
+  type ImageGenProvider,
+  localModelProvider,
+  type MatrixPostgresStore,
+  type ModelRouter,
 } from "@matrix-agent/core-infra";
 import type { Hono } from "hono";
 import type { SSEEventBus } from "../../bus/sse-bus.ts";
@@ -95,7 +96,7 @@ export function registerHealthRoutes(app: Hono, basePath: string, deps: HealthRo
         model.provider === "deepseek"
           ? modelRouter.getConfiguredModelProfile("deepseek", model.modelId)
           : modelRouter.getConfiguredModelProfile(
-              model.modelId === config.MLX_VLM_MODEL ? "mlx-vlm" : "mlx",
+              localModelProvider(config, model.modelId),
               model.modelId,
             ),
       ]),

@@ -1,7 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type CoreConfig, extractModelMetadata } from "@matrix-agent/core-infra";
+import {
+  type CoreConfig,
+  extractModelMetadata,
+  localModelProvider,
+} from "@matrix-agent/core-infra";
 import { toOpencodeCapabilities } from "./model-metadata.ts";
 
 /**
@@ -78,6 +82,7 @@ export async function ensureLocalMLXProviderConfig(config: CoreConfig): Promise<
   const catalog = await fetchProviderModelCatalog(config.MLX_BASE_URL, "local");
   const modelsRecord: Record<string, unknown> = {};
   for (const modelId of config.MLX_MODELS) {
+    if (localModelProvider(config, modelId) !== "mlx") continue;
     const metadata = catalog ? extractModelMetadata(catalog, modelId) : null;
     modelsRecord[modelId] = {
       name: modelId.split("/").pop() ?? modelId,
@@ -139,14 +144,28 @@ async function ensureOpenAICompatibleCloudProvider(options: {
 }
 
 /**
- * Ensures `~/.config/opencode/opencode.json` also registers the local VLM
- * provider (`mlx-vlm-local`, MLX Swift VLM server :8083) so Code mode can execute
- * `MLX_VLM_MODEL` natively when the user picks it in the model picker.
+ * Ensures `~/.config/opencode/opencode.json` registers the local VLM provider
+ * (`mlx-vlm-local`, MLX Swift VLM server :8083) with every model served by that
+ * channel so Code mode can execute VLM-only models such as Muse-Glimmer and the
+ * image-mode PUP model natively.
  */
 export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<boolean> {
-  const modelId = config.MLX_VLM_MODEL;
+  const modelIds = [
+    ...new Set([...config.MLX_MODELS, config.MLX_DEFAULT_MODEL, config.MLX_VLM_MODEL]),
+  ].filter((modelId) => localModelProvider(config, modelId) === "mlx-vlm");
   const catalog = await fetchProviderModelCatalog(config.MLX_VLM_BASE_URL, "local");
-  const metadata = catalog ? extractModelMetadata(catalog, modelId) : null;
+  const modelsRecord: Record<string, unknown> = {};
+  for (const modelId of modelIds) {
+    const metadata = catalog ? extractModelMetadata(catalog, modelId) : null;
+    modelsRecord[modelId] = {
+      name: modelId.split("/").pop() ?? modelId,
+      capabilities: toOpencodeCapabilities(metadata),
+      limit: {
+        context: metadata?.contextWindow ?? config.MLX_CONTEXT_WINDOW,
+        output: metadata?.maxOutputTokens ?? config.MLX_MAX_TOKENS,
+      },
+    };
+  }
   return writeOpencodeProvider("mlx-vlm-local", {
     name: "Local MLX VLM (Apple Silicon)",
     package: "@opencode/ai/providers/openai-compatible",
@@ -154,16 +173,7 @@ export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<
       baseURL: config.MLX_VLM_BASE_URL.replace(/\/+$/, ""),
       apiKey: "local",
     },
-    models: {
-      [modelId]: {
-        name: modelId.split("/").pop() ?? modelId,
-        capabilities: toOpencodeCapabilities(metadata),
-        limit: {
-          context: metadata?.contextWindow ?? config.MLX_CONTEXT_WINDOW,
-          output: metadata?.maxOutputTokens ?? config.MLX_MAX_TOKENS,
-        },
-      },
-    },
+    models: modelsRecord,
   });
 }
 

@@ -12,7 +12,7 @@ MLX_PORT="${MLX_PORT:-8080}"
 OPENCODE_PORT="${OPENCODE_PORT:-4096}"
 SERVER_PORT="${OMNI_PORT:-3000}"
 WEB_PORT="${WEB_PORT:-3001}"
-MLX_BOOT_MODEL="${MLX_BOOT_MODEL:-$MATRIX_DEFAULT_MLX_MODEL}"
+MLX_BOOT_MODEL="${MLX_BOOT_MODEL:-${MLX_DEFAULT_MODEL:-$MATRIX_DEFAULT_MLX_MODEL}}"
 MLX_EMBEDDING_PORT="${MLX_EMBEDDING_PORT:-8081}"
 MLX_EMBEDDING_MODEL="${MLX_EMBEDDING_MODEL:-mlx-community/embeddinggemma-2-8bit}"
 
@@ -73,7 +73,25 @@ mlx_generation_ok() {
   fi
   return 0
 }
-if mlx_alive && mlx_generation_ok; then
+MLX_VLM_PORT="${MLX_VLM_PORT:-8083}"
+if matrix_model_requires_vlm "$MLX_BOOT_MODEL"; then
+  # The default model is VLM-only. Keep it on the vision server and release
+  # the text server so the 30B weights are not double-booked in unified memory.
+  VLM_HEALTH="$(curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/health" 2>/dev/null || true)"
+  if [[ "$VLM_HEALTH" == *"\"model\":\"${MLX_BOOT_MODEL}\""* \
+    && "$VLM_HEALTH" == *'"loaded":true'* ]]; then
+    echo "  [1/6] MLX Swift VLM server already running on :${MLX_VLM_PORT} (model: ${MLX_BOOT_MODEL})"
+  else
+    bootout_launchd_service "com.matrix-agent.mlx-lm"
+    stop_pid_file "$LOG_DIR/mlx-lm.pid"
+    force_stop_port "$MLX_PORT" 15 >/dev/null 2>&1 || true
+    echo "  [1/6] Starting MLX Swift VLM server on :${MLX_VLM_PORT} (model: ${MLX_BOOT_MODEL})..."
+    bash "$SCRIPT_DIR/restart-vlm.sh" "$MLX_BOOT_MODEL" || {
+      echo "        ✗ MLX Swift VLM server did not become ready ($LOG_DIR/mlx-vlm.log)"
+      tail -n 20 "$LOG_DIR/mlx-vlm.log" 2>/dev/null || true
+    }
+  fi
+elif mlx_alive && mlx_generation_ok; then
   echo "  [1/6] MLX Swift text server already running on :${MLX_PORT}"
 else
   echo "  [1/6] Starting MLX Swift text server on :${MLX_PORT} (model: ${MLX_BOOT_MODEL})..."
@@ -110,9 +128,8 @@ else
 fi
 
 # 2.7 Local MLX Swift Vision Server (:8083, VLM)
-# Serves the vision-language channel for local image/audio inputs and the
-# selectable VLM model (default: FLUX 3 Klein PUP).
-MLX_VLM_PORT="${MLX_VLM_PORT:-8083}"
+# Serves the vision-language channel for local image/audio inputs, VLM-only
+# chat models (Muse-Glimmer), and image-mode PUP.
 MLX_VLM_MODEL="${MLX_VLM_MODEL:-mlx-community/flux-3-image-klein-pup-4bit}"
 if curl -sf "http://127.0.0.1:${MLX_VLM_PORT}/health" 2>/dev/null | grep -q '"engine":"mlx-swift"'; then
   echo "        ✓ MLX Swift VLM server already running on :${MLX_VLM_PORT}"

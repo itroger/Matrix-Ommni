@@ -1,6 +1,6 @@
 import { type ChatWorkspaceSkillSummary, taskStatus } from "@matrix-agent/client-sdk";
 import type { OpenCodeFsEntry } from "@matrix-agent/shared-types";
-import { formatModelDisplayName } from "@matrix-agent/shared-types";
+import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
 import type { TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
@@ -435,7 +435,7 @@ export function PromptComposer(props: PromptComposerProps) {
       };
     }
     return {
-      model: app.localModelId() ?? "gemma-4-12B-it-8bit",
+      model: app.localModelId() ?? DEFAULT_MLX_MODEL,
       provider: "MLX",
     };
   });

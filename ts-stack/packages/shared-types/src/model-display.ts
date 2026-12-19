@@ -52,6 +52,7 @@ export function displayModelLabel(modelId?: string | null): string {
   const id = modelId?.trim();
   if (!id) return "";
   const lower = id.toLowerCase();
+  if (lower.includes("muse") && lower.includes("glimmer")) return "Muse Glimmer 1.5 30B";
   if (lower.includes("26b")) return "Gemma 4 26B A4B";
   if (lower.includes("12b")) return "Gemma 4 12B";
   if (lower.includes("e4b")) return "Gemma 4 E4B OptiQ";

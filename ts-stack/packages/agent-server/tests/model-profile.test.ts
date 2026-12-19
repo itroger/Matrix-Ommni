@@ -63,6 +63,8 @@ describe("local model capability profiles", () => {
     const local = router.resolve("local", "chat");
     expect(local.profile?.id).toBe(config.MLX_DEFAULT_MODEL);
     expect(local.profile?.supportsTools).toBe(true);
+    expect(local.profile?.supportsVision).toBe(true);
+    expect(local.profile?.supportsAudio).toBe(false);
 
     const vlm = router.resolveVision();
     expect(vlm.provider).toBe("mlx-vlm");
@@ -88,14 +90,14 @@ describe("local model capability profiles", () => {
       );
     }) as typeof fetch;
     try {
-      const profile = await router.getModelProfile("mlx", config.MLX_DEFAULT_MODEL, {
+      const profile = await router.getModelProfile(local.provider, config.MLX_DEFAULT_MODEL, {
         refresh: true,
       });
       expect(profile.contextWindow).toBe(65_536);
       expect(profile.maxOutputTokens).toBe(3_072);
       expect(profile.source).toBe("provider");
       // Cached result is reused without another network request.
-      const cached = await router.getModelProfile("mlx", config.MLX_DEFAULT_MODEL);
+      const cached = await router.getModelProfile(local.provider, config.MLX_DEFAULT_MODEL);
       expect(cached.contextWindow).toBe(65_536);
       expect(requests).toHaveLength(1);
     } finally {

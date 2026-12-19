@@ -21,7 +21,13 @@ if [ -f "$ROOT_DIR/.env" ]; then
 fi
 
 # Keep in sync with shared-types `DEFAULT_MLX_MODEL` / CoreConfig.
-MATRIX_DEFAULT_MLX_MODEL="mlx-community/gemma-4-12B-it-8bit"
+MATRIX_DEFAULT_MLX_MODEL="mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit"
+
+# mlx-swift-lm only exposes some image-text architectures (e.g. Muse-Glimmer)
+# through VLMModelFactory, so they must run on the VLM server (:8083).
+matrix_model_requires_vlm() {
+  printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | grep -Eq 'muse[-_ ]?glimmer'
+}
 
 MATRIX_MLX_SWIFT_DIR="$ROOT_DIR/apple-stack/MLXSwiftServer"
 MATRIX_MLX_SWIFT_BIN="${MATRIX_MLX_SWIFT_BIN:-$MATRIX_MLX_SWIFT_DIR/.build/release/mlx-swift-server}"

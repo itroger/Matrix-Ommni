@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { Mastra } from "@mastra/core";
 import { InMemoryStore } from "@mastra/core/storage";
 import { Memory } from "@mastra/memory";
-import { loadCoreConfig, ModelRouter, resolveModelProfile } from "@matrix-agent/core-infra";
+import {
+  loadCoreConfig,
+  localModelProvider,
+  ModelRouter,
+  resolveModelProfile,
+} from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
@@ -405,7 +410,13 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
             root,
             dispatch,
             `live-${kind}`,
-            { providerID: "mlx-local", id: config.MLX_DEFAULT_MODEL },
+            {
+              providerID:
+                localModelProvider(config, config.MLX_DEFAULT_MODEL) === "mlx-vlm"
+                  ? "mlx-vlm-local"
+                  : "mlx-local",
+              id: config.MLX_DEFAULT_MODEL,
+            },
             AbortSignal.timeout(150000),
             (id) => {
               remoteId = id;

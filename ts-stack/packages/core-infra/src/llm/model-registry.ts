@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { OmniModelRegistryEntry } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { CoreConfig } from "../config.ts";
+import { localModelProvider } from "./local-model-channel.ts";
 import { DEFAULT_WORKLOAD_MEMORY_MB, type MlxWorkloadKind } from "./mlx-queue.ts";
 import type { ModelCapabilityProfile } from "./model-profile.ts";
 
@@ -112,6 +113,7 @@ async function probe(entry: Entry): Promise<State | undefined> {
 
 export class ModelRegistry {
   private readonly entries: readonly Entry[];
+  private readonly endpoints: Record<Kind, string>;
   readonly textModels: readonly string[];
 
   constructor(
@@ -119,17 +121,36 @@ export class ModelRegistry {
     private readonly profile: Profile,
   ) {
     this.textModels = [...new Set(config.MLX_MODELS)];
+    this.endpoints = {
+      llm: config.MLX_BASE_URL,
+      vlm: config.MLX_VLM_BASE_URL,
+      embedding: config.EMBEDDING_BASE_URL,
+      imagegen: config.IMAGEGEN_BASE_URL,
+      deepseek: config.DEEPSEEK_BASE_URL,
+    };
     const local = (kind: MlxWorkloadKind, modelId: string, endpoint: string): Entry => ({
       kind,
       modelId,
       endpoint,
       root: localServiceRoot(endpoint),
     });
-    const textIds = new Set([...this.textModels, config.MLX_DEFAULT_MODEL]);
-    if (config.MLX_FAST_MODEL) textIds.add(config.MLX_FAST_MODEL);
+    const configuredIds = new Set([...this.textModels, config.MLX_DEFAULT_MODEL]);
+    if (config.MLX_FAST_MODEL) configuredIds.add(config.MLX_FAST_MODEL);
+    const textEntries: Entry[] = [];
+    const vlmEntries: Entry[] = [];
+    for (const id of configuredIds) {
+      if (localModelProvider(config, id) === "mlx-vlm") {
+        vlmEntries.push(local("vlm", id, config.MLX_VLM_BASE_URL));
+      } else {
+        textEntries.push(local("llm", id, config.MLX_BASE_URL));
+      }
+    }
+    if (!vlmEntries.some((entry) => entry.modelId === config.MLX_VLM_MODEL)) {
+      vlmEntries.unshift(local("vlm", config.MLX_VLM_MODEL, config.MLX_VLM_BASE_URL));
+    }
     this.entries = [
-      ...[...textIds].map((id) => local("llm", id, config.MLX_BASE_URL)),
-      local("vlm", config.MLX_VLM_MODEL, config.MLX_VLM_BASE_URL),
+      ...textEntries,
+      ...vlmEntries,
       local("embedding", config.EMBEDDING_MODEL, config.EMBEDDING_BASE_URL),
       local("imagegen", config.IMAGEGEN_MODEL, config.IMAGEGEN_BASE_URL),
       { kind: "deepseek", modelId: config.DEEPSEEK_MODEL, endpoint: config.DEEPSEEK_BASE_URL },
@@ -137,9 +158,7 @@ export class ModelRegistry {
   }
 
   endpoint(kind: Kind): string {
-    const entry = this.entries.find((e) => e.kind === kind);
-    if (!entry) throw new Error(`Unknown model service: ${kind}`);
-    return entry.endpoint;
+    return this.endpoints[kind];
   }
 
   private async states(exclude?: string) {

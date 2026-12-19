@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   injectMlxSampling,
   loadCoreConfig,
+  localModelProvider,
   MLXSerialQueue,
   ModelRouter,
 } from "@matrix-agent/core-infra";
@@ -28,7 +29,10 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const router = new ModelRouter(config);
 
     const chatModels = router.listSelectableModels();
-    expect(chatModels.map((m) => m.tier)).toEqual(["local", "local", "cloud-fast"]);
+    expect(chatModels.map((m) => m.tier)).toEqual([
+      ...config.MLX_MODELS.map(() => "local"),
+      "cloud-fast",
+    ]);
     const localChatModels = chatModels.filter((m) => m.tier === "local");
     expect(localChatModels.map((m) => m.modelId)).toEqual(config.MLX_MODELS);
     expect(localChatModels.find((m) => m.default)?.modelId).toBe(config.MLX_DEFAULT_MODEL);
@@ -39,16 +43,20 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
         .map((m) => m.modelId),
     ).toEqual([config.MLX_DEFAULT_MODEL]);
 
+    const defaultProvider = localModelProvider(config, config.MLX_DEFAULT_MODEL);
     const localChat = router.resolve("local", "chat");
     expect(localChat.isLocal).toBe(true);
+    expect(localChat.provider).toBe(defaultProvider);
     expect(localChat.modelId).toBe(config.MLX_DEFAULT_MODEL);
 
     const localCode = router.resolve("local", "code");
     expect(localCode.isLocal).toBe(true);
+    expect(localCode.provider).toBe(defaultProvider);
     expect(localCode.modelId).toBe(config.MLX_DEFAULT_MODEL);
 
     const overridden = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);
     expect(overridden.isLocal).toBe(true);
+    expect(overridden.provider).toBe(defaultProvider);
     expect(overridden.modelId).toBe(config.MLX_DEFAULT_MODEL);
 
     const cloud = router.resolve("cloud-fast", "code");
@@ -177,13 +185,16 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
 
     // Older clients may still send a hidden FLUX id as a chat override.
     const resolved = router.resolve("local", "chat", config.MLX_VLM_MODEL);
-    expect(resolved.provider).toBe("mlx");
+    expect(resolved.provider).toBe(localModelProvider(config, config.MLX_DEFAULT_MODEL));
     expect(resolved.modelId).toBe(config.MLX_DEFAULT_MODEL);
 
-    // Regular MLX_MODELS keep routing through the text channel.
-    const text = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);
+    // The default Muse-Glimmer runs on the VLM channel; text MLX_MODELS stay on mlx.
+    const defaultModel = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);
+    expect(defaultModel.provider).toBe("mlx-vlm");
+    expect(defaultModel.modelId).toBe(config.MLX_DEFAULT_MODEL);
+    const text = router.resolve("local", "chat", "mlx-community/gemma-4-12B-it-8bit");
     expect(text.provider).toBe("mlx");
-    expect(text.modelId).toBe(config.MLX_DEFAULT_MODEL);
+    expect(text.modelId).toBe("mlx-community/gemma-4-12B-it-8bit");
 
     // Default config no longer lists FLUX in MLX_MODELS at all.
     const defaults = loadCoreConfig({});

@@ -461,11 +461,22 @@ private final class ChatStreamEmitter: @unchecked Sendable {
     }
 }
 
+/// Input modalities advertised by `/v1/models` for this server/model pair.
+func chatInputModalities(mode: ServerMode, modelId: String) -> [JSONPayload] {
+    guard mode == .vlm else { return [.string("text")] }
+    let normalized = modelId.lowercased()
+    if normalized.contains("muse-glimmer") || normalized.contains("muse_glimmer") {
+        return [.string("text"), .string("image")]
+    }
+    return [.string("text"), .string("image"), .string("audio")]
+}
+
 public actor ChatService {
     let configuration: ServerConfiguration
     let store: ModelContainerStore<ModelContainer>
     let gate = AsyncGate()
     let contextWindow: Int?
+    private var activeRequests = 0
 
     public init(configuration: ServerConfiguration) {
         self.configuration = configuration
@@ -497,11 +508,16 @@ public actor ChatService {
                     "model": .string(configuration.modelId),
                     "engine": .string("mlx-swift"),
                     "loaded": .bool(loaded),
+                    "busy": .bool(activeRequests > 0),
                     "mode": .string(configuration.mode.rawValue),
                 ]))
         case ("GET", "/v1/models"):
             return modelListResponse(loaded: await store.isLoaded)
         case ("POST", "/unload"):
+            // Never clear the resident container under an in-flight request:
+            // the generation would keep running orphaned on the GPU while
+            // `/health` and `/v1/models` report the model as unloaded.
+            if let busy = busyUnloadResponse(activeRequests: activeRequests) { return busy }
             let wasLoaded = await store.isLoaded
             await store.unload()
             return .json(
@@ -528,9 +544,8 @@ public actor ChatService {
             "loaded": .bool(loaded),
             "max_output_tokens": .int(configuration.defaultMaxTokens),
             "input_modalities": .array(
-                configuration.mode == .vlm
-                    ? [.string("text"), .string("image"), .string("audio")]
-                    : [.string("text")]),
+                chatInputModalities(
+                    mode: configuration.mode, modelId: configuration.modelId)),
             "output_modalities": .array([.string("text")]),
             "capabilities": .object([
                 "tools": .bool(true),
@@ -559,6 +574,8 @@ public actor ChatService {
                 await self.handleStreamingChat(payload, writer: writer)
             }
         }
+        activeRequests += 1
+        defer { activeRequests -= 1 }
         await gate.lock()
         do {
             let result = try await self.runChat(payload) { _ in }
@@ -573,6 +590,8 @@ public actor ChatService {
     private func handleStreamingChat(
         _ payload: ChatCompletionRequestPayload, writer: HTTPStreamWriter
     ) async {
+        activeRequests += 1
+        defer { activeRequests -= 1 }
         await gate.lock()
         let emitter = ChatStreamEmitter(
             writer: writer,

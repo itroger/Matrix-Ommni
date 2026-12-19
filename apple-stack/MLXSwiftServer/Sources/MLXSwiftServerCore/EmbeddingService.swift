@@ -83,6 +83,7 @@ public actor EmbeddingService {
     let configuration: ServerConfiguration
     let store: ModelContainerStore<EmbedderModelContainer>
     let gate = AsyncGate()
+    private var activeRequests = 0
 
     public init(configuration: ServerConfiguration) {
         self.configuration = configuration
@@ -110,6 +111,7 @@ public actor EmbeddingService {
                     "model": .string(configuration.modelId),
                     "engine": .string("mlx-swift"),
                     "loaded": .bool(await store.isLoaded),
+                    "busy": .bool(activeRequests > 0),
                 ]))
         case ("GET", "/v1/models"):
             return .json(
@@ -125,6 +127,7 @@ public actor EmbeddingService {
                     ]),
                 ]))
         case ("POST", "/unload"):
+            if let busy = busyUnloadResponse(activeRequests: activeRequests) { return busy }
             let wasLoaded = await store.isLoaded
             await store.unload()
             return .json(
@@ -160,6 +163,8 @@ public actor EmbeddingService {
                     ]),
                 ]))
         }
+        activeRequests += 1
+        defer { activeRequests -= 1 }
         await gate.lock()
         do {
             let result = try await embed(payload)

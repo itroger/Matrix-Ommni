@@ -25,6 +25,15 @@ actor AsyncGate {
     }
 }
 
+/// Returns a conflict response when `/unload` arrives while a request is in
+/// flight, so weights are never cleared under an active generation.
+func busyUnloadResponse(activeRequests: Int) -> HTTPResponse? {
+    guard activeRequests > 0 else { return nil }
+    return .error(
+        "Local MLX model is busy; refusing to unload during an active request",
+        status: 409, type: "busy")
+}
+
 /// Lazily loads one MLX model container and deduplicates concurrent load
 /// requests. Shared by the chat/VLM and embedding services.
 actor ModelContainerStore<Container> {

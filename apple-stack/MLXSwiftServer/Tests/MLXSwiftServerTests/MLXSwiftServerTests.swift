@@ -67,6 +67,49 @@ import Testing
     #expect(resolved?.standardizedFileURL.path == snapshot.standardizedFileURL.path)
 }
 
+@Test func advertisesImageOnlyMultimodalInputsForMuseGlimmer() {
+    #expect(
+        chatInputModalities(
+            mode: .vlm, modelId: "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit")
+            == [.string("text"), .string("image")])
+    #expect(
+        chatInputModalities(mode: .vlm, modelId: "mlx-community/flux-3-image-klein-pup-4bit")
+            == [.string("text"), .string("image"), .string("audio")])
+    #expect(chatInputModalities(mode: .text, modelId: "mlx-community/gemma-4-12B-it-8bit")
+        == [.string("text")])
+}
+
+private func responseBody(_ response: HTTPResponse) -> Data? {
+    if case .bytes(let data) = response.body { return data }
+    return nil
+}
+
+@Test func refusesUnloadWhileRequestIsActive() throws {
+    let busy = try #require(busyUnloadResponse(activeRequests: 1))
+    #expect(busy.status == 409)
+    let data = try #require(responseBody(busy))
+    let body = try JSONDecoder().decode(JSONPayload.self, from: data)
+    #expect(body.objectValue?["error"]?.objectValue?["type"]?.stringValue == "busy")
+    #expect(busyUnloadResponse(activeRequests: 0) == nil)
+}
+
+@Test func chatServiceHealthReportsIdleAndAllowsUnload() async throws {
+    let config = try ServerConfiguration.parse(
+        arguments: [
+            "mlx-swift-server", "vlm", "--model", "org/not-loaded",
+            "--no-preload", "--port", "18093",
+        ], environment: [:])
+    let service = ChatService(configuration: config)
+    let health = await service.handle(HTTPRequest(method: "GET", path: "/health"))
+    #expect(health.status == 200)
+    let healthData = try #require(responseBody(health))
+    let healthBody = try JSONDecoder().decode(JSONPayload.self, from: healthData)
+    #expect(healthBody.objectValue?["busy"]?.boolValue == false)
+    #expect(healthBody.objectValue?["loaded"]?.boolValue == false)
+    let unload = await service.handle(HTTPRequest(method: "POST", path: "/unload"))
+    #expect(unload.status == 200)
+}
+
 @Test func stopSequenceFilterWithholdsStopSuffix() {
     var filter = StopSequenceFilter(sequences: ["STOP", "\nUser:"])
     var emitted = filter.process("hello ST")

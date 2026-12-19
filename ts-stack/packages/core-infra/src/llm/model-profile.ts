@@ -67,6 +67,19 @@ type BuiltinProfile = Omit<
 
 const BUILTIN_PROFILES: BuiltinProfile[] = [
   {
+    match: ["muse-glimmer", "muse_glimmer"],
+    contextWindow: 32_768,
+    maxOutputTokens: 8_192,
+    supportsTools: true,
+    supportsVision: true,
+    supportsAudio: false,
+    supportsReasoning: true,
+    supportsStructuredOutput: true,
+    toolCallFormat: "native",
+    maxTools: 12,
+    contextSafetyRatio: 0.75,
+  },
+  {
     match: ["flux-3-image-klein-pup"],
     contextWindow: 32_768,
     maxOutputTokens: 4_096,

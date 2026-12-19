@@ -7,6 +7,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
+import { localModelProvider } from "./local-model-channel.ts";
 import { createMlxGuardedLanguageModel } from "./mlx-guarded-model.ts";
 import { type MLXEnqueueOptions, MLXSerialQueue, type QueuePriority } from "./mlx-queue.ts";
 import {
@@ -281,8 +282,9 @@ export class ModelRouter {
   }
 
   /**
-   * Lists configured local MLX models (primary + fast), excluding FLUX
-   * image-mode backends so clients never offer them as chat models.
+   * Lists configured local MLX chat models (primary + fast), excluding FLUX
+   * image-mode backends so clients never offer them as chat models. VLM-only
+   * models stay selectable and are routed to the VLM channel at resolution.
    */
   listLocalModels(): Array<{ id: string; role: "primary" | "fast" }> {
     const models = this.registry.textModels.filter((id) => this.isSelectableLocalModel(id));
@@ -362,7 +364,7 @@ export class ModelRouter {
       (this.registry.textModels.includes(overrideModelId) ||
         overrideModelId === this.config.MLX_VLM_MODEL)
     ) {
-      return overrideModelId === this.config.MLX_VLM_MODEL
+      return localModelProvider(this.config, overrideModelId) === "mlx-vlm"
         ? this.vlmModel(overrideModelId, priority)
         : this.localModel(overrideModelId, priority);
     }
@@ -381,10 +383,19 @@ export class ModelRouter {
     // Both chat and code default to MLX_DEFAULT_MODEL; MLX_FAST_MODEL is only
     // a lighter-weight option in the picker.
     const defaultId = this.config.MLX_DEFAULT_MODEL;
-    if (this.isSelectableLocalModel(defaultId)) return this.localModel(defaultId, priority);
+    if (this.isSelectableLocalModel(defaultId)) return this.selectLocalModel(defaultId, priority);
     const fallback = this.listLocalModels()[0];
     if (!fallback) throw new Error("请配置非 FLUX 的本地对话模型");
-    return this.localModel(fallback.id, priority);
+    return this.selectLocalModel(fallback.id, priority);
+  }
+
+  private selectLocalModel(
+    modelId: string,
+    priority: QueuePriority = "interactive-chat",
+  ): ResolvedModel {
+    return localModelProvider(this.config, modelId) === "mlx-vlm"
+      ? this.vlmModel(modelId, priority)
+      : this.localModel(modelId, priority);
   }
 
   private localModel(

@@ -35,12 +35,15 @@ const EnvSchema = z.object({
   MLX_BASE_URL: z.string().url().default("http://127.0.0.1:8080/v1"),
   MLX_DEFAULT_MODEL: z.string().default(DEFAULT_MLX_MODEL),
   MLX_FAST_MODEL: z.string().default(""),
-  // Selectable text/chat models only. FLUX image/prompt-upsampler models are
+  // Selectable local chat models only. FLUX image/prompt-upsampler models are
   // intentionally excluded from the picker; image mode resolves the VLM
-  // channel directly through MLX_VLM_MODEL below.
+  // channel directly through MLX_VLM_MODEL below. Vision-language models such
+  // as the default Muse-Glimmer are routed to the VLM channel automatically.
   MLX_MODELS: z
     .string()
-    .default(`${DEFAULT_MLX_MODEL},mlx-community/gemma-4-26b-a4b-it-4bit`)
+    .default(
+      `${DEFAULT_MLX_MODEL},mlx-community/gemma-4-12B-it-8bit,mlx-community/gemma-4-26b-a4b-it-4bit`,
+    )
     .transform((v) =>
       v
         .split(",")
