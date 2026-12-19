@@ -629,7 +629,7 @@ export function ActivityGroup({
   const showLive = active && phase !== "answering";
 
   return (
-    <div className="mb-3 min-w-0 text-xs">
+    <div className="my-3 min-w-0 text-xs">
       <div
         {...(canCollapse
           ? {

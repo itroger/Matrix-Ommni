@@ -147,7 +147,7 @@ export function TodoCard({ part }: { part: ToolPart }) {
   const pct = Math.round((done / todos.length) * 100);
 
   return (
-    <div className="mb-3 overflow-hidden rounded-2xl border border-border bg-surface/75">
+    <div className="my-3 overflow-hidden rounded-2xl border border-border bg-surface/75">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -304,7 +304,7 @@ export function QuestionCard({ part }: { part: ToolPart }) {
   return (
     <div
       className={cn(
-        "mb-3 overflow-hidden rounded-2xl border bg-surface/75",
+        "my-3 overflow-hidden rounded-2xl border bg-surface/75",
         failed ? "border-crimson/35" : "border-border",
       )}
     >
