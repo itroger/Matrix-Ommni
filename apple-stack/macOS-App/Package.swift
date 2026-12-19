@@ -27,7 +27,7 @@ let package = Package(
                 // (git-ignored) — run build-webview-bundle.sh (or
                 // package-macos-app.sh) before `swift build` / `swift run`.
                 .copy("Resources/WebAssets"),
-                // Brand logos (Gemma / DeepSeek / FLUX) as native vector
+                // Brand logos (Muse / Gemma / DeepSeek / FLUX) as native vector
                 // assets, so SwiftUI no longer parses SVG path data at runtime.
                 .process("Resources/BrandLogos.xcassets")
             ],

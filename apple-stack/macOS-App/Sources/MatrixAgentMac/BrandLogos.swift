@@ -3,6 +3,7 @@ import SwiftUI
 // Official brand logos for model sources, shipped as vector images in
 // `Resources/BrandLogos.xcassets` (the same official paths used by the Web
 // workbench):
+// - Muse © Meta (official muse.ai squiggle, blue gradient)
 // - Gemma © Google (official blue gradient)
 // - DeepSeek (official brand blue `#5786FE`)
 // - FLUX © Black Forest Labs (monochrome template, tinted with the ink color)
@@ -11,12 +12,14 @@ import SwiftUI
 // at every display scale instead of a hand-written path-data parser.
 
 public enum BrandLogoKind: Sendable {
+    case muse
     case gemma
     case deepSeek
     case flux
 
     var assetName: String {
         switch self {
+        case .muse: "MuseLogo"
         case .gemma: "GemmaLogo"
         case .deepSeek: "DeepSeekLogo"
         case .flux: "FluxLogo"
@@ -26,6 +29,22 @@ public enum BrandLogoKind: Sendable {
     /// FLUX is a template image so callers can tint it like `currentColor`
     /// on the Web; the other marks keep their official brand colors.
     var isTemplate: Bool { self == .flux }
+}
+
+/// Muse © Meta — official blue gradient squiggle from the muse.ai app icon.
+public struct MuseLogoView: View {
+    var size: CGFloat = 14
+
+    public init(size: CGFloat = 14) { self.size = size }
+
+    public var body: some View {
+        Image("MuseLogo", bundle: .module)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityLabel("Muse")
+    }
 }
 
 /// Gemma © Google — official blue gradient logo
@@ -98,6 +117,7 @@ extension BrandLogoKind {
             ("bfl", .flux),
             ("black forest", .flux),
             ("blackforest", .flux),
+            ("muse", .muse),
             ("gemma", .gemma),
             ("deepseek", .deepSeek),
         ]
@@ -112,6 +132,7 @@ extension BrandLogoKind {
     @ViewBuilder
     public func logoView(size: CGFloat, ink: Color) -> some View {
         switch self {
+        case .muse: MuseLogoView(size: size)
         case .gemma: GemmaLogoView(size: size)
         case .deepSeek: DeepSeekLogoView(size: size)
         case .flux: FluxLogoView(size: size, color: ink)

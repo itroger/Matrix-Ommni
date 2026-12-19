@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FluxIcon, GemmaIcon, modelBrandIcon } from "../src/components/icons.tsx";
+import { FluxIcon, GemmaIcon, MuseIcon, modelBrandIcon } from "../src/components/icons.tsx";
 import { localModelLabel, resolveModelDisplay } from "../src/lib/models.ts";
 
 describe("web model labels", () => {
@@ -41,5 +41,9 @@ describe("web model labels", () => {
     expect(modelBrandIcon("MLX", "mlx-community/flux-3-image-klein-pup-4bit")).toBe(FluxIcon);
     expect(modelBrandIcon("MLX", "mlx-community/flux-3-image-klein-bf16")).toBe(FluxIcon);
     expect(modelBrandIcon("MLX", "mlx-community/gemma-4-12B-it-8bit")).toBe(GemmaIcon);
+  });
+
+  test("maps Muse models to the official Muse mark", () => {
+    expect(modelBrandIcon("MLX", "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit")).toBe(MuseIcon);
   });
 });
