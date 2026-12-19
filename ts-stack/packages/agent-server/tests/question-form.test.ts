@@ -16,6 +16,7 @@ import {
 import { buildTurnInstructions } from "../src/mastra/context/turn-context.ts";
 import type { MatrixMCPHub } from "../src/mastra/mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../src/mastra/memory/mastra-memory.ts";
+import { followupPayload, withQuestionFollowups } from "../src/mastra/tools/question-followup.ts";
 import {
   buildQuestionFormFields,
   formatQuestionAnswers,
@@ -140,26 +141,52 @@ describe("QuestionGate", () => {
 });
 
 describe("question tool", () => {
+  test("preserves bold questions, numbering and option descriptions", () => {
+    const payload = followupPayload("**你更喜欢哪一个？**\n1. **山**：徒步\n2. **海**：潜水");
+    expect(payload?.questions[0]?.options).toEqual([
+      { label: "**山**", description: "徒步" },
+      { label: "**海**", description: "潜水" },
+    ]);
+  });
+
+  test("leaves conclusions, examples and ambiguous lists alone", () => {
+    for (const text of [
+      "建议路线：\n1. 山景\n2. 海滩",
+      "根据你希望的节奏，推荐以下景点：\n1. 山景\n2. 海滩",
+      "示例：\n~~~\n你喜欢哪里？\n~~~",
+      "请选出一项：\n1. A\n2. A",
+      "任务已经完成。",
+    ])
+      expect(followupPayload(text)).toBeUndefined();
+  });
+
   test("empty options always render as free text", () => {
     expect(
       buildQuestionFormFields([{ question: "Why?", multiple: true, options: [] }])[0]?.type,
     ).toBe("string");
   });
 
-  for (const { cancel, count, abort, sequential } of [
+  for (const { cancel, count, abort, sequential, prose } of [
     { cancel: false, count: 1 },
     { cancel: true, count: 1 },
     { cancel: false, count: 1, abort: true },
     { cancel: false, count: 2 },
     { cancel: false, count: 3, sequential: true },
+    { cancel: false, count: 3, sequential: true, prose: true },
   ]) {
-    test(`Mastra handles ${count} question(s) on ${abort ? "abort" : cancel ? "cancel" : "reply"}`, async () => {
+    test(`Mastra handles ${prose ? "prose " : ""}${count} question(s) on ${abort ? "abort" : cancel ? "cancel" : "reply"}`, async () => {
       let calls = 0;
       let prompt = "";
       const cardSteps: boolean[] = [];
       const model = new MockLanguageModelV4({
         doStream: async (options) => {
-          const ask = calls++ < (sequential ? count : 1);
+          const ask = calls++ < (sequential ? count : 1) && (!prose || calls === 1);
+          const delta =
+            prose && calls === 2
+              ? "你希望有哪些额外要求？"
+              : prose && calls === 3
+                ? "请从以下三个维度中选择一个：\n1. **【景观】**：山景\n2. **【活动】**：徒步\n3. **【环境】**：海滩\n你可以直接告诉我你的选择。"
+                : "finished";
           prompt = JSON.stringify(options.prompt);
           cardSteps.push(
             prompt.includes("call question again") &&
@@ -184,7 +211,8 @@ describe("question tool", () => {
                     }))
                   : [
                       { type: "text-start", id: "t" },
-                      { type: "text-delta", id: "t", delta: "finished" },
+                      { type: "text-delta", id: "t", delta: delta.slice(0, 4) },
+                      { type: "text-delta", id: "t", delta: delta.slice(4) },
                       { type: "text-end", id: "t" },
                     ]),
                 {
@@ -212,7 +240,7 @@ describe("question tool", () => {
           canDelegate: false,
           explicitSkillPrompt: null,
         }),
-        model,
+        model: withQuestionFollowups(model, () => deadline.touch()),
         tools: { question: questionTool },
       });
       const mastra = new Mastra({ agents: { agent }, storage: new InMemoryStore({ id: "test" }) });
@@ -237,6 +265,7 @@ describe("question tool", () => {
         const id = gate.listForms(SESSION_ID)[0]!.id;
         if (abort) controller.abort();
         else if (cancel) gate.cancel(SESSION_ID, id);
+        else if (prose && forms === 3) gate.reply(SESSION_ID, id, { q0: "**【活动】**" });
         else if (sequential && forms === 2) gate.reply(SESSION_ID, id, { q0: "适配移动端" });
         else gate.reply(SESSION_ID, id, { q0: "做全新原型", q1: ["导航"] });
       });
@@ -267,6 +296,7 @@ describe("question tool", () => {
         if (sequential) {
           expect(cardSteps).toEqual([true, true, true, true]);
           expect(prompt).toContain("适配移动端");
+          if (prose) expect(prompt).toContain("**【活动】**");
         }
         expect(adapter.fullText).toBe("finished");
         expect(calls).toBe(sequential ? count + 1 : 2);

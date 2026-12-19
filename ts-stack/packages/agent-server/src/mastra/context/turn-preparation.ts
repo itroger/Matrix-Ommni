@@ -11,6 +11,7 @@ import type { TurnDeadline } from "../../engines/turn-deadline.ts";
 import type { CodingExecutor } from "../../opencode/execution/coding-executor.ts";
 import { buildUserContentWithAttachments } from "../adapters/message-adapter.ts";
 import type { MatrixChatAgent } from "../agents/chat-agent.ts";
+import { withQuestionFollowups } from "../tools/question-followup.ts";
 import {
   buildPreparedTurnTools,
   type TurnToolBuildDeps,
@@ -200,7 +201,12 @@ export async function prepareMastraTurn(args: {
   const requestContext = createTurnRequestContext({
     sessionId: session.id,
     modelTier: tier,
-    resolved: resolvedWithProfile,
+    resolved: tools.question
+      ? {
+          ...resolvedWithProfile,
+          model: withQuestionFollowups(resolved.model, () => deadline.touch()),
+        }
+      : resolvedWithProfile,
     instructions,
     pupAutoImage,
     enableTools: !pupAutoImage,

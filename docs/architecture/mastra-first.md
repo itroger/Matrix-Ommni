@@ -9,6 +9,8 @@
 
 Chat 和 Code 的 `question` 工具通过 Mastra 的 `context.agent.suspend()` 挂起。Matrix 收到 `tool-call-suspended` 后发送表单，校验会话和答案，再按 `runId` 和 `toolCallId` 调用 `resumeStream()`。取消或超时会恢复并返回工具错误，终止回合则停止恢复。待答卡片由进程内的 `QuestionGate` 管理，支持客户端重连，服务重启后无法继续提交旧卡片。`question-` 前缀保留给本地表单，禁用 OpenCode 时只列出本地表单，远程提交和取消返回 503。
 
+部分模型在卡片提交后仍会以普通文本列出选项。仅当最后一条工具消息包含已回答的 `question` 且允许自动调用该工具时，Matrix 通过 AI SDK 流中间件暂存短回复，将明确的追问转换为经原有 schema 校验的 `question` 调用，后续挂起和恢复仍由 Mastra 执行。原生工具调用、取消、超长或无法识别的回复按原流处理。上游模型能稳定连续调用后可移除此兼容逻辑，回归用例见 [question-form.test.ts](../../ts-stack/packages/agent-server/tests/question-form.test.ts)。
+
 ## 原生能力与源码位置
 
 以下服务端路径相对 [agent-server/src](../../ts-stack/packages/agent-server/src/)，其他包位于 [ts-stack](../../ts-stack/)。
