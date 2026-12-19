@@ -160,9 +160,13 @@ public struct MatrixIOSWorkbenchView: View {
             NavigationStack {
                 Form {
                     ForEach(request.fields.filter { $0.hidden != true }, id: \.key) { field in
-                        Section(field.title ?? field.key) {
-                            if let description = field.description { Text(description).foregroundStyle(.secondary) }
+                        Section {
+                            if let description = field.description {
+                                Text(AttributedString(formLabel: description)).foregroundStyle(.secondary)
+                            }
                             control(field)
+                        } header: {
+                            Text(AttributedString(formLabel: field.title ?? field.key))
                         }
                     }
                     if let error { Text(error).foregroundStyle(.red) }
@@ -199,7 +203,11 @@ public struct MatrixIOSWorkbenchView: View {
                             draft.set(.list(selected ? values.filter { $0 != option.value } : values + [option.value]), for: key)
                         } else { draft.set(.text(option.value), for: key) }
                     } label: {
-                        Label(option.label, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                        Label {
+                            Text(AttributedString(formLabel: option.label))
+                        } icon: {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        }
                     }
                 }
             } else {
@@ -643,4 +651,5 @@ public struct MatrixIOSWorkbenchView: View {
         .padding(20)
     }
 }
+
 #endif

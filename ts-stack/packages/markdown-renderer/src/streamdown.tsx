@@ -1,3 +1,5 @@
+import { parseInlineMarkdown } from "./inline.ts";
+import { createCjkPlugin } from "@streamdown/cjk";
 import { createCodePlugin } from "@streamdown/code";
 import { createMathPlugin } from "@streamdown/math";
 import type { MermaidConfig, MermaidInstance } from "@streamdown/mermaid";
@@ -67,6 +69,10 @@ export const STREAMDOWN_SHIKI_THEME: ["github-light", "github-dark"] = [
 ];
 
 export const STREAMDOWN_PLUGINS: NonNullable<ComponentProps<typeof Streamdown>["plugins"]> = {
+  // CJK emphasis handling: CommonMark treats `倾向于**“户外”**，` as literal
+  // asterisks because `**` is adjacent to CJK punctuation on both sides.
+  // remark-cjk-friendly restores the expected bold/italic parsing.
+  cjk: createCjkPlugin(),
   code: createCodePlugin({
     themes: STREAMDOWN_SHIKI_THEME,
   }),
@@ -230,6 +236,31 @@ export function reasoningTail(text: string): string {
     .filter(Boolean);
   return (lines[lines.length - 1] ?? "").replace(/^[#>*\-\s]+/, "").slice(0, 160);
 }
+
+export const InlineMarkdown = memo(function InlineMarkdown({
+  text,
+  className,
+  block = false,
+}: {
+  text: string;
+  className?: string;
+  /** Render as a block so sibling labels/descriptions stack vertically. */
+  block?: boolean;
+}) {
+  return (
+    <span className={["inline-markdown", block && "inline-markdown-block", className].filter(Boolean).join(" ")}>
+      {parseInlineMarkdown(text).map((segment, index) => {
+        const content = segment.code ? <code>{segment.text}</code> : segment.text;
+        const styled = segment.italic ? <em>{content}</em> : content;
+        return segment.bold ? (
+          <strong key={index} data-streamdown="strong">{styled}</strong>
+        ) : (
+          <span key={index}>{styled}</span>
+        );
+      })}
+    </span>
+  );
+});
 
 /** Compact, non-animated markdown renderer for reasoning text (memoized to skip re-parse on sibling deltas). */
 export const ReasoningMarkdown = memo(function ReasoningMarkdown({ text }: { text: string }) {

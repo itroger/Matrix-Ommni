@@ -1,4 +1,4 @@
-import { ChatIcon, CheckIcon, XIcon } from "@matrix-agent/markdown-renderer";
+import { ChatIcon, CheckIcon, InlineMarkdown, XIcon } from "@matrix-agent/markdown-renderer";
 import type { FormField, FormRequest } from "@matrix-agent/shared-types";
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/cn.ts";
@@ -72,19 +72,23 @@ function OptionRow({
       >
         {selected && <CheckIcon className="h-2.5 w-2.5" />}
       </span>
-      <span className="min-w-0 flex-1">
-        <span
+      <div className="min-w-0 flex-1">
+        <InlineMarkdown
+          text={label}
+          block
           className={cn(
-            "block text-[13px] leading-5",
+            "text-[13px] leading-5",
             selected ? "font-medium text-ink" : "text-ink-muted",
           )}
-        >
-          {label}
-        </span>
+        />
         {description && (
-          <span className="mt-0.5 block text-xs leading-5 text-ink-dim">{description}</span>
+          <InlineMarkdown
+            text={description}
+            block
+            className="mt-0.5 text-xs leading-5 text-ink-dim"
+          />
         )}
-      </span>
+      </div>
     </button>
   );
 }
@@ -138,7 +142,10 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[14px] font-semibold leading-5 text-ink">{form.title}</h3>
+            <InlineMarkdown
+              text={form.title}
+              className="text-[14px] font-semibold leading-5 text-ink"
+            />
             <span className="rounded-full border border-amber/30 bg-amber/10 px-2 py-0.5 font-mono text-[10px] text-amber">
               {visibleFields.length} 项待填写
             </span>
@@ -164,13 +171,17 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                 <span className="shrink-0 font-mono text-[11px] text-ink-dim">
                   {String(index + 1).padStart(2, "0")}
                 </span>
-                <span className="font-medium leading-5">
-                  {label}
+                <div className="font-medium leading-5">
+                  <InlineMarkdown text={label} />
                   {field.required && <span className="ml-0.5 text-crimson">*</span>}
-                </span>
+                </div>
               </div>
               {field.description && (
-                <p className="pl-0 text-xs leading-5 text-ink-dim sm:pl-7">{field.description}</p>
+                <InlineMarkdown
+                  text={field.description}
+                  block
+                  className="pl-0 text-xs leading-5 text-ink-dim sm:pl-7"
+                />
               )}
 
               <div className="pl-0 sm:pl-7">

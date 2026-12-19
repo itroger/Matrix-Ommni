@@ -52,7 +52,7 @@ struct QuestionFormBanner: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(form.title)
+                        Text(AttributedString(formLabel: form.title))
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(palette.ink)
                         Text("\(visibleFields.count) 项待填写")
@@ -151,7 +151,7 @@ struct QuestionFormBanner: View {
                 Text(String(format: "%02d", index + 1))
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(palette.inkDim)
-                Text(label)
+                Text(AttributedString(formLabel: label))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(palette.ink)
                 if field.required == true {
@@ -160,7 +160,7 @@ struct QuestionFormBanner: View {
             }
 
             if let description = field.description, !description.isEmpty {
-                Text(description)
+                Text(AttributedString(formLabel: description))
                     .font(.system(size: 11))
                     .foregroundStyle(palette.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -284,13 +284,13 @@ struct QuestionFormBanner: View {
                 .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(option.label)
+                    Text(AttributedString(formLabel: option.label))
                         .font(.system(size: 12.5, weight: selected ? .medium : .regular))
                         .foregroundStyle(selected ? palette.ink : palette.inkMuted)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     if let description = option.description, !description.isEmpty {
-                        Text(description)
+                        Text(AttributedString(formLabel: description))
                             .font(.system(size: 11))
                             .foregroundStyle(palette.inkDim)
                             .fixedSize(horizontal: false, vertical: true)

@@ -1,3 +1,4 @@
+import { parseInlineMarkdown } from "@matrix-agent/markdown-renderer/inline";
 import type { FormField, FormRequest } from "@matrix-agent/shared-types";
 import type { KeyBinding, TextareaRenderable } from "@opentui/core";
 import { useKeyboard } from "@opentui/solid";
@@ -59,6 +60,23 @@ function fieldOptions(field: FormField): FieldOption[] {
   }));
 }
 
+function InlineMarkdownText(props: { text: string; fg?: string; bold?: boolean }) {
+  return (
+    <For each={parseInlineMarkdown(props.text)}>
+      {(segment) => (
+        <Tone
+          fg={props.fg}
+          bold={props.bold || segment.bold}
+          italic={segment.italic}
+          underline={segment.code}
+        >
+          {segment.text}
+        </Tone>
+      )}
+    </For>
+  );
+}
+
 /** Single-line answer input; owns textarea focus while mounted. */
 function TextFieldInput(props: { field: FormField; onSubmit: (text: string) => void }) {
   const app = useApp();
@@ -115,14 +133,14 @@ function FieldEditor(props: {
     <box flexDirection="column" gap={1}>
       <box flexDirection="column">
         <text fg={t().textBright} wrapMode="word">
-          <b>{props.field.title ?? props.field.key}</b>
+          <InlineMarkdownText text={props.field.title ?? props.field.key} bold />
           <Show when={props.field.required}>
             <Tone fg={t().error}> *</Tone>
           </Show>
         </text>
         <Show when={props.field.description}>
           <text fg={t().textMuted} wrapMode="word">
-            {props.field.description}
+            <InlineMarkdownText text={props.field.description ?? ""} />
           </text>
         </Show>
       </box>
@@ -161,9 +179,10 @@ function FieldEditor(props: {
                         : checked()
                           ? "● "
                           : "○ "}
-                      {option.label}
+                      <InlineMarkdownText text={option.label} />
                       <Show when={option.description}>
-                        <Tone fg={t().textDim}> · {option.description}</Tone>
+                        <Tone fg={t().textDim}> · </Tone>
+                        <InlineMarkdownText text={option.description ?? ""} fg={t().textDim} />
                       </Show>
                     </text>
                   </box>
@@ -351,8 +370,9 @@ export function FormPrompt(props: { form: FormRequest; queueCount: number }) {
     >
       <box width="100%" flexDirection="row" justifyContent="space-between">
         <text fg={t().warning} wrapMode="none" truncate={true}>
-          <b>? Question</b>
-          <Tone fg={t().textMuted}> · {props.form.title}</Tone>
+          <Tone bold={true}>? Question</Tone>
+          <Tone fg={t().textMuted}> · </Tone>
+          <InlineMarkdownText text={props.form.title} fg={t().textMuted} />
         </text>
         <text fg={t().textDim} wrapMode="none" flexShrink={0}>
           <Show when={props.queueCount > 1}>{props.queueCount} pending · </Show>

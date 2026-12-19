@@ -3,6 +3,7 @@ import { useState } from "react";
 import { cn } from "./components.tsx";
 import { ChatIcon, CheckIcon, ChevronIcon, XIcon } from "./icons.tsx";
 import { answerAtoms, resultText } from "./question-answers.ts";
+import { InlineMarkdown } from "./streamdown.tsx";
 
 /** Minimal tool shape shared by persisted parts and live tool calls. */
 type ToolPart = Pick<Extract<TranscriptPart, { kind: "tool" }>, "args" | "result" | "status">;
@@ -352,29 +353,29 @@ export function QuestionCard({ part }: { part: ToolPart }) {
       </button>
 
       {!open && collapsedSummary && (
-        <div className="px-4 pb-2.5 pl-9 text-xs leading-5 text-ink-dim">
-          <span className="line-clamp-1">{collapsedSummary}</span>
+        <div className="line-clamp-1 px-4 pb-2.5 pl-9 text-xs leading-5 text-ink-dim">
+          <InlineMarkdown text={collapsedSummary} />
         </div>
       )}
 
       {open && (
         <div className="space-y-4 px-4 py-3.5">
           {keyedQuestions.map(({ key, item: q }, qi) => (
-            <div
-              key={key}
-              className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}
-            >
+            <div key={key} className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}>
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 {q.header && (
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-terracotta">
-                    {q.header}
-                  </span>
+                  <InlineMarkdown
+                    text={q.header}
+                    className="text-[11px] font-semibold uppercase tracking-wide text-terracotta"
+                  />
                 )}
                 {q.multiple && <span className="text-[11px] text-ink-dim">可多选</span>}
               </div>
-              <div className="mt-0.5 text-[14.5px] font-medium leading-6 text-ink">
-                {q.question}
-              </div>
+              <InlineMarkdown
+                text={q.question}
+                block
+                className="mt-0.5 text-[14.5px] font-medium leading-6 text-ink"
+              />
 
               {q.options.length > 0 && (
                 <ul className="mt-2.5 space-y-1.5">
@@ -393,21 +394,23 @@ export function QuestionCard({ part }: { part: ToolPart }) {
                         )}
                       >
                         <QuestionStatusIcon selected={chosen} multiple={Boolean(q.multiple)} />
-                        <span className="min-w-0 flex-1">
-                          <span
+                        <div className="min-w-0 flex-1">
+                          <InlineMarkdown
+                            text={opt.label}
+                            block
                             className={cn(
-                              "block text-[13px] leading-5",
+                              "text-[13px] leading-5",
                               chosen ? "font-medium text-ink" : "text-ink-muted",
                             )}
-                          >
-                            {opt.label}
-                          </span>
+                          />
                           {opt.description && (
-                            <span className="mt-0.5 block text-xs leading-5 text-ink-dim">
-                              {opt.description}
-                            </span>
+                            <InlineMarkdown
+                              text={opt.description}
+                              block
+                              className="mt-0.5 text-xs leading-5 text-ink-dim"
+                            />
                           )}
-                        </span>
+                        </div>
                       </li>
                     );
                   })}

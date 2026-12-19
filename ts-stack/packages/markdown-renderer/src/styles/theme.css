@@ -346,6 +346,10 @@ html[data-translucent="true"] body {
   color: var(--cl-heading);
 }
 
+.inline-markdown-block {
+  display: block;
+}
+
 /* Reasoning: same markdown structure, quieter and denser than the answer */
 .claude-streamdown.reasoning-md {
   color: var(--cl-ink-muted);

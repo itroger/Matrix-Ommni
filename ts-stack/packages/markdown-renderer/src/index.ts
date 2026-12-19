@@ -56,6 +56,7 @@ export { formatLiveDuration, LiveDuration, useNow } from "./live-duration.tsx";
 export { PartsTimeline } from "./parts-timeline.tsx";
 export { answerAtoms, resultText } from "./question-answers.ts";
 export {
+  InlineMarkdown,
   MarkdownBlock,
   ReasoningMarkdown,
   reasoningTail,
