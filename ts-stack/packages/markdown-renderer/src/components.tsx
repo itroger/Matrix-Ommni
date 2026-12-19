@@ -338,7 +338,7 @@ export function ReasoningBlock({
   const trimmed = text.trim();
 
   return (
-    <div className="mb-3">
+    <div className="my-3">
       {/* Codex-style trace line: a quiet single row with a leading chevron,
           no pill border, so reasoning stays secondary to the answer. */}
       <div className="flex items-center gap-1.5">
@@ -679,7 +679,7 @@ export function ActivityGroup({
       {/* Chain of thought lives inside the "已工作" fold: collapsed with the
           group, revealed as indented trace notes when expanded. */}
       {expanded && reasoningParts.length > 0 && (
-        <div className="ml-1.5 mt-1 space-y-3 border-l border-border/70 pl-3.5">
+        <div className="ml-1.5 mt-3 space-y-3 border-l border-border/70 pl-3.5">
           {reasoningParts.map((part) => (
             <div key={part.partId} className="min-w-0">
               <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-ink-dim/75">

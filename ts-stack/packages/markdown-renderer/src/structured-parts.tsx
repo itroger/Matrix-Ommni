@@ -246,7 +246,7 @@ function QuestionStatusIcon({ selected, multiple }: { selected: boolean; multipl
   return (
     <span
       className={cn(
-        "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border transition-colors",
+        "mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center border transition-colors",
         multiple ? "rounded-[5px]" : "rounded-full",
         // Mirrors the answerable card's selection mark, just read-only now.
         selected ? "border-terracotta bg-terracotta text-terracotta-fg" : "border-border-strong",
@@ -304,12 +304,8 @@ export function QuestionCard({ part }: { part: ToolPart }) {
   return (
     <div
       className={cn(
-        "mb-3 overflow-hidden rounded-2xl border",
-        running
-          ? "border-terracotta/40 bg-terracotta/[0.035]"
-          : failed
-            ? "border-crimson/35 bg-crimson/[0.04]"
-            : "border-border bg-surface/75",
+        "mb-3 overflow-hidden rounded-2xl border bg-surface/75",
+        failed ? "border-crimson/35" : "border-border",
       )}
     >
       <button
@@ -317,8 +313,8 @@ export function QuestionCard({ part }: { part: ToolPart }) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className={cn(
-          "flex w-full items-center gap-2.5 px-4 py-2.5 text-left cursor-pointer transition-colors hover:bg-surface-hover/40",
-          open && "border-b border-border/60",
+          "flex w-full items-center gap-2 px-4 py-3 text-left cursor-pointer transition-colors hover:bg-surface-hover/40",
+          open && "border-b border-border/70",
         )}
       >
         <ChevronIcon
@@ -327,19 +323,22 @@ export function QuestionCard({ part }: { part: ToolPart }) {
             open && "rotate-90",
           )}
         />
+        <ChatIcon
+          className={cn(
+            "h-3.5 w-3.5 shrink-0",
+            running ? "text-terracotta" : failed ? "text-crimson" : "text-ink-dim",
+          )}
+        />
         <span
           className={cn(
-            "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg",
-            running ? "bg-terracotta/15 text-terracotta" : "bg-surface-active text-ink-muted",
+            "shrink-0 text-[13px] font-medium",
+            running ? "shimmer-text text-ink-muted" : "text-ink",
           )}
         >
-          <ChatIcon className="h-3.5 w-3.5" />
+          {title}
         </span>
-        <span className="text-[13px] font-semibold text-ink">{title}</span>
         {questions.length > 1 && (
-          <span className="rounded-full bg-surface-active/80 px-2 py-0.5 font-mono text-[10px] text-ink-dim">
-            {questions.length} 个问题
-          </span>
+          <span className="font-mono text-[10.5px] text-ink-dim">{questions.length} 个问题</span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-ink-dim">
           <span
@@ -353,7 +352,7 @@ export function QuestionCard({ part }: { part: ToolPart }) {
       </button>
 
       {!open && collapsedSummary && (
-        <div className="line-clamp-1 px-4 pb-2.5 pl-9 text-xs leading-5 text-ink-dim">
+        <div className="line-clamp-1 px-4 pb-2.5 pl-[3.625rem] text-xs leading-5 text-ink-dim">
           <InlineMarkdown text={collapsedSummary} />
         </div>
       )}
@@ -361,12 +360,12 @@ export function QuestionCard({ part }: { part: ToolPart }) {
       {open && (
         <div className="space-y-4 px-4 py-3.5">
           {keyedQuestions.map(({ key, item: q }, qi) => (
-            <div key={key} className={cn(qi > 0 && "border-t border-border/50 pt-3.5")}>
+            <div key={key} className={cn(qi > 0 && "border-t border-border/60 pt-3.5")}>
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 {q.header && (
                   <InlineMarkdown
                     text={q.header}
-                    className="text-[11px] font-semibold uppercase tracking-wide text-terracotta"
+                    className="text-[11px] font-medium tracking-wide text-ink-dim"
                   />
                 )}
                 {q.multiple && <span className="text-[11px] text-ink-dim">可多选</span>}
@@ -374,22 +373,20 @@ export function QuestionCard({ part }: { part: ToolPart }) {
               <InlineMarkdown
                 text={q.question}
                 block
-                className="mt-0.5 text-[14.5px] font-medium leading-6 text-ink"
+                className="mt-0.5 text-sm font-medium leading-5 text-ink"
               />
 
               {q.options.length > 0 && (
-                <ul className="mt-2.5 space-y-1.5">
+                <ul className="mt-2 flex flex-col gap-0.5">
                   {q.options.map((opt) => {
                     const chosen = answered && atoms.has(opt.label);
                     return (
                       <li
                         key={opt.label}
                         className={cn(
-                          "flex items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors",
+                          "flex items-start gap-2.5 rounded-xl px-2.5 py-2 transition-colors",
                           // Same selected look as the answerable card, read-only.
-                          chosen
-                            ? "border-terracotta/55 bg-terracotta/[0.07]"
-                            : "border-border/70 bg-surface/60",
+                          chosen && "bg-surface-active/75",
                           answered && !chosen && "opacity-55",
                         )}
                       >
@@ -420,12 +417,12 @@ export function QuestionCard({ part }: { part: ToolPart }) {
           ))}
 
           {running && (
-            <div className="rounded-xl border border-dashed border-terracotta/35 bg-terracotta/[0.04] px-3 py-2 text-xs leading-5 text-ink-muted">
+            <div className="rounded-xl bg-surface-hover/60 px-3 py-2 text-xs leading-5 text-ink-muted">
               该提问尚未作答。若下方没有作答卡片，刷新页面即可恢复作答。
             </div>
           )}
           {freeAnswer && (
-            <div className="rounded-xl bg-canvas/80 px-3 py-2 text-xs leading-relaxed text-ink-muted">
+            <div className="rounded-xl bg-surface-hover/60 px-3 py-2 text-xs leading-relaxed text-ink-muted">
               <span className="mr-1.5 font-medium text-ink-dim">回答</span>
               {freeAnswer}
             </div>

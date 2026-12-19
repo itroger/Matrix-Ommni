@@ -43,51 +43,42 @@ struct QuestionFormBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Header
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 9) {
                 Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.amber)
-                    .frame(width: 26, height: 26, alignment: .center)
-                    .background(palette.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.inkDim)
+                    .padding(.top, 2)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(AttributedString(formLabel: form.title))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(palette.ink)
-                        Text("\(visibleFields.count) 项待填写")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(palette.amber)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(palette.amber.opacity(0.1), in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.amber.opacity(0.3), lineWidth: 1))
-                    }
-                    Text("请完成以下内容，Agent 将继续执行。")
-                        .font(.system(size: 11.5))
+                HStack(spacing: 8) {
+                    Text(AttributedString(formLabel: form.title))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(palette.ink)
+                    Text("\(visibleFields.count) 项待填写")
+                        .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(palette.inkDim)
                 }
                 Spacer(minLength: 6)
-                PulsingDot(color: palette.amber)
+                Circle()
+                    .fill(palette.terracotta)
+                    .frame(width: 6, height: 6)
+                    .padding(.top, 5)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(palette.amber.opacity(0.06))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .overlay(alignment: .bottom) {
                 Rectangle()
-                    .fill(palette.border.opacity(0.6))
+                    .fill(palette.border.opacity(0.7))
                     .frame(height: 1)
-                    .padding(.horizontal, 14)
             }
 
             // Fields
             ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    ForEach(Array(visibleFields.enumerated()), id: \.element.key) { index, field in
-                        formFieldView(field, index: index)
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(visibleFields, id: \.key) { field in
+                        formFieldView(field)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
             .frame(maxHeight: 320)
@@ -127,14 +118,18 @@ struct QuestionFormBanner: View {
                 }
                 .buttonStyle(.wideHitPlain)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(palette.sidebar.opacity(0.4))
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(palette.border.opacity(0.7))
+                    .frame(height: 1)
+            }
         }
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(palette.amber.opacity(0.4), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(palette.border, lineWidth: 1)
         )
         .frame(maxWidth: 700)
         .onAppear(perform: resetValues)
@@ -144,15 +139,12 @@ struct QuestionFormBanner: View {
     // MARK: Fields
 
     @ViewBuilder
-    private func formFieldView(_ field: FormField, index: Int) -> some View {
+    private func formFieldView(_ field: FormField) -> some View {
         let label = field.title ?? field.key
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(String(format: "%02d", index + 1))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(palette.inkDim)
                 Text(AttributedString(formLabel: label))
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(palette.ink)
                 if field.required == true {
                     Text("*").foregroundStyle(palette.crimson)
@@ -161,7 +153,7 @@ struct QuestionFormBanner: View {
 
             if let description = field.description, !description.isEmpty {
                 Text(AttributedString(formLabel: description))
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(palette.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -239,7 +231,6 @@ struct QuestionFormBanner: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.border, lineWidth: 1))
             }
         }
-        .padding(.leading, 22)
     }
 
     private func optionRow(
@@ -285,8 +276,8 @@ struct QuestionFormBanner: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(AttributedString(formLabel: option.label))
-                        .font(.system(size: 12.5, weight: selected ? .medium : .regular))
-                        .foregroundStyle(selected ? palette.ink : palette.inkMuted)
+                        .font(.system(size: 13, weight: selected ? .medium : .regular))
+                        .foregroundStyle(palette.ink)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     if let description = option.description, !description.isEmpty {
@@ -301,15 +292,8 @@ struct QuestionFormBanner: View {
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                selected ? palette.terracotta.opacity(0.07) : palette.canvas.opacity(0.7),
+                selected ? palette.surfaceActive.opacity(0.8) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 10)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(
-                        selected ? palette.terracotta.opacity(0.55) : palette.border,
-                        lineWidth: 1
-                    )
             )
             .contentShape(Rectangle())
         }
@@ -345,20 +329,5 @@ struct QuestionFormBanner: View {
             get: { draft.numberText(key) },
             set: { draft.setNumberText($0, for: key) }
         )
-    }
-}
-
-/// A single pulsing status dot (banner pending indicator).
-private struct PulsingDot: View {
-    let color: Color
-    @State private var animating = false
-
-    var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 6, height: 6)
-            .opacity(animating ? 1.0 : 0.35)
-            .animation(.easeInOut(duration: 0.9).repeatForever(), value: animating)
-            .onAppear { animating = true }
     }
 }

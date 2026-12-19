@@ -57,15 +57,13 @@ function OptionRow({
       aria-checked={selected}
       onClick={onClick}
       className={cn(
-        "flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer",
-        selected
-          ? "border-terracotta/55 bg-terracotta/[0.07]"
-          : "border-border bg-canvas/70 hover:border-border-strong hover:bg-surface-hover/60",
+        "flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
+        selected ? "bg-surface-active/80" : "hover:bg-surface-hover/70",
       )}
     >
       <span
         className={cn(
-          "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border transition-colors",
+          "mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center border transition-colors",
           multiple ? "rounded-[5px]" : "rounded-full",
           selected ? "border-terracotta bg-terracotta text-terracotta-fg" : "border-border-strong",
         )}
@@ -76,10 +74,7 @@ function OptionRow({
         <InlineMarkdown
           text={label}
           block
-          className={cn(
-            "text-[13px] leading-5",
-            selected ? "font-medium text-ink" : "text-ink-muted",
-          )}
+          className={cn("text-[13px] leading-5 text-ink", selected && "font-medium")}
         />
         {description && (
           <InlineMarkdown
@@ -134,32 +129,22 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
   };
 
   return (
-    <div className="w-full overflow-hidden rounded-2xl border border-amber/40 bg-surface">
+    <div className="w-full overflow-hidden rounded-2xl border border-border bg-surface">
       {/* Header */}
-      <div className="flex items-start gap-3 border-b border-border/60 bg-amber/[0.06] px-4 py-3">
-        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber/15 text-amber">
-          <ChatIcon className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <InlineMarkdown
-              text={form.title}
-              className="text-[14px] font-semibold leading-5 text-ink"
-            />
-            <span className="rounded-full border border-amber/30 bg-amber/10 px-2 py-0.5 font-mono text-[10px] text-amber">
-              {visibleFields.length} 项待填写
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs leading-5 text-ink-dim">
-            请完成以下内容，Agent 将继续执行。
-          </p>
+      <div className="flex items-start gap-2.5 border-b border-border/70 px-4 py-3">
+        <ChatIcon className="mt-0.5 h-4 w-4 shrink-0 text-ink-dim" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <InlineMarkdown text={form.title} className="text-sm font-medium leading-5 text-ink" />
+          <span className="font-mono text-[10.5px] text-ink-dim">
+            {visibleFields.length} 项待填写
+          </span>
         </div>
-        <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber" />
+        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-terracotta" />
       </div>
 
       {/* Fields */}
-      <div className="max-h-[52vh] space-y-4 overflow-y-auto overscroll-contain px-4 py-3.5">
-        {visibleFields.map((field, index) => {
+      <div className="max-h-[52vh] space-y-4 overflow-y-auto overscroll-contain px-4 py-3">
+        {visibleFields.map((field) => {
           const label = field.title ?? field.key;
           const value = values[field.key];
           const options = field.options ?? [];
@@ -167,10 +152,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
             field.type === "external" ? safeExternalHref((field as { url?: string }).url) : null;
           return (
             <div key={field.key} className="flex flex-col gap-1.5">
-              <div className="flex items-baseline gap-1.5 text-[13px] text-ink">
-                <span className="shrink-0 font-mono text-[11px] text-ink-dim">
-                  {String(index + 1).padStart(2, "0")}
-                </span>
+              <div className="flex items-baseline gap-1 text-[13px] text-ink">
                 <div className="font-medium leading-5">
                   <InlineMarkdown text={label} />
                   {field.required && <span className="ml-0.5 text-crimson">*</span>}
@@ -180,11 +162,11 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                 <InlineMarkdown
                   text={field.description}
                   block
-                  className="pl-0 text-xs leading-5 text-ink-dim sm:pl-7"
+                  className="text-xs leading-5 text-ink-dim"
                 />
               )}
 
-              <div className="pl-0 sm:pl-7">
+              <div>
                 {field.type === "boolean" ? (
                   <button
                     type="button"
@@ -209,7 +191,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                     <span className="text-xs text-ink-muted">{value === true ? "是" : "否"}</span>
                   </button>
                 ) : field.type === "multiselect" ? (
-                  <div role="group" className="grid gap-1.5">
+                  <div role="group" className="grid gap-0.5">
                     {options.map((option) => {
                       const selected = Array.isArray(value) ? value : [];
                       const checked = selected.includes(option.value);
@@ -234,7 +216,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                     {options.length === 0 && <span className="text-xs text-ink-dim">无可选项</span>}
                   </div>
                 ) : options.length > 0 ? (
-                  <div role="radiogroup" aria-label={label} className="grid gap-1.5">
+                  <div role="radiogroup" aria-label={label} className="grid gap-0.5">
                     {options.map((option) => (
                       <OptionRow
                         key={option.value}
@@ -261,7 +243,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
                       href={externalHref}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className="inline-flex items-center gap-1.5 text-[13px] text-amber underline underline-offset-4"
+                      className="inline-flex items-center gap-1.5 px-2.5 text-[13px] text-terracotta underline underline-offset-4"
                     >
                       打开外部表单
                     </a>
@@ -292,7 +274,7 @@ export function FormBanner({ form, onReply, onCancel }: FormBannerProps) {
       </div>
 
       {/* Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-sidebar/40 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5 sm:flex-nowrap sm:gap-3">
         <div className="min-w-0 text-[11px] leading-5">
           {error ? (
             <span className="text-crimson">{error}</span>
