@@ -102,7 +102,7 @@ export function Workbench() {
 
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
   const cloudModel = wb.health?.services.cloud?.model;
-  const mlxReady = wb.health?.services.mlxLocal.ok ?? false;
+  const mlxHealth = wb.health?.services ?? null;
 
   const handleRecall = useCallback(
     async (index: number) => {
@@ -131,7 +131,7 @@ export function Workbench() {
       pendingApprovals: wb.pendingApprovals,
       cloudConfigured,
       cloudModel,
-      mlxReady,
+      mlxHealth,
       externalDraft,
       onSend: wb.sendMessage,
       onFindFiles: wb.findProjectFiles,
@@ -154,7 +154,7 @@ export function Workbench() {
       wb.pendingApprovals,
       cloudConfigured,
       cloudModel,
-      mlxReady,
+      mlxHealth,
       externalDraft,
       wb.sendMessage,
       wb.findProjectFiles,

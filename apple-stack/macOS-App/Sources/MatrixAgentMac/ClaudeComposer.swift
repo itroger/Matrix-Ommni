@@ -20,10 +20,6 @@ public struct ClaudeModelPickerButton: View {
         self.compact = compact
     }
 
-    private var mlxReady: Bool {
-        store.health?.services.mlxLocal.ok ?? false
-    }
-
     private var cloudReady: Bool {
         store.health?.services.cloud?.configured ?? false
     }
@@ -76,7 +72,7 @@ public struct ClaudeModelPickerButton: View {
                 modelId: model.id,
                 source: "MLX",
                 tint: palette.sage,
-                ready: mlxReady
+                ready: store.health?.services.isLocalMlxModelReady(model.id) ?? false
             )
         }
 

@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  isLocalMlxModelReady,
+  localMlxChannelLabel,
+  localMlxRuntimeState,
+} from "@matrix-agent/shared-types";
 import { FluxIcon, GemmaIcon, MuseIcon, modelBrandIcon } from "../src/components/icons.tsx";
 import { localModelLabel, resolveModelDisplay } from "../src/lib/models.ts";
 
@@ -45,5 +50,17 @@ describe("web model labels", () => {
 
   test("maps Muse models to the official Muse mark", () => {
     expect(modelBrandIcon("MLX", "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit")).toBe(MuseIcon);
+  });
+
+  test("shows MLX runtime and model readiness from the matching channel", () => {
+    const vlmOnly = {
+      mlxLocal: { ok: false, latencyMs: 0 },
+      mlxVlm: { ok: true, latencyMs: 1 },
+    };
+    const status = localMlxRuntimeState(vlmOnly);
+    expect(status.ready).toBe(true);
+    expect(localMlxChannelLabel(status)).toBe("VLM");
+    expect(isLocalMlxModelReady(vlmOnly, "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit")).toBe(true);
+    expect(isLocalMlxModelReady(vlmOnly, "mlx-community/gemma-4-12B-it-8bit")).toBe(false);
   });
 });

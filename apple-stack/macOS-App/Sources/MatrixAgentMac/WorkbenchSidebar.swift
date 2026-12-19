@@ -167,6 +167,18 @@ extension MainWorkbenchView {
         .background(palette.sidebar)
     }
 
+    private var mlxRuntimeText: String {
+        guard let services = store.health?.services, services.isMlxReady else { return "standby" }
+        return "online · \(services.mlxChannelLabel)"
+    }
+
+    private var mlxRuntimeDetail: String {
+        let services = store.health?.services
+        let local = services?.mlxLocalReady == true ? "online" : "standby"
+        let vlm = services?.mlxVlmReady == true ? "online" : "standby"
+        return "文本 (:8080) \(local) · VLM (:8083) \(vlm)"
+    }
+
     /// Floating panel shown above the runtime pulse icon on hover,
     /// mirroring the Web sidebar's runtime status popover.
     private var runtimeStatusPanel: some View {
@@ -195,9 +207,10 @@ extension MainWorkbenchView {
                 )
                 statusRow(
                     label: "MLX",
-                    color: store.health?.services.mlxLocal.ok == true ? palette.sage : palette.inkDim,
-                    text: store.health?.services.mlxLocal.ok == true ? "online" : "standby"
+                    color: store.health?.services.isMlxReady == true ? palette.sage : palette.inkDim,
+                    text: mlxRuntimeText
                 )
+                .help(mlxRuntimeDetail)
                 // Web parity: PG19 shows crimson when the database is down.
                 statusRow(
                     label: "PG19",

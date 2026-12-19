@@ -38,7 +38,7 @@ struct MatrixAgentMacApp: App {
             Divider()
             Text("连接状态：\(delegate.store.connectionState.rawValue)")
             if let health = delegate.store.health {
-                Text("MLX: \(health.services.mlxLocal.ok ? "online" : "offline") · OpenCode: \(health.services.opencodeV2.ok ? "online" : "offline")")
+                Text("MLX: \(health.services.isMlxReady ? "online" : "offline") · OpenCode: \(health.services.opencodeV2.ok ? "online" : "offline")")
             }
             Divider()
             Button("退出 Matrix Agent") {

@@ -7,6 +7,7 @@ import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/ma
 import type {
   ApprovalRequest,
   ChatAttachment,
+  LocalMlxHealthLike,
   ModelTier,
   OpenCodeCommandInfo,
   OpenCodeFsEntry,
@@ -14,7 +15,11 @@ import type {
   OpenCodeSkillInfo,
   WorkspaceListResponse,
 } from "@matrix-agent/shared-types";
-import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
+import {
+  DEFAULT_MLX_MODEL,
+  formatModelDisplayName,
+  isLocalMlxModelReady,
+} from "@matrix-agent/shared-types";
 import { useQuery } from "@tanstack/react-query";
 import { CodeXml, Image as ImageIcon, Paperclip } from "lucide-react";
 import {
@@ -36,11 +41,7 @@ import { localModelLabel, resolveModelDisplay } from "../../lib/models.ts";
 import { queryKeys } from "../../queries/keys.ts";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
 import { ArrowUpIcon, FolderIcon, MicIcon, PlusIcon, StopIcon } from "../icons.tsx";
-import {
-  composerPrimaryAction,
-  joinVoiceText,
-  LiveTpsText,
-} from "./composer/composer-utils.tsx";
+import { composerPrimaryAction, joinVoiceText, LiveTpsText } from "./composer/composer-utils.tsx";
 import { ModelSelector } from "./composer/ModelSelector.tsx";
 
 export interface ComposerProps {
@@ -58,7 +59,7 @@ export interface ComposerProps {
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   cloudModel?: string;
-  mlxReady?: boolean;
+  mlxHealth?: LocalMlxHealthLike | null;
   isRunning: boolean;
   disabled?: boolean;
   externalDraft?: { text: string; seq: number } | null;
@@ -104,7 +105,7 @@ export const Composer = memo(function Composer({
   modelLocked = false,
   cloudConfigured = false,
   cloudModel,
-  mlxReady = false,
+  mlxHealth = null,
   isRunning,
   disabled,
   externalDraft,
@@ -1045,7 +1046,7 @@ export const Composer = memo(function Composer({
         model.role === "primary"
           ? "本地大模型 · 推理更慢、占用更多统一内存"
           : "Apple Silicon 本地统一内存推理 · 隐私零外发",
-      ready: mlxReady,
+      ready: isLocalMlxModelReady(mlxHealth, model.id),
     })),
     ...cloudOptions,
   ];

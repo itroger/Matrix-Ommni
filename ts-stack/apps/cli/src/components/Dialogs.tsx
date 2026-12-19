@@ -1,5 +1,10 @@
 import type { ModelTier } from "@matrix-agent/shared-types";
-import { DEFAULT_MLX_MODEL, formatModelDisplayName } from "@matrix-agent/shared-types";
+import {
+  DEFAULT_MLX_MODEL,
+  formatModelDisplayName,
+  localMlxChannelLabel,
+  localMlxRuntimeState,
+} from "@matrix-agent/shared-types";
 import { createMemo, For, Match, Show, Switch } from "solid-js";
 import { BUILTIN_SLASH_COMMANDS } from "../commands.ts";
 import { useApp } from "../state/app-context.tsx";
@@ -273,13 +278,21 @@ function StatusDialog() {
           </Tone>
         </text>
         <text fg={t().textMuted}>
-          Local MLX (:8080):{" "}
-          <Tone fg={h()?.services.mlxLocal.ok ? t().success : t().warning}>
-            {h()?.services.mlxLocal.ok
-              ? `● Ready (${h()?.services.mlxLocal.latencyMs}ms)`
-              : "○ Not running"}
-          </Tone>{" "}
-          · Queue pending: {h()?.services.mlxQueue.pendingCount ?? 0}
+          Local MLX: {(() => {
+            const state = localMlxRuntimeState(h()?.services);
+            if (!state.ready) {
+              return <Tone fg={t().warning}>○ Not running</Tone>;
+            }
+            const channels = localMlxChannelLabel(state);
+            const latency = state.localReady
+              ? h()?.services.mlxLocal.latencyMs
+              : h()?.services.mlxVlm?.latencyMs;
+            return (
+              <Tone fg={t().success}>
+                {`● Ready (${channels}${latency !== undefined ? ` · ${latency}ms` : ""})`}
+              </Tone>
+            );
+          })()} · Queue pending: {h()?.services.mlxQueue.pendingCount ?? 0}
         </text>
 
         <box flexDirection="column" paddingTop={1}>

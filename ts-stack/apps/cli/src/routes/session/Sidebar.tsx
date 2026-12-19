@@ -1,6 +1,10 @@
 import os from "node:os";
 import path from "node:path";
-import type { CodeDiffPayload } from "@matrix-agent/shared-types";
+import {
+  type CodeDiffPayload,
+  localMlxChannelLabel,
+  localMlxRuntimeState,
+} from "@matrix-agent/shared-types";
 import { createMemo, For, Show } from "solid-js";
 import { Tone } from "../../components/Tone.tsx";
 import { useApp } from "../../state/app-context.tsx";
@@ -48,6 +52,7 @@ export function Sidebar(props: { overlay?: boolean }) {
   const t = () => app.theme();
   const h = () => app.health();
   const usage = () => app.contextUsage();
+  const mlx = () => localMlxRuntimeState(h()?.services);
 
   const bar = createMemo(() => buildProgressBar(usage().percent, 18));
   const barColor = createMemo(() => {
@@ -127,7 +132,7 @@ export function Sidebar(props: { overlay?: boolean }) {
             </text>
             <text fg={t().textDim} wrapMode="none">
               PG: {h()?.services.postgres.ok ? "ok" : "offline"} · MLX:{" "}
-              {h()?.services.mlxLocal.ok ? "ready" : "standby"}
+              {mlx().ready ? `ready (${localMlxChannelLabel(mlx())})` : "standby"}
             </text>
           </box>
 

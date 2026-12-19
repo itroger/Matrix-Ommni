@@ -1,6 +1,11 @@
 import type { ConnectionState } from "@matrix-agent/client-sdk";
 import { MatrixLogoIcon, PencilIcon } from "@matrix-agent/markdown-renderer";
-import type { OmniHealthStatus, Session } from "@matrix-agent/shared-types";
+import {
+  localMlxChannelLabel,
+  localMlxRuntimeState,
+  type OmniHealthStatus,
+  type Session,
+} from "@matrix-agent/shared-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
 import {
@@ -134,6 +139,9 @@ export function Sidebar({
       items: buckets.get(bucket)!,
     }));
   }, [sessions]);
+
+  const mlxStatus = localMlxRuntimeState(health?.services);
+  const mlxStatusDetail = `文本 (:8080) ${mlxStatus.localReady ? "online" : "standby"} · VLM (:8083) ${mlxStatus.vlmReady ? "online" : "standby"}`;
 
   const connDot =
     connectionState === "connected"
@@ -363,13 +371,13 @@ export function Sidebar({
                   <span
                     className={cn(
                       "h-1.5 w-1.5 rounded-full",
-                      health?.services.mlxLocal.ok ? "bg-sage" : "bg-ink-dim",
+                      mlxStatus.ready ? "bg-sage" : "bg-ink-dim",
                     )}
                   />
                   MLX
                 </span>
-                <span className="text-ink-dim">
-                  {health?.services.mlxLocal.ok ? "online" : "standby"}
+                <span className="text-ink-dim" title={mlxStatusDetail}>
+                  {mlxStatus.ready ? `online · ${localMlxChannelLabel(mlxStatus)}` : "standby"}
                 </span>
               </div>
               <div className="flex items-center justify-between">
