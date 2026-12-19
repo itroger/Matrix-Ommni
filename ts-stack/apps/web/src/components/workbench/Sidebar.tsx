@@ -44,20 +44,6 @@ function getTimeBucket(iso: string): TimeBucket {
   return "更早";
 }
 
-function formatRelativeTime(iso: string): string {
-  const ts = new Date(iso).getTime();
-  if (Number.isNaN(ts)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "刚刚";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay}d`;
-  return new Date(iso).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
-}
-
 const BUCKET_ORDER: TimeBucket[] = ["今天", "昨天", "过去 7 天", "更早"];
 
 export function Sidebar({
@@ -232,7 +218,6 @@ export function Sidebar({
                 <div className="flex flex-col gap-0.5">
                   {group.items.map((session) => {
                     const active = session.id === activeSessionId;
-                    const hasWorkspace = Boolean(session.workspacePath);
                     const isEditing = editingId === session.id;
                     const isMenuOpen = menuState?.session.id === session.id;
 
@@ -242,12 +227,6 @@ export function Sidebar({
                           key={session.id}
                           className="flex items-center gap-2 rounded-xl border border-terracotta/50 bg-surface px-2.5 py-1.5 ring-2 ring-terracotta/15"
                         >
-                          <span
-                            className={cn(
-                              "h-1.5 w-1.5 shrink-0 rounded-full",
-                              hasWorkspace ? "bg-amber" : "bg-terracotta",
-                            )}
-                          />
                           <input
                             ref={renameInputRef}
                             type="text"
@@ -294,30 +273,8 @@ export function Sidebar({
                             : "text-ink-muted hover:bg-surface-active/75 hover:text-ink",
                         )}
                       >
-                        <span
-                          className={cn(
-                            "h-1.5 w-1.5 shrink-0 rounded-full",
-                            hasWorkspace ? "bg-amber" : "bg-terracotta",
-                          )}
-                          title={hasWorkspace ? "项目对话" : "对话"}
-                        />
                         <span className="min-w-0 flex-1 truncate text-[13px]">
                           {session.title || session.id.slice(0, 8)}
-                        </span>
-
-                        {/* Relative time when idle, cross-faded to the ⋯ trigger
-                            on hover — opacity swap keeps the layout static. */}
-                        <span
-                          className={cn(
-                            "shrink-0 font-mono text-[10px] transition-opacity max-md:hidden",
-                            isMenuOpen
-                              ? "opacity-0"
-                              : active
-                                ? "text-ink-muted group-hover:opacity-0"
-                                : "text-ink-dim group-hover:opacity-0",
-                          )}
-                        >
-                          {formatRelativeTime(session.updatedAt || session.createdAt)}
                         </span>
 
                         <button

@@ -113,19 +113,4 @@ public enum HistoryBucket: String, CaseIterable, Sendable {
         }
         return .earlier
     }
-
-    public static func relativeTime(for iso: String) -> String {
-        guard let date = ISO8601.date(from: iso) else { return "" }
-        let sec = max(0, Int(Date().timeIntervalSince(date)))
-        if sec < 60 { return "刚刚" }
-        let min = sec / 60
-        if min < 60 { return "\(min)m" }
-        let hr = min / 60
-        if hr < 24 { return "\(hr)h" }
-        let day = hr / 24
-        if day < 7 { return "\(day)d" }
-        let df = DateFormatter()
-        df.dateFormat = "M/d"
-        return df.string(from: date)
-    }
 }

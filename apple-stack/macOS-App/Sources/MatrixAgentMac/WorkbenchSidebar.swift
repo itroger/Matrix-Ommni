@@ -293,16 +293,12 @@ extension MainWorkbenchView {
     private func sessionRow(_ session: Session) -> some View {
         let active = store.activeSession?.id == session.id
         let hovered = hoveredSessionId == session.id
-        let isCode = session.mode == .code
 
         return Button {
             Task { await store.selectSession(session.id) }
         } label: {
             HStack(spacing: 7) {
                 HStack(spacing: 8) {
-                    Circle()
-                        .fill(isCode ? palette.amber : palette.terracotta)
-                        .frame(width: 6, height: 6)
                     Text(session.title.isEmpty ? String(session.id.prefix(8)) : session.title)
                         .font(.system(size: 13, weight: active ? .medium : .regular))
                         .foregroundStyle(active ? palette.ink : palette.inkMuted)
@@ -310,48 +306,33 @@ extension MainWorkbenchView {
                     Spacer(minLength: 4)
                 }
 
-                // The ⋯ menu and the relative time cross-fade in a fixed slot so
-                // hovering never changes the row's height (no list jitter, same
-                // fix as the Web sidebar).
-                ZStack {
-                    if active {
-                        Text(
-                            HistoryBucket.relativeTime(
-                                for: session.updatedAt.isEmpty ? session.createdAt : session.updatedAt
-                            )
-                        )
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(palette.inkDim)
-                        .opacity(hovered ? 0 : 1)
-                    }
-
-                    Menu {
-                        Button {
-                            renamingSession = session
-                            renameText = session.title
-                        } label: {
-                            Label("重命名", systemImage: "pencil")
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            deleteTarget = session
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
+                // Fixed slot so hovering never changes the row's height
+                // (no list jitter, same fix as the Web sidebar).
+                Menu {
+                    Button {
+                        renamingSession = session
+                        renameText = session.title
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.inkMuted)
-                            .frame(width: 22, height: 22)
-                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
+                        Label("重命名", systemImage: "pencil")
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .frame(width: 22)
-                    .opacity(hovered ? 1 : 0)
-                    .disabled(!hovered)
+                    Divider()
+                    Button(role: .destructive) {
+                        deleteTarget = session
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 22, height: 22)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .frame(width: 24)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 22)
+                .opacity(hovered ? 1 : 0)
+                .disabled(!hovered)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
