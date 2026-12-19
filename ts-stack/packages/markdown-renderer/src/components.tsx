@@ -9,7 +9,16 @@
 import type { ActivityPart, RunPhase } from "@matrix-agent/shared-types";
 import { summarizeActivity } from "@matrix-agent/shared-types";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { CheckIcon, ChevronIcon, CopyIcon, MatrixLogoIcon, TerminalIcon } from "./icons.tsx";
+import {
+  CheckIcon,
+  ChevronIcon,
+  CopyIcon,
+  FileIcon,
+  MatrixLogoIcon,
+  PencilIcon,
+  SearchIcon,
+  TerminalIcon,
+} from "./icons.tsx";
 import { LiveDuration } from "./live-duration.tsx";
 import { ReasoningMarkdown, reasoningTail } from "./streamdown.tsx";
 
@@ -30,6 +39,23 @@ export interface ToolLike {
   result?: unknown;
   startedAtMs?: number;
   completedAtMs?: number;
+  /** ISO timestamps carried by persisted transcript parts. */
+  startedAt?: string;
+  completedAt?: string;
+}
+
+function toolStartedAtMs(tool: ToolLike): number | undefined {
+  if (tool.startedAtMs !== undefined) return tool.startedAtMs;
+  if (!tool.startedAt) return undefined;
+  const parsed = Date.parse(tool.startedAt);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function toolCompletedAtMs(tool: ToolLike): number | undefined {
+  if (tool.completedAtMs !== undefined) return tool.completedAtMs;
+  if (!tool.completedAt) return undefined;
+  const parsed = Date.parse(tool.completedAt);
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 /**
@@ -312,29 +338,29 @@ export function ReasoningBlock({
   const trimmed = text.trim();
 
   return (
-    <div className="mb-3.5">
-      {/* Inline capsule trigger — lighter than a full-width card so long
-          reasoning chains never visually compete with the answer itself. */}
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
+    <div className="mb-3">
+      {/* Codex-style trace line: a quiet single row with a leading chevron,
+          no pill border, so reasoning stays secondary to the answer. */}
+      <div className="flex items-center gap-1.5">
+        <div
           onClick={() => setOpen((v) => !v)}
           aria-expanded={expanded}
           title={expanded ? "收起思考过程" : "展开思考过程"}
-          className={cn(
-            "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer",
-            streaming
-              ? "border-terracotta/40 bg-terracotta/[0.06]"
-              : "border-border/80 bg-surface/60 hover:border-border-strong hover:bg-surface-hover/80",
-          )}
+          className="inline-flex items-center gap-2 text-xs text-ink-dim/75 transition-colors hover:text-ink-muted cursor-pointer"
         >
+          <ChevronIcon
+            className={cn(
+              "h-3 w-3 shrink-0 text-current/70 transition-transform duration-150",
+              expanded && "rotate-90",
+            )}
+          />
           {streaming && (
-            <MatrixLogoIcon animated className="h-4.5 w-4.5 shrink-0 text-ink-muted" aria-hidden />
+            <MatrixLogoIcon animated className="h-4 w-4 shrink-0 text-current" aria-hidden />
           )}
           <span
             className={cn(
               "font-medium",
-              streaming ? "shimmer-text text-ink-muted" : "text-ink-dim",
+              streaming ? "shimmer-text text-ink-muted" : "text-current",
             )}
           >
             {streaming ? "正在思考" : elapsedSec ? `已思考 ${elapsedSec}` : "思考过程"}
@@ -346,13 +372,7 @@ export function ReasoningBlock({
               className="font-mono text-[10.5px] tabular-nums text-ink-dim/90"
             />
           )}
-          <ChevronIcon
-            className={cn(
-              "h-3 w-3 shrink-0 text-ink-dim/70 transition-transform duration-200",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
+        </div>
         {!expanded && !streaming && charCount > 0 && (
           <span className="font-mono text-[10.5px] text-ink-dim/60">
             {charCount.toLocaleString()} 字
@@ -362,13 +382,13 @@ export function ReasoningBlock({
 
       {/* Live preview of the latest thought while streaming (collapsed). */}
       {tail && (
-        <p className="mt-1.5 line-clamp-2 pl-1 text-xs italic leading-5 text-ink-dim/85">{tail}</p>
+        <p className="mt-1 line-clamp-2 pl-1.5 text-xs italic leading-5 text-ink-dim/85">{tail}</p>
       )}
 
-      {/* Expanded body: a quiet, quoted margin note. */}
+      {/* Expanded body: indented behind a thin rule, like a Codex trace detail. */}
       {expanded && trimmed.length > 0 && (
-        <div className="reasoning-reveal mt-2.5 pl-1">
-          <div className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 py-2.5 pl-3.5 pr-3">
+        <div className="reasoning-reveal ml-[13px] mt-1 border-l border-border/70 pl-3.5 pr-1">
+          <div className="max-h-72 overflow-y-auto overscroll-contain">
             <ReasoningMarkdown text={trimmed} />
           </div>
           <div className="mt-1.5 flex items-center gap-1.5">
@@ -387,6 +407,18 @@ export function ReasoningBlock({
 // Tool calls
 // ---------------------------------------------------------------------------
 
+function toolKindIcon(name: string): "file" | "search" | "edit" | "terminal" {
+  const key = name.toLowerCase();
+  if (/(grep|glob|search|find|list|ls)/.test(key)) return "search";
+  if (/(edit|write|patch)/.test(key)) return "edit";
+  if (/(read|view|cat|file)/.test(key)) return "file";
+  return "terminal";
+}
+
+/**
+ * Codex-style trace line for a single tool call: chevron + kind icon + action
+ * label + argument preview + duration, expanding into an indented detail block.
+ */
 export function ToolCallRow({
   tool,
   toolLabel,
@@ -396,59 +428,80 @@ export function ToolCallRow({
   toolLabel?: (name: string) => string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const dot =
-    tool.status === "running"
-      ? "bg-amber animate-pulse"
-      : tool.status === "error" || tool.status === "failed"
-        ? "bg-crimson"
-        : "bg-sage";
-  const label = toolLabel ? toolLabel(displayToolName(tool)) : displayToolName(tool);
-
   const running = tool.status === "running";
+  const failed = tool.status === "error" || tool.status === "failed";
+  const statusColor = running ? "text-amber" : failed ? "text-crimson" : "text-current";
+  const label = toolLabel ? toolLabel(displayToolName(tool)) : displayToolName(tool);
+  const kind = toolKindIcon(displayToolName(tool));
+  const ToolIcon =
+    kind === "file"
+      ? FileIcon
+      : kind === "search"
+        ? SearchIcon
+        : kind === "edit"
+          ? PencilIcon
+          : TerminalIcon;
+  const startedAtMs = toolStartedAtMs(tool);
+  const completedAtMs = toolCompletedAtMs(tool);
+
   const duration =
-    tool.startedAtMs && tool.completedAtMs && !running
-      ? formatDuration(tool.completedAtMs - tool.startedAtMs)
-      : "";
+    startedAtMs && completedAtMs && !running ? formatDuration(completedAtMs - startedAtMs) : "";
   const preview =
     toolArgPreview(tool.args) ||
     (tool.result !== undefined ? (extractImageResult(tool.result)?.summary ?? "") : "");
   const image = tool.result !== undefined ? extractImageResult(tool.result) : null;
+  const args = tool.args ?? {};
+  const hasArgs = Object.keys(args).length > 0;
 
   return (
-    <div className="mb-2 overflow-hidden rounded-xl border border-border/70 bg-sidebar/50 font-mono text-xs">
-      <button
-        type="button"
+    <div className="min-w-0">
+      <div
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-surface-hover/50 cursor-pointer"
+        className={cn(
+          "flex w-full items-center gap-2 text-left text-xs transition-colors cursor-pointer",
+          failed ? "text-crimson/75 hover:text-crimson" : "text-ink-dim/75 hover:text-ink-muted",
+        )}
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
-          <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
-          <span className="shrink-0 font-medium text-ink">{label}</span>
-          {preview && <span className="truncate text-ink-dim">{preview}</span>}
+        <ChevronIcon
+          className={cn(
+            "h-3 w-3 shrink-0 text-current/70 transition-transform duration-150",
+            expanded && "rotate-90",
+          )}
+        />
+        <ToolIcon className={cn("h-3.5 w-3.5 shrink-0", statusColor)} aria-hidden />
+        <span
+          className={cn(
+            "shrink-0 font-medium",
+            running ? "shimmer-text text-ink-muted" : "text-current",
+          )}
+        >
+          {label}
         </span>
-        <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-ink-dim">
+        {preview && (
+          <span className="min-w-0 truncate font-mono text-[11px] text-current/80">{preview}</span>
+        )}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-current/80">
           {running ? (
             <>
-              <span className="text-ink-dim/70">执行中</span>
-              <LiveDuration
-                running
-                startedAtMs={tool.startedAtMs}
-                className="font-mono tabular-nums text-ink-muted"
-              />
+              <span className="font-sans text-current/70">执行中</span>
+              <LiveDuration running startedAtMs={startedAtMs} className="tabular-nums" />
             </>
           ) : (
             duration
           )}
         </span>
-      </button>
+      </div>
       {expanded && (
-        <div className="space-y-1.5 border-t border-border/60 px-3 py-2 text-[11px] text-ink-muted">
-          <div className="text-[10px] uppercase tracking-wide text-ink-dim">参数</div>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-2 text-[11px] text-ink-muted">
-            {JSON.stringify(tool.args ?? {}, null, 2)}
-          </pre>
+        <div className="ml-[13px] mt-0.5 space-y-2 border-l border-border/70 py-0.5 pl-3.5 pr-1 text-[11px] text-ink-muted">
+          {hasArgs && (
+            <div>
+              <div className="mb-1 text-[10px] font-medium tracking-wide text-ink-dim/80">参数</div>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-canvas/70 p-2 font-mono text-[11px] text-ink-muted">
+                {JSON.stringify(args, null, 2)}
+              </pre>
+            </div>
+          )}
           {image && (
             <a
               href={image.dataUrl}
@@ -464,19 +517,17 @@ export function ToolCallRow({
             </a>
           )}
           {tool.result !== undefined && (
-            <>
-              <div className="text-[10px] uppercase tracking-wide text-ink-dim">结果</div>
+            <div>
+              <div className="mb-1 text-[10px] font-medium tracking-wide text-ink-dim/80">结果</div>
               <pre
                 className={cn(
-                  "max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-2 text-[11px]",
-                  tool.status === "error" || tool.status === "failed"
-                    ? "text-crimson"
-                    : "text-ink-muted",
+                  "max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-canvas/70 p-2 font-mono text-[11px]",
+                  failed ? "text-crimson" : "text-ink-muted",
                 )}
               >
                 {formatToolResult(tool.result)}
               </pre>
-            </>
+            </div>
           )}
         </div>
       )}
@@ -485,12 +536,12 @@ export function ToolCallRow({
 }
 
 // ---------------------------------------------------------------------------
-// Antigravity-style activity fold
+// Codex-style activity trace
 // ---------------------------------------------------------------------------
 
 /**
- * Antigravity-style "Worked for …" fold: groups adjacent reasoning/tool steps
- * into one collapsible activity block while keeping text answers visible.
+ * Codex-style trace fold: a quiet summary line with reasoning steps and tool
+ * calls collapsed together behind the group's own disclosure.
  */
 export function ActivityGroup({
   parts,
@@ -525,7 +576,7 @@ export function ActivityGroup({
   const toolParts = parts.filter(
     (part): part is Extract<ActivityPart, { kind: "tool" }> => part.kind === "tool",
   );
-  const Header = toolParts.length ? "button" : "div";
+  const canCollapse = toolParts.length > 0 || reasoningParts.length > 0;
   const runningTool = [...toolParts].reverse().find((part) => part.status === "running");
   const duration =
     summary.startedAtMs !== undefined && summary.completedAtMs !== undefined
@@ -561,7 +612,7 @@ export function ActivityGroup({
         : phase === "answering"
           ? ""
           : lastPart?.kind === "reasoning"
-            ? `思考：${reasoningTail(lastPart.text)}`
+            ? ""
             : activeToolLabel
     : "";
   const meta = [
@@ -578,79 +629,75 @@ export function ActivityGroup({
   const showLive = active && phase !== "answering";
 
   return (
-    <div
-      className={cn(
-        "mb-3 overflow-hidden rounded-2xl border bg-sidebar/45",
-        summary.hasError ? "border-crimson/40" : active ? "border-amber/35" : "border-border/70",
-      )}
-    >
-      <Header
-        {...(toolParts.length
+    <div className="mb-3 min-w-0 text-xs">
+      <div
+        {...(canCollapse
           ? {
-              type: "button" as const,
               onClick: () => setOpen((v) => !v),
               "aria-expanded": expanded,
             }
           : {})}
         className={cn(
-          "flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-ink-dim",
-          toolParts.length > 0 && "transition-colors hover:text-ink-muted cursor-pointer",
+          "flex w-full items-center gap-2 text-left text-xs text-ink-dim/75",
+          canCollapse && "transition-colors hover:text-ink-muted cursor-pointer",
+          summary.hasError && "text-crimson/75 hover:text-crimson",
         )}
       >
-        {toolParts.length > 0 && (
+        {canCollapse && (
           <ChevronIcon
             className={cn(
-              "h-3 w-3 shrink-0 transition-transform duration-150",
+              "h-3 w-3 shrink-0 text-current/70 transition-transform duration-150",
               expanded && "rotate-90",
             )}
           />
         )}
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
-        <span className={cn("shrink-0 font-medium text-ink-muted", active && "shimmer-text")}>
+        <span
+          className={cn(
+            "shrink-0 font-medium text-current",
+            active && "shimmer-text text-ink-muted",
+          )}
+        >
           {label}
         </span>
         {showLive && (
           <LiveDuration
             running
             startedAtMs={activeStartMs}
-            className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-dim"
+            className="shrink-0 font-mono text-[10.5px] tabular-nums text-current/80"
           />
         )}
         {meta && (
-          <span className="ml-auto shrink-0 font-mono text-[10.5px] text-ink-dim">{meta}</span>
+          <span className="ml-auto shrink-0 font-mono text-[10.5px] text-current/70">{meta}</span>
         )}
-      </Header>
+      </div>
       {currentStep && (
-        <div className="px-3.5 pb-2 pl-9 font-mono text-[11px] leading-5 text-ink-dim">
+        <div className="mt-0.5 pl-8 pr-2 font-mono text-[11px] leading-5 text-ink-dim">
           <span className="line-clamp-2">{currentStep}</span>
         </div>
       )}
-      {/* Reasoning is rendered directly in the transcript instead of hiding
-          the chain of thought behind the tool-call fold. */}
-      {reasoningParts.length > 0 && (
-        <div className="border-t border-border/50 px-3.5 py-3 pl-9">
-          <div className="space-y-2 border-l-2 border-border/70 pl-3">
-            {reasoningParts.map((part) => (
-              <div
-                key={part.partId}
-                className="max-h-72 overflow-y-auto overscroll-contain rounded-xl border-l-2 border-terracotta/25 bg-sidebar/35 px-3.5 py-2.5"
-              >
-                <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-ink-dim/75">
-                  思考过程
-                </div>
+      {/* Chain of thought lives inside the "已工作" fold: collapsed with the
+          group, revealed as indented trace notes when expanded. */}
+      {expanded && reasoningParts.length > 0 && (
+        <div className="ml-1.5 mt-1 space-y-3 border-l border-border/70 pl-3.5">
+          {reasoningParts.map((part) => (
+            <div key={part.partId} className="min-w-0">
+              <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-ink-dim/75">
+                <MatrixLogoIcon className="h-3.5 w-3.5 shrink-0 text-ink-dim/70" aria-hidden />
+                思考过程
+              </div>
+              <div className="max-h-72 overflow-y-auto overscroll-contain pr-1">
                 <ReasoningMarkdown text={part.text.trim()} />
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </div>
       )}
       {expanded && toolParts.length > 0 && (
-        <div className="border-t border-border/50 px-3.5 py-3 pl-9">
-          <div className="space-y-2 border-l-2 border-border/70 pl-3">
-            {toolParts.map((part) => (
-              <ToolCallRow key={part.callId} tool={part} toolLabel={toolLabel} />
-            ))}
-          </div>
+        <div className="ml-1.5 mt-1 space-y-0.5 border-l border-border/70 pl-1.5">
+          {toolParts.map((part) => (
+            <ToolCallRow key={part.callId} tool={part} toolLabel={toolLabel} />
+          ))}
         </div>
       )}
     </div>
