@@ -13,6 +13,7 @@ import {
   MastraTurnStreamAdapter,
   MatrixToolPartEmitter,
 } from "../src/mastra/adapters/stream-adapter.ts";
+import { buildTurnInstructions } from "../src/mastra/context/turn-context.ts";
 import type { MatrixMCPHub } from "../src/mastra/mcp/mastra-mcp.ts";
 import type { MatrixMemoryEngine } from "../src/mastra/memory/mastra-memory.ts";
 import {
@@ -23,6 +24,18 @@ import {
 import { registerFormRoutes } from "../src/routes/core/form-routes.ts";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
+
+const SESSION: Session = {
+  id: SESSION_ID,
+  mode: "chat",
+  title: "Test",
+  workspacePath: null,
+  mastraThreadId: null,
+  opencodeSessionId: "previous-session",
+  modelTier: "local",
+  createdAt: new Date(0).toISOString(),
+  updatedAt: new Date(0).toISOString(),
+};
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -133,30 +146,41 @@ describe("question tool", () => {
     ).toBe("string");
   });
 
-  for (const { cancel, count, abort } of [
+  for (const { cancel, count, abort, sequential } of [
     { cancel: false, count: 1 },
     { cancel: true, count: 1 },
     { cancel: false, count: 1, abort: true },
     { cancel: false, count: 2 },
+    { cancel: false, count: 3, sequential: true },
   ]) {
     test(`Mastra handles ${count} question(s) on ${abort ? "abort" : cancel ? "cancel" : "reply"}`, async () => {
       let calls = 0;
       let prompt = "";
+      const cardSteps: boolean[] = [];
       const model = new MockLanguageModelV4({
         doStream: async (options) => {
-          const first = calls++ === 0;
+          const ask = calls++ < (sequential ? count : 1);
           prompt = JSON.stringify(options.prompt);
-          const reason = first ? "tool-calls" : "stop";
+          cardSteps.push(
+            prompt.includes("call question again") &&
+              Boolean(options.tools?.some((tool) => tool.name === "question")),
+          );
+          const reason = ask ? "tool-calls" : "stop";
           return {
             stream: simulateReadableStream({
               chunks: [
                 { type: "stream-start", warnings: [] },
-                ...(first
-                  ? Array.from({ length: count }, (_, i) => ({
+                ...(ask
+                  ? Array.from({ length: sequential ? 1 : count }, (_, i) => ({
                       type: "tool-call",
-                      toolCallId: `call${i}`,
+                      toolCallId: `call${sequential ? calls : i}`,
                       toolName: "question",
-                      input: JSON.stringify({ questions: QUESTIONS }),
+                      input: JSON.stringify({
+                        questions:
+                          sequential && calls === 2
+                            ? [{ question: "还有什么要求？", options: [] }]
+                            : QUESTIONS,
+                      }),
                     }))
                   : [
                       { type: "text-start", id: "t" },
@@ -179,7 +203,15 @@ describe("question tool", () => {
       const agent = new Agent({
         id: "qa",
         name: "qa",
-        instructions: "Ask",
+        instructions: buildTurnInstructions({
+          session: SESSION,
+          input: { content: "ask", platform: "cli" },
+          calendarCreateAvailable: false,
+          pupAutoImage: false,
+          hasCodeWorkspace: false,
+          canDelegate: false,
+          explicitSkillPrompt: null,
+        }),
         model,
         tools: { question: questionTool },
       });
@@ -205,6 +237,7 @@ describe("question tool", () => {
         const id = gate.listForms(SESSION_ID)[0]!.id;
         if (abort) controller.abort();
         else if (cancel) gate.cancel(SESSION_ID, id);
+        else if (sequential && forms === 2) gate.reply(SESSION_ID, id, { q0: "适配移动端" });
         else gate.reply(SESSION_ID, id, { q0: "做全新原型", q1: ["导航"] });
       });
       try {
@@ -231,8 +264,12 @@ describe("question tool", () => {
           return;
         }
         expect(prompt.split(cancel ? "dismissed" : "User has answered").length - 1).toBe(count);
+        if (sequential) {
+          expect(cardSteps).toEqual([true, true, true, true]);
+          expect(prompt).toContain("适配移动端");
+        }
         expect(adapter.fullText).toBe("finished");
-        expect(calls).toBe(2);
+        expect(calls).toBe(sequential ? count + 1 : 2);
       } finally {
         deadline.dispose();
       }
@@ -259,17 +296,7 @@ describe("form routes", () => {
     test(`local forms stay isolated with OpenCode enabled=${openCodeEnabled}`, async () => {
       const bus = new SSEEventBus();
       const gate = new QuestionGate(bus);
-      const session: Session = {
-        id: SESSION_ID,
-        mode: "chat",
-        title: "Test",
-        workspacePath: null,
-        mastraThreadId: null,
-        opencodeSessionId: "previous-session",
-        modelTier: "local",
-        createdAt: new Date(0).toISOString(),
-        updatedAt: new Date(0).toISOString(),
-      };
+      const session = { ...SESSION };
       let openCodeCalls = 0;
       const app = new Hono();
       registerFormRoutes(app, "/api", {

@@ -90,7 +90,7 @@ export const questionPayload = z.object({
 export const questionTool = createTool({
   id: QUESTION_TOOL_ID,
   description:
-    "Ask the user one or more structured questions and wait for answers. Use when clarifying requirements, offering choices, or asking the user to pick options or confirm a direction. The client renders an interactive question card; do not list options in plain text when this tool is available.",
+    "Ask the user one or more structured questions and wait for answers. Use when clarifying requirements, offering choices, or asking the user to pick options or confirm a direction. Each call displays a new interactive card. Call this tool again for each follow-up after receiving answers, even for free text (options: []). Do not ask for a typed chat reply.",
   inputSchema: questionPayload,
   suspendSchema: questionPayload,
   resumeSchema: z.discriminatedUnion("answered", [
