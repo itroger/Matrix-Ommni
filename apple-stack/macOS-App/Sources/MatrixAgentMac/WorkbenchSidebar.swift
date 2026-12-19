@@ -51,39 +51,36 @@ extension MainWorkbenchView {
             .padding(.horizontal, 14)
             .frame(height: 50)
 
-            // New Chat
-            VStack(spacing: 8) {
-
-                Button {
-                    store.startNewSession()
-                    inputFocused = true
-                } label: {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            Circle()
-                                .fill(store.mode == .code ? palette.amber : palette.terracotta)
-                                .frame(width: 19, height: 19)
-                            Image(systemName: "plus")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                        Text("新建对话")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(palette.ink)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 11))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11)
-                            .strokeBorder(palette.border, lineWidth: 1)
-                    )
+            // New Chat — flat Codex-style row (Web parity)
+            let isNewChatActive = store.activeSession == nil
+            Button {
+                store.startNewSession()
+                inputFocused = true
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(hoveredNewChat || isNewChatActive ? palette.ink : palette.inkDim)
+                    Text("新建对话")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isNewChatActive ? palette.ink : palette.inkMuted)
+                    Spacer(minLength: 4)
                 }
-                .buttonStyle(.wideHitPlain)
+                .padding(.horizontal, 10)
+                .frame(height: 36)
+                .frame(maxWidth: .infinity)
+                .background(
+                    isNewChatActive
+                        ? palette.surfaceActive.opacity(0.9)
+                        : (hoveredNewChat ? palette.surfaceActive.opacity(0.75) : Color.clear),
+                    in: RoundedRectangle(cornerRadius: 9)
+                )
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .buttonStyle(.wideHitPlain)
+            .onHover { hoveredNewChat = $0 }
+            .help("新建对话")
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
 
             // Time-Grouped History Rail
             ScrollView {

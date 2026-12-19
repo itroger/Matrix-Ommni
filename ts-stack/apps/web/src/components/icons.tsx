@@ -12,6 +12,7 @@ import {
   PanelRight,
   Plus,
   Search,
+  SquarePen,
   Settings,
   Square,
   Sun,
@@ -32,6 +33,7 @@ function lucide(Icon: ComponentType<LucideProps>, strokeWidth = 1.7) {
 export const MicIcon = lucide(Mic);
 export const PlusIcon = lucide(Plus);
 export const SearchIcon = lucide(Search);
+export const SquarePenIcon = lucide(SquarePen, 1.6);
 export const SidebarIcon = lucide(PanelLeft, 1.6);
 export const PanelRightIcon = lucide(PanelRight, 1.6);
 export const DiffIcon = lucide(FileDiff, 1.6);

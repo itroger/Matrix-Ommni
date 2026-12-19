@@ -23,6 +23,7 @@ public struct MainWorkbenchView: View {
     @State var historySearchOpen = false
     @State var draft = ""
     @State var hoveredSessionId: String?
+    @State var hoveredNewChat = false
     // Runtime status hover popover (Web parity: hover the pulse icon to see
     // all backend service states, click to refresh health).
     @State var runtimeStatusHovered = false
