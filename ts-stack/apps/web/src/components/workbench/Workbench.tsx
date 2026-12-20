@@ -1,4 +1,4 @@
-import type { ApprovalDecision, CodeDiffPayload } from "@matrix-agent/shared-types";
+import type { ApprovalDecision, ChatAttachment, CodeDiffPayload } from "@matrix-agent/shared-types";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useMastraTts } from "../../hooks/use-mastra-voice.ts";
 import { useOmniWorkbench } from "../../hooks/use-omni-workbench.ts";
@@ -217,8 +217,8 @@ export function Workbench() {
   );
 
   const handleEditAndResend = useCallback(
-    (idx: number, text: string) => {
-      void wb.editAndResendMessage(idx, text);
+    (idx: number, text: string, attachments: ChatAttachment[]) => {
+      void wb.editAndResendMessage(idx, text, attachments);
     },
     [wb.editAndResendMessage],
   );

@@ -7,6 +7,16 @@
  * - Owns the versioned Swift ⇄ JS bridge protocol (`wire.ts` / `bridge.ts`).
  */
 
+export type { CollectedChatAttachments } from "./attachments.ts";
+export {
+  collectChatAttachments,
+  formatAttachmentSize,
+  isImageAttachment,
+  MAX_CHAT_ATTACHMENT_BYTES,
+  MAX_CHAT_ATTACHMENTS,
+  MAX_CHAT_ATTACHMENTS_TOTAL_BYTES,
+  readChatAttachment,
+} from "./attachments.ts";
 export type { NativeBridgeHandle } from "./bridge.ts";
 
 export {
@@ -46,6 +56,7 @@ export {
   ImageIcon,
   MatrixLogoIcon,
   PencilIcon,
+  PlusIcon,
   RefreshIcon,
   SearchIcon,
   TerminalIcon,
@@ -78,7 +89,12 @@ export {
   TodoCard,
 } from "./structured-parts.tsx";
 export type { AssistantTurnRowProps, UserTurnRowProps } from "./turn-rows.tsx";
-export { AssistantTurnRow, UserAttachmentList, UserTurnRow } from "./turn-rows.tsx";
+export {
+  AssistantTurnRow,
+  UserAttachmentEditor,
+  UserAttachmentList,
+  UserTurnRow,
+} from "./turn-rows.tsx";
 export type {
   ChatMessage,
   NativeCommand,

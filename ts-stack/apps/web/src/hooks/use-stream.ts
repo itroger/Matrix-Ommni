@@ -801,11 +801,19 @@ export function useStream(
   );
 
   const editAndResendMessage = useCallback(
-    async (entryIndex: number, rawContent: string): Promise<void> => {
+    async (
+      entryIndex: number,
+      rawContent: string,
+      attachments?: ChatAttachment[],
+    ): Promise<void> => {
       const nextContent = rawContent.trim();
       const store = useOmniWorkbenchStore.getState();
       const target = store.transcript[entryIndex];
       if (!nextContent || !target || target.role !== "user") return;
+      // Omitted attachments preserve the original prompt's files/images; the
+      // inline editor always passes an explicit list (possibly empty) so
+      // deletions are honored as well as replacements and additions.
+      const nextAttachments = attachments ?? target.attachments ?? [];
       const targetId = target.id;
       const sid = store.activeSession?.id ?? null;
 
@@ -829,7 +837,10 @@ export function useStream(
         latest.setIsRunning(false);
         latest.setLiveTps(0);
         latest.setTranscript(latest.transcript.slice(0, latestCutIndex));
-        await sendMessage(nextContent);
+        await sendMessage(
+          nextContent,
+          nextAttachments.length > 0 ? nextAttachments.map((a) => ({ ...a })) : undefined,
+        );
       } catch (err) {
         useOmniWorkbenchStore
           .getState()

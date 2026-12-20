@@ -1,6 +1,7 @@
 import type {
   ApprovalDecision,
   ApprovalRequest,
+  ChatAttachment,
   CodeDiffPayload,
   FormRequest,
   InteractionMode,
@@ -33,7 +34,7 @@ export interface ConversationStageProps {
   onRecallMessage: (index: number) => void;
   onRegenerateMessage: (index: number) => void;
   onRetryFailedMessage: (index: number) => void;
-  onEditAndResend: (index: number, content: string) => void;
+  onEditAndResend: (index: number, content: string, attachments: ChatAttachment[]) => void;
   onApprovalDecision: (approvalId: string, decision: ApprovalDecision) => void;
   pendingApprovals: ApprovalRequest[];
   speakingMessageId?: string | null;

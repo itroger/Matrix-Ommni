@@ -1,5 +1,11 @@
 import type { ChatAttachment, RunPhase, TranscriptPart } from "@matrix-agent/shared-types";
-import { memo, type ReactNode, useEffect, useRef } from "react";
+import { type ChangeEvent, memo, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  collectChatAttachments,
+  formatAttachmentSize,
+  isImageAttachment,
+  MAX_CHAT_ATTACHMENTS,
+} from "./attachments.ts";
 import {
   CollapsibleUserText,
   CopyButton,
@@ -7,18 +13,12 @@ import {
   IconActionButton,
   ThinkingDots,
 } from "./components.tsx";
-import { PencilIcon, RefreshIcon, UndoIcon } from "./icons.tsx";
+import { PencilIcon, PlusIcon, RefreshIcon, UndoIcon, XIcon } from "./icons.tsx";
 import { isImageTool } from "./image-card.tsx";
 import { PartsTimeline } from "./parts-timeline.tsx";
 
 const SAFE_INLINE_IMAGE_MIME =
   /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|ico)$/i;
-
-function formatAttachmentSize(bytes = 0): string {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
 
 /**
  * Attachments uploaded with a user message: raster images show as thumbnails,
@@ -74,6 +74,71 @@ export function UserAttachmentList({
   );
 }
 
+/**
+ * Attachment chips in the inline user-prompt edit card. Existing files/images
+ * can be deleted; new ones are added from the footer "+" control.
+ */
+export function UserAttachmentEditor({
+  attachments,
+  onChange,
+  error,
+}: {
+  attachments: ChatAttachment[];
+  onChange?: (attachments: ChatAttachment[]) => void;
+  error?: string | null;
+}) {
+  if (!onChange && attachments.length === 0 && !error) return null;
+
+  return (
+    <div className="mb-2.5 space-y-1.5">
+      {attachments.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {attachments.map((attachment, index) => (
+            <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: editable attachments keep stable slot order
+              key={`${index}-${attachment.name}`}
+              title={attachment.name}
+              className="flex h-12 min-w-0 max-w-full items-center gap-2 rounded-xl border border-border bg-sidebar/70 py-1 pr-1 pl-1 text-ink-muted sm:max-w-[260px]"
+            >
+              {isImageAttachment(attachment) ? (
+                <img
+                  src={`data:${attachment.mime};base64,${attachment.data}`}
+                  alt={attachment.name}
+                  className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                />
+              ) : (
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface font-mono text-[9px] font-semibold uppercase text-ink-dim">
+                  {attachment.name.split(".").pop()?.slice(0, 4) || "file"}
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs text-ink">{attachment.name}</span>
+                <span className="block font-mono text-[10px] text-ink-dim">
+                  {formatAttachmentSize(attachment.size)}
+                </span>
+              </span>
+              {onChange && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(attachments.filter((_, itemIndex) => itemIndex !== index));
+                  }}
+                  aria-label={`删除附件 ${attachment.name}`}
+                  title="删除附件"
+                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-crimson"
+                >
+                  <XIcon className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <span className="block text-[11px] text-crimson">{error}</span>}
+    </div>
+  );
+}
+
 export interface UserTurnRowProps {
   content: string;
   /** Stable id used to key attachment thumbnails. */
@@ -82,6 +147,9 @@ export interface UserTurnRowProps {
   isRunning: boolean;
   isEditing: boolean;
   editingText: string;
+  /** Attachments shown in the edit card; defaults to the saved attachments. */
+  editingAttachments?: ChatAttachment[];
+  onEditingAttachmentsChange?: (attachments: ChatAttachment[]) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
   onEditingTextChange: (text: string) => void;
@@ -111,6 +179,8 @@ export const UserTurnRow = memo(function UserTurnRow({
   isRunning,
   isEditing,
   editingText,
+  editingAttachments,
+  onEditingAttachmentsChange,
   onStartEdit,
   onCancelEdit,
   onEditingTextChange,
@@ -124,13 +194,31 @@ export const UserTurnRow = memo(function UserTurnRow({
   bubbleClassName = "max-w-[92%] rounded-2xl sm:max-w-[85%]",
 }: UserTurnRowProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const addAttachmentInputRef = useRef<HTMLInputElement | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const editingTextLengthRef = useRef(editingText.length);
   editingTextLengthRef.current = editingText.length;
   const focusedEntryIdRef = useRef<string | null>(null);
+  const currentEditingAttachments = editingAttachments ?? attachments;
+
+  const handleAddAttachmentFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.currentTarget.files ? Array.from(e.currentTarget.files) : [];
+    e.currentTarget.value = "";
+    if (!onEditingAttachmentsChange || files.length === 0) return;
+    setAttachmentError(null);
+    const { accepted, error } = await collectChatAttachments(files, currentEditingAttachments);
+    if (error) setAttachmentError(error);
+    if (accepted.length > 0) {
+      onEditingAttachmentsChange(
+        [...currentEditingAttachments, ...accepted].slice(0, MAX_CHAT_ATTACHMENTS),
+      );
+    }
+  };
 
   useEffect(() => {
     if (!isEditing) {
       focusedEntryIdRef.current = null;
+      setAttachmentError(null);
       return;
     }
     const el = textareaRef.current;
@@ -155,6 +243,11 @@ export const UserTurnRow = memo(function UserTurnRow({
             bubbleClassName,
           )}
         >
+          <UserAttachmentEditor
+            attachments={currentEditingAttachments}
+            onChange={onEditingAttachmentsChange}
+            error={attachmentError}
+          />
           <textarea
             ref={textareaRef}
             rows={2}
@@ -178,7 +271,31 @@ export const UserTurnRow = memo(function UserTurnRow({
             className="max-h-64 w-full resize-none bg-transparent text-[15px] leading-relaxed text-ink focus:outline-none"
           />
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 pt-1.5">
-            <span className="text-[11px] text-ink-dim">修改后将重新生成此条及之后的回复</span>
+            <div className="flex min-w-0 items-center gap-1">
+              {onEditingAttachmentsChange && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => addAttachmentInputRef.current?.click()}
+                    aria-label="新增附件"
+                    title="新增文件或图片"
+                    className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
+                  >
+                    <PlusIcon className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    ref={addAttachmentInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => void handleAddAttachmentFiles(e)}
+                  />
+                </>
+              )}
+              <span className="truncate text-[11px] text-ink-dim">
+                修改后将重新生成此条及之后的回复
+              </span>
+            </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -209,6 +326,7 @@ export const UserTurnRow = memo(function UserTurnRow({
 
   return (
     <div className="group flex flex-col items-end gap-1">
+      {attachments.length > 0 && <UserAttachmentList attachments={attachments} entryId={entryId} />}
       {content.trim().length > 0 && (
         <div
           className={cn(
@@ -220,7 +338,6 @@ export const UserTurnRow = memo(function UserTurnRow({
           <CollapsibleUserText text={content} />
         </div>
       )}
-      {attachments.length > 0 && <UserAttachmentList attachments={attachments} entryId={entryId} />}
       {failed && (
         <div className="flex max-w-[92%] items-center justify-end gap-2 rounded-lg border border-crimson/30 bg-crimson/8 px-2.5 py-1.5 text-xs text-crimson sm:max-w-[85%]">
           <span className="min-w-0 break-words">

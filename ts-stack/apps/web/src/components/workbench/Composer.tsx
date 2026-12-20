@@ -3,7 +3,16 @@ import {
   type OmniClient,
   taskStatus,
 } from "@matrix-agent/client-sdk";
-import { CheckIcon, ChevronDownIcon, ChevronIcon, XIcon } from "@matrix-agent/markdown-renderer";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronIcon,
+  collectChatAttachments,
+  formatAttachmentSize,
+  isImageAttachment,
+  MAX_CHAT_ATTACHMENTS,
+  XIcon,
+} from "@matrix-agent/markdown-renderer";
 import type {
   ApprovalRequest,
   ChatAttachment,
@@ -418,57 +427,23 @@ export const Composer = memo(function Composer({
     await onSend(finalText, outgoing.length > 0 ? outgoing : undefined);
   };
 
-  const readFileAsAttachment = (file: File): Promise<ComposerAttachment> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(reader.error ?? new Error("读取附件失败"));
-      reader.onload = () => {
-        const result = typeof reader.result === "string" ? reader.result : "";
-        const comma = result.indexOf(",");
-        if (comma === -1) {
-          reject(new Error("附件编码失败"));
-          return;
-        }
-        attachmentSeqRef.current += 1;
-        resolve({
-          clientId: `attachment-${attachmentSeqRef.current}`,
-          name: file.name,
-          mime: file.type || "application/octet-stream",
-          data: result.slice(comma + 1),
-          size: file.size,
-        });
-      };
-      reader.readAsDataURL(file);
-    });
-
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setAttachmentError(null);
-    const existingSize = attachments.reduce((sum, item) => sum + (item.size ?? 0), 0);
-    let total = existingSize;
-    const next: ComposerAttachment[] = [];
-    for (const file of Array.from(files)) {
-      if (attachments.length + next.length >= 10) {
-        setAttachmentError("最多附加 10 个文件");
-        break;
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        setAttachmentError(`${file.name} 超过 10MB`);
-        continue;
-      }
-      total += file.size;
-      if (total > 25 * 1024 * 1024) {
-        setAttachmentError("附件总大小不能超过 25MB");
-        break;
-      }
-      try {
-        next.push(await readFileAsAttachment(file));
-      } catch (err) {
-        setAttachmentError(err instanceof Error ? err.message : "读取附件失败");
-      }
-    }
-    if (next.length > 0) {
-      setAttachments((prev) => [...prev, ...next].slice(0, 10));
+    const { accepted, error: nextError } = await collectChatAttachments(
+      Array.from(files),
+      attachments,
+    );
+    if (nextError) setAttachmentError(nextError);
+    if (accepted.length > 0) {
+      const withIds = accepted.map((attachment) => {
+        attachmentSeqRef.current += 1;
+        return {
+          ...attachment,
+          clientId: `attachment-${attachmentSeqRef.current}`,
+        };
+      });
+      setAttachments((prev) => [...prev, ...withIds].slice(0, MAX_CHAT_ATTACHMENTS));
     }
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
@@ -477,17 +452,11 @@ export const Composer = memo(function Composer({
     setAttachments((prev) => prev.filter((item) => item.clientId !== clientId));
   };
 
-  const formatSize = (bytes = 0) =>
-    bytes >= 1024 * 1024
-      ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-      : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-
   const attachmentBar =
     attachments.length > 0 || attachmentError || voice.error ? (
       <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
         {attachments.map((attachment) => {
-          const isImage =
-            attachment.mime.startsWith("image/") && !attachment.mime.toLowerCase().includes("svg");
+          const isImage = isImageAttachment(attachment);
           return (
             <div
               key={attachment.clientId}
@@ -508,7 +477,7 @@ export const Composer = memo(function Composer({
               <span className="min-w-0">
                 <span className="block truncate text-xs text-ink">{attachment.name}</span>
                 <span className="block font-mono text-[10px] text-ink-dim">
-                  {formatSize(attachment.size)}
+                  {formatAttachmentSize(attachment.size)}
                 </span>
               </span>
               <button

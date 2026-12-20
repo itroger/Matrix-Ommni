@@ -9,7 +9,12 @@ import {
   RefreshIcon,
   UserTurnRow,
 } from "@matrix-agent/markdown-renderer";
-import type { CodeDiffPayload, FormRequest, InteractionMode } from "@matrix-agent/shared-types";
+import type {
+  ChatAttachment,
+  CodeDiffPayload,
+  FormRequest,
+  InteractionMode,
+} from "@matrix-agent/shared-types";
 import { displayModelLabel, formatClock, formatElapsedMs } from "@matrix-agent/shared-types";
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn.ts";
@@ -66,9 +71,11 @@ interface UserRowProps {
   isRunning: boolean;
   isEditing: boolean;
   editingText: string;
-  onStartEdit: (idx: number, content: string) => void;
+  editingAttachments: ChatAttachment[];
+  onStartEdit: (idx: number, content: string, attachments: ChatAttachment[]) => void;
   onCancelEdit: () => void;
   onEditingTextChange: (text: string) => void;
+  onEditingAttachmentsChange: (attachments: ChatAttachment[]) => void;
   onCommitEdit: (idx: number) => void;
   onRecallMessage: (idx: number) => void;
   onRetryFailedMessage: (idx: number) => void;
@@ -80,9 +87,11 @@ const UserRow = memo(function UserRow({
   isRunning,
   isEditing,
   editingText,
+  editingAttachments,
   onStartEdit,
   onCancelEdit,
   onEditingTextChange,
+  onEditingAttachmentsChange,
   onCommitEdit,
   onRecallMessage,
   onRetryFailedMessage,
@@ -95,7 +104,9 @@ const UserRow = memo(function UserRow({
       isRunning={isRunning}
       isEditing={isEditing}
       editingText={editingText}
-      onStartEdit={() => onStartEdit(idx, entry.content)}
+      editingAttachments={editingAttachments}
+      onEditingAttachmentsChange={onEditingAttachmentsChange}
+      onStartEdit={() => onStartEdit(idx, entry.content, entry.attachments ?? [])}
       onCancelEdit={onCancelEdit}
       onEditingTextChange={onEditingTextChange}
       onCommitEdit={() => onCommitEdit(idx)}
@@ -220,7 +231,7 @@ export interface TranscriptViewProps {
   onRecallMessage: (index: number) => void;
   onRegenerateMessage: (index: number) => void;
   onRetryFailedMessage: (index: number) => void;
-  onEditAndResend: (index: number, content: string) => void;
+  onEditAndResend: (index: number, content: string, attachments: ChatAttachment[]) => void;
   speakingMessageId?: string | null;
   loadingTtsMessageId?: string | null;
   onSpeakMessage?: (id: string, text: string) => void;
@@ -278,17 +289,20 @@ export function TranscriptView({
   const pendingFormId = pendingForm?.id;
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [editingAttachments, setEditingAttachments] = useState<ChatAttachment[]>([]);
 
   // Stable identities: these are passed into memoized rows, so they must not
   // change on every TranscriptView render (which happens per SSE token).
-  const startEdit = useCallback((idx: number, content: string) => {
+  const startEdit = useCallback((idx: number, content: string, attachments: ChatAttachment[]) => {
     setEditingIndex(idx);
     setEditingText(content);
+    setEditingAttachments(attachments.map((attachment) => ({ ...attachment })));
   }, []);
 
   const cancelEdit = useCallback(() => {
     setEditingIndex(null);
     setEditingText("");
+    setEditingAttachments([]);
   }, []);
 
   const commitEdit = useCallback(
@@ -297,9 +311,10 @@ export function TranscriptView({
       if (!trimmed) return;
       setEditingIndex(null);
       setEditingText("");
-      onEditAndResend(idx, trimmed);
+      setEditingAttachments([]);
+      onEditAndResend(idx, trimmed, editingAttachments);
     },
-    [editingText, onEditAndResend],
+    [editingAttachments, editingText, onEditAndResend],
   );
 
   useEffect(() => {
@@ -414,9 +429,11 @@ export function TranscriptView({
                   isRunning={isRunning}
                   isEditing={editingIndex === idx}
                   editingText={editingText}
+                  editingAttachments={editingIndex === idx ? editingAttachments : []}
                   onStartEdit={startEdit}
                   onCancelEdit={cancelEdit}
                   onEditingTextChange={setEditingText}
+                  onEditingAttachmentsChange={setEditingAttachments}
                   onCommitEdit={commitEdit}
                   onRecallMessage={onRecallMessage}
                   onRetryFailedMessage={onRetryFailedMessage}
