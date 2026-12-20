@@ -164,6 +164,27 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 - 单独重启本地图像生成服务（`mlx-vlm` Flux3 Pipeline / FLUX 3 Image Klein + PUP 提示词扩写，:8082）：`./infra/scripts/restart-imagegen.sh`（推荐先执行 `uv sync --project infra --extra imagegen` 使用锁定在 `infra/uv.lock` 的隔离环境 `infra/.venv`；旧版 `pip3 install -r infra/mlx-imagegen/requirements.txt` 仅作回退。未装 `mlx-vlm` 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby）。这是目前唯一仍使用 Python 的 MLX 服务，因为 MLX Swift 尚无 FLUX 3 扩散管线原生实现。
 - 单独重启本地嵌入服务（MLX Swift，:8081）：`./infra/scripts/restart-embeddings.sh`。
 
+#### Bun 服务命令
+
+在 `ts-stack` 目录中按需运行下列命令。启动、停止、重启和 WebView 资源打包共用 [TypeScript 实现](ts-stack/scripts/stack/index.ts)。原有 `infra/scripts/*.sh` 路径继续供 Agent Server、macOS 打包脚本和终端调用。启动和重启会按 Bash 语法加载仓库根目录的 `.env`，同名赋值覆盖调用环境。停止和单独打包 WebView 不读取根目录的 `.env`。
+
+| 命令 | 用途 |
+|---|---|
+| `bun run up` / `bun run down` | 启动或停止全栈，沿用上述开关和日志目录 |
+| `bun run restart server` | 重启 Agent Server |
+| `bun run restart mlx [模型 ID]` | 重启文本模型，Muse-Glimmer 自动转到 VLM |
+| `bun run restart vlm [模型 ID] [--lazy]` | 重启视觉模型，使用默认模型懒加载时传入 `bun run restart vlm "" --lazy` |
+| `bun run restart embeddings [模型 ID]` / `bun run restart imagegen` | 重启嵌入或图像服务 |
+| `bun run bundle:webview` | 构建并同步到 Swift 的 WebAssets。设置 `MATRIX_FORCE_WEBVIEW_BUILD=1` 可强制重建。`bun run build:webview` 仍只执行 Vite 构建 |
+| `bun run launchd:install` | 在 macOS 安装并重新加载 Agent Server 和 MLX Swift 登录自启动服务 |
+| `bun run test:stack` | 在临时目录中使用替身服务验证兼容入口、进程生命周期与资源打包 |
+
+#### macOS 登录自启动
+
+在 `ts-stack` 执行 `bun run launchd:install`，或在仓库根目录运行 `./infra/scripts/install-launchd.sh`。两者都会构建 MLX Swift Release，从 [plist 模板](infra/launchd/) 生成配置，用 `plutil -lint` 校验两份配置后覆盖当前用户 `~/Library/LaunchAgents/` 中对应的文件，并通过 `launchctl` 重新加载服务。安装会重启已加载的服务，手动修改过的 plist 请先备份。
+
+配置记录仓库和 Bun 的绝对路径。移动仓库或更换 Bun 路径后请重新运行安装命令。日志位于 `~/Library/Logs/matrix-agent/`，可检查 `agent-server.stderr.log` 和 `mlx-lm.stderr.log`。安装不会把项目 `.env` 写入 plist。
+
 #### 分端启动与常用命令
 ```bash
 # 重启双核后端 (http://127.0.0.1:3000)

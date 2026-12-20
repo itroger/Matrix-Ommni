@@ -4,6 +4,7 @@
   "workspaces": {
     ".": {
       "entry": [
+        "scripts/stack/index.ts",
         "scripts/benchmark-rag.ts",
         "scripts/evaluate-local-models.ts",
         "scripts/evaluate-rag-memory.ts",
