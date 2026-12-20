@@ -166,7 +166,7 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 
 #### Bun 服务命令
 
-在 `ts-stack` 目录中按需运行下列命令。启动、停止、重启和 WebView 资源打包共用 [TypeScript 实现](ts-stack/scripts/stack/index.ts)。原有 `infra/scripts/*.sh` 路径继续供 Agent Server、macOS 打包脚本和终端调用。启动和重启会按 Bash 语法加载仓库根目录的 `.env`，同名赋值覆盖调用环境。停止和单独打包 WebView 不读取根目录的 `.env`。
+在 `ts-stack` 目录中按需运行下列命令。启动、停止、重启、WebView 资源打包、launchd 安装与临时 PostgreSQL 测试封装共用 [TypeScript 实现](ts-stack/scripts/stack/index.ts)。原有 `infra/scripts/*.sh` 路径继续供 Agent Server、macOS 打包脚本和终端调用。启动和重启会按 Bash 语法加载仓库根目录的 `.env`，同名赋值覆盖调用环境。停止、单独打包 WebView、launchd 安装与临时 PostgreSQL 测试封装不读取根目录的 `.env`。
 
 | 命令 | 用途 |
 |---|---|

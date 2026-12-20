@@ -1,8 +1,9 @@
 import { join } from "node:path";
-import { executable, swiftBinary } from "./build.ts";
+import { swiftBinary } from "./build.ts";
 import {
   bootout,
   env,
+  executable,
   failure,
   freePort,
   launch,

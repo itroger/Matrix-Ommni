@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bundle, openMac } from "./build.ts";
+import { withEphemeralPostgres } from "./ephemeral-postgres.ts";
 import { installLaunchd } from "./launchd.ts";
 import { optional, ReadinessTimeout, restartModel, startModels } from "./models.ts";
 import {
@@ -139,6 +140,7 @@ async function up(args: string[]) {
 async function main([command, ...args]: string[]) {
   if (command === "build-webview") return bundle();
   if (command === "install-launchd") return installLaunchd();
+  if (command === "with-ephemeral-postgres") return withEphemeralPostgres(args);
   mkdirSync(logs, { recursive: true });
   if (command === "down") return down();
   if (command === "up") return up(args);
@@ -154,7 +156,7 @@ async function main([command, ...args]: string[]) {
       return restartModel(service, model, flag);
   }
   throw new Error(
-    "Usage: up | down | build-webview | install-launchd | restart server|mlx|vlm|embeddings|imagegen [model] [--lazy]",
+    "Usage: up | down | build-webview | install-launchd | with-ephemeral-postgres <cmd> [args...] | restart server|mlx|vlm|embeddings|imagegen [model] [--lazy]",
   );
 }
 

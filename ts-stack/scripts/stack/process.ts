@@ -1,11 +1,14 @@
 import { spawnSync } from "node:child_process";
 import {
+  accessSync,
   closeSync,
+  constants,
   existsSync,
   mkdirSync,
   openSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -25,6 +28,16 @@ export const names = [
   "mlx-vlm",
 ] as const;
 export type Service = (typeof names)[number];
+
+export function executable(path?: string): path is string {
+  if (!path) return false;
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
 
 export function run(command: string, ...args: string[]) {
   return spawnSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });

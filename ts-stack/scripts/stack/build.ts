@@ -1,8 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
-  accessSync,
   closeSync,
-  constants,
   cpSync,
   existsSync,
   mkdirSync,
@@ -12,7 +10,7 @@ import {
   utimesSync,
 } from "node:fs";
 import { join } from "node:path";
-import { env, failure, logs, quitMac, root, run, scripts, stack } from "./process.ts";
+import { env, executable, failure, logs, quitMac, root, run, scripts, stack } from "./process.ts";
 
 function stale(target: string, inputs: string[]) {
   return (
@@ -20,16 +18,6 @@ function stale(target: string, inputs: string[]) {
     inputs.some((path) => !existsSync(path)) ||
     Boolean(run("find", ...inputs, "-type", "f", "-newer", target, "-print", "-quit").stdout)
   );
-}
-
-export function executable(path?: string): path is string {
-  if (!path) return false;
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
 }
 
 export function buildSwiftServer() {
