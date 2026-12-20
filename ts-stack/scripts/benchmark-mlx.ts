@@ -316,7 +316,7 @@ export async function benchmarkLiveEmbeddings(baseUrl: string, model: string): P
   const texts = Array.from(
     { length: 32 },
     (_, i) =>
-      `Matrix-AI benchmark passage #${i}: TypeScript Mastra RAG pgvector halfvec hybrid search 中文检索测试`,
+      `Matrix-Agent benchmark passage #${i}: TypeScript Mastra RAG pgvector halfvec hybrid search 中文检索测试`,
   );
   const start = nowMs();
   try {
@@ -386,7 +386,7 @@ export async function main() {
     ? await benchmarkLiveChat(
         config.MLX_BASE_URL,
         config.MLX_DEFAULT_MODEL,
-        `${"Context paragraph about Matrix-AI architecture and Mastra workflows. ".repeat(300)}\nSummarize the above in one sentence.`,
+        `${"Context paragraph about Matrix-Agent architecture and Mastra workflows. ".repeat(300)}\nSummarize the above in one sentence.`,
         32,
       )
     : { status: "unmeasured", reason: `mlx-lm offline (${mlxLmProbe.error ?? "unreachable"})` };
@@ -428,7 +428,7 @@ export async function main() {
     return;
   }
 
-  console.log("# Matrix-AI MLX Benchmark Report");
+  console.log("# Matrix-Agent MLX Benchmark Report");
   console.log(`- Hardware: ${hardware.cpuBrand} (${hardware.totalRamGb} GB Unified Memory)`);
   console.log(
     `- Queue Overhead (1,000 tasks): ${queueBench.queueOverhead1000TasksMs} ms (${queueBench.perTaskOverheadUs} µs/task)`,

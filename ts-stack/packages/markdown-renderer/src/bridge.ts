@@ -1,7 +1,7 @@
 /**
  * bridge.ts
  *
- * Front-end half of the Matrix-AI Markdown WebView pipeline.
+ * Front-end half of the Matrix-Agent Markdown WebView pipeline.
  *
  * Architecture
  * -------------

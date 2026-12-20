@@ -35,7 +35,7 @@ function createDelegationMockModel(options?: { failStream?: boolean }) {
       }
 
       const text = hasSubagentTools
-        ? "综合研究结果：Matrix-AI 基于 Mastra 与 pgvector 构建。"
+        ? "综合研究结果：Matrix-Agent 基于 Mastra 与 pgvector 构建。"
         : "Research findings: Matrix uses pgvector and Mastra.";
 
       return {
@@ -204,7 +204,7 @@ describe("MatrixAgentNetworkEngine task execution (native network stream)", () =
   test("runTask emits delegation history and final evaluated result", async () => {
     const { networkEngine } = createHarness();
     const result = await networkEngine.runTask({
-      task: "结合知识库总结 Matrix-AI 架构",
+      task: "结合知识库总结 Matrix-Agent 架构",
       modelTier: "cloud-fast",
     });
 

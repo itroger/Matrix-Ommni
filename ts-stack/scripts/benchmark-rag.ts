@@ -85,7 +85,7 @@ const EVAL_CORPUS: EvalDoc[] = [
     title: "Mastra First 架构规范",
     category: "mixed-zh-en",
     content:
-      "Matrix-AI 遵循 Mastra First 原则：优先使用 @mastra/core、@mastra/memory、@mastra/pg、@mastra/hono 和 @mastra/rag 的原生能力，禁止重复实现通用 Agent Loop 或独立 Workflow Engine。",
+      "Matrix-Agent 遵循 Mastra First 原则：优先使用 @mastra/core、@mastra/memory、@mastra/pg、@mastra/hono 和 @mastra/rag 的原生能力，禁止重复实现通用 Agent Loop 或独立 Workflow Engine。",
   },
   {
     id: "doc-mix-2",
@@ -457,7 +457,7 @@ async function main() {
     return;
   }
 
-  console.log("# Matrix-AI RAG Retrieval Evaluation Report");
+  console.log("# Matrix-Agent RAG Retrieval Evaluation Report");
   console.log(
     `- Embedder: ${report.embeddingModel.model} (${report.embeddingModel.mode}, ${report.embeddingModel.dimensions} dims)`,
   );

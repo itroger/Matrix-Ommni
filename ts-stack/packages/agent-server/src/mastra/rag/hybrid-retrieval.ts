@@ -2,7 +2,7 @@ import type { RagSearchResult } from "@matrix-agent/core-infra";
 
 /**
  * Lightweight bilingual (CJK + Latin) and code-aware hybrid retrieval helpers
- * for Matrix-AI's local knowledge base.
+ * for Matrix-Agent's local knowledge base.
  *
  * Why this exists alongside `@mastra/rag` (AGENTS.md Rule 15):
  * `@mastra/rag@2.8.4` provides semantic vector search (`MastraVector`),

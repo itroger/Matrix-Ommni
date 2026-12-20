@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 /**
- * WKWebView render bundle for Matrix-AI.
+ * WKWebView render bundle for Matrix-Agent.
  *
  * The build output (`dist/`) is a fully static, offline-capable SPA that is
  * served by AgentCoreKit's `LocalAssetSchemeHandler` under the custom

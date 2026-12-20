@@ -483,7 +483,7 @@ async function main() {
   if (args.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log("# Matrix-AI Local Model Performance & Quality Benchmark");
+    console.log("# Matrix-Agent Local Model Performance & Quality Benchmark");
     console.log(
       `- Scheduling: queue overhead=${queueScheduling.queueOverhead1000TasksMs}ms, approval overlap=${turnPhaseScheduling.approvalOverlappedInference}, tool overlap=${turnPhaseScheduling.toolOverlappedInference}`,
     );

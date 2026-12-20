@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyOpencodePermissionRisk } from "../src/opencode/permissions/approval.ts";
 
-const WORKSPACE = "/Users/dev/projects/Matrix-AI";
+const WORKSPACE = "/Users/dev/projects/Matrix-Agent";
 
 describe("classifyOpencodePermissionRisk", () => {
   test("mutating and external-directory actions are always high risk", () => {

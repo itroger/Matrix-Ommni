@@ -17,8 +17,9 @@ export function createIterativeResearchWorkflow(
   runtime: WorkflowRuntimeHelpers,
   memoryArchiveSubWorkflow: MemoryArchiveSubWorkflow,
 ) {
+  const defaultTopic = "Matrix-Agent 架构与近期工作进展";
   const researchInputSchema = z.object({
-    topic: z.string().min(1).default("Matrix-AI 架构与近期工作进展"),
+    topic: z.string().min(1).default(defaultTopic),
     queries: z.array(z.string().min(1)).max(6).optional(),
     modelTier: z.enum(["local", "cloud-fast"]).default(DEFAULT_MODEL_TIER),
     maxIterations: z.number().int().min(1).max(4).default(2),
@@ -167,7 +168,7 @@ export function createIterativeResearchWorkflow(
         .join("\n\n");
 
       return {
-        topic: init?.topic ?? "Matrix-AI 架构与近期工作进展",
+        topic: init?.topic ?? defaultTopic,
         modelTier: init?.modelTier ?? DEFAULT_MODEL_TIER,
         evidenceMarkdown,
         findingsCount,

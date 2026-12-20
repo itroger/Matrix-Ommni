@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Project-specific architecture constraints and regression checks for Matrix-AI.
+ * Project-specific architecture constraints and regression checks for Matrix-Agent.
  *
  * The checks are AST-based (TypeScript compiler API) instead of matching file
  * names or raw keywords so they stay reliable as the codebase evolves:

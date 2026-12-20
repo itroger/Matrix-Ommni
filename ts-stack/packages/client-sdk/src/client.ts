@@ -136,7 +136,7 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Matrix-AI TypeScript client.
+ * Matrix-Agent TypeScript client.
  *
  * Delegates native Mastra capabilities (Memory, Workflows, Voice STT/TTS,
  * Agents, Scores, Datasets, Schedules) to the official `@mastra/client-js`

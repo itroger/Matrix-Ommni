@@ -42,7 +42,7 @@ final class CrossPlatformSSEFixtureTests: XCTestCase {
             .deletingLastPathComponent() // AgentCoreKit
             .deletingLastPathComponent() // Packages
             .deletingLastPathComponent() // apple-stack
-            .deletingLastPathComponent() // Matrix-AI
+            .deletingLastPathComponent() // Matrix-Agent
         let fixtureURL = repoRoot.appendingPathComponent("contracts/fixtures/sse-turn-lifecycle.json")
         let data = try Data(contentsOf: fixtureURL)
         return try JSONDecoder().decode(FixtureFile.self, from: data)

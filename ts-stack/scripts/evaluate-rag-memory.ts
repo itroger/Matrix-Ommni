@@ -179,7 +179,7 @@ async function main() {
     console.log(JSON.stringify(report, null, 2));
     return;
   }
-  console.log(`# Matrix-AI RAG & Memory Evaluation (${suite.name})`);
+  console.log(`# Matrix-Agent RAG & Memory Evaluation (${suite.name})`);
   console.log(
     `- Embedding: ${report.embedding.model} (${report.embedding.mode}, ${report.embedding.dimensions} dims)`,
   );

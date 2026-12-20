@@ -1,15 +1,12 @@
 import type {
   ApprovalDecision,
   ApprovalRequest,
-  ChatAttachment,
-  CodeDiffPayload,
   FormRequest,
-  InteractionMode,
 } from "@matrix-agent/shared-types";
 import { useOmniWorkbenchStore } from "../../state/omni-workbench-store.ts";
 import { ApprovalBanner } from "./ApprovalBanner.tsx";
 import { Composer, type ComposerProps } from "./Composer.tsx";
-import { TranscriptView } from "./TranscriptView.tsx";
+import { TranscriptView, type TranscriptViewProps } from "./TranscriptView.tsx";
 
 /**
  * Narrow subscription boundary for high-frequency stream state.
@@ -21,42 +18,31 @@ import { TranscriptView } from "./TranscriptView.tsx";
  * are contained to the conversation column (and, thanks to React.memo'd
  * rows inside TranscriptView, to the single streaming message).
  */
-export interface ConversationStageProps {
+export interface ConversationStageProps
+  extends Pick<
+      TranscriptViewProps,
+      | "onQuickPrompt"
+      | "onInspectDiff"
+      | "onRecallMessage"
+      | "onRegenerateMessage"
+      | "onRetryFailedMessage"
+      | "onEditAndResend"
+      | "speakingMessageId"
+      | "loadingTtsMessageId"
+      | "onSpeakMessage"
+    >,
+    Required<Pick<TranscriptViewProps, "onReplyForm" | "onCancelForm">> {
   /** Composer configuration; variant/isRunning/disabled are derived locally. */
   composerProps: Omit<ComposerProps, "variant" | "isRunning" | "liveTps" | "disabled">;
-  onReplyForm: (
-    formId: string,
-    answer: Record<string, string | number | boolean | string[]>,
-  ) => void;
-  onCancelForm: (formId: string) => void;
-  onQuickPrompt: (prompt: string, targetMode?: InteractionMode) => void;
-  onInspectDiff: (diff: CodeDiffPayload) => void;
-  onRecallMessage: (index: number) => void;
-  onRegenerateMessage: (index: number) => void;
-  onRetryFailedMessage: (index: number) => void;
-  onEditAndResend: (index: number, content: string, attachments: ChatAttachment[]) => void;
   onApprovalDecision: (approvalId: string, decision: ApprovalDecision) => void;
   pendingApprovals: ApprovalRequest[];
-  speakingMessageId?: string | null;
-  loadingTtsMessageId?: string | null;
-  onSpeakMessage?: (id: string, text: string) => void;
 }
 
 export function ConversationStage({
   composerProps,
-  onReplyForm,
-  onCancelForm,
-  onQuickPrompt,
-  onInspectDiff,
-  onRecallMessage,
-  onRegenerateMessage,
-  onRetryFailedMessage,
-  onEditAndResend,
   onApprovalDecision,
   pendingApprovals,
-  speakingMessageId,
-  loadingTtsMessageId,
-  onSpeakMessage,
+  ...transcriptProps
 }: ConversationStageProps) {
   const transcript = useOmniWorkbenchStore((s) => s.transcript);
   const activeSessionId = useOmniWorkbenchStore((s) => s.activeSession?.id ?? null);
@@ -71,6 +57,7 @@ export function ConversationStage({
     <>
       {/* Streaming Transcript (with centered Hero Composer when empty) */}
       <TranscriptView
+        {...transcriptProps}
         entries={transcript}
         sessionId={activeSessionId}
         isRunning={isRunning}
@@ -78,17 +65,6 @@ export function ConversationStage({
           isEmpty ? <Composer {...composerProps} variant="hero" isRunning={false} /> : undefined
         }
         pendingForm={pendingForm}
-        onReplyForm={onReplyForm}
-        onCancelForm={onCancelForm}
-        onQuickPrompt={onQuickPrompt}
-        onInspectDiff={onInspectDiff}
-        onRecallMessage={onRecallMessage}
-        onRegenerateMessage={onRegenerateMessage}
-        onRetryFailedMessage={onRetryFailedMessage}
-        onEditAndResend={onEditAndResend}
-        speakingMessageId={speakingMessageId}
-        loadingTtsMessageId={loadingTtsMessageId}
-        onSpeakMessage={onSpeakMessage}
       />
 
       {/* High-Risk Permission Approval Gate */}

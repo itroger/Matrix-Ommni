@@ -1,7 +1,7 @@
 /**
  * @matrix-agent/markdown-renderer
  *
- * Shared chat-transcript rendering core for the Matrix-AI monorepo:
+ * Shared chat-transcript rendering core for the Matrix-Agent monorepo:
  * - Consumed by the Vite Web workbench (`apps/web`).
  * - Consumed by the WKWebView render bundle (`apps/webview`, Vite SPA).
  * - Owns the versioned Swift ⇄ JS bridge protocol (`wire.ts` / `bridge.ts`).

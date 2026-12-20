@@ -311,12 +311,14 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
 
     // saveToMemory=false routes to skip-research-archive branch
     const noSave = await startWorkflow("iterative-research", {
-      topic: "无需归档测试",
       queries: ["quick check"],
       saveToMemory: false,
     });
     expect(noSave.status).toBe("success");
-    expect(noSave.result).toMatchObject({ savedToMemory: false });
+    expect(noSave.result).toMatchObject({
+      topic: "Matrix-Agent 架构与近期工作进展",
+      savedToMemory: false,
+    });
     expect(savedMemories).toHaveLength(1);
     // Omitting modelTier must default to local, never implicit cloud inference.
     expect(resolvedTiers.length).toBeGreaterThan(0);
