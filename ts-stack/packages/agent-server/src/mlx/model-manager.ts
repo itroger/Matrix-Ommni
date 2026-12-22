@@ -288,13 +288,13 @@ export class MlxServerModelManager {
   protected async probeGeneration(modelId: string): Promise<boolean> {
     if (!this.baseUrl) return true;
     try {
-      const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      const res = await fetch(`${this.baseUrl}/responses`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           model: modelId,
-          messages: [{ role: "user", content: "ping" }],
-          max_tokens: 1,
+          input: "ping",
+          max_output_tokens: 1,
         }),
         signal: AbortSignal.timeout(30_000),
       });

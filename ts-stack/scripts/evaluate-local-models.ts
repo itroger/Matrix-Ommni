@@ -50,14 +50,14 @@ async function callLocalModel(args: {
 }): Promise<ModelResponseRecord> {
   const startedAt = performance.now();
   try {
-    const response = await fetch(`${args.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    const response = await fetch(`${args.baseUrl.replace(/\/+$/, "")}/responses`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer mlx-local" },
       body: JSON.stringify({
         model: args.model,
-        messages: args.messages,
+        input: args.messages,
         temperature: 0.2,
-        max_tokens: 1024,
+        max_output_tokens: 1024,
         ...(args.tools && args.tools.length > 0 ? { tools: args.tools, tool_choice: "auto" } : {}),
       }),
       signal: AbortSignal.timeout(120_000),
@@ -70,35 +70,45 @@ async function callLocalModel(args: {
       };
     }
     const payload = (await response.json()) as {
-      choices?: Array<{
-        message?: {
-          content?: string | null;
-          tool_calls?: Array<{ function?: { name?: string; arguments?: string } }>;
-        };
+      output_text?: string;
+      output?: Array<{
+        type?: string;
+        name?: string;
+        arguments?: string;
+        content?: Array<{ type?: string; text?: string }>;
       }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      usage?: { input_tokens?: number; output_tokens?: number };
     };
-    const message = payload.choices?.[0]?.message;
-    const toolCalls = (message?.tool_calls ?? [])
-      .filter((call) => call.function?.name)
+    const outputItems = payload.output ?? [];
+    const text =
+      typeof payload.output_text === "string"
+        ? payload.output_text
+        : outputItems
+            .filter((item) => item.type === "message")
+            .flatMap((item) => item.content ?? [])
+            .filter((part) => part.type === "output_text" && typeof part.text === "string")
+            .map((part) => part.text ?? "")
+            .join("");
+    const toolCalls = outputItems
+      .filter((item) => item.type === "function_call" && item.name)
       .map((call) => {
         let parsed: Record<string, unknown> = {};
         try {
-          parsed = JSON.parse(call.function?.arguments ?? "{}") as Record<string, unknown>;
+          parsed = JSON.parse(call.arguments ?? "{}") as Record<string, unknown>;
         } catch {
-          parsed = { __raw: call.function?.arguments ?? "" };
+          parsed = { __raw: call.arguments ?? "" };
         }
-        return { name: String(call.function?.name), arguments: parsed };
+        return { name: String(call.name), arguments: parsed };
       });
     return {
-      text: typeof message?.content === "string" ? message.content : "",
+      text,
       toolCalls,
       latencyMs: Number((performance.now() - startedAt).toFixed(2)),
-      ...(payload.usage?.prompt_tokens !== undefined
-        ? { inputTokens: payload.usage.prompt_tokens }
+      ...(payload.usage?.input_tokens !== undefined
+        ? { inputTokens: payload.usage.input_tokens }
         : {}),
-      ...(payload.usage?.completion_tokens !== undefined
-        ? { outputTokens: payload.usage.completion_tokens }
+      ...(payload.usage?.output_tokens !== undefined
+        ? { outputTokens: payload.usage.output_tokens }
         : {}),
     };
   } catch (err) {

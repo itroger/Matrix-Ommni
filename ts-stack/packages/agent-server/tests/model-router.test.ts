@@ -259,11 +259,11 @@ describe("injectMlxSampling", () => {
     return wrapped;
   }
 
-  test("injects repetition sampling into chat completions POST bodies", async () => {
+  test("injects repetition sampling into responses POST bodies", async () => {
     const wrapped = makeWrappedFetch();
-    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/responses", {
       method: "POST",
-      body: JSON.stringify({ model: "gemma", messages: [] }),
+      body: JSON.stringify({ model: "gemma", input: [] }),
     });
     const body = calls[calls.length - 1];
     expect(body?.repetition_penalty).toBe(1.1);
@@ -273,7 +273,7 @@ describe("injectMlxSampling", () => {
 
   test("keeps caller-supplied sampling values untouched", async () => {
     const wrapped = makeWrappedFetch();
-    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/responses", {
       method: "POST",
       body: JSON.stringify({ model: "gemma", repetition_penalty: 1.3 }),
     });
@@ -282,10 +282,10 @@ describe("injectMlxSampling", () => {
     expect(body?.repetition_context_size).toBe(64);
   });
 
-  test("passes through non-chat requests and non-JSON bodies", async () => {
+  test("passes through non-responses requests and non-JSON bodies", async () => {
     const wrapped = makeWrappedFetch();
     await wrapped("http://127.0.0.1:8081/v1/models", { method: "GET" });
-    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/responses", {
       method: "POST",
       body: "not-json{{{",
     });
@@ -299,9 +299,9 @@ describe("injectMlxSampling", () => {
       MLX_REPETITION_PENALTY: "1.2",
       MLX_REPETITION_CONTEXT_SIZE: "128",
     });
-    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/responses", {
       method: "POST",
-      body: JSON.stringify({ model: "gemma", messages: [] }),
+      body: JSON.stringify({ model: "gemma", input: [] }),
     });
     const body = calls[calls.length - 1];
     expect(body?.repetition_penalty).toBe(1.2);

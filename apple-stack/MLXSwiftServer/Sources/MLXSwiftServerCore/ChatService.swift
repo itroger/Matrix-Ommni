@@ -35,11 +35,10 @@ struct OpenAIMessagePayload: Sendable {
     var toolCalls: [OpenAIToolCallPayload]
 }
 
-struct ChatCompletionRequestPayload: Sendable {
+struct ResponsesRequestPayload: Sendable {
     var model: String?
     var messages: [OpenAIMessagePayload]
     var stream: Bool
-    var includeUsage: Bool
     var maxTokens: Int?
     var temperature: Double?
     var topP: Double?
@@ -53,7 +52,7 @@ struct ChatCompletionRequestPayload: Sendable {
     var stop: [String]
     var tools: [JSONPayload]
 
-    static func parse(body: Data) throws -> ChatCompletionRequestPayload {
+    static func parse(body: Data) throws -> ResponsesRequestPayload {
         let root: JSONPayload
         do {
             root = try JSONDecoder().decode(JSONPayload.self, from: body)
@@ -63,65 +62,44 @@ struct ChatCompletionRequestPayload: Sendable {
         guard let object = root.objectValue else {
             throw ChatRequestError.invalidRequest("Request body must be a JSON object")
         }
-        guard let rawMessages = object["messages"]?.arrayValue, !rawMessages.isEmpty else {
-            throw ChatRequestError.invalidRequest("messages is required and must be a non-empty array")
-        }
         var messages: [OpenAIMessagePayload] = []
-        for (index, raw) in rawMessages.enumerated() {
-            guard let message = raw.objectValue else {
-                throw ChatRequestError.invalidRequest("messages[\(index)] must be an object")
-            }
-            let role = message["role"]?.stringValue ?? "user"
-            var images: [String] = []
-            var audios: [(String, String)] = []
-            if let content = message["content"] {
-                if let parts = content.arrayValue {
-                    for part in parts {
-                        guard let partObject = part.objectValue else { continue }
-                        let type = partObject["type"]?.stringValue ?? ""
-                        if type == "image_url" {
-                            if let imageObject = partObject["image_url"]?.objectValue,
-                                let url = imageObject["url"]?.stringValue
-                            {
-                                images.append(url)
-                            } else if let url = partObject["image_url"]?.stringValue {
-                                images.append(url)
-                            } else if let url = partObject["url"]?.stringValue {
-                                images.append(url)
-                            }
-                        } else if type == "input_audio" || type == "audio" {
-                            let audioObject = partObject["input_audio"]?.objectValue
-                                ?? partObject["audio"]?.objectValue ?? partObject
-                            if let data = audioObject["data"]?.stringValue {
-                                let format = audioObject["format"]?.stringValue ?? "wav"
-                                audios.append((data, format))
-                            }
-                        } else if type == "image" {
-                            if let source = partObject["source"]?.objectValue,
-                                let data = source["data"]?.stringValue
-                            {
-                                let mediaType = source["media_type"]?.stringValue ?? "image/png"
-                                images.append("data:\(mediaType);base64,\(data)")
-                            } else if let url = partObject["url"]?.stringValue {
-                                images.append(url)
-                            }
-                        }
-                    }
+        if let instructions = object["instructions"]?.stringValue, !instructions.isEmpty {
+            messages.append(
+                OpenAIMessagePayload(
+                    role: "system",
+                    text: instructions,
+                    images: [],
+                    audios: [],
+                    toolCallId: nil,
+                    name: nil,
+                    toolCalls: []))
+        }
+        guard let rawInput = object["input"] else {
+            throw ChatRequestError.invalidRequest("input is required")
+        }
+        if let inputText = rawInput.stringValue {
+            messages.append(
+                OpenAIMessagePayload(
+                    role: "user",
+                    text: inputText,
+                    images: [],
+                    audios: [],
+                    toolCallId: nil,
+                    name: nil,
+                    toolCalls: []))
+        } else if let rawItems = rawInput.arrayValue, !rawItems.isEmpty {
+            for (index, raw) in rawItems.enumerated() {
+                guard let item = raw.objectValue else {
+                    throw ChatRequestError.invalidRequest("input[\(index)] must be an object")
                 }
-            }
-            var toolCalls: [OpenAIToolCallPayload] = []
-            if let rawCalls = message["tool_calls"]?.arrayValue {
-                for (callIndex, rawCall) in rawCalls.enumerated() {
-                    guard let callObject = rawCall.objectValue,
-                        let function = callObject["function"]?.objectValue,
-                        let name = function["name"]?.stringValue
-                    else {
-                        throw ChatRequestError.invalidRequest(
-                            "messages[\(index)].tool_calls[\(callIndex)] is missing function.name")
+                let itemType = item["type"]?.stringValue ?? "message"
+                if itemType == "function_call" {
+                    guard let name = item["name"]?.stringValue else {
+                        throw ChatRequestError.invalidRequest("input[\(index)] function_call is missing name")
                     }
-                    let id = callObject["id"]?.stringValue ?? "call_\(index)_\(callIndex)"
+                    let callId = item["call_id"]?.stringValue ?? item["id"]?.stringValue ?? "call_\(index)"
                     let arguments: JSONPayload
-                    if let rawArguments = function["arguments"] {
+                    if let rawArguments = item["arguments"] {
                         switch rawArguments {
                         case .string(let text):
                             let data = Data(text.utf8)
@@ -132,25 +110,95 @@ struct ChatCompletionRequestPayload: Sendable {
                     } else {
                         arguments = .object([:])
                     }
-                    toolCalls.append(OpenAIToolCallPayload(id: id, name: name, arguments: arguments))
+                    let toolCall = OpenAIToolCallPayload(id: callId, name: name, arguments: arguments)
+                    if let last = messages.last, last.role == "assistant" {
+                        messages[messages.count - 1].toolCalls.append(toolCall)
+                    } else {
+                        messages.append(
+                            OpenAIMessagePayload(
+                                role: "assistant",
+                                text: "",
+                                images: [],
+                                audios: [],
+                                toolCallId: nil,
+                                name: nil,
+                                toolCalls: [toolCall]))
+                    }
+                    continue
                 }
+                if itemType == "function_call_output" {
+                    let callId = item["call_id"]?.stringValue ?? ""
+                    let outputText = item["output"]?.textContent ?? ""
+                    messages.append(
+                        OpenAIMessagePayload(
+                            role: "tool",
+                            text: outputText,
+                            images: [],
+                            audios: [],
+                            toolCallId: callId,
+                            name: item["name"]?.stringValue,
+                            toolCalls: []))
+                    continue
+                }
+                if itemType == "reasoning" {
+                    continue
+                }
+                let role = item["role"]?.stringValue ?? "user"
+                var images: [String] = []
+                var audios: [(String, String)] = []
+                if let content = item["content"] {
+                    if let parts = content.arrayValue {
+                        for part in parts {
+                            guard let partObject = part.objectValue else { continue }
+                            let type = partObject["type"]?.stringValue ?? ""
+                            if type == "input_image" || type == "image_url" {
+                                if let imageObject = partObject["image_url"]?.objectValue,
+                                    let url = imageObject["url"]?.stringValue
+                                {
+                                    images.append(url)
+                                } else if let url = partObject["image_url"]?.stringValue {
+                                    images.append(url)
+                                } else if let url = partObject["url"]?.stringValue {
+                                    images.append(url)
+                                }
+                            } else if type == "input_audio" || type == "audio" {
+                                let audioObject = partObject["input_audio"]?.objectValue
+                                    ?? partObject["audio"]?.objectValue ?? partObject
+                                if let data = audioObject["data"]?.stringValue {
+                                    let format = audioObject["format"]?.stringValue ?? "wav"
+                                    audios.append((data, format))
+                                }
+                            } else if type == "image" {
+                                if let source = partObject["source"]?.objectValue,
+                                    let data = source["data"]?.stringValue
+                                {
+                                    let mediaType = source["media_type"]?.stringValue ?? "image/png"
+                                    images.append("data:\(mediaType);base64,\(data)")
+                                } else if let url = partObject["url"]?.stringValue {
+                                    images.append(url)
+                                }
+                            }
+                        }
+                    }
+                }
+                let text = item["content"]?.textContent ?? ""
+                messages.append(
+                    OpenAIMessagePayload(
+                        role: role,
+                        text: text,
+                        images: images,
+                        audios: audios.map { (data: $0.0, format: $0.1) },
+                        toolCallId: nil,
+                        name: item["name"]?.stringValue,
+                        toolCalls: []))
             }
-            let text = message["content"]?.textContent ?? ""
-            messages.append(
-                OpenAIMessagePayload(
-                    role: role,
-                    text: text,
-                    images: images,
-                    audios: audios.map { (data: $0.0, format: $0.1) },
-                    toolCallId: message["tool_call_id"]?.stringValue,
-                    name: message["name"]?.stringValue,
-                    toolCalls: toolCalls))
+        } else {
+            throw ChatRequestError.invalidRequest("input must be a string or a non-empty array")
         }
 
         let stream = object["stream"]?.boolValue ?? false
-        let includeUsage = object["stream_options"]?["include_usage"]?.boolValue ?? false
         let maxTokens =
-            object["max_completion_tokens"]?.intValue ?? object["max_tokens"]?.intValue
+            object["max_output_tokens"]?.intValue ?? object["max_tokens"]?.intValue
         var stop: [String] = []
         if let rawStop = object["stop"] {
             if let single = rawStop.stringValue {
@@ -159,12 +207,28 @@ struct ChatCompletionRequestPayload: Sendable {
                 stop = list.compactMap { $0.stringValue }.filter { !$0.isEmpty }
             }
         }
-        let tools = object["tools"]?.arrayValue ?? []
-        return ChatCompletionRequestPayload(
+        let rawTools = object["tools"]?.arrayValue ?? []
+        let tools: [JSONPayload] = rawTools.compactMap { rawTool -> JSONPayload? in
+            guard let toolObj = rawTool.objectValue else { return nil }
+            if toolObj["function"] != nil {
+                return rawTool
+            }
+            if toolObj["type"]?.stringValue == "function", let name = toolObj["name"]?.stringValue {
+                var fn: [String: JSONPayload] = ["name": .string(name)]
+                if let description = toolObj["description"] { fn["description"] = description }
+                if let parameters = toolObj["parameters"] { fn["parameters"] = parameters }
+                if let strict = toolObj["strict"] { fn["strict"] = strict }
+                return .object([
+                    "type": .string("function"),
+                    "function": .object(fn),
+                ])
+            }
+            return nil
+        }
+        return ResponsesRequestPayload(
             model: object["model"]?.stringValue,
             messages: messages,
             stream: stream,
-            includeUsage: includeUsage,
             maxTokens: maxTokens,
             temperature: object["temperature"]?.doubleValue,
             topP: object["top_p"]?.doubleValue,
@@ -329,135 +393,318 @@ struct ChatResult: Sendable {
     var finishReason = "stop"
 }
 
-private func makeChatCompletionChunk(
-    id: String, created: Int, modelName: String, delta: JSONPayload,
-    finishReason: JSONPayload = .null, choicesOverride: [JSONPayload]? = nil,
-    usage: JSONPayload? = nil
+private func makeResponseObject(
+    id: String,
+    createdAt: Int,
+    modelName: String,
+    status: String,
+    output: [JSONPayload],
+    outputText: String,
+    usage: JSONPayload?,
+    incompleteReason: String? = nil
 ) -> JSONPayload {
     var object: [String: JSONPayload] = [
         "id": .string(id),
-        "object": .string("chat.completion.chunk"),
-        "created": .int(created),
+        "object": .string("response"),
+        "created_at": .int(createdAt),
+        "status": .string(status),
         "model": .string(modelName),
+        "output": .array(output),
+        "output_text": .string(outputText),
+        "error": .null,
+        "incomplete_details": incompleteReason.map { .object(["reason": .string($0)]) } ?? .null,
     ]
-    if let choicesOverride {
-        object["choices"] = .array(choicesOverride)
-    } else {
-        object["choices"] = .array([
-            .object([
-                "index": .int(0),
-                "delta": delta,
-                "finish_reason": finishReason,
-            ])
-        ])
-    }
     if let usage { object["usage"] = usage }
     return .object(object)
 }
 
-private final class ChatStreamEmitter: @unchecked Sendable {
+private final class ResponseStreamEmitter: @unchecked Sendable {
     private let writer: HTTPStreamWriter
-    private let id: String
-    private let created: Int
+    private let responseId: String
+    private let createdAt: Int
     private let modelName: String
-    private let includeUsage: Bool
     private let lock = NSLock()
-    private var emittedRole = false
-    private var toolCallIndex = 0
+    private var sequenceNumber = 0
+    private var outputIndex = 0
+    private var reasoningItemId: String?
+    private var reasoningOutputIndex: Int?
+    private var reasoningText = ""
+    private var messageItemId: String?
+    private var messageOutputIndex: Int?
+    private var messageText = ""
+    private var completedOutput: [JSONPayload] = []
 
-    init(
-        writer: HTTPStreamWriter, id: String, created: Int, modelName: String,
-        includeUsage: Bool
-    ) {
+    init(writer: HTTPStreamWriter, id: String, createdAt: Int, modelName: String) {
         self.writer = writer
-        self.id = id
-        self.created = created
+        self.responseId = id
+        self.createdAt = createdAt
         self.modelName = modelName
-        self.includeUsage = includeUsage
     }
 
-    private func writeChunk(
-        delta: JSONPayload, finishReason: JSONPayload = .null,
-        choicesOverride: [JSONPayload]? = nil, usage: JSONPayload? = nil
-    ) async {
-        let chunk = makeChatCompletionChunk(
-            id: id, created: created, modelName: modelName, delta: delta,
-            finishReason: finishReason, choicesOverride: choicesOverride, usage: usage)
-        await writer.writeSSE(encodeJSONString(chunk))
+    private func nextSequence() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = sequenceNumber
+        sequenceNumber += 1
+        return value
     }
 
-    func ensureRoleChunk() async {
-        let shouldEmit: Bool = {
-            lock.lock()
-            defer { lock.unlock() }
-            if emittedRole { return false }
-            emittedRole = true
-            return true
-        }()
-        guard shouldEmit else { return }
-        await writeChunk(
-            delta: .object([
-                "role": .string("assistant"),
-                "content": .string(""),
-            ]))
+    private func allocateOutputIndex() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = outputIndex
+        outputIndex += 1
+        return value
+    }
+
+    private func writeEvent(_ type: String, fields: [String: JSONPayload]) async {
+        var payload = fields
+        payload["type"] = .string(type)
+        payload["sequence_number"] = .int(nextSequence())
+        await writer.writeSSE(event: type, payload: encodeJSONString(.object(payload)))
+    }
+
+    func start() async {
+        let initial = makeResponseObject(
+            id: responseId, createdAt: createdAt, modelName: modelName,
+            status: "in_progress", output: [], outputText: "", usage: nil)
+        await writeEvent("response.created", fields: ["response": initial])
+        await writeEvent("response.in_progress", fields: ["response": initial])
+    }
+
+    private func ensureReasoningItem() async -> (String, Int) {
+        if let id = reasoningItemId, let idx = reasoningOutputIndex {
+            return (id, idx)
+        }
+        let id = "rs_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let idx = allocateOutputIndex()
+        reasoningItemId = id
+        reasoningOutputIndex = idx
+        let item: JSONPayload = .object([
+            "id": .string(id),
+            "type": .string("reasoning"),
+            "status": .string("in_progress"),
+            "summary": .array([]),
+        ])
+        await writeEvent(
+            "response.output_item.added",
+            fields: ["output_index": .int(idx), "item": item])
+        await writeEvent(
+            "response.reasoning_summary_part.added",
+            fields: [
+                "item_id": .string(id),
+                "output_index": .int(idx),
+                "summary_index": .int(0),
+                "part": .object(["type": .string("summary_text"), "text": .string("")]),
+            ])
+        return (id, idx)
+    }
+
+    private func closeReasoningItemIfOpen() async {
+        guard let id = reasoningItemId, let idx = reasoningOutputIndex else { return }
+        let text = reasoningText
+        reasoningItemId = nil
+        reasoningOutputIndex = nil
+        let part: JSONPayload = .object(["type": .string("summary_text"), "text": .string(text)])
+        await writeEvent(
+            "response.reasoning_summary_text.done",
+            fields: [
+                "item_id": .string(id),
+                "output_index": .int(idx),
+                "summary_index": .int(0),
+                "text": .string(text),
+            ])
+        await writeEvent(
+            "response.reasoning_summary_part.done",
+            fields: [
+                "item_id": .string(id),
+                "output_index": .int(idx),
+                "summary_index": .int(0),
+                "part": part,
+            ])
+        let item: JSONPayload = .object([
+            "id": .string(id),
+            "type": .string("reasoning"),
+            "status": .string("completed"),
+            "summary": .array([part]),
+        ])
+        completedOutput.append(item)
+        await writeEvent(
+            "response.output_item.done",
+            fields: ["output_index": .int(idx), "item": item])
+    }
+
+    private func ensureMessageItem() async -> (String, Int) {
+        await closeReasoningItemIfOpen()
+        if let id = messageItemId, let idx = messageOutputIndex {
+            return (id, idx)
+        }
+        let id = "msg_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let idx = allocateOutputIndex()
+        messageItemId = id
+        messageOutputIndex = idx
+        let item: JSONPayload = .object([
+            "id": .string(id),
+            "type": .string("message"),
+            "status": .string("in_progress"),
+            "role": .string("assistant"),
+            "content": .array([]),
+        ])
+        await writeEvent(
+            "response.output_item.added",
+            fields: ["output_index": .int(idx), "item": item])
+        await writeEvent(
+            "response.content_part.added",
+            fields: [
+                "item_id": .string(id),
+                "output_index": .int(idx),
+                "content_index": .int(0),
+                "part": .object([
+                    "type": .string("output_text"),
+                    "text": .string(""),
+                    "annotations": .array([]),
+                ]),
+            ])
+        return (id, idx)
+    }
+
+    private func closeMessageItemIfOpen() async {
+        guard let id = messageItemId, let idx = messageOutputIndex else { return }
+        let text = messageText
+        messageItemId = nil
+        messageOutputIndex = nil
+        let part: JSONPayload = .object([
+            "type": .string("output_text"),
+            "text": .string(text),
+            "annotations": .array([]),
+        ])
+        await writeEvent(
+            "response.output_text.done",
+            fields: [
+                "item_id": .string(id),
+                "output_index": .int(idx),
+                "content_index": .int(0),
+                "text": .string(text),
+            ])
+        await writeEvent(
+            "response.content_part.done",
+            fields: [
+                "item_id": .string(id),
+                "output_index": .int(idx),
+                "content_index": .int(0),
+                "part": part,
+            ])
+        let item: JSONPayload = .object([
+            "id": .string(id),
+            "type": .string("message"),
+            "status": .string("completed"),
+            "role": .string("assistant"),
+            "content": .array([part]),
+        ])
+        completedOutput.append(item)
+        await writeEvent(
+            "response.output_item.done",
+            fields: ["output_index": .int(idx), "item": item])
     }
 
     func emit(_ delta: ChatDelta) async {
-        if let content = delta.content, !content.isEmpty {
-            await ensureRoleChunk()
-            await writeChunk(delta: .object(["content": .string(content)]))
-        }
         if let reasoning = delta.reasoning, !reasoning.isEmpty {
-            await ensureRoleChunk()
-            await writeChunk(delta: .object(["reasoning_content": .string(reasoning)]))
+            let (id, idx) = await ensureReasoningItem()
+            reasoningText += reasoning
+            await writeEvent(
+                "response.reasoning_summary_text.delta",
+                fields: [
+                    "item_id": .string(id),
+                    "output_index": .int(idx),
+                    "summary_index": .int(0),
+                    "delta": .string(reasoning),
+                ])
+        }
+        if let content = delta.content, !content.isEmpty {
+            let (id, idx) = await ensureMessageItem()
+            messageText += content
+            await writeEvent(
+                "response.output_text.delta",
+                fields: [
+                    "item_id": .string(id),
+                    "output_index": .int(idx),
+                    "content_index": .int(0),
+                    "delta": .string(content),
+                ])
         }
         if let call = delta.toolCall {
-            await ensureRoleChunk()
-            let index: Int = {
-                lock.lock()
-                defer { lock.unlock() }
-                let value = toolCallIndex
-                toolCallIndex += 1
-                return value
-            }()
+            await closeReasoningItemIfOpen()
+            await closeMessageItemIfOpen()
+            let idx = allocateOutputIndex()
+            let itemId = "fc_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+            let callId = call.id ?? "call_\(idx)"
             let arguments = encodeJSONString(
                 toolCallArgumentsPayload(call.function.arguments))
-            let toolCallPayload: JSONPayload = .object([
-                "index": .int(index),
-                "id": .string(call.id ?? "call_\(index)"),
-                "type": .string("function"),
-                "function": .object([
-                    "name": .string(call.function.name),
-                    "arguments": .string(arguments),
-                ]),
+            let addedItem: JSONPayload = .object([
+                "id": .string(itemId),
+                "type": .string("function_call"),
+                "status": .string("in_progress"),
+                "call_id": .string(callId),
+                "name": .string(call.function.name),
+                "arguments": .string(""),
             ])
-            await writeChunk(delta: .object(["tool_calls": .array([toolCallPayload])]))
+            await writeEvent(
+                "response.output_item.added",
+                fields: ["output_index": .int(idx), "item": addedItem])
+            await writeEvent(
+                "response.function_call_arguments.delta",
+                fields: [
+                    "item_id": .string(itemId),
+                    "output_index": .int(idx),
+                    "delta": .string(arguments),
+                ])
+            await writeEvent(
+                "response.function_call_arguments.done",
+                fields: [
+                    "item_id": .string(itemId),
+                    "output_index": .int(idx),
+                    "arguments": .string(arguments),
+                ])
+            let doneItem: JSONPayload = .object([
+                "id": .string(itemId),
+                "type": .string("function_call"),
+                "status": .string("completed"),
+                "call_id": .string(callId),
+                "name": .string(call.function.name),
+                "arguments": .string(arguments),
+            ])
+            completedOutput.append(doneItem)
+            await writeEvent(
+                "response.output_item.done",
+                fields: ["output_index": .int(idx), "item": doneItem])
         }
     }
 
     func finish(result: ChatResult, scope: ChatService) async {
-        await ensureRoleChunk()
-        let finishReason = result.toolCalls.isEmpty ? result.finishReason : "tool_calls"
-        await writeChunk(delta: .object([:]), finishReason: .string(finishReason))
-        if includeUsage {
-            let usage = await scope.usagePayload(result: result)
-            await writeChunk(
-                delta: .object([:]), choicesOverride: [], usage: usage)
-        }
-        await writer.writeSSE("[DONE]")
+        await closeReasoningItemIfOpen()
+        await closeMessageItemIfOpen()
+        let usage = await scope.usagePayload(result: result)
+        let isIncomplete = result.finishReason == "length"
+        let response = makeResponseObject(
+            id: responseId,
+            createdAt: createdAt,
+            modelName: modelName,
+            status: isIncomplete ? "incomplete" : "completed",
+            output: completedOutput,
+            outputText: result.content,
+            usage: usage,
+            incompleteReason: isIncomplete ? "max_output_tokens" : nil)
+        await writeEvent(
+            isIncomplete ? "response.incomplete" : "response.completed",
+            fields: ["response": response])
     }
 
     func emitError(_ error: Error) async {
-        let errorPayload: JSONPayload = .object([
-            "error": .object([
-                "message": .string("Local MLX generation failed: \(error)"),
-                "type": .string("server_error"),
-                "param": .null,
-                "code": .null,
-            ])
+        let errorObject: JSONPayload = .object([
+            "code": .string("server_error"),
+            "message": .string("Local MLX generation failed: \(error)"),
         ])
-        await writer.writeSSE(encodeJSONString(errorPayload))
-        await writer.writeSSE("[DONE]")
+        await writeEvent("error", fields: ["error": errorObject])
     }
 }
 
@@ -526,8 +773,8 @@ public actor ChatService {
                     "unloaded": .bool(wasLoaded),
                     "loaded": .bool(false),
                 ]))
-        case ("POST", "/v1/chat/completions"):
-            return await handleChat(request)
+        case ("POST", "/v1/responses"):
+            return await handleResponses(request)
         case ("OPTIONS", _):
             return HTTPResponse(status: 204, headers: ["Allow": "GET, POST, OPTIONS"], body: .bytes(Data()))
         default:
@@ -562,16 +809,16 @@ public actor ChatService {
             ]))
     }
 
-    private func handleChat(_ request: HTTPRequest) async -> HTTPResponse {
-        let payload: ChatCompletionRequestPayload
+    private func handleResponses(_ request: HTTPRequest) async -> HTTPResponse {
+        let payload: ResponsesRequestPayload
         do {
-            payload = try ChatCompletionRequestPayload.parse(body: request.body)
+            payload = try ResponsesRequestPayload.parse(body: request.body)
         } catch {
             return .error("\(error)", status: 400)
         }
         if payload.stream {
             return .stream { writer in
-                await self.handleStreamingChat(payload, writer: writer)
+                await self.handleStreamingResponse(payload, writer: writer)
             }
         }
         activeRequests += 1
@@ -587,20 +834,19 @@ public actor ChatService {
         }
     }
 
-    private func handleStreamingChat(
-        _ payload: ChatCompletionRequestPayload, writer: HTTPStreamWriter
+    private func handleStreamingResponse(
+        _ payload: ResponsesRequestPayload, writer: HTTPStreamWriter
     ) async {
         activeRequests += 1
         defer { activeRequests -= 1 }
         guard await gate.lock() else { return }
-        let emitter = ChatStreamEmitter(
+        let emitter = ResponseStreamEmitter(
             writer: writer,
-            id: "chatcmpl-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))",
-            created: Int(Date().timeIntervalSince1970),
-            modelName: payload.model ?? configuration.modelId,
-            includeUsage: payload.includeUsage)
+            id: "resp_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))",
+            createdAt: Int(Date().timeIntervalSince1970),
+            modelName: payload.model ?? configuration.modelId)
         do {
-            await emitter.ensureRoleChunk()
+            await emitter.start()
             let result = try await self.runChat(payload) { delta in
                 await emitter.emit(delta)
             }
@@ -612,7 +858,7 @@ public actor ChatService {
     }
 
     private func runChat(
-        _ payload: ChatCompletionRequestPayload,
+        _ payload: ResponsesRequestPayload,
         onDelta: @escaping @Sendable (ChatDelta) async -> Void
     ) async throws -> ChatResult {
         try Task.checkCancellation()
@@ -689,59 +935,77 @@ public actor ChatService {
     }
 
     private func nonStreamingResponse(
-        for payload: ChatCompletionRequestPayload, result: ChatResult
+        for payload: ResponsesRequestPayload, result: ChatResult
     ) -> HTTPResponse {
         let modelName = payload.model ?? configuration.modelId
-        var message: [String: JSONPayload] = [
-            "role": .string("assistant"),
-            "content": .string(result.content),
-        ]
+        var output: [JSONPayload] = []
         if !result.reasoning.isEmpty {
-            message["reasoning_content"] = .string(result.reasoning)
-        }
-        if !result.toolCalls.isEmpty {
-            message["tool_calls"] = .array(
-                result.toolCalls.enumerated().map { index, call in
-                    let arguments = encodeJSONString(
-                        toolCallArgumentsPayload(call.function.arguments))
-                    return .object([
-                        "id": .string(call.id ?? "call_\(index)"),
-                        "type": .string("function"),
-                        "function": .object([
-                            "name": .string(call.function.name),
-                            "arguments": .string(arguments),
-                        ]),
-                    ])
-                })
-        }
-        let response: JSONPayload = .object([
-            "id": .string("chatcmpl-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"),
-            "object": .string("chat.completion"),
-            "created": .int(Int(Date().timeIntervalSince1970)),
-            "model": .string(modelName),
-            "choices": .array([
+            output.append(
                 .object([
-                    "index": .int(0),
-                    "message": .object(message),
-                    "finish_reason": .string(result.finishReason),
-                ])
-            ]),
-            "usage": usagePayload(result: result),
-        ])
+                    "id": .string("rs_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"),
+                    "type": .string("reasoning"),
+                    "status": .string("completed"),
+                    "summary": .array([
+                        .object([
+                            "type": .string("summary_text"),
+                            "text": .string(result.reasoning),
+                        ])
+                    ]),
+                ]))
+        }
+        if !result.content.isEmpty || result.toolCalls.isEmpty {
+            output.append(
+                .object([
+                    "id": .string("msg_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"),
+                    "type": .string("message"),
+                    "status": .string("completed"),
+                    "role": .string("assistant"),
+                    "content": .array([
+                        .object([
+                            "type": .string("output_text"),
+                            "text": .string(result.content),
+                            "annotations": .array([]),
+                        ])
+                    ]),
+                ]))
+        }
+        for (index, call) in result.toolCalls.enumerated() {
+            let arguments = encodeJSONString(
+                toolCallArgumentsPayload(call.function.arguments))
+            output.append(
+                .object([
+                    "id": .string("fc_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"),
+                    "type": .string("function_call"),
+                    "status": .string("completed"),
+                    "call_id": .string(call.id ?? "call_\(index)"),
+                    "name": .string(call.function.name),
+                    "arguments": .string(arguments),
+                ]))
+        }
+        let isIncomplete = result.finishReason == "length"
+        let response = makeResponseObject(
+            id: "resp_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))",
+            createdAt: Int(Date().timeIntervalSince1970),
+            modelName: modelName,
+            status: isIncomplete ? "incomplete" : "completed",
+            output: output,
+            outputText: result.content,
+            usage: usagePayload(result: result),
+            incompleteReason: isIncomplete ? "max_output_tokens" : nil)
         return .json(response)
     }
 
     func usagePayload(result: ChatResult) -> JSONPayload {
-        let promptTokens = result.info?.totalPromptTokenCount ?? 0
-        let completionTokens = result.info?.generationTokenCount ?? 0
+        let inputTokens = result.info?.totalPromptTokenCount ?? 0
+        let outputTokens = result.info?.generationTokenCount ?? 0
         return .object([
-            "prompt_tokens": .int(promptTokens),
-            "completion_tokens": .int(completionTokens),
-            "total_tokens": .int(promptTokens + completionTokens),
+            "input_tokens": .int(inputTokens),
+            "output_tokens": .int(outputTokens),
+            "total_tokens": .int(inputTokens + outputTokens),
         ])
     }
 
-    private func makeGenerateParameters(_ payload: ChatCompletionRequestPayload) -> GenerateParameters {
+    private func makeGenerateParameters(_ payload: ResponsesRequestPayload) -> GenerateParameters {
         let maxTokens = payload.maxTokens ?? configuration.defaultMaxTokens
         var parameters = GenerateParameters(
             maxTokens: max(1, maxTokens),
@@ -769,7 +1033,7 @@ public actor ChatService {
     }
 
     private func makeUserInput(
-        _ payload: ChatCompletionRequestPayload, toolSpecs: [[String: any Sendable]]?
+        _ payload: ResponsesRequestPayload, toolSpecs: [[String: any Sendable]]?
     ) throws -> PreparedInput {
         var chatMessages: [Chat.Message] = []
         var tempDirectory: URL?

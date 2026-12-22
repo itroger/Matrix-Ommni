@@ -93,7 +93,7 @@ async function swiftHealth(p: number) {
 }
 
 const generate = (p: number, model: string, vlm = false) =>
-  request(p, "/v1/chat/completions", model, vlm ? 60000 : 30000);
+  request(p, "/v1/responses", model, vlm ? 60000 : 30000);
 
 export class ReadinessTimeout extends Error {}
 

@@ -169,8 +169,8 @@ export async function request(port: number, path = "/health", model?: string, ti
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           model: model || undefined,
-          messages: [{ role: "user", content: "ping" }],
-          max_tokens: 1,
+          input: "ping",
+          max_output_tokens: 1,
         }),
       }),
     });

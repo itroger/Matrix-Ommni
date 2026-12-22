@@ -157,7 +157,7 @@ const EVAL_CORPUS: EvalDoc[] = [
     title: "restart-mlx.sh",
     category: "file-path",
     content:
-      "Restarts the native MLX Swift text server on port 8081 and verifies generation readiness with a real /v1/chat/completions probe.",
+      "Restarts the native MLX Swift text server on port 8081 and verifies generation readiness with a real /v1/responses probe.",
   },
   {
     id: "doc-fn-1",

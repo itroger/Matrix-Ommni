@@ -70,16 +70,16 @@ async function liveTrace(args: {
 }): Promise<ToolCallTrace> {
   const startedAt = performance.now();
   try {
-    const response = await fetch(`${args.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    const response = await fetch(`${args.baseUrl.replace(/\/+$/, "")}/responses`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer mlx-local" },
       body: JSON.stringify({
         model: args.model,
-        messages: [{ role: "user", content: args.prompt }],
+        input: args.prompt,
         tools: args.tools,
         tool_choice: "auto",
         temperature: 0,
-        max_tokens: 512,
+        max_output_tokens: 512,
       }),
       signal: AbortSignal.timeout(120_000),
     });
@@ -90,8 +90,39 @@ async function liveTrace(args: {
         latencyMs: performance.now() - startedAt,
       };
     }
+    const payload = (await response.json()) as {
+      output_text?: string;
+      output?: Array<{
+        type?: string;
+        name?: string;
+        arguments?: string;
+        content?: Array<{ type?: string; text?: string }>;
+      }>;
+    };
+    const outputItems = payload.output ?? [];
+    const calls = outputItems
+      .filter((item) => item.type === "function_call" && item.name)
+      .map((item) => {
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = JSON.parse(item.arguments ?? "{}") as Record<string, unknown>;
+        } catch {
+          parsed = { __raw: item.arguments ?? "" };
+        }
+        return { name: String(item.name), arguments: parsed };
+      });
+    const text =
+      typeof payload.output_text === "string"
+        ? payload.output_text
+        : outputItems
+            .filter((item) => item.type === "message")
+            .flatMap((item) => item.content ?? [])
+            .filter((part) => part.type === "output_text" && typeof part.text === "string")
+            .map((part) => part.text ?? "")
+            .join("");
     return {
-      ...buildTraceFromOpenAiChoice(await response.json()),
+      calls,
+      ...(text ? { text } : {}),
       latencyMs: Number((performance.now() - startedAt).toFixed(2)),
     };
   } catch (err) {

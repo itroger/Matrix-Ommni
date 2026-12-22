@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import type { InteractionMode, ModelTier } from "@matrix-agent/shared-types";
 import type { CoreConfig } from "../config.ts";
@@ -93,7 +93,7 @@ export function injectMlxSampling(config: CoreConfig): typeof fetch {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (
         init?.method !== "POST" ||
-        !url.includes("/chat/completions") ||
+        !url.includes("/responses") ||
         typeof init.body !== "string"
       ) {
         return baseFetch(input, init);
@@ -210,7 +210,7 @@ export class ModelRouter {
     this.mlxQueue = mlxQueue;
     this.profileOverrides = parseModelProfileOverrides(config.MODEL_PROFILE_OVERRIDES_JSON);
 
-    this.mlxProvider = createOpenAICompatible({
+    this.mlxProvider = createOpenAI({
       name: "mlx-lm",
       baseURL: this.registry.endpoint("llm"),
       apiKey: "mlx-local",
@@ -218,21 +218,21 @@ export class ModelRouter {
     });
 
     // Vision channel: the text server is text-only, so local image inputs go
-    // through the Swift VLM server's OpenAI-compatible endpoint instead.
-    this.mlxVlmProvider = createOpenAICompatible({
+    // through the Swift VLM server's OpenAI Responses endpoint instead.
+    this.mlxVlmProvider = createOpenAI({
       name: "mlx-vlm",
       baseURL: this.registry.endpoint("vlm"),
       apiKey: "mlx-local",
     });
 
-    // Cloud routing: DeepSeek direct API only (OpenAI-compatible).
+    // Cloud routing: DeepSeek direct API via OpenAI Responses API.
     const deepseekKey = config.DEEPSEEK_API_KEY?.trim();
     if (deepseekKey) {
       this.cloudSource = "deepseek";
       this.cloudModelId = config.DEEPSEEK_MODEL;
       this.cloudBaseUrl = this.registry.endpoint("deepseek");
       this.cloudApiKey = deepseekKey;
-      this.cloudProvider = createOpenAICompatible({
+      this.cloudProvider = createOpenAI({
         name: "deepseek",
         baseURL: this.registry.endpoint("deepseek"),
         apiKey: deepseekKey,
@@ -375,7 +375,7 @@ export class ModelRouter {
         provider: this.cloudSource,
         modelId: this.cloudModelId,
         isLocal: false,
-        model: this.cloudProvider(this.cloudModelId),
+        model: this.cloudProvider.responses(this.cloudModelId),
         profile: this.cachedOrBuiltinProfile(this.cloudSource, this.cloudModelId),
       };
     }
@@ -410,7 +410,7 @@ export class ModelRouter {
       profile: this.cachedOrBuiltinProfile("mlx", modelId),
       model: createMlxGuardedLanguageModel({
         queue: this.mlxQueue,
-        model: this.mlxProvider(modelId),
+        model: this.mlxProvider.responses(modelId),
         label: `mlx:${modelId}`,
         priority,
         workload: "llm",
@@ -430,7 +430,7 @@ export class ModelRouter {
       profile: this.cachedOrBuiltinProfile("mlx-vlm", modelId),
       model: createMlxGuardedLanguageModel({
         queue: this.mlxQueue,
-        model: this.mlxVlmProvider(modelId),
+        model: this.mlxVlmProvider.responses(modelId),
         label: `mlx-vlm:${modelId}`,
         priority,
         workload: "vlm",

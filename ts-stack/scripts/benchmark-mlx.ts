@@ -256,13 +256,13 @@ export async function benchmarkLiveChat(
   let outputChunks = 0;
   let totalChars = 0;
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/responses`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model,
-        messages: [{ role: "user", content: prompt }],
-        max_tokens: maxTokens,
+        input: prompt,
+        max_output_tokens: maxTokens,
         stream: true,
       }),
       signal: AbortSignal.timeout(60_000),
@@ -280,9 +280,10 @@ export async function benchmarkLiveChat(
         if (!line.startsWith("data: ") || line.includes("[DONE]")) continue;
         try {
           const parsed = JSON.parse(line.slice(6)) as {
-            choices?: Array<{ delta?: { content?: string } }>;
+            type?: string;
+            delta?: string;
           };
-          const delta = parsed.choices?.[0]?.delta?.content ?? "";
+          const delta = parsed.type === "response.output_text.delta" ? (parsed.delta ?? "") : "";
           if (delta) {
             if (ttftMs === null) ttftMs = Number((nowMs() - start).toFixed(2));
             outputChunks += 1;

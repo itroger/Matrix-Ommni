@@ -96,7 +96,7 @@ export async function ensureLocalMLXProviderConfig(config: CoreConfig): Promise<
 
   return writeOpencodeProvider("mlx-local", {
     name: "Local MLX (Apple Silicon)",
-    package: "@opencode/ai/providers/openai-compatible",
+    package: "@opencode/ai/providers/openai",
     settings: {
       baseURL: config.MLX_BASE_URL.replace(/\/+$/, ""),
       apiKey: "local",
@@ -125,7 +125,7 @@ async function ensureOpenAICompatibleCloudProvider(options: {
   const metadata = catalog ? extractModelMetadata(catalog, options.modelId) : null;
   return writeOpencodeProvider(options.providerId, {
     name: options.name,
-    package: "@opencode/ai/providers/openai-compatible",
+    package: "@opencode/ai/providers/openai",
     settings: {
       baseURL: options.baseUrl.replace(/\/+$/, ""),
       apiKey: options.apiKey,
@@ -168,7 +168,7 @@ export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<
   }
   return writeOpencodeProvider("mlx-vlm-local", {
     name: "Local MLX VLM (Apple Silicon)",
-    package: "@opencode/ai/providers/openai-compatible",
+    package: "@opencode/ai/providers/openai",
     settings: {
       baseURL: config.MLX_VLM_BASE_URL.replace(/\/+$/, ""),
       apiKey: "local",

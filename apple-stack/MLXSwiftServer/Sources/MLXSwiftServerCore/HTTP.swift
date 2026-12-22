@@ -112,6 +112,10 @@ public final class HTTPStreamWriter: @unchecked Sendable {
         await writeString("data: \(payload)\n\n")
     }
 
+    public func writeSSE(event: String, payload: String) async {
+        await writeString("event: \(event)\ndata: \(payload)\n\n")
+    }
+
     public func finish() async {
         await send(Data("0\r\n\r\n".utf8))
     }

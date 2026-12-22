@@ -35,18 +35,18 @@ import Testing
 }
 
 @Test func parsesHTTPHeadersAndContentLengthBody() throws {
-    let raw = "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:8081\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"x\":true}\n"
+    let raw = "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:8081\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"x\":true}\n"
     let data = Data(raw.utf8)
     let head = try #require(try HTTPParser.parseHead(data))
     #expect(head.method == "POST")
-    #expect(head.target == "/v1/chat/completions")
+    #expect(head.target == "/v1/responses")
     #expect(head.headers["host"] == "127.0.0.1:8081")
     let body = try #require(try HTTPParser.extractBody(from: data, head: head, maxBodyBytes: 1024))
     #expect(String(data: body, encoding: .utf8) == "{\"x\":true}\n")
 }
 
 @Test func incompleteHTTPBodyReturnsNil() throws {
-    let raw = "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\nshort"
+    let raw = "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\nshort"
     let data = Data(raw.utf8)
     let head = try #require(try HTTPParser.parseHead(data))
     #expect(try HTTPParser.extractBody(from: data, head: head, maxBodyBytes: 1024) == nil)
@@ -129,35 +129,44 @@ private func responseBody(_ response: HTTPResponse) -> Data? {
     #expect(filter.finish() == "")
 }
 
-@Test func parsesOpenAIChatRequestWithImagesAndTools() throws {
+@Test func parsesOpenAIResponsesRequestWithImagesAndTools() throws {
     let body = """
     {
       "model": "mlx-community/gemma-4-12B-it-8bit",
       "stream": true,
-      "stream_options": {"include_usage": true},
-      "max_tokens": 128,
+      "instructions": "You are helpful.",
+      "max_output_tokens": 128,
       "temperature": 0.2,
-      "messages": [
-        {"role": "system", "content": "You are helpful."},
+      "input": [
         {"role": "user", "content": [
-          {"type": "text", "text": "Look"},
-          {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
-        ]}
+          {"type": "input_text", "text": "Look"},
+          {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
+        ]},
+        {"type": "function_call", "call_id": "call_1", "name": "calc", "arguments": "{\\"x\\":1}"},
+        {"type": "function_call_output", "call_id": "call_1", "output": "2"}
       ],
       "tools": [
-        {"type": "function", "function": {"name": "calc", "parameters": {"type": "object"}}}
+        {"type": "function", "name": "calc", "parameters": {"type": "object"}}
       ]
     }
     """
-    let payload = try ChatCompletionRequestPayload.parse(body: Data(body.utf8))
+    let payload = try ResponsesRequestPayload.parse(body: Data(body.utf8))
     #expect(payload.stream == true)
-    #expect(payload.includeUsage == true)
     #expect(payload.maxTokens == 128)
     #expect(abs((payload.temperature ?? 0) - 0.2) < 0.0001)
-    #expect(payload.messages.count == 2)
+    #expect(payload.messages.count == 4)
+    #expect(payload.messages[0].role == "system")
+    #expect(payload.messages[0].text == "You are helpful.")
     #expect(payload.messages[1].text == "Look")
     #expect(payload.messages[1].images == ["data:image/png;base64,AAAA"])
+    #expect(payload.messages[2].role == "assistant")
+    #expect(payload.messages[2].toolCalls.count == 1)
+    #expect(payload.messages[2].toolCalls[0].name == "calc")
+    #expect(payload.messages[3].role == "tool")
+    #expect(payload.messages[3].toolCallId == "call_1")
+    #expect(payload.messages[3].text == "2")
     #expect(payload.tools.count == 1)
+    #expect(payload.tools[0]["function"]?["name"]?.stringValue == "calc")
 }
 
 @Test func parsesEmbeddingRequest() throws {

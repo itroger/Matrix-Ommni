@@ -14,6 +14,7 @@
     "db:studio": "bun --env-file=../../../.env run drizzle-kit studio"
   },
   "dependencies": {
+    "@ai-sdk/openai": "^4.0.143",
     "@ai-sdk/openai-compatible": "^3.0.108",
     "@ai-sdk/provider": "^4.0.43",
     "@matrix-agent/shared-types": "workspace:*",

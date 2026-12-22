@@ -130,10 +130,10 @@ test("legacy restarts keep model arguments intact, probe generation and support 
     "--max-body-bytes",
     "1234",
   ]);
-  expect(read("requests")).toContain("/v1/chat/completions");
+  expect(read("requests")).toContain("/v1/responses");
   await invoke("restart-mlx", "Muse_Glimmer", "--lazy");
   expect(read("logs/mlx-vlm.log")).toContain("--no-preload");
-  expect(read("requests").match(/chat\/completions/g)).toHaveLength(1);
+  expect(read("requests").match(/\/v1\/responses/g)).toHaveLength(1);
   await invoke("restart-vlm", "other");
   expect(read("requests")).toContain('"model":"other"');
 }, 15000);
