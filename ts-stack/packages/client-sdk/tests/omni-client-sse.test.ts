@@ -57,7 +57,7 @@ describe("OmniClient SSE framing & lifecycle", () => {
 
     await new Promise<void>((resolve, reject) => {
       const client = new OmniClient({
-        baseUrl: "http://localhost:3000",
+        baseUrl: "http://localhost:8080",
         reconnectBaseDelayMs: 5000,
         fetch: async () => {
           calls += 1;
@@ -89,7 +89,7 @@ describe("OmniClient SSE framing & lifecycle", () => {
   test("cancels pending reconnect timer on unsubscribe", async () => {
     let calls = 0;
     const client = new OmniClient({
-      baseUrl: "http://localhost:3000",
+      baseUrl: "http://localhost:8080",
       reconnectBaseDelayMs: 40,
       fetch: async () => {
         calls += 1;
@@ -119,7 +119,7 @@ describe("OmniClient SSE framing & lifecycle", () => {
   test("URL-encodes sessionId and approvalId in path parameters", async () => {
     const seenUrls: string[] = [];
     const client = new OmniClient({
-      baseUrl: "http://localhost:3000",
+      baseUrl: "http://localhost:8080",
       fetch: async (input) => {
         seenUrls.push(String(input));
         return new Response(JSON.stringify({ aborted: true, approval: {} }), {
@@ -133,10 +133,10 @@ describe("OmniClient SSE framing & lifecycle", () => {
     await client.submitApprovalDecision("appr/1#2", { decision: "approve_once", platform: "web" });
 
     expect(seenUrls[0]).toBe(
-      "http://localhost:3000/api/mastra/matrix/sessions/sess%2Fwith%20space%3Fx%3D1/abort",
+      "http://localhost:8080/api/mastra/matrix/sessions/sess%2Fwith%20space%3Fx%3D1/abort",
     );
     expect(seenUrls[1]).toBe(
-      "http://localhost:3000/api/mastra/matrix/approvals/appr%2F1%232/decision",
+      "http://localhost:8080/api/mastra/matrix/approvals/appr%2F1%232/decision",
     );
   });
 });
@@ -265,7 +265,7 @@ describe("OmniClient.streamNetworkTask native Mastra network stream", () => {
     const seenUrls: string[] = [];
     let seenBody: Record<string, unknown> | undefined;
     const client = new OmniClient({
-      baseUrl: "http://localhost:3000",
+      baseUrl: "http://localhost:8080",
       fetch: async (input, init) => {
         seenUrls.push(String(input));
         if (init?.body) seenBody = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -287,7 +287,7 @@ describe("OmniClient.streamNetworkTask native Mastra network stream", () => {
       (chunk) => seenTypes.push(chunk.type),
     );
 
-    expect(seenUrls[0]).toBe("http://localhost:3000/api/mastra/agents/networkSupervisor/network");
+    expect(seenUrls[0]).toBe("http://localhost:8080/api/mastra/agents/networkSupervisor/network");
     expect(seenBody?.messages).toBe("test");
     expect(seenBody?.requestContext).toEqual({ modelTier: "cloud-fast" });
     expect(seenTypes).toEqual([

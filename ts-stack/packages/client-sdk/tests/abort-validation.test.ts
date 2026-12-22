@@ -4,7 +4,7 @@ import { OmniClient } from "../src/index.ts";
 function recordingClient() {
   const requests: Array<{ url: string; body: string | undefined }> = [];
   const client = new OmniClient({
-    baseUrl: "http://localhost:3000",
+    baseUrl: "http://localhost:8080",
     fetch: async (input, init) => {
       requests.push({ url: String(input), body: init?.body as string | undefined });
       return new Response(JSON.stringify({ aborted: true }), {

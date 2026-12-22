@@ -12,7 +12,7 @@ describe("direct @mastra/client-js usage", () => {
   test("OmniClient.getMastraClient() points official Memory/Workflow calls at native MastraServer routes", async () => {
     const requests: Array<{ url: string; method: string; auth: string | null }> = [];
     const client = new OmniClient({
-      baseUrl: "http://localhost:3000/",
+      baseUrl: "http://localhost:8080/",
       authToken: "secret-token",
       fetch: async (input, init) => {
         const url = String(input);
@@ -88,17 +88,17 @@ describe("direct @mastra/client-js usage", () => {
 
     expect(requests).toEqual([
       {
-        url: "http://localhost:3000/api/mastra/memory/threads/matrix-working-memory-anchor/working-memory?agentId=matrixChat&resourceId=matrix-chat",
+        url: "http://localhost:8080/api/mastra/memory/threads/matrix-working-memory-anchor/working-memory?agentId=matrixChat&resourceId=matrix-chat",
         method: "GET",
         auth: "Bearer secret-token",
       },
       {
-        url: expect.stringContaining("http://localhost:3000/api/mastra/memory/search?"),
+        url: expect.stringContaining("http://localhost:8080/api/mastra/memory/search?"),
         method: "GET",
         auth: "Bearer secret-token",
       },
       {
-        url: "http://localhost:3000/api/mastra/workflows",
+        url: "http://localhost:8080/api/mastra/workflows",
         method: "GET",
         auth: "Bearer secret-token",
       },

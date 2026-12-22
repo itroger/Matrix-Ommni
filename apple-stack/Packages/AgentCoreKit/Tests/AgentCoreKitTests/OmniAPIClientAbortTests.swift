@@ -60,7 +60,7 @@ final class OmniAPIClientAbortTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AbortRecordingURLProtocol.self]
         return OmniAPIClient(
-            config: OmniServerConfiguration(baseURL: URL(string: "http://127.0.0.1:3000")!),
+            config: OmniServerConfiguration(baseURL: URL(string: "http://127.0.0.1:8080")!),
             session: URLSession(configuration: configuration)
         )
     }

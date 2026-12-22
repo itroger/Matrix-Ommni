@@ -2,6 +2,14 @@ import Foundation
 import Testing
 @testable import MLXSwiftServerCore
 
+@Test func defaultPortsMatchLocalModelChannels() throws {
+    for (mode, port) in [("text", 8081), ("vlm", 8082), ("embeddings", 8084)] {
+        let config = try ServerConfiguration.parse(
+            arguments: ["mlx-swift-server", mode], environment: [:])
+        #expect(Int(config.port) == port)
+    }
+}
+
 @Test func parsesServerConfigurationFromArgumentsAndEnvironment() throws {
     let config = try ServerConfiguration.parse(
         arguments: ["mlx-swift-server", "text", "--model", "org/model", "--port", "18080", "--no-preload"],
@@ -27,12 +35,12 @@ import Testing
 }
 
 @Test func parsesHTTPHeadersAndContentLengthBody() throws {
-    let raw = "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"x\":true}\n"
+    let raw = "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:8081\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"x\":true}\n"
     let data = Data(raw.utf8)
     let head = try #require(try HTTPParser.parseHead(data))
     #expect(head.method == "POST")
     #expect(head.target == "/v1/chat/completions")
-    #expect(head.headers["host"] == "127.0.0.1:8080")
+    #expect(head.headers["host"] == "127.0.0.1:8081")
     let body = try #require(try HTTPParser.extractBody(from: data, head: head, maxBodyBytes: 1024))
     #expect(String(data: body, encoding: .utf8) == "{\"x\":true}\n")
 }

@@ -306,12 +306,9 @@ async function runSmokeTest() {
     return json({ ok: true });
   };
 
-  const client = new OmniClient({
-    baseUrl: "http://127.0.0.1:8080",
-    fetch: mockFetch,
-  });
-
   const options = parseCliArgs(["--dir", "/tmp/matrix-agent-smoke-workspace"]);
+  assert.equal(options.url, process.env.OMNI_SERVER_URL || "http://127.0.0.1:8080");
+  const client = new OmniClient({ baseUrl: options.url, fetch: mockFetch });
 
   const setup = await testRender(() => <App client={client} options={options} />, {
     width: 132,

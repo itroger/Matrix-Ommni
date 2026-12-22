@@ -45,11 +45,11 @@ class InfraPythonTests(unittest.TestCase):
         scope = {
             "type": "http",
             "headers": [
-                (b"Host", b"127.0.0.1:8082"),
+                (b"Host", b"127.0.0.1:8083"),
                 (b"Content-Length", b"128"),
             ],
         }
-        self.assertEqual(security._header(scope, b"host"), "127.0.0.1:8082")
+        self.assertEqual(security._header(scope, b"host"), "127.0.0.1:8083")
         self.assertEqual(security._header(scope, b"content-length"), "128")
         self.assertIsNone(security._header(scope, b"authorization"))
 

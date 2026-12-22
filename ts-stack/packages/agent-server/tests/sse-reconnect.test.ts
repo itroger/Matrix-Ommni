@@ -107,7 +107,6 @@ describe("SSEEventBus reconnect, restart detection, replay expiry, and bounds", 
     const runtime = createAgentServer(
       loadCoreConfig({
         OMNI_HOST: "127.0.0.1",
-        OMNI_PORT: "3000",
         OMNI_AUTH_TOKEN: "test-token",
       }),
     );

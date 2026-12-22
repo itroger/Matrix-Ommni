@@ -8,7 +8,7 @@ describe("markdown image policy (isSafeImageSrc)", () => {
     expect(isSafeImageSrc("data:image/jpeg;base64,/9j/4AAQ")).toBe(true);
     expect(isSafeImageSrc("data:image/webp;base64,UklGR")).toBe(true);
     expect(isSafeImageSrc("data:image/gif;base64,R0lGOD")).toBe(true);
-    expect(isSafeImageSrc("blob:http://localhost:3000/uuid")).toBe(true);
+    expect(isSafeImageSrc("blob:http://localhost:8080/uuid")).toBe(true);
     expect(isSafeImageSrc("app://local/assets/shot.png")).toBe(true);
   });
 

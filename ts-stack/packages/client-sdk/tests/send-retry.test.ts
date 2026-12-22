@@ -5,7 +5,7 @@ describe("OmniClient.sendMessage idempotent retry", () => {
   test("retries transient failures with the same clientRequestId and Idempotency-Key", async () => {
     const seen: Array<{ body: Record<string, unknown>; key: string | null }> = [];
     const client = new OmniClient({
-      baseUrl: "http://localhost:3000",
+      baseUrl: "http://localhost:8080",
       sendRetryBaseDelayMs: 0,
       fetch: async (_input, init) => {
         const headers = new Headers(init?.headers);
@@ -36,7 +36,7 @@ describe("OmniClient.sendMessage idempotent retry", () => {
   test("does not retry non-retryable 4xx responses", async () => {
     let calls = 0;
     const client = new OmniClient({
-      baseUrl: "http://localhost:3000",
+      baseUrl: "http://localhost:8080",
       sendRetryBaseDelayMs: 0,
       fetch: async () => {
         calls += 1;

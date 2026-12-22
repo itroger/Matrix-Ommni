@@ -46,10 +46,10 @@ describe("MatrixVoiceEngine (@mastra/voice-openai + @mastra/voice-openai-realtim
     }) as typeof globalThis.fetch;
 
     const config = loadCoreConfig({
-      VOICE_STT_BASE_URL: "http://127.0.0.1:8084/v1",
+      VOICE_STT_BASE_URL: "http://127.0.0.1:8085/v1",
       VOICE_STT_API_KEY: "test-stt-key",
       VOICE_STT_MODEL: "whisper-1",
-      VOICE_TTS_BASE_URL: "http://127.0.0.1:8084/v1",
+      VOICE_TTS_BASE_URL: "http://127.0.0.1:8085/v1",
       VOICE_TTS_API_KEY: "test-tts-key",
       VOICE_TTS_MODEL: "tts-1",
       VOICE_TTS_SPEAKER: "alloy",
@@ -89,8 +89,8 @@ describe("MatrixVoiceEngine (@mastra/voice-openai + @mastra/voice-openai-realtim
 
   test("REST route GET /api/mastra/matrix/voice/status reports STT/TTS configuration", async () => {
     const config = loadCoreConfig({
-      VOICE_STT_BASE_URL: "http://127.0.0.1:8084/v1",
-      VOICE_TTS_BASE_URL: "http://127.0.0.1:8084/v1",
+      VOICE_STT_BASE_URL: "http://127.0.0.1:8085/v1",
+      VOICE_TTS_BASE_URL: "http://127.0.0.1:8085/v1",
       VOICE_TTS_FALLBACK_MACOS_SAY: "false",
     });
     const voiceEngine = new MatrixVoiceEngine({ config });

@@ -90,7 +90,7 @@ final class OmniAPIClientOpenAPITests: XCTestCase {
         configuration.protocolClasses = [OpenAPIRecordingURLProtocol.self]
         return OmniAPIClient(
             config: OmniServerConfiguration(
-                baseURL: URL(string: "http://127.0.0.1:3000")!,
+                baseURL: URL(string: "http://127.0.0.1:8080")!,
                 authToken: "test-token"
             ),
             session: URLSession(configuration: configuration)
@@ -115,7 +115,7 @@ final class OmniAPIClientOpenAPITests: XCTestCase {
         XCTAssertEqual(request.authorization, "Bearer test-token")
         XCTAssertEqual(
             request.url,
-            "http://127.0.0.1:3000/api/mastra/matrix/rag/documents/dir%2Fdoc%251"
+            "http://127.0.0.1:8080/api/mastra/matrix/rag/documents/dir%2Fdoc%251"
         )
     }
 
@@ -162,7 +162,7 @@ final class OmniAPIClientOpenAPITests: XCTestCase {
         XCTAssertEqual(request.idempotencyKey, "req-123")
         XCTAssertEqual(
             request.url,
-            "http://127.0.0.1:3000/api/mastra/matrix/sessions/sess-1/messages"
+            "http://127.0.0.1:8080/api/mastra/matrix/sessions/sess-1/messages"
         )
     }
 
@@ -189,7 +189,7 @@ final class OmniAPIClientOpenAPITests: XCTestCase {
         XCTAssertEqual(request.authorization, "Bearer test-token")
         XCTAssertEqual(
             request.url,
-            "http://127.0.0.1:3000/api/mastra/matrix/opencode/fs/write"
+            "http://127.0.0.1:8080/api/mastra/matrix/opencode/fs/write"
         )
         let body = try XCTUnwrap(request.body)
         let decoded = try XCTUnwrap(

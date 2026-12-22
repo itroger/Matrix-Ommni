@@ -54,7 +54,7 @@ final class CrossPlatformSSEFixtureTests: XCTestCase {
 
         for scenario in fixture.scenarios {
             let store = OmniSessionStore(
-                configuration: OmniServerConfiguration(baseURL: URL(string: "http://127.0.0.1:3000")!),
+                configuration: OmniServerConfiguration(baseURL: URL(string: "http://127.0.0.1:8080")!),
                 platform: .macos
             )
             let session = Session(

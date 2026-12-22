@@ -8,9 +8,9 @@ import {
 
 describe("normalizeHostHeader", () => {
   test("drops ports and IPv6 brackets", () => {
-    expect(normalizeHostHeader("127.0.0.1:3000")).toBe("127.0.0.1");
-    expect(normalizeHostHeader("localhost:3001")).toBe("localhost");
-    expect(normalizeHostHeader("[::1]:3000")).toBe("::1");
+    expect(normalizeHostHeader("127.0.0.1:8080")).toBe("127.0.0.1");
+    expect(normalizeHostHeader("localhost:8000")).toBe("localhost");
+    expect(normalizeHostHeader("[::1]:8080")).toBe("::1");
     expect(normalizeHostHeader("evil.example")).toBe("evil.example");
   });
 
@@ -42,7 +42,7 @@ describe("buildAllowedHostnames", () => {
 
   test("accepts explicitly trusted extra hosts (Tailscale/LAN)", () => {
     const allowed = buildAllowedHostnames("0.0.0.0", [
-      "100.64.12.7:3000",
+      "100.64.12.7:8080",
       "mac-mini.tailnet-name.ts.net",
     ]);
     expect(allowed.has("100.64.12.7")).toBe(true);

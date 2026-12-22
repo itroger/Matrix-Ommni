@@ -4,7 +4,6 @@ import { createAgentServer } from "../src/app.ts";
 
 const TEST_CONFIG = {
   OMNI_HOST: "127.0.0.1",
-  OMNI_PORT: "3000",
   OMNI_AUTH_TOKEN: "test-token",
 } as const;
 
