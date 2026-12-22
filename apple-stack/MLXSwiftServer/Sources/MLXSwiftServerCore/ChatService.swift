@@ -576,7 +576,7 @@ public actor ChatService {
         }
         activeRequests += 1
         defer { activeRequests -= 1 }
-        await gate.lock()
+        guard await gate.lock() else { return .error("Request cancelled", status: 499) }
         do {
             let result = try await self.runChat(payload) { _ in }
             await gate.unlock()
@@ -592,7 +592,7 @@ public actor ChatService {
     ) async {
         activeRequests += 1
         defer { activeRequests -= 1 }
-        await gate.lock()
+        guard await gate.lock() else { return }
         let emitter = ChatStreamEmitter(
             writer: writer,
             id: "chatcmpl-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))",
@@ -606,7 +606,7 @@ public actor ChatService {
             }
             await emitter.finish(result: result, scope: self)
         } catch {
-            await emitter.emitError(error)
+            if !Task.isCancelled { await emitter.emitError(error) }
         }
         await gate.unlock()
     }
@@ -615,7 +615,9 @@ public actor ChatService {
         _ payload: ChatCompletionRequestPayload,
         onDelta: @escaping @Sendable (ChatDelta) async -> Void
     ) async throws -> ChatResult {
+        try Task.checkCancellation()
         let container = try await store.ensureLoaded()
+        try Task.checkCancellation()
         let toolSpecs: [[String: any Sendable]]? = payload.tools.isEmpty
             ? nil : payload.tools.map { tool in
                 tool.toSendable() as? [String: any Sendable] ?? [:]
@@ -630,6 +632,7 @@ public actor ChatService {
         let preparedInput = prepared.input
         let processor = await container.processor
         let lmInput = try await processor.prepare(input: preparedInput)
+        try Task.checkCancellation()
         let parameters = makeGenerateParameters(payload)
         let stream = try await container.generate(
             input: lmInput, parameters: parameters, tools: toolSpecs)
@@ -638,6 +641,7 @@ public actor ChatService {
         var filter = StopSequenceFilter(sequences: payload.stop)
         var stopped = false
         for await event in stream {
+            try Task.checkCancellation()
             if stopped { break }
             switch event {
             case .chunk(let text):
@@ -663,6 +667,8 @@ public actor ChatService {
                 break
             }
         }
+        // AsyncStream cancellation can end iteration without throwing.
+        try Task.checkCancellation()
         if !stopped {
             let tail = filter.finish()
             if !tail.isEmpty {

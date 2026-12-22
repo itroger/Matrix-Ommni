@@ -96,7 +96,7 @@ public final class HTTPStreamWriter: @unchecked Sendable {
     }
 
     public func write(_ data: Data) async {
-        guard !data.isEmpty else { return }
+        guard !Task.isCancelled, !data.isEmpty else { return }
         var chunk = Data()
         chunk.append(Data("\(String(data.count, radix: 16))\r\n".utf8))
         chunk.append(data)
@@ -120,7 +120,8 @@ public final class HTTPStreamWriter: @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             connection.send(
                 content: data,
-                completion: .contentProcessed { _ in
+                completion: .contentProcessed { [connection] error in
+                    if error != nil { connection.cancel() }
                     continuation.resume()
                 })
         }
@@ -292,7 +293,7 @@ public final class HTTPServer: @unchecked Sendable {
         self.maxBodyBytes = maxBodyBytes
     }
 
-    public func run() async throws {
+    func startListening() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             startLock.lock()
             startContinuation = continuation
@@ -315,6 +316,12 @@ public final class HTTPServer: @unchecked Sendable {
             }
             listener.start(queue: queue)
         }
+    }
+
+    var listeningPort: UInt16? { listener.port?.rawValue }
+
+    public func run() async throws {
+        try await startListening()
         // Keep the process (and listener) alive while the server is running.
         while true {
             _ = self.listener
@@ -351,7 +358,9 @@ public final class HTTPServer: @unchecked Sendable {
             await sendResponse(HTTPResponse.error("Host not allowed", status: 403, type: "invalid_request_error"), on: connection)
             return
         }
+        guard !Task.isCancelled else { return }
         let response = await handler(request)
+        guard !Task.isCancelled else { return }
         await sendResponse(response, on: connection)
     }
 
@@ -400,14 +409,19 @@ public final class HTTPServer: @unchecked Sendable {
             }
             head += "\r\n"
             let writer = HTTPStreamWriter(connection: connection)
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let sent = await withCheckedContinuation { continuation in
                 connection.send(
                     content: Data(head.utf8),
-                    completion: .contentProcessed { _ in
-                        continuation.resume()
+                    completion: .contentProcessed { error in
+                        continuation.resume(returning: error == nil)
                     })
             }
+            guard sent, !Task.isCancelled else {
+                connection.cancel()
+                return
+            }
             await write(writer)
+            guard !Task.isCancelled else { return }
             await writer.finish()
             // Give the final chunk a moment to flush before closing.
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -503,8 +517,15 @@ private final class ConnectionReader: @unchecked Sendable {
                     let server = self.server
                     lock.unlock()
                     if let server {
-                        Task {
+                        let task = Task {
                             await server.dispatch(request, on: connection)
+                        }
+                        // One request per connection. Watch for EOF even during silent prefill.
+                        if isComplete || error != nil {
+                            task.cancel()
+                            connection.cancel()
+                        } else {
+                            watchDisconnect(task)
                         }
                     }
                     return
@@ -540,6 +561,18 @@ private final class ConnectionReader: @unchecked Sendable {
             return
         }
         receiveMore()
+    }
+
+    private func watchDisconnect(_ task: Task<Void, Never>) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) {
+            [self] _, _, complete, error in
+            if complete || error != nil {
+                task.cancel()
+                connection.cancel()
+            } else {
+                watchDisconnect(task)
+            }
+        }
     }
 
     private static func makeRequest(head: HTTPRequestHead, body: Data) -> HTTPRequest {

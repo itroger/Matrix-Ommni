@@ -3,16 +3,27 @@ import Foundation
 /// Serializes model execution inside one MLX service process.
 actor AsyncGate {
     private var locked = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
 
-    func lock() async {
+    func lock() async -> Bool {
+        guard !Task.isCancelled else { return false }
         if !locked {
             locked = true
-            return
+            return true
         }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                waiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
         }
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(returning: false)
     }
 
     func unlock() {
@@ -20,7 +31,7 @@ actor AsyncGate {
             locked = false
         } else {
             let next = waiters.removeFirst()
-            next.resume()
+            next.continuation.resume(returning: true)
         }
     }
 }

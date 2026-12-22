@@ -165,8 +165,9 @@ public actor EmbeddingService {
         }
         activeRequests += 1
         defer { activeRequests -= 1 }
-        await gate.lock()
+        guard await gate.lock() else { return .error("Request cancelled", status: 499) }
         do {
+            try Task.checkCancellation()
             let result = try await embed(payload)
             await gate.unlock()
             return result
