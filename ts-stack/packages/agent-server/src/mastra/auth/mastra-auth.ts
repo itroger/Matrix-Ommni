@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import {
   type IMastraAuthProvider,
+  type IUserProvider,
   MastraAuthProvider,
   type MastraAuthRequest,
   type MastraUser,
@@ -52,7 +53,10 @@ function safeTokenEqual(actual: string, expected: string): boolean {
  * Mastra Studio, and `DynamicArgument` user context propagation (`toMastraUser`
  * + `mapUserToResourceId`).
  */
-export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthenticatedUser> {
+export class MatrixMastraAuthProvider
+  extends MastraAuthProvider<MatrixAuthenticatedUser>
+  implements Pick<IUserProvider, "getCurrentUser">
+{
   private readonly expectedToken: string;
   private readonly enabled: boolean;
   private readonly resourceId: string;
@@ -108,6 +112,14 @@ export class MatrixMastraAuthProvider extends MastraAuthProvider<MatrixAuthentic
       if (safeTokenEqual(clean, extraToken)) return true;
     }
     return false;
+  }
+
+  // Studio discovers the signed-in user through Mastra's public auth/capabilities route.
+  async getCurrentUser(request: Request) {
+    const header = request.headers.get("authorization");
+    if (!header || !/^Bearer\s+/i.test(header)) return null;
+    const user = await this.authenticateToken(header, request);
+    return user && this.authorizeUser(user, request) ? this.toMastraUser(user) : null;
   }
 
   override async authenticateToken(

@@ -341,10 +341,11 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
     return next();
   });
 
-  app.use(
-    "*",
+  // Standalone Studio uses credentials: "include" even for auth discovery.
+  const createCors = (studio: boolean) =>
     cors({
-      origin: (origin) => (allowedOrigins.has(origin) ? origin : undefined),
+      credentials: studio,
+      origin: (origin: string) => (allowedOrigins.has(origin) ? origin : undefined),
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: [
         "Content-Type",
@@ -352,9 +353,16 @@ export function createAgentServer(initialConfig = loadCoreConfig()): AgentServer
         "Last-Event-ID",
         "Idempotency-Key",
         "x-mastra-client-type",
+        ...(studio ? ["x-mastra-dev-playground"] : []),
       ],
       maxAge: 86_400,
-    }),
+    });
+  const matrixCors = createCors(false);
+  const studioCors = createCors(true);
+  app.use("*", (c, next) =>
+    c.req.path.startsWith(`${config.MASTRA_API_PREFIX}/`)
+      ? studioCors(c, next)
+      : matrixCors(c, next),
   );
 
   // Bearer token guard for custom Matrix routes. Native MastraServer routes

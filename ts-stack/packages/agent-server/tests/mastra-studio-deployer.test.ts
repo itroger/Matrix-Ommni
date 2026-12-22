@@ -14,7 +14,7 @@ function buildTestConfig(overrides: Record<string, string | undefined> = {}) {
     OMNI_HOST: "127.0.0.1",
     OMNI_PORT: "8080",
     OMNI_AUTH_TOKEN: TEST_TOKEN,
-    DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:5432/omni_agent",
+    DATABASE_URL: process.env.OMNI_PG_INTEGRATION_URL,
     MCP_ENABLE_APPLE_SCRIPTS: "false",
     ...overrides,
   });
@@ -225,7 +225,8 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
             Host: "127.0.0.1:8080",
             Origin: "http://localhost:4111",
             "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "authorization,x-mastra-client-type",
+            "Access-Control-Request-Headers":
+              "authorization,x-mastra-client-type,x-mastra-dev-playground",
           },
         }),
       );
@@ -235,6 +236,35 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
         "x-mastra-client-type",
       );
 
+      expect(preflightRes.headers.get("access-control-allow-credentials")).toBe("true");
+      expect(preflightRes.headers.get("access-control-allow-headers")?.toLowerCase()).toContain(
+        "x-mastra-dev-playground",
+      );
+      const capabilities = await runtime.app.fetch(
+        new Request("http://127.0.0.1:8080/api/mastra/auth/capabilities", {
+          headers: {
+            Host: "127.0.0.1:8080",
+            Origin: "http://localhost:4111",
+            "x-mastra-dev-playground": "true",
+          },
+        }),
+      );
+      expect(capabilities.status).toBe(200);
+      expect(capabilities.headers.get("access-control-allow-credentials")).toBe("true");
+
+      expect(await capabilities.json()).not.toHaveProperty("user");
+      for (const token of [TEST_TOKEN, "wrong"]) {
+        const response = await runtime.app.fetch(
+          new Request("http://127.0.0.1:8080/api/mastra/auth/capabilities", {
+            headers: { Host: "127.0.0.1:8080", Authorization: `Bearer ${token}` },
+          }),
+        );
+        const result = await response.json();
+        if (token === TEST_TOKEN)
+          expect(result).toHaveProperty("user.name", "Matrix Local Operator");
+        else expect(result).not.toHaveProperty("user");
+      }
+
       // 7. Embedded Studio static hosting is not mounted on the main server
       const studioRes = await runtime.app.fetch(
         new Request("http://127.0.0.1:8080/studio/", {
@@ -243,9 +273,7 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
       );
       expect(studioRes.status).toBe(404);
     } finally {
-      await runtime.mcpHub.closeAll();
-      await runtime.memoryEngine.close();
-      await runtime.store.close();
+      await runtime.close();
     }
   });
 
@@ -275,9 +303,7 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
       );
       expect(authed.status).toBe(200);
     } finally {
-      await runtime.mcpHub.closeAll();
-      await runtime.memoryEngine.close();
-      await runtime.store.close();
+      await runtime.close();
     }
   });
 });

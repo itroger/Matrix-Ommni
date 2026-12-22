@@ -104,7 +104,7 @@ cp -n .env.example .env
 ### 安全默认值
 
 - 默认仅监听 `127.0.0.1`；绑定 `0.0.0.0` / Tailscale 前必须设置非空 `OMNI_AUTH_TOKEN`，否则服务拒绝启动。
-- 所有请求都会校验 `Host` 只能是 `127.0.0.1` / `localhost` / `[::1]`（或显式配置的绑定地址），用于阻断 DNS rebinding；浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 8080、8000）。
+- 所有请求都会校验 `Host` 只能是 `127.0.0.1` / `localhost` / `[::1]`（或显式配置的绑定地址），用于阻断 DNS rebinding；浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` / `[::1]` 的 8080、8000、4111）。
 - 通过 Tailscale / 局域网访问（`OMNI_HOST=0.0.0.0`）时，还需用 `OMNI_ALLOWED_HOSTS` 显式列出手机实际访问的地址（逗号分隔的 IP / 主机名，如 `100.64.12.7`），否则手机请求携带的 `Host: 100.x.x.x:8080` 会被 403 拦截；该列表不接受通配符，避免把 DNS rebinding 防线整体打开。
 - 本地模式也会生成 Bearer token：首次启动写入 macOS 钥匙串（service `com.matrix-agent.server`，account `local-api-token`），`/api/*` 与 SSE 均需携带；CLI/Web/macOS 会自动读取，也可用非空 `OMNI_AUTH_TOKEN` 覆盖。token 只从钥匙串读取，不再回退到旧的 `~/Library/Logs/matrix-agent/auth-token` 明文文件。
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
@@ -179,6 +179,12 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 | `bun run bundle:webview` | 构建并同步到 Swift 的 WebAssets。设置 `MATRIX_FORCE_WEBVIEW_BUILD=1` 可强制重建。`bun run build:webview` 仍只执行 Vite 构建 |
 | `bun run launchd:install` | 在 macOS 安装并重新加载 Agent Server 和 MLX Swift 登录自启动服务 |
 | `bun run test:stack` | 在临时目录中使用替身服务验证兼容入口、进程生命周期与资源打包 |
+
+#### Mastra Studio
+
+启动 Agent Server 后，在 `ts-stack` 运行 `bun run studio`，打开 [Studio](http://localhost:4111)。连接本机回环地址时，启动脚本优先使用非空 `OMNI_AUTH_TOKEN`，否则读取 macOS 钥匙串。令牌更换后重启 Studio。若曾在 Studio 手动保存旧的 Authorization 或实例地址，请清除旧值并刷新。自定义 `OMNI_ALLOWED_ORIGINS` 时需包含 Studio 来源。
+
+官方 CLI 暂无服务端请求头注入接口。Matrix 在 `127.0.0.1` 临时端口为指定 API 前缀补充 Bearer 头，保留手动认证头，退出 Studio 时停止。浏览器无需保存本机令牌。该模式适用于可信的单用户开发机，本机其他进程也能构造相同来源的请求。远程实例或未读到令牌时使用官方手动认证。需要完全手动连接时，在 `ts-stack/packages/agent-server` 运行 `bun run mastra studio --port 4111 --server-host 127.0.0.1 --server-port 8080 --server-api-prefix /api/mastra`。
 
 #### macOS 登录自启动
 
