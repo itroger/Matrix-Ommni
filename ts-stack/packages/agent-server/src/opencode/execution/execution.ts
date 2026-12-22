@@ -129,10 +129,9 @@ export async function prepareOpenCodeExecution(options: {
   const resolved = options.parentModel ?? modelRouter.resolve(tier, "code", options.localModelId);
   const opencodeHealth = await checkHealth();
   if (!opencodeHealth.ok) {
+    const url = opencodeHealth.url ?? config.OPENCODE_SERVER_URL;
     throw new Error(
-      `OpenCode Serve is unavailable at ${
-        opencodeHealth.url ?? config.OPENCODE_SERVER_URL
-      }${opencodeHealth.error ? ` (${opencodeHealth.error})` : ""}. ` +
+      `OpenCode Serve is unavailable${url ? ` at ${url}` : ""}${opencodeHealth.error ? ` (${opencodeHealth.error})` : ""}. ` +
         "This delegation requires OpenCode 2.x. Ordinary Code messages use Mastra with bounded lightweight tools only; Matrix does not fall back to a substitute coding engine.",
     );
   }

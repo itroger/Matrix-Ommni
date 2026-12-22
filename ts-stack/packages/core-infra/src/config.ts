@@ -136,7 +136,7 @@ const EnvSchema = z.object({
   //   endpoints (`/opencode/*`, `/sessions/:id/command`, `/sessions/:id/skill`)
   //   remain unaffected.
   OPENCODE_DELEGATION: z.enum(["off", "manual", "auto"]).default("auto"),
-  OPENCODE_SERVER_URL: z.string().url().default("http://127.0.0.1:4096"),
+  OPENCODE_SERVER_URL: z.string().url().optional(),
   OPENCODE_SERVER_USERNAME: z.string().default("opencode"),
   OPENCODE_SERVER_PASSWORD: z.string().optional(),
   // Idle budget, not a total turn limit. OpenCode events re-arm it; active

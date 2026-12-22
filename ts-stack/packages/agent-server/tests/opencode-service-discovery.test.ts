@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 function makeEngine(options: {
-  url: string;
+  url?: string;
   workspaceRoot?: string;
   autostart?: boolean;
   enabled?: boolean;
@@ -81,6 +81,30 @@ function serverInfo() {
     paths: { tmp: tmpdir() },
   };
 }
+
+describe("OpenCode shared service without a configured URL", () => {
+  for (const autostart of [false, true]) {
+    test(`uses SDK directly with autostart=${autostart}`, async () => {
+      expect(loadCoreConfig({}).OPENCODE_SERVER_URL).toBeUndefined();
+      const { url } = await listen((_req, res) => json(res, 200, serverInfo()));
+      const discover = spyOn(Service, "discover").mockResolvedValue({ url, auth: undefined });
+      const ensure = spyOn(Service, "ensure").mockResolvedValue({ url, auth: undefined });
+      cleanup.push(() => discover.mockRestore(), () => ensure.mockRestore());
+      expect(await makeEngine({ autostart }).checkHealth()).toMatchObject({ ok: true, url });
+      expect(discover).toHaveBeenCalledTimes(autostart ? 0 : 1);
+      expect(ensure).toHaveBeenCalledTimes(autostart ? 1 : 0);
+    });
+  }
+
+  test("reports a missing shared service without a placeholder address", async () => {
+    const discover = spyOn(Service, "discover").mockResolvedValue(undefined);
+    cleanup.push(() => discover.mockRestore());
+    expect(await makeEngine({}).checkHealth()).toEqual({
+      ok: false,
+      error: "No shared OpenCode service found",
+    });
+  });
+});
 
 describe("OpenCode service discovery error classification", () => {
   test("real 401 auth failure from configured server never triggers service discovery or local fallback", async () => {

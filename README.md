@@ -119,7 +119,8 @@ cp -n .env.example .env
 - 同一服务进程内，重叠工作区的编程工具写入、命令及 OpenCode 委派互斥；不协调外部编辑器或多进程部署。撤回对话不会回滚原生文件编辑和已销毁的委派会话，请使用版本控制。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG。
-- Matrix 优先连接 `OPENCODE_SERVER_URL`（默认 `http://127.0.0.1:4096`）。连接不可用时，默认通过 OpenCode SDK 发现已注册的服务。设置 `OPENCODE_AUTOSTART=true` 后，Agent Server 启动和后续调用会通过 `Service.ensure()` 复用或启动本机服务。新实例使用 OpenCode 托管端口，可通过 `OPENCODE_PORT` 指定新实例端口。实际地址见 `/health` 的 `services.opencodeV2.url`。鉴权错误不会切换实例，委派失败不会自动重试。停止 Matrix 会保留共享 OpenCode 服务。
+- Matrix 默认通过 OpenCode SDK 连接共享后台服务。设置 `OPENCODE_AUTOSTART=false`（默认）时，`Service.discover()` 只查找已有服务。设置为 `true` 时，`Service.ensure()` 复用或启动服务。`OPENCODE_PORT` 仅指定新实例端口。实际地址见 `/health` 的 `services.opencodeV2.url`。停止 Matrix 会保留共享服务。
+- 如需优先连接指定实例，设置 `OPENCODE_SERVER_URL`。仅在连接失败、探测超时或服务不可用时回退到上述 SDK 流程。鉴权错误不会切换实例，委派失败不会自动重试。旧版 `.env` 中的 `OPENCODE_SERVER_URL=http://127.0.0.1:4096` 仍会生效，删除或注释该行并重启 Agent Server 即可直接使用共享服务。
 
 #### Matrix 项目命令、技能与引用
 

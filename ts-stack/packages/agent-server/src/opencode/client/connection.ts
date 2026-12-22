@@ -29,8 +29,8 @@ const CONNECTION_FAILURE_CODE_PATTERN = new RegExp(
 );
 
 export interface OpenCodeConnectionState {
-  configuredUrl: string;
-  configuredClient: OpenCodeClient;
+  configuredUrl?: string;
+  configuredClient?: OpenCodeClient;
   ensuring?: ReturnType<typeof Service.ensure>;
   discoveredUrl: string | null;
   availability?: { until: number; probe: Promise<boolean> };
@@ -53,6 +53,7 @@ function configuredHeaders(config: CoreConfig): Record<string, string> | undefin
 }
 
 export function createOpenCodeConnection(config: CoreConfig): OpenCodeConnectionState {
+  if (!config.OPENCODE_SERVER_URL) return { discoveredUrl: null };
   const configuredUrl = config.OPENCODE_SERVER_URL.replace(/\/+$/, "");
   const headers = configuredHeaders(config);
   const configuredClient = OpenCode.make({
@@ -114,7 +115,10 @@ function isTimeoutCause(error: unknown): boolean {
   );
 }
 
+class MissingOpenCodeService extends Error {}
+
 function isServiceUnavailableFailure(error: unknown): boolean {
+  if (error instanceof MissingOpenCodeService) return true;
   if (isServiceUnavailableError(error)) return true;
   // server.info returns undeclared 503 as ClientError("UnexpectedStatus").
   return (
@@ -180,20 +184,26 @@ export async function resolveOpenCodeClient(
   config: CoreConfig,
 ): Promise<OpenCodeClient> {
   if (config.OPENCODE_ENABLED === false) throw new Error("OpenCode disabled");
-  try {
-    await state.configuredClient.server.info({ signal: AbortSignal.timeout(800) });
-    state.discoveredUrl = state.configuredUrl;
-    return state.configuredClient;
-  } catch (error) {
-    if (!canDiscoverAlternative(error)) throw error;
-
-    const endpoint = config.OPENCODE_AUTOSTART
-      ? await ensureLocalService(state, config.OPENCODE_PORT)
-      : await Service.discover();
-    if (!endpoint) throw error;
-    state.discoveredUrl = endpoint.url.replace(/\/+$/, "");
-    return OpenCode.make({ baseUrl: state.discoveredUrl, headers: Service.headers(endpoint) });
+  let probeError: unknown;
+  if (state.configuredClient && state.configuredUrl) {
+    try {
+      await state.configuredClient.server.info({ signal: AbortSignal.timeout(800) });
+      state.discoveredUrl = state.configuredUrl;
+      return state.configuredClient;
+    } catch (error) {
+      if (!canDiscoverAlternative(error)) throw error;
+      probeError = error;
+    }
   }
+
+  const endpoint = config.OPENCODE_AUTOSTART
+    ? await ensureLocalService(state, config.OPENCODE_PORT)
+    : await Service.discover();
+  if (!endpoint) {
+    throw probeError ?? new MissingOpenCodeService("No shared OpenCode service found");
+  }
+  state.discoveredUrl = endpoint.url.replace(/\/+$/, "");
+  return OpenCode.make({ baseUrl: state.discoveredUrl, headers: Service.headers(endpoint) });
 }
 
 export async function checkOpenCodeHealth(
