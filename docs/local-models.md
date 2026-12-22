@@ -11,7 +11,7 @@
 
 本地对话上传图片或音频时，视觉服务（8083）加载当前选择的模型，未指定时使用默认对话模型。请选择支持相应输入的模型。只有显式选择「图片」模式时，才使用 `MLX_VLM_MODEL`（默认 FLUX 3 Klein PUP）扩写提示词。
 
-默认本地模型是 `mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit`（约 19.5 GB 权重）。该模型是图文模型，`mlx-swift-lm` 只通过 `VLMModelFactory` 提供支持，因此即使它写在 `MLX_DEFAULT_MODEL` / `MLX_MODELS` 中，也会自动路由到视觉服务（8083），由 `restart-vlm.sh <model-id>` 加载；`MLX_VLM_MODEL` 仍专用于「图片」模式的 FLUX 3 Klein PUP。`restart-mlx.sh` 收到这类模型时会自动转交给 `restart-vlm.sh`。
+默认本地模型是 `mlx-community/gemma-4-26b-a4b-it-4bit`，纯文本请求使用 8080。可选的 `mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit`是图文模型，`mlx-swift-lm` 只通过 `VLMModelFactory` 提供支持，因此即使它写在 `MLX_DEFAULT_MODEL` / `MLX_MODELS` 中，也会自动路由到视觉服务（8083），由 `restart-vlm.sh <model-id>` 加载；`MLX_VLM_MODEL` 仍专用于「图片」模式的 FLUX 3 Klein PUP。`restart-mlx.sh` 收到这类模型时会自动转交给 `restart-vlm.sh`。
 
 ## 模型注册与统一内存
 

@@ -197,17 +197,17 @@ test("transformer eviction still releases the residual image pipeline", async ()
   expect(calls).toEqual(["http://127.0.0.1:8082/unload", "chat"]);
 });
 
-test("default local picker selects Muse-Glimmer and keeps the Gemma options", () => {
+test("default local picker selects Gemma 26B and keeps Gemma 12B and Muse", () => {
   const router = new ModelRouter(loadCoreConfig({}), new MLXSerialQueue({ memoryBudgetMb: 16384 }));
   const local = router.listSelectableModels().filter((model) => model.tier === "local");
   expect(local.map((model) => [model.modelId, model.default])).toEqual([
-    ["mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit", true],
+    ["mlx-community/gemma-4-26b-a4b-it-4bit", true],
     ["mlx-community/gemma-4-12B-it-8bit", false],
-    ["mlx-community/gemma-4-26b-a4b-it-4bit", false],
+    ["mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit", false],
   ]);
 });
 
-test("registers the Muse-Glimmer default on the VLM channel", async () => {
+test("registers the Muse-Glimmer option on the VLM channel", async () => {
   globalThis.fetch = Object.assign(async () => new Response("", { status: 404 }), original);
   const router = new ModelRouter(loadCoreConfig({}), new MLXSerialQueue({ memoryBudgetMb: 16384 }));
   const entries = await router.registry.snapshot();

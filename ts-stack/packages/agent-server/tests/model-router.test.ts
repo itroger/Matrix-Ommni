@@ -188,9 +188,9 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     expect(resolved.provider).toBe(localModelProvider(config, config.MLX_DEFAULT_MODEL));
     expect(resolved.modelId).toBe(config.MLX_DEFAULT_MODEL);
 
-    // The default Muse-Glimmer runs on the VLM channel; text MLX_MODELS stay on mlx.
+    // Gemma 26B uses the text channel by default.
     const defaultModel = router.resolve("local", "chat", config.MLX_DEFAULT_MODEL);
-    expect(defaultModel.provider).toBe("mlx-vlm");
+    expect(defaultModel.provider).toBe("mlx");
     expect(defaultModel.modelId).toBe(config.MLX_DEFAULT_MODEL);
     const text = router.resolve("local", "chat", "mlx-community/gemma-4-12B-it-8bit");
     expect(text.provider).toBe("mlx");

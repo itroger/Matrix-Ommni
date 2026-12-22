@@ -2,8 +2,8 @@ import type { InteractionMode, ModelTier } from "./generated/contracts.ts";
 
 /** Cross-client defaults that must match the server's CoreConfig defaults. */
 
-/** Default local MLX model (image-text; served by the MLX Swift VLM channel). */
-export const DEFAULT_MLX_MODEL = "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit";
+/** Default local MLX model (served by the MLX Swift text channel). */
+export const DEFAULT_MLX_MODEL = "mlx-community/gemma-4-26b-a4b-it-4bit";
 
 /**
  * Default routing tier for every mode, workflow, and background task.

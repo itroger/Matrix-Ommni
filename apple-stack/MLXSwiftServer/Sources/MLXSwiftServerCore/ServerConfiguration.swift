@@ -79,7 +79,7 @@ public struct ServerConfiguration: Sendable {
         let allowedHostsEnv: String
         switch mode {
         case .text:
-            defaultModel = "mlx-community/gemma-4-12B-it-8bit"
+            defaultModel = "mlx-community/gemma-4-26b-a4b-it-4bit"
             defaultPort = 8080
             defaultHost = "127.0.0.1"
             hostEnv = "MLX_HOST"

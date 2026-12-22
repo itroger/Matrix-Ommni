@@ -5,7 +5,7 @@ import Foundation
 public enum ModelDefaults {
     /// Default local MLX model. Image-text models such as Muse-Glimmer are
     /// served by the MLX Swift VLM channel (`mlx-swift-server vlm`).
-    public static let mlxModel = "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit"
+    public static let mlxModel = "mlx-community/gemma-4-26b-a4b-it-4bit"
 
     /// Default routing tier for every mode. Cloud inference must be selected
     /// explicitly by the user and is never an implicit fallback.

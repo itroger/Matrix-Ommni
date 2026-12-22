@@ -17,7 +17,7 @@ import {
 
 type ModelService = "mlx" | "vlm" | "embeddings" | "imagegen";
 const bootModel =
-  env.MLX_BOOT_MODEL || env.MLX_DEFAULT_MODEL || "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit";
+  env.MLX_BOOT_MODEL || env.MLX_DEFAULT_MODEL || "mlx-community/gemma-4-26b-a4b-it-4bit";
 const requiresVlm = (model: string) => /muse[-_ ]?glimmer/i.test(model);
 const services = {
   mlx: { name: "mlx-lm", prefix: "MLX", fallback: 8080, model: bootModel },

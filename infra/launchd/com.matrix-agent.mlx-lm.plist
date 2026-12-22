@@ -13,7 +13,7 @@
         <string>__REPO_ROOT__/apple-stack/MLXSwiftServer/.build/release/mlx-swift-server</string>
         <string>text</string>
         <string>--model</string>
-        <string>mlx-community/gemma-4-12B-it-8bit</string>
+        <string>mlx-community/gemma-4-26b-a4b-it-4bit</string>
         <string>--host</string>
         <string>127.0.0.1</string>
         <string>--port</string>
