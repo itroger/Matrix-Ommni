@@ -13,10 +13,18 @@ afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 
-function makeEngine(options: { url: string; workspaceRoot?: string }): OpenCodeV2Engine {
+function makeEngine(options: {
+  url: string;
+  workspaceRoot?: string;
+  autostart?: boolean;
+  enabled?: boolean;
+  port?: string;
+}): OpenCodeV2Engine {
   return new OpenCodeV2Engine({
     config: loadCoreConfig({
-      OPENCODE_ENABLED: "true",
+      OPENCODE_ENABLED: String(options.enabled ?? true),
+      OPENCODE_AUTOSTART: String(options.autostart ?? false),
+      OPENCODE_PORT: options.port,
       OPENCODE_SERVER_URL: options.url,
       ...(options.workspaceRoot ? { OMNI_WORKSPACE_ROOTS: options.workspaceRoot } : {}),
     }),
@@ -49,7 +57,8 @@ async function closedPortUrl(): Promise<string> {
 }
 
 function configureServerInfoError(engine: OpenCodeV2Engine, error: unknown): void {
-  const connection = (engine as unknown as { connection: { configuredClient: unknown } }).connection;
+  const connection = (engine as unknown as { connection: { configuredClient: unknown } })
+    .connection;
   connection.configuredClient = {
     server: {
       info: async () => {
@@ -183,5 +192,82 @@ describe("OpenCode service discovery error classification", () => {
       { path: "remote.ts", type: "file" },
     ]);
     expect(discover).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("OpenCode SDK service lifecycle", () => {
+  test("concurrent probes share SDK startup and reuse rotated credentials", async () => {
+    const configured = await closedPortUrl();
+    let password = "first";
+    const { url } = await listen((req, res) => {
+      const expected = Buffer.from(`opencode:${password}`).toString("base64");
+      if (req.headers.authorization !== `Basic ${expected}`) {
+        json(res, 401, { _tag: "UnauthorizedError", message: "Unauthorized" });
+        return;
+      }
+      json(res, 200, serverInfo());
+    });
+    const ensure = spyOn(Service, "ensure").mockImplementation(async () => {
+      await Bun.sleep(50);
+      return { url, auth: { type: "basic", username: "opencode", password } };
+    });
+    cleanup.push(() => ensure.mockRestore());
+    const engine = makeEngine({ url: configured, autostart: true });
+    const results = await Promise.all([engine.checkHealth(), engine.checkHealth()]);
+    expect(results.every((result) => result.ok && result.url === url)).toBe(true);
+    expect(ensure).toHaveBeenCalledTimes(1);
+    expect(ensure.mock.calls[0]?.[0]?.command).toBeUndefined();
+    password = "rotated";
+    expect((await engine.checkHealth()).ok).toBe(true);
+    expect(ensure).toHaveBeenCalledTimes(2);
+  });
+
+  test("configured URL wins and auth errors never start another service", async () => {
+    const ensure = spyOn(Service, "ensure").mockRejectedValue(new Error("unexpected start"));
+    cleanup.push(() => ensure.mockRestore());
+    const { url } = await listen((_req, res) => json(res, 200, serverInfo()));
+    expect((await makeEngine({ url, autostart: true }).checkHealth()).url).toBe(url);
+    const unauthorized = await listen((_req, res) =>
+      json(res, 401, { _tag: "UnauthorizedError", message: "Unauthorized" }),
+    );
+    expect((await makeEngine({ url: unauthorized.url, autostart: true }).checkHealth()).ok).toBe(
+      false,
+    );
+    expect(ensure).not.toHaveBeenCalled();
+  });
+
+  test("failed starts surface and can be retried; explicit port only affects new services", async () => {
+    const ensure = spyOn(Service, "ensure").mockRejectedValue(new Error("start failed"));
+    cleanup.push(() => ensure.mockRestore());
+    const engine = makeEngine({ url: await closedPortUrl(), autostart: true, port: "4567" });
+    expect((await engine.checkHealth()).error).toBe("start failed");
+    expect((await engine.checkHealth()).error).toBe("start failed");
+    expect(ensure).toHaveBeenCalledTimes(2);
+    expect(ensure.mock.calls[0]?.[0]?.command).toEqual([
+      "opencode",
+      "serve",
+      "--service",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      "4567",
+    ]);
+  });
+
+  test("disabled and discovery-only modes never auto-start", async () => {
+    const ensure = spyOn(Service, "ensure").mockRejectedValue(new Error("unexpected start"));
+    const discover = spyOn(Service, "discover").mockResolvedValue(undefined);
+    cleanup.push(
+      () => ensure.mockRestore(),
+      () => discover.mockRestore(),
+    );
+    const url = await closedPortUrl();
+    expect((await makeEngine({ url, enabled: false, autostart: true }).checkHealth()).ok).toBe(
+      false,
+    );
+    expect(discover).not.toHaveBeenCalled();
+    expect((await makeEngine({ url }).checkHealth()).ok).toBe(false);
+    expect(discover).toHaveBeenCalledTimes(1);
+    expect(ensure).not.toHaveBeenCalled();
   });
 });

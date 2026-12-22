@@ -24,7 +24,7 @@
   - **回合与记忆**：Chat 与 Code 使用同一 Mastra 线程、Working Memory 和按配置开启的 Observational Memory。图片回合不注入对话记忆。模型网关统一选择 MLX、视觉通道或云端模型，委派沿用父回合的选择。消息元数据的 `turnId` 对应回合的 SSE messageId。
   - **代码结构分析**：编程时可要求「列出 src/app.ts 的声明和调用位置」。只读工具 `project_structure` 使用 ast-grep 解析 JS、TS、JSX、TSX 和 Swift，支持按名称过滤，返回从 1 起算的行号；每次一个文件（≤512 KiB），最多 80 项。它不做跨文件类型推断。
   - **跨文件定位**：可要求「在 main.ts 和 lib.ts 中查找 answer 的定义和引用」。Mastra 的只读工具 `project_lsp` 在 Bun Worker 内通过 LSP 调用 TypeScript 语言服务，支持 JS、TS、JSX、TSX 的定义和引用（含声明）。`path` 和 `related` 指定全部参与文件，`line` 和 UTF-16 `column` 从 1 起算。只解析所提供源码间的相对导入，不读取项目配置、插件、依赖或标准库。缺少关联文件时结果可能不完整。单文件最多 512 KiB，每次最多 32 个文件、合计 2 MiB，最多返回 80 处，超时 10 秒。同回合最多缓存 16 项，每次重新校验权限和内容。
-  - **验证**：在 `ts-stack/packages/agent-server` 下运行 `bun run bench:lsp` 比较 21 个文件的冷查询与重复查询，各预热一次并采样 20 次。运行 `MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live` 分别验证 Mastra 经 MLX 调用 LSP 和 OpenCode SDK 的独立任务、命令与技能。可单独设置任一开关。前者使用本机 8080 端口和内存存储，后者要求本机已注册 OpenCode 服务并配置 `mlx-local`，测试结束后清理临时任务与目录。
+  - **验证**：在 `ts-stack/packages/agent-server` 下运行 `bun run bench:lsp` 比较 21 个文件的冷查询与重复查询，各预热一次并采样 20 次。运行 `MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live` 分别验证 Mastra 经 MLX 调用 LSP 和 OpenCode SDK 的独立任务、命令与技能。可单独设置任一开关。前者使用本机 8080 端口和内存存储，后者通过 SDK 复用或启动本机 OpenCode 服务，需要配置 `mlx-local`。另可设置 `MATRIX_LIVE_DELEGATION=1` 验证显式委派、临时文件编辑和 Mastra 汇总。测试结束后清理临时任务与目录。
   - **执行状态**：四端区分排队、审批、问答、代码分析、编辑、命令执行与委派；原生编辑的有界统一补丁通过 `code.diff` 推送并随回复保存。
   - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
   - **Chat 内核（Mastra 全栈能力）**：
@@ -119,7 +119,7 @@ cp -n .env.example .env
 - 同一服务进程内，重叠工作区的编程工具写入、命令及 OpenCode 委派互斥；不协调外部编辑器或多进程部署。撤回对话不会回滚原生文件编辑和已销毁的委派会话，请使用版本控制。
 - **APNs 推送桥**（`packages/agent-server/src/push/apns-sender.ts`）：iOS 端挂起后 SSE 断开，服务端通过 `bus.subscribe(null, ...)` 镜像 `approval.requested` / `approval.resolved` 到所有注册设备——锁屏可操作通知（允许一次 / 本次会话信任 / 拒绝）与灵动岛实时活动（push token 模式）都能在后台送达；审批被任一端解决后，以同一 `apns-collapse-id` 顶替原横幅并结束 Live Activity。配置 `OMNI_APNS_KEY_PATH / KEY_ID / TEAM_ID / TOPIC`（可加 `OMNI_APNS_ENVIRONMENT=production`）后启用，留空则完全关闭推送（审批只走前台 SSE）。`POST /api/mastra/matrix/push/device-token`（受 Bearer 保护）用于 iOS 注册 device / live-activity token；iOS 端动作回执采用「先落盘 outbox、`didReceive` 内同步 await 重试、回前台补发」的三段式，杜绝锁屏点按被进程挂起吞掉。
 - Matrix 内置工具的路径校验与 shell 只读白名单（`path-guard`）仍用于 Matrix 侧工具与 RAG。
-- 默认不自动启动 OpenCode。需要委派、原生命令、技能或 OpenCode 文件接口时，在 `.env` 设置 `OPENCODE_AUTOSTART=true` 后运行一键启动脚本，或自行启动服务。委派失败不会自动重试。
+- Matrix 优先连接 `OPENCODE_SERVER_URL`（默认 `http://127.0.0.1:4096`）。连接不可用时，默认通过 OpenCode SDK 发现已注册的服务。设置 `OPENCODE_AUTOSTART=true` 后，Agent Server 启动和后续调用会通过 `Service.ensure()` 复用或启动本机服务。新实例使用 OpenCode 托管端口，可通过 `OPENCODE_PORT` 指定新实例端口。实际地址见 `/health` 的 `services.opencodeV2.url`。鉴权错误不会切换实例，委派失败不会自动重试。停止 Matrix 会保留共享 OpenCode 服务。
 
 #### Matrix 项目命令、技能与引用
 

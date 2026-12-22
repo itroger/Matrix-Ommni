@@ -31,7 +31,7 @@ const CONNECTION_FAILURE_CODE_PATTERN = new RegExp(
 export interface OpenCodeConnectionState {
   configuredUrl: string;
   configuredClient: OpenCodeClient;
-  client: OpenCodeClient;
+  ensuring?: ReturnType<typeof Service.ensure>;
   discoveredUrl: string | null;
   availability?: { until: number; probe: Promise<boolean> };
 }
@@ -62,7 +62,6 @@ export function createOpenCodeConnection(config: CoreConfig): OpenCodeConnection
   return {
     configuredUrl,
     configuredClient,
-    client: configuredClient,
     discoveredUrl: null,
   };
 }
@@ -151,11 +150,28 @@ function canDiscoverAlternative(error: unknown): boolean {
   return isConnectionFailureCause(error.cause);
 }
 
+// Health and MCP discovery probe concurrently. Only share the pending startup:
+// the SDK rechecks registration and credentials after a service restart.
+function ensureLocalService(state: OpenCodeConnectionState, port?: string) {
+  if (state.ensuring) return state.ensuring;
+  if (port && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535))
+    throw new Error("Invalid OPENCODE_PORT");
+  const start = port
+    ? Service.ensure({
+        command: ["opencode", "serve", "--service", "--hostname", "127.0.0.1", "--port", port],
+      })
+    : Service.ensure();
+  state.ensuring = start.finally(() => {
+    state.ensuring = undefined;
+  });
+  return state.ensuring;
+}
+
 /**
  * Resolves the OpenCode client. An explicitly configured `OPENCODE_SERVER_URL`
  * always wins when reachable, so local OpenCode delegations and native calls
  * cannot silently attach to an unrelated auto-discovered OpenCode instance.
- * `Service.discover()` is only a fallback for an explicit connection failure,
+ * Local service resolution is only a fallback for an explicit connection failure,
  * service unavailable, or the expected probe timeout; authentication and
  * other errors from the configured server must surface unchanged.
  */
@@ -166,31 +182,18 @@ export async function resolveOpenCodeClient(
   if (config.OPENCODE_ENABLED === false) throw new Error("OpenCode disabled");
   try {
     await state.configuredClient.server.info({ signal: AbortSignal.timeout(800) });
-    if (state.discoveredUrl !== state.configuredUrl) {
-      state.client = state.configuredClient;
-      state.discoveredUrl = state.configuredUrl;
-    }
-    return state.client;
+    state.discoveredUrl = state.configuredUrl;
+    return state.configuredClient;
   } catch (error) {
     if (!canDiscoverAlternative(error)) throw error;
-  }
 
-  try {
-    const endpoint = await Service.discover();
-    if (endpoint?.url) {
-      if (state.discoveredUrl !== endpoint.url) {
-        state.client = OpenCode.make({
-          baseUrl: endpoint.url.replace(/\/+$/, ""),
-          headers: Service.headers(endpoint),
-        });
-        state.discoveredUrl = endpoint.url;
-      }
-      return state.client;
-    }
-  } catch {
-    // Fall back to configured OPENCODE_SERVER_URL
+    const endpoint = config.OPENCODE_AUTOSTART
+      ? await ensureLocalService(state, config.OPENCODE_PORT)
+      : await Service.discover();
+    if (!endpoint) throw error;
+    state.discoveredUrl = endpoint.url.replace(/\/+$/, "");
+    return OpenCode.make({ baseUrl: state.discoveredUrl, headers: Service.headers(endpoint) });
   }
-  return state.client;
 }
 
 export async function checkOpenCodeHealth(

@@ -37,7 +37,11 @@ import {
 } from "../mastra/workspace/mastra-workspace.ts";
 import type { LocalMlxModelManager, LocalMlxVlmManager } from "../mlx/model-manager.ts";
 import type { CodingExecutor } from "../opencode/execution/coding-executor.ts";
-import { canDelegateToOpenCode, parseExplicitOpenCodeTask } from "../opencode/tools/delegate.ts";
+import {
+  canDelegateToOpenCode,
+  DELEGATE_OPENCODE_TOOL_ID,
+  parseExplicitOpenCodeTask,
+} from "../opencode/tools/delegate.ts";
 import { TurnNotDispatchedError } from "../turns/intent.ts";
 import { TurnDeadline } from "./turn-deadline.ts";
 import { consumeStreamWithApprovals } from "./turn-stream.ts";
@@ -246,6 +250,18 @@ export class MastraChatEngine {
 
       const baseStreamOptions = {
         hooks: questionHooks,
+        // An explicit @opencode task has one approved execution path. Subsequent
+        // steps only summarize the result, including a denial or worker error.
+        prepareStep:
+          task && canDelegate
+            ? ({ stepNumber }: { stepNumber: number }) =>
+                stepNumber === 0
+                  ? {
+                      activeTools: [DELEGATE_OPENCODE_TOOL_ID, "mastra_workspace_read_file"],
+                      toolChoice: { type: "tool" as const, toolName: DELEGATE_OPENCODE_TOOL_ID },
+                    }
+                  : { activeTools: [], toolChoice: "none" as const }
+            : undefined,
         requestContext: prepared.requestContext,
         abortSignal: deadline.signal,
         onError({ error }: { error: unknown }) {

@@ -119,6 +119,11 @@ const EnvSchema = z.object({
   IMAGEGEN_MODEL: z.string().default("mlx-community/flux-3-image-klein-bf16"),
   IMAGEGEN_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
 
+  OPENCODE_AUTOSTART: z
+    .string()
+    .optional()
+    .transform((value) => value === "true"),
+  OPENCODE_PORT: z.string().optional(),
   OPENCODE_DEFAULT_WORKSPACE: z.string().default(process.cwd()),
   OPENCODE_ENABLED: z
     .enum(["true", "false", "1", "0"])

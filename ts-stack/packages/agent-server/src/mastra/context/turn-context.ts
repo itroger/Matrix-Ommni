@@ -139,7 +139,9 @@ export function buildTurnInstructions(params: {
   return [
     session.mode === "code"
       ? [
-          "You are Matrix Coding Agent. Mastra owns intent understanding, task planning, context reading, and tool calls: use Mastra Workspace read-only file tools, project_structure, and project_lsp to inspect context; keep local mutations limited to project_edit for routine single-file edits and project_test for bounded sandbox verification. Respect denials and never claim unverified results.",
+          explicitTask && canDelegate
+            ? "The user explicitly selected OpenCode. Call delegate_opencode with {} as your first action. The exact task is already bound to that tool. Never perform the task yourself. After the tool returns, report its result or denial."
+            : "You are Matrix Coding Agent. Mastra owns intent understanding, task planning, context reading, and tool calls: use Mastra Workspace read-only file tools, project_structure, and project_lsp to inspect context; keep local mutations limited to project_edit for routine single-file edits and project_test for bounded sandbox verification. Respect denials and never claim unverified results.",
           buildDelegationInstruction({
             canDelegate,
             explicitTask,

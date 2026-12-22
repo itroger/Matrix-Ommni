@@ -295,6 +295,13 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     bus,
   });
 
+  if (config.OPENCODE_ENABLED && config.OPENCODE_AUTOSTART) {
+    // Optional coding support must not delay Matrix startup.
+    void opencodeEngine.checkHealth().then((health) => {
+      if (!health.ok) console.warn("[OpenCode] Startup failed:", health.error);
+    });
+  }
+
   let closePromise: Promise<void> | undefined;
   const close = (): Promise<void> => {
     if (!closePromise) {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,10 +8,12 @@ import { Memory } from "@mastra/memory";
 import {
   loadCoreConfig,
   localModelProvider,
+  MatrixPostgresStore,
   ModelRouter,
   resolveModelProfile,
 } from "@matrix-agent/core-infra";
 import type { ModelTier, SendMessageRequest, Session } from "@matrix-agent/shared-types";
+import { ApprovalGate } from "../src/approval/gate.ts";
 import { SSEEventBus } from "../src/bus/sse-bus.ts";
 import { MastraChatEngine } from "../src/engines/mastra-engine.ts";
 import { QuestionGate } from "../src/forms/question-gate.ts";
@@ -20,13 +22,19 @@ import {
   MatrixChatWorkspaceEngine,
 } from "../src/mastra/workspace/mastra-workspace.ts";
 import { listOpencodeSkills } from "../src/opencode/client/capabilities.ts";
-import { OpenCode, Service } from "../src/opencode/client/sdk.ts";
+import {
+  createOpenCodeConnection,
+  resolveOpenCodeClient,
+} from "../src/opencode/client/connection.ts";
+import type { OpenCodeClient } from "../src/opencode/client/sdk.ts";
 import type { CodingExecutor } from "../src/opencode/execution/coding-executor.ts";
+import { OpenCodeV2Engine } from "../src/opencode/execution/engine.ts";
 import {
   type OpenCodeTurnDispatch,
   runEphemeralOpenCodeDispatch,
 } from "../src/opencode/execution/turn-runner.ts";
 import { removeRemoteSession } from "../src/opencode/session/lifecycle.ts";
+import { MemoryBridge } from "../src/opencode/session/memory-bridge.ts";
 
 interface MockCallRecord {
   modelId: string;
@@ -297,7 +305,7 @@ function makeSession(id = "session-1", modelTier: ModelTier = "local"): Session 
 }
 
 async function liveDispatch(
-  client: ReturnType<typeof OpenCode.make>,
+  client: OpenCodeClient,
   root: string,
   kind: OpenCodeTurnDispatch["kind"],
 ): Promise<OpenCodeTurnDispatch> {
@@ -382,19 +390,91 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     expect(appendedMessages[0]!.metadata).not.toHaveProperty("delegatedTo");
   });
 
+  test.skipIf(process.env.MATRIX_LIVE_DELEGATION !== "1")(
+    "live Mastra delegates a TypeScript edit to OpenCode and returns one answer",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "matrix-delegate-"));
+      const config = loadCoreConfig({
+        OPENCODE_AUTOSTART: "true",
+        OPENCODE_PORT: process.env.OPENCODE_PORT,
+        OMNI_WORKSPACE_ROOTS: root,
+      });
+      const bus = new SSEEventBus();
+      const store = new MatrixPostgresStore(config.DATABASE_URL);
+      const gate = new ApprovalGate(store, bus);
+      const file = join(root, "answer.ts");
+      const approve = spyOn(gate, "requireApproval").mockImplementation(async (request) => {
+        const resources = request.payload.resources;
+        return {
+          approved:
+            /^(edit|write|apply_patch)$/.test(request.toolName) &&
+            Array.isArray(resources) &&
+            resources.length === 1 &&
+            [file, "answer.ts"].includes(resources[0]),
+        };
+      });
+      try {
+        writeFileSync(file, "export const answer = 41;\n");
+        const executor = new OpenCodeV2Engine({
+          config,
+          bus,
+          store,
+          approvalGate: gate,
+          modelRouter: new ModelRouter(config),
+          memoryBridge: new MemoryBridge(store, bus),
+        });
+        const execute = spyOn(executor, "execute");
+        const { engine, appendedMessages } = createTestHarness({
+          live: true,
+          delegation: "manual",
+        });
+        await engine.handleMessage(
+          { ...makeSession(), workspacePath: root, mode: "code" },
+          {
+            platform: "cli",
+            content:
+              "@opencode Read answer.ts then use the edit tool to change 41 to 42. Only edit answer.ts. Do not run shell commands. Reply MATRIX_OK.",
+          },
+          "live-delegation",
+          AbortSignal.timeout(900000),
+          executor,
+        );
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(await execute.mock.results[0]?.value).toMatchObject({
+          ok: true,
+          interrupted: false,
+        });
+        expect(readFileSync(file, "utf8").trim()).toBe("export const answer = 42;");
+        expect(appendedMessages).toHaveLength(1);
+        expect(appendedMessages[0]?.metadata).toMatchObject({
+          engine: "mastra",
+          delegatedTo: "opencode",
+        });
+        expect(appendedMessages[0]?.content).toBeTruthy();
+      } finally {
+        approve.mockRestore();
+        await store.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    910000,
+  );
+
   for (const kind of ["prompt", "command", "skill"] as const) {
     test.skipIf(process.env.MATRIX_LIVE_OPENCODE !== "1")(
       `live OpenCode isolated ${kind}`,
       async () => {
-        const endpoint = await Service.discover();
+        const config = loadCoreConfig({
+          OPENCODE_AUTOSTART: "true",
+          OPENCODE_PORT: process.env.OPENCODE_PORT,
+        });
+        const connection = createOpenCodeConnection(config);
+        const client = await resolveOpenCodeClient(connection, config);
         if (
-          !endpoint ||
-          !["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint.url).hostname)
-        ) {
+          !connection.discoveredUrl ||
+          !["localhost", "127.0.0.1", "[::1]"].includes(new URL(connection.discoveredUrl).hostname)
+        )
           throw new Error("Expected a local OpenCode service");
-        }
-        const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
-        const config = loadCoreConfig({});
         const root = mkdtempSync(join(tmpdir(), "matrix-native-"));
         let remoteId = "";
         try {
@@ -701,6 +781,7 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
   test("only explicitly opted-in Code turns can delegate, with one Mastra answer", async () => {
     const workspace = new MatrixChatWorkspaceEngine({
       basePath: process.cwd(),
+      allowedRoots: [process.cwd()],
       enableSandbox: false,
     });
     const { engine, records, appendedMessages } = createTestHarness({
@@ -740,6 +821,8 @@ describe("MastraChatEngine singleton Mastra + RequestContext", () => {
     expect(tasks).toEqual(["run tests"]);
     await workspace.destroy();
     expect(records[1]!.toolNames).toContain("mastra_workspace_read_file");
+    expect(records[1]!.toolNames).toContain("delegate_opencode");
+    expect(records[2]!.toolNames).not.toContain("delegate_opencode");
     expect(records[0]!.toolNames).not.toContain("delegate_opencode");
     expect(records[2]!.promptText).toContain("worker-output");
     expect(records.at(-1)!.toolNames).not.toContain("delegate_opencode");

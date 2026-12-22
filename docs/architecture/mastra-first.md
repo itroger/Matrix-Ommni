@@ -26,7 +26,7 @@ Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负
 | `@mastra/mcp` | 原生 `MCPServer` 托管 Matrix 内置工具、`MCPClient` 管理外部 stdio/HTTP MCP servers、代理挂载到 `new Mastra({ mcpServers })` | `mastra/mcp/mastra-mcp.ts` |
 | `@mastra/evals` | prebuilt scorer、`createAgentTestRun`/`createTestMessage`、`runEvals()`（来自 `@mastra/core/evals`）及 Mastra scores 持久化 | `mastra/evals/mastra-evals.ts`, `mastra/scorers/scorers.ts`, `mastra/evals/eval-records.ts` |
 | `@mastra/observability` | 原生 `Observability`、`MastraStorageExporter`、`SamplingStrategyType`、`SpanType`，可选 `OtelExporter` | `observability/mastra-observability.ts` |
-| `@opencode/client` | `OpenCode.make`、`Service.discover`、session/command/skill/event/fs/form/capability 原生 API，`ClientError`/`isServiceUnavailableError` | `opencode/execution/engine.ts`, `opencode/client/capabilities.ts`, `opencode/session/lifecycle.ts`, `opencode/execution/turn-runner.ts`, `opencode/session/forms.ts` |
+| `@opencode/client` | `OpenCode.make`、`Service.ensure`（启用自动启动）、`Service.discover`（仅发现）、session/command/skill/event/fs/form/capability 原生 API，`ClientError`/`isServiceUnavailableError` | `opencode/execution/engine.ts`, `opencode/client/capabilities.ts`, `opencode/session/lifecycle.ts`, `opencode/execution/turn-runner.ts`, `opencode/session/forms.ts` |
 | `ai` | `wrapLanguageModel` 包装 MLX 守护模型、`embedMany` 远程 embedding、`UserContent` 类型 | `core-infra/src/llm/mlx-guarded-model.ts`, `embedding/embedding-provider.ts`, `mastra/adapters/message-adapter.ts` |
 | `zod` | 请求/配置/schema/contracts 校验（包括生成 contract） | `shared-types/src/generated/contracts.ts`, routes, evals, etc. |
 | `drizzle-orm` | Matrix 业务表 `sessions/messages/approval_requests/rag_documents/push_devices` 的类型化查询；共享 `pg.Pool` 避免重复连接 | `core-infra/src/db/*`, `db/*` |

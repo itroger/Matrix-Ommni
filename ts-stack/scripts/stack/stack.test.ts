@@ -297,8 +297,8 @@ test("authenticated OpenCode stays running, optional image failure and skipped c
     expect(existsSync(join(logs, "mlx-imagegen.pid"))).toBe(false);
     delete env.OPENCODE_SERVER_PASSWORD;
     await invoke("start-all");
-    expect(await poll(() => existsSync(join(dir, "opencode-args")), 40, 50)).toBe(true);
-    expect(read("opencode-args")).toContain(`serve --service --hostname 127.0.0.1 --port ${p}`);
+    expect(existsSync(join(dir, "opencode-args"))).toBe(false);
+    expect((await fetch(`http://127.0.0.1:${p}/api/info`)).status).toBe(401);
   } finally {
     health.stop(true);
   }

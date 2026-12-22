@@ -2,16 +2,17 @@
 
 ## 待复测的真实环境
 
-2026-12-17 的记录中，OpenCode 本机服务未监听，真实委派和持久命令未完成验证。MLX 模型列表可访问，但两次技能请求在 120 秒内没有收到助手消息。两项均需在目标环境重新确认。
+OpenCode 持久命令的跨回合复用仍需实机验证。MLX 的 Mastra 显式技能请求曾在 120 秒内未收到助手消息，需单独复测。
 
-在 `ts-stack/packages/agent-server` 下分别运行下列命令。MLX 需要文本服务就绪，OpenCode 需要注册本机服务并配置 `mlx-local`。
+在 `ts-stack/packages/agent-server` 下分别运行下列命令。MLX 需要文本服务就绪，OpenCode 需要已安装的 CLI 和 `mlx-local` 提供方。完整委派测试会同步本机模型配置，建议在隔离的 HOME 和 XDG 目录运行，并通过 `OPENCODE_PORT` 指定空闲端口。
 
 ```bash
 MATRIX_LIVE_MLX=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live
 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live
+MATRIX_LIVE_DELEGATION=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live
 ```
 
-MLX 用例覆盖 LSP 调用。另在同一模型下分别发送普通消息与显式 `/skill` 请求，检查技能内容是否生效并记录首条回复耗时。OpenCode 需核对临时任务结束后的清理、持久会话复用以及审批和取消。记录环境与结果后更新本节。
+MLX 用例覆盖 LSP 调用。另在同一模型下分别发送普通消息与显式 `/skill` 请求，检查技能内容是否生效并记录首条回复耗时。OpenCode 持久会话需核对复用、交互式审批和取消。记录环境与结果后更新本节。
 
 远程 OpenCode 部署还需单独验证符号链接指向工作区外的情况。本机路径检查无法确认远端真实路径。
 

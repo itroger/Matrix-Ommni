@@ -23,7 +23,6 @@ export const stack = join(root, "ts-stack");
 export const names = [
   "agent-server",
   "web",
-  "opencode-serve",
   "mlx-embeddings",
   "mlx-imagegen",
   "mlx-lm",

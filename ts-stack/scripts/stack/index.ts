@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bundle, openMac } from "./build.ts";
 import { withEphemeralPostgres } from "./ephemeral-postgres.ts";
@@ -34,34 +34,6 @@ async function postgres() {
     run("brew", "services", "start", "postgresql@19");
     if (!(await poll(ready, 15, 1000))) console.warn("PostgreSQL is not ready");
   }
-}
-
-async function openCode() {
-  if (["false", "0"].includes(env.OPENCODE_ENABLED || "") || env.OPENCODE_AUTOSTART !== "true")
-    return;
-  const p = port(env.OPENCODE_PORT, 4096);
-  const status = async () => (await request(p, "/api/info")).status;
-  const code = await status();
-  const file = join(env.XDG_STATE_HOME || join(env.HOME!, ".local/state"), "opencode/service.json");
-  if (
-    code === 200 ||
-    (code === 401 &&
-      (env.OPENCODE_SERVER_PASSWORD || statSync(file, { throwIfNoEntry: false })?.size))
-  )
-    return;
-  if (!Bun.which("opencode")) throw new Error("OpenCode unavailable");
-  if (code === 401) await freePort(p);
-  launch("opencode-serve", [
-    "opencode",
-    "serve",
-    "--service",
-    "--hostname",
-    "127.0.0.1",
-    "--port",
-    String(p),
-  ]);
-  if (!(await poll(async () => [200, 401].includes(await status()), 30)))
-    throw new Error("OpenCode delegation unavailable");
 }
 
 const bunRun = (dir: string, ...args: string[]) => [
@@ -127,7 +99,6 @@ async function web() {
 async function up(args: string[]) {
   await postgres();
   await withLock("models", startModels);
-  await optional(openCode);
   await server(true);
   syncToken();
   if (env.MATRIX_SKIP_WEB !== "1") await web();
@@ -146,7 +117,7 @@ async function down() {
   bootout("server");
   bootout("mlx-lm");
   for (const name of names) {
-    if (name === "agent-server" || name === "web" || name === "opencode-serve") stopPid(name);
+    if (name === "agent-server" || name === "web") stopPid(name);
     else await stopModel(name);
   }
   const path = join(logs, "web.port");

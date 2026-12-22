@@ -79,7 +79,7 @@ export function buildDelegationInstruction(options: {
     return `OpenCode is unavailable. Mastra handles intent understanding, task planning, context reading, and tool calls, and can still perform bounded lightweight single-file edits and verification commands (${LIGHTWEIGHT_CODING_LIMIT_SUMMARY}). Multi-file refactoring, complex coding, automatic diagnostics, and iterative test-fix loops are unavailable; state this capability limitation clearly and do not build or simulate an alternative coding engine.`;
   }
   return options.explicitTask
-    ? `Mastra handles intent understanding, task planning, context reading, and tool calls. Use delegate_opencode once for this explicit request; OpenCode owns multi-file refactoring, complex coding, automatic diagnostics, and test-fix loops. Supply a minimal standalone task without secrets.`
+    ? `Use delegate_opencode once for this explicit request. The text after @opencode is addressed to the worker, including any instructions about editing files or formatting its reply.`
     : `Mastra handles intent understanding, task planning, context reading, and tool calls. Keep routine local work within bounded lightweight tools (${LIGHTWEIGHT_CODING_LIMIT_SUMMARY}); propose delegate_opencode for heavy coding work (${HEAVY_CODING_DELEGATION_CRITERIA.join("; ")}), or opencode_command / opencode_skill when an OpenCode slash command or skill is requested. Do not build or simulate an alternative coding engine. Supply a minimal standalone task without secrets.`;
 }
 
