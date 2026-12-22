@@ -134,7 +134,7 @@ export function createMatrixRuntime(config: CoreConfig = loadCoreConfig()): Matr
     // boundary as the workspace browser and RAG ingestion; omitting this would
     // let the model inspect repositories anywhere on disk.
     allowedWorkspaceRoots: getAllowedWorkspaceRoots(config),
-    // Local FLUX 3 image generation (infra/mlx-imagegen on :8082). Registered
+    // Local FLUX 3 image generation (infra/mlx-imagegen on :8083). Registered
     // unconditionally: the tools surface a clear error when the service is down.
     imageGen,
     externalServers,

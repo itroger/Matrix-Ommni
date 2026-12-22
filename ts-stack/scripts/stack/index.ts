@@ -44,7 +44,7 @@ const bunRun = (dir: string, ...args: string[]) => [
   ...args,
 ];
 async function server(starting = false) {
-  const p = port(env.OMNI_PORT, 3000);
+  const p = port(env.OMNI_PORT, 8080);
   bootout("server");
   stopPid("agent-server");
   if (!(await freePort(p, starting ? 20 : 5)) && starting) {
@@ -82,7 +82,7 @@ function syncToken() {
 }
 
 async function web() {
-  const p = port(env.WEB_PORT, 3001);
+  const p = port(env.WEB_PORT, 8000);
   stopPid("web");
   await freePort(p);
   launch("web", bunRun("apps/web", "dev", "--", "--port", String(p), "--host", "127.0.0.1"));
@@ -121,7 +121,7 @@ async function down() {
     else await stopModel(name);
   }
   const path = join(logs, "web.port");
-  for (const pid of listeners(port(read(path) || env.WEB_PORT, 3001))) signal(pid);
+  for (const pid of listeners(port(read(path) || env.WEB_PORT, 8000))) signal(pid);
   rmSync(path, { force: true });
   await quitMac();
   console.log("Matrix Agent background services stopped.");

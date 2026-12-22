@@ -99,7 +99,7 @@ function validateAndNormalizeVector(
  *    `allowFallback !== false`).
  *
  * When targeting the local loopback MLX Swift embeddings server
- * (`:8081`) and a shared `MLXSerialQueue` is supplied, local embedding calls
+ * (`:8084`) and a shared `MLXSerialQueue` is supplied, local embedding calls
  * coordinate through the unified Apple Silicon memory queue so they never
  * contend with heavy LLM/FLUX workloads.
  */

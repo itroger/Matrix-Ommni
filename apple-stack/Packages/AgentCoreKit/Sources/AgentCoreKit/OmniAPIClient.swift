@@ -18,7 +18,7 @@ public struct OmniServerConfiguration: Sendable, Equatable {
     /// constructed or reconfigured.
     public static var localDefault: OmniServerConfiguration {
         OmniServerConfiguration(
-            baseURL: URL(string: "http://127.0.0.1:3000")!,
+            baseURL: URL(string: "http://127.0.0.1:8080")!,
             authToken: localAuthToken()
         )
     }

@@ -80,7 +80,7 @@ public struct ServerConfiguration: Sendable {
         switch mode {
         case .text:
             defaultModel = "mlx-community/gemma-4-26b-a4b-it-4bit"
-            defaultPort = 8080
+            defaultPort = 8081
             defaultHost = "127.0.0.1"
             hostEnv = "MLX_HOST"
             portEnv = "MLX_PORT"
@@ -92,7 +92,7 @@ public struct ServerConfiguration: Sendable {
             allowedHostsEnv = "MLX_ALLOWED_HOSTS"
         case .vlm:
             defaultModel = "mlx-community/flux-3-image-klein-pup-4bit"
-            defaultPort = 8083
+            defaultPort = 8082
             defaultHost = "127.0.0.1"
             hostEnv = "MLX_VLM_HOST"
             portEnv = "MLX_VLM_PORT"
@@ -104,7 +104,7 @@ public struct ServerConfiguration: Sendable {
             allowedHostsEnv = "MLX_VLM_ALLOWED_HOSTS"
         case .embeddings:
             defaultModel = "mlx-community/embeddinggemma-2-8bit"
-            defaultPort = 8081
+            defaultPort = 8084
             defaultHost = "127.0.0.1"
             hostEnv = "MLX_EMBEDDING_HOST"
             portEnv = "MLX_EMBEDDING_PORT"

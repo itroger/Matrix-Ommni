@@ -27,7 +27,7 @@ keeps it resident for faster successive calls).
 Environment variables:
   MLX_IMAGE_MODEL            HF repo / local path (default: mlx-community/flux-3-image-klein-bf16)
   MLX_IMAGE_HOST             bind host (default: 127.0.0.1)
-  MLX_IMAGE_PORT             bind port (default: 8082)
+  MLX_IMAGE_PORT             bind port (default: 8083)
   MLX_IMAGE_STEPS            default sampling steps (default: 16)
   MLX_IMAGE_MAX_DIMENSION    max width/height in px (default: 2048)
   MLX_IMAGE_OUTPUT_DIR       where PNGs are saved
@@ -78,7 +78,7 @@ PUP_KEEP = os.environ.get("MLX_IMAGE_PUP_KEEP", "0") == "1"
 # the MLX Swift text/VLM servers (reload cost per request); 0 keeps it resident.
 EVICT_TRANSFORMER = os.environ.get("MLX_IMAGE_EVICT_TRANSFORMER", "0") == "1"
 HOST = os.environ.get("MLX_IMAGE_HOST", "127.0.0.1")
-PORT = int(os.environ.get("MLX_IMAGE_PORT", "8082"))
+PORT = int(os.environ.get("MLX_IMAGE_PORT", "8083"))
 DEFAULT_STEPS = int(os.environ.get("MLX_IMAGE_STEPS", "16"))
 MAX_DIMENSION = int(os.environ.get("MLX_IMAGE_MAX_DIMENSION", "2048"))
 OUTPUT_DIR = Path(

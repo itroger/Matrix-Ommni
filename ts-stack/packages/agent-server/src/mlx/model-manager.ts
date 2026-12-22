@@ -328,9 +328,9 @@ export class MlxServerModelManager {
   }
 }
 
-/** Manages the native MLX Swift text server (:8080). */
+/** Manages the native MLX Swift text server (:8081). */
 export class LocalMlxModelManager extends MlxServerModelManager {
-  constructor(baseUrl = "http://127.0.0.1:8080/v1") {
+  constructor(baseUrl = "http://127.0.0.1:8081/v1") {
     super({ pidFile: "mlx-lm.pid", restartScript: "restart-mlx.sh", baseUrl });
   }
 
@@ -348,9 +348,9 @@ export class LocalMlxModelManager extends MlxServerModelManager {
   }
 }
 
-/** Manages the native MLX Swift VLM server (:8083). */
+/** Manages the native MLX Swift VLM server (:8082). */
 export class LocalMlxVlmManager extends MlxServerModelManager {
-  constructor(baseUrl = "http://127.0.0.1:8083/v1") {
+  constructor(baseUrl = "http://127.0.0.1:8082/v1") {
     super({
       pidFile: "mlx-vlm.pid",
       restartScript: "restart-vlm.sh",

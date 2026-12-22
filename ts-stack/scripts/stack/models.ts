@@ -19,23 +19,23 @@ const bootModel =
   env.MLX_BOOT_MODEL || env.MLX_DEFAULT_MODEL || "mlx-community/gemma-4-26b-a4b-it-4bit";
 const requiresVlm = (model: string) => /muse[-_ ]?glimmer/i.test(model);
 const services = {
-  mlx: { name: "mlx-lm", prefix: "MLX", fallback: 8080, model: bootModel },
+  mlx: { name: "mlx-lm", prefix: "MLX", fallback: 8081, model: bootModel },
   vlm: {
     name: "mlx-vlm",
     prefix: "MLX_VLM",
-    fallback: 8083,
+    fallback: 8082,
     model: env.MLX_VLM_MODEL || "mlx-community/flux-3-image-klein-pup-4bit",
   },
   embeddings: {
     name: "mlx-embeddings",
     prefix: "MLX_EMBEDDING",
-    fallback: 8081,
+    fallback: 8084,
     model: env.MLX_EMBEDDING_MODEL || "mlx-community/embeddinggemma-2-8bit",
   },
   imagegen: {
     name: "mlx-imagegen",
     prefix: "MLX_IMAGE",
-    fallback: 8082,
+    fallback: 8083,
     model: env.MLX_IMAGE_MODEL || "mlx-community/flux-3-image-klein-bf16",
   },
 } as const;

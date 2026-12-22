@@ -13,7 +13,7 @@ export const WILDCARD_BIND_HOSTS = new Set(["0.0.0.0", "::", "[::]", ""]);
 
 /**
  * Extracts the hostname from a `Host` header, dropping the port and IPv6
- * brackets (`localhost:3001` → `localhost`, `[::1]:3000` → `::1`).
+ * brackets (`localhost:8000` → `localhost`, `[::1]:8080` → `::1`).
  */
 export function normalizeHostHeader(hostHeader: string | undefined | null): string | null {
   const raw = hostHeader?.trim().toLowerCase();

@@ -141,7 +141,7 @@ export function Sidebar({
   }, [sessions]);
 
   const mlxStatus = localMlxRuntimeState(health?.services);
-  const mlxStatusDetail = `文本 (:8080) ${mlxStatus.localReady ? "online" : "standby"} · VLM (:8083) ${mlxStatus.vlmReady ? "online" : "standby"}`;
+  const mlxStatusDetail = `文本 (:8081) ${mlxStatus.localReady ? "online" : "standby"} · VLM (:8082) ${mlxStatus.vlmReady ? "online" : "standby"}`;
 
   const connDot =
     connectionState === "connected"
@@ -424,7 +424,7 @@ export function Sidebar({
                   title={
                     health?.services.imageGen
                       ? `图像生成 · ${health.services.imageGen.model}${health.services.imageGen.error ? ` · ${health.services.imageGen.error}` : ""}`
-                      : "图像生成服务 (infra/mlx-imagegen :8082)"
+                      : "图像生成服务 (infra/mlx-imagegen :8083)"
                   }
                 >
                   {health?.services.imageGen?.ok ? "online" : "standby"}

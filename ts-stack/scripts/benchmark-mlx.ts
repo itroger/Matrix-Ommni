@@ -4,8 +4,8 @@
  *
  * Always runs deterministic scheduling/queue micro-benchmarks (priority ordering,
  * mixed-workload contention, cloud non-blocking, starvation aging).
- * When local MLX services (:8080 mlx-lm, :8081 mlx-embeddings, :8082 mlx-imagegen,
- * :8083 mlx-vlm) are reachable, also benchmarks live TTFT, tokens/s, prompt
+ * When local MLX services (:8081 mlx-lm, :8084 mlx-embeddings, :8083 mlx-imagegen,
+ * :8082 mlx-vlm) are reachable, also benchmarks live TTFT, tokens/s, prompt
  * processing speed, embedding throughput, memory RSS, and mixed-task latency.
  *
  * Usage:

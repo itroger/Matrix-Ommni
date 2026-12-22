@@ -23,7 +23,7 @@ export interface LocalMlxRuntimeState {
 
 /**
  * `mlx-swift-lm` exposes some image-text architectures only through
- * `VLMModelFactory` (the VLM server on :8083), not `LLMModelFactory` (:8080).
+ * `VLMModelFactory` (the VLM server on :8082), not `LLMModelFactory` (:8081).
  * Keep this rule in sync with `localModelProvider` in core-infra.
  */
 export function requiresVlmChannel(modelId: string): boolean {

@@ -145,7 +145,7 @@ async function ensureOpenAICompatibleCloudProvider(options: {
 
 /**
  * Ensures `~/.config/opencode/opencode.json` registers the local VLM provider
- * (`mlx-vlm-local`, MLX Swift VLM server :8083) with every model served by that
+ * (`mlx-vlm-local`, MLX Swift VLM server :8082) with every model served by that
  * channel so Code mode can execute VLM-only models such as Muse-Glimmer and the
  * image-mode PUP model natively.
  */

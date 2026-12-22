@@ -5,8 +5,8 @@ const EnvSchema = z.object({
   OMNI_HOST: z.string().default("127.0.0.1"),
   // Extra Host-header values accepted by the DNS-rebinding guard, on top of
   // loopback + OMNI_HOST. Needed when binding 0.0.0.0 for Tailscale/LAN
-  // access: the phone reaches the server as http://100.x.x.x:3000, whose
-  // `Host: 100.x.x.x:3000` would otherwise be rejected with 403.
+  // access: the phone reaches the server as http://100.x.x.x:8080, whose
+  // `Host: 100.x.x.x:8080` would otherwise be rejected with 403.
   // Wildcards are intentionally NOT accepted here — list concrete
   // hostnames/IPs (comma-separated), e.g. "100.64.12.7,tailscale-hostname".
   OMNI_ALLOWED_HOSTS: z
@@ -18,12 +18,12 @@ const EnvSchema = z.object({
         .map((s) => s.trim())
         .filter(Boolean),
     ),
-  OMNI_PORT: z.coerce.number().int().positive().default(3000),
+  OMNI_PORT: z.coerce.number().int().positive().default(8080),
   OMNI_AUTH_TOKEN: z.string().optional(),
   OMNI_ALLOWED_ORIGINS: z
     .string()
     .default(
-      "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000,http://localhost:3001,http://127.0.0.1:3001,http://[::1]:3001,http://localhost:4111,http://127.0.0.1:4111,http://[::1]:4111",
+      "http://localhost:8080,http://127.0.0.1:8080,http://[::1]:8080,http://localhost:8000,http://127.0.0.1:8000,http://[::1]:8000,http://localhost:4111,http://127.0.0.1:4111,http://[::1]:4111",
     )
     .transform((v) =>
       v
@@ -32,7 +32,7 @@ const EnvSchema = z.object({
         .filter(Boolean),
     ),
 
-  MLX_BASE_URL: z.string().url().default("http://127.0.0.1:8080/v1"),
+  MLX_BASE_URL: z.string().url().default("http://127.0.0.1:8081/v1"),
   MLX_DEFAULT_MODEL: z.string().default(DEFAULT_MLX_MODEL),
   MLX_FAST_MODEL: z.string().default(""),
   // Selectable local chat models only. FLUX image/prompt-upsampler models are
@@ -52,7 +52,7 @@ const EnvSchema = z.object({
     ),
   // The Swift VLM server loads the selected chat model for media analysis.
   // MLX_VLM_MODEL is the dedicated image-mode prompt upsampler.
-  MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8083/v1"),
+  MLX_VLM_BASE_URL: z.string().url().default("http://127.0.0.1:8082/v1"),
   MLX_VLM_MODEL: z.string().default("mlx-community/flux-3-image-klein-pup-4bit"),
   // Image-mode chat turns run through MLX_VLM_MODEL (the FLUX 3 Klein PUP) as
   // a prompt-upsampling session: PUP's reply — the expanded scene caption —
@@ -73,7 +73,7 @@ const EnvSchema = z.object({
   MLX_CODE_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   // Repetition-loop suppression for local gemma models: the Swift server
   // defaults to `repetition_penalty = 0` (off), letting degenerate loops run
-  // unbounded. Every chat completion sent to :8080 is injected with a mild
+  // unbounded. Every chat completion sent to :8081 is injected with a mild
   // penalty over a `MLX_REPETITION_CONTEXT_SIZE`-token window; the streaming
   // degeneration guard (`streaming/degeneration-guard.ts`) remains the
   // backstop. Set the penalty to 0 to disable injection.
@@ -102,9 +102,9 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 
   // Local neural embeddings served by the MLX Swift embeddings server
-  // (`start-all.sh` launches it on :8081). EmbeddingGemma-2 natively outputs
+  // (`start-all.sh` launches it on :8084). EmbeddingGemma-2 natively outputs
   // 2304 dims, matching the vector(2304) pgvector schema.
-  EMBEDDING_BASE_URL: z.string().url().default("http://127.0.0.1:8081/v1"),
+  EMBEDDING_BASE_URL: z.string().url().default("http://127.0.0.1:8084/v1"),
   EMBEDDING_API_KEY: z.string().default("local"),
   EMBEDDING_MODEL: z.string().default("mlx-community/embeddinggemma-2-8bit"),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(2304),
@@ -112,10 +112,10 @@ const EnvSchema = z.object({
   EMBEDDING_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
 
   // Local image generation served by `infra/mlx-imagegen/server.py`
-  // (`start-all.sh` launches it on :8082). Backed by mlx-vlm / FLUX 3 Image
+  // (`start-all.sh` launches it on :8083). Backed by mlx-vlm / FLUX 3 Image
   // Klein; a full 1024² generation takes 1–3 minutes on Apple Silicon, so the
   // timeout is far larger than the chat/embedding budgets.
-  IMAGEGEN_BASE_URL: z.string().url().default("http://127.0.0.1:8082"),
+  IMAGEGEN_BASE_URL: z.string().url().default("http://127.0.0.1:8083"),
   IMAGEGEN_MODEL: z.string().default("mlx-community/flux-3-image-klein-bf16"),
   IMAGEGEN_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
 

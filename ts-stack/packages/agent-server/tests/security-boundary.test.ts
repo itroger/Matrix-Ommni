@@ -183,9 +183,9 @@ describe("shell command policy", () => {
 
 describe("local API host allowlist", () => {
   test("normalizes ports, IPv6 brackets and bare hostnames", () => {
-    expect(normalizeHostHeader("127.0.0.1:3000")).toBe("127.0.0.1");
-    expect(normalizeHostHeader("localhost:3001")).toBe("localhost");
-    expect(normalizeHostHeader("[::1]:3000")).toBe("::1");
+    expect(normalizeHostHeader("127.0.0.1:8080")).toBe("127.0.0.1");
+    expect(normalizeHostHeader("localhost:8000")).toBe("localhost");
+    expect(normalizeHostHeader("[::1]:8080")).toBe("::1");
     expect(normalizeHostHeader("evil.example")).toBe("evil.example");
     expect(normalizeHostHeader(undefined)).toBeNull();
   });
@@ -268,8 +268,8 @@ describe("secure server defaults", () => {
   test("binds loopback and restricts browser origins", () => {
     const config = loadCoreConfig({});
     expect(config.OMNI_HOST).toBe("127.0.0.1");
-    expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://localhost:3001");
-    expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://127.0.0.1:3001");
+    expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://localhost:8000");
+    expect(config.OMNI_ALLOWED_ORIGINS).toContain("http://127.0.0.1:8000");
     expect(config.OMNI_WORKSPACE_ROOTS).toEqual([]);
   });
 });

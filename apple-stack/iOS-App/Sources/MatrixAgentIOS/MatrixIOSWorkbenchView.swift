@@ -57,7 +57,7 @@ public struct MatrixIOSWorkbenchView: View {
             .onAppear {
                 if serverURLText.isEmpty {
                     serverURLText = ServerConnectionSettings.savedConfiguration?.baseURL.absoluteString
-                        ?? "http://127.0.0.1:3000"
+                        ?? "http://127.0.0.1:8080"
                     authTokenText = ServerConnectionSettings.savedConfiguration?.authToken ?? ""
                 }
             }
@@ -570,7 +570,7 @@ public struct MatrixIOSWorkbenchView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("http://100.x.x.x:3000", text: $serverURLText)
+                    TextField("http://100.x.x.x:8080", text: $serverURLText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)

@@ -14,7 +14,7 @@ import { useSessions } from "./use-sessions.ts";
 import { useStream } from "./use-stream.ts";
 import { useWorkspace } from "./use-workspace.ts";
 
-const DEFAULT_SERVER_URL = import.meta.env.VITE_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:3000";
+const DEFAULT_SERVER_URL = import.meta.env.VITE_OMNI_SERVER_URL?.trim() || "http://127.0.0.1:8080";
 
 /**
  * Thin facade composing the focused workbench hooks (sessions, stream,

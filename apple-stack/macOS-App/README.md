@@ -8,7 +8,7 @@
 - **原生工作台**：`MainWorkbenchView` 负责会话、Turn 模式切换、模型/工作区选择；`LauncherView` 通过 `AXUIElement` 捕获前台应用与选中文本并发送快捷请求。两者共享 `WorkbenchShared.swift` 中的 Hero、审批/错误/表单横幅、快捷提示、Transcript WKWebView 回调与工作区选择逻辑。
 - **Chat / Code 模式面板**：`SettingsDialog` 提供 Memory、Workflows、RAG、Network、Voice、MCP、Observability、Logs 能力面板；Code 模式提供 `CodeInspectorPanel` 展示 Diff 与工具状态。
 - **静态资源与渲染**：`LocalAssetSchemeHandler` 通过 `app://local` 离线伺服打包进 `Resources/WebAssets` 的 WKWebView 渲染包；transcript 复用 `AgentCoreKit` 的 `MarkdownSessionWebView` / `MarkdownWebBridge`。
-- **本地服务连接**：默认连接 `http://127.0.0.1:3000`，Bearer token 从 macOS 钥匙串读取；也支持 Tailscale / 局域网地址。
+- **本地服务连接**：默认连接 `http://127.0.0.1:8080`，Bearer token 从 macOS 钥匙串读取；也支持 Tailscale / 局域网地址。
 
 ## 工程结构
 

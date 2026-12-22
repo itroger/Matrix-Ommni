@@ -261,7 +261,7 @@ describe("injectMlxSampling", () => {
 
   test("injects repetition sampling into chat completions POST bodies", async () => {
     const wrapped = makeWrappedFetch();
-    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
       method: "POST",
       body: JSON.stringify({ model: "gemma", messages: [] }),
     });
@@ -273,7 +273,7 @@ describe("injectMlxSampling", () => {
 
   test("keeps caller-supplied sampling values untouched", async () => {
     const wrapped = makeWrappedFetch();
-    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
       method: "POST",
       body: JSON.stringify({ model: "gemma", repetition_penalty: 1.3 }),
     });
@@ -284,8 +284,8 @@ describe("injectMlxSampling", () => {
 
   test("passes through non-chat requests and non-JSON bodies", async () => {
     const wrapped = makeWrappedFetch();
-    await wrapped("http://127.0.0.1:8080/v1/models", { method: "GET" });
-    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/models", { method: "GET" });
+    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
       method: "POST",
       body: "not-json{{{",
     });
@@ -299,7 +299,7 @@ describe("injectMlxSampling", () => {
       MLX_REPETITION_PENALTY: "1.2",
       MLX_REPETITION_CONTEXT_SIZE: "128",
     });
-    await wrapped("http://127.0.0.1:8080/v1/chat/completions", {
+    await wrapped("http://127.0.0.1:8081/v1/chat/completions", {
       method: "POST",
       body: JSON.stringify({ model: "gemma", messages: [] }),
     });

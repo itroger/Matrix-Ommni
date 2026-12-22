@@ -6,8 +6,8 @@ public enum LocalMlxChannel: String, Sendable, Equatable {
 }
 
 /// Mirrors `ts-stack/packages/shared-types/src/local-mlx.ts` so Web, CLI and
-/// Apple clients agree on which local models are served by the text (:8080)
-/// or VLM (:8083) MLX channel.
+/// Apple clients agree on which local models are served by the text (:8081)
+/// or VLM (:8082) MLX channel.
 public enum LocalMlxStatus {
     public static func requiresVlmChannel(_ modelId: String) -> Bool {
         modelId.range(

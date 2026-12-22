@@ -409,7 +409,7 @@ describe("EmbeddingProvider strict vector-space protection", () => {
 
     try {
       const provider = new EmbeddingProvider({
-        EMBEDDING_BASE_URL: "http://127.0.0.1:8081/v1",
+        EMBEDDING_BASE_URL: "http://127.0.0.1:8084/v1",
         EMBEDDING_API_KEY: "local",
         EMBEDDING_MODEL: "test-model",
         EMBEDDING_DIMENSIONS: 2304,

@@ -69,14 +69,14 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), localTokenPlugin()],
   server: {
     host: "127.0.0.1",
-    port: 3001,
+    port: 8000,
     headers: {
       "Content-Security-Policy": MARKDOWN_IMAGE_CSP,
     },
   },
   preview: {
     host: "127.0.0.1",
-    port: 3001,
+    port: 8000,
     headers: {
       "Content-Security-Policy": MARKDOWN_IMAGE_CSP,
     },

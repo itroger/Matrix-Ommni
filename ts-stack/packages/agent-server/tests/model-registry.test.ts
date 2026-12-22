@@ -11,6 +11,15 @@ afterEach(() => {
   globalThis.fetch = original;
 });
 
+test("local services use distinct default ports", () => {
+  const config = loadCoreConfig({});
+  expect(config.OMNI_PORT).toBe(8080);
+  expect(config.MLX_BASE_URL).toBe("http://127.0.0.1:8081/v1");
+  expect(config.MLX_VLM_BASE_URL).toBe("http://127.0.0.1:8082/v1");
+  expect(config.IMAGEGEN_BASE_URL).toBe("http://127.0.0.1:8083");
+  expect(config.EMBEDDING_BASE_URL).toBe("http://127.0.0.1:8084/v1");
+});
+
 function fixture() {
   const config = loadCoreConfig({
     MLX_MODELS: "org/12B-8bit,org/12B-8bit",
@@ -20,14 +29,14 @@ function fixture() {
   const router = new ModelRouter(config, new MLXSerialQueue({ memoryBudgetMb: 16384 }));
   const calls: string[] = [];
   let fail = false;
-  const loaded = new Set(["8080", "8081", "8082"]);
+  const loaded = new Set(["8081", "8084", "8083"]);
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { port, pathname } = new URL(input instanceof Request ? input.url : input);
     if (!port) throw new Error("unexpected external call");
     if (pathname === "/health")
       return Response.json({
         engine: "mlx-swift",
-        model: port === "8081" ? config.EMBEDDING_MODEL : config.MLX_DEFAULT_MODEL,
+        model: port === "8084" ? config.EMBEDDING_MODEL : config.MLX_DEFAULT_MODEL,
         loaded: loaded.has(port),
         pup_loaded: false,
       });
@@ -70,7 +79,7 @@ test("cache detection rejects incomplete shards and refreshes without restart", 
   const dir = await mkdtemp(join(tmpdir(), "matrix-reg-"));
   try {
     const router = new ModelRouter(
-      loadCoreConfig({ MLX_MODELS: dir, MLX_BASE_URL: "http://localhost:8080/v1" }),
+      loadCoreConfig({ MLX_MODELS: dir, MLX_BASE_URL: "http://localhost:8081/v1" }),
     );
     fixture();
     await writeFile(join(dir, "config.json"), "{}");
@@ -95,13 +104,13 @@ test("evicts heavy peers before inference, keeps fitting embeddings, and recover
     );
   setFail(true);
   await expect(run()).rejects.toThrow("still resident");
-  expect(calls).toEqual(["8080"]);
+  expect(calls).toEqual(["8081"]);
   setFail(false);
   await run();
-  expect(calls.slice(1)).toEqual(["8080", "8082", "infer"]);
-  expect(loaded.has("8081")).toBe(true);
+  expect(calls.slice(1)).toEqual(["8081", "8083", "infer"]);
+  expect(loaded.has("8084")).toBe(true);
   await router.registry.prepare("llm", 8192, 8192, () => {});
-  expect(calls.at(-1)).toBe("8081");
+  expect(calls.at(-1)).toBe("8084");
 });
 
 test("cold VLM triggers generation rather than polling an unloaded model", async () => {
@@ -132,7 +141,7 @@ test("OpenCode guard invokes the router loader only after eviction", async () =>
   await router.executeWithGuard(router.resolve("local", "code"), "code", async () =>
     calls.push("run"),
   );
-  expect(calls).toEqual(["8082", "org/12B-8bit", "run"]);
+  expect(calls).toEqual(["8083", "org/12B-8bit", "run"]);
 });
 
 test("busy image generation prevents a partial switch even before weights are ready", async () => {
@@ -145,7 +154,7 @@ test("busy image generation prevents a partial switch even before weights are re
       model: "example",
       loaded: true,
       pup_loaded: false,
-      busy: String(input).includes("8082"),
+      busy: String(input).includes("8083"),
     });
   }, original);
   await expect(
@@ -190,11 +199,11 @@ test("transformer eviction still releases the residual image pipeline", async ()
       model: "image",
       loaded: false,
       pup_loaded: false,
-      resident: String(input).includes("8082"),
+      resident: String(input).includes("8083"),
     });
   }, original);
   await router.mlxQueue.enqueue("chat", async () => calls.push("chat"));
-  expect(calls).toEqual(["http://127.0.0.1:8082/unload", "chat"]);
+  expect(calls).toEqual(["http://127.0.0.1:8083/unload", "chat"]);
 });
 
 test("default local picker selects Gemma 26B and keeps Gemma 12B and Muse", () => {
@@ -215,7 +224,7 @@ test("registers the Muse-Glimmer option on the VLM channel", async () => {
     entries.find((e) => e.modelId === "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit"),
   ).toMatchObject({
     kind: "vlm",
-    endpoint: "http://127.0.0.1:8083/v1",
+    endpoint: "http://127.0.0.1:8082/v1",
     switchPolicy: "exclusive",
   });
 });

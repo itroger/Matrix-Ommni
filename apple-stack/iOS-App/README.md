@@ -54,12 +54,12 @@ tailscale ip -4          # 例如 100.64.12.7
 export OMNI_ALLOWED_HOSTS="100.64.12.7,mac-mini.tailnet-name.ts.net"
 
 # 3. 如浏览器端也要跨机器访问，把 origin 一并加入
-export OMNI_ALLOWED_ORIGINS="http://localhost:3000,http://100.64.12.7:3000"
+export OMNI_ALLOWED_ORIGINS="http://localhost:8080,http://100.64.12.7:8080"
 ```
 
 iOS 侧（App 内「服务器设置」已持久化保存，重启 App 自动重连）：
 
-1. 打开「…」→「服务器设置」，填 `http://100.64.12.7:3000` 与后端 `OMNI_AUTH_TOKEN`；
+1. 打开「…」→「服务器设置」，填 `http://100.64.12.7:8080` 与后端 `OMNI_AUTH_TOKEN`；
 2. 保存即写入 iOS 钥匙串（`ServerConnectionSettings`），重启后自动使用；
 3. ATS 明文例外已在 `Resources/Info.plist` 声明（Tailscale 100.x 为裸 IP，无法用
    `NSExceptionDomains` 按域排除，故使用 `NSAllowsArbitraryLoads`；tailnet 外流量仍会被

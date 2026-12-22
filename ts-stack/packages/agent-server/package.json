@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "bun --env-file=../../../.env --watch src/index.ts",
     "start": "bun --env-file=../../../.env src/index.ts",
-    "studio": "bun --env-file=../../../.env run mastra studio --port ${MASTRA_STUDIO_PORT:-4111} --server-host ${OMNI_HOST:-127.0.0.1} --server-port ${OMNI_PORT:-3000} --server-api-prefix ${MASTRA_API_PREFIX:-/api/mastra}",
+    "studio": "bun --env-file=../../../.env run mastra studio --port ${MASTRA_STUDIO_PORT:-4111} --server-host ${OMNI_HOST:-127.0.0.1} --server-port ${OMNI_PORT:-8080} --server-api-prefix ${MASTRA_API_PREFIX:-/api/mastra}",
     "mastra:dev": "bun --env-file=../../../.env run mastra dev --dir src/mastra",
     "mastra:build": "bun --env-file=../../../.env run mastra build --dir src/mastra",
     "mastra:build:studio": "bun --env-file=../../../.env run mastra build --dir src/mastra --studio",

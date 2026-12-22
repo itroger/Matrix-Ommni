@@ -24,9 +24,9 @@
   - **回合与记忆**：Chat 与 Code 使用同一 Mastra 线程、Working Memory 和按配置开启的 Observational Memory。图片回合不注入对话记忆。模型网关统一选择 MLX、视觉通道或云端模型，委派沿用父回合的选择。消息元数据的 `turnId` 对应回合的 SSE messageId。
   - **代码结构分析**：编程时可要求「列出 src/app.ts 的声明和调用位置」。只读工具 `project_structure` 使用 ast-grep 解析 JS、TS、JSX、TSX 和 Swift，支持按名称过滤，返回从 1 起算的行号；每次一个文件（≤512 KiB），最多 80 项。它不做跨文件类型推断。
   - **跨文件定位**：可要求「在 main.ts 和 lib.ts 中查找 answer 的定义和引用」。Mastra 的只读工具 `project_lsp` 在 Bun Worker 内通过 LSP 调用 TypeScript 语言服务，支持 JS、TS、JSX、TSX 的定义和引用（含声明）。`path` 和 `related` 指定全部参与文件，`line` 和 UTF-16 `column` 从 1 起算。只解析所提供源码间的相对导入，不读取项目配置、插件、依赖或标准库。缺少关联文件时结果可能不完整。单文件最多 512 KiB，每次最多 32 个文件、合计 2 MiB，最多返回 80 处，超时 10 秒。同回合最多缓存 16 项，每次重新校验权限和内容。
-  - **验证**：在 `ts-stack/packages/agent-server` 下运行 `bun run bench:lsp` 比较 21 个文件的冷查询与重复查询，各预热一次并采样 20 次。运行 `MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live` 分别验证 Mastra 经 MLX 调用 LSP 和 OpenCode SDK 的独立任务、命令与技能。可单独设置任一开关。前者使用本机 8080 端口和内存存储，后者通过 SDK 复用或启动本机 OpenCode 服务，需要配置 `mlx-local`。另可设置 `MATRIX_LIVE_DELEGATION=1` 验证显式委派、临时文件编辑和 Mastra 汇总。测试结束后清理临时任务与目录。
+  - **验证**：在 `ts-stack/packages/agent-server` 下运行 `bun run bench:lsp` 比较 21 个文件的冷查询与重复查询，各预热一次并采样 20 次。运行 `MATRIX_LIVE_MLX=1 MATRIX_LIVE_OPENCODE=1 bun test tests/mastra-engine-singleton-structured.test.ts -t live` 分别验证 Mastra 经 MLX 调用 LSP 和 OpenCode SDK 的独立任务、命令与技能。可单独设置任一开关。前者使用本机 8081 端口和内存存储，后者通过 SDK 复用或启动本机 OpenCode 服务，需要配置 `mlx-local`。另可设置 `MATRIX_LIVE_DELEGATION=1` 验证显式委派、临时文件编辑和 Mastra 汇总。测试结束后清理临时任务与目录。
   - **执行状态**：四端区分排队、审批、问答、代码分析、编辑、命令执行与委派；原生编辑的有界统一补丁通过 `code.diff` 推送并随回复保存。
-  - **Bun + Hono（`:3000`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
+  - **Bun + Hono（`:8080`）**：全局 SSE 事件总线（支持 `Last-Event-ID` 断点续传与跨端实时同步）。
   - **Chat 内核（Mastra 全栈能力）**：
     - **Native Runtime + Memory**：真实 `Mastra` + `Agent.stream()` 运行时，内置持久化 `Working Memory`（用户画像）与 PostgreSQL 19 `pgvector`（2304 维本地嵌入）跨会话语义召回，提供 `memory_update_working_memory` / `memory_save_fact` / `memory_recall` 原生工具。
     - **vNext Workflows（`suspend/resume`）**：基于 `createWorkflow` / `createStep` 实现 `daily-briefing`（并行采集日历/Notes/记忆/Git → 生成晨报 → 挂起等待人工确认写入 Apple Notes）与 `workspace-audit`（项目架构与健康度巡检）。
@@ -104,8 +104,8 @@ cp -n .env.example .env
 ### 安全默认值
 
 - 默认仅监听 `127.0.0.1`；绑定 `0.0.0.0` / Tailscale 前必须设置非空 `OMNI_AUTH_TOKEN`，否则服务拒绝启动。
-- 所有请求都会校验 `Host` 只能是 `127.0.0.1` / `localhost` / `[::1]`（或显式配置的绑定地址），用于阻断 DNS rebinding；浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 3000、3001）。
-- 通过 Tailscale / 局域网访问（`OMNI_HOST=0.0.0.0`）时，还需用 `OMNI_ALLOWED_HOSTS` 显式列出手机实际访问的地址（逗号分隔的 IP / 主机名，如 `100.64.12.7`），否则手机请求携带的 `Host: 100.x.x.x:3000` 会被 403 拦截；该列表不接受通配符，避免把 DNS rebinding 防线整体打开。
+- 所有请求都会校验 `Host` 只能是 `127.0.0.1` / `localhost` / `[::1]`（或显式配置的绑定地址），用于阻断 DNS rebinding；浏览器跨域仅允许 `OMNI_ALLOWED_ORIGINS` 中的来源（默认 `localhost` / `127.0.0.1` 的 8080、8000）。
+- 通过 Tailscale / 局域网访问（`OMNI_HOST=0.0.0.0`）时，还需用 `OMNI_ALLOWED_HOSTS` 显式列出手机实际访问的地址（逗号分隔的 IP / 主机名，如 `100.64.12.7`），否则手机请求携带的 `Host: 100.x.x.x:8080` 会被 403 拦截；该列表不接受通配符，避免把 DNS rebinding 防线整体打开。
 - 本地模式也会生成 Bearer token：首次启动写入 macOS 钥匙串（service `com.matrix-agent.server`，account `local-api-token`），`/api/*` 与 SSE 均需携带；CLI/Web/macOS 会自动读取，也可用非空 `OMNI_AUTH_TOKEN` 覆盖。token 只从钥匙串读取，不再回退到旧的 `~/Library/Logs/matrix-agent/auth-token` 明文文件。
 - 工作区目录浏览器与 Code 模式会话的工作目录默认只能访问 `$HOME` 及其子目录；外部项目盘需配置 `OMNI_WORKSPACE_ROOTS`（逗号分隔，支持 `~/...`），符号链接逃逸会被拒绝。
 - RAG 入库与工作区浏览器共用同一套允许目录（`OMNI_WORKSPACE_ROOTS`，默认 `$HOME`），没有独立的 RAG 白名单；`.env*`、`*.pem`、`id_*` 等敏感文件会被拒绝入库，防止私密内容经检索泄露。
@@ -153,7 +153,7 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 ./infra/scripts/start-all.sh
 ```
 
-- 一次拉起后端、Web 工作台、macOS 原生 App 和 CLI：Web 在 `http://localhost:3001` 以开发模式启动并自动打开浏览器；macOS App 首次会先执行 Release 构建与打包，之后直接启动；CLI 最后在当前终端前台运行，按 `Ctrl+C` 只会退出 CLI，后台服务与 macOS App 保持运行。
+- 一次拉起后端、Web 工作台、macOS 原生 App 和 CLI：Web 在 `http://localhost:8000` 以开发模式启动并自动打开浏览器；macOS App 首次会先执行 Release 构建与打包，之后直接启动；CLI 最后在当前终端前台运行，按 `Ctrl+C` 只会退出 CLI，后台服务与 macOS App 保持运行。
 - 每次启动都是最新代码：agent-server 与 Web 会先停掉旧进程再从当前源码重新拉起（bun 直接执行 src/）；macOS App 会在 Swift 或 webview 源码比现有 bundle 更新时自动重新构建，并先退出旧实例再启动新构建；CLI 直接从源码运行。
 - `MATRIX_SKIP_CLI=1 ./infra/scripts/start-all.sh`：拉起后端 + Web + macOS，不开 CLI。
 - `MATRIX_SKIP_WEB=1 ./infra/scripts/start-all.sh`：拉起后端 + macOS + CLI，不开 Web。
@@ -162,8 +162,8 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 - `MATRIX_MACOS_REBUILD=1 ./infra/scripts/start-all.sh`：强制重新构建 macOS App。
 - 自定义端口：`WEB_PORT=3005 ./infra/scripts/start-all.sh`（需同步把该来源加入 `OMNI_ALLOWED_ORIGINS`）。
 - 停止后台服务（含 Web 端与 macOS App）：`./infra/scripts/stop-all.sh`。
-- 单独重启本地图像生成服务（`mlx-vlm` Flux3 Pipeline / FLUX 3 Image Klein + PUP 提示词扩写，:8082）：`./infra/scripts/restart-imagegen.sh`（推荐先执行 `uv sync --project infra --extra imagegen` 使用锁定在 `infra/uv.lock` 的隔离环境 `infra/.venv`；旧版 `pip3 install -r infra/mlx-imagegen/requirements.txt` 仅作回退。未装 `mlx-vlm` 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby）。这是目前唯一仍使用 Python 的 MLX 服务，因为 MLX Swift 尚无 FLUX 3 扩散管线原生实现。
-- 单独重启本地嵌入服务（MLX Swift，:8081）：`./infra/scripts/restart-embeddings.sh`。
+- 单独重启本地图像生成服务（`mlx-vlm` Flux3 Pipeline / FLUX 3 Image Klein + PUP 提示词扩写，:8083）：`./infra/scripts/restart-imagegen.sh`（推荐先执行 `uv sync --project infra --extra imagegen` 使用锁定在 `infra/uv.lock` 的隔离环境 `infra/.venv`；旧版 `pip3 install -r infra/mlx-imagegen/requirements.txt` 仅作回退。未装 `mlx-vlm` 时 start-all 会跳过该服务并在 Web 侧栏显示 IMG: standby）。这是目前唯一仍使用 Python 的 MLX 服务，因为 MLX Swift 尚无 FLUX 3 扩散管线原生实现。
+- 单独重启本地嵌入服务（MLX Swift，:8084）：`./infra/scripts/restart-embeddings.sh`。
 
 #### Bun 服务命令
 
@@ -188,16 +188,16 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 
 #### 分端启动与常用命令
 ```bash
-# 重启双核后端 (http://127.0.0.1:3000)
+# 重启双核后端 (http://127.0.0.1:8080)
 ./infra/scripts/restart-server.sh
 
 # 重启本地 MLX Swift 文本服务（Metal OOM / 长时间未响应时使用）
 ./infra/scripts/restart-mlx.sh
 # 也可临时指定启动模型：./infra/scripts/restart-mlx.sh <mlx-model-id>
-# 单独重启 VLM 服务（:8083）：./infra/scripts/restart-vlm.sh <mlx-model-id>
+# 单独重启 VLM 服务（:8082）：./infra/scripts/restart-vlm.sh <mlx-model-id>
 
-# 启动 Web 工作台 (http://localhost:3001)
-(cd ts-stack && bun run --cwd apps/web dev -- --port 3001)
+# 启动 Web 工作台 (http://localhost:8000)
+(cd ts-stack && bun run --cwd apps/web dev -- --port 8000)
 
 # 浏览器预览 WKWebView 渲染包（非原生宿主时自动播放演示流）
 (cd ts-stack && bun run dev:webview)

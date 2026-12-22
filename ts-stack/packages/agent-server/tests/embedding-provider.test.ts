@@ -12,10 +12,10 @@ import {
 import { InMemoryRagVectorStore } from "./helpers/in-memory-rag-vector-store.ts";
 
 describe("EmbeddingProvider — MLX Swift embeddings local endpoint", () => {
-  test("defaults to the local MLX Swift embeddings server on :8081", () => {
+  test("defaults to the local MLX Swift embeddings server on :8084", () => {
     const provider = new EmbeddingProvider(loadCoreConfig({}));
     const info = provider.getInfo();
-    expect(info.endpoint).toBe("http://127.0.0.1:8081/v1/embeddings");
+    expect(info.endpoint).toBe("http://127.0.0.1:8084/v1/embeddings");
     expect(info.provider).toBe("custom-embeddings");
     expect(info.model).toBe("mlx-community/embeddinggemma-2-8bit");
     expect(info.dimensions).toBe(2304);

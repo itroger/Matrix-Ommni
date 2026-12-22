@@ -12,7 +12,7 @@ const TEST_TOKEN = "test-mastra-studio-token-12345";
 function buildTestConfig(overrides: Record<string, string | undefined> = {}) {
   return loadCoreConfig({
     OMNI_HOST: "127.0.0.1",
-    OMNI_PORT: "3000",
+    OMNI_PORT: "8080",
     OMNI_AUTH_TOKEN: TEST_TOKEN,
     DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:5432/omni_agent",
     MCP_ENABLE_APPLE_SCRIPTS: "false",
@@ -131,17 +131,17 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
 
       // 1. /api/mastra/agents requires Bearer token
       const unauthAgentsRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/api/mastra/agents", {
-          headers: { Host: "127.0.0.1:3000" },
+        new Request("http://127.0.0.1:8080/api/mastra/agents", {
+          headers: { Host: "127.0.0.1:8080" },
         }),
       );
       expect(unauthAgentsRes.status).toBe(401);
 
       // 2. Authorized /api/mastra/agents returns all unified agents + CORS header for standalone Studio (:4111)
       const agentsRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/api/mastra/agents", {
+        new Request("http://127.0.0.1:8080/api/mastra/agents", {
           headers: {
-            Host: "127.0.0.1:3000",
+            Host: "127.0.0.1:8080",
             Origin: "http://localhost:4111",
             Authorization: `Bearer ${TEST_TOKEN}`,
           },
@@ -162,9 +162,9 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
 
       // 3. Authorized /api/mastra/workflows lists Matrix workflows
       const workflowsRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/api/mastra/workflows", {
+        new Request("http://127.0.0.1:8080/api/mastra/workflows", {
           headers: {
-            Host: "127.0.0.1:3000",
+            Host: "127.0.0.1:8080",
             Authorization: `Bearer ${TEST_TOKEN}`,
           },
         }),
@@ -177,9 +177,9 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
 
       // 4. OpenAPI spec served via @mastra/hono
       const openapiRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/api/mastra/openapi.json", {
+        new Request("http://127.0.0.1:8080/api/mastra/openapi.json", {
           headers: {
-            Host: "127.0.0.1:3000",
+            Host: "127.0.0.1:8080",
             Authorization: `Bearer ${TEST_TOKEN}`,
           },
         }),
@@ -190,9 +190,9 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
 
       // 5. Studio & deployer info endpoint
       const infoRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/api/mastra/matrix/mastra/studio/info", {
+        new Request("http://127.0.0.1:8080/api/mastra/matrix/mastra/studio/info", {
           headers: {
-            Host: "127.0.0.1:3000",
+            Host: "127.0.0.1:8080",
             Authorization: `Bearer ${TEST_TOKEN}`,
           },
         }),
@@ -219,10 +219,10 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
 
       // 6. CORS preflight allows standalone Studio CLI header `x-mastra-client-type`
       const preflightRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/api/mastra/agents", {
+        new Request("http://127.0.0.1:8080/api/mastra/agents", {
           method: "OPTIONS",
           headers: {
-            Host: "127.0.0.1:3000",
+            Host: "127.0.0.1:8080",
             Origin: "http://localhost:4111",
             "Access-Control-Request-Method": "GET",
             "Access-Control-Request-Headers": "authorization,x-mastra-client-type",
@@ -237,8 +237,8 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
 
       // 7. Embedded Studio static hosting is not mounted on the main server
       const studioRes = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/studio/", {
-          headers: { Host: "127.0.0.1:3000" },
+        new Request("http://127.0.0.1:8080/studio/", {
+          headers: { Host: "127.0.0.1:8080" },
         }),
       );
       expect(studioRes.status).toBe(404);
@@ -259,16 +259,16 @@ describe("Self-built Hono + @mastra/hono MastraServer + Standalone Studio CLI in
 
     try {
       const unauth = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/mastra-rpc/agents", {
-          headers: { Host: "127.0.0.1:3000" },
+        new Request("http://127.0.0.1:8080/mastra-rpc/agents", {
+          headers: { Host: "127.0.0.1:8080" },
         }),
       );
       expect(unauth.status).toBe(401);
 
       const authed = await runtime.app.fetch(
-        new Request("http://127.0.0.1:3000/mastra-rpc/agents", {
+        new Request("http://127.0.0.1:8080/mastra-rpc/agents", {
           headers: {
-            Host: "127.0.0.1:3000",
+            Host: "127.0.0.1:8080",
             Authorization: `Bearer ${TEST_TOKEN}`,
           },
         }),

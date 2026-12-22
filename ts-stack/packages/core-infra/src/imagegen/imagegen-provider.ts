@@ -67,7 +67,7 @@ const HEALTH_TIMEOUT_MS = 2_500;
 
 /**
  * Client for the local image-generation service (`infra/mlx-imagegen/server.py`
- * on :8082, backed by mlx-vlm / FLUX 3 Image Klein).
+ * on :8083, backed by mlx-vlm / FLUX 3 Image Klein).
  *
  * When a shared `MLXSerialQueue` is supplied and the service is loopback-local,
  * generation / edit / upsample calls coordinate through the unified Apple
@@ -86,7 +86,7 @@ export class ImageGenProvider {
   private lastHealthError: string | undefined;
 
   constructor(config?: Partial<CoreConfig>, mlxQueue?: MLXSerialQueue) {
-    this.baseUrl = (config?.IMAGEGEN_BASE_URL ?? "http://127.0.0.1:8082").replace(/\/+$/, "");
+    this.baseUrl = (config?.IMAGEGEN_BASE_URL ?? "http://127.0.0.1:8083").replace(/\/+$/, "");
     this.isLocalEndpoint = Boolean(localServiceRoot(this.baseUrl));
     this.model = config?.IMAGEGEN_MODEL ?? "mlx-community/flux-3-image-klein-bf16";
     this.timeoutMs = config?.IMAGEGEN_TIMEOUT_MS ?? 600_000;

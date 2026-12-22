@@ -176,7 +176,7 @@ extension MainWorkbenchView {
         let services = store.health?.services
         let local = services?.mlxLocalReady == true ? "online" : "standby"
         let vlm = services?.mlxVlmReady == true ? "online" : "standby"
-        return "文本 (:8080) \(local) · VLM (:8083) \(vlm)"
+        return "文本 (:8081) \(local) · VLM (:8082) \(vlm)"
     }
 
     /// Floating panel shown above the runtime pulse icon on hover,
@@ -232,7 +232,7 @@ extension MainWorkbenchView {
                 .help(
                     store.health?.services.imageGen.map { flag in
                         "图像生成 · \(flag.model)" + (flag.error.map { " · \($0)" } ?? "")
-                    } ?? "图像生成服务 (infra/mlx-imagegen :8082)"
+                    } ?? "图像生成服务 (infra/mlx-imagegen :8083)"
                 )
                 // Web parity: neural embeddings show green, degraded
                 // local-fallback shows amber.

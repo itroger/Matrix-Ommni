@@ -79,7 +79,7 @@ export type LocalModelLoader = (
 ) => Promise<void>;
 
 /**
- * `fetch` wrapper for the MLX Swift text server (:8080): injects
+ * `fetch` wrapper for the MLX Swift text server (:8081): injects
  * `repetition_penalty` / `repetition_context_size` into every chat
  * completion body unless the caller supplied its own values. The server's
  * default penalty is 0 (off), which lets local gemma models degenerate into
@@ -593,7 +593,7 @@ export class ModelRouter {
   }
 
   /**
-   * Checks whether the local MLX Swift text server (:8080) is reachable, and when the
+   * Checks whether the local MLX Swift text server (:8081) is reachable, and when the
    * process can be identified via the shared pid file, also reports the model
    * it was booted with and its resident memory footprint (RSS, MB). The
    * process-level fields are best-effort: their absence never flips `ok`.
@@ -620,7 +620,7 @@ export class ModelRouter {
   }
 
   /**
-   * Checks whether the local MLX Swift VLM server (:8083) is reachable.
+   * Checks whether the local MLX Swift VLM server (:8082) is reachable.
    */
   async checkLocalVLMHealth(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
     return this.probeHealth(`${this.registry.endpoint("vlm").replace(/\/+$/, "")}/models`);

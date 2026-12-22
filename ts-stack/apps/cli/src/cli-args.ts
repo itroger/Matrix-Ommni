@@ -8,7 +8,7 @@ import {
 import { readLocalAuthToken } from "@matrix-agent/shared-types/local-auth";
 
 export interface CliOptions {
-  /** Matrix Agent Hono gateway URL (default: http://127.0.0.1:3000) */
+  /** Matrix Agent Hono gateway URL (default: http://127.0.0.1:8080) */
   url: string;
   /** Optional Bearer auth token */
   authToken?: string;
@@ -58,7 +58,7 @@ function resolveLocalAuthToken(): string | undefined {
 
 export function parseCliArgs(argv: string[] = process.argv.slice(2)): CliOptions {
   const options: CliOptions = {
-    url: process.env.OMNI_SERVER_URL || "http://127.0.0.1:3000",
+    url: process.env.OMNI_SERVER_URL || "http://127.0.0.1:8080",
     authToken: resolveLocalAuthToken(),
     mode: "chat",
     modelTier: DEFAULT_MODEL_TIER,
@@ -136,7 +136,7 @@ Usage:
   matrix-agent [options] [prompt...]
 
 Options:
-  -u, --url <url>           agent-server URL (default: http://127.0.0.1:3000, env: OMNI_SERVER_URL)
+  -u, --url <url>           agent-server URL (default: http://127.0.0.1:8080, env: OMNI_SERVER_URL)
       --token <token>       Bearer auth token (env: OMNI_AUTH_TOKEN)
   -m, --mode <chat|code>    Initial mode: chat or code
       --code / --chat       Shorthand for --mode code / --mode chat

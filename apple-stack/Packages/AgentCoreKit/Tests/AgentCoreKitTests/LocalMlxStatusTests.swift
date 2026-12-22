@@ -36,7 +36,7 @@ final class LocalMlxStatusTests: XCTestCase {
                 OmniModelRegistryEntry(
                     kind: "vlm",
                     modelId: "org/custom-vlm",
-                    endpoint: "http://127.0.0.1:8083/v1",
+                    endpoint: "http://127.0.0.1:8082/v1",
                     downloadStatus: "downloaded",
                     runtimeStatus: "unloaded",
                     switchPolicy: "exclusive",
