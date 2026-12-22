@@ -64,6 +64,8 @@ const port=Number(args.includes("--port")?args[args.indexOf("--port")+1]:args[0]
 console.log(JSON.stringify(args));
 Bun.serve({hostname:"127.0.0.1",port,async fetch(req){
   appendFileSync(process.env.HOME+"/requests",new URL(req.url).pathname+" "+await req.text()+"\\n");
+  if (new URL(req.url).pathname === "/v1/responses")
+    return Response.json({object:"response",status:"completed",error:null});
   return Response.json({engine:"mlx-swift",loaded:true,model:"Muse-Glimmer"});
 }});
 setTimeout(()=>process.exit(),30000);
@@ -220,6 +222,46 @@ test("embeddings and imagegen use overrides and persist after wrapper exits", as
   expect(read("logs/mlx-imagegen.log")).toContain("infra/mlx-imagegen/server.py");
   expect((await fetch(`http://127.0.0.1:${env.MLX_IMAGE_PORT}/health`)).ok).toBe(true);
 }, 10000);
+
+test("up reuses a text model when the Responses probe hits its token limit", async () => {
+  let probes = 0;
+  const health = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname !== "/v1/responses")
+        return Response.json({ engine: "mlx-swift", loaded: true });
+      probes++;
+      return Response.json({
+        object: "response",
+        status: "incomplete",
+        incomplete_details: { reason: "max_output_tokens" },
+        error: null,
+      });
+    },
+  });
+  try {
+    const p = String(health.port);
+    Object.assign(env, {
+      MLX_BOOT_MODEL: "text",
+      MLX_PORT: p,
+      MLX_VLM_PORT: p,
+      MLX_EMBEDDING_PORT: p,
+      MLX_IMAGE_PORT: p,
+      OMNI_PORT: unusedPort(),
+      MATRIX_SKIP_WEB: "1",
+      MATRIX_SKIP_MACOS: "1",
+      MATRIX_SKIP_CLI: "1",
+      OPENCODE_ENABLED: "false",
+    });
+    stub("model", "exit 1");
+    await invoke("start-all");
+    expect(probes).toBe(1);
+    expect(existsSync(join(logs, "mlx-lm.log"))).toBe(false);
+  } finally {
+    health.stop(true);
+  }
+}, 15000);
 
 test("up reuses healthy models, passes CLI arguments, restarts server and cleans PID files", async () => {
   const health = Bun.serve({

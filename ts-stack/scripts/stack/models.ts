@@ -92,8 +92,23 @@ async function swiftHealth(p: number) {
   return undefined;
 }
 
-const generate = (p: number, model: string, vlm = false) =>
-  request(p, "/v1/responses", model, vlm ? 60000 : 30000);
+async function generationReady(p: number, model: string, vlm = false) {
+  const { status, body } = await request(p, "/v1/responses", model, vlm ? 60000 : 30000);
+  if (status !== 200) return false;
+  try {
+    const response = JSON.parse(body);
+    // The one-token probe can stop at the output limit before completing.
+    return (
+      response?.object === "response" &&
+      response.error == null &&
+      (response.status === "completed" ||
+        (response.status === "incomplete" &&
+          response.incomplete_details?.reason === "max_output_tokens"))
+    );
+  } catch {
+    return false;
+  }
+}
 
 export class ReadinessTimeout extends Error {}
 
@@ -132,7 +147,7 @@ export async function restartModel(key: ModelService, override?: string, flag?: 
         ? (await swiftHealth(p))?.engine === "mlx-swift"
         : key === "embeddings" || key === "imagegen"
           ? (await request(p)).ok
-          : (await generate(p, model, key === "vlm")).status === 200;
+          : await generationReady(p, model, key === "vlm");
       if (!ok && child.exitCode !== null) throw failure(name);
       return ok;
     },
@@ -162,9 +177,8 @@ export async function startModels() {
       await optional(() => restartModel("vlm", bootModel));
     }
   } else {
-    const probe =
-      (await swiftHealth(text))?.engine === "mlx-swift" ? await generate(text, "") : undefined;
-    if (!probe?.body || probe.body.includes('"error"')) await restartModel("mlx");
+    if ((await swiftHealth(text))?.engine !== "mlx-swift" || !(await generationReady(text, "")))
+      await restartModel("mlx");
   }
   for (const key of ["embeddings", "imagegen"] as const) {
     if (!(await request(modelPort(key))).ok) await optional(() => restartModel(key));
