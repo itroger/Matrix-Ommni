@@ -1,25 +1,30 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bundle, openMac } from "./build.ts";
 import { withEphemeralPostgres } from "./ephemeral-postgres.ts";
 import { installLaunchd } from "./launchd.ts";
+import { stopModel } from "./model-process.ts";
 import { optional, ReadinessTimeout, restartModel, startModels } from "./models.ts";
 import {
   bootout,
-  down,
   env,
   failure,
   freePort,
   launch,
   listeners,
   logs,
+  names,
   poll,
   port,
+  quitMac,
+  read,
   request,
   run,
+  signal,
   stack,
   stopPid,
+  withLock,
 } from "./process.ts";
 
 async function postgres() {
@@ -121,7 +126,7 @@ async function web() {
 
 async function up(args: string[]) {
   await postgres();
-  await startModels();
+  await withLock("models", startModels);
   await optional(openCode);
   await server(true);
   syncToken();
@@ -137,12 +142,26 @@ async function up(args: string[]) {
   }
 }
 
+async function down() {
+  bootout("server");
+  bootout("mlx-lm");
+  for (const name of names) {
+    if (name === "agent-server" || name === "web" || name === "opencode-serve") stopPid(name);
+    else await stopModel(name);
+  }
+  const path = join(logs, "web.port");
+  for (const pid of listeners(port(read(path) || env.WEB_PORT, 3001))) signal(pid);
+  rmSync(path, { force: true });
+  await quitMac();
+  console.log("Matrix Agent background services stopped.");
+}
+
 async function main([command, ...args]: string[]) {
   if (command === "build-webview") return bundle();
   if (command === "install-launchd") return installLaunchd();
   if (command === "with-ephemeral-postgres") return withEphemeralPostgres(args);
   mkdirSync(logs, { recursive: true });
-  if (command === "down") return down();
+  if (command === "down") return withLock("models", down);
   if (command === "up") return up(args);
   if (command === "restart") {
     const [service, model, flag] = args;
@@ -153,7 +172,7 @@ async function main([command, ...args]: string[]) {
       service === "embeddings" ||
       service === "imagegen"
     )
-      return restartModel(service, model, flag);
+      return withLock("models", () => restartModel(service, model, flag));
   }
   throw new Error(
     "Usage: up | down | build-webview | install-launchd | with-ephemeral-postgres <cmd> [args...] | restart server|mlx|vlm|embeddings|imagegen [model] [--lazy]",

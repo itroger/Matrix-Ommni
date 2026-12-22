@@ -1,3 +1,4 @@
+import { dlopen, read as memory } from "bun:ffi";
 import { spawnSync } from "node:child_process";
 import {
   accessSync,
@@ -11,6 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { constants as os } from "node:os";
 import { join, resolve } from "node:path";
 
 export const root = resolve(import.meta.dir, "../../..");
@@ -58,18 +60,21 @@ export function port(value: string | undefined, fallback: number) {
   return Number(value);
 }
 
-function read(path: string) {
+export function read(path: string) {
   return existsSync(path) ? readFileSync(path, "utf8").trim() : "";
 }
 
-export function listeners(port: number) {
-  return (run("lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN").stdout || "")
+export function listeners(port: number, strict = false) {
+  const result = run("lsof", "-nP", "-ti", `tcp:${port}`, "-sTCP:LISTEN");
+  if (strict && (result.error || (result.status !== 0 && result.status !== 1)))
+    throw new Error(`Cannot inspect port ${port}`, { cause: result.error });
+  return (result.stdout || "")
     .split(/\s+/)
     .map(Number)
-    .filter((pid) => pid > 1);
+    .filter((pid) => pid > (strict ? 0 : 1));
 }
 
-function signal(pid: number, force = false) {
+export function signal(pid: number, force = false) {
   if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) return;
   try {
     process.kill(pid, force ? "SIGKILL" : "SIGTERM");
@@ -82,6 +87,40 @@ export function stopPid(name: Service) {
   const path = join(logs, `${name}.pid`);
   signal(Number(read(path)));
   rmSync(path, { force: true });
+}
+
+// Keep the inode stable. Closing the descriptor (including on process death)
+// releases the kernel lock. Never unlink a file other waiters have opened.
+export async function withLock<T>(
+  name: string,
+  action: () => Promise<T>,
+  timeout = 300_000,
+): Promise<T> {
+  mkdirSync(logs, { recursive: true });
+  const mac = process.platform === "darwin";
+  const libc = dlopen(mac ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
+    flock: { args: ["i32", "i32"], returns: "i32" },
+    [mac ? "__error" : "__errno_location"]: { args: [], returns: "ptr" },
+  });
+  try {
+    const fd = openSync(join(logs, `${name}.lock`), "a", 0o600);
+    try {
+      const deadline = Date.now() + timeout;
+      const exclusiveNonblocking = 2 | 4;
+      while (libc.symbols.flock(fd, exclusiveNonblocking) !== 0) {
+        const errno = memory.i32(libc.symbols[mac ? "__error" : "__errno_location"]!()!);
+        if (errno !== os.errno.EAGAIN && errno !== os.errno.EINTR)
+          throw new Error(`Cannot acquire ${name} lock (errno ${errno})`);
+        if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${name} lock`);
+        await Bun.sleep(50);
+      }
+      return await action();
+    } finally {
+      closeSync(fd);
+    }
+  } finally {
+    libc.close();
+  }
 }
 
 export async function freePort(port: number, attempts = 20, force = false) {
@@ -148,15 +187,4 @@ export async function quitMac(wait = false) {
   if (run("osascript", "-e", 'tell application "Matrix Agent" to quit').status !== 0)
     run("pkill", "-x", "MatrixAgentMac");
   if (wait) await poll(() => !running(), 20);
-}
-
-export async function down() {
-  bootout("server");
-  bootout("mlx-lm");
-  for (const name of names) stopPid(name);
-  const path = join(logs, "web.port");
-  for (const pid of listeners(port(read(path) || env.WEB_PORT, 3001))) signal(pid);
-  rmSync(path, { force: true });
-  await quitMac();
-  console.log("Matrix Agent background services stopped.");
 }

@@ -1,18 +1,17 @@
 import { join } from "node:path";
 import { swiftBinary } from "./build.ts";
+import { rememberModel, stopModel } from "./model-process.ts";
 import {
   bootout,
   env,
   executable,
   failure,
-  freePort,
   launch,
   poll,
   port,
   request,
   root,
   run,
-  stopPid,
 } from "./process.ts";
 
 type ModelService = "mlx" | "vlm" | "embeddings" | "imagegen";
@@ -107,13 +106,18 @@ export async function restartModel(key: ModelService, override?: string, flag?: 
   // Check Python dependencies before taking down a working image server.
   const command =
     key === "imagegen"
-      ? [python(), join(root, "infra/mlx-imagegen/server.py")]
+      ? [python(), join(root, "infra/mlx-imagegen/server.py"), "--port", String(p)]
       : [swiftBinary(), ...swiftArgs(key, model, lazy)];
   if (key === "mlx") bootout("mlx-lm");
-  stopPid(name);
-  if (!(await freePort(p, 15, true))) throw new Error(`Could not free port ${p}`);
+  await stopModel(name, { binary: command[0]!, port: p });
   console.log("Starting", name, "on", p, model);
   const child = launch(name, command);
+  try {
+    rememberModel(name, child.pid, p);
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
   const [attempts, delay] =
     key === "imagegen"
       ? [40, 1000]
@@ -154,8 +158,7 @@ export async function startModels() {
     const health = await swiftHealth(vlm);
     if (!health?.loaded || health.model !== bootModel) {
       bootout("mlx-lm");
-      stopPid("mlx-lm");
-      await freePort(text, 15, true);
+      await stopModel("mlx-lm");
       await optional(() => restartModel("vlm", bootModel));
     }
   } else {

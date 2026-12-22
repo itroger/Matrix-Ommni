@@ -26,6 +26,8 @@ if [[ ! -f "$WEBVIEW_STAGE_DIR/index.html" ]]; then
 fi
 
 echo "==> [1/4] Building $EXECUTABLE_NAME (Release, Swift 6)..."
+source "$ROOT_DIR/infra/scripts/_swift_build_guard.sh"
+matrix_clean_stale_swift_build "$MAC_PKG_DIR"
 swift build -c release --package-path "$MAC_PKG_DIR"
 
 BIN_PATH="$MAC_PKG_DIR/.build/release/$EXECUTABLE_NAME"

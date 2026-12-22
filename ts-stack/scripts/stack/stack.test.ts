@@ -138,6 +138,78 @@ test("legacy restarts keep model arguments intact, probe generation and support 
   expect(read("requests")).toContain('"model":"other"');
 }, 15000);
 
+test("first Swift build records the checkout before incremental builds", async () => {
+  env.PATH = `${bin}:/usr/bin:/bin`;
+  const pkg = join(dir, "apple-stack/MLXSwiftServer");
+  mkdirSync(pkg, { recursive: true });
+  stub("swift", 'mkdir -p "$HOME/apple-stack/MLXSwiftServer/.build/out"');
+  await invoke("build-mlx-swift");
+  expect(read("apple-stack/MLXSwiftServer/.build/.matrix-checkout-root").trim()).toBe(pkg);
+  expect(await invoke("build-mlx-swift")).not.toContain("Cleaning");
+});
+
+test("stale Swift build outputs are cleaned after checkout relocation", async () => {
+  env.PATH = `${bin}:/usr/bin:/bin`;
+  const pkg = join(dir, "apple-stack/MLXSwiftServer");
+  mkdirSync(join(pkg, ".build/out"), { recursive: true });
+  mkdirSync(join(pkg, ".build/checkouts/keep"), { recursive: true });
+  writeFileSync(join(pkg, ".build/out/stale"), "old");
+  writeFileSync(join(pkg, ".build/manifest.pif"), "old");
+  stub("swift", 'echo "swift $*" >> "$HOME/swift-events"');
+  const first = await invoke("build-mlx-swift");
+  expect(first).toContain("Cleaning Swift build outputs");
+  expect(existsSync(join(pkg, ".build/out"))).toBe(false);
+  expect(existsSync(join(pkg, ".build/checkouts/keep"))).toBe(true);
+  expect(readFileSync(join(pkg, ".build/.matrix-checkout-root"), "utf8").trim()).toBe(pkg);
+  mkdirSync(join(pkg, ".build/out"), { recursive: true });
+  const second = await invoke("build-mlx-swift");
+  expect(second).not.toContain("Cleaning");
+  expect(existsSync(join(pkg, ".build/out"))).toBe(true);
+  expect(read("swift-events").trim().split("\n")).toHaveLength(2);
+});
+
+test("restarting a model stops a still-loading process that has not bound its port", async () => {
+  env.MLX_VLM_PORT = unusedPort();
+  writeFileSync(join(dir, "blocker"), '#!/bin/bash\ntrap "" TERM\nwhile :; do sleep 0.1; done\n', {
+    mode: 0o755,
+  });
+  const dummy = Bun.spawn([join(dir, "blocker")], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    await Bun.sleep(100);
+    mkdirSync(logs, { recursive: true });
+    const started = Bun.spawnSync(["ps", "-p", String(dummy.pid), "-o", "lstart="], {
+      env: { ...env, LC_ALL: "C" },
+    })
+      .stdout.toString()
+      .trim();
+    expect(started).toBeTruthy();
+    writeFileSync(join(logs, "mlx-vlm.pid"), String(dummy.pid));
+    writeFileSync(join(logs, "mlx-vlm.owner"), `${dummy.pid} ${env.MLX_VLM_PORT} ${started}\n`);
+    await invoke("restart-vlm", "other");
+    expect(
+      await poll(
+        () => {
+          try {
+            process.kill(dummy.pid, 0);
+            return false;
+          } catch {
+            return true;
+          }
+        },
+        20,
+        50,
+      ),
+    ).toBe(true);
+  } finally {
+    try {
+      dummy.kill("SIGKILL");
+    } catch {}
+  }
+}, 10000);
+
 test("embeddings and imagegen use overrides and persist after wrapper exits", async () => {
   env.MLX_EMBEDDING_PORT = unusedPort();
   env.EMBEDDING_DIMENSIONS = "768";
@@ -225,6 +297,7 @@ test("authenticated OpenCode stays running, optional image failure and skipped c
     expect(existsSync(join(logs, "mlx-imagegen.pid"))).toBe(false);
     delete env.OPENCODE_SERVER_PASSWORD;
     await invoke("start-all");
+    expect(await poll(() => existsSync(join(dir, "opencode-args")), 40, 50)).toBe(true);
     expect(read("opencode-args")).toContain(`serve --service --hostname 127.0.0.1 --port ${p}`);
   } finally {
     health.stop(true);
