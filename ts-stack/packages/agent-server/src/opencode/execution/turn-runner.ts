@@ -100,7 +100,7 @@ export async function runEphemeralOpenCodeDispatch(
     assistantMessageId,
     signal,
     {
-      emitTranscriptParts: false,
+      emitTranscriptParts: true,
       acquireSession: async (client) => {
         const remoteId = await createEphemeralTaskSession(client, workspacePath, model);
         onSessionCreated?.(remoteId, client);

@@ -329,8 +329,8 @@ describe("OpenCode turn runner shared execution adapter (P1-02)", () => {
     expect(result.authoritative).toBe(true);
     expect(result.interrupted).toBe(false);
     expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 5 });
-    // Ephemeral delegation does not stream transcript parts onto the Matrix bus.
-    expect(events.filter((event) => event.event === "message.part.delta")).toHaveLength(0);
+    // Ephemeral delegation bridges live transcript parts onto the Matrix bus.
+    expect(events.filter((event) => event.event === "message.part.delta")).toHaveLength(2);
     await Bun.sleep(0);
     expect(client.streams[0]!.activeConsumers).toBe(0);
   });

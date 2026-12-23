@@ -11,13 +11,23 @@ Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负
 
 一次 `ask_user` 调用只表示一题，一次 `tool-call-suspended` 直接对应一张单题表单；并行调用由 Mastra 逐个挂起，Matrix 逐个提交答案并以字符串或字符串数组调用 `resumeStream`，不做跨调用合并。取消、超时或中止回合时以普通字符串答案向模型说明用户已忽略该问题或中止回合，不再用空字符串和 `beforeToolCall` 映射取消状态。历史卡片继续使用 `question` 和 `questions[]`，OpenCode 表单与跨端 API 保持不变。终止回合时停止恢复；挂起次数保护按 `toolCallId` 计数，不限制不同工具调用总数。进程内的 `QuestionGate` 负责会话隔离、答案校验和客户端重连，服务重启后无法继续提交旧卡片。`question-` 前缀保留给本地表单，禁用 OpenCode 时只列出本地表单，远程提交和取消返回 503。回归用例见 [question-form.test.ts](../../ts-stack/packages/agent-server/tests/question-form.test.ts)。
 
+## Workflows 与 Event Engine
+
+三个 Matrix 业务 workflow（`daily-briefing`、`workspace-audit`、`iterative-research`）及其嵌套子 workflow（`context-collector`、`memory-archive`）从 `@mastra/core/workflows/evented` 创建，运行在 Mastra Event Engine 上。步骤通过 Mastra PubSub 与 workers 逐事件推进，继续使用现有 `@mastra/pg` `PostgresStore` 的并发更新与 workflow step guards，保留嵌套、并行、`foreach`、循环、`branch`、`suspend`/`resume` 以及跨实例共享存储后的恢复行为。
+
+默认部署是单进程：使用 Mastra 默认的 `EventEmitterPubSub` 与 `InMemoryServerCache`，不需要 Redis、Valkey 或其他外部 PubSub 服务。自建服务端在 `src/index.ts` 启动 `mastra.startWorkers()`，并显式调用 `restartAllActiveWorkflowRuns()` 恢复重启前仍活跃的 run；`runtime.close()` 调用 `mastra.stopWorkers()`。`MASTRA_SCHEDULER_ENABLED` 只控制定时调度，关闭时仍会启动 Event Engine workers。
+
+当前不支持多个进程共享同一存储并同时处理 evented workflows：默认进程内 PubSub 不会跨进程投递。扩展为多实例前须改用可重投递的 PubSub（`RedisStreamsPubSub`、`ValkeyStreamsPubSub` 或 `GoogleCloudPubSub`）、共享 server cache，并确认存储支持 workflow step guards（`@mastra/pg` 已支持）。
+
+Agent 继续使用默认执行引擎和 Matrix 现有回合队列、SSE 事件、审批/问题门，不切换到 evented durable execution，避免与现有持久 turn 生命周期和本地审批状态冲突。回归用例见 [mastra-workflows.test.ts](../../ts-stack/packages/agent-server/tests/mastra-workflows.test.ts)。
+
 ## 原生能力与源码位置
 
 以下服务端路径相对 [agent-server/src](../../ts-stack/packages/agent-server/src/)，其他包位于 [ts-stack](../../ts-stack/)。
 
 | 依赖 | 项目实际使用 | 主要源码位置 |
 |---|---|---|
-| `@mastra/core` | `Mastra` 统一运行时、`Agent`、`createCodingAgent`、`createWorkflow`/`createStep`、stream smoothing、processors、tools、request-context、Workspace/Skills、schedules、datasets、background tasks、auth、logger、observability span 类型、scoreTraces 内部 workflow | `mastra/hub.ts`, `mastra/agents/*`, `mastra/workflows/*`, `engines/*`, `mastra/memory/*`, `mastra/workspace/*`, `mastra/mcp/*` |
+| `@mastra/core` | `Mastra` 统一运行时、`Agent`、`createCodingAgent`、`createWorkflow`/`createStep`、Event Engine（`@mastra/core/workflows/evented`、workers）、stream smoothing、processors、tools、request-context、Workspace/Skills、schedules、datasets、background tasks、auth、logger、observability span 类型、scoreTraces 内部 workflow | `mastra/hub.ts`, `mastra/agents/*`, `mastra/workflows/*`, `engines/*`, `mastra/memory/*`, `mastra/workspace/*`, `mastra/mcp/*` |
 | `@mastra/memory` | 原生 `Memory`、thread/message 持久化、Working Memory、Semantic Recall、Observational Memory、`summarizeThread()` | `mastra/memory/memory-config.ts`, `mastra/memory/mastra-memory.ts` |
 | `@mastra/pg` | 统一 `PostgresStore`（Mastra storage 域）与 `PgVector`（语义回忆/向量存储/RAG）；仅保留最小 `MatrixPgVector` halfvec 自动选择兼容层 | `mastra/memory/memory-config.ts`, `mastra/memory/mastra-memory.ts`, `mastra/compat/pg-vector.ts` |
 | `@mastra/rag` | `MDocument` 分块与 LLM metadata extraction、`GraphRAG`、`rerank()`/`rerankWithScorer()`、`createVectorQueryTool()`、`createGraphRAGTool()` | `mastra/rag/rag-chunking.ts`, `mastra/rag/mastra-rag.ts`, `mastra/rag/rag-rerank.ts`, `mastra/rag/rag-graph-index.ts` |

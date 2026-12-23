@@ -39,6 +39,14 @@ await runtime.mastra.startWorkers().catch((err) => {
     `[Mastra Workers] Failed to start event engine/scheduler workers at boot: ${err instanceof Error ? err.message : String(err)}`,
   );
 });
+// The self-hosted server does not use @mastra/deployer's generated boot hook.
+// With the default in-process PubSub, Mastra restarts active evented workflow
+// runs only when this recovery pass is triggered explicitly at boot.
+void runtime.mastra.restartAllActiveWorkflowRuns().catch((err) => {
+  console.warn(
+    `[Mastra Workers] Failed to recover active workflow runs at boot: ${err instanceof Error ? err.message : String(err)}`,
+  );
+});
 void runtime.chatWorkspaceEngine.ensureInitialized().catch((err) => {
   console.warn(
     `[Chat Workspace] Deferred workspace init failed: ${err instanceof Error ? err.message : String(err)}`,

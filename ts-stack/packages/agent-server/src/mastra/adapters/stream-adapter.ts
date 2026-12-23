@@ -163,6 +163,7 @@ export class MastraTurnStreamAdapter {
   private readonly questionReplies = new Map<string, AskUserAnswer>();
   private readonly textGuard = new RepetitionGuard();
   private readonly reasoningGuard = new RepetitionGuard();
+  private delegatedFallbackText: string | undefined;
 
   constructor(private readonly opts: MastraTurnStreamAdapterOptions) {
     // Local model loading can block agent.stream() before any metadata arrives.
@@ -412,6 +413,17 @@ export class MastraTurnStreamAdapter {
             }
             toolEmitter.emitToolResult(sessionId, event.toolCallId, name, !failed, output);
             toolEmitter.deleteToolPart(sessionId, event.toolCallId);
+            if (name === "delegate_opencode" && !failed && output && typeof output === "object") {
+              const delegatedText =
+                "text" in output && typeof output.text === "string" && output.text.trim()
+                  ? output.text.trim()
+                  : "error" in output && typeof output.error === "string" && output.error.trim()
+                    ? output.error.trim()
+                    : undefined;
+              if (delegatedText) {
+                this.delegatedFallbackText = delegatedText;
+              }
+            }
             this.syncToolPhase();
             break;
           }
@@ -469,6 +481,19 @@ export class MastraTurnStreamAdapter {
       }
 
       appendText(dsmlFilter.flush());
+
+      if (
+        pendingPauses.length === 0 &&
+        !this.streamError &&
+        !pupAutoImage &&
+        !this.fullText.trim() &&
+        this.delegatedFallbackText
+      ) {
+        const fallback = this.delegatedFallbackText;
+        this.delegatedFallbackText = undefined;
+        this.fullText = fallback;
+        this.emitTextDelta(fallback);
+      }
     } catch (err) {
       if (!signal?.aborted) {
         this.streamError = err;
