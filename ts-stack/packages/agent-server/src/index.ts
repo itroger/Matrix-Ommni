@@ -31,13 +31,14 @@ void runtime.turns
       `[Matrix Agent] Deferred pending-turn recovery failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   });
-if (runtime.config.MASTRA_SCHEDULER_ENABLED) {
-  await runtime.mastra.startWorkers().catch((err) => {
-    console.warn(
-      `[Mastra Workers] Failed to start scheduler/evented workers at boot: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  });
-}
+// Matrix workflows run on the Mastra evented execution engine and only
+// dispatch steps while workers are running. `scheduler.enabled` independently
+// controls schedule workers, so start workers even when schedules are disabled.
+await runtime.mastra.startWorkers().catch((err) => {
+  console.warn(
+    `[Mastra Workers] Failed to start event engine/scheduler workers at boot: ${err instanceof Error ? err.message : String(err)}`,
+  );
+});
 void runtime.chatWorkspaceEngine.ensureInitialized().catch((err) => {
   console.warn(
     `[Chat Workspace] Deferred workspace init failed: ${err instanceof Error ? err.message : String(err)}`,

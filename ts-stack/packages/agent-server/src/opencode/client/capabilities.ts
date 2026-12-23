@@ -8,7 +8,7 @@ import type {
 } from "@matrix-agent/shared-types";
 import { filterWorkspaceEntries } from "../../mastra/workspace/coding-policy.ts";
 import { encodeBytesForJson } from "../../mastra/workspace/file-encoding.ts";
-import type { OpenCodeClient } from "./sdk.ts";
+import type { ModelRef, OpenCodeClient } from "./sdk.ts";
 
 /** Applies Matrix's path/sensitive-file policy and API limit to fs results. */
 export function finalizeOpencodeFsEntries(
@@ -47,6 +47,26 @@ function locationInput(
   workspacePath?: string,
 ): { location: { directory: string } } | Record<string, never> {
   return workspacePath ? { location: { directory: workspacePath } } : {};
+}
+
+// OpenCode watches its config asynchronously. Only retry discovery, never
+// interrupt the shared service or resubmit the user's command.
+export async function waitForOpencodeModel(
+  models: Pick<OpenCodeClient["model"], "list">,
+  model: ModelRef,
+  directory: string,
+): Promise<void> {
+  const signal = AbortSignal.timeout(5000);
+  for (const delay of [100, 150, 250, 500, 1000, 1500]) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    signal.throwIfAborted();
+    const { data } = await models.list({ location: { directory } }, { signal });
+    if (data.some(({ providerID, id }) => providerID === model.providerID && id === model.id))
+      return;
+  }
+  throw new Error(
+    `OpenCode model not available after config update: ${model.providerID}/${model.id}`,
+  );
 }
 
 export async function listOpencodeCommands(

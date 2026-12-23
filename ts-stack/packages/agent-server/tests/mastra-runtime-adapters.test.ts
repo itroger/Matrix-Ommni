@@ -159,6 +159,8 @@ describe("Mastra runtime adapters (Phase 2)", () => {
       yield { type: "step-start", payload: {} };
       yield { type: "reasoning-delta", payload: { text: "think..." } };
       yield { type: "text-delta", payload: { text: "Hello " } };
+      yield { type: "text-delta", payload: { text: "<|DS" } };
+      yield { type: "text-delta", payload: { text: "ML|calls>private</|DSML|calls>" } };
       yield { type: "text-delta", payload: { text: "world" } };
       yield {
         type: "tool-call",

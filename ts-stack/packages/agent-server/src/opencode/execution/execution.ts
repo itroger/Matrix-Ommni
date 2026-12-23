@@ -37,28 +37,53 @@ import {
  * per-provider boolean flags previously scattered across `OpenCodeV2Engine`.
  */
 export class OpenCodeProviderSync {
-  private cloudSynced = false;
-  private mlxSynced = false;
-  private vlmSynced = false;
+  private readonly syncs = new Map<string, Promise<boolean>>();
+  private readonly awaitingIndex = new Set<string>();
 
-  constructor(private readonly config: CoreConfig) {}
+  constructor(
+    private readonly config: CoreConfig,
+    private readonly waitForModel: (model: ModelRef, directory: string) => Promise<void>,
+  ) {}
 
-  async ensureFor(resolved: ResolvedModel): Promise<boolean> {
-    if (!resolved.isLocal) {
-      if (this.cloudSynced) return true;
-      const ok = await ensureDirectCloudProviderConfig(this.config);
-      if (ok) this.cloudSynced = true;
-      return ok;
+  ensureFor(model: ModelRef, directory: string): Promise<boolean> {
+    const key = model.providerID;
+    const existing = this.syncs.get(key);
+    if (existing) return existing;
+
+    const sync = this.sync(model, directory).then(
+      (ok) => {
+        if (!ok) this.syncs.delete(key);
+        return ok;
+      },
+      (error) => {
+        this.syncs.delete(key);
+        throw error;
+      },
+    );
+    this.syncs.set(key, sync);
+    return sync;
+  }
+
+  private async sync(model: ModelRef, directory: string): Promise<boolean> {
+    const key = model.providerID;
+    const write =
+      key === "mlx-local"
+        ? ensureLocalMLXProviderConfig
+        : key === "mlx-vlm-local"
+          ? ensureLocalVlmProviderConfig
+          : ensureDirectCloudProviderConfig;
+    // Each provider writes its entire model catalog in one synchronous merge.
+    // Keep the pending check across failures, even if the next write is a no-op.
+    const ok = await write(this.config, () => this.awaitingIndex.add(key));
+    if (
+      ok &&
+      this.awaitingIndex.has(key) &&
+      this.config.OPENCODE_AUTOSTART &&
+      !this.config.OPENCODE_SERVER_URL
+    ) {
+      await this.waitForModel(model, directory);
+      this.awaitingIndex.delete(key);
     }
-    if (resolved.provider === "mlx-vlm") {
-      if (this.vlmSynced) return true;
-      const ok = await ensureLocalVlmProviderConfig(this.config);
-      if (ok) this.vlmSynced = true;
-      return ok;
-    }
-    if (this.mlxSynced) return true;
-    const ok = await ensureLocalMLXProviderConfig(this.config);
-    if (ok) this.mlxSynced = true;
     return ok;
   }
 }
@@ -141,12 +166,13 @@ export async function prepareOpenCodeExecution(options: {
     );
   }
   const workspacePath = resolveOpenCodeWorkspace(session, config);
-  await providerSync.ensureFor(resolved);
+  const openCodeModel = toOpenCodeModelSelection(resolved);
+  await providerSync.ensureFor(openCodeModel, workspacePath);
   return {
     workspacePath,
     resolved,
     opencodeHealth,
-    openCodeModel: toOpenCodeModelSelection(resolved),
+    openCodeModel,
   };
 }
 

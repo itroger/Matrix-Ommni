@@ -26,7 +26,7 @@ Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负
 | `@mastra/mcp` | 原生 `MCPServer` 托管 Matrix 内置工具、`MCPClient` 管理外部 stdio/HTTP MCP servers、代理挂载到 `new Mastra({ mcpServers })` | `mastra/mcp/mastra-mcp.ts` |
 | `@mastra/evals` | prebuilt scorer、`createAgentTestRun`/`createTestMessage`、`runEvals()`（来自 `@mastra/core/evals`）及 Mastra scores 持久化 | `mastra/evals/mastra-evals.ts`, `mastra/scorers/scorers.ts`, `mastra/evals/eval-records.ts` |
 | `@mastra/observability` | 原生 `Observability`、`MastraStorageExporter`、`SamplingStrategyType`、`SpanType`，可选 `OtelExporter` | `observability/mastra-observability.ts` |
-| `@opencode/client` | `OpenCode.make`、`Service.ensure`（启用自动启动）、`Service.discover`（仅发现）、session/command/skill/event/fs/form/capability 原生 API，`ClientError`/`isServiceUnavailableError` | `opencode/execution/engine.ts`, `opencode/client/capabilities.ts`, `opencode/session/lifecycle.ts`, `opencode/execution/turn-runner.ts`, `opencode/session/forms.ts` |
+| `@opencode/client` | `OpenCode.make`、`Service.ensure`（启用自动启动）、`Service.discover`（仅发现）、`model.list`（本地配置变更后等待原生索引，不重启共享服务）、session/command/skill/event/fs/form/capability 原生 API，`ClientError`/`isServiceUnavailableError` | `opencode/execution/engine.ts`, `opencode/client/capabilities.ts`, `opencode/session/lifecycle.ts`, `opencode/execution/turn-runner.ts`, `opencode/session/forms.ts` |
 | `ai` | `wrapLanguageModel` 包装 MLX 守护模型、`embedMany` 远程 embedding、`UserContent` 类型 | `core-infra/src/llm/mlx-guarded-model.ts`, `embedding/embedding-provider.ts`, `mastra/adapters/message-adapter.ts` |
 | `zod` | 请求/配置/schema/contracts 校验（包括生成 contract） | `shared-types/src/generated/contracts.ts`, routes, evals, etc. |
 | `drizzle-orm` | Matrix 业务表 `sessions/messages/approval_requests/rag_documents/push_devices` 的类型化查询；共享 `pg.Pool` 避免重复连接 | `core-infra/src/db/*`, `db/*` |
@@ -45,6 +45,7 @@ Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负
 | `mastra/memory/mastra-memory.ts` | `@mastra/memory` `Memory` | Matrix recall DTO、context note 元数据、thread 标题同步、按 UI transcript 截断、状态面板 | 若 Matrix 产品 DTO 消失或直接由 Mastra API 承担 UI 契约 |
 | `mastra/memory/memory-config.ts` | `Memory` + `ToolCallFilter` + `TokenLimiterProcessor` | Matrix Working Memory 模板、工具过滤策略、默认 token 预算与配置映射 | 若配置/产品默认值迁移到统一配置中心 |
 | `mastra/context/context-budget.ts` | Mastra token limiter + Matrix ModelCapabilityProfile | 当前 `@mastra/core@1.91.0` 无公开可复用的文本/工具 schema token 估算 API；预算策略属于 Matrix 模型能力配置 | Mastra 公开等价的 `estimateTokenCount`/schema estimator 后 |
+| `mastra/adapters/dsml-filter.ts` | Mastra 文本增量 | 部分兼容端点将 DeepSeek 工具调用作为正文返回。Matrix 在 SSE 和产品消息保存前过滤裸标记，保留反引号代码示例。见 [分片测试](../../ts-stack/packages/agent-server/tests/dsml-filter.test.ts) | 支持的端点均稳定返回结构化工具调用后移除 |
 | `mastra/adapters/message-adapter.ts` | `@mastra/core/agent/message-list` `convertMessages` | Matrix 产品 transcript 持久化/SSE 契约、附件编码、历史 formatless 消息兼容 | 产品数据格式统一为 Mastra V2 且原生解析覆盖历史格式后 |
 | `mastra/workspace/mastra-workspace.ts` + `coding-tools.ts` | Mastra Workspace / `LocalSandbox` / native edit/write/execute tools | 保留既有工具 ID/schema、审批门、写锁、Diff 事件、Code 模式只读工具边界 | 若客户端契约允许直接使用原生 Mastra workspace tool id/schema |
 | `mastra/workspace/file-suggestions.ts` | `LocalFilesystem` | 前端文件名子串搜索/受限 BFS 预算/隐藏目录过滤是 Matrix UI 行为，原生 recursive listing 无此预算与语义 | Mastra 提供相同受限 search 参数后 |

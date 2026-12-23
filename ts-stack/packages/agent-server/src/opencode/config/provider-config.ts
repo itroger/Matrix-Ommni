@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import os from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   type CoreConfig,
   extractModelMetadata,
@@ -15,25 +16,26 @@ import { toOpencodeCapabilities } from "./model-metadata.ts";
 export function writeOpencodeProvider(
   providerId: string,
   providerConfig: Record<string, unknown>,
+  onChanged?: () => void,
 ): boolean {
   try {
-    const configDir = join(homedir(), ".config", "opencode");
+    const configDir = join(os.homedir(), ".config", "opencode");
     const configPath = join(configDir, "opencode.json");
     mkdirSync(configDir, { recursive: true });
 
     let existing: Record<string, unknown> = {};
     if (existsSync(configPath)) {
-      try {
-        existing = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
-      } catch {
-        existing = {};
-      }
+      existing = JSON.parse(readFileSync(configPath, "utf8"));
+      if (!existing || typeof existing !== "object" || Array.isArray(existing)) return false;
     }
 
-    const providers =
-      (existing.providers && typeof existing.providers === "object"
-        ? (existing.providers as Record<string, unknown>)
-        : {}) ?? {};
+    const entries = existing.providers ?? {};
+    if (typeof entries !== "object" || Array.isArray(entries)) return false;
+    const providers = { ...entries } as Record<string, unknown>;
+    if (isDeepStrictEqual(providers[providerId], providerConfig)) {
+      chmodSync(configPath, 0o600);
+      return true;
+    }
 
     providers[providerId] = providerConfig;
     const nextConfig = { ...existing, providers };
@@ -46,11 +48,12 @@ export function writeOpencodeProvider(
     // `mode` only applies at creation; re-tighten in case the file already
     // existed with looser permissions.
     chmodSync(configPath, 0o600);
-    return true;
   } catch {
     // Non-fatal: OpenCode may already have the provider configured externally.
     return false;
   }
+  onChanged?.();
+  return true;
 }
 
 /**
@@ -78,7 +81,10 @@ export async function fetchProviderModelCatalog(
  * Ensures `~/.config/opencode/opencode.json` registers the local MLX OpenAI-compatible
  * provider (`mlx-local`) so OpenCode 2.5.1 can execute local Apple Silicon models natively.
  */
-export async function ensureLocalMLXProviderConfig(config: CoreConfig): Promise<boolean> {
+export async function ensureLocalMLXProviderConfig(
+  config: CoreConfig,
+  onChanged?: () => void,
+): Promise<boolean> {
   const catalog = await fetchProviderModelCatalog(config.MLX_BASE_URL, "local");
   const modelsRecord: Record<string, unknown> = {};
   for (const modelId of config.MLX_MODELS) {
@@ -94,15 +100,19 @@ export async function ensureLocalMLXProviderConfig(config: CoreConfig): Promise<
     };
   }
 
-  return writeOpencodeProvider("mlx-local", {
-    name: "Local MLX (Apple Silicon)",
-    package: "@opencode/ai/providers/openai",
-    settings: {
-      baseURL: config.MLX_BASE_URL.replace(/\/+$/, ""),
-      apiKey: "local",
+  return writeOpencodeProvider(
+    "mlx-local",
+    {
+      name: "Local MLX (Apple Silicon)",
+      package: "@opencode/ai/providers/openai",
+      settings: {
+        baseURL: config.MLX_BASE_URL.replace(/\/+$/, ""),
+        apiKey: "local",
+      },
+      models: modelsRecord,
     },
-    models: modelsRecord,
-  });
+    onChanged,
+  );
 }
 
 /**
@@ -122,28 +132,33 @@ async function ensureOpenAICompatibleCloudProvider(options: {
   modelId: string;
   contextWindow: number;
   maxOutputTokens: number;
+  onChanged?: () => void;
 }): Promise<boolean> {
   const catalog = await fetchProviderModelCatalog(options.baseUrl, options.apiKey);
   const metadata = catalog ? extractModelMetadata(catalog, options.modelId) : null;
-  return writeOpencodeProvider(options.providerId, {
-    name: options.name,
-    package: options.packageName ?? "@opencode/ai/providers/openai",
-    settings: {
-      baseURL: options.baseUrl.replace(/\/+$/, ""),
-      apiKey: options.apiKey,
-      ...(options.headers ? { headers: options.headers } : {}),
-    },
-    models: {
-      [options.modelId]: {
-        name: options.modelId,
-        capabilities: toOpencodeCapabilities(metadata),
-        limit: {
-          context: metadata?.contextWindow ?? options.contextWindow,
-          output: metadata?.maxOutputTokens ?? options.maxOutputTokens,
+  return writeOpencodeProvider(
+    options.providerId,
+    {
+      name: options.name,
+      package: options.packageName ?? "@opencode/ai/providers/openai",
+      settings: {
+        baseURL: options.baseUrl.replace(/\/+$/, ""),
+        apiKey: options.apiKey,
+        ...(options.headers ? { headers: options.headers } : {}),
+      },
+      models: {
+        [options.modelId]: {
+          name: options.modelId,
+          capabilities: toOpencodeCapabilities(metadata),
+          limit: {
+            context: metadata?.contextWindow ?? options.contextWindow,
+            output: metadata?.maxOutputTokens ?? options.maxOutputTokens,
+          },
         },
       },
     },
-  });
+    options.onChanged,
+  );
 }
 
 /**
@@ -152,7 +167,10 @@ async function ensureOpenAICompatibleCloudProvider(options: {
  * channel so Code mode can execute VLM-only models such as Muse-Glimmer and the
  * image-mode PUP model natively.
  */
-export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<boolean> {
+export async function ensureLocalVlmProviderConfig(
+  config: CoreConfig,
+  onChanged?: () => void,
+): Promise<boolean> {
   const modelIds = [
     ...new Set([...config.MLX_MODELS, config.MLX_DEFAULT_MODEL, config.MLX_VLM_MODEL]),
   ].filter((modelId) => localModelProvider(config, modelId) === "mlx-vlm");
@@ -169,15 +187,19 @@ export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<
       },
     };
   }
-  return writeOpencodeProvider("mlx-vlm-local", {
-    name: "Local MLX VLM (Apple Silicon)",
-    package: "@opencode/ai/providers/openai",
-    settings: {
-      baseURL: config.MLX_VLM_BASE_URL.replace(/\/+$/, ""),
-      apiKey: "local",
+  return writeOpencodeProvider(
+    "mlx-vlm-local",
+    {
+      name: "Local MLX VLM (Apple Silicon)",
+      package: "@opencode/ai/providers/openai",
+      settings: {
+        baseURL: config.MLX_VLM_BASE_URL.replace(/\/+$/, ""),
+        apiKey: "local",
+      },
+      models: modelsRecord,
     },
-    models: modelsRecord,
-  });
+    onChanged,
+  );
 }
 
 /**
@@ -185,7 +207,10 @@ export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<
  * OpenCode Zen (`opencode-cloud`) when `OPENCODE_API_KEY` is configured, or
  * direct DeepSeek (`deepseek-direct`) when `DEEPSEEK_API_KEY` is configured.
  */
-export async function ensureDirectCloudProviderConfig(config: CoreConfig): Promise<boolean> {
+export async function ensureDirectCloudProviderConfig(
+  config: CoreConfig,
+  onChanged?: () => void,
+): Promise<boolean> {
   const opencodeKey = config.OPENCODE_API_KEY?.trim();
   if (opencodeKey) {
     return ensureOpenAICompatibleCloudProvider({
@@ -197,6 +222,7 @@ export async function ensureDirectCloudProviderConfig(config: CoreConfig): Promi
       modelId: config.OPENCODE_MODEL,
       contextWindow: config.OPENCODE_CONTEXT_WINDOW,
       maxOutputTokens: config.OPENCODE_MAX_OUTPUT_TOKENS,
+      onChanged,
     });
   }
 
@@ -211,5 +237,6 @@ export async function ensureDirectCloudProviderConfig(config: CoreConfig): Promi
     modelId: config.DEEPSEEK_MODEL,
     contextWindow: config.DEEPSEEK_CONTEXT_WINDOW,
     maxOutputTokens: config.DEEPSEEK_MAX_OUTPUT_TOKENS,
+    onChanged,
   });
 }

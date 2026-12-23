@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { createStep, createWorkflow } from "@mastra/core/workflows/evented";
 import {
   assertPathInsideRoots,
   getAllowedWorkspaceRoots,

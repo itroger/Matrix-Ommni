@@ -32,6 +32,7 @@ import {
   listOpencodeSkills,
   readOpencodeFile,
   readOpencodeSkillFile,
+  waitForOpencodeModel,
   writeOpencodeFile,
 } from "../client/capabilities.ts";
 import {
@@ -123,7 +124,9 @@ export class OpenCodeV2Engine implements CodingExecutor {
   constructor(deps: OpenCodeEngineDeps) {
     this.deps = deps;
     this.connection = createOpenCodeConnection(deps.config);
-    this.providerSync = new OpenCodeProviderSync(deps.config);
+    this.providerSync = new OpenCodeProviderSync(deps.config, async (model, directory) =>
+      waitForOpencodeModel((await this.resolveClient()).model, model, directory),
+    );
   }
 
   private async resolveClient(): Promise<OpenCodeClient> {

@@ -195,8 +195,9 @@ export const w = createWorkflow({ id: "custom" });
 
     const nativeWorkflow = record(
       "packages/agent-server/src/mastra/workflows/ok.ts",
-      `import { createWorkflow } from "@mastra/core/workflows";
+      `import { createWorkflow, createStep } from "@mastra/core/workflows";
 export const w = createWorkflow({ id: "ok" });
+export const s = createStep({ id: "s" });
 `,
     );
     expect(
@@ -204,6 +205,31 @@ export const w = createWorkflow({ id: "ok" });
         (v) => v.rule === "no-custom-workflow-engine",
       ),
     ).toBe(false);
+
+    const nativeEventedWorkflow = record(
+      "packages/agent-server/src/mastra/workflows/evented.ts",
+      `import { createWorkflow, createStep } from "@mastra/core/workflows/evented";
+export const w = createWorkflow({ id: "evented" });
+export const s = createStep({ id: "s" });
+`,
+    );
+    expect(
+      checkCustomRuntimeBoundaries(nativeEventedWorkflow).some(
+        (v) => v.rule === "no-custom-workflow-engine",
+      ),
+    ).toBe(false);
+
+    const eventedWorkflowOutsideRegistry = record(
+      "packages/agent-server/src/evented.ts",
+      `import { createWorkflow } from "@mastra/core/workflows/evented";
+export const w = createWorkflow({ id: "evented" });
+`,
+    );
+    expect(
+      checkCustomRuntimeBoundaries(eventedWorkflowOutsideRegistry).some(
+        (v) => v.rule === "no-custom-workflow-engine",
+      ),
+    ).toBe(true);
 
     const customImport = record(
       "packages/agent-server/src/custom.ts",

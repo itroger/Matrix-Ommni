@@ -18,6 +18,7 @@ import type {
 } from "../processors/mastra-guardrails.ts";
 import type { ToolPartEmitter } from "../tools/chat-tools.ts";
 import { readQuestion } from "../tools/question-tool.ts";
+import { DsmlStreamFilter } from "./dsml-filter.ts";
 import {
   type NormalizedFile,
   type NormalizedSource,
@@ -194,6 +195,18 @@ export class MastraTurnStreamAdapter {
       signal,
     } = this.opts;
 
+    const dsmlFilter = new DsmlStreamFilter();
+    const appendText = (delta: string) => {
+      if (!delta) return;
+      this.fullText += delta;
+      const verdict = this.textGuard.observe(delta);
+      if (verdict.tripped) {
+        this.fullText = this.fullText.slice(0, verdict.cleanLength);
+        throw new ModelDegenerationError(verdict.preview);
+      }
+      // Auto-image captions are internal model inputs.
+      if (!pupAutoImage) this.emitTextDelta(delta);
+    };
     let awaitingOutput = true;
     try {
       for await (const rawPart of stream) {
@@ -220,17 +233,7 @@ export class MastraTurnStreamAdapter {
 
         switch (event.kind) {
           case "text-delta": {
-            this.fullText += event.text;
-            // Abort on model degeneration instead of streaming repetition garbage.
-            const verdict = this.textGuard.observe(event.text);
-            if (verdict.tripped) {
-              this.fullText = this.fullText.slice(0, verdict.cleanLength);
-              throw new ModelDegenerationError(verdict.preview);
-            }
-            // In auto-image mode PUP's caption is an internal model input,
-            // not an assistant answer. Keep it out of the live transcript.
-            if (pupAutoImage) break;
-            this.emitTextDelta(event.text);
+            appendText(dsmlFilter.push(event.text));
             break;
           }
 
@@ -464,6 +467,8 @@ export class MastraTurnStreamAdapter {
 
         if (event.kind === "error") break;
       }
+
+      appendText(dsmlFilter.flush());
     } catch (err) {
       if (!signal?.aborted) {
         this.streamError = err;

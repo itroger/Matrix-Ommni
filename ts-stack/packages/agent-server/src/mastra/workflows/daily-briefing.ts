@@ -1,4 +1,4 @@
-import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { createStep, createWorkflow } from "@mastra/core/workflows/evented";
 import { DEFAULT_MODEL_TIER, type ModelTier } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import type { ContextCollectorSubWorkflow } from "./context-collector.ts";

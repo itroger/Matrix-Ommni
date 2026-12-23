@@ -1,4 +1,4 @@
-import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { createStep, createWorkflow } from "@mastra/core/workflows/evented";
 import { DEFAULT_MODEL_TIER } from "@matrix-agent/shared-types";
 import { z } from "zod";
 import { DEFAULT_WORKING_MEMORY_THREAD_ID } from "../memory/memory-types.ts";

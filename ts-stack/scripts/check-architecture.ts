@@ -91,6 +91,10 @@ export const ALLOWED_WORKFLOW_PREFIXES = [
   "packages/agent-server/src/mastra/workflows/",
   "packages/agent-server/src/mastra/evals/mastra-evals.ts",
 ] as const;
+export const NATIVE_WORKFLOW_ENTRYPOINTS = [
+  "@mastra/core/workflows",
+  "@mastra/core/workflows/evented",
+] as const;
 
 const RAW_LLM_PRIMITIVES = new Set([
   "streamText",
@@ -692,12 +696,15 @@ export function checkCustomRuntimeBoundaries(file: SourceFileRecord): Architectu
     }
 
     if (info.names.some((name) => name === "createWorkflow" || name === "createStep")) {
-      if (info.specifier !== "@mastra/core/workflows") {
+      const nativeWorkflowEntrypoint = (NATIVE_WORKFLOW_ENTRYPOINTS as readonly string[]).includes(
+        info.specifier,
+      );
+      if (!nativeWorkflowEntrypoint) {
         violations.push({
           rule: "no-custom-workflow-engine",
           file: file.path,
           line: info.line,
-          message: `Workflow primitives must come from native "@mastra/core/workflows", not "${info.specifier}".`,
+          message: `Workflow primitives must come from native ${NATIVE_WORKFLOW_ENTRYPOINTS.map((entrypoint) => `"${entrypoint}"`).join(" or ")}, not "${info.specifier}".`,
         });
       } else if (!isAllowedWorkflowModule(file.path)) {
         violations.push({

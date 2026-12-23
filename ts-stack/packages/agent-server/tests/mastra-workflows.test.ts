@@ -9,6 +9,7 @@ import { registerMatrixWorkflows } from "../src/mastra/workflows/register.ts";
 import { resumeMastraWorkflow, startMastraWorkflow } from "../src/mastra/workflows/shared.ts";
 
 const tempDirs: string[] = [];
+const activeRuntimes: Array<{ stop: () => Promise<void> }> = [];
 
 function createTempWorkspace(): string {
   const dir = mkdtempSync(join(tmpdir(), "matrix-wf-test-"));
@@ -23,14 +24,17 @@ function createTempWorkspace(): string {
   return dir;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  while (activeRuntimes.length > 0) {
+    await activeRuntimes.pop()!.stop();
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-function createHarness(options?: {
+async function createHarness(options?: {
   workspaceRoot?: string;
   llmResponses?: string[];
   gitDirty?: boolean;
@@ -134,8 +138,15 @@ function createHarness(options?: {
     mastra,
   });
 
-  return {
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    await mastra.stopWorkers().catch(() => {});
+  };
+  const runtime = {
     mastra,
+    stop,
     startWorkflow: (workflowId: string, inputData: Record<string, unknown>) =>
       startMastraWorkflow(mastra, workflowId, inputData),
     resumeWorkflow: (
@@ -150,23 +161,29 @@ function createHarness(options?: {
     resolvedTiers,
     getLlmCallCount: () => callIndex,
   };
+  activeRuntimes.push(runtime);
+  await mastra.startWorkers();
+  return runtime;
 }
 
 describe("native Mastra Workflows registered by registerMatrixWorkflows — control flow & streaming", () => {
-  test("registers built-in workflows and sub-workflows directly on Mastra", () => {
-    const { mastra } = createHarness();
+  test("registers built-in workflows and sub-workflows directly on Mastra evented engine", async () => {
+    const { mastra } = await createHarness();
     const ids = Object.keys(mastra.listWorkflows());
     expect(ids).toContain("daily-briefing");
     expect(ids).toContain("workspace-audit");
     expect(ids).toContain("iterative-research");
     expect(ids).toContain("context-collector");
     expect(ids).toContain("memory-archive");
+    for (const id of ids) {
+      expect(mastra.getWorkflow(id).engineType).toBe("evented");
+    }
   });
 
   test("daily-briefing executes nested parallel collector, dountil loop, suspend/resume, and branch to archive sub-workflow", async () => {
     // 1st LLM response is intentionally short (fails quality gate) so .dountil() loops a 2nd time
     const { startWorkflow, resumeWorkflow, savedMemories, createdNotes, getLlmCallCount } =
-      createHarness({
+      await createHarness({
         llmResponses: [
           "太短",
           "# Matrix 每日晨报\n\n## 今日重点\n- 完成 Mastra 工作流控制流升级与测试\n## 待办建议\n- 检查 CI 与契约同步",
@@ -202,7 +219,7 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
   });
 
   test("daily-briefing preview-only branch skips Apple Notes & memory archiving when rejected", async () => {
-    const { startWorkflow, resumeWorkflow, savedMemories, createdNotes } = createHarness();
+    const { startWorkflow, resumeWorkflow, savedMemories, createdNotes } = await createHarness();
     const started = await startWorkflow("daily-briefing", { modelTier: "local" });
     expect(started.status).toBe("suspended");
 
@@ -222,13 +239,14 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
 
   test("rehydrates and resumes a suspended workflow run from shared Mastra storage across engine instances", async () => {
     const sharedStorage = new InMemoryStore({ id: "shared-wf-rehydrate-store" });
-    const first = createHarness({ storage: sharedStorage });
+    const first = await createHarness({ storage: sharedStorage });
 
     const started = await first.startWorkflow("daily-briefing", { modelTier: "local" });
     expect(started.status).toBe("suspended");
+    await first.stop();
 
     // Simulate a server restart with a brand-new engine sharing the same Mastra storage
-    const restarted = createHarness({ storage: sharedStorage, workspaceRoot: first.ws });
+    const restarted = await createHarness({ storage: sharedStorage, workspaceRoot: first.ws });
 
     const resumed = await restarted.resumeWorkflow(
       "daily-briefing",
@@ -246,7 +264,7 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
   });
 
   test("workspace-audit runs parallel scanners, foreach module inspection, deep/quick branch, and nested archive", async () => {
-    const { startWorkflow, ws, savedMemories, resolvedTiers } = createHarness({
+    const { startWorkflow, ws, savedMemories, resolvedTiers } = await createHarness({
       gitDirty: true,
       llmResponses: [
         "# 深度架构巡检报告\n\n- packages (package.json)\n- apple (Package.swift)\n- infra (Dockerfile)",
@@ -285,7 +303,7 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
   });
 
   test("iterative-research runs foreach evidence retrieval, dowhile refinement loop, and conditional archive branch", async () => {
-    const { startWorkflow, savedMemories, resolvedTiers, getLlmCallCount } = createHarness({
+    const { startWorkflow, savedMemories, resolvedTiers, getLlmCallCount } = await createHarness({
       llmResponses: [
         "草稿过短", // iteration 1: needsRefinement = true -> .dowhile() continues
         "# Mastra 迭代研究报告\n\n## 核心结论\n- 通过 foreach 并发收集了多条记忆证据，并经 dowhile 循环优化了研报结构、风险分析与下一步可执行行动建议。",
@@ -326,7 +344,7 @@ describe("native Mastra Workflows registered by registerMatrixWorkflows — cont
   });
 
   test("native Mastra run.stream(), run.resumeStream(), and workflow.listWorkflowRuns() work end-to-end", async () => {
-    const { mastra } = createHarness();
+    const { mastra } = await createHarness();
     const wf = mastra.getWorkflow("daily-briefing");
     const run = await wf.createRun();
 
