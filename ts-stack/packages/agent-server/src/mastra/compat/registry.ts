@@ -14,11 +14,11 @@ import { isDeepStrictEqual } from "node:util";
  * native Mastra capability and should be deleted (AGENTS.md Rule 16).
  */
 export const VERIFIED_MASTRA_VERSIONS = {
-  "@mastra/core": "1.90.0",
-  "@mastra/pg": "1.41.0",
+  "@mastra/core": "1.91.0",
+  "@mastra/pg": "1.41.1",
   "@mastra/memory": "1.45.0",
   "@mastra/rag": "2.8.4",
-  "@mastra/hono": "1.7.32",
+  "@mastra/hono": "1.7.33",
 } as const;
 
 export type MastraCompatPackage = keyof typeof VERIFIED_MASTRA_VERSIONS;
@@ -42,7 +42,7 @@ export const MASTRA_COMPAT_MODULES: readonly MastraCompatModule[] = [
   {
     id: "pg-vector-halfvec",
     file: "src/mastra/compat/pg-vector.ts",
-    verified: "@mastra/pg@1.41.0, @mastra/core@1.90.0, @mastra/memory@1.45.0",
+    verified: "@mastra/pg@1.41.1, @mastra/core@1.91.0, @mastra/memory@1.45.0",
     reason:
       "PgVector.createIndex() accepts vectorType but defaults to vector; Knowledge uses knowledgeIndexOptions(), but semantic recall and observational memory omit vectorType. VectorIndexConfig has no vectorType field.",
     businessScenario:
@@ -55,7 +55,7 @@ export const MASTRA_COMPAT_MODULES: readonly MastraCompatModule[] = [
   {
     id: "token-limiter",
     file: "src/mastra/compat/token-limiter.ts",
-    verified: "@mastra/core@1.90.0",
+    verified: "@mastra/core@1.91.0",
     reason:
       "Native TokenLimiterProcessor counts V3 denials and raw MCP results but leaves legacy results unwrapped for providers.",
     businessScenario:
@@ -68,9 +68,9 @@ export const MASTRA_COMPAT_MODULES: readonly MastraCompatModule[] = [
   {
     id: "internal-workflow",
     file: "src/mastra/compat/internal-workflow.ts",
-    verified: "@mastra/core@1.90.0",
+    verified: "@mastra/core@1.91.0",
     reason:
-      "scoreTraces() resolves __batch-scoring-traces exclusively through Mastra.__getInternalWorkflow(); @mastra/core@1.90.0 exposes no public API to register internal scoring workflows or auto-register them.",
+      "scoreTraces() resolves __batch-scoring-traces exclusively through Mastra.__getInternalWorkflow(); @mastra/core@1.91.0 exposes no public API to register internal scoring workflows or auto-register them.",
     businessScenario:
       "Matrix observability exposes native scoreTraces batch scoring for captured agent traces from its unified Mastra runtime.",
     obsoleteWhen:

@@ -29,7 +29,7 @@ type MastraTextMessage = MastraDBMessage | MastraMessageV1;
  * Normalizes legacy Mastra content objects that predate the `format: 2`
  * marker so the public `convertMessages` API can still parse them.
  *
- * Maintenance note (verified against @mastra/core@1.90.0):
+ * Maintenance note (verified against @mastra/core@1.91.0):
  * - Native gap: `convertMessages([formatlessParts]).to("AIV5.UI")` treats a
  *   content object without `format: 2` as unknown and returns empty parts.
  * - Matrix scenario: historical rows persisted before Mastra V2 formatting must

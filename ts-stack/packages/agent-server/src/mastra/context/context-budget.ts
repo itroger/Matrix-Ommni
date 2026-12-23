@@ -12,7 +12,7 @@ import type { ModelCapabilityProfile } from "@matrix-agent/core-infra";
  * defaults. It does not trim messages or replace Mastra's runtime token limiter.
  *
  * Maintenance note for the deterministic estimators below (verified against
- * @mastra/core@1.90.0):
+ * @mastra/core@1.91.0):
  * - Native gap: Mastra's TokenLimiterProcessor.countTokens() uses tokenx but is
  *   private; @mastra/core/workspace does not publicly export its internal
  *   estimateTokenCount; Memory.estimateTokens is a naive message counter/word

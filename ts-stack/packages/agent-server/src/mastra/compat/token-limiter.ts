@@ -8,7 +8,7 @@ type ToolResult = Extract<PromptPart, { type: "tool-result" }>;
  * Wraps raw/legacy tool outputs into the `{ type, value }` envelope expected by
  * Mastra's prompt types.
  *
- * Maintenance note (verified against @mastra/core@1.90.0):
+ * Maintenance note (verified against @mastra/core@1.91.0):
  * - Native gap: toModelOutput/prompt typing requires a ToolResultOutput envelope,
  *   while historical @mastra/mcp rows can contain unwrapped raw results.
  * - Matrix scenario: MCP tools and historical tool messages must pass native

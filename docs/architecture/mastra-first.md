@@ -44,7 +44,7 @@ Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负
 |---|---|---|---|
 | `mastra/memory/mastra-memory.ts` | `@mastra/memory` `Memory` | Matrix recall DTO、context note 元数据、thread 标题同步、按 UI transcript 截断、状态面板 | 若 Matrix 产品 DTO 消失或直接由 Mastra API 承担 UI 契约 |
 | `mastra/memory/memory-config.ts` | `Memory` + `ToolCallFilter` + `TokenLimiterProcessor` | Matrix Working Memory 模板、工具过滤策略、默认 token 预算与配置映射 | 若配置/产品默认值迁移到统一配置中心 |
-| `mastra/context/context-budget.ts` | Mastra token limiter + Matrix ModelCapabilityProfile | 当前 `@mastra/core@1.90.0` 无公开可复用的文本/工具 schema token 估算 API；预算策略属于 Matrix 模型能力配置 | Mastra 公开等价的 `estimateTokenCount`/schema estimator 后 |
+| `mastra/context/context-budget.ts` | Mastra token limiter + Matrix ModelCapabilityProfile | 当前 `@mastra/core@1.91.0` 无公开可复用的文本/工具 schema token 估算 API；预算策略属于 Matrix 模型能力配置 | Mastra 公开等价的 `estimateTokenCount`/schema estimator 后 |
 | `mastra/adapters/message-adapter.ts` | `@mastra/core/agent/message-list` `convertMessages` | Matrix 产品 transcript 持久化/SSE 契约、附件编码、历史 formatless 消息兼容 | 产品数据格式统一为 Mastra V2 且原生解析覆盖历史格式后 |
 | `mastra/workspace/mastra-workspace.ts` + `coding-tools.ts` | Mastra Workspace / `LocalSandbox` / native edit/write/execute tools | 保留既有工具 ID/schema、审批门、写锁、Diff 事件、Code 模式只读工具边界 | 若客户端契约允许直接使用原生 Mastra workspace tool id/schema |
 | `mastra/workspace/file-suggestions.ts` | `LocalFilesystem` | 前端文件名子串搜索/受限 BFS 预算/隐藏目录过滤是 Matrix UI 行为，原生 recursive listing 无此预算与语义 | Mastra 提供相同受限 search 参数后 |
@@ -66,9 +66,9 @@ Chat 和 Code 直接注册 Mastra 的 `askUserTool`（`ask_user`）。Mastra 负
 
 | 兼容模块 | 已验证版本 | 当前缺口 | 处理 | 删除条件 | 回归测试 |
 |---|---|---|---|---|---|
-| `compat/pg-vector.ts` | `@mastra/pg@1.41.0`, `@mastra/core@1.90.0`, `@mastra/memory@1.45.0` | `PgVector.createIndex()` 默认 `vector`；`VectorIndexConfig` 无 `vectorType`，Knowledge 已自动选择精度，semantic recall 和 OM 创建索引时仍未传入 `vectorType`；2304 维需要 `halfvec`（pgvector HNSW `vector` 上限 2000） | 显式参数优先，4000 维以内复用 `knowledgeIndexOptions()`，更高维度沿用原有 halfvec 行为；不迁移/重建现有索引 | 原生自动选择或公开配置透传 `vectorType` | `tests/mastra-memory.test.ts`, `tests/rag-comparison.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
-| `compat/token-limiter.ts` | `@mastra/core@1.90.0` | 原生计数支持 `execution-denied`，历史 MCP 工具结果仍需转换成 `{ type, value }` 结构 | 子类只规范化输入，原生处理器负责计数和裁剪 | 原生支持上述输入格式 | `tests/mastra-memory.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
-| `compat/internal-workflow.ts` | `@mastra/core@1.90.0` | `scoreTraces()` 只通过 `__getInternalWorkflow("__batch-scoring-traces")` 查找；无公开注册 API | 保留最小幂等注册函数 | Mastra 自动注册或提供公开注册 API | `tests/mastra-upgrade-compat.test.ts`, `tests/mastra-observability.test.ts` |
+| `compat/pg-vector.ts` | `@mastra/pg@1.41.1`, `@mastra/core@1.91.0`, `@mastra/memory@1.45.0` | `PgVector.createIndex()` 默认 `vector`；`VectorIndexConfig` 无 `vectorType`，Knowledge 已自动选择精度，semantic recall 和 OM 创建索引时仍未传入 `vectorType`；2304 维需要 `halfvec`（pgvector HNSW `vector` 上限 2000） | 显式参数优先，4000 维以内复用 `knowledgeIndexOptions()`，更高维度沿用原有 halfvec 行为；不迁移/重建现有索引 | 原生自动选择或公开配置透传 `vectorType` | `tests/mastra-memory.test.ts`, `tests/rag-comparison.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
+| `compat/token-limiter.ts` | `@mastra/core@1.91.0` | 原生计数支持 `execution-denied`，历史 MCP 工具结果仍需转换成 `{ type, value }` 结构 | 子类只规范化输入，原生处理器负责计数和裁剪 | 原生支持上述输入格式 | `tests/mastra-memory.test.ts`, `tests/mastra-upgrade-compat.test.ts` |
+| `compat/internal-workflow.ts` | `@mastra/core@1.91.0` | `scoreTraces()` 只通过 `__getInternalWorkflow("__batch-scoring-traces")` 查找；无公开注册 API | 保留最小幂等注册函数 | Mastra 自动注册或提供公开注册 API | `tests/mastra-upgrade-compat.test.ts`, `tests/mastra-observability.test.ts` |
 
 其他兼容补丁：
 

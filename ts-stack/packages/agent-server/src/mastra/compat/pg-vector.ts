@@ -5,7 +5,7 @@ import type { CoreConfig } from "@matrix-agent/core-infra";
  * Minimal `PgVector` subclass that automatically selects `halfvec` when
  * `dimension > 2000`.
  *
- * Maintenance note (verified against `@mastra/pg@1.41.0`, `@mastra/core@1.90.0`,
+ * Maintenance note (verified against `@mastra/pg@1.41.1`, `@mastra/core@1.91.0`,
  * and `@mastra/memory@1.45.0`):
  * - Native gap: `PgVector.createIndex()` accepts `vectorType` but defaults to
  *   `"vector"`; `VectorIndexConfig` has no vectorType field, and semantic recall and observational memory omit it.
