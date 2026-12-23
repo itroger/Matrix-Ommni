@@ -29,7 +29,7 @@ export type ModelProfileSource = "builtin" | "provider" | "override" | "fallback
 
 export interface ModelCapabilityProfile {
   id: string;
-  provider: "mlx" | "mlx-vlm" | "deepseek";
+  provider: "mlx" | "mlx-vlm" | "deepseek" | "opencode";
   contextWindow: number;
   maxOutputTokens: number;
   supportsTools: boolean;

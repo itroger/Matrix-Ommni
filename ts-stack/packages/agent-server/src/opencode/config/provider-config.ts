@@ -115,8 +115,10 @@ export async function ensureLocalMLXProviderConfig(config: CoreConfig): Promise<
 async function ensureOpenAICompatibleCloudProvider(options: {
   providerId: string;
   name: string;
+  packageName?: string;
   apiKey: string;
   baseUrl: string;
+  headers?: Record<string, string>;
   modelId: string;
   contextWindow: number;
   maxOutputTokens: number;
@@ -125,10 +127,11 @@ async function ensureOpenAICompatibleCloudProvider(options: {
   const metadata = catalog ? extractModelMetadata(catalog, options.modelId) : null;
   return writeOpencodeProvider(options.providerId, {
     name: options.name,
-    package: "@opencode/ai/providers/openai",
+    package: options.packageName ?? "@opencode/ai/providers/openai",
     settings: {
       baseURL: options.baseUrl.replace(/\/+$/, ""),
       apiKey: options.apiKey,
+      ...(options.headers ? { headers: options.headers } : {}),
     },
     models: {
       [options.modelId]: {
@@ -178,11 +181,25 @@ export async function ensureLocalVlmProviderConfig(config: CoreConfig): Promise<
 }
 
 /**
- * Registers the direct DeepSeek OpenAI-compatible provider (`deepseek-direct`)
- * so Code mode reaches `https://api.deepseek.com/v1` without the Vercel AI
- * Gateway.
+ * Registers the active cloud provider in `~/.config/opencode/opencode.json`:
+ * OpenCode Zen (`opencode-cloud`) when `OPENCODE_API_KEY` is configured, or
+ * direct DeepSeek (`deepseek-direct`) when `DEEPSEEK_API_KEY` is configured.
  */
 export async function ensureDirectCloudProviderConfig(config: CoreConfig): Promise<boolean> {
+  const opencodeKey = config.OPENCODE_API_KEY?.trim();
+  if (opencodeKey) {
+    return ensureOpenAICompatibleCloudProvider({
+      providerId: "opencode-cloud",
+      name: "OpenCode Cloud (Go)",
+      apiKey: opencodeKey,
+      baseUrl: config.OPENCODE_BASE_URL,
+      headers: { "x-opencode-session": "matrix-agent" },
+      modelId: config.OPENCODE_MODEL,
+      contextWindow: config.OPENCODE_CONTEXT_WINDOW,
+      maxOutputTokens: config.OPENCODE_MAX_OUTPUT_TOKENS,
+    });
+  }
+
   const apiKey = config.DEEPSEEK_API_KEY?.trim();
   if (!apiKey) return false;
 

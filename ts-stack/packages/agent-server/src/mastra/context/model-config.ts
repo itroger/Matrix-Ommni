@@ -45,10 +45,14 @@ export function resolveTurnCapabilityProfile(
     provider: resolved.provider,
     fallbackContextWindow: resolved.isLocal
       ? config.MLX_CONTEXT_WINDOW
-      : config.DEEPSEEK_CONTEXT_WINDOW,
+      : resolved.provider === "opencode"
+        ? config.OPENCODE_CONTEXT_WINDOW
+        : config.DEEPSEEK_CONTEXT_WINDOW,
     fallbackMaxOutputTokens: resolved.isLocal
       ? config.MLX_MAX_TOKENS
-      : config.DEEPSEEK_MAX_OUTPUT_TOKENS,
+      : resolved.provider === "opencode"
+        ? config.OPENCODE_MAX_OUTPUT_TOKENS
+        : config.DEEPSEEK_MAX_OUTPUT_TOKENS,
   });
 }
 

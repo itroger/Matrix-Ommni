@@ -102,6 +102,7 @@ export function Workbench() {
 
   const cloudConfigured = wb.health?.services.cloud?.configured ?? false;
   const cloudModel = wb.health?.services.cloud?.model;
+  const cloudProvider = wb.health?.services.cloud?.provider;
   const mlxHealth = wb.health?.services ?? null;
 
   const handleRecall = useCallback(
@@ -131,6 +132,7 @@ export function Workbench() {
       pendingApprovals: wb.pendingApprovals,
       cloudConfigured,
       cloudModel,
+      cloudProvider,
       mlxHealth,
       externalDraft,
       onSend: wb.sendMessage,
@@ -154,6 +156,7 @@ export function Workbench() {
       wb.pendingApprovals,
       cloudConfigured,
       cloudModel,
+      cloudProvider,
       mlxHealth,
       externalDraft,
       wb.sendMessage,

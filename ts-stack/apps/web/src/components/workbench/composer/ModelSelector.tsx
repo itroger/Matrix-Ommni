@@ -10,7 +10,7 @@ export interface ModelSelectorOption {
   tier: ModelTier;
   modelId: string;
   title: string;
-  source: "MLX" | "DeepSeek";
+  source: "MLX" | "DeepSeek" | "OpenCode";
   ready: boolean;
 }
 
@@ -27,7 +27,7 @@ export interface ModelSelectorProps {
   modelDisplay: {
     shortName: string;
     fullModel: string;
-    source: "MLX" | "DeepSeek";
+    source: "MLX" | "DeepSeek" | "OpenCode";
   };
   modelOptions: ModelSelectorOption[];
   onToggleOpen: () => void;

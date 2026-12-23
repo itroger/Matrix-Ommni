@@ -31,10 +31,14 @@ public struct ClaudeModelPickerButton: View {
         return raw.isEmpty ? "deepseek-flash" : raw
     }
 
+    private var cloudSourceLabel: String {
+        store.health?.services.cloud?.provider == "opencode" ? "OpenCode" : "DeepSeek"
+    }
+
     private var currentDisplay: (shortName: String, source: String, isCloud: Bool) {
         switch store.currentModelTier {
         case .cloudFast:
-            return (ModelDisplayName.cloud(cloudModelId), "DeepSeek", true)
+            return (ModelDisplayName.cloud(cloudModelId), cloudSourceLabel, true)
         case .local:
             return (ModelDisplayName.local(store.currentLocalModelId), "MLX", false)
         }
@@ -44,7 +48,7 @@ public struct ClaudeModelPickerButton: View {
     /// models show the Black Forest Labs mark instead of the Gemma fallback.
     private var currentLogoKind: BrandLogoKind {
         currentDisplay.isCloud
-            ? .resolve(source: "DeepSeek", modelId: cloudModelId)
+            ? .resolve(source: cloudSourceLabel, modelId: cloudModelId)
             : .resolve(source: "MLX", modelId: store.currentLocalModelId)
     }
 
@@ -82,7 +86,7 @@ public struct ClaudeModelPickerButton: View {
                 tier: .cloudFast,
                 title: ModelDisplayName.cloud(cloudModelId),
                 modelId: cloudModelId,
-                source: "DeepSeek",
+                source: cloudSourceLabel,
                 tint: palette.amber,
                 ready: cloudReady
             )

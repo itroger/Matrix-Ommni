@@ -93,8 +93,8 @@ export function registerHealthRoutes(app: Hono, basePath: string, deps: HealthRo
     const profiles = Object.fromEntries(
       models.map((model) => [
         model.modelId,
-        model.provider === "deepseek"
-          ? modelRouter.getConfiguredModelProfile("deepseek", model.modelId)
+        model.provider === "deepseek" || model.provider === "opencode"
+          ? modelRouter.getConfiguredModelProfile(model.provider, model.modelId)
           : modelRouter.getConfiguredModelProfile(
               localModelProvider(config, model.modelId),
               model.modelId,

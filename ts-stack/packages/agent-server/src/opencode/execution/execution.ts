@@ -76,7 +76,12 @@ export function resolveOpenCodeWorkspace(session: Session, config: CoreConfig): 
 
 /** Maps a Matrix resolved model onto OpenCode's provider/model reference. */
 export function toOpenCodeModelSelection(resolved: ResolvedModel): ModelRef {
-  if (!resolved.isLocal) return { providerID: "deepseek-direct", id: resolved.modelId };
+  if (!resolved.isLocal) {
+    return {
+      providerID: resolved.provider === "opencode" ? "opencode-cloud" : "deepseek-direct",
+      id: resolved.modelId,
+    };
+  }
   return resolved.provider === "mlx-vlm"
     ? { providerID: "mlx-vlm-local", id: resolved.modelId }
     : { providerID: "mlx-local", id: resolved.modelId };

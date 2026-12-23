@@ -68,6 +68,7 @@ export interface ComposerProps {
   modelLocked?: boolean;
   cloudConfigured?: boolean;
   cloudModel?: string;
+  cloudProvider?: string;
   mlxHealth?: LocalMlxHealthLike | null;
   isRunning: boolean;
   disabled?: boolean;
@@ -114,6 +115,7 @@ export const Composer = memo(function Composer({
   modelLocked = false,
   cloudConfigured = false,
   cloudModel,
+  cloudProvider,
   mlxHealth = null,
   isRunning,
   disabled,
@@ -956,9 +958,16 @@ export const Composer = memo(function Composer({
   ];
   const availableLocalModels = localModels.length > 0 ? localModels : fallbackLocalModels;
   const effectiveLocalModelId = localModelId ?? availableLocalModels[0]!.id;
-  const cloudSourceLabel = "DeepSeek";
-  const cloudFallbackModel = "deepseek-flash";
-  const modelDisplay = resolveModelDisplay(modelTier, cloudModel, effectiveLocalModelId);
+  const cloudSourceLabel: "DeepSeek" | "OpenCode" =
+    cloudProvider === "opencode" ? "OpenCode" : "DeepSeek";
+  const cloudFallbackModel =
+    cloudProvider === "opencode" ? "deepseek-v4.1-flash" : "deepseek-flash";
+  const modelDisplay = resolveModelDisplay(
+    modelTier,
+    cloudModel,
+    effectiveLocalModelId,
+    cloudProvider,
+  );
   const hasContent =
     (voicePreview ?? draft).trim().length > 0 ||
     attachments.length > 0 ||
@@ -979,7 +988,7 @@ export const Composer = memo(function Composer({
     tier: ModelTier;
     title: string;
     modelId: string;
-    source: "DeepSeek";
+    source: "DeepSeek" | "OpenCode";
     desc: string;
     ready: boolean;
   }> = [
@@ -990,8 +999,8 @@ export const Composer = memo(function Composer({
       modelId: defaultCloudModelId,
       source: cloudSourceLabel,
       desc: cloudConfigured
-        ? `${cloudSourceLabel} 官方直连已就绪`
-        : `需在 .env 配置 DEEPSEEK_API_KEY（当前回退 MLX）`,
+        ? `${cloudSourceLabel} 云端已就绪`
+        : `需在 .env 配置 OPENCODE_API_KEY 或 DEEPSEEK_API_KEY（当前回退 MLX）`,
       ready: cloudConfigured,
     },
   ];
@@ -1001,7 +1010,7 @@ export const Composer = memo(function Composer({
     tier: ModelTier;
     title: string;
     modelId: string;
-    source: "MLX" | "DeepSeek";
+    source: "MLX" | "DeepSeek" | "OpenCode";
     desc: string;
     ready: boolean;
   }> = [

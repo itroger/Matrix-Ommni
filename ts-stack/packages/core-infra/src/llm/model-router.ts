@@ -58,7 +58,7 @@ async function readMlxLmProcessInfo(): Promise<{
 }
 
 export interface ResolvedModel {
-  provider: "mlx" | "mlx-vlm" | "deepseek";
+  provider: "mlx" | "mlx-vlm" | "deepseek" | "opencode";
   modelId: string;
   isLocal: boolean;
   model: LanguageModelV4;
@@ -174,8 +174,8 @@ function parseModelProfileOverrides(
   }
 }
 
-/** The active cloud source: DeepSeek (the only supported cloud provider). */
-export type CloudSource = "deepseek";
+/** The active cloud source: OpenCode Go or DeepSeek direct. */
+export type CloudSource = "opencode" | "deepseek";
 
 export class ModelRouter {
   private readonly config: CoreConfig;
@@ -183,7 +183,7 @@ export class ModelRouter {
 
   private readonly mlxProvider;
   private readonly mlxVlmProvider;
-  private readonly cloudProvider;
+  private readonly cloudModel: LanguageModelV4 | null;
 
   private readonly cloudSource: CloudSource | null;
   private readonly cloudModelId: string;
@@ -225,24 +225,39 @@ export class ModelRouter {
       apiKey: "mlx-local",
     });
 
-    // Cloud routing: DeepSeek direct API via OpenAI Responses API.
+    // Cloud routing: OpenCode Go (when OPENCODE_API_KEY is configured) or DeepSeek direct,
+    // both via OpenAI Responses API.
+    const opencodeKey = config.OPENCODE_API_KEY?.trim();
     const deepseekKey = config.DEEPSEEK_API_KEY?.trim();
-    if (deepseekKey) {
+    if (opencodeKey) {
+      this.cloudSource = "opencode";
+      this.cloudModelId = config.OPENCODE_MODEL;
+      this.cloudBaseUrl = this.registry.endpoint("opencode");
+      this.cloudApiKey = opencodeKey;
+      const provider = createOpenAI({
+        name: "opencode",
+        baseURL: this.cloudBaseUrl,
+        apiKey: opencodeKey,
+        headers: { "x-opencode-session": "matrix-agent" },
+      });
+      this.cloudModel = provider.responses(this.cloudModelId);
+    } else if (deepseekKey) {
       this.cloudSource = "deepseek";
       this.cloudModelId = config.DEEPSEEK_MODEL;
       this.cloudBaseUrl = this.registry.endpoint("deepseek");
       this.cloudApiKey = deepseekKey;
-      this.cloudProvider = createOpenAI({
+      const provider = createOpenAI({
         name: "deepseek",
         baseURL: this.registry.endpoint("deepseek"),
         apiKey: deepseekKey,
       });
+      this.cloudModel = provider.responses(this.cloudModelId);
     } else {
       this.cloudSource = null;
       this.cloudModelId = config.DEEPSEEK_MODEL;
       this.cloudBaseUrl = this.registry.endpoint("deepseek");
       this.cloudApiKey = "";
-      this.cloudProvider = null;
+      this.cloudModel = null;
     }
   }
 
@@ -266,7 +281,7 @@ export class ModelRouter {
     provider: CloudSource | "none";
   } {
     return {
-      configured: Boolean(this.cloudProvider),
+      configured: Boolean(this.cloudModel),
       baseUrl: this.cloudBaseUrl,
       model: this.cloudModelId,
       provider: this.cloudSource ?? "none",
@@ -305,14 +320,17 @@ export class ModelRouter {
    */
   listSelectableModels(): Array<{
     tier: "local" | "cloud-fast";
-    provider: "mlx" | "deepseek";
-    source: "MLX" | "DeepSeek";
+    provider: "mlx" | "deepseek" | "opencode";
+    source: "MLX" | "DeepSeek" | "OpenCode";
     modelId: string;
     configured: boolean;
     role?: "primary" | "fast";
     default?: boolean;
   }> {
     const defaultLocalModelId = this.config.MLX_DEFAULT_MODEL;
+    const cloudProvider = this.cloudSource === "opencode" ? ("opencode" as const) : ("deepseek" as const);
+    const cloudSourceLabel =
+      this.cloudSource === "opencode" ? ("OpenCode" as const) : ("DeepSeek" as const);
     return [
       ...this.listLocalModels().map(({ id: modelId, role }) => ({
         tier: "local" as const,
@@ -325,10 +343,10 @@ export class ModelRouter {
       })),
       {
         tier: "cloud-fast" as const,
-        provider: "deepseek" as const,
-        source: "DeepSeek" as const,
+        provider: cloudProvider,
+        source: cloudSourceLabel,
         modelId: this.cloudModelId,
-        configured: Boolean(this.cloudProvider),
+        configured: Boolean(this.cloudModel),
       },
     ];
   }
@@ -339,7 +357,7 @@ export class ModelRouter {
       return "local";
     }
     if (tier === "cloud-fast") {
-      return this.cloudProvider ? "cloud-fast" : "local";
+      return this.cloudModel ? "cloud-fast" : "local";
     }
     throw new Error(`Unsupported model tier: ${String(tier)}`);
   }
@@ -370,12 +388,12 @@ export class ModelRouter {
     }
 
     const effectiveTier = this.normalizeTier(tier);
-    if (effectiveTier === "cloud-fast" && this.cloudProvider && this.cloudSource) {
+    if (effectiveTier === "cloud-fast" && this.cloudModel && this.cloudSource) {
       return {
         provider: this.cloudSource,
         modelId: this.cloudModelId,
         isLocal: false,
-        model: this.cloudProvider.responses(this.cloudModelId),
+        model: this.cloudModel,
         profile: this.cachedOrBuiltinProfile(this.cloudSource, this.cloudModelId),
       };
     }
@@ -469,6 +487,15 @@ export class ModelRouter {
     fallbackContextWindow: number;
     fallbackMaxOutputTokens: number;
   } {
+    if (provider === "opencode") {
+      return {
+        modelId,
+        provider,
+        overrides: this.overridesFor(modelId),
+        fallbackContextWindow: this.config.OPENCODE_CONTEXT_WINDOW,
+        fallbackMaxOutputTokens: this.config.OPENCODE_MAX_OUTPUT_TOKENS,
+      };
+    }
     return provider === "deepseek"
       ? {
           modelId,
@@ -520,13 +547,13 @@ export class ModelRouter {
     }
 
     const baseUrl =
-      provider === "deepseek"
+      provider === "deepseek" || provider === "opencode"
         ? this.cloudBaseUrl
         : provider === "mlx-vlm"
           ? this.registry.endpoint("vlm")
           : this.registry.endpoint("llm");
     const apiKey =
-      provider === "deepseek"
+      provider === "deepseek" || provider === "opencode"
         ? this.cloudApiKey
         : provider === "mlx-vlm"
           ? "mlx-local"

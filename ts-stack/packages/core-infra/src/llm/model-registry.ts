@@ -8,7 +8,7 @@ import { localModelProvider } from "./local-model-channel.ts";
 import { DEFAULT_WORKLOAD_MEMORY_MB, type MlxWorkloadKind } from "./mlx-queue.ts";
 import type { ModelCapabilityProfile } from "./model-profile.ts";
 
-type Kind = MlxWorkloadKind | "deepseek";
+type Kind = MlxWorkloadKind | "deepseek" | "opencode";
 type Profile = (provider: ModelCapabilityProfile["provider"], id: string) => ModelCapabilityProfile;
 type State = { model: string; loaded: boolean; resident: boolean; busy?: boolean };
 type Entry = { kind: Kind; modelId: string; endpoint: string; root?: string };
@@ -127,6 +127,7 @@ export class ModelRegistry {
       embedding: config.EMBEDDING_BASE_URL,
       imagegen: config.IMAGEGEN_BASE_URL,
       deepseek: config.DEEPSEEK_BASE_URL,
+      opencode: config.OPENCODE_BASE_URL,
     };
     const local = (kind: MlxWorkloadKind, modelId: string, endpoint: string): Entry => ({
       kind,
@@ -148,12 +149,15 @@ export class ModelRegistry {
     if (!vlmEntries.some((entry) => entry.modelId === config.MLX_VLM_MODEL)) {
       vlmEntries.unshift(local("vlm", config.MLX_VLM_MODEL, config.MLX_VLM_BASE_URL));
     }
+    const cloudEntry: Entry = config.OPENCODE_API_KEY?.trim()
+      ? { kind: "opencode", modelId: config.OPENCODE_MODEL, endpoint: config.OPENCODE_BASE_URL }
+      : { kind: "deepseek", modelId: config.DEEPSEEK_MODEL, endpoint: config.DEEPSEEK_BASE_URL };
     this.entries = [
       ...textEntries,
       ...vlmEntries,
       local("embedding", config.EMBEDDING_MODEL, config.EMBEDDING_BASE_URL),
       local("imagegen", config.IMAGEGEN_MODEL, config.IMAGEGEN_BASE_URL),
-      { kind: "deepseek", modelId: config.DEEPSEEK_MODEL, endpoint: config.DEEPSEEK_BASE_URL },
+      cloudEntry,
     ];
   }
 
@@ -198,7 +202,8 @@ export class ModelRegistry {
           quantization: modelId
             .match(/(?:^|[-_/])(\d+[-_]?bit|bf16|fp16|q\d+(?:_\w+)?)(?=$|[-_])/i)?.[1]
             ?.toLowerCase(),
-          estimatedMemoryMb: kind === "deepseek" ? undefined : estimatedMemoryMb(kind, modelId),
+          estimatedMemoryMb:
+            kind === "deepseek" || kind === "opencode" ? undefined : estimatedMemoryMb(kind, modelId),
           downloadStatus: root ? await downloadStatus(modelId) : "external",
           runtimeStatus: !root
             ? "external"
@@ -227,7 +232,7 @@ export class ModelRegistry {
     let retained = false;
     for (const entry of this.entries) {
       const { root, kind: other } = entry;
-      if (!root || root === target.root || other === "deepseek") continue;
+      if (!root || root === target.root || other === "deepseek" || other === "opencode") continue;
       const state = states.get(root);
       if (!state?.resident) continue;
       const total = requestedMb + estimatedMemoryMb(other, state.model);

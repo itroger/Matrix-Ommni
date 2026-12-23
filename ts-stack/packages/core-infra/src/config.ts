@@ -99,6 +99,15 @@ const EnvSchema = z.object({
   DEEPSEEK_CONTEXT_WINDOW: z.coerce.number().int().positive().default(1_048_576),
   DEEPSEEK_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(393_216),
 
+  // OpenCode Go subscription cloud models (OpenAI Responses API).
+  // When OPENCODE_API_KEY is set, cloud turns route through OpenCode Go.
+  OPENCODE_BASE_URL: z.string().url().default("https://opencode.ai/zen/go/v1"),
+  OPENCODE_API_KEY: z.string().optional(),
+  OPENCODE_MODEL: z.string().default("deepseek-v4.1-flash"),
+  // Fallbacks used only when OpenCode Go's `/models` metadata is unavailable.
+  OPENCODE_CONTEXT_WINDOW: z.coerce.number().int().positive().default(200_000),
+  OPENCODE_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(32_000),
+
   DATABASE_URL: z.string().default("postgres://postgres:postgres@127.0.0.1:5432/omni_agent"),
 
   // Local neural embeddings served by the MLX Swift embeddings server

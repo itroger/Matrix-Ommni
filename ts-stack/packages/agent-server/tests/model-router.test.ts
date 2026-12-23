@@ -8,6 +8,7 @@ import {
 } from "@matrix-agent/core-infra";
 import { ModelTierSchema } from "@matrix-agent/shared-types";
 import { resolveTurnModel } from "../src/mastra/context/model-config.ts";
+import { toOpenCodeModelSelection } from "../src/opencode/execution/execution.ts";
 
 describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
   test("ModelTierSchema strictly excludes legacy auto tier", () => {
@@ -87,6 +88,51 @@ describe("ModelTier contract, ModelRouter & MLXSerialQueue", () => {
     const cloudEntry = selectable.find((m) => m.tier === "cloud-fast");
     expect(cloudEntry?.source).toBe("DeepSeek");
     expect(cloudEntry?.configured).toBe(true);
+  });
+
+  test("OpenCode Zen cloud takes precedence when OPENCODE_API_KEY is configured", () => {
+    const config = loadCoreConfig({
+      OPENCODE_API_KEY: "oc_sk_test_key",
+      OPENCODE_MODEL: "deepseek-v4.1-flash",
+      DEEPSEEK_API_KEY: "test-deepseek-key",
+    });
+    const router = new ModelRouter(config);
+
+    const status = router.getCloudStatus();
+    expect(status.configured).toBe(true);
+    expect(status.provider).toBe("opencode");
+    expect(status.model).toBe("deepseek-v4.1-flash");
+    expect(status.baseUrl).toBe("https://opencode.ai/zen/go/v1");
+
+    const cloud = router.resolve("cloud-fast", "code");
+    expect(cloud.isLocal).toBe(false);
+    expect(cloud.provider).toBe("opencode");
+    expect(cloud.modelId).toBe("deepseek-v4.1-flash");
+    expect(cloud.model.provider).toBe("opencode.responses");
+    expect(toOpenCodeModelSelection(cloud)).toEqual({
+      providerID: "opencode-cloud",
+      id: "deepseek-v4.1-flash",
+    });
+
+    const selectable = router.listSelectableModels();
+    const cloudEntry = selectable.find((m) => m.tier === "cloud-fast");
+    expect(cloudEntry?.provider).toBe("opencode");
+    expect(cloudEntry?.source).toBe("OpenCode");
+    expect(cloudEntry?.configured).toBe(true);
+  });
+
+  test("OpenCode Zen supports Responses API models such as gpt-5.4", () => {
+    const config = loadCoreConfig({
+      OPENCODE_API_KEY: "oc_sk_test_key",
+      OPENCODE_MODEL: "gpt-5.4",
+    });
+    const router = new ModelRouter(config);
+
+    const cloud = router.resolve("cloud-fast", "chat");
+    expect(cloud.isLocal).toBe(false);
+    expect(cloud.provider).toBe("opencode");
+    expect(cloud.modelId).toBe("gpt-5.4");
+    expect(cloud.model.provider).toBe("opencode.responses");
   });
 
   test("cloud tier falls back to local MLX without a DeepSeek key", () => {

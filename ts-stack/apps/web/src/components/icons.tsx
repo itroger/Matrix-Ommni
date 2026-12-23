@@ -296,14 +296,16 @@ const MODEL_BRAND_RULES: ReadonlyArray<{ re: RegExp; Icon: ModelBrandIcon }> = [
  * the model ID itself matches no vendor.
  */
 export function modelBrandIcon(
-  source: "MLX" | "DeepSeek",
+  source: "MLX" | "DeepSeek" | "OpenCode",
   modelId?: string | null,
 ): ModelBrandIcon {
   const id = modelId ?? "";
   for (const rule of MODEL_BRAND_RULES) {
     if (rule.re.test(id)) return rule.Icon;
   }
-  return source === "MLX" ? GemmaIcon : DeepSeekIcon;
+  if (source === "MLX") return GemmaIcon;
+  if (source === "OpenCode") return OpenCodeIcon;
+  return DeepSeekIcon;
 }
 
 export const SunIcon = lucide(Sun);

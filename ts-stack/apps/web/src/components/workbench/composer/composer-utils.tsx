@@ -61,7 +61,7 @@ export function ModelBrandGlyph({
   source,
   modelId,
 }: {
-  source: "MLX" | "DeepSeek";
+  source: "MLX" | "DeepSeek" | "OpenCode";
   modelId: string;
 }) {
   const BrandIcon = modelBrandIcon(source, modelId);

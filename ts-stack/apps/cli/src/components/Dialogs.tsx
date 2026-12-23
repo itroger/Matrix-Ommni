@@ -178,12 +178,13 @@ function ModelTierDialog() {
 
     // Cloud tier always runs the provider-configured default model
     // (DeepSeek DEEPSEEK_MODEL).
-    const cloudProviderLabel = "DeepSeek";
+    const cloudProviderLabel =
+      app.health()?.services.cloud?.provider === "opencode" ? "OpenCode" : "DeepSeek";
     const effectiveCloudId = app.health()?.services.cloud?.model ?? "deepseek-flash";
     const cloudOptions: DialogSelectOption<ModelChoice>[] = [
       {
         id: "cloud-fast",
-        title: `${cloudProviderLabel} 直连`,
+        title: `${cloudProviderLabel} 云端`,
         subtitle: formatModelDisplayName(effectiveCloudId),
         rightBadge: cloudProviderLabel,
         current: app.modelTier() === "cloud-fast",
