@@ -171,7 +171,7 @@ OpenCode 服务中的全局命令、插件、远程 Git 引用不会自动导入
 
 | 命令 | 用途 |
 |---|---|
-| `bun run up` / `bun run down` | 启动或停止全栈，沿用上述开关和日志目录 |
+| `bun run up` / `bun run up:web` / `bun run down` | 启动全栈、仅启动后端 + Web（跳过 macOS 和 CLI）或停止全栈，沿用上述开关和日志目录 |
 | `bun run restart server` | 重启 Agent Server |
 | `bun run restart mlx [模型 ID]` | 重启文本模型，Muse-Glimmer 自动转到 VLM |
 | `bun run restart vlm [模型 ID] [--lazy]` | 重启视觉模型，使用默认模型懒加载时传入 `bun run restart vlm "" --lazy` |

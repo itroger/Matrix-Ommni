@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "up": "../infra/scripts/start-all.sh",
+    "up:web": "MATRIX_SKIP_MACOS=1 MATRIX_SKIP_CLI=1 ../infra/scripts/start-all.sh",
     "restart": "bash ../infra/scripts/_common.sh restart",
     "launchd:install": "../infra/scripts/install-launchd.sh",
     "bundle:webview": "../infra/scripts/build-webview-bundle.sh",
